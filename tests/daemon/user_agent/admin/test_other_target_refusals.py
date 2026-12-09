@@ -34,12 +34,12 @@ CODE = "USER_AGENT_IMMUTABLE"
 ADAPTER = "lark-a"
 
 
-def _ensured(tmp_path: Path):  # type: ignore[no-untyped-def]
+def _ensured(tmp_path: Path, actor_host):  # type: ignore[no-untyped-def]
     app = application(tmp_path)
     app._adapters = AdapterRuntime(  # type: ignore[arg-type]
         SimpleNamespace(startup_timeout=20.0),
         SimpleNamespace(gateways=[SimpleNamespace(name=ADAPTER)]),
-    )
+    actor_host=actor_host)
     app._lark_client = None  # type: ignore[assignment]
     assert run_user_agent_ensure(app) == "created"
     agent = local_user_agent(app.agents.list(), OWNER)
@@ -58,9 +58,9 @@ def _code(app, method: str, params: dict[str, object], origin: str | None = "ipc
 
 @pytest.mark.parametrize("by", ["name", "uri"])
 def test_the_cell_methods_reach_the_cell_service_for_the_user_agent(
-    tmp_path: Path, by: str, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, by: str, monkeypatch: pytest.MonkeyPatch, actor_host
 ) -> None:
-    app, agent = _ensured(tmp_path)
+    app, agent = _ensured(tmp_path, actor_host=actor_host)
     target = USER_AGENT_NAME if by == "name" else agent.uri
 
     with monkeypatch.context() as offline:
@@ -75,18 +75,18 @@ def test_the_cell_methods_reach_the_cell_service_for_the_user_agent(
     assert _code(app, "agent.cell.get", {"name": target}, origin="worker") is None
 
 
-def test_the_cell_update_keeps_the_earlier_answers_first(tmp_path: Path) -> None:
+def test_the_cell_update_keeps_the_earlier_answers_first(tmp_path: Path, actor_host) -> None:
     """An unknown agent still answers AGENT_NOT_FOUND before any cell check."""
 
-    app, _agent = _ensured(tmp_path)
+    app, _agent = _ensured(tmp_path, actor_host=actor_host)
 
     assert _code(app, "agent.cell.update", {
         "name": "ghost", "expectedRevision": 1, "members": [],
     }) == "AGENT_NOT_FOUND"
 
 
-def test_retired_pin_and_authority_methods_are_not_served(tmp_path: Path) -> None:
-    app, _agent = _ensured(tmp_path)
+def test_retired_pin_and_authority_methods_are_not_served(tmp_path: Path, actor_host) -> None:
+    app, _agent = _ensured(tmp_path, actor_host=actor_host)
 
     for method in ("adapter.pin", "adapter.pins", "adapter.unpin",
                    "authority.get", "authority.list", "authority.set"):
@@ -95,11 +95,11 @@ def test_retired_pin_and_authority_methods_are_not_served(tmp_path: Path) -> Non
 
 @pytest.mark.parametrize("dry_run", [True, False])
 def test_the_user_agent_is_never_teleported(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dry_run: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dry_run: bool, actor_host
 ) -> None:
     from mobe.core.edge.api.request_catalog import teleport
 
-    app, agent = _ensured(tmp_path)
+    app, agent = _ensured(tmp_path, actor_host=actor_host)
     called: list[object] = []
     monkeypatch.setattr(teleport, "source_service", lambda app: called.append(app))
 
@@ -119,11 +119,11 @@ def _open_org_acl_gate(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_the_user_agent_takes_no_org_acl_grant(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actor_host
 ) -> None:
     from mobe.core.domain.cells.kinds.org.network.state import read_org_acl_grants
 
-    app, agent = _ensured(tmp_path)
+    app, agent = _ensured(tmp_path, actor_host=actor_host)
     _open_org_acl_gate(monkeypatch)
 
     assert _code(app, "org.acl.grant", {"org": _ORG, "agent": agent.uri, "from": _ORG}) == CODE
@@ -133,11 +133,11 @@ def test_the_user_agent_takes_no_org_acl_grant(
 
 @pytest.mark.parametrize("by", ["name", "uri"])
 def test_an_older_grant_to_the_user_agent_can_still_be_revoked(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by: str, actor_host
 ) -> None:
     from mobe.core.domain.cells.kinds.org.network.state import add_org_acl_grant, read_org_acl_grants
 
-    app, agent = _ensured(tmp_path)
+    app, agent = _ensured(tmp_path, actor_host=actor_host)
     _open_org_acl_gate(monkeypatch)
     add_org_acl_grant(Path(app.mobe_home), _ORG, agent.uri, granted_at_ms=1, until_ms=None)
     assert agent.uri in read_org_acl_grants(app.mobe_home)[_ORG]
@@ -150,8 +150,8 @@ def test_an_older_grant_to_the_user_agent_can_still_be_revoked(
     assert read_org_acl_grants(app.mobe_home).get(_ORG, {}) == {}
 
 
-def test_the_org_acl_refusal_keeps_the_entry_refusal_first(tmp_path: Path) -> None:
-    app, agent = _ensured(tmp_path)
+def test_the_org_acl_refusal_keeps_the_entry_refusal_first(tmp_path: Path, actor_host) -> None:
+    app, agent = _ensured(tmp_path, actor_host=actor_host)
 
     for method in ("org.acl.grant", "org.acl.revoke"):
         ordinary = _code(app, method, {"org": _ORG, "agent": "plain", "from": _ORG,

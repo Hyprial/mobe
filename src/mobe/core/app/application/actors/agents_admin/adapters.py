@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import sqlite3
+from pathlib import Path
 from typing import Any, TYPE_CHECKING
 from mobe.core.edge.adapters.platform.lark.contracts import lifecycle as lark_lifecycle
 from mobe.identity import (
@@ -146,7 +147,10 @@ class _AdapterAdminMixin:
     def _ipc_adapter_onboard(self, params, *, action, trusted_message_origin=None):
         from mobe.core.edge.adapters.platform.lark.credentials.onboard import LarkOnboardingService
         from mobe.core.edge.adapters.platform.lark.credentials.onboard.journal import OnboardingReceiptError
-        from mobe.core.app.bootstrap.adapter_registration import AdapterExistsError
+        from mobe.core.app.bootstrap.adapter_registration import (
+            AdapterExistsError,
+            ensure_lark_gateway_addable,
+        )
         from mobe.kernel import PersistentConfigError
 
         try:
@@ -154,8 +158,12 @@ class _AdapterAdminMixin:
                 if self._lark_authorization_closed:
                     raise RuntimeError("adapter operations closed")
                 if self._lark_onboarding is None:
+                    home, state_dir = Path(self.mobe_home), Path(self.state_dir)
                     self._lark_onboarding = LarkOnboardingService(
-                        self.mobe_home, self.state_dir, register=self._register_adapter_configuration,
+                        home, state_dir, register=self._register_adapter_configuration,
+                        check_addable=lambda name: ensure_lark_gateway_addable(
+                            mobe_home=home, state_dir=state_dir, name=name,
+                        ),
                     )
                 service = self._lark_onboarding
             if action == "begin":

@@ -2868,9 +2868,6 @@
             "inactiveSince": null
           },
           {
-            "includeUserAgent": true
-          },
-          {
             "inactiveSince": 0
           },
           {}
@@ -2891,17 +2888,6 @@
               "number",
               "string",
               "null"
-            ]
-          },
-          "includeUserAgent": {
-            "description": "Only true adds this machine's user agent (the owner's own agent, no harness) to agents, marked userAgent: true and userActor: user:<owner>; omitted or any other value hides it. It is never in agentsWithoutRoutine nor in an inactiveSince listing.",
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null",
-              "array",
-              "object"
             ]
           }
         },
@@ -2963,55 +2949,6 @@
           "reason": "an empty agent registry is a legal successful read",
           "result": {
             "agents": [],
-            "agentsWithoutRoutine": [],
-            "ok": true
-          }
-        },
-        {
-          "description": "alice created no agents; includeUserAgent adds her user agent, which is never offered a routine",
-          "kind": "success",
-          "name": "user-agent-opt-in",
-          "params": {
-            "includeUserAgent": true
-          },
-          "result": {
-            "agents": [
-              {
-                "activityHints": {
-                  "agentHomeMtimeMs": null,
-                  "createdAtMs": 1760000000000,
-                  "hasLastSessionId": false
-                },
-                "actor": "mobe-user",
-                "agentId": "a.jdabi7xber55h2fgqxbmhajhw4",
-                "capabilities": {
-                  "template": "user"
-                },
-                "config": null,
-                "createdAtMs": 1760000000000,
-                "cwd": null,
-                "displayName": null,
-                "harness": null,
-                "harnessArgs": {},
-                "heartbeatAgeSeconds": null,
-                "hosted": false,
-                "hostedBy": null,
-                "lastActiveAtMs": null,
-                "lastHarness": null,
-                "lastSessionId": null,
-                "machine": "node",
-                "model": null,
-                "owner": "alice",
-                "preferredHarness": null,
-                "provider": null,
-                "runtime": null,
-                "sessionId": null,
-                "status": "offline",
-                "uri": "agent:alice:node:a.jdabi7xber55h2fgqxbmhajhw4",
-                "userActor": "user:alice",
-                "userAgent": true
-              }
-            ],
             "agentsWithoutRoutine": [],
             "ok": true
           }
@@ -6387,6 +6324,10 @@
           },
           {
             "confirm": true,
+            "operationKey": "opkey-0123456789abcdef"
+          },
+          {
+            "confirm": true,
             "operationKey": "opkey-fedcba9876543210"
           },
           {
@@ -6463,6 +6404,29 @@
           },
           "result": {
             "issuerRevocation": "not-attempted",
+            "loggedOut": true,
+            "nextAction": "login",
+            "ok": true,
+            "operationId": "op-0123456789abcdef",
+            "receiptId": "rcpt-0123456789abcdef",
+            "removed": [
+              "secrets/login.json",
+              "settings.identityMode",
+              "settings.owner"
+            ],
+            "state": "completed"
+          }
+        },
+        {
+          "description": "logout completed revoked",
+          "kind": "success",
+          "name": "logout-completed-revoked",
+          "params": {
+            "confirm": true,
+            "operationKey": "opkey-0123456789abcdef"
+          },
+          "result": {
+            "issuerRevocation": "revoked",
             "loggedOut": true,
             "nextAction": "login",
             "ok": true,
@@ -11613,11 +11577,11 @@
               "user": "user:bob@example"
             },
             "aclSpaceId": "space-mobe-dev-acl",
-            "command": "mobe org join 'https://hyprial.ai/join#v2.example-payload'",
+            "command": "mobe org join 'mobe://join#v2.example-payload'",
             "deepLink": "mobe://join#v2.example-payload",
             "expiresAt": "2026-11-02T10:30:00Z",
             "invite": "mobe-invite:v2:example-payload",
-            "link": "https://hyprial.ai/join#v2.example-payload",
+            "link": "mobe://join#v2.example-payload",
             "member": {
               "mode": "rw",
               "spaceId": "space-mobe-dev",
@@ -11687,16 +11651,16 @@
         "additionalProperties": false,
         "examples": [
           {
-            "link": "https://hyprial.ai/join#v2.example-payload"
+            "link": "mobe://join#v2.example-payload"
           },
           {
             "link": "https://invite.example.org/wrong#v2.abc"
           },
           {
-            "link": "https://hyprial.ai/join#v2.expired-payload"
+            "link": "mobe://join#v2.expired-payload"
           },
           {
-            "link": "https://hyprial.ai/join#v2.example-payload"
+            "link": "mobe://join#v2.example-payload"
           }
         ],
         "properties": {
@@ -11722,7 +11686,7 @@
           "kind": "success",
           "name": "all-steps-executed",
           "params": {
-            "link": "https://hyprial.ai/join#v2.example-payload"
+            "link": "mobe://join#v2.example-payload"
           },
           "result": {
             "org": "group-mobe-dev",
@@ -11782,7 +11746,7 @@
           "kind": "domain-error",
           "name": "expired-link",
           "params": {
-            "link": "https://hyprial.ai/join#v2.expired-payload"
+            "link": "mobe://join#v2.expired-payload"
           }
         },
         {
@@ -11797,7 +11761,7 @@
           "kind": "domain-error",
           "name": "holder-offline",
           "params": {
-            "link": "https://hyprial.ai/join#v2.example-payload"
+            "link": "mobe://join#v2.example-payload"
           }
         }
       ]
@@ -11848,11 +11812,11 @@
       "echo": {},
       "mutates": true,
       "gaps": {
-        "empty": "the removal producer returns a receipt or a typed error; it has no legal empty result"
+        "empty": "the departure producer returns a receipt or a typed error; it has no legal empty result"
       },
       "examples": [
         {
-          "description": "the removal producer returns the required organization receipt",
+          "description": "a member's local departure preview that leaves the tailnet unchanged",
           "kind": "success",
           "name": "pending-confirmation",
           "params": {
@@ -11864,22 +11828,13 @@
             "deviceIds": [
               "node-1"
             ],
-            "expectedRevision": 3,
             "operationId": "00000000000000000000000000000001",
             "org": "group-mobe-dev",
             "owner": "alice",
             "phase": "pending-confirmation",
-            "reason": "operator-removal",
-            "role": "member",
-            "spaceId": "space-mobe-dev",
-            "tailnetId": "space-mobe-dev",
-            "targetIdentityDigests": {
-              "node-1": "ff0c09a66b307adf9ec40813a6e4c8d67836af263c12da35b6096ec152dfe2a2"
-            },
-            "targetKeyDigests": [
-              "35d8856a0dad8d8bef23ca0d9d9c83b1172c3eb5002ed169d22cf1045339e263",
-              "6c3e7d35f1eb9c2a438420045de6c6aa636cceb6ad52e7ca4df3af0d9816d88f"
-            ]
+            "spaceId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
+            "tailnetId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
+            "tailnetUnchanged": true
           }
         },
         {
@@ -11895,10 +11850,10 @@
           }
         },
         {
-          "description": "the producer refuses an authority-changing operation",
+          "description": "the pinned Tailnet authority cannot leave before a transfer",
           "error": {
             "code": "LAST_AUTHORITY_REFUSED",
-            "message": "Authority cannot be removed; use a transfer maintenance procedure."
+            "message": "Transfer the pinned Tailnet authority before leaving."
           },
           "kind": "domain-error",
           "name": "authority-refused",
@@ -15602,6 +15557,9 @@
           },
           {
             "kind": "user"
+          },
+          {
+            "kind": "user"
           }
         ],
         "properties": {
@@ -15684,13 +15642,32 @@
           }
         },
         {
+          "description": "the serving account has a bound local UID inbox, without an IM route or Agent",
+          "kind": "success",
+          "name": "bound-user-inbox",
+          "params": {
+            "kind": "user"
+          },
+          "result": {
+            "targets": [
+              {
+                "actor": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "deliverable": true,
+                "status": "local-inbox",
+                "targetKind": "user",
+                "targetUri": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        },
+        {
           "description": "a target kind has no configured recipients",
           "kind": "empty",
           "name": "no-targets",
           "params": {
             "kind": "user"
           },
-          "reason": "no user agent on this node is a valid directory state",
+          "reason": "no verified account binding or no local inbox route",
           "result": {
             "targets": []
           }

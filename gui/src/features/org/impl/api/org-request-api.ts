@@ -15,7 +15,7 @@
  *   两个发布标志为 null，表示未尝试发布，不能补成 true 或丢失。create 不返回 role/state/机器数：它们留 null/unknown，
  *   由随后的 org.list 刷新补齐，不按 “刚创建” 猜成 owner/active。
  * - `org.invite` 映射为现有 `InviteResult`：`command` → `joinCommand`，
- *   `expiresAt`（UTC ISO）→ 本地 hh:mm，`shortLink` 固定 null（后端没有短链）。
+ *   `expiresAt`（UTC ISO）→ 本地 hh:mm。
  *   `deepLink` / `invite` 只做形状校验，不进入视图模型。
  * - `org.join` 映射为 `OrgJoinOutcome`：`connect-inviter`/`join-org`/
  *   `register-device`/`connect-members` 依次映射到现有 `JoinStep`；未声明的 kind
@@ -31,6 +31,14 @@
  * - leave/remove 的预览状态保存在本模块内：确认时只提交预览得到的 operationId 与
  *   deviceIds；预览换版（revision-confirmation）或确认过期抛 `OrgRemovalStaleError`，
  *   上层统一映射为 `failed.code='stale'`。
+ *
+ * 决策（org.leave 本机离开，2026-12-08）
+ * - daemon 的 org.leave 改为本机离开：回执带 `tailnetUnchanged`，不再带
+ *   `expectedRevision`，也不会返回 `revision-confirmation`。leave 的预览因此不要求
+ *   修订号，本地防过期改用预览得到的 operationId；确认仍只提交 operationId 与
+ *   deviceIds，`REMOVAL_CONFIRMATION_STALE` 映射为 `OrgRemovalStaleError`。
+ * - org.remove 的预览、修订号比对与 `revision-confirmation` 分支保持原样；两者的预览
+ *   状态分开保存，互不覆盖。
  * - `org.execute` 与 `org.join` 是同一 handler 的别名；GUI 只用 `org.join`，不重复
  *   暴露两个动作。
  */
@@ -50,12 +58,14 @@ import type {
   OrgRepairResult,
   TopSnapshotResult,
 } from '../../../../client/generated/types';
+import { ORG_COPY } from '../domain/copy';
 import { orgNameFromId } from '../domain/selectors';
 import type {
   InviteResult,
   JoinStep,
   OrgContextSyncResult,
   OrgDeletePreview,
+  LeavePreview,
   OrgSummary,
   RemovalPreview,
 } from '../domain/types';
@@ -149,8 +159,8 @@ export interface OrgRequestApi {
   topSnapshot(): Promise<TopSnapshotResult>;
   previewRepair(org: string | null): Promise<readonly OrgRepairCandidate[]>;
   repair(org: string | null): Promise<readonly OrgRepairApplied[]>;
-  previewLeave(org: string): Promise<RemovalPreview>;
-  leave(org: string, revision: number): Promise<RemovalOutcome>;
+  previewLeave(org: string): Promise<LeavePreview>;
+  leave(org: string, operationId: string): Promise<RemovalOutcome>;
   previewRemove(org: string, user: string): Promise<RemovalPreview>;
   remove(org: string, user: string, revision: number): Promise<RemovalOutcome>;
   previewDelete(org: string): Promise<OrgDeletePreview>;
@@ -178,6 +188,13 @@ interface RemovalPreviewState {
   readonly operationId: string;
   readonly deviceIds: readonly string[];
   readonly revision: number;
+  readonly tailnet: string;
+  readonly authority: string;
+}
+
+interface LeavePreviewState {
+  readonly operationId: string;
+  readonly deviceIds: readonly string[];
   readonly tailnet: string;
   readonly authority: string;
 }
@@ -379,7 +396,6 @@ function checkInvite(result: OrgInviteResult): InviteResult {
     link: result.link,
     joinCommand: result.command,
     expiresAt: localClock(result.expiresAt),
-    shortLink: null,
   };
 }
 
@@ -499,6 +515,36 @@ function previewView(state: RemovalPreviewState): RemovalPreview {
   };
 }
 
+function leavePreview(result: OrgLeaveResult): LeavePreviewState {
+  if (
+    !isRecord(result) ||
+    typeof result.operationId !== 'string' ||
+    result.operationId.length === 0 ||
+    !Array.isArray(result.deviceIds) ||
+    result.deviceIds.some((device) => typeof device !== 'string') ||
+    typeof result.tailnetId !== 'string' ||
+    typeof result.authorityDeviceId !== 'string'
+  ) {
+    throw bad('leavePreview');
+  }
+  return {
+    operationId: result.operationId,
+    deviceIds: [...result.deviceIds],
+    tailnet: result.tailnetId,
+    authority: result.authorityDeviceId,
+  };
+}
+
+function leaveView(state: LeavePreviewState): LeavePreview {
+  return {
+    operationId: state.operationId,
+    devices: [...state.deviceIds],
+    tailnet: state.tailnet,
+    authority: state.authority,
+    impact: ORG_COPY.leaveImpact,
+  };
+}
+
 function removalOutcome(result: OrgLeaveResult | OrgRemoveResult): RemovalOutcome {
   if (!isRecord(result) || typeof result.phase !== 'string') throw bad('phase');
   return { phase: result.phase, complete: result.phase === 'complete' };
@@ -548,6 +594,7 @@ function checkPublish(result: OrgPublishResult): {
 
 export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
   const previews = new Map<string, RemovalPreviewState>();
+  const leaves = new Map<string, LeavePreviewState>();
   const keyOf = (org: string, user?: string): string => `${org}\u0000${user ?? ''}`;
 
   async function executeRemoval(
@@ -637,20 +684,29 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
       });
     },
     async previewLeave(org) {
-      const key = keyOf(org);
-      const state = removalPreview(await client.org.leave({ org }));
-      previews.set(key, state);
-      return previewView(state);
+      const state = leavePreview(await client.org.leave({ org }));
+      leaves.set(org, state);
+      return leaveView(state);
     },
-    async leave(org, revision) {
-      return executeRemoval(keyOf(org), revision, (state) =>
-        client.org.leave({
+    async leave(org, operationId) {
+      const state = leaves.get(org);
+      if (!state || state.operationId !== operationId) throw new OrgRemovalStaleError();
+      let result: OrgLeaveResult;
+      try {
+        result = await client.org.leave({
           org,
           confirmed: true,
           operationId: state.operationId,
           deviceIds: [...state.deviceIds],
-        }),
-      );
+        });
+      } catch (error) {
+        if (isRecord(error) && error.code === 'REMOVAL_CONFIRMATION_STALE') {
+          leaves.delete(org);
+          throw new OrgRemovalStaleError();
+        }
+        throw error;
+      }
+      return removalOutcome(result);
     },
     async previewRemove(org, user) {
       const key = keyOf(org, user);

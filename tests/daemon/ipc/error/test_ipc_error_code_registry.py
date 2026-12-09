@@ -32,6 +32,10 @@ Decision (S9 layer H, owner 2026-12-09): INTERACTIVE_CARRIER_STOP_FAILED is
 retired.  Its only producer was the in-place interactive-to-headless switch
 (``replaceInteractive``) deleted with ``lifecycle.start`` in S9 layer C+E; the
 owner approved deleting codes that nothing produces any more.
+
+owner 2026-12-08 批准（经 t1rd 转达，KP-223 gap B）：MODEL_GATEWAY_PROXY_UNSUPPORTED
+joins the frozen set; ``network.expose`` refuses a model-gateway exposure that
+would send a PROXY v2 preface, because Magpie answers such a connection with 400.
 """
 
 from __future__ import annotations
@@ -290,6 +294,7 @@ FROZEN_CODES = frozenset(
         "cross-space-uri",
         "invalid-uri",
         "ORG_ACTOR_TIMEOUT",
+        "MODEL_GATEWAY_PROXY_UNSUPPORTED",
     }
 )
 

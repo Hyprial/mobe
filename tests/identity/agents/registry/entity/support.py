@@ -197,7 +197,7 @@ _TEST_APPLICATIONS: list[DaemonApplication] = []
 
 
 @pytest.fixture(autouse=True)
-def _close_test_applications():  # type: ignore[no-untyped-def]
+def _close_test_applications(actor_host):  # type: ignore[no-untyped-def]
     yield
     while _TEST_APPLICATIONS:
         app = _TEST_APPLICATIONS.pop()

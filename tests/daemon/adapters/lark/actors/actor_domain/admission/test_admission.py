@@ -20,12 +20,12 @@ from ..support import (
 )
 
 
-def test_reload_and_desired_state_survive_actor_generation_restart() -> None:
+def test_reload_and_desired_state_survive_actor_generation_restart(actor_host) -> None:
     launcher = _Launcher()
     runtime = AdapterRuntime(
         launcher,
         ChannelConfiguration(gateways=(_gateway("a"),)),
-    )
+    actor_host=actor_host)
     try:
         assert runtime.start("a") is True
         runtime.reload_gateways(
@@ -52,14 +52,14 @@ def test_reload_and_desired_state_survive_actor_generation_restart() -> None:
 
 
 def test_reply_precheck_uses_configured_route_without_refresh_or_status_row(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, actor_host,
 ) -> None:
     """Configured routing is stable while the actor owns the final live check."""
 
     runtime = AdapterRuntime(
         _Launcher(),
         ChannelConfiguration(gateways=(_gateway("a"),)),
-    )
+    actor_host=actor_host)
     try:
         def reject_refresh() -> None:
             raise AssertionError("reply_online must not refresh the adapter actor")
@@ -79,7 +79,7 @@ def test_reply_precheck_uses_configured_route_without_refresh_or_status_row(
         runtime.stop()
 
 
-def test_reply_effect_uses_live_process_when_actor_observation_is_stale() -> None:
+def test_reply_effect_uses_live_process_when_actor_observation_is_stale(actor_host) -> None:
     class StaleObservationLauncher(_Launcher):
         def spawn(self, gateway: LarkGatewayConfig) -> _Process:
             process = super().spawn(gateway)
@@ -89,7 +89,7 @@ def test_reply_effect_uses_live_process_when_actor_observation_is_stale() -> Non
     runtime = AdapterRuntime(
         StaleObservationLauncher(),
         ChannelConfiguration(gateways=(_gateway("a"),)),
-    )
+    actor_host=actor_host)
     try:
         assert runtime.start("a") is True
         (status,) = runtime.status("a")
@@ -106,7 +106,7 @@ def test_reply_effect_uses_live_process_when_actor_observation_is_stale() -> Non
         runtime.stop()
 
 
-def test_start_failure_rolls_back_new_desired_intent() -> None:
+def test_start_failure_rolls_back_new_desired_intent(actor_host) -> None:
     desired = _DesiredState()
 
     class Launcher(_Launcher):
@@ -118,7 +118,7 @@ def test_start_failure_rolls_back_new_desired_intent() -> None:
         Launcher(),
         ChannelConfiguration(gateways=(_gateway("a"),)),
         desired_state=desired,
-    )
+    actor_host=actor_host)
     try:
         with pytest.raises(AdapterStartError, match="injected spawn failure"):
             runtime.start("a")
@@ -131,7 +131,7 @@ def test_start_failure_rolls_back_new_desired_intent() -> None:
         runtime.stop()
 
 
-def test_effect_capacity_is_bounded_and_overload_is_explicit() -> None:
+def test_effect_capacity_is_bounded_and_overload_is_explicit(actor_host) -> None:
     entered = threading.Event()
     release = threading.Event()
 
@@ -146,7 +146,7 @@ def test_effect_capacity_is_bounded_and_overload_is_explicit() -> None:
         SlowLauncher(),
         ChannelConfiguration(gateways=(_gateway("a"), _gateway("b"))),
         effect_capacity=1,
-    )
+    actor_host=actor_host)
     first: list[object] = []
     thread = threading.Thread(target=lambda: first.append(runtime.start("a")))
     thread.start()
@@ -161,7 +161,7 @@ def test_effect_capacity_is_bounded_and_overload_is_explicit() -> None:
     assert first == [True]
 
 
-def test_concurrent_lifecycle_command_is_rejected_until_start_commits() -> None:
+def test_concurrent_lifecycle_command_is_rejected_until_start_commits(actor_host) -> None:
     first_entered = threading.Event()
     release_first = threading.Event()
     processes: list[_Process] = []
@@ -179,7 +179,7 @@ def test_concurrent_lifecycle_command_is_rejected_until_start_commits() -> None:
     runtime = AdapterRuntime(
         RacingLauncher(),
         ChannelConfiguration(gateways=(_gateway("a"),)),
-    )
+    actor_host=actor_host)
     first_errors: list[BaseException] = []
 
     def first_start() -> None:
@@ -209,7 +209,7 @@ def test_concurrent_lifecycle_command_is_rejected_until_start_commits() -> None:
         runtime.stop()
 
 
-def test_frozen_port_start_is_admission_only_and_completes_as_event() -> None:
+def test_frozen_port_start_is_admission_only_and_completes_as_event(actor_host) -> None:
     entered = threading.Event()
     release = threading.Event()
     events = _Events()
@@ -224,7 +224,7 @@ def test_frozen_port_start_is_admission_only_and_completes_as_event() -> None:
         SlowLauncher(),
         ChannelConfiguration(gateways=(_gateway("a"),)),
         event_sink=events,
-    )
+    actor_host=actor_host)
     try:
         began = time.monotonic()
         admission = runtime.submit(StartAdapterCommand("corr", "a"))
@@ -244,7 +244,7 @@ def test_frozen_port_start_is_admission_only_and_completes_as_event() -> None:
         runtime.stop()
 
 
-def test_public_status_is_clean_after_a_successful_retry() -> None:
+def test_public_status_is_clean_after_a_successful_retry(actor_host) -> None:
     """A retry that worked must not keep looking like a failure.
 
     The actor is already stopped, so nothing runs a completion to clear the
@@ -269,7 +269,7 @@ def test_public_status_is_clean_after_a_successful_retry() -> None:
 
     runtime = AdapterRuntime(
         Launcher(), ChannelConfiguration(gateways=(_gateway("a"),))
-    )
+    , actor_host=actor_host)
     assert runtime.start("a") is True
 
     with pytest.raises(RuntimeError, match="still holds a"):

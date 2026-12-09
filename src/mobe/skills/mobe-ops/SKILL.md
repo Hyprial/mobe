@@ -138,10 +138,9 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
 - 组织网络：`mobe org create <org>` 建组织。客户端超时后用同名命令重试。daemon 会按创建者专属 intent 恢复，不会重复建 space。
   只有显式 `creating` / `partial` 状态表示创建未完成。生命周期标记缺失、缺少 state 或 JSON 损坏时按 ACL 绑定回退：有绑定为 `legacy-active`，无绑定为 `partial`。JSON 损坏、未知状态及无效/内容未到达的设备行会出现在 `org network --json` 的 `dataProblems` 与 doctor 警告中；设备行问题不阻断同一空间的其它有效设备。
   设备发布失败时，create 输出 `published:false`、`ok:false` 并退出 1，可同名重试。`org network` 的不可用原因是 `creating`、`partial` 或 `policy-denied`。
-  `mobe org repair [org]` 默认只读列出不完整创建。显式 `--apply` 才恢复当前 owner 的候选。不得用生产运行做测试。`mobe org invite <org> --user <u>` 生成邀请链接
-  （https 主形式，另附可复制的 `mobe org join '<链接>'`；登录态下会附
-  `https://hyprial.ai/j` 短链，`--json` 的 `short` 失败为 null；短链同样是凭据，
-  私发勿贴群，短链失败只给长链；链接含连接凭据，只发给被邀请人）；
+  `mobe org repair [org]` 默认只读列出不完整创建。显式 `--apply` 才恢复当前 owner 的候选。不得用生产运行做测试。`mobe org invite <org> --user <u>` 生成 `mobe://join#v2…` 长邀请链接
+  （另附可复制的 `mobe org join '<链接>'`；托管短链服务已退役，不再生成短链，
+  `--json` 不再包含 `short` / `shortLinkReason`；链接含连接凭据，私发勿贴群，只发给被邀请人）；
   把邀请链接私发给对方，由对方用 `mobe org join <链接|->` 加入。
   用 `org list`、`org network [<org>]` 查看状态。退出后要重新加入时使用显式邀请链接，
   `org join` 成功后清除本机退出记录。
@@ -199,10 +198,10 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   lost response/中断后以相同 tailnet/device/port 重跑；待决操作不能换目标，禁止删回执强行重做。
   这不是在线转移、自动选举或自动回滚。维护协议与验收见仓库
   `docs/design/tailcat-cycle-fix-contract-2026-10-27.md`。
-- `mobe config set workerProxy.url <url|"">` / `workerProxy.vendors openai,anthropic` / `workerProxy.noProxy <list>`
-  —— mobe 自己的 worker 代理(Allen 2026-09-25 定):列出的模型厂商(默认 openai、anthropic)的 worker 走代理,
-  其它厂商(deepseek、智谱、kimi)的 worker **去掉**代理直连;下一个 worker 启动即生效,不用重启 daemon;
-  url 置空即清除。没配置时沿用 daemon 自己环境里的代理(含 all_proxy)。⛔ 重启生产 daemon 时不要剥掉代理变量。
+- worker 的上游代理不再由 mobe 管理(owner 2026-11-27 第 21 条):`workerProxy.*` 设置与 `mobe config set workerProxy.*`
+  已删除,settings.json 里残留的 `workerProxy` 段不再读取。worker 沿用 daemon 自己环境里的代理(含 all_proxy 派生);
+  绑定逻辑模型的 worker 经本机 Magpie 网关,启动时 `NO_PROXY`/`no_proxy` 自动含网关地址与回环名,访问上游的代理由 Magpie 自己负责。
+  ⛔ 重启生产 daemon 时不要剥掉代理变量。
 - `mobe config set dispatch.reminder "<text>"` —— `workflow plan` / `workflow run` 附带的派单 tier 提醒
   (Allen 2026-09-28 定:执行节点用 fast、规划设计节点用 strong;只是提醒,不改派单)。
   文本存在 `<MOBE_HOME>/dispatch-policy.json`,文件缺失时用出厂默认;置空字符串即关闭。

@@ -1,4 +1,4 @@
-"""A BetterAuth-like issuer that revokes refresh tokens and the credential-service helpers.
+"""A BetterAuth-like issuer that revokes refresh tokens, plus logout harnesses.
 
 Decisions recorded here instead of inline:
 
@@ -29,6 +29,23 @@ Decisions recorded here instead of inline:
 * ``revoke`` builds a fresh ``IdentityCredentialService`` per call and looks
   ``revoke_refresh_token`` up at call time, so a missing implementation fails
   each test on its own (AttributeError) instead of breaking collection.
+* The serving harness uses only today's ``ServingOnboardingGateway`` keyword
+  arguments: ``identity_factory``, ``transport`` and ``profile_resolver`` are
+  the assembly seams the plan names for the revocation call (A7).  The
+  profile resolver is always injected, because the default resolves the real
+  network profile.
+* The bootstrap identity subclasses the real ``IdentityCredentialService`` and
+  overrides only the device-flow methods (``begin``/``poll_public``/
+  ``cancel``/``close``), so a future ``revoke_refresh_token`` is the real one.
+  The test writes the credential and settings itself, standing in for the
+  worker commit, exactly as ``tests/daemon/onboarding/test_onboarding_runtime``
+  writes settings.
+* A restart is modelled as the dead-writer test in
+  ``tests/daemon/onboarding/application/test_logout_lifecycle.py`` does it:
+  the first writer's ``ControllerIdentity`` is a dead pid, the restarted one
+  another identity; the surface keeps its home binding, host-control and view
+  sessions and only ``transport_generation`` changes, as when the GUI host
+  rebinds to a new daemon generation.
 """
 
 from __future__ import annotations
@@ -47,12 +64,15 @@ from urllib.parse import parse_qs, urlsplit
 
 from mobe.identity import (
     AuthProfile,
+    IdentityBegin,
     IdentityCredential,
     IdentityCredentialService,
+    IdentityPublicState,
     write_identity_credential,
 )
 
 CLIENT_ID = "mobe"
+OWNER = "alice@example.test"
 REFRESH_PREFIX = "refresh-revoke-secret-marker-"
 ACCESS_PREFIX = "access-revoke-secret-marker-"
 FIRST_REFRESH = REFRESH_PREFIX + "0"
@@ -322,6 +342,22 @@ def write_login(home: Path, issuer: str, *, refresh: str = FIRST_REFRESH) -> Non
     os.chmod(path, 0o600)
 
 
+def write_settings(
+    home: Path, issuer: str, *, owner: str = OWNER, with_subject: bool = True
+) -> None:
+    """Login-owned settings; ``with_subject=False`` omits ``userId``/``username``.
+
+    The bootstrap harness omits the subject as the existing bootstrap runtime
+    tests do: with a subject, authentication also builds the login cell, which
+    needs a pinned home binding this harness does not create.
+    """
+
+    settings = {"identityIssuer": issuer, "identityMode": "oidc", "owner": owner}
+    if with_subject:
+        settings.update({"userId": "subject-1", "username": "alice"})
+    (home / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+
+
 def seed_home(tmp_path: Path, issuer: str) -> Path:
     """A private home whose ``secrets/login.json`` holds ``FIRST_REFRESH``."""
 
@@ -353,14 +389,6 @@ def revoke(
         transport=HttpTransport(),
         timeout=timeout,
         lock_held=lock_held,
-    )
-
-
-def cli_refresh(issuer: RevokingIssuer, home: Path, *, timeout: float = 5.0) -> str:
-    from mobe.core.app.login.flow import refresh_access_token
-
-    return refresh_access_token(
-        issuer.profile(), environ=env_for(home), mobe_home=home, timeout=timeout
     )
 
 
@@ -431,3 +459,237 @@ class ForeignLockHolder:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(5)
+
+
+def read_logout_revocations(state_dir: Path) -> list[object]:
+    """``issuerRevocation`` of every logout record in the durable journal.
+
+    Reads the raw ``<state_dir>/onboarding/operations.json`` top-level
+    ``records`` list (the ``keys`` index repeats ``kind`` without the record
+    body); a record without the field yields ``None``.  The field name is the
+    public one, ``issuerRevocation`` (interface assumption).
+    """
+
+    path = Path(state_dir) / "onboarding" / "operations.json"
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ["<journal unreadable>"]
+    return [
+        record.get("issuerRevocation")
+        for record in document.get("records", [])
+        if isinstance(record, dict) and record.get("kind") == "logout"
+    ]
+
+
+class BootstrapIdentity(IdentityCredentialService):
+    """The real credential service with a scripted device flow."""
+
+    def __init__(self, issuer: str) -> None:
+        super().__init__()
+        self._issuer_url = issuer
+
+    def begin(self, **_kwargs: Any) -> IdentityBegin:
+        return IdentityBegin("op-auth-0001", "https://verify.example.test", "CODE", 600, 5)
+
+    def poll_public(self, operation_id: str) -> IdentityPublicState:
+        return IdentityPublicState(
+            operation_id,
+            "committed",
+            OWNER,
+            self._issuer_url,
+            {"credentialCommitted": True, "settingsCommitted": True},
+        )
+
+    def cancel(self, operation_id: str) -> IdentityPublicState:
+        return IdentityPublicState(operation_id, "cancelled")
+
+    def close(self) -> None:
+        return None
+
+
+def serving_context(generation: str = "serving-1", *, owner: str | None = OWNER):
+    from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
+
+    return CallContext(
+        surface=Surface("home-binding", "host-control", "view", generation),
+        phase="serving",
+        caller="local-gui",
+        owner=owner,
+    )
+
+
+class ServingHarness:
+    """A serving gateway over the real journal at ``<state_dir>/onboarding``.
+
+    A second instance on the same ``tmp_path`` is a restarted daemon reading
+    the same journal and home.  ``state_dir`` defaults to ``tmp_path/state``;
+    pass ``home/state`` to share the journal with a later ``BootstrapHarness``,
+    as the real daemon assembly does.
+    """
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        issuer: RevokingIssuer,
+        *,
+        generation: str = "serving-1",
+        logout_artifacts: Any = None,
+        state_dir: Path | None = None,
+        identity_factory: Any = IdentityCredentialService,
+    ) -> None:
+        from mobe.core.app.application.onboarding.account_lifecycle import (
+            ServingOnboardingGateway,
+        )
+        from mobe.core.app.onboarding.operations import OperationService
+        from mobe.identity import HttpTransport
+
+        self.generation = generation
+        self.home = Path(tmp_path) / "home"
+        self.state_dir = Path(tmp_path) / "state" if state_dir is None else Path(state_dir)
+        self.stop_requests: list[str] = []
+        self.service = OperationService.open(self.state_dir / "onboarding")
+        kwargs: dict[str, Any] = {}
+        if logout_artifacts is not None:
+            kwargs["logout_artifacts"] = logout_artifacts
+        self.gateway = ServingOnboardingGateway(
+            operations=self.service,
+            home=self.home,
+            state_dir=self.state_dir,
+            device_reader=lambda _home: None,
+            profile_resolver=lambda _home: issuer.auth_profile(),
+            identity_factory=identity_factory,
+            transport=HttpTransport(),
+            request_stop=lambda: self.stop_requests.append("auth-logout"),
+            **kwargs,
+        )
+
+    def logout(self, key: str) -> dict[str, Any]:
+        return self.gateway.logout(
+            serving_context(self.generation), operation_key=key, confirm=True
+        )
+
+
+def seed_serving_home(tmp_path: Path, issuer: str) -> Path:
+    home = seed_home(tmp_path, issuer)
+    write_settings(home, issuer)
+    (Path(tmp_path) / "state").mkdir(mode=0o700, exist_ok=True)
+    return home
+
+
+class SimulatedCrash(BaseException):
+    """The daemon process dying; a ``BaseException`` so no handler turns it into a receipt."""
+
+
+class CrashDuringRevocation(IdentityCredentialService):
+    """The real credential service; the process dies once the POST has left.
+
+    The revocation request reaches the issuer, then the daemon dies before the
+    outcome is written back, so the journal keeps ``attempted``.
+    """
+
+    def revoke_refresh_token(self, *args: Any, **kwargs: Any) -> str:
+        super().revoke_refresh_token(*args, **kwargs)
+        raise SimulatedCrash("process died before the revocation outcome was saved")
+
+
+class CrashAfterRevocation:
+    """Logout artifacts whose removal dies after the revocation was sent."""
+
+    def inspect(self, home: Path):
+        from mobe.identity import inspect_logout_artifacts
+
+        return inspect_logout_artifacts(home)
+
+    def remove(self, home: Path):
+        raise SimulatedCrash("process died before the login was removed")
+
+
+def dead_then_restarted(monkeypatch) -> Callable[[], None]:
+    """Make this process the dead first writer; the returned call restarts it."""
+
+    from mobe.core.app.onboarding.operations.service import ControllerIdentity
+
+    dead = ControllerIdentity(pid=999_997, birth_identity="dead-birth")
+    monkeypatch.setattr(ControllerIdentity, "current", classmethod(lambda cls: dead))
+
+    def restart() -> None:
+        restarted = ControllerIdentity(pid=999_999, birth_identity="restart-birth")
+        monkeypatch.setattr(
+            ControllerIdentity, "current", classmethod(lambda cls: restarted)
+        )
+
+    return restart
+
+
+BOOTSTRAP_LOGIN_KEY = "login-key-0000001"
+
+
+def bootstrap_surface(generation: str = "generation-1"):
+    from mobe.core.edge.api.request_catalog.onboarding import Surface
+
+    return Surface("home-binding", "host-control", "view", generation)
+
+
+def bootstrap_context(generation: str = "generation-1"):
+    from mobe.core.edge.api.request_catalog.onboarding import CallContext
+
+    return CallContext(
+        surface=bootstrap_surface(generation),
+        phase="bootstrap",
+        caller="local-bootstrap",
+    )
+
+
+class BootstrapHarness:
+    """An admitted bootstrap runtime and its gateway; ``close`` ends the generation."""
+
+    def __init__(self, tmp_path: Path, issuer: RevokingIssuer, *, generation: str) -> None:
+        from mobe.core.app.application.onboarding.service import (
+            BootstrapOnboardingGateway,
+        )
+        from mobe.core.app.onboarding.runtime import BootstrapRuntime
+        from mobe.identity import HttpTransport
+
+        self.generation = generation
+        self.home = Path(tmp_path) / "home"
+        self.state_dir = self.home / "state"
+        self.runtime = BootstrapRuntime.admit(
+            home=self.home,
+            state_dir=self.state_dir,
+            socket_path=self.home / "ipc.sock",
+            identity_factory=lambda: BootstrapIdentity(issuer.issuer),
+        )
+        self.gateway = BootstrapOnboardingGateway(
+            runtime=self.runtime,
+            profile_resolver=lambda _home: issuer.auth_profile(),
+            transport=HttpTransport(),
+        )
+        self._issuer = issuer
+
+    def authenticate(self) -> None:
+        surface = bootstrap_surface(self.generation)
+        self.runtime.begin_authentication(
+            surface=surface,
+            intent="login",
+            operation_key=BOOTSTRAP_LOGIN_KEY,
+            operation_id="op-auth-0001",
+            profile=self._issuer.auth_profile(),
+        )
+        write_login(self.home, self._issuer.issuer)
+        write_settings(self.home, self._issuer.issuer, with_subject=False)
+        self.runtime.poll_authentication(surface=surface)
+        if self.runtime.phase != "authenticated":
+            raise RuntimeError(f"bootstrap phase is {self.runtime.phase}")
+
+    def logout(self, key: str) -> dict[str, Any]:
+        return self.gateway.logout(
+            bootstrap_context(self.generation), operation_key=key, confirm=True
+        )
+
+    def close(self) -> None:
+        self.runtime.close()
+
+
+def bootstrap_home(tmp_path: Path) -> Path:
+    return private_home(tmp_path)

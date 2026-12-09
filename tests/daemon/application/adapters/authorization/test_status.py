@@ -8,8 +8,8 @@ from tests.daemon.application.adapters.test_daemon_adapter_reload import _applic
 
 
 @pytest.fixture
-def app(tmp_path):
-    value = _application(tmp_path)
+def app(tmp_path, actor_host):
+    value = _application(tmp_path, actor_host=actor_host)
     value.handle("adapter.register", {
         "provider": "lark", "name": "demo", "appId": "cli_test", "appSecret": "synthetic-only",
     })

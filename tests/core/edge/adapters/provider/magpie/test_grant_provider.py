@@ -1,8 +1,9 @@
+import json
 from copy import deepcopy
 
 import pytest
 
-from mobe.core.edge.adapters.provider.magpie.grants import MagpieGrantProviders, provider_id
+from mobe.core.edge.adapters.provider.magpie.grants import MagpieGrantGateways, MagpieGrantProviders, provider_id
 from mobe.core.runtime.agent.desired_state import ServiceGrantOrigin
 from mobe.core.runtime.ports import ModelProviderError
 
@@ -181,3 +182,165 @@ def test_withdraw_without_a_readable_answer_is_unknown(result):
     management.request = lambda path, body=None: result if path == "provider/delete" else original(path, body)
     with pytest.raises(ModelProviderError, match="^outcome_unknown$"):
         MagpieGrantProviders(management).withdraw(ORIGIN)
+
+
+KEY = ("org-a", "grantor-b", "grant-c")
+
+
+def ledger_rows(path):
+    return json.loads(path.read_text())["owned"] if path.exists() else None
+
+
+def gateways(management, tmp_path):
+    return MagpieGrantGateways(management, tmp_path / "state" / "gateway-ledger.json")
+
+
+def never_held(origin):
+    raise AssertionError(f"held asked for {origin}")
+
+
+def test_ownership_is_recorded_before_the_provider_is_saved(tmp_path):
+    management = Management()
+    ledger = tmp_path / "state" / "gateway-ledger.json"
+    original = management.request
+
+    def request(path, body=None):
+        if path == "provider/save":
+            assert ledger_rows(ledger) == [list(KEY)]
+        return original(path, body)
+
+    management.request = request
+    assert gateways(management, tmp_path).reconcile({ORIGIN: MAPPING}, never_held) == {KEY: "ready"}
+    assert management.rows == [owned()]
+    assert ledger_rows(ledger) == [list(KEY)]
+    assert ledger.stat().st_mode & 0o777 == 0o600
+
+
+def test_ledger_that_cannot_be_opened_applies_nothing(tmp_path):
+    management = Management()
+    (tmp_path / "state").write_text("not a directory")
+    assert gateways(management, tmp_path).reconcile({ORIGIN: MAPPING}, never_held) == {KEY: "unavailable"}
+    assert management.calls == []
+
+
+def test_ledger_that_cannot_be_written_applies_nothing(tmp_path, monkeypatch):
+    management = Management()
+    ledger = tmp_path / "state" / "gateway-ledger.json"
+    writes = []
+
+    def refuse(path, data):
+        writes.append(path)
+        raise PermissionError(path)
+
+    monkeypatch.setattr("mobe.core.edge.adapters.provider.magpie.grants.write_private_file_atomic", refuse)
+    assert gateways(management, tmp_path).reconcile({ORIGIN: MAPPING}, never_held) == {KEY: "unavailable"}
+    assert writes == [ledger]
+    assert management.calls == []
+    assert not ledger.exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["{", "[]", '{"version": 2, "owned": []}', '{"version": 1, "owned": [["a", "b"]]}', '{"version": 1, "owned": [["a", "b", 3]]}', '{"version": 1}'],
+    ids=["broken", "list", "version", "short-row", "number", "no-rows"],
+)
+def test_unreadable_ledger_touches_nothing(tmp_path, text):
+    management = Management(owned())
+    ledger = tmp_path / "state" / "gateway-ledger.json"
+    ledger.parent.mkdir(mode=0o700)
+    ledger.write_text(text)
+    ledger.chmod(0o600)
+    assert gateways(management, tmp_path).reconcile({ORIGIN: MAPPING}, never_held) == {KEY: "unavailable"}
+    assert gateways(management, tmp_path).reconcile({}, never_held) == {}
+    assert management.calls == []
+    assert ledger.read_text() == text
+
+
+def test_nothing_wanted_and_nothing_owned_asks_nothing(tmp_path):
+    management = Management(owned())
+    assert gateways(management, tmp_path).reconcile({}, never_held) == {}
+    assert management.calls == []
+    assert not (tmp_path / "state").exists()
+
+
+def test_a_pending_mapping_deactivates_the_owned_provider(tmp_path):
+    management = Management()
+    first = gateways(management, tmp_path)
+    first.reconcile({ORIGIN: MAPPING}, never_held)
+    assert first.reconcile({ORIGIN: "pending"}, never_held) == {KEY: "pending"}
+    assert management.rows == []
+    assert ledger_rows(tmp_path / "state" / "gateway-ledger.json") == []
+    management.calls.clear()
+    assert first.reconcile({ORIGIN: "pending"}, never_held) == {KEY: "pending"}
+    assert management.calls == []
+
+
+def test_after_a_restart_a_grant_no_longer_wanted_is_withdrawn(tmp_path):
+    management = Management()
+    gateways(management, tmp_path).reconcile({ORIGIN: MAPPING}, never_held)
+    asked = []
+
+    def held(origin):
+        asked.append((origin.org, origin.grantor, origin.grant_id))
+        return False
+
+    assert gateways(management, tmp_path).reconcile({}, held) == {KEY: "removed"}
+    assert asked == [KEY]
+    assert management.rows == []
+    assert ledger_rows(tmp_path / "state" / "gateway-ledger.json") == []
+
+
+def test_a_grant_that_cannot_be_read_now_keeps_its_provider(tmp_path):
+    management = Management()
+    gateways(management, tmp_path).reconcile({ORIGIN: MAPPING}, never_held)
+    management.calls.clear()
+    assert gateways(management, tmp_path).reconcile({}, lambda origin: True) == {KEY: "held"}
+    assert management.calls == []
+    assert management.rows == [owned()]
+    assert ledger_rows(tmp_path / "state" / "gateway-ledger.json") == [list(KEY)]
+
+
+def test_a_withdrawal_that_does_not_read_back_stays_pending_and_is_retried(tmp_path):
+    management = Management()
+    gateways(management, tmp_path).reconcile({ORIGIN: MAPPING}, never_held)
+    management.delete_keeps = True
+    assert gateways(management, tmp_path).reconcile({}, lambda origin: False) == {KEY: "withdrawing"}
+    assert ledger_rows(tmp_path / "state" / "gateway-ledger.json") == [list(KEY)]
+    management.delete_keeps = False
+    assert gateways(management, tmp_path).reconcile({}, lambda origin: False) == {KEY: "removed"}
+    assert management.rows == []
+
+
+def test_a_deactivation_that_does_not_read_back_keeps_ownership(tmp_path):
+    management = Management()
+    gateways(management, tmp_path).reconcile({ORIGIN: MAPPING}, never_held)
+    management.delete_keeps = True
+    assert gateways(management, tmp_path).reconcile({ORIGIN: "pending"}, never_held) == {KEY: "withdrawing"}
+    assert ledger_rows(tmp_path / "state" / "gateway-ledger.json") == [list(KEY)]
+
+
+def test_an_edited_provider_is_released_not_deleted(tmp_path):
+    management = Management()
+    gateways(management, tmp_path).reconcile({ORIGIN: MAPPING}, never_held)
+    management.rows = [owned(name="Mine now")]
+    assert gateways(management, tmp_path).reconcile({}, lambda origin: False) == {KEY: "conflict"}
+    assert management.rows == [owned(name="Mine now")]
+    assert ledger_rows(tmp_path / "state" / "gateway-ledger.json") == []
+
+
+def test_a_foreign_provider_under_our_id_is_never_claimed(tmp_path):
+    management = Management(owned(name="Mine"))
+    assert gateways(management, tmp_path).reconcile({ORIGIN: MAPPING}, never_held) == {KEY: "conflict"}
+    assert management.rows == [owned(name="Mine")]
+    assert ledger_rows(tmp_path / "state" / "gateway-ledger.json") == []
+    assert gateways(management, tmp_path).reconcile({}, never_held) == {}
+
+
+def test_an_unknown_save_keeps_ownership_for_the_next_pass(tmp_path):
+    management = Management()
+    management.save_result = {"providers": None}
+    assert gateways(management, tmp_path).reconcile({ORIGIN: MAPPING}, never_held) == {KEY: "unavailable"}
+    assert ledger_rows(tmp_path / "state" / "gateway-ledger.json") == [list(KEY)]
+    management.save_result = None
+    assert gateways(management, tmp_path).reconcile({ORIGIN: MAPPING}, never_held) == {KEY: "ready"}
+    assert management.rows == [owned()]

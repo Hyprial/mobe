@@ -470,3 +470,27 @@ def test_withdrawn_events_name_the_grant_without_private_material(world: dict[st
         "service.grant.withdrawn",
     }
     assert [row["reason"] for row in world["events"].of("service.grant.withdrawn")] == ["revoked"]
+
+
+@pytest.mark.parametrize("read_step", ["fingerprint", "documents"])
+def test_directory_read_failure_still_expires_only_the_lapsed_grant(world, monkeypatch, read_step):
+    from mobe.core.domain.cells.service_grants.consumer import maintenance
+
+    deadline = world["clock"]() + 1000
+    grants = alice(world)
+    grants.grant(org=ORG, port=PORT, device="bob/device-b", name="short", expires_at_ms=deadline)
+    grants.grant(org=ORG, port=OTHER_PORT, device="bob/device-b", name="lasting")
+    source = consumer(world)
+    source.refresh()
+    assert {row.name for row in source.entries()} == {"short", "lasting"}
+
+    def unavailable(*_args):
+        raise OrgFsError("unavailable", {})
+
+    if read_step == "fingerprint":
+        monkeypatch.setattr(maintenance, "_fingerprint", unavailable)
+    else:
+        monkeypatch.setattr(source, "_load", unavailable)
+    world["clock"].value = deadline
+    source.refresh()
+    assert {row.name for row in source.entries()} == {"lasting"}

@@ -6,26 +6,26 @@ must not capture a home whose owner the daemon itself resolves: ``MOBE_OWNER``
 first, then ``settings.json`` (``identity_record``).  Both homes are started,
 inspected and stopped through the real CLI.
 
-After same-account logout, re-login, and restart, the home holds its existing
-agents and one user agent for that owner.  The daemon ensures it on its own
-thread after each start, so the test waits until ``ps`` reports
-``userAgent.state == "present"`` (bounded) before it reads any listing: a
-default ``agent list`` read earlier would hide nothing and prove nothing.  Only
-then does it check that the default listing carries no user agent row and that
-the two runs' default listings agree.
+A fresh home and a home containing the installed owner Agent both keep their
+ordinary Agent across same-account login and restart. The raw registry and an
+explicit IPC lookup distinguish hidden historical data from the CLI inventory.
 """
 
 from __future__ import annotations
 
 import json
 import signal
+import sqlite3
 import time
+from contextlib import closing
+from pathlib import Path
 
 import pytest
 
+from mobe.core.domain.cells.kinds.agent import AgentRegistry
 from mobe.daemon import DaemonStateOwnershipFence
 from mobe.core.domain.cells.user_agent import USER_AGENT_NAME
-from mobe.kernel import ipc_errors
+from mobe.kernel import RequestPortError, ipc_errors
 
 from .conftest import pytestmark  # noqa: F401
 
@@ -129,41 +129,42 @@ def test_an_owned_start_that_is_stopped_exits_and_never_opens_bootstrap(lifecycl
     lifecycle.assert_nothing_left(child.pid)
 
 
-def _agent_view(listing):
-    return sorted((item["agentId"], item["owner"]) for item in listing["agents"])
-
-
-def _wait_user_agent_present(lifecycle, budget=30.0):
-    deadline = time.monotonic() + budget
-    while True:
-        block = lifecycle.call("ps").get("userAgent") or {}
-        if block.get("state") == "present" or time.monotonic() >= deadline:
-            assert block.get("state") == "present", block
-            return block
-        time.sleep(0.2)
-
-
-def _default_listing(lifecycle):
+def _operator_agent_inventory(lifecycle, *, expect_owner_agent):
+    database = lifecycle.state / "agents.sqlite3"
+    assert database.is_file()
+    if expect_owner_agent:
+        deadline = time.monotonic() + 30
+        while USER_AGENT_NAME not in AgentRegistry.local_names(database) and time.monotonic() < deadline:
+            time.sleep(0.2)
     code, listing = lifecycle.cli_json("agent", "list", "--json")
     assert code == 0 and listing["ok"] is True, listing
-    assert not [row for row in listing["agents"]
-                if row.get("userAgent") or row.get("actor") == USER_AGENT_NAME], listing
-    return listing
+    regular, = listing["agents"]
+    assert (regular["actor"], regular["owner"]) == ("firstowner", LOGIN_OWNER)
+    assert not regular.get("userAgent")
+    assert "userAgent" not in lifecycle.call("ps")
+    names = AgentRegistry.local_names(database)
+    if expect_owner_agent:
+        assert names == {"firstowner", USER_AGENT_NAME}
+        owner_agent = lifecycle.call("agent.get", {"name": USER_AGENT_NAME})["agent"]
+        assert owner_agent["userAgent"] is True and owner_agent["owner"] == LOGIN_OWNER
+        return regular["agentId"], owner_agent["agentId"]
+    assert names == {"firstowner"}
+    with pytest.raises(RequestPortError) as absent:
+        lifecycle.call("agent.get", {"name": USER_AGENT_NAME})
+    assert absent.value.code == ipc_errors.AGENT_NOT_FOUND
+    return regular["agentId"], None
 
 
-def _user_agent_rows(lifecycle, budget=30.0):
-    deadline = time.monotonic() + budget
-    while True:
-        code, listing = lifecycle.cli_json("agent", "list", "--include-user-agent", "--json")
-        assert code == 0 and listing["ok"] is True, listing
-        rows = [item for item in listing["agents"] if item.get("userAgent") is True]
-        if rows or time.monotonic() >= deadline:
-            return rows
-        time.sleep(0.2)
-
-
-def test_same_account_logs_in_to_the_same_process_after_an_owned_logout_preserving_agents(lifecycle):
+@pytest.mark.parametrize(("installed", "expect_owner_agent"), [(False, False), (True, True)])
+def test_same_account_logs_in_to_the_same_process_after_an_owned_logout_preserving_agents(
+    lifecycle, installed, expect_owner_agent,
+):
     _write_login_owned_settings(lifecycle)
+    if installed:
+        lifecycle.state.mkdir(parents=True, mode=0o700, exist_ok=True)
+        fixture = Path(__file__).resolve().parents[2] / "fixtures/user_cell/uc01/owner-agent.sql"
+        with closing(sqlite3.connect(lifecycle.state / "agents.sqlite3")) as connection:
+            connection.executescript(fixture.read_text(encoding="utf-8"))
     child = lifecycle.spawn()
     serving = lifecycle.serving(child)
     assert serving["owner"] == LOGIN_OWNER
@@ -179,10 +180,10 @@ def test_same_account_logs_in_to_the_same_process_after_an_owned_logout_preservi
     assert again["pid"] == child.pid and again["owner"] == LOGIN_OWNER
     settings = json.loads((lifecycle.home / "settings.json").read_text())
     assert settings["owner"] == LOGIN_OWNER
-    _wait_user_agent_present(lifecycle)
-    agents = _default_listing(lifecycle)
-    [user_agent] = _user_agent_rows(lifecycle)
-    assert user_agent["owner"] == LOGIN_OWNER, user_agent
+    inventory = _operator_agent_inventory(lifecycle, expect_owner_agent=expect_owner_agent)
+    assert inventory[0] == created["agent"]["agentId"]
+    if installed:
+        assert inventory[1] == "a.hho4425euizihop7465qfgtq7u"
     assert child.poll() is None, lifecycle.child_log(child)
 
     child.send_signal(signal.SIGTERM)
@@ -192,13 +193,7 @@ def test_same_account_logs_in_to_the_same_process_after_an_owned_logout_preservi
     fresh = lifecycle.spawn()
     fresh_ping = lifecycle.serving(fresh)
     assert fresh_ping["owner"] == LOGIN_OWNER
-    _wait_user_agent_present(lifecycle)
-    fresh_agents = _default_listing(lifecycle)
-    assert _agent_view(agents) == _agent_view(fresh_agents)
-    user_agents = _user_agent_rows(lifecycle)
-    assert [(row["agentId"], row["owner"]) for row in user_agents] == [
-        (user_agent["agentId"], LOGIN_OWNER)
-    ], user_agents
+    assert _operator_agent_inventory(lifecycle, expect_owner_agent=expect_owner_agent) == inventory
     fresh.send_signal(signal.SIGTERM)
     assert fresh.wait(timeout=90) == 0, lifecycle.child_log(fresh)
     lifecycle.assert_nothing_left(fresh.pid)

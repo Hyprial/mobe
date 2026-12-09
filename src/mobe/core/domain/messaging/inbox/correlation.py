@@ -48,13 +48,27 @@ def _require_selectors(*values: str) -> None:
 
 
 def correlated_request(
-    connection: sqlite3.Connection, *, sender: str, recipient: str, operation_key: str,
+    connection: sqlite3.Connection, *, recipient: str, operation_key: str,
+    sender: str | None = None, request_message_id: str | None = None,
 ) -> CorrelatedRequest | None:
     """The unique accepted single-target request carrying this send key."""
 
+    if request_message_id is not None:
+        _require_selectors(request_message_id, recipient, operation_key)
+        if sender is not None:
+            raise ValueError("select a request by sender or by bound message ID")
+        original = connection.execute(
+            "SELECT sender FROM sender_copies WHERE message_id=? AND recipient=?",
+            (request_message_id, recipient),
+        ).fetchone()
+        if original is None:
+            return None
+        sender = original[0]
     _require_selectors(sender, recipient, operation_key)
     accepted = key_lookup_send(connection, sender=sender, operation_key=operation_key)
     if accepted.get("status") != "accepted":
+        return None
+    if request_message_id is not None and accepted["messageId"] != request_message_id:
         return None
     row = connection.execute(
         "SELECT recipient FROM sender_copies WHERE message_id=? AND sender=?",

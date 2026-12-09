@@ -271,3 +271,26 @@ def test_credential_port_offers_mint_and_not_refresh() -> None:
     assert callable(getattr(IdentityCredentialPort, "mint_org_join_proof", None))
     assert callable(getattr(IdentityCredentialService, "mint_org_join_proof", None))
     assert not hasattr(IdentityCredentialPort, "refresh_access_token")
+
+
+@pytest.mark.parametrize("logout", [False, True], ids=["same-account-relogin", "logout"])
+def test_proof_cannot_be_handed_off_after_login_changes(tmp_path: Path, logout: bool) -> None:
+    from mobe.identity import IdentityCredential, write_identity_credential
+
+    org = org_errors()
+    with MintingIssuer() as issuer:
+        home = seed_home(tmp_path, issuer.issuer, generation=3)
+        proof = mint(home, issuer=issuer.issuer, keys=issuer.keys())
+        path = home / "secrets" / "login.json"
+        if logout:
+            path.unlink()
+        else:
+            write_identity_credential(
+                IdentityCredential(1, issuer.issuer, "fixture-relogin", "2026-12-01T00:00:00+00:00", 4), path
+            )
+        sink = io.BytesIO()
+        with pytest.raises(org.NotLoggedIn if logout else org.PrincipalMismatch):
+            proof.write_to(sink)
+        assert sink.getvalue() == b""
+        with pytest.raises(org.ProofConsumed):
+            proof.write_to(sink)

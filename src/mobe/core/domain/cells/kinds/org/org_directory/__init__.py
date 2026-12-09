@@ -14,7 +14,6 @@ from mobe.core.domain.cells.kinds.org.org_directory.invite import (
     decode_invite,
     encode_invite,
     invite_deep_link,
-    invite_https_url,
 )
 from mobe.core.domain.cells.kinds.org.org_directory.invite import (
     JoinIdentityError,
@@ -105,7 +104,6 @@ __all__ = [
     "default_role_grants_document",
     "encode_invite",
     "invite_deep_link",
-    "invite_https_url",
     "validate_oidc_join",
     "is_org_acl_space",
     "is_org_directory_space",

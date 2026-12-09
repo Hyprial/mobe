@@ -103,6 +103,11 @@ Decision record (org authority listing, 2026-11-06)
   forwarding sidecar or its authority metadata was unavailable. The field is a
   presentation input for guarding destructive actions, never an authorization
   grant. A sidecar read failure degrades this one field and keeps the org row.
+
+Decision record (retire hosted invite short link, 2026-12-09)
+- The hosted invite short-link service is offline; ``org.invite`` returns the
+  ``ipc_org_invite`` long-link fields only and no longer declares ``short`` or
+  ``shortLinkReason``.
 """
 
 from __future__ import annotations

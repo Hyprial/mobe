@@ -24,6 +24,13 @@ a missing local identity.  Reauthentication is one narrow non-bootstrap permit
 bound to the observed snapshot and run under the home identity transaction lock;
 a different owner, mode or issuer is refused, and a failed attempt leaves the
 local identity in place.  Nothing here invents an owner.
+
+Decision: logout revocation (t1rd and t257 rulings 2026-12-08).  A logout that
+will remove login-owned artifacts is accepted with ``issuerRevocation``
+``attempted``; the identity service then revokes the refresh token, taking the
+identity lock itself, and the outcome is durable before the removal.  A logout
+``operationKey`` replayed from another generation returns its existing receipt
+without a second revocation, removal or stop request (KP-274).
 """
 
 from __future__ import annotations
@@ -54,7 +61,7 @@ from mobe.identity import (
     read_onboarding_subject,
     read_settings_username,
 )
-from mobe.kernel import ipc_errors
+from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 from mobe.core.app.onboarding.first_run import first_run_status
 from mobe.core.app.onboarding.lifecycle.identity import (
@@ -85,7 +92,6 @@ from mobe.core.edge.api.request_catalog.onboarding.state import (
     status_snapshot,
 )
 
-from .errors import OnboardingGatewayError
 from .lifecycle import (
     SERVING_PERMIT_SECONDS,
     LogoutArtifactPort,
@@ -98,6 +104,7 @@ from .lifecycle import (
     _cancel_result,
     _logout_operation,
     _logout_result,
+    logout_issuer_revocation,
 )
 from .lifecycle.relogin import (
     _DEFAULT_INTERVAL_SECONDS as _DEFAULT_INTERVAL_SECONDS,
@@ -349,6 +356,8 @@ class ServingOnboardingGateway:
         self._device_reader = device_reader
         self._journal_reader = journal_reader
         self._transport = transport
+        self._profile_resolver = profile_resolver
+        self._identity_factory = identity_factory
         self._credential = "unverified"
         self._logout_artifacts: LogoutArtifactPort = (
             logout_artifacts
@@ -597,8 +606,14 @@ class ServingOnboardingGateway:
         operation_id = uuid4().hex
         with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
             accepted = self._operations.begin_logout(
-                effective, operation_key, operation_id, uuid4().hex
+                effective,
+                operation_key,
+                operation_id,
+                uuid4().hex,
+                issuer_revocation="attempted" if preview.present else None,
             )
+        if accepted.operation_id != operation_id:
+            return _logout_result(accepted)
         if not preview.present:
             # Nothing login-owned is left: complete without stopping or removing.
             with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
@@ -606,6 +621,17 @@ class ServingOnboardingGateway:
                     effective, accepted.operation_id, "completed", ()
                 )
             return _logout_result(completed)
+        revocation = logout_issuer_revocation(
+            self._identity_factory,
+            home=self._home,
+            profile_resolver=self._profile_resolver,
+            transport=self._transport,
+            lock_held=False,
+        )
+        with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
+            self._operations.record_logout_revocation(
+                effective, accepted.operation_id, revocation
+            )
         try:
             removed = tuple(self._logout_artifacts.remove(self._home))
         except LogoutPartialRemoval as error:

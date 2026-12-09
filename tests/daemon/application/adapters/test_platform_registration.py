@@ -12,8 +12,8 @@ from tests.daemon.application.adapters.test_daemon_adapter_reload import _applic
 
 
 @pytest.fixture
-def registration_app(tmp_path):
-    app = _application(tmp_path)
+def registration_app(tmp_path, actor_host):
+    app = _application(tmp_path, actor_host=actor_host)
     try:
         yield app
     finally:

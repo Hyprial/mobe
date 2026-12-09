@@ -3,6 +3,11 @@
 #   run under apply_private_umask(0o077), so redundant inner os.chmod / 0o077
 #   platform-branched mode checks are removed while symlink/reparse/non-regular
 #   file rejections remain and directory fsync delegates to manysys.fsync_directory.
+# Decision record (logout revocation, t1rd 2026-12-08):
+# - A logout record may carry issuerRevocation (the internal "attempted" or a
+#   public result); it is written only when set, so older records round-trip.
+#   An older daemon rejects a journal that has it (the closed field set fails
+#   closed), which the PR states.
 """Private durable journal for M2 onboarding operation receipts.
 
 Decision: gui-m2-operation-receipts-20261105.  The journal stores only public
@@ -85,6 +90,7 @@ _RECORD_FIELDS = frozenset(
 # everything").
 _RECORD_FIELDS_WITH_REMOVED = _RECORD_FIELDS | {"removed"}
 _RECORD_FIELDS_WITH_ERROR = _RECORD_FIELDS | {"error"}
+_RECORD_FIELDS_WITH_REVOCATION = _RECORD_FIELDS_WITH_REMOVED | {"issuerRevocation"}
 _SURFACE_FIELDS = frozenset(
     {
         "homeBinding",
@@ -396,6 +402,7 @@ def _decode_record(
         _RECORD_FIELDS,
         _RECORD_FIELDS_WITH_REMOVED,
         _RECORD_FIELDS_WITH_ERROR,
+        _RECORD_FIELDS_WITH_REVOCATION,
     ):
         raise _corrupt("operation journal record fields do not match the local format")
     operation_id = _bounded_id(raw["operationId"], "operation id")
@@ -453,18 +460,22 @@ def _decode_record(
             )
     removed = _decode_removed(raw.get("removed"), kind)
     error = _decode_error(raw.get("error"), kind, state)
-    record = OperationRecord(
-        operation_id=operation_id,
-        operation_key=operation_key,
-        kind=kind,
-        surface=surface,
-        state=state,
-        receipt_id=receipt_id,
-        account_owner=account_owner,
-        cancelable=cancelable,
-        removed=removed,
-        error=error,
-    )
+    try:
+        record = OperationRecord(
+            operation_id=operation_id,
+            operation_key=operation_key,
+            kind=kind,
+            surface=surface,
+            state=state,
+            receipt_id=receipt_id,
+            account_owner=account_owner,
+            cancelable=cancelable,
+            removed=removed,
+            error=error,
+            issuer_revocation=raw.get("issuerRevocation"),
+        )
+    except OnboardingStateError as failure:
+        raise _corrupt("operation journal issuer revocation is invalid") from failure
     return record, (operation_id, *writer), (operation_id, *controller)
 
 
@@ -734,6 +745,11 @@ def _encode_record(
         "controllerBirth": controller[1],
         **({"removed": list(record.removed)} if record.kind == "logout" else {}),
         **({"error": record.error.as_dict()} if record.error is not None else {}),
+        **(
+            {"issuerRevocation": record.issuer_revocation}
+            if record.issuer_revocation is not None
+            else {}
+        ),
     }
 
 

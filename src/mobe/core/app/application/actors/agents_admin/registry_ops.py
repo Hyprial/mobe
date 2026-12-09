@@ -1,12 +1,4 @@
-# Decision record (UA1b, 2026-11-18; UA1c; UA1f): ``agent.list`` hides this
-# machine's user agent by default, so a user who created no agents still gets
-# an empty list; ``includeUserAgent: true`` (read with ``is True`` like
-# ``excludeWf``) adds its row, marked ``userAgent: true``.  It is never in
-# ``agentsWithoutRoutine`` (it has no model, so it is never offered a routine)
-# nor in the ``inactiveSince`` cleanup listing (it is never active and can
-# never be destroyed), opt-in or not.  ``agent.get`` by name answers it, and
-# the whole-node ``agent.home-census`` leaves it out unless its ``actor``
-# selector names it.
+# Directory and routine discovery exclude the owner agent by default. Explicit lookups retain its record.
 """Agent administration: registry verbs, migration, destroy/stop and the daemon-internal runtime-launch custody."""
 from __future__ import annotations
 import contextlib
@@ -445,29 +437,23 @@ class _AgentRegistryOpsMixin:
                 from mobe.core.domain.cells.user_agent.naming import is_user_agent
 
                 agents = []
-                visible_actors: list[str] = []
-                user_agents: set[str] = set()
+                routine_candidates: list[str] = []
                 for agent in self.agents.list():
                     if is_user_agent(agent):
-                        if params.get("includeUserAgent") is not True:
-                            continue
-                        user_agents.add(agent.uri)
+                        continue
                     if params.get("excludeWf") is True and agent.actor.startswith("wf-"):
                         continue
                     hints = self._agent_session_domains.agent.read_activity_hints(
                         agent.actor
                     ).to_payload()
-                    if inactivity_filter is not None and (
-                        agent.uri in user_agents
-                        or not self._agent_is_inactive(
-                            agent,
-                            now_ms=inactivity_filter[0],
-                            threshold_ms=inactivity_filter[1],
-                        )
+                    if inactivity_filter is not None and not self._agent_is_inactive(
+                        agent,
+                        now_ms=inactivity_filter[0],
+                        threshold_ms=inactivity_filter[1],
                     ):
                         continue
                     agents.append(self._agent_status_json(agent, activity_hints=hints))
-                    visible_actors.append(agent.uri)
+                    routine_candidates.append(agent.uri)
                 bound_actors = {
                     self._routine_actor_key(binding)
                     for routine in (
@@ -483,9 +469,8 @@ class _AgentRegistryOpsMixin:
                     "agents": agents,
                     "agentsWithoutRoutine": [
                         actor
-                        for actor in visible_actors
+                        for actor in routine_candidates
                         if self._routine_actor_key(actor) not in bound_actors
-                        and actor not in user_agents
                     ],
                 }
         if method == "agent.home-census":

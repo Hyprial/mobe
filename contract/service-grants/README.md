@@ -44,7 +44,13 @@ directory/service-grants/<owner>/<grantId>.json
 
 `<owner>` is the grantor's bare owner name, the same value as the owner segment
 of `directory/devices/<owner>/...`; never a `user:<owner>` principal. The file
-name is the document's `grantId` plus `.json`.
+name is the document's `grantId` plus `.json`. That path and a registered device
+row do not authenticate the grantor. For creation and renewal, the daemon
+checks its serving issuer and subject against the active OIDC account and the
+pinned home account. A missing or inconsistent binding refuses the operation
+with `SERVICE_NOT_AUTHORIZED` before credential access or a grant write. This
+check does not establish the Org seat or a remote writer's identity. It is not
+a prerequisite for listing grants or explicitly revoking an existing grant.
 
 Every object is closed: a document with a missing or an extra key, at any
 level, is invalid and skipped alone (other documents are still read). The
@@ -117,7 +123,11 @@ Meaning:
   store stays at version 1) and is never sent to the sidecar. A stored record
   with an unknown kind is listed under `rejected` and is neither served nor
   replayed. Changing the kind of an exposed port requires `network.unexpose`
-  first.
+  first. A `model-gateway` exposure must set `proxyProtocol: "none"`: with
+  `"v2"`, or with `proxyProtocol` omitted (the default is `"v2"`),
+  `network.expose` returns `MODEL_GATEWAY_PROXY_UNSUPPORTED` before the sidecar
+  is called, because Magpie answers a connection that starts with a PROXY v2
+  header with HTTP 400.
 - **Grants on an exposure kind**: `service.grant` reads the exposure record of
   the requested port before the org directory. No record (or one the store
   rejected) returns `SERVICE_NOT_REGISTERED`. A record without `kind` is a
@@ -142,8 +152,30 @@ Meaning:
   `credential-cleared`). The grant is still offered to service-connect like
   any other, and its `auth` text says that no Key is kept. `service.grants`
   rows show `kind=model-gateway` as their last field.
+- **Managed provider on the recipient**: after each scheduled service-connect
+  reconcile, the recipient keeps one provider in this user's Magpie gateway
+  per effective model-gateway grant whose mapping is listening. Its id and
+  name are both `mobe-grant-` plus the first 24 lowercase hex digits of the
+  SHA-256 of the JSON array `[org, grantor, grantId]` written with `", "`
+  between items and non-ASCII escaped (unlike the compact form of Key entry
+  names); it has no preset and
+  no key, and its `chat` is `http://127.0.0.1:<actualPort>/v1`. Nothing is
+  asked of Magpie before the consumer's first complete refresh, or when no
+  model-gateway grant is wanted and none is owned. A grant that is effective
+  without a listening mapping has its provider withdrawn until the mapping
+  listens again. A provider whose grant no longer derives an entry (revoked,
+  expired, left org, unexposed, device row gone or contested) is withdrawn,
+  except while the grant is only unreadable: its org cannot be read, its
+  grantor is over a read limit, or its device body is pending. Ownership is
+  recorded in the ledger before the first save and released only after a
+  withdrawal reads back absent; a restart reconciles from the grant snapshot
+  and the ledger. An object under the id that is not exactly what the daemon
+  wrote is a conflict: it is neither changed nor deleted, and the daemon
+  stops managing it. Providers are not withdrawn when the daemon stops.
 - **Unexpose**: `network.unexpose` revokes this device's effective grants for
-  the port after the port is removed. The result is
+  the port after the port is removed. Each automatic revocation and cleanup write
+  requires the original grantor binding. If it changes, prior revocations stand
+  and the remaining effective grants are reported as unrevoked. The result is
   `{port, removed: true, unrevoked}`; `unrevoked` lists each grant the
   revocation could not revoke as `{org, grantId, code}`, with `grantId` null
   when an org's grants could not be listed and `org` `*` when the whole step
@@ -294,6 +326,7 @@ ciphertext, plaintext, or a parser or directory error text. Component is
 | `service.grant.withdrawn` | info | `org, grantId, grantor, reason` | recipient, once when a grant's Key is withdrawn or it stops being offered to service-connect. A pending Key withdrawal delays the event until cleanup is settled. A missing Key or an owner replacement also settles cleanup. |
 | `service.grant.scan_limited` | warn | `org, phase, reason`, plus `grantor` for a per-grantor limit | recipient; `periodic`: when a limit starts or its reason changes; `startup`: once per check, so up to once every 60 s while service-connect is not running |
 | `service.grant.recheck_failed` | warn | `errorType` | recipient, an activation recheck failed |
+| `service.grant.gateway.state` | info, or warn for the states marked warn below | `org, grantor, grantId, state` | recipient, when the managed provider of a model-gateway grant changes state; not repeated while the state stays the same |
 | `service.grant.key_unavailable` | warn | `org, port, grantId, recipient, reason` | exposing side; once per `(org, grantId, reason)` until it changes or recovers |
 | `service.grant.directory_unavailable` | warn | `org` (empty for `orgs`), `step` | exposing side; once per `(org, step)` until it recovers |
 | `service.grant.roster_unreadable` | warn | `code` | exposing side |
@@ -344,6 +377,18 @@ daemon was stopped is not.
 | `grant-removed` | the grant document is gone |
 | any `service.grant.rejected` code | the grant now fails that check (for example `device-conflict`) |
 
+`service.grant.gateway.state.state`:
+
+| State | Level | Meaning |
+| --- | --- | --- |
+| `ready` | info | the provider points at the listening mapping |
+| `pending` | info | the grant is effective but has no listening mapping; any provider was withdrawn |
+| `removed` | info | the grant no longer derives an entry; the provider was withdrawn |
+| `held` | info | the grant is only unreadable now; the provider is kept as it is |
+| `unavailable` | warn | the ledger cannot be read or written, or Magpie failed or gave an unknown outcome; retried next pass |
+| `withdrawing` | warn | a withdrawal failed or still reads back present; ownership is kept and it is retried |
+| `conflict` | warn | the object under the id is not the daemon's; ownership is released and nothing is changed |
+
 `service.grant.scan_limited`: `phase` is `startup` or `periodic`; `reason` is
 `documents`, `bytes` (per grantor, with `grantor`), `grantors` or `deadline`
 (whole org).
@@ -379,6 +424,7 @@ or `unscheduled`.
 | --- | --- | --- |
 | `secrets/providers/grant.<52 lowercase base32>.json` | 0600 | user-provider entry with field `KEY` |
 | `state/service-grants/consumer-ledger.json` | 0600 | which entries and connections this daemon derived from which grant, with digests only (never the key) |
+| `state/service-grants/gateway-ledger.json` | 0600 | `{"version": 1, "owned": [[org, grantor, grantId], ...]}`: the model-gateway grants whose managed provider may exist in Magpie; no key. An unreadable ledger changes nothing in Magpie |
 
 The entry name prefix `grant.` and the field name `KEY` are fixed. For a new
 entry, the suffix is the unpadded lowercase Base32 SHA-256 of the compact JSON

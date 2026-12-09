@@ -14,10 +14,15 @@ identity out of the request parameter domain before any handler runs.
 The MRO line that adds this mixin to ``DaemonApplication`` is a public-line
 (contract/assembly) edit.  Here the mixin is deliberately independent of the
 concrete port and of the runtime.
+
+Decision: step 4 OIDC client merge (t1rd 2026-12-08, Q2).  The serving port's
+issuer transport is ``issuer_transport(os.environ)``, the shared proxy rule
+that the promoted install, the bootstrap dispatcher and the CLI refresh use too.
 """
 
 from __future__ import annotations
 
+import os
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -27,7 +32,6 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 
-from .errors import OnboardingGatewayError
 
 _EXACT_PAIRS = frozenset(
     {("bootstrap", "local-bootstrap"), ("serving", "local-gui")}
@@ -207,7 +211,10 @@ class _OnboardingAssemblyMixin:
             ServingOnboardingGateway,
             startup_decision,
         )
+        from mobe.core.app.application.onboarding.service import default_profile_resolver
         from mobe.core.app.onboarding.operations import OperationService
+        from mobe.core.app.configuration.network_profile import issuer_transport
+        from mobe.identity import IdentityCredentialService
 
         if self._onboarding_port is not None:
             port = self._onboarding_port
@@ -218,12 +225,16 @@ class _OnboardingAssemblyMixin:
         decision = startup_decision(home=self.mobe_home)
         if decision.mode != "serving":
             return
+        transport = issuer_transport(os.environ)
         service = OperationService.open(self.state_dir / "onboarding")
         gateway = ServingOnboardingGateway(
             operations=service,
             home=self.mobe_home,
             state_dir=self.state_dir,
             request_stop=lambda: self._request_stop("auth-logout"),
+            profile_resolver=default_profile_resolver,
+            identity_factory=IdentityCredentialService,
+            transport=transport,
         )
         gateway.first_run_attempt = self._first_run_attempt_port(gateway, service.root)
         self.install_onboarding(gateway)
@@ -237,6 +248,7 @@ class _OnboardingAssemblyMixin:
         )
         from mobe.core.app.application.onboarding.first_run.selection import (
             agent_selection_reader,
+            bound_request_sender,
             current_attempt_reader,
             login_epoch_reader,
             reply_reader,
@@ -266,6 +278,7 @@ class _OnboardingAssemblyMixin:
             send_binding=lambda sender, recipient, conversation, key: send_binding_reader(
                 getattr(self, "_inbox", None)
             )(sender, recipient, conversation, key),
+            original_sender=lambda attempt: bound_request_sender(self._inbox, attempt),
             reply_for=lambda sender, recipient, request, conversation: reply_reader(
                 getattr(self, "_inbox", None)
             )(sender, recipient, request, conversation),
@@ -280,7 +293,6 @@ class _OnboardingAssemblyMixin:
 
 
 __all__ = [
-    "OnboardingGatewayError",
     "_OnboardingAssemblyMixin",
     "admitted_onboarding_context",
     "current_onboarding_context",

@@ -36,7 +36,11 @@ def test_the_session_flow_over_the_local_daemon_transport_validates_against_the_
     tmp_path, monkeypatch
 ) -> None:
     daemon = world(tmp_path, monkeypatch, phase="bootstrap")
-    daemon.handlers["onboarding.status"] = lambda params: BOOTSTRAP_STATUS
+    daemon.handlers["onboarding.status"] = lambda params: (
+        BOOTSTRAP_STATUS
+        if daemon.phase == "bootstrap"
+        else {**BOOTSTRAP_STATUS, "phase": daemon.phase, "authenticated": True, "owner": daemon.owner}
+    )
     local = open_local(tmp_path)
     first = local.config
     held = HoldsTheAnswer(local.transport)

@@ -14,8 +14,7 @@ Decisions recorded here instead of inline:
 * The RSA keys are generated once per process; ``keys_provider`` is the
   ``KeysProvider`` a caller passes as ``keys`` (``issuer -> {kid: public key}``).
 * ``seed_home`` writes ``<home>/secrets/login.json`` through the public
-  ``write_identity_credential``; ``refresh_access_token`` and the mint must
-  read the same file.
+  ``write_identity_credential``.
 * ``mint`` builds a fresh ``IdentityCredentialService`` for every call and
   looks the method up at call time, so a missing implementation fails each
   test on its own instead of breaking collection.
@@ -326,9 +325,9 @@ def env_for(home: Path) -> dict[str, str]:
 
 
 def local_refresh(home: Path) -> str:
-    from mobe.core.app.login.flow import read_login_credential
+    from mobe.identity import read_identity_credential
 
-    return read_login_credential(env_for(home), mobe_home=home).refresh_token
+    return read_identity_credential(env_for(home), mobe_home=home).refresh_token
 
 
 def mint(home: Path, *, issuer: str, keys, uid: str = UID, timeout: float = 10.0):
@@ -342,14 +341,6 @@ def mint(home: Path, *, issuer: str, keys, uid: str = UID, timeout: float = 10.0
         keys=keys,
         transport=HttpTransport(),
         timeout=timeout,
-    )
-
-
-def cli_refresh(issuer: MintingIssuer, home: Path, *, timeout: float = 10.0) -> str:
-    from mobe.core.app.login.flow import refresh_access_token
-
-    return refresh_access_token(
-        issuer.profile(), environ=env_for(home), mobe_home=home, timeout=timeout
     )
 
 

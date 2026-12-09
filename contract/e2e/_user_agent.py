@@ -9,8 +9,8 @@
 #   part (one agents row, its agent-record/agent-home resources, files under
 #   its home) is checked for its identity, so "nothing else changed" keeps its
 #   strength.  ``after_p4`` itself stays the pure P4 statement.
-# - A build whose ``ps`` has no ``userAgent`` block (the old tree of AT04)
-#   creates no user agent: the snapshot is returned whole.
+# - With no status block, inspect the captured rows and resources. Older
+#   daemons and installations after the cutover can have no retained record.
 # - ``request`` is the one daemon socket call of these scenarios: AT01's
 #   ``ping`` and this module's ``ps`` both use it (UA1g, so run-hosted-registry.py
 #   keeps a plain statement per line under the 1000-line limit).
@@ -97,8 +97,9 @@ def check_user_agent(own, owner, machine, agent_id_for):
 
 def settled_snapshot(path, snapshot, root, owner, machine, agent_id_for):
     """``snapshot(root)`` after the user agent settled, with the user agent split out and checked."""
-    if wait_user_agent(lambda: ps(path)) is None:
-        return snapshot(root)
-    rest, own = split_user_agent(snapshot(root))
-    check_user_agent(own, owner, machine, agent_id_for)
+    status = wait_user_agent(lambda: ps(path))
+    captured = snapshot(root)
+    rest, own = split_user_agent(captured)
+    if status is not None or own["agents"] or own["lifecycle_resources"] or own["files"]:
+        check_user_agent(own, owner, machine, agent_id_for)
     return rest

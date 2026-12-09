@@ -5,6 +5,23 @@
 # - The interactive_sessions table is gone, so runtime stop no longer reads a
 #   fenced interactive carrier: _terminate_interactive_carrier and the
 #   unregister/close-route branch are deleted; only headless connectors stop.
+# Decision record (KP-298, t1rd ruling 2026-12-08, fix D):
+# - When an interactive member's program ends, the harness runtime writes
+#   its desired-state row as stopped and then releases the binding, and
+#   only afterwards publishes the projection. A refusal check that ran in
+#   between still read the member as running and answered
+#   AGENT_ALREADY_RUNNING. Same family as KP-281, reached through
+#   _refuse_if_running instead of the agent.start preflight.
+# - Only when the live binding is interactive and the harness status shows
+#   that member running does the check ask the harness runtime to confirm
+#   the member's observation (KP-281's confirm_member_observation), with a
+#   deadline of LIFECYCLE_WAIT_MARGIN_SECONDS, and then read the live
+#   binding again. Still live, a missed deadline, or any confirmation
+#   failure is refused as before. Every other case refuses or passes
+#   without a confirmation and without waiting.
+# - All four callers share _refuse_if_running and so get the same rule.
+#   None of them runs inside a worker-status snapshot, which would answer
+#   the re-read from the stale copy.
 """Agent destroy/stop operations with destroy reservations and runtime stop."""
 
 from __future__ import annotations
@@ -27,6 +44,7 @@ from mobe.identity import (
     AgentHomeError,
 )
 from mobe.kernel import (
+    LIFECYCLE_WAIT_MARGIN_SECONDS,
     DaemonRequestError,
     PortAdmission,
     canonical_agent_uri,
@@ -152,11 +170,18 @@ class _AgentDestroyMixin:
         The same harness objects too, not just a different one: ``mobe agent start``
         does not attach to a running agent, full stop. Re-running it is an
         error that names the remedy rather than a silent no-op.
+
+        An interactive binding whose member the harness status still shows
+        running is re-read once its observation is confirmed (KP-298).
         """
 
         existing = self._agent_liveness.live_binding(actor)
         if existing is None or existing.runtime not in refuse_runtimes:
             return
+        if existing.runtime == RUNTIME_INTERACTIVE and self._confirm_running_member(actor):
+            existing = self._agent_liveness.live_binding(actor)
+            if existing is None or existing.runtime not in refuse_runtimes:
+                return
         raise DaemonRequestError(
             AgentAlreadyRunning.code,
             str(
@@ -171,6 +196,29 @@ class _AgentDestroyMixin:
                 "requestedRuntime": runtime,
             },
         )
+
+    def _confirm_running_member(self, actor: str) -> bool:
+        """Confirm the observation of ``actor``'s member when status shows it running."""
+
+        if self._managed_worker_running(actor) is not True:
+            return False
+        confirm = getattr(self._harnesses, "confirm_member_observation", None)
+        if not callable(confirm):
+            return False
+        spec = next(
+            (
+                spec for spec in self.desired_state.load().harnesses
+                if self._canonical_harness_uri(spec.name, spec) == actor
+            ),
+            None,
+        )
+        if spec is None:
+            return False
+        try:
+            confirm(spec.harness, spec.name, spec.member, timeout=LIFECYCLE_WAIT_MARGIN_SECONDS)
+        except Exception:
+            return False
+        return True
 
     def _stop_agent_runtime(
         self,

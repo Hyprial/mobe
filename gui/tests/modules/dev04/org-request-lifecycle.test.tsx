@@ -110,9 +110,9 @@ const INVITE_RESULT = {
   spaceId: 'space-team',
   aclSpaceId: 'space-team-acl',
   user: 'user:bob@example',
-  link: 'https://hyprial.ai/join#v2.example-only',
+  link: 'mobe://join#v2.example-only',
   deepLink: 'mobe://join#v2.example-only',
-  command: "mobe org join 'https://hyprial.ai/join#v2.example-only'",
+  command: "mobe org join 'mobe://join#v2.example-only'",
   invite: 'mobe-invite:v2:example-only',
   expiresAt: '2026-11-02T09:30:00Z',
   member: { spaceId: 'space-team', user: 'user:bob@example', mode: 'rw' },
@@ -249,7 +249,7 @@ describe('org lifecycle request adapter', () => {
     await expect(createOrgRequestApiForPort(port).createOrg('group-design')).rejects.toThrow(/格式不正确/);
   });
 
-  it('invite maps the link, command and local expiry with no invented short link', async () => {
+  it('invite maps the link, command and local expiry', async () => {
     const port = fakePort(() => INVITE_RESULT);
     const result = await createOrgRequestApiForPort(port).invite(
       'group-mobe-dev',
@@ -265,7 +265,6 @@ describe('org lifecycle request adapter', () => {
       link: INVITE_RESULT.link,
       joinCommand: INVITE_RESULT.command,
       expiresAt: localClock(INVITE_RESULT.expiresAt),
-      shortLink: null,
     });
   });
 
@@ -287,9 +286,9 @@ describe('org lifecycle request adapter', () => {
 
   it('join maps the four declared steps in execution order', async () => {
     const port = fakePort(() => JOIN_RESULT);
-    const outcome = await createOrgRequestApiForPort(port).join('https://hyprial.ai/join#v2.example');
+    const outcome = await createOrgRequestApiForPort(port).join('mobe://join#v2.example');
     expect(port.calls).toEqual([
-      { method: 'org.join', params: { link: 'https://hyprial.ai/join#v2.example' } },
+      { method: 'org.join', params: { link: 'mobe://join#v2.example' } },
     ]);
     expect(outcome.steps).toEqual(['connect', 'join', 'register', 'peers']);
     expect(outcome.org).toMatchObject({
@@ -309,7 +308,7 @@ describe('org lifecycle request adapter', () => {
           ...JOIN_RESULT,
           steps: [{ kind: 'delete-org', ok: true, detail: 'x' }],
         })),
-      ).join('https://hyprial.ai/join#v2.example'),
+      ).join('mobe://join#v2.example'),
     ).rejects.toThrow(/格式不正确/);
     await expect(
       createOrgRequestApiForPort(
@@ -317,7 +316,7 @@ describe('org lifecycle request adapter', () => {
           ...JOIN_RESULT,
           steps: [{ kind: 'join-org', ok: false, detail: 'x' }],
         })),
-      ).join('https://hyprial.ai/join#v2.example'),
+      ).join('mobe://join#v2.example'),
     ).rejects.toThrow(/格式不正确/);
   });
 
@@ -336,7 +335,7 @@ describe('org lifecycle request adapter', () => {
           ...JOIN_RESULT,
           steps: [{ kind: 'not-a-step', ok: true, detail: 'x' }],
         })),
-      ).join('https://hyprial.ai/join#v2.example'),
+      ).join('mobe://join#v2.example'),
     ];
     for (const promise of cases) {
       const error = await caught(promise);
@@ -480,7 +479,6 @@ describe('org lifecycle live source', () => {
       link: INVITE_RESULT.link,
       joinCommand: INVITE_RESULT.command,
       expiresAt: localClock(INVITE_RESULT.expiresAt),
-      shortLink: null,
     });
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
@@ -514,7 +512,7 @@ describe('org lifecycle live source', () => {
     const store = memoryStore(source.initial);
     const result = await source
       .createGateway(store)
-      .joinByLink('https://hyprial.ai/join#v2.example', (step) => steps.push(step));
+      .joinByLink('mobe://join#v2.example', (step) => steps.push(step));
     expect(port.calls.map((call) => call.method)).toEqual([
       'org.join',
       'org.list',
@@ -540,7 +538,7 @@ describe('org lifecycle live source', () => {
     const steps: string[] = [];
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .joinByLink('https://hyprial.ai/join#v2.example', (step) => steps.push(step));
+      .joinByLink('mobe://join#v2.example', (step) => steps.push(step));
     expect(steps).toEqual([]);
     expect(result).toMatchObject({ kind: 'failed', code: 'INVITE_EXPIRED' });
     expect(port.calls).toHaveLength(1);
@@ -554,7 +552,7 @@ describe('org lifecycle live source', () => {
     const steps: string[] = [];
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .joinByLink('https://hyprial.ai/join#v2.example', (step) => steps.push(step));
+      .joinByLink('mobe://join#v2.example', (step) => steps.push(step));
     expect(result).toEqual({
       kind: 'failed',
       code: 'REQUEST_TIMEOUT',
@@ -611,7 +609,7 @@ describe('org lifecycle live source', () => {
     const steps: string[] = [];
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .joinByLink('https://hyprial.ai/join#v2.example', (step) => steps.push(step));
+      .joinByLink('mobe://join#v2.example', (step) => steps.push(step));
 
     expect(result).toEqual({
       kind: 'failed',
@@ -778,7 +776,7 @@ describe('org lifecycle page wiring', () => {
     await user.click(screen.getByRole('button', { name: ORG_COPY.inviteMember }));
     await user.click(screen.getByRole('tab', { name: ORG_COPY.joinByLink }));
     const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'https://hyprial.ai/join#v2.example-only');
+    await user.type(link, 'mobe://join#v2.example-only');
     await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
 
     expect(await screen.findByText(ORG_COPY.joined('partner-net'))).toBeTruthy();
@@ -790,7 +788,7 @@ describe('org lifecycle page wiring', () => {
     expect(callsFor(port, 'org.join')).toEqual([
       {
         method: 'org.join',
-        params: { link: 'https://hyprial.ai/join#v2.example-only' },
+        params: { link: 'mobe://join#v2.example-only' },
       },
     ]);
     expect(callsFor(port, 'org.list')).toHaveLength(2);
@@ -810,7 +808,7 @@ describe('org lifecycle page wiring', () => {
     expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
     const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'https://hyprial.ai/join#v2.first-join');
+    await user.type(link, 'mobe://join#v2.first-join');
     await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
 
     expect(await screen.findByText(ORG_COPY.joined('partner-net'))).toBeTruthy();
@@ -838,7 +836,7 @@ describe('org lifecycle page wiring', () => {
     expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
     const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'https://hyprial.ai/join#v2.pending');
+    await user.type(link, 'mobe://join#v2.pending');
     await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
 
     const pending = await screen.findByRole('button', { name: ORG_COPY.processing });
@@ -872,7 +870,7 @@ describe('org lifecycle page wiring', () => {
     expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
     const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'https://hyprial.ai/join#v2.malformed');
+    await user.type(link, 'mobe://join#v2.malformed');
     await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
 
     expect(await screen.findByText(ORG_COPY.joinUnknown)).toBeTruthy();
@@ -900,7 +898,7 @@ describe('org lifecycle page wiring', () => {
     expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
     const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'https://hyprial.ai/join#v2.expired');
+    await user.type(link, 'mobe://join#v2.expired');
     await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
 
     const alert = await screen.findByRole('alert');

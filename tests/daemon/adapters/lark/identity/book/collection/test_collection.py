@@ -119,8 +119,8 @@ def test_sync_reports_an_unfinishable_pagination_instead_of_lying(
     assert len(dev_requests) == 7
 
 
-def test_member_change_events_record_named_identities(tmp_path: Path) -> None:
-    adapter, state = _minimal_adapter(tmp_path)
+def test_member_change_events_record_named_identities(tmp_path: Path, actor_host) -> None:
+    adapter, state = _minimal_adapter(tmp_path, actor_host=actor_host)
     event = SimpleNamespace(
         event=SimpleNamespace(
             chat_id="oc_group",

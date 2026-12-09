@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from mobe.kernel import DaemonRequestError, ipc_errors, redact
+from mobe.kernel import DaemonRequestError, OnboardingGatewayError, ipc_errors, redact
 
 from mobe.core.edge.api.request_catalog.onboarding.state import CallContext
 
@@ -141,8 +141,6 @@ def _log_failure(
     *,
     code: str | None = None,
 ) -> None:
-    from mobe.core.app.application.onboarding.errors import OnboardingGatewayError
-
     logger = getattr(app, "_log", None)
     if logger is None:
         return
@@ -174,10 +172,6 @@ def _invoke(
     port_method: str | None = None,
     preflight: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    # Defer the application import until dispatch: the registry itself is
-    # constructed before DaemonApplication imports the IPC router.
-    from mobe.core.app.application.onboarding.errors import OnboardingGatewayError
-
     try:
         if preflight is not None:
             preflight()

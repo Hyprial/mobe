@@ -5,7 +5,8 @@ import time
 
 import pytest
 
-from mobe.kernel import DaemonRequestError
+from mobe.core.app.bootstrap.adapter_registration import AdapterExistsError
+from mobe.kernel import DaemonRequestError, PersistentConfigError
 from tests.daemon.application.adapters.authorization.test_status import app as app_fixture
 
 app = app_fixture
@@ -105,6 +106,30 @@ def test_admission_precedes_creation(app, factory, params, origin, code):
     assert not factory
 
 
+@pytest.mark.parametrize("raised,code", [
+    (AdapterExistsError("taken"), "ADAPTER_EXISTS"),
+    (PersistentConfigError("bad name"), "INVALID_ARGUMENT"),
+])
+def test_begin_runs_the_addability_check_before_any_effect(app, factory, monkeypatch, raised, code):
+    from mobe.core.app.bootstrap import adapter_registration
+
+    checked = []
+
+    def refuse(*, mobe_home, state_dir, name):
+        checked.append((mobe_home, state_dir, name))
+        raise raised
+
+    monkeypatch.setattr(adapter_registration, "ensure_lark_gateway_addable", refuse)
+    with pytest.raises(DaemonRequestError) as error:
+        begin(app, name="brand-new", key="refused-key")
+    assert error.value.code == code
+    assert checked == [(app.mobe_home, app.state_dir, "brand-new")]
+    assert not factory
+    with pytest.raises(DaemonRequestError) as unreadable:
+        app.handle("adapter.onboard.operation", {"name": "brand-new"})
+    assert unreadable.value.code == "ADAPTER_OPERATION_NOT_FOUND"
+
+
 def test_name_collision_after_remote_creation_never_overwrites(app, factory):
     started = begin(app)
     effect = await_effect(factory)
@@ -119,13 +144,20 @@ def test_name_collision_after_remote_creation_never_overwrites(app, factory):
 
 
 def test_restarted_receipt_does_not_restart_remote_creation(app, factory):
+    from mobe.core.app.bootstrap.adapter_registration import ensure_lark_gateway_addable
     from mobe.core.edge.adapters.platform.lark.credentials.onboard.service import LarkOnboardingService
 
     started = begin(app)
     effect = await_effect(factory)
     app._close_adapter_operations()
     assert effect.closed
-    service = LarkOnboardingService(app.mobe_home, app.state_dir, register=lambda *_: pytest.fail("must not commit"))
+    service = LarkOnboardingService(
+        app.mobe_home, app.state_dir,
+        register=lambda *_: pytest.fail("must not commit"),
+        check_addable=lambda name: ensure_lark_gateway_addable(
+            mobe_home=app.mobe_home, state_dir=app.state_dir, name=name,
+        ),
+    )
     try:
         result = service.current_operation("new-demo")
         assert result["operationId"] == started["operationId"]

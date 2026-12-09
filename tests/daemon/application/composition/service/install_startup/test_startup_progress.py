@@ -146,8 +146,9 @@ def preinstall(manager: ServiceManager, job: Job, *, previous: bool) -> str | No
     if not previous:
         return None
     text = manager._rendered().replace("ThrottleInterval", "ThrottleIntervalOld")
-    manager.unit_path.parent.mkdir(parents=True)
+    manager.unit_path.parent.mkdir(parents=True, mode=0o700)
     manager.unit_path.write_text(text, encoding="utf-8")
+    manager.unit_path.chmod(0o644)
     job.loaded = True
     return text
 
@@ -310,8 +311,9 @@ def test_an_unchanged_install_during_a_start_waits_and_changes_nothing(
     manager, job, clock = build(
         tmp_path, monkeypatch, progress_every=3.0, start_seconds=20.0
     )
-    manager.unit_path.parent.mkdir(parents=True)
+    manager.unit_path.parent.mkdir(parents=True, mode=0o700)
     manager.unit_path.write_text(manager._rendered(), encoding="utf-8")
+    manager.unit_path.chmod(0o644)
     job.loaded = True
     job.spawn(300)
 

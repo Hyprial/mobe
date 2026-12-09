@@ -625,7 +625,7 @@
       "real_environment_required": false,
       "assertions": [
         "two disposable daemons use only loopback endpoints: no discovery, no gossip, no host tailscale, DERP pinned to the local labrelay",
-        "org create publishes the owner's device; org invite returns the https link; org join from stdin runs the full bootstrap and reports org=group-demo",
+        "org create publishes the owner's device; org invite returns the mobe://join link; org join from stdin runs the full bootstrap and reports org=group-demo",
         "both nodes' org network directories converge to exactly the two devices",
         "orgfs documents replicate in both directions within bounded time",
         "bob's forwarding endpoints are sidecar-mapped tcp/127.0.0.1 ports his session dials, and alice's Zenoh listener never appears in bob's connect set",
@@ -821,6 +821,9 @@
         "revocation closes held and fresh connections and withdraws Bob's provider and service with event evidence",
         "members grants admit and then deny Carol through her manual protected service route",
         "unexpose revokes every grant for the port and restarting only Bob preserves the received entry and provider records",
+        "a model-gateway grant gives Bob one key-less managed provider in his isolated Magpie whose turns reach the synthetic upstream through Alice's Magpie",
+        "renewal, Bob's restart, revocation and expiry keep or withdraw that provider as the grant says, and the upstream key stays out of mobe state",
+        "a missing MOBE_E2E_MAGPIE blocks only the model-gateway phases",
         "bounded phases record PASS, FAIL, or BLOCKED with structured diagnostics and verified daemon teardown"
       ],
       "covers": [
@@ -846,7 +849,11 @@
         "src/mobe/cli/commands/login/**",
         "src/mobe/cli/commands/org/member/**",
         "sidecar/mobe-tailcat/internal/labrelay/**",
-        "tests/tooling/ci/runner/test_service_grant_e2e.py"
+        "tests/tooling/ci/runner/test_service_grant_e2e.py",
+        "contract/e2e/_model_gateway_fixture.py",
+        "contract/e2e/run-service-grant-model-smoke.py",
+        "src/mobe/core/edge/adapters/provider/magpie/grants.py",
+        "tests/tooling/ci/runner/test_service_grant_model_e2e.py"
       ]
     }
   ],

@@ -9,7 +9,7 @@ import typer
 from mobe.cli.commands.common.services import get_services
 from collections.abc import Mapping
 from mobe.cli.commands.common.support import JsonObject
-from mobe.cli.output import CliResult, progress
+from mobe.cli.output import CliResult
 from mobe.cli.commands.org.member.render import join_progress
 
 
@@ -34,49 +34,29 @@ def org_invite(
 ) -> None:
     """Invite one user and print the invite link (§5.1).
 
-    The link is a secret; the human output prefers the /j short link and
-    keeps the long link below it.  ``--json`` passes the daemon fields
-    through and adds ``short`` (null when minting degrades).
+    The link is a secret; ``--json`` passes the daemon fields through.
     """
     services = get_services()
     def render(result: Mapping[str, Any]) -> str:
         command = result.get("command")
-        short = result.get("short")
         link = result["link"]
-        lines = [short if isinstance(short, str) and short else link]
-        if isinstance(short, str) and short:
-            lines.append(f"长链：{link}")
+        lines = [link]
         if isinstance(command, str) and command:
             lines.append(f"或在终端执行：{command}")
         lines.append("（私发，勿贴群）")
         return "\n".join(lines)
 
     def operation() -> CliResult:
-        from mobe.core.app.invites.shortlink import (
-            ShortLinkUnavailable,
-            shorten_invite_link,
-        )
-
         services = get_services()
         result = services.runtime.request(
-            "org.invite", {"org": _validated_org(org), "user": user}
+            "org.invite",
+            {"org": _validated_org(org), "user": user},
         )
         if not isinstance(result, dict) or not isinstance(result.get("link"), str):
             raise services.CliError(
-                "INVALID_RESPONSE", "org.invite must return the https invite link"
+                "INVALID_RESPONSE", "org.invite must return the invite link"
             )
-        short: str | None = None
-        try:
-            short = shorten_invite_link(result["link"])
-        except ShortLinkUnavailable as error:
-            if error.notify:
-                progress(
-                    "org.invite.short_link_unavailable",
-                    f"短链不可用：{error}",
-                    json_output=json_output,
-                    reason=str(error),
-                )
-        return CliResult({"ok": True, **result, "short": short}, render=render)
+        return CliResult({"ok": True, **result}, render=render)
 
     services.runtime.execute(operation, json_output=json_output)
 
@@ -122,18 +102,27 @@ def org_join(
 
 def org_leave(
     org: str = typer.Argument(..., help="Organization name."),
-    yes: bool = typer.Option(False, '--yes', help='Confirm device cutoff.'),
+    yes: bool = typer.Option(False, "--yes", help="Confirm local departure."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Leave an org: remove this device and file a leave request."""
+    """Leave an org on this machine and remove its local replicas."""
     services = get_services()
 
     def operation() -> JsonObject:
         services = get_services()
-        from ..removal import confirmed_removal
-        result = confirmed_removal(
-            services, 'org.leave', {'org': _validated_org(org)}, yes=yes
+        from ..removal import ConfirmationPrompt, confirmed_removal
+
+        name = _validated_org(org)
+        prompt = ConfirmationPrompt(
+            question=f"Leave {name!r} on this machine?",
+            unconfirmed=("CONFIRMATION_REQUIRED", "Re-run with --yes to confirm this local departure."),
+            describe=lambda _: (
+                f"Leave {name!r} on this machine and remove its local directory and ACL replicas. "
+                "An administrator can remove the remote membership separately."
+            ),
+            incomplete=("INVALID_RESPONSE", "The daemon did not confirm completion of the local departure."),
         )
+        result = confirmed_removal(services, "org.leave", {"org": name}, yes=yes, prompt=prompt)
         if not isinstance(result, dict):
             raise services.CliError("INVALID_RESPONSE", "org.leave must return an object")
         return {"ok": True, **result}

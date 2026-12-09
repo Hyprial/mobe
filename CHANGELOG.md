@@ -654,6 +654,9 @@ All notable changes to mobe are documented here.
 自 v0.4.6 起的 dev 工作（含深模块仓库重构，见 [docs/design/refactor-plan-deep-modules-2026-10-01.md](docs/design/refactor-plan-deep-modules-2026-10-01.md)）；
 条目随下次发版归档。
 
+### Removed
+- 托管邀请短链服务退役（owner 2026-12-09）：删除 daemon 侧短链签发路径（`core/app/invites/shortlink.py`、`core/app/application/invites/`、`IdentityCredentialPort.mint_invite_short_link` 及 `OidcClient.post_text`）、`org.invite` 应答中的 `short` 与 `shortLinkReason` 字段、`SHORT_LINK_*` 原因码、CLI 的 `org.invite.short_link_unavailable` stderr 提示与短链优先展示、GUI 邀请弹窗中的短链展示，以及 `contract/wire/org-invite-short-link.md`。`org.invite` 与 `org.join` 继续只使用 `mobe://join#v2…` 长链接；历史托管 `/j/…` 短链不再解析。无迁移代码，见[迁移说明](docs/guides/migration-invite-short-link-retired.md)。
+
 ### Changed
 - `ps` 的 `interactiveSessions` 保留键、位置与类型，恒为 `[]`；`daemon.ipcStats.sessionActor` 与 `sessionPersistenceIo` 恒为零值，desired-state IO 的其余通道计入 `ipcStats.runtime`；恢复摘要的 `missing_interactive` 恒为空。
 - 成员重新启动后，旧 launch 的会话引用返回 `SESSION_SUPERSEDED`，旧载体不再重试；从未签发的引用仍为 `STALE_SESSION`。没有新增或删除错误码。

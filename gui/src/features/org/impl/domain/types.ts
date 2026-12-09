@@ -313,6 +313,15 @@ export interface RemovalPreview {
   readonly impact: string;
 }
 
+/** 离开组织的预览：本机离开不改 tailnet、没有修订号，确认时以预览的 operationId 防过期。 */
+export interface LeavePreview {
+  readonly operationId: string;
+  readonly devices: readonly string[];
+  readonly tailnet: string;
+  readonly authority: string;
+  readonly impact: string;
+}
+
 /** 一个组织的明细；各字段为 null 时表示来源未提供。 */
 export interface OrgDetail {
   readonly people: readonly OrgPerson[] | null;
@@ -413,8 +422,6 @@ export interface InviteResult {
   readonly joinCommand: string;
   /** 失效时间，本地时间 hh:mm；界面显示为“1 小时内有效（hh:mm 前）”。 */
   readonly expiresAt: string;
-  /** 短链接在途；生成失败时为 null，长链接照常可用。 */
-  readonly shortLink: string | null;
 }
 
 export type JoinStep = 'connect' | 'join' | 'register' | 'peers';
@@ -475,8 +482,8 @@ export interface OrgGateway {
   syncContext(): Promise<OrgResult<OrgContextSyncResult>>;
   previewRemoveMember(orgId: string, personId: string): Promise<OrgResult<RemovalPreview>>;
   removeMember(orgId: string, personId: string, revision: number): Promise<OrgResult>;
-  previewLeave(orgId: string): Promise<OrgResult<RemovalPreview>>;
-  leaveOrg(orgId: string, revision: number): Promise<OrgResult>;
+  previewLeave(orgId: string): Promise<OrgResult<LeavePreview>>;
+  leaveOrg(orgId: string, operationId: string): Promise<OrgResult>;
   renameOrg?(orgId: string, name: string): Promise<OrgResult>;
   listTemplates?(): Promise<OrgResult<readonly OrgTemplate[]>>;
   previewImport?(

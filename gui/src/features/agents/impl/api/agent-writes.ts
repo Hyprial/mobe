@@ -171,7 +171,7 @@ const SHARED_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
   AGENT_RUNTIME_LAUNCH_MISMATCH: 'Agent 运行环境与请求不符，操作未完成。',
   AGENT_LAUNCH_IN_PROGRESS: 'Agent 启动正在进行，请稍后核对运行状态。',
   AGENT_MIGRATION_BUSY: 'Agent 迁移进行中，操作未执行。',
-  USER_AGENT_IMMUTABLE: '这是代表你本人的用户 Agent，不接受此操作；操作未执行。',
+  USER_AGENT_IMMUTABLE: '此操作不适用于用户 Agent。',
   PORT_CLOSING: 'daemon 正在关闭，请求未执行。',
   PORT_OVERLOADED: 'daemon 过载，请求未执行。',
   DOMAIN_COMMAND_TIMEOUT: '指令处理超时；结果未知，请核对列表或运行状态。',
@@ -237,9 +237,6 @@ const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   SHARED_CREDENTIAL_CONFLICT: '共享凭据环境冲突，启动未完成。',
   PROVIDER_UNSAFE_PATH: 'provider 原生目录路径不安全，启动未完成。',
   UNSUPPORTED: '本机不支持该 provider 的原生目录形态，启动未执行。',
-  WORKER_PROXY_SETTINGS_INVALID: 'worker 代理设置无效，启动未完成。',
-  WORKER_PROXY_URL_INVALID: 'worker 代理 URL 无效，启动未完成。',
-  WORKER_PROXY_VENDORS_INVALID: 'worker 代理 vendor 清单无效，启动未完成。',
 };
 
 export const START_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {

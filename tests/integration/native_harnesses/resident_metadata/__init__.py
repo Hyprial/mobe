@@ -52,6 +52,12 @@ daemon/impl/desired_state/sessions.py was retired with the interactive_sessions 
 (S9 layer F3, 2026-12-09); its registration helpers moved to registrations.py.
 request_catalog/session.py and actors/sessions/turns.py were retired with the published
 session.turn.refresh (S9 layer B, 2026-12-09); members refresh through agent.member.turn.refresh.
+The seven daemon/impl/adapters/contracts modules and common/transport/types.py were retired
+when the platform adapter contracts and transport value types moved to
+core/runtime/ports/platform (boundary slices S1 and A, 2026-12-08); the moved rows keep their
+original attribution.
+daemon/impl/adapters/worker/control.py was retired when its callback lane moved into
+daemon_link.py to free a file slot for the worker face (boundary slice B2, 2026-12-08).
 """
 HISTORICAL_ROWS = frozenset(
     {
@@ -61,6 +67,8 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/application/actors/transfer.py",
         "daemon/impl/application/actors/transfer_p2.py",
         "daemon/impl/application/messaging/inbox_surface/link_send.py",
+        "daemon/impl/application/onboarding/errors.py",
+        "daemon/impl/application/onboarding/gui_host.py",
         "daemon/impl/application/onboarding/http.py",
         "daemon/impl/harnesses/smolvm_runtime/__init__.py",
         "daemon/impl/inbox/relay/__init__.py",
@@ -302,6 +310,15 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/desired_state/sessions.py",
         "daemon/impl/request_catalog/session.py",
         "daemon/impl/application/actors/sessions/turns.py",
+        'daemon/impl/adapters/contracts/__init__.py',
+        'daemon/impl/adapters/contracts/content.py',
+        'daemon/impl/adapters/contracts/driver.py',
+        'daemon/impl/adapters/contracts/intents.py',
+        'daemon/impl/adapters/contracts/provenance.py',
+        'daemon/impl/adapters/contracts/receipts.py',
+        'daemon/impl/adapters/contracts/values.py',
+        'daemon/impl/adapters/common/transport/types.py',
+        'daemon/impl/adapters/worker/control.py',
     }
 )
 

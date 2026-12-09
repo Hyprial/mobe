@@ -54,6 +54,7 @@ __all__ = [
     "capture_logs",
     "pending_ids",
     "send",
+    "send_params",
     "session",
     "skip_compose_backoff",
 ]
@@ -254,23 +255,22 @@ class OrgCellDocs:
         return cell
 
 
+def send_params(sender: str, key: str, text: str | None = None) -> dict[str, Any]:
+    principal = session(sender) if sender in NAMES else {"from": sender}
+    return {
+        **principal,
+        "summary": f"summary {key}",
+        "message": text if text is not None else f"body {key} ☃",
+        "conversationId": f"conv-{key}",
+        "idempotencyKey": f"key-{key}",
+    }
+
+
 def send(
     app: Any, sender: str, to: str, key: str, *, text: str | None = None
 ) -> dict[str, Any]:
-    """One ``message.send`` from *sender* (a golden agent or an operator) to *to*."""
-
-    params: dict[str, Any] = session(sender) if sender in NAMES else {"from": sender}
-    return app.handle(
-        "message.send",
-        {
-            **params,
-            "to": [to],
-            "summary": f"summary {key}",
-            "message": text if text is not None else f"body {key} ☃",
-            "conversationId": f"conv-{key}",
-            "idempotencyKey": f"key-{key}",
-        },
-    )
+    """Send to an explicit recipient through the public message method."""
+    return app.handle("message.send", {**send_params(sender, key, text), "to": [to]})
 
 
 def pending_ids(app: Any, actor: str) -> list[str]:

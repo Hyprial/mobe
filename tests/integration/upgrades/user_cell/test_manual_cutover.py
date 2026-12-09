@@ -42,6 +42,7 @@ from .installed_cases import (
 )
 
 
+from .historical_delivery import archive as historical_archive, check_archived_bodies
 from .installed_home import read_installed_grants
 
 
@@ -90,6 +91,7 @@ def check_delivered(home, sample):
     assert read_installed_grants(home) == sample["inventory"]["effectiveGrantIds"]
     assert device.device_uid == sample["inventory"]["device"]["deviceUid"]
     assert device.key_generation == sample["inventory"]["device"]["keyGeneration"]
+    assert check_archived_bodies(home, delivery["messageId"]) == sample["historySources"]
     with (
         offline_db(state / "inbox.sqlite3") as queues,
         offline_db(state / "conversation-records.sqlite3") as history,
@@ -110,6 +112,13 @@ def check_delivered(home, sample):
         assert not queues.execute(
             "SELECT 1 FROM outbox WHERE message_id=?", (delivery["messageId"],)
         ).fetchall()
+        original = historical_archive()["status"]
+        assert queues.execute(
+            "SELECT sender, recipient, conversation_id, state, reason, idempotency_key, recorded_at_ms "
+            "FROM delivery_status WHERE message_id=?", (delivery["messageId"],),
+        ).fetchall() == [tuple(original[k] for k in (
+            "sender", "recipient", "conversationId", "state", "reason", "idempotencyKey", "recordedAtMs",
+        ))]
 
 
 def check_unknown(home, sample):
@@ -132,12 +141,12 @@ def check_unknown(home, sample):
             ).fetchall()
 
 
-def inspect_route_and_registry(home, sample, monkeypatch, *, reconfigure):
+def inspect_route_and_registry(home, sample, monkeypatch, *, reconfigure, actor_host):
     gateway = SimpleNamespace(list_chats_page=lambda **_: ((), None))
     monkeypatch.setattr(
         identities, "configured_identity_gateway", lambda *a, **kw: ("fixture", gateway)
     )
-    app = open_adapter_application(home.parent, home, home / "state")
+    app = open_adapter_application(home.parent, home, home / "state", actor_host=actor_host)
     try:
         agents = app.agents.list()
         registry = sample["inventory"]["registry"]
@@ -175,7 +184,7 @@ def inspect_route_and_registry(home, sample, monkeypatch, *, reconfigure):
 
 
 @pytest.mark.parametrize("case", ["delivered", "unknown", "guest"])
-def test_cold_cutover_and_rollback(case, tmp_path, monkeypatch):
+def test_cold_cutover_and_rollback(case, tmp_path, monkeypatch, actor_host):
     source = tmp_path / "old"
     source.mkdir(mode=0o700)
     home = source / "home"
@@ -183,6 +192,9 @@ def test_cold_cutover_and_rollback(case, tmp_path, monkeypatch):
     guest_key = None
     if case == "guest":
         guest_key = guest_installation(home)
+    elif case == "delivered":
+        with pytest.MonkeyPatch.context() as patch:
+            delivered_installation(source, patch)
     else:
         with pytest.MonkeyPatch.context() as patch:
             daemon = build_golden_daemon(
@@ -190,10 +202,7 @@ def test_cold_cutover_and_rollback(case, tmp_path, monkeypatch):
             )
             try:
                 booted = boot_with_user_agent(lambda **_: daemon, patch)
-                if case == "delivered":
-                    delivered_installation(booted)
-                else:
-                    unknown_installation(booted, patch)
+                unknown_installation(booted)
             finally:
                 close_golden_daemon(daemon.app)
                 release_determinism()
@@ -205,7 +214,7 @@ def test_cold_cutover_and_rollback(case, tmp_path, monkeypatch):
     assert file_inventory(working) == expected
     if case == "delivered":
         check_delivered(working, sample)
-        inspect_route_and_registry(working, sample, monkeypatch, reconfigure=True)
+        inspect_route_and_registry(working, sample, monkeypatch, reconfigure=True, actor_host=actor_host)
         journal = Path("state/user-push-attempts.sqlite3")
         destination = {
             "device": "d." + sample["inventory"]["device"]["deviceUid"],
@@ -222,7 +231,7 @@ def test_cold_cutover_and_rollback(case, tmp_path, monkeypatch):
     assert hashlib.sha256(after.read_bytes()).hexdigest() == after_digest
     if case == "delivered":
         check_delivered(rolled_back, sample)
-        inspect_route_and_registry(rolled_back, sample, monkeypatch, reconfigure=False)
+        inspect_route_and_registry(rolled_back, sample, monkeypatch, reconfigure=False, actor_host=actor_host)
         [old_gateway] = json.loads((rolled_back / "channels.json").read_text())[
             "gateways"
         ]

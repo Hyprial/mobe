@@ -25,14 +25,13 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.app.login.flow import LoginError
-
 from .support import (
     CLIENT_ID,
     FIRST_REFRESH,
     ForeignLockHolder,
     RevokingIssuer,
-    cli_refresh,
+    mint,
+    org_errors,
     seed_home,
 )
 
@@ -68,14 +67,14 @@ def test_second_revocation_is_refused_and_revokes_the_family() -> None:
 def test_refresh_with_a_revoked_token_is_invalid_grant_and_revokes_the_family(
     tmp_path: Path,
 ) -> None:
+    org = org_errors()
     with RevokingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
         assert _post(issuer.revocation_endpoint, _revoke_form(FIRST_REFRESH))[0] == 200
 
-        with pytest.raises(LoginError) as refused:
-            cli_refresh(issuer, home)
+        with pytest.raises(org.NotLoggedIn):
+            mint(home, issuer=issuer.issuer)
 
-        assert refused.value.code == "REFRESH_FAILED"
         assert issuer.refresh_requests == [FIRST_REFRESH]
         assert issuer.family_revoked is True
 

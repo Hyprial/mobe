@@ -125,19 +125,37 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 - 从目标分支新 head 建短分支；分支名用 `<type>/<slug>`（type 与提交类型同一套：`feat/fix/docs/test/refactor/ci/design/intg…`）；
   conventional commit（`feat/fix/docs/test/refactor: …`），每个提交可读、可测试。
   `.agents/hooks/branch-name-hint.py` 会在建分支时提醒不合规的名字（只提醒、不阻断）。
-- 单个 PR 的手写 diff 须在架构评审预算内（当前 110,000 个序列化字符）。大范围手写改动拆成
-  stacked PR，首层以 dev 为 base，每个后续 PR 以上一层分支为 base，自底向上合入。
-  架构评审使用各 PR 的实际 base 计算差异。改 base 后重新运行评审。
+- 需要分层的改动每条线一个集成分支 `intg/<line>`（从当前 origin/dev 切，由线主维护），层分支不以 dev 为目标；
+  不需要分层的改动照旧以 dev 为目标开一个 PR。线内的层在本地门通过后由线主直接合入 `intg/<line>`，不逐层开 PR，
+  也不等公开 CI。本地门是焦点测试加静态门：焦点集为调用改动的全部测试文件（`git grep` 调用方），不按目录选；
+  静态门为结构、模块边界（`--base-ref` 传完整 40 位 SHA）、ruff、inline `--strict`、contract-impact。
+  操作见 [intg-workflow](.agents/skills/intg-workflow/SKILL.md)。
+- 只在关键节点开 `intg/<line>` → dev 的节点 PR：线的一个里程碑完成、别的线要依赖它、或发版切点。节点 PR
+  跑完整 CI，CI 绿后由协调者合入。手写 diff 超过架构评审预算（当前 110,000 个序列化字符）时不再要求拆分，
+  评审改为按 PR 正文的 `## Architecture` 一节审查（owner 2026-12-08）。架构评审使用节点 PR 的实际 base
+  计算差异；改 base 后重新运行评审。
+- 公开 CI（`gate`、`pr-hygiene`）只对 base 为 dev 或 main 的 PR 触发：开到 `intg/*` 或 feature 分支的 PR
+  不跑公开 CI、不出架构评审、没有生成物复现核验，这些由线主在节点 PR 上负责。报 PR 不等 CI：本地门过了就报
+  协调者；已开着且 CI 已绿的 PR 照旧报，由协调者连续合入，下一次 dev gate 统一验证，红了在那一批里二分。
 - [声明的生成物](scripts/ci/architecture-review-generated.json) 由同一 PR 的生成器或契约输入改动复现，
-  CI 核对生成结果与提交字节一致。这些输出不计入手写预算；新增清单路径须接受评审，合入后才生效。
+  节点 PR 的 CI 核对生成结果与提交字节一致。这些输出不计入手写预算；新增清单路径须接受评审，合入后才生效。
+  模块边界账本 `scripts/ci/module-boundary-baseline.json` 也是声明的生成物，只能用 `check_module_boundaries.py --write-pruned-baseline --base-ref <PR base 完整 SHA>` 从 base 账本剪除不再出现的行，不手改。
 - 改名、搬迁、codemod 和 import 重写等机械改动，提交 LibCST manifest，并在 PR 正文单独一行写
-  `/architecture-review replay <仓库相对路径.json>`。参数见 [LibCST 工具链](docs/design/ast-migration-toolchain-2026-12-03.md#在-pr-中提交机械重放声明)。CI 在实际 base 上重放，
+  `/architecture-review replay <仓库相对路径.json>`。参数见 [LibCST 工具链](docs/design/ast-migration-toolchain-2026-12-03.md#在-pr-中提交机械重放声明)。节点 PR 的 CI 在实际 base 上重放，
   逐字节核对可匹配的机械改动。架构评审对这些改动使用 AST 摘要，涵盖符号映射、import 重写计数、
-  模块边界和公共面变化及残余路径。残余手写 diff 仍须评审并计入预算。
+  模块边界和公共面变化及残余路径。残余手写 diff 仍须评审并计入预算，超预算时按声明审查。
 - PR 正文写动机、改动、验证命令与实测结果；未测项显式写 UNKNOWN 或 BLOCKED。
+- 架构评审会读的 PR（改 `src/mobe/`、声明的生成物或其清单，或带 replay 声明）正文须有 `## Architecture`
+  一节，含 `模块与公共面`、`边界账本`、`生成物`、`契约影响`、`actor turn 等待` 五个键，各写一行（可写「无」）；
+  `pr-hygiene` 检查，编辑正文即重跑。格式见 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)。
 - 改变已发布字段语义（JSON 键、诊断字段、事件名、错误码）须同步 `contract/`，否则 PR 正文写
   `Contract-Impact: <放行理由>`（CI 门：`scripts/verify/check_contract_impact.py`）。
 - 改变 agent 操作方式须说明 Skill-Impact 并同步相关 skill。不绕分支保护。
+- actor turn 阻塞等待账本 `scripts/ci/actor-turn-waits-baseline.json` 只出不进（KP-213 CI 硬门，owner 2026-12-07）。
+  PR 新增 override 行时，architecture-review 报告与 `actor-turn-waits` status 置顶标「需 owner 确认」。
+  任何会话在合并前看到 override 行或该标记，都要停下转 owner，owner 确认后才合。所有 gh 操作用同一个
+  owner 账号，技术上分不出谁是 owner（approve 也一样），所以这是约定，不是技术隔离。合并操作步骤见
+  [intg-workflow §4](.agents/skills/intg-workflow/SKILL.md#4-remove-wip-and-hand-over)（适用于所有进 dev 的合并）。
 
 ## 失联韧性（第一原则）
 
@@ -198,6 +216,7 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 
 - `.agents/skills/mobe-e2e/`：daemon/provider/Lark/分发链路变更的 E2E 场景选择（发版必看，另见 ROADMAP.md）。
 - `.agents/skills/mobe-workflow/`：PAC 派单工作流。
+- `.agents/skills/intg-workflow/`：分层的线走 `intg/<line>` 集成分支、本地门后合层、节点 PR 进 dev 的流程。
 - `.agents/skills/gui-workflow/`：GUI 业务线分工与工作方式、当前启动与原生壳的指针。
 - GitHub 操作（PR、评审、CI）：用 `gh` CLI，如 `gh pr create`、`gh pr view`、`gh run list`、`gh run watch`；
   分支规则见 `docs/guides/github-branch-rules.md`，合入后核对见 `docs/guides/merge-procedure-pr-merge-guard.md`。

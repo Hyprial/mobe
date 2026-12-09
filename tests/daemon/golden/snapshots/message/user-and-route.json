@@ -20,17 +20,16 @@
    },
    "error": {
     "code": "TARGET_UNRESOLVED",
-    "message": "no copy of this message was pushed to the owner's chats",
+    "message": "a user recipient requires a stable uid",
     "data": {
-     "target": "user:op",
-     "messageId": "798dbd4e-8285-53c9-bda1-46fcd8c8f493"
+     "target": "user:op"
     }
    }
   },
   {
    "step": 2,
    "method": "message.send",
-   "label": "idempotent-replay",
+   "label": "user-replay",
    "origin": "ipc",
    "params": {
     "from": "agent:op:node-1:alpha",
@@ -45,17 +44,16 @@
    },
    "error": {
     "code": "TARGET_UNRESOLVED",
-    "message": "no copy of this message was pushed to the owner's chats",
+    "message": "a user recipient requires a stable uid",
     "data": {
-     "target": "user:op",
-     "messageId": "798dbd4e-8285-53c9-bda1-46fcd8c8f493"
+     "target": "user:op"
     }
    }
   },
   {
    "step": 3,
    "method": "message.send.lookup",
-   "label": "user-target-refused",
+   "label": "user-lookup-same",
    "origin": "ipc",
    "params": {
     "from": "agent:op:node-1:alpha",
@@ -73,7 +71,7 @@
   {
    "step": 4,
    "method": "message.send.lookup",
-   "label": "user-target-refused-text-mismatch",
+   "label": "user-lookup-different",
    "origin": "ipc",
    "params": {
     "from": "agent:op:node-1:alpha",
@@ -91,7 +89,7 @@
   {
    "step": 5,
    "method": "message.send.lookup",
-   "label": "user-target-refused-unknown",
+   "label": "user-lookup-missing",
    "origin": "ipc",
    "params": {
     "from": "agent:op:node-1:alpha",
@@ -109,13 +107,136 @@
   {
    "step": 6,
    "method": "message.send",
+   "origin": "ipc",
+   "params": {
+    "from": "agent:op:node-1:alpha",
+    "sessionRef": "session-alpha",
+    "to": [
+     "user:u.ou_d8014146b1045608e4abc21ddb1b2165"
+    ],
+    "summary": "summary bound-user",
+    "message": "body bound-user",
+    "conversationId": "conv-bound-user",
+    "idempotencyKey": "key-bound-user"
+   },
+   "result": {
+    "ok": true,
+    "actingPrincipal": "agent:op:node-1:alpha",
+    "operationId": "key-bound-user",
+    "conversationId": "conv-bound-user",
+    "deliveries": [
+     {
+      "target": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
+      "messageId": "2002bed2-6fbd-5694-a0ef-6848a78b42b1",
+      "accepted": true,
+      "queued": false,
+      "pushed": false,
+      "pushCode": "TARGET_UNRESOLVED",
+      "conversationId": "conv-bound-user"
+     }
+    ],
+    "messageId": "2002bed2-6fbd-5694-a0ef-6848a78b42b1"
+   }
+  },
+  {
+   "step": 7,
+   "method": "message.send",
+   "label": "bound-user-replay",
+   "origin": "ipc",
+   "params": {
+    "from": "agent:op:node-1:alpha",
+    "sessionRef": "session-alpha",
+    "to": [
+     "user:u.ou_d8014146b1045608e4abc21ddb1b2165"
+    ],
+    "summary": "summary bound-user",
+    "message": "body bound-user",
+    "conversationId": "conv-bound-user",
+    "idempotencyKey": "key-bound-user"
+   },
+   "result": {
+    "ok": true,
+    "actingPrincipal": "agent:op:node-1:alpha",
+    "operationId": "key-bound-user",
+    "conversationId": "conv-bound-user",
+    "deliveries": [
+     {
+      "target": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
+      "messageId": "2002bed2-6fbd-5694-a0ef-6848a78b42b1",
+      "accepted": true,
+      "queued": false,
+      "pushCode": "TARGET_UNRESOLVED",
+      "pushed": false,
+      "conversationId": "conv-bound-user"
+     }
+    ],
+    "messageId": "2002bed2-6fbd-5694-a0ef-6848a78b42b1"
+   }
+  },
+  {
+   "step": 8,
+   "method": "message.send.lookup",
+   "label": "bound-user-lookup-same",
+   "origin": "ipc",
+   "params": {
+    "from": "agent:op:node-1:alpha",
+    "sessionRef": "session-alpha",
+    "target": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
+    "text": "body bound-user",
+    "conversationId": "conv-bound-user",
+    "idempotencyKey": "key-bound-user"
+   },
+   "error": {
+    "code": "INVALID_ARGUMENT",
+    "message": "lookup target must be a canonical agent URI"
+   }
+  },
+  {
+   "step": 9,
+   "method": "message.send.lookup",
+   "label": "bound-user-lookup-different",
+   "origin": "ipc",
+   "params": {
+    "from": "agent:op:node-1:alpha",
+    "sessionRef": "session-alpha",
+    "target": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
+    "text": "different text",
+    "conversationId": "conv-bound-user",
+    "idempotencyKey": "key-bound-user"
+   },
+   "error": {
+    "code": "INVALID_ARGUMENT",
+    "message": "lookup target must be a canonical agent URI"
+   }
+  },
+  {
+   "step": 10,
+   "method": "message.send.lookup",
+   "label": "bound-user-lookup-missing",
+   "origin": "ipc",
+   "params": {
+    "from": "agent:op:node-1:alpha",
+    "sessionRef": "session-alpha",
+    "target": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
+    "text": "body never",
+    "conversationId": "conv-never",
+    "idempotencyKey": "key-never"
+   },
+   "error": {
+    "code": "INVALID_ARGUMENT",
+    "message": "lookup target must be a canonical agent URI"
+   }
+  },
+  {
+   "step": 11,
+   "method": "message.send",
    "label": "other-user",
    "origin": "ipc",
    "params": {
     "from": "agent:op:node-1:alpha",
     "sessionRef": "session-alpha",
     "to": [
-     "user:reviewer"
+     "user:u.ou_22222222222222222222222222222222"
     ],
     "summary": "summary user-other",
     "message": "body user-other",
@@ -129,8 +250,8 @@
     "conversationId": "conv-user-other",
     "deliveries": [
      {
-      "target": "user:reviewer",
-      "messageId": "9c996ae0-5e7b-5ae2-a97b-587c5471ba20",
+      "target": "user:u.ou_22222222222222222222222222222222",
+      "messageId": "5d61c7c5-d963-56f7-9d57-437b21552e58",
       "accepted": true,
       "queued": false,
       "receiverAdapter": true,
@@ -138,11 +259,11 @@
       "conversationId": "conv-user-other"
      }
     ],
-    "messageId": "9c996ae0-5e7b-5ae2-a97b-587c5471ba20"
+    "messageId": "5d61c7c5-d963-56f7-9d57-437b21552e58"
    }
   },
   {
-   "step": 7,
+   "step": 12,
    "method": "message.send",
    "origin": "ipc",
    "params": {
@@ -165,7 +286,7 @@
    }
   },
   {
-   "step": 8,
+   "step": 13,
    "method": "message.send",
    "label": "idempotent-replay",
    "origin": "ipc",
@@ -189,7 +310,7 @@
    }
   },
   {
-   "step": 9,
+   "step": 14,
    "method": "message.send",
    "origin": "ipc",
    "params": {
@@ -212,7 +333,7 @@
    }
   },
   {
-   "step": 10,
+   "step": 15,
    "method": "message.send",
    "label": "unknown-route",
    "origin": "ipc",
@@ -236,7 +357,7 @@
    }
   },
   {
-   "step": 11,
+   "step": 16,
    "method": "message.send",
    "label": "unknown-adapter",
    "origin": "ipc",
@@ -260,7 +381,7 @@
    }
   },
   {
-   "step": 12,
+   "step": 17,
    "method": "message.send",
    "label": "malformed-route",
    "origin": "ipc",
@@ -284,7 +405,7 @@
    }
   },
   {
-   "step": 13,
+   "step": 18,
    "method": "message.send",
    "label": "mixed-targets",
    "origin": "ipc",
@@ -310,7 +431,33 @@
    }
   },
   {
-   "step": 14,
+   "step": 19,
+   "method": "message.send",
+   "label": "bound-mixed-targets",
+   "origin": "ipc",
+   "params": {
+    "from": "agent:op:node-1:alpha",
+    "sessionRef": "session-alpha",
+    "to": [
+     "agent:op:node-1:beta",
+     "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
+     "route:golden-lark:group"
+    ],
+    "summary": "summary uid-fanout",
+    "message": "body uid-fanout",
+    "conversationId": "conv-uid-fanout",
+    "idempotencyKey": "key-uid-fanout"
+   },
+   "error": {
+    "code": "UNSUPPORTED_TARGET",
+    "message": "target 'route:golden-lark:group' matches no deliverable address form; deliverable forms are agent:<owner>:<machine>:<agent> and user:<owner>",
+    "data": {
+     "target": "route:golden-lark:group"
+    }
+   }
+  },
+  {
+   "step": 20,
    "method": "message.send.lookup",
    "label": "agent-target",
    "origin": "ipc",
@@ -328,7 +475,7 @@
    }
   },
   {
-   "step": 15,
+   "step": 21,
    "method": "message.send.lookup",
    "label": "agent-text-mismatch",
    "origin": "ipc",
@@ -346,7 +493,7 @@
    }
   },
   {
-   "step": 16,
+   "step": 22,
    "method": "message.send.lookup",
    "label": "agent-unknown",
    "origin": "ipc",
@@ -364,7 +511,7 @@
    }
   },
   {
-   "step": 17,
+   "step": 23,
    "method": "message.send.lookup",
    "label": "operator-on-behalf-of-schema-refused",
    "origin": "ipc",
@@ -382,18 +529,18 @@
    }
   },
   {
-   "step": 18,
+   "step": 24,
    "observe": "lark-route-calls",
    "value": []
   },
   {
-   "step": 19,
+   "step": 25,
    "observe": "user-deliveries",
    "value": [
     {
-     "messageId": "9c996ae0-5e7b-5ae2-a97b-587c5471ba20",
-     "key": "key-user-other:user:reviewer",
-     "owner": "reviewer",
+     "messageId": "5d61c7c5-d963-56f7-9d57-437b21552e58",
+     "key": "key-user-other:user:u.ou_22222222222222222222222222222222",
+     "owner": "u.ou_22222222222222222222222222222222",
      "sender": "agent:op:node-1:alpha",
      "conversationId": "conv-user-other"
     }

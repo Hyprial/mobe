@@ -62,3 +62,22 @@ def test_conversation_placement_never_needs_the_cell_authority() -> None:
     )
     assert placement.strip()
     assert "local_cell_authority" not in placement
+
+
+def test_chat_space_lookup_requires_exact_members_and_preserves_private_history() -> None:
+    alice, bob, carol = "user:alice", "user:bob", "user:carol"
+    fs = LocalOrgFs(author=alice)
+    placement = OwnerHomePlacement(SimpleNamespace(owner="alice"), fs=fs)
+    private = placement.write_space(alice)
+    assert private is not None
+    assert placement.participant_spaces(fs, (alice, bob)) == ()
+    shared = fs.create_space("mobe-chat")
+    fs.invite(shared.space_id, bob)
+    fs.update_space_meta(shared.space_id, {"kind": "mobe-chat", "owners": [alice, bob]})
+    assert placement.participant_spaces(fs, (bob, alice, bob)) == (shared.space_id,)
+    assert placement.participant_spaces(fs, (alice, carol)) == ()
+    assert placement.read_spaces(fs, alice) == (private,)
+    assert [member.user for member in fs.members(private)] == [alice]
+    fs.invite(shared.space_id, carol)
+    assert placement.participant_spaces(fs, (alice, bob)) == ()
+    assert placement.participant_spaces(fs, (alice, bob, carol)) == ()

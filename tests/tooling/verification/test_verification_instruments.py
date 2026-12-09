@@ -525,6 +525,30 @@ def test_tagaccept_happy_path_and_docker_note(rig, tmp_path):
     assert "DOCKER" in r.stdout
 
 
+def test_tagaccept_reads_the_summary_from_a_long_log(rig, tmp_path):
+    git("tag", "dev", rig.dev, cwd=rig.work)
+    git("push", "-q", "origin", "refs/tags/dev", cwd=rig.work)
+    tasks = json.dumps({"workflow_runs": [
+        {"id": 5, "name": "unit", "status": "success", "run_number": 9,
+         "head_sha": rig.dev},
+    ]})
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    write_stub(bin_dir, "tea", tea_stub_body(rig.head, tasks))
+    joblog = write_stub(bin_dir, "joblog", (
+        "printf '5123 passed in 41s\\n'\n"
+        "yes 'teardown line written after the summary' | head -n 20000"
+    ))
+    env = {"PATH": f"{bin_dir}:{os.environ['PATH']}",
+           "JOBLOG": str(joblog), "BEFORE_ID": "0",
+           "DOCKER": "/nonexistent/docker"}
+    r = run_script("tagaccept.sh", rig.dev, env=env, cwd=rig.work)
+    assert "NO summary line" not in r.stdout, r.stdout[-3000:] + r.stderr[-2000:]
+    assert "[③]=yes summary line present AND status=success: 5123 passed" in r.stdout
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    assert "达成" in r.stdout
+
+
 # ── postmerge end-to-end on stubs: the stale-base shape is named ──
 
 def test_postmerge_happy_and_stale_base(rig, tmp_path):

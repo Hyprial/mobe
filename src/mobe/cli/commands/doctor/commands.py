@@ -1,4 +1,15 @@
-"""``mobe doctor`` diagnostic checks."""
+"""``mobe doctor`` diagnostic checks.
+
+Decision (KP-289, t1rd 2026-12-08): the lark-inbound fail for a lifecycle
+transition held past the deadline already had an action that grepped the
+correlation id in the default home's daemon log file at a fixed path. Doctor
+is run against other homes, where that command reads another installation's
+log or no file. The command is now ``mobe log --component daemon
+--correlation-id <id>``, which reads the state directory doctor was pointed
+at, works without a daemon, and filters on the structured field instead of
+matching the id wherever it appears in a line. Only the command and the
+sentence of the description that named the old command changed.
+"""
 
 from __future__ import annotations
 
@@ -22,7 +33,6 @@ from mobe.cli.commands.doctor.checks.org_metadata import (
 )
 from mobe.cli.commands.doctor.checks.start_failures import start_failures_doctor_checks
 from mobe.cli.commands.doctor.checks.redemption import redemption_doctor_check
-from mobe.cli.commands.doctor.checks.user_agent import user_agent_doctor_check
 from mobe.cli.commands.doctor.zenoh import _zenoh_doctor_check
 from mobe.cli.commands.doctor.upgrade_steps import _upgrade_steps_doctor_check
 
@@ -187,9 +197,6 @@ def _doctor_result(*, fix: bool = False) -> JsonObject:
             duplicate_check = _duplicate_instance_doctor_check(result)
             if duplicate_check is not None:
                 checks.append(duplicate_check)
-            user_agent_check = user_agent_doctor_check(result)
-            if user_agent_check is not None:
-                checks.append(user_agent_check)
             maintenance_check = _maintenance_doctor_check(result)
             if maintenance_check is not None:
                 checks.append(maintenance_check)
@@ -385,6 +392,17 @@ def _maintenance_doctor_check(result: JsonObject) -> JsonObject | None:
             "it. daemon.maintenance.stalled in the daemon log names the stack "
             "and the transport lock holder."
         ),
+        "action": {
+            "command": "mobe daemon restart",
+            "description": (
+                "The daemon's maintenance tick is stuck, and nothing restarts "
+                "it on its own: deliveries, worker turns and timers stay "
+                "waiting. Save the stack first with `mobe log --component "
+                "daemon --level error` and find the daemon.maintenance."
+                "stalled entry, which names the phase, the tick thread's "
+                "stack and the transport lock holder. Then restart the daemon."
+            ),
+        },
     }
 
 
@@ -558,6 +576,17 @@ def _pac_gc_doctor_check(result: JsonObject) -> JsonObject | None:
                 "PAC GC has not completed a pass; "
                 "run `mobe workflow gc --dry-run` for the current backlog"
             ),
+            "action": {
+                "command": "mobe workflow gc --dry-run",
+                "description": (
+                    "PAC GC has not completed a pass since the daemon started, "
+                    "so no finished workflow worker has been reclaimed yet. "
+                    "Preview the backlog with this command (the only read-only "
+                    "entry; GC itself is daemon-owned and cannot be run by "
+                    "hand). Rerun doctor later: the row clears once a pass "
+                    "completes."
+                ),
+            },
             "metrics": metrics,
         }
     return {
@@ -746,17 +775,22 @@ def _lark_inbound_doctor_check(result: JsonObject) -> JsonObject | None:
                 f"{lark_lifecycle.START_DEADLINE_SECONDS:.0f}s deadline"
             ),
             "action": {
-                "command": f"grep '{correlation}' ~/.mobe/state/logs/daemon.jsonl",
+                "command": f"mobe log --component daemon --correlation-id {correlation}",
                 "description": (
                     "The daemon fails loud at the deadline and releases the "
-                    "lock; grep the locking correlation in daemon.jsonl to "
-                    "see which command wrote it and where its completion "
+                    "lock; read the daemon log entries with this correlation "
+                    "id to see which command wrote it and where its completion "
                     "settled, then re-run start."
                 ),
             },
             "metrics": metrics,
         }
-    if any(item.get("status") in {"starting", "checking"} for item in adapters):
+    starting = sorted(
+        str(item.get("name"))
+        for item in adapters
+        if item.get("status") in {"starting", "checking"}
+    )
+    if starting:
         return {
             "name": "lark-inbound",
             "status": "warn",
@@ -764,6 +798,18 @@ def _lark_inbound_doctor_check(result: JsonObject) -> JsonObject | None:
                 "one or more desired Lark inbound adapters are starting "
                 "or verifying history"
             ),
+            "action": {
+                "command": f"mobe adapter status {starting[0]} --json",
+                "description": (
+                    f"The Lark adapter {starting[0]} is still starting or "
+                    "verifying chat history. Read its status with this "
+                    "command and rerun doctor while it stays in starting or "
+                    "checking. A start that holds its lifecycle transition "
+                    f"past {lark_lifecycle.START_DEADLINE_SECONDS:.0f}s is "
+                    "reported as a separate fail row with the transition ID "
+                    "to look up."
+                ),
+            },
             "metrics": metrics,
         }
     if unknown:

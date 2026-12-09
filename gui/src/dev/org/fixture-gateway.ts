@@ -9,6 +9,7 @@ import {
   MACHINE_STATUS_LABELS,
   ORG_COPY,
   type ConfigValidation,
+  type LeavePreview,
   type MigrationTicket,
   type OrgConfig,
   type OrgDetail,
@@ -284,7 +285,6 @@ export function createFixtureGateway(
           link,
           joinCommand: `mobe org join '${link}'`,
           expiresAt: `${pad(expires.getHours())}:${pad(expires.getMinutes())}`,
-          shortLink: seq % 2 === 1 ? `https://s.example.invalid/${seq}x7` : null,
         },
       };
     },
@@ -410,12 +410,18 @@ export function createFixtureGateway(
       const detail = snapshot().details[orgId];
       const me = detail?.people?.find((item) => item.isMe);
       const hosts = (me?.machineIds ?? []).map((id) => findMachine(id)?.hostname ?? id);
-      return { kind: 'ok', value: removalPreview(orgId, `leave:${orgId}`, hosts) };
+      const { revision, ...view } = removalPreview(orgId, `leave:${orgId}`, hosts);
+      const value: LeavePreview = {
+        ...view,
+        impact: ORG_COPY.leaveImpact,
+        operationId: `fixture-leave-${orgId}-${revision}`,
+      };
+      return { kind: 'ok', value };
     },
 
-    async leaveOrg(orgId, revision) {
+    async leaveOrg(orgId, operationId) {
       await wait(2);
-      if (revision !== (revisions.get(`leave:${orgId}`) ?? 7)) {
+      if (operationId !== `fixture-leave-${orgId}-${revisions.get(`leave:${orgId}`) ?? 7}`) {
         return { kind: 'failed', code: 'stale', message: ORG_COPY.previewChanged };
       }
       later(6, () =>

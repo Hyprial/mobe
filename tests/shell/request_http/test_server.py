@@ -413,6 +413,7 @@ def test_agent_start_conflict_preserves_declared_data_on_http(tmp_path, shape):
             bound = SimpleNamespace(
                 _agent_liveness=SimpleNamespace(live_binding=lambda _: binding),
                 _agent_name_for=lambda _: "worker",
+                _confirm_running_member=lambda _: False,
             )
             _AgentDestroyMixin._refuse_if_running(bound, actor, harness="pi", runtime="headless")
         raise DaemonRequestError(AgentAlreadyRunning.code, "Controlled slot conflict", data)

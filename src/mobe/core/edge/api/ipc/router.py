@@ -28,7 +28,7 @@ from mobe.identity import (
     AgentError,
     AgentHomeError as RegistryHomeError,
 )
-from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, ipc_errors
+from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, MODEL_GATEWAY_KIND, ipc_errors, process_parent_pid
 from mobe.kernel import (
     canonical_user_uri,
     DEFAULT_PEER_PORT,
@@ -218,6 +218,46 @@ class _IpcDispatchMixin:
         del peer_pid
         return False
 
+    def _is_local_operator(self, params, origin):
+        """Admit local operator IPC, not a relay, session or descendant of a managed process.
+
+        The origin and actor/sessionRef/onBehalfOf gate matches the worker
+        envelope rules.  The managed peer and ancestry walk are a process
+        topology guard: a peer descended from a member terminal this daemon
+        hosts, from any process in this home's private hc core (adopted or
+        not), or from the daemon itself, is not an operator.  R29 removed
+        caller classification by identity binding, so this check reads only
+        process topology (coordinator 2026-12-09).  Delivery retry and owner
+        device approval share it; their refusals carry CALLER_NOT_AUTHORIZED,
+        see KP-308.
+        """
+        if origin != "ipc" or any(key in params for key in ("actor", "sessionRef", "onBehalfOf")):
+            return False
+        pid = getattr(getattr(self, "_ipc_peer", None), "pid", None)
+        if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
+            return False
+        connector = getattr(self, "_member_terminal_connector", None)
+        try:
+            if connector is not None and connector.owns_peer(pid):
+                return False
+        except DaemonRequestError:
+            return False
+        from mobe.core.app.interface import private_core_hosts_peer
+
+        if private_core_hosts_peer(self, pid):
+            return False
+        visited = set()
+        for _ in range(64):
+            if pid in visited or pid == os.getpid():
+                return False
+            visited.add(pid)
+            pid = process_parent_pid(pid)
+            if pid is None:
+                return False
+            if pid <= 1:
+                return True
+        return False
+
     def _identity_binding_operator(
         self,
         params: JsonObject,
@@ -310,7 +350,6 @@ class _IpcDispatchMixin:
                     "isolation": self._network_isolation_status(),
                 },
                 "forwarding": self._forwarding_status_json(),
-                "workerProxy": self._worker_proxy_status_json(),
             }
         if (
             not self._restore_done.is_set()
@@ -512,6 +551,11 @@ class _IpcDispatchMixin:
         if "kind" in params and (not isinstance(kind, str) or kind not in EXPOSURE_KINDS):
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT, "kind must be model-gateway or omitted"
+            )
+        if kind == MODEL_GATEWAY_KIND and proxy_protocol == "v2":
+            raise DaemonRequestError(
+                ipc_errors.MODEL_GATEWAY_PROXY_UNSUPPORTED,
+                "a model-gateway exposure takes no PROXY preface; expose it with --proxy-protocol none",
             )
         try:
             target = validate_exposure_target(target)

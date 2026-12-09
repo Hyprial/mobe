@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -34,7 +35,12 @@ def runner():  # type: ignore[no-untyped-def]
 
 
 class FakeDaemon:
-    def __init__(self, calls: list[Any]) -> None:
+    def __init__(self, root: Path, calls: list[Any]) -> None:
+        self.root = root
+        state = root / "state"
+        state.mkdir()
+        with sqlite3.connect(state / "agents.sqlite3") as connection:
+            connection.execute("CREATE TABLE agents (actor TEXT PRIMARY KEY, capabilities TEXT DEFAULT '{}')")
         self.calls = calls
         self.env = {"MOBE_HOME": "/nonexistent", "HARNESS_STATE_DIR": "/nonexistent"}
 
@@ -54,12 +60,6 @@ class FakeDaemon:
         if arguments[0] == "init":
             return {"ok": True, "running": True, "alreadyRunning": True}
         raise AssertionError(f"unexpected command: {arguments}")
-
-
-def _empty_agent_list() -> subprocess.CompletedProcess[str]:
-    return subprocess.CompletedProcess(
-        [], 0, json.dumps({"ok": True, "agents": []}), ""
-    )
 
 
 def _refusal(argv: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
@@ -85,11 +85,9 @@ def test_a_clean_run_drives_init_restart_and_the_retired_surface(
     runner, monkeypatch, tmp_path
 ) -> None:
     calls: list[Any] = []
-    daemon = FakeDaemon(calls)
+    daemon = FakeDaemon(tmp_path, calls)
     monkeypatch.setattr(runner, "IsolatedDaemon", lambda *_args: daemon)
-    monkeypatch.setattr(runner, "_raw", lambda _mobe, _env, *argv, **_kw: (
-        _empty_agent_list() if argv[:2] == ("agent", "list") else _refusal(argv)
-    ))
+    monkeypatch.setattr(runner, "_raw", lambda _mobe, _env, *argv: _refusal(argv))
 
     report = runner.Report()
     runner.run(report, tmp_path, tmp_path / "mobe")
@@ -111,32 +109,20 @@ def test_an_agent_created_by_first_run_fails_the_scenario(runner, monkeypatch, t
                 return {"ok": True, "agents": [{"actor": "squire"}]}
             return super().command(*arguments)
 
-    monkeypatch.setattr(runner, "IsolatedDaemon", lambda *_args: SquireDaemon([]))
+    monkeypatch.setattr(runner, "IsolatedDaemon", lambda *_args: SquireDaemon(tmp_path, []))
 
     report = runner.Report()
     with pytest.raises(AssertionError, match="init created agent\\(s\\): \\['squire'\\]"):
         runner.run(report, tmp_path, tmp_path / "mobe")
 
 
-def test_a_fixed_first_run_name_on_disk_fails_the_scenario(
-    runner, monkeypatch, tmp_path
-) -> None:
-    daemon = FakeDaemon([])
-    monkeypatch.setattr(runner, "IsolatedDaemon", lambda *_args: daemon)
-    monkeypatch.setattr(
-        runner,
-        "_raw",
-        lambda _mobe, _env, *argv, **_kw: subprocess.CompletedProcess(
-            [],
-            0,
-            json.dumps(
-                {"ok": True, "agents": [{"actor": "default", "uri": "agent:e2e:n:default"}]}
-            ),
-            "",
-        ),
-    )
+@pytest.mark.parametrize("actor", ["default", "squire", "implicit-test-agent", "mobe-user"])
+def test_an_unexpected_hidden_registry_row_fails_the_scenario(runner, tmp_path, actor) -> None:
+    daemon = FakeDaemon(tmp_path, [])
+    with sqlite3.connect(tmp_path / "state" / "agents.sqlite3") as connection:
+        connection.execute("INSERT INTO agents (actor) VALUES (?)", (actor,))
 
-    with pytest.raises(AssertionError, match="first-run agent"):
+    with pytest.raises(AssertionError, match=f"agent registry contains.*{actor}"):
         runner._assert_nothing_was_created(daemon, "first init")
 
 
@@ -166,6 +152,29 @@ def test_a_retired_command_that_still_runs_fails_the_scenario(
         )
 
 
+@pytest.mark.parametrize(
+    ("actor", "template", "allowed"),
+    [
+        ("mobe-user", "user", False),
+        ("mobe-user", "worker", False),
+        ("other", "user", False),
+    ],
+)
+def test_registry_checks_both_actor_and_template(runner, tmp_path, actor, template, allowed) -> None:
+    daemon = FakeDaemon(tmp_path, [])
+    with sqlite3.connect(tmp_path / "state" / "agents.sqlite3") as connection:
+        connection.execute(
+            "INSERT INTO agents (actor, capabilities) VALUES (?, ?)",
+            (actor, json.dumps({"template": template})),
+        )
+
+    if allowed:
+        runner._assert_nothing_was_created(daemon, "first init")
+    else:
+        with pytest.raises(AssertionError, match=f"agent registry contains.*{actor}"):
+            runner._assert_nothing_was_created(daemon, "first init")
+
+
 def test_an_old_step_id_that_is_still_accepted_fails_the_scenario(
     runner, monkeypatch
 ) -> None:
@@ -186,7 +195,6 @@ def test_an_old_step_id_that_is_still_accepted_fails_the_scenario(
 
 def test_the_runner_declares_the_scenario_and_reads_no_credential(runner) -> None:
     assert runner.SCENARIO == "E2E-009"
-    assert "squire" in runner.FIRST_RUN_NAMES
     assert "lark-roundtrip" in runner.OLD_STEP_IDS
     source = RUNNER.read_text(encoding="utf-8")
     assert "MOBE_E2E_LARK" not in source

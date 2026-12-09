@@ -9,9 +9,8 @@ Decisions recorded here instead of inline:
 * Every mapping case asserts how many revocations the issuer saw: 0 for
   ``skipped`` and for a lock that could not be taken, 1 otherwise.
 * The intent marker: after a revocation the stored refresh is never sent
-  again, by the CLI refresh (``REFRESH_INTERRUPTED``) or by the mint
-  (``NotLoggedIn``); ``test_fake_issuer_control`` shows that sending it would
-  revoke the family.
+  again by the mint (``NotLoggedIn``); ``test_fake_issuer_control`` shows that
+  sending it would revoke the family.
 * A refresh whose answer was lost leaves an intent naming the current token;
   a revocation after it is ``skipped`` and sends nothing (t1rd 2026-12-08).
 * The lock held by another process (``ForeignLockHolder``) stands for the CLI
@@ -35,15 +34,12 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.app.login.flow import LoginError
-
 from .support import (
     CLIENT_ID,
     FIRST_REFRESH,
     REFRESH_PREFIX,
     ForeignLockHolder,
     RevokingIssuer,
-    cli_refresh,
     mint,
     org_errors,
     private_home,
@@ -145,20 +141,6 @@ def test_no_credential_is_skipped(tmp_path: Path) -> None:
         assert issuer.revoke_count == 0
 
 
-def test_after_revocation_the_cli_refresh_sends_nothing(tmp_path: Path) -> None:
-    with RevokingIssuer() as issuer:
-        home = seed_home(tmp_path, issuer.issuer)
-        assert revoke(home, issuer=issuer.issuer) == "revoked"
-
-        with pytest.raises(LoginError) as refused:
-            cli_refresh(issuer, home)
-
-        assert refused.value.code == "REFRESH_INTERRUPTED"
-        assert issuer.refresh_requests == []
-        assert issuer.family_revoked is False
-        assert issuer.revoke_count == 1
-
-
 def test_after_revocation_the_mint_sends_nothing(tmp_path: Path) -> None:
     org = org_errors()
     with RevokingIssuer() as issuer:
@@ -185,12 +167,12 @@ def test_after_revocation_a_second_revocation_sends_nothing(tmp_path: Path) -> N
 def test_a_pending_refresh_intent_on_the_current_token_is_skipped(
     tmp_path: Path,
 ) -> None:
+    org = org_errors()
     with RevokingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
         issuer.state.token_drop_responses = 1
-        with pytest.raises(LoginError) as lost:
-            cli_refresh(issuer, home)
-        assert lost.value.code == "ISSUER_UNREACHABLE"
+        with pytest.raises(org.NotLoggedIn):
+            mint(home, issuer=issuer.issuer)
         assert issuer.refresh_requests == [FIRST_REFRESH]
 
         assert revoke(home, issuer=issuer.issuer) == "skipped"

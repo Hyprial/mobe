@@ -35,9 +35,40 @@ PYTHONPATH=$PWD/src MOBE_BIN=$PWD/.venv/bin/mobe \
   .venv/bin/python contract/e2e/run-tailcat-org-invite-join.py
 ```
 
+Without arguments the runner uses the loopback mode described here.
+
 The runner has a 300-second overall deadline.  Every wait is bounded, and
 teardown stops exactly the two daemons it started plus the labrelay
 (stdin EOF, then SIGTERM/SIGKILL backstop).
+
+### Attended staging login (manual, not in CI)
+
+```sh
+... contract/e2e/run-tailcat-org-invite-join.py --issuer https://<staging-issuer> [--client-id mobe]
+... contract/e2e/run-tailcat-org-invite-join.py --profile <staging profile.json>
+```
+
+Each role runs `mobe login --no-open --json` in its own fresh home and
+then uses its committed identity in place of `alice`/`bob` and `a`/`b`.
+The data plane stays on the owned loopback labrelay. Only the
+verification URL and the user code are written to the terminal
+(`/dev/tty`); tokens are never printed. A run without a terminal, an
+invalid profile, or the production issuer gives `RESULT BLOCKED`.
+
+The login client must be `mobe`, and `--client-id` defaults to it. Once
+slice C wires the org join proof, mint always requests the proof client
+`mobe`, and a credential issued to another client cannot mint (KP-272).
+A fresh home's credential always comes from the profile's client, so
+before any daemon or login starts the runner compares the profile's
+client id with the proof client. On a mismatch it reports
+`RESULT BLOCKED` with exit code 3. This is a runner precondition, not
+product behaviour; KP-272 stays "not fixed". A staging run has
+the overall deadline plus 720 seconds per login.
+
+When `org invite` or `org join` fails, the runner writes the last 2000
+characters of that command's stderr to its own stderr, with the invite
+link replaced by `<invite-link>`. The RESULT line and the evidence file
+still carry only public codes.
 
 ## Steps
 
@@ -50,7 +81,7 @@ teardown stops exactly the two daemons it started plus the labrelay
    Zenoh listener as the forwarding inbound target, and the pinned sidecar
    binary.  Wait for both Tailcat address files (bounded).
 4. Alice: `mobe org create group-demo --json` (device published), then
-   `mobe org invite group-demo --user bob --json`; take the https link.
+   `mobe org invite group-demo --user bob --json`; take the `mobe://join#v2.` link.
 5. Bob: `mobe org join - --json` with the link on stdin; require
    `ok` and `org=demo` with every bootstrap step reporting `ok`.
 6. Verify, all with bounded waits:

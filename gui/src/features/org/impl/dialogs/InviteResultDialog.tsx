@@ -18,7 +18,7 @@ async function writeClipboard(text: string): Promise<boolean> {
 }
 
 /**
- * 邀请结果（5.4）：主形式为 https 链接，1 小时有效；复制后只提示“已复制”，
+ * 邀请结果（5.4）：链接为 mobe://join#v2 深链，1 小时有效；复制后只提示“已复制”，
  * 不说“已送达”。关闭后链接不再显示，也不保存。
  */
 export function InviteResultDialog({
@@ -70,12 +70,6 @@ export function InviteResultDialog({
           <dt>有效期</dt>
           <dd>1 小时内有效（{result.expiresAt} 前）</dd>
         </div>
-        {result.shortLink ? (
-          <div>
-            <dt>短链接</dt>
-            <dd>{result.shortLink}</dd>
-          </div>
-        ) : null}
       </dl>
       <p className="org-copy-result" role="status" aria-live="polite">
         {copied}

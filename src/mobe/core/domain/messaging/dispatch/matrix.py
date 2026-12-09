@@ -246,8 +246,8 @@ def recorded_capabilities() -> tuple[RuntimeCapability, ...]:
 
     A home without a cache or without an owner has no recorded facts.
     """
-    from mobe.core.app.configuration.identity import node_owner_or_none
     from mobe.identity import RuntimeCapabilityStore
+    from mobe.kernel import node_owner_or_none
 
     store = RuntimeCapabilityStore(_state_dir() / RUNTIME_CAPABILITY_FILENAME)
     if not store.path.exists():

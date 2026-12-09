@@ -108,6 +108,34 @@ def test_transitive_ipc_to_transport_path_is_reported(tmp_path: Path) -> None:
     assert violation["path"][-1] == violation["boundary"]
 
 
+def test_injected_orgfs_reaches_storage_implementations_with_a_common_method_name(tmp_path: Path) -> None:
+    _fixture(tmp_path)
+    _write(tmp_path, "src/mobe/core/edge/api/ipc/router.py", """
+        class _IpcDispatchMixin:
+            def handle(self):
+                return self._ipc_org_spaces()
+        """)
+    _write(tmp_path, "src/mobe/core/domain/cells/kinds/org/network/service.py", """
+        class OrgNetworkService:
+            def _ipc_org_spaces(self):
+                return self._fs.spaces()
+        """)
+    _write(tmp_path, "src/mobe/core/edge/adapters/storage/replicated_spaces/extra.py", """
+        class ExtraStorage:
+            def spaces(self):
+                return self._session.put("key", b"value")
+        """)
+    unrelated = "\n".join(f"class Other{i}:\n    def spaces(self): return ()" for i in range(9))
+    _write(tmp_path, "src/mobe/core/app/other_spaces.py", unrelated)
+
+    report = GATE.scan(tmp_path, baseline=frozenset())
+
+    assert any(
+        any(step.endswith("extra.ExtraStorage.spaces") for step in finding["path"])
+        for finding in report["violations"]
+    )
+
+
 def test_baseline_suppresses_only_the_exact_known_path(tmp_path: Path) -> None:
     _fixture(tmp_path)
     first = GATE.scan(tmp_path, baseline=frozenset())

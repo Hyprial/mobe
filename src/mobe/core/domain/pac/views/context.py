@@ -20,8 +20,7 @@ def _local_identity() -> tuple[str | None, str]:
 
     owner: str | None = None
     try:
-        from mobe.core.app.configuration.identity import node_owner_or_none
-        from mobe.kernel import configured_mobe_home
+        from mobe.kernel import configured_mobe_home, node_owner_or_none
 
         home, _source = configured_mobe_home()
         owner = node_owner_or_none(mobe_home=home)

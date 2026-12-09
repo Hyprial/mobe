@@ -54,10 +54,10 @@ def _real_receiver(tmp_path, gateways):
     return receiver
 
 
-def _wait_receipt(actor, attempt):
+def _wait_receipt(actor, attempt, *, sender="sender"):
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
-        receipt = actor.receipt(attempt)
+        receipt = actor.receipt(attempt, sender=sender)
         if receipt is not None:
             return receipt
         time.sleep(0.005)
@@ -98,14 +98,14 @@ def test_real_receiver_blocked_gateway_does_not_block_other_owner(
         # An expired SDK caller budget cannot manufacture a durable rejection
         # while that native delivery is still accepted and running.
         time.sleep(0.03)
-        assert actor.receipt("a") is None
+        assert actor.receipt("a", sender="sender") is None
         assert actor._ledger_owner.get("idem-a") is None
         assert not actor.close(0.01)
     finally:
         release.set()
         assert actor.close(2)
         assert receiver.adapters.close(2)
-    assert actor.receipt("a").accepted
+    assert actor.receipt("a", sender="sender").accepted
     assert receiver.ledger.get("idem-a").native_message_id == "native-a"
 
 
@@ -169,14 +169,14 @@ def test_native_delivery_stall_keeps_receipts_and_mailbox_responsive(actor_host)
     try:
         assert actor.admit(request) is AdmissionResult.ACCEPTED
         assert entered.wait(1)
-        assert actor.receipt("attempt") is None
+        assert actor.receipt("attempt", sender="sender") is None
         assert actor.snapshot().pending == 1
         assert not actor.close(0.01)
         assert actor.admit(request) is AdmissionResult.CLOSED
     finally:
         release.set()
         assert actor.close(2)
-    assert actor.receipt("attempt").accepted
+    assert actor.receipt("attempt", sender="sender").accepted
 
 
 def test_delivery_exception_settles_and_does_not_kill_authority(actor_host):
@@ -194,9 +194,9 @@ def test_delivery_exception_settles_and_does_not_kill_authority(actor_host):
     try:
         actor.admit(request)
         deadline = time.monotonic() + 1
-        while actor.receipt("attempt") is None and time.monotonic() < deadline:
+        while actor.receipt("attempt", sender="sender") is None and time.monotonic() < deadline:
             time.sleep(0.005)
-        receipt = actor.receipt("attempt")
+        receipt = actor.receipt("attempt", sender="sender")
         assert receipt is not None and not receipt.accepted
         assert receipt.message == "OSError"
         assert actor.snapshot().pending == 0

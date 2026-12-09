@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import runpy
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+import mobe.identity
 from mobe.kernel import RequestPortError, ipc_errors
 
 SCENARIO = Path(__file__).resolve().parents[5] / "contract/e2e/run-tailcat-org-invite-join.py"
@@ -108,14 +111,16 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(sys.argv[1]).parent))
+script, marker, root = sys.argv[1:]
+del sys.argv[1:]
+sys.path.insert(0, str(Path(script).parent))
 import _daemon_runner
 
 
 def fail():
-    daemon = _daemon_runner.IsolatedDaemon(Path(sys.executable), Path(sys.argv[3]), 'test-node')
+    daemon = _daemon_runner.IsolatedDaemon(Path(sys.executable), Path(root), 'test-node')
     subprocess.run = lambda *args, **kwargs: subprocess.CompletedProcess(
-        [], 2, '{"ok":false,"code":"IPC_TIMEOUT"}', sys.argv[2],
+        [], 2, '{"ok":false,"code":"IPC_TIMEOUT"}', marker,
     )
     daemon.command('org', 'create', 'group-test', '--json')
     raise AssertionError('transient fixture did not fail')
@@ -125,7 +130,7 @@ _daemon_runner.mobe_executable = fail
 signal.SIGALRM = getattr(signal, 'SIGALRM', 0)
 signal.signal = lambda *args: None
 signal.alarm = lambda *args: None
-runpy.run_path(sys.argv[1], run_name='__main__')
+runpy.run_path(script, run_name='__main__')
 """
     completed = subprocess.run(
         [sys.executable, "-c", program, str(SCENARIO), SENSITIVE_MARKER, str(tmp_path)],
@@ -136,3 +141,114 @@ runpy.run_path(sys.argv[1], run_name='__main__')
     assert completed.returncode == 1
     assert completed.stdout.strip() == "RESULT FAIL E2E-025 tailcat-org-invite-join scenario: IPC_TIMEOUT"
     assert completed.stderr == ""
+
+
+INVITE_LINK = "mobe://join#v2.synthetic-invite-secret"
+RELAY_PREFIX = "E2E-025 org join stderr:\n"
+
+
+def _completed(exit_code: int, stdout: str, stderr: str):
+    return lambda *args, **kwargs: subprocess.CompletedProcess([], exit_code, stdout, stderr)
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "stdout", "diagnostic"),
+    [
+        (1, "not json", "no structured result"),
+        (1, "[]", "no structured result"),
+        (1, '{"ok": true}', "command exited with status 1"),
+        (1, json.dumps({"ok": False, "code": SENSITIVE_MARKER}), "unclassified failure"),
+        (0, json.dumps({"ok": False, "code": "AUTHORITY_UNREACHABLE"}), "AUTHORITY_UNREACHABLE"),
+    ],
+)
+def test_failed_join_relays_the_redacted_stderr_tail(
+    scenario, monkeypatch, tmp_path, capsys, exit_code, stdout, diagnostic,
+) -> None:
+    daemon = scenario["IsolatedDaemon"](Path(sys.executable), tmp_path, "test-node")
+    stderr = "x" * 3000 + f"\njoin of {INVITE_LINK} failed: {SENSITIVE_MARKER}\n"
+    monkeypatch.setattr(subprocess, "run", _completed(exit_code, stdout, stderr))
+    with pytest.raises(AssertionError) as failed:
+        scenario["_invite_command"](daemon, "join", "-", link=INVITE_LINK)
+    assert str(failed.value) == f"org join: {diagnostic}"
+    captured = capsys.readouterr()
+    redacted = stderr.replace(INVITE_LINK, "<invite-link>")
+    assert captured.err == f"{RELAY_PREFIX}{redacted[-2000:]}\n"
+    assert INVITE_LINK not in captured.err and "<invite-link>" in captured.err
+    assert captured.out == ""
+
+
+def test_failed_invite_relays_stderr_without_a_link(scenario, monkeypatch, tmp_path, capsys) -> None:
+    daemon = scenario["IsolatedDaemon"](Path(sys.executable), tmp_path, "test-node")
+    monkeypatch.setattr(subprocess, "run", _completed(1, '{"ok": false}', "invite refused\n"))
+    with pytest.raises(AssertionError, match=r"^org invite: unclassified failure$"):
+        scenario["_invite_command"](daemon, "invite", "group-test", "--user", "bob")
+    assert capsys.readouterr().err == "E2E-025 org invite stderr:\ninvite refused\n\n"
+
+
+def test_successful_join_keeps_the_runner_stderr_empty(scenario, monkeypatch, tmp_path, capsys) -> None:
+    daemon = scenario["IsolatedDaemon"](Path(sys.executable), tmp_path, "test-node")
+    monkeypatch.setattr(subprocess, "run", _completed(0, '{"ok": true}', f"progress {INVITE_LINK}\n"))
+    assert scenario["_invite_command"](daemon, "join", "-", link=INVITE_LINK) == {"ok": True}
+    assert capsys.readouterr() == ("", "")
+
+
+class _FakeDaemon:
+    def __init__(self, executable: Path, root: Path, node_id: str, **_: object) -> None:
+        self.executable, self.root, self.node_id, self.env = executable, root, node_id, {}
+
+    def start(self) -> None:
+        return None
+
+    def stop(self) -> None:
+        return None
+
+    def command(self, *args: str, **_: object) -> dict[str, Any]:
+        assert args[:2] == ("org", "create")
+        return {"ok": True, "org": args[2], "devicePublished": True, "spaceId": "s", "aclSpaceId": "acl"}
+
+
+def test_join_failure_keeps_result_line_and_evidence_public(
+    scenario, monkeypatch, tmp_path, capsys,
+) -> None:
+    run_globals = scenario["_run"].__globals__
+    artifacts = tmp_path / "artifacts"
+    fakes = {
+        "IsolatedDaemon": _FakeDaemon,
+        "mobe_executable": lambda: Path(sys.executable),
+        "free_tcp_endpoint": lambda: "tcp/127.0.0.1:1",
+        "_start_labrelay": lambda path: (None, {"host": "127.0.0.1", "derpPort": 1, "stunPort": 2}),
+        "_stop_labrelay": lambda proc: None,
+        "short_temp_root": lambda: tmp_path,
+        "scenario_tempdir": lambda name, directory: contextlib.nullcontext(tmp_path / "root"),
+        "_configure_tailcat": lambda daemon, **kwargs: None,
+        "_read_address": lambda daemon: "address",
+        "_org_request": lambda daemon, method, params: {"orgs": []},
+        "artifacts_root": lambda: artifacts,
+    }
+    for name, value in fakes.items():
+        monkeypatch.setitem(run_globals, name, value)
+    monkeypatch.setattr(
+        mobe.identity, "read_device_record",
+        lambda home: SimpleNamespace(client_public="c", server_public="s", owner="bob", device_id="b"),
+    )
+
+    def cli(argv, **kwargs):
+        if "invite" in argv:
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"ok": True, "link": INVITE_LINK}), "")
+        assert kwargs["input"] == INVITE_LINK
+        payload = json.dumps({"ok": False, "code": SENSITIVE_MARKER, "error": INVITE_LINK})
+        return subprocess.CompletedProcess(argv, 1, payload, f"{INVITE_LINK} {SENSITIVE_MARKER}\n")
+
+    monkeypatch.setattr(subprocess, "run", cli)
+    monkeypatch.setattr(sys, "argv", ["run-tailcat-org-invite-join.py"])
+    for name in ("MOBE_TAILCAT_BINARY", "MOBE_TAILCAT_LABRELAY"):
+        monkeypatch.setenv(name, sys.executable)
+    assert scenario["_entrypoint"]() == 1
+    captured = capsys.readouterr()
+    result_lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
+    assert result_lines[-1] == "RESULT FAIL E2E-025 tailcat-org-invite-join org join: unclassified failure"
+    evidence = [path.read_text(encoding="utf-8") for path in artifacts.glob("e2e-025-evidence-*.json")]
+    assert len(evidence) == 1
+    for public in (captured.out, evidence[0]):
+        assert SENSITIVE_MARKER not in public and INVITE_LINK not in public
+    assert captured.err == f"{RELAY_PREFIX}<invite-link> {SENSITIVE_MARKER}\n\n"

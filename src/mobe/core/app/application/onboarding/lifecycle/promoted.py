@@ -7,10 +7,13 @@
 #   journal's transport generation, adopts the migrated surface, installs the
 #   port and marks the application as serving.  It never starts, stops or
 #   interrupts anything; the caller owns ``run_daemon`` and ``interrupt``.
+# - The port's issuer transport comes from issuer_transport(os.environ), the
+#   shared proxy rule (step 4, t1rd 2026-12-08 Q2).
 """Install the serving onboarding port on a promoted application."""
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -21,7 +24,11 @@ from mobe.core.app.onboarding.operations import (
 from mobe.core.app.onboarding.runtime import BootstrapRuntime
 from mobe.core.edge.api.request_catalog.onboarding import CallContext
 
+from mobe.core.app.configuration.network_profile import issuer_transport
+from mobe.identity import IdentityCredentialService
+
 from ..account_lifecycle import ServingOnboardingGateway
+from ..service import default_profile_resolver
 
 __all__ = ["install_serving_port"]
 
@@ -38,6 +45,7 @@ def install_serving_port(
     surface = context.surface
     owner = context.owner
     controller = ControllerIdentity.current()
+    transport = issuer_transport(os.environ)
     port = ServingOnboardingGateway(
         operations=runtime.operation_service,
         home=runtime.home,
@@ -45,6 +53,9 @@ def install_serving_port(
         complete_initialize=completed,
         promotion_operation_id=runtime.claimed_operation_id,
         request_stop=lambda: application._request_stop("auth-logout"),
+        profile_resolver=default_profile_resolver,
+        identity_factory=IdentityCredentialService,
+        transport=transport,
     )
     port.migrate_generation(
         context,

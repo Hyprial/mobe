@@ -46,7 +46,7 @@ class HeldReminder:
         config: HeldReminderConfig | None = None,
         scheduler: GenerationScheduler | None = None,
         creator_exists: CreatorExists | None = None,
-        operator_route: str | None = None,
+        operator_route: str | Callable[[], str | None] | None = None,
         wake_delivery: Callable[[], None] | None = None,
         clock_ms: Callable[[], int] | None = None,
         logger: Any = None,
@@ -56,7 +56,7 @@ class HeldReminder:
         self.config = config or HeldReminderConfig()
         self._scheduler = scheduler
         self._creator_exists = creator_exists
-        self._operator_route = operator_route
+        self._operator_route = operator_route if callable(operator_route) else lambda: operator_route
         self._wake_delivery = wake_delivery
         self._clock = clock_ms or (lambda: time.time_ns() // 1_000_000)
         self._logger = logger
@@ -153,6 +153,9 @@ class HeldReminder:
             if previous is not None and now_ms - previous < self.config.repeat_window_ms:
                 continue
             creator_missing = self._creator_missing(held.created_by)
+            operator = self._operator_route() if creator_missing else None
+            if creator_missing and operator is None:
+                continue
             notices.append(
                 plan_held_notice(
                     held,
@@ -160,7 +163,7 @@ class HeldReminder:
                     repeat_window_ms=self.config.repeat_window_ms,
                     threshold_ms=self.config.threshold_ms,
                     creator_missing=creator_missing,
-                    operator_route=self._operator_route,
+                    operator_route=operator,
                 )
             )
         return notices

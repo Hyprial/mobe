@@ -2,6 +2,10 @@
 # core/edge/adapters/provider. In core/app, the A2 allowance is limited to
 # application/__init__.py and composition/__init__.py, scoped to
 # build_model_provider, model_provider and the MagpieProvider import/construction.
+# owner 2026-12-08 批准 (owner approved): the generated Daemon Request declaration projection
+# kernel/impl/contracts/daemon/request_declarations/declarations.json copies published wire names
+# byte for byte from contract/daemon-request/openapi.json; one exact-path rule admits "provider"
+# there, as for migration-support-matrix.json. The scan scope is unchanged.
 
 """Terminology lint (design §4-2): actual src/mobe sources may only
 hit whitelisted wire keys / wire-format prose or the explicit model-vendor
@@ -12,7 +16,7 @@ fails here, preventing regressions of the provider -> harness rename.
 Owner-held provider keys (#2195, contract freeze r3, OC4 owner_store): the
 provider_keys modules, the local owner-store path router (`org/membership/owner_store.py`
 routing `directory/provider-keys` / `directory/provider-grants` to `provider_keys.storage.local`),
-the `user provider` CLI module and `agent provider` access module use "provider"
+the `provider` CLI package and `agent provider` access module use "provider"
 only as the model vendor whose credential a key wraps or as the frozen wire names
 user.provider.* / agent.provider.*; other files may only name that package in an
 import line, and the composition root is pinned to its exact registration lines.
@@ -322,7 +326,7 @@ _RULES: tuple[tuple[str, str], ...] = (
     (
         r"^(?:src/mobe/core/edge/adapters/provider/provider_keys/records\.py"
         r"|src/mobe/core/edge/adapters/provider/provider_key_management/(?:[a-z_]+/)?[a-z_]+\.py"
-        r"|src/mobe/cli/commands/user/provider\.py"
+        r"|src/mobe/cli/commands/provider/(?:__init__|commands|signin)\.py"
         r"|src/mobe/cli/commands/agent/provider/access\.py)$",
         r"provider",
     ),
@@ -443,7 +447,8 @@ _RULES: tuple[tuple[str, str], ...] = (
     # The Agent entity stores a model-vendor preference (agent-entity design
     # §3), reusing squire's RuntimeCapability(harness, provider, model)
     # vocabulary rather than inventing a second word for the same thing.
-    (r"^(?:src/mobe/core/domain/cells/kinds/agent/__init__\.py|src/mobe/core/domain/cells/kinds/agent/actor/__init__\.py|src/mobe/core/domain/cells/kinds/agent/actor/_base\.py|src/mobe/core/domain/cells/kinds/agent/actor/_core\.py|src/mobe/core/domain/cells/kinds/agent/actor/_generation_dispatch\.py|src/mobe/core/domain/cells/kinds/agent/actor/_generation_ops\.py|src/mobe/core/domain/cells/kinds/agent/actor/ports\.py|src/mobe/core/runtime/agent/home/__init__\.py|src/mobe/core/runtime/agent/home/config\.py|src/mobe/core/runtime/agent/home/environment\.py|src/mobe/core/runtime/agent/home/provisioner\.py|src/mobe/core/domain/cells/kinds/agent/migration/__init__\.py|src/mobe/core/domain/cells/kinds/agent/migration/_base\.py|src/mobe/core/domain/cells/kinds/agent/migration/_bindings\.py|src/mobe/core/domain/cells/kinds/agent/migration/actor\.py|src/mobe/core/domain/cells/kinds/agent/migration/coordinator\.py|src/mobe/core/domain/cells/kinds/agent/migration/entry\.py|src/mobe/core/domain/cells/kinds/agent/migration/migration-support-matrix\.json|src/mobe/core/domain/cells/kinds/agent/registry/__init__\.py|src/mobe/core/domain/cells/kinds/agent/registry/_base\.py|src/mobe/core/domain/cells/kinds/agent/registry/_core\.py|src/mobe/core/domain/cells/kinds/agent/registry/_home_create\.py|src/mobe/core/domain/cells/kinds/agent/registry/_lifecycle\.py|src/mobe/core/domain/cells/kinds/agent/registry/_records\.py|src/mobe/core/domain/cells/kinds/agent/runtime/__init__\.py|src/mobe/core/domain/cells/kinds/agent/runtime/capabilities\.py|src/mobe/core/domain/cells/kinds/agent/runtime/context\.py|src/mobe/core/domain/cells/kinds/agent/runtime/enforcement\.py|src/mobe/core/domain/cells/kinds/agent/runtime/grants\.py|src/mobe/core/domain/cells/kinds/agent/runtime/secrets\.py|src/mobe/core/domain/cells/kinds/agent/runtime/visibility\.py|src/mobe/core/domain/cells/kinds/agent/state/__init__\.py|src/mobe/core/domain/cells/kinds/agent/state/activity\.py|src/mobe/core/domain/cells/kinds/agent/state/keep_actor\.py|src/mobe/core/domain/cells/kinds/agent/state/liveness\.py|src/mobe/core/domain/cells/kinds/agent/state/read_port\.py|src/mobe/core/domain/cells/kinds/agent/state/worker_proxy\.py|src/mobe/core/domain/cells/kinds/agent/state/worker_state\.py)$", r"provider"),
+    (r"^(?:src/mobe/core/domain/cells/kinds/agent/__init__\.py|src/mobe/core/domain/cells/kinds/agent/actor/__init__\.py|src/mobe/core/domain/cells/kinds/agent/actor/_base\.py|src/mobe/core/domain/cells/kinds/agent/actor/_core\.py|src/mobe/core/domain/cells/kinds/agent/actor/_generation_dispatch\.py|src/mobe/core/domain/cells/kinds/agent/actor/_generation_ops\.py|src/mobe/core/domain/cells/kinds/agent/actor/ports\.py|src/mobe/core/runtime/agent/home/__init__\.py|src/mobe/core/runtime/agent/home/config\.py|src/mobe/core/runtime/agent/home/environment\.py|src/mobe/core/runtime/agent/home/provisioner\.py|src/mobe/core/domain/cells/kinds/agent/migration/__init__\.py|src/mobe/core/domain/cells/kinds/agent/migration/_base\.py|src/mobe/core/domain/cells/kinds/agent/migration/_bindings\.py|src/mobe/core/domain/cells/kinds/agent/migration/actor\.py|src/mobe/core/domain/cells/kinds/agent/migration/coordinator\.py|src/mobe/core/domain/cells/kinds/agent/migration/entry\.py|src/mobe/core/domain/cells/kinds/agent/migration/migration-support-matrix\.json|src/mobe/core/domain/cells/kinds/agent/registry/__init__\.py|src/mobe/core/domain/cells/kinds/agent/registry/_base\.py|src/mobe/core/domain/cells/kinds/agent/registry/_core\.py|src/mobe/core/domain/cells/kinds/agent/registry/_home_create\.py|src/mobe/core/domain/cells/kinds/agent/registry/_lifecycle\.py|src/mobe/core/domain/cells/kinds/agent/registry/_records\.py|src/mobe/core/domain/cells/kinds/agent/runtime/__init__\.py|src/mobe/core/domain/cells/kinds/agent/runtime/capabilities\.py|src/mobe/core/domain/cells/kinds/agent/runtime/context\.py|src/mobe/core/domain/cells/kinds/agent/runtime/enforcement\.py|src/mobe/core/domain/cells/kinds/agent/runtime/grants\.py|src/mobe/core/domain/cells/kinds/agent/runtime/secrets\.py|src/mobe/core/domain/cells/kinds/agent/runtime/visibility\.py|src/mobe/core/domain/cells/kinds/agent/state/__init__\.py|src/mobe/core/domain/cells/kinds/agent/state/activity\.py|src/mobe/core/domain/cells/kinds/agent/state/keep_actor\.py|src/mobe/core/domain/cells/kinds/agent/state/liveness\.py|src/mobe/core/domain/cells/kinds/agent/state/read_port\.py|src/mobe/core/domain/cells/kinds/agent/state/worker_state\.py)$", r"provider"),
+    (r"^src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations\.json$", r"provider"),
     # Composition projects that same Agent model-vendor field without changing
     # its meaning.
     (r"^(?:src/mobe/core/app/composition/views\.py)$", r"provider"),
@@ -550,12 +555,6 @@ _RULES: tuple[tuple[str, str], ...] = (
     # §9.6). This is the opposite of a provider regression: the module must
     # be able to name the retired flag while explaining its replacement.
     (r"^src/mobe/core/app/login/flow\.py$", r"--provider"),
-    # OIDC calls the remote issuer the identity provider. ROUND 5 requires
-    # this exact operator-facing diagnosis when its ``sub`` shape is unknown.
-    (
-        r"^src/mobe/core/app/login/oidc\.py$",
-        r"identity provider returned an id format mobe does not recognise",
-    ),
     # `agent provider login` (Allen 2026-10-14): the feature's public surface
     # names the model vendor with the Squire/Agent vocabulary, exactly as
     # `agent tiers probe` and squire's own modules already do. The command
@@ -614,8 +613,8 @@ _RULES: tuple[tuple[str, str], ...] = (
     ),
     (
         r"^src/mobe/cli/runtime/registration\.py$",
-        r"^from mobe\.cli\.commands\.user\.provider import provider_app as user_provider_app$"
-        r"|^    runtime\.add_family\(user_provider_app, name=\"provider\", parent=user_app\)$",
+        r"^from mobe\.cli\.commands\.provider import provider_app as model_provider_app$"
+        r"|^    runtime\.add_family\(model_provider_app, name=\"provider\"\)$",
     ),
     # T3 first-hop (F-a): the landing path carries the source row's
     # model-vendor wiring (provider/model -- squire-class vocabulary shared
@@ -699,7 +698,6 @@ _RULES: tuple[tuple[str, str], ...] = (
 
 _PROBE_TRANSPORT_LINES = (
     ('src/mobe/kernel/impl/ipc/client.py', '    cancellation = current_request_cancellation() if method == "agent.secret.provider-test" else None'),
-    ('src/mobe/core/edge/api/ipc/server.py', '                if method == "agent.secret.provider-test":'),
     ('src/mobe/core/edge/api/request_http/app.py', '            if name == "agent.secret.provider-test":'),
     ('src/mobe/core/edge/api/request_http/server.py', '        if name == "agent.secret.provider-test" and "timeoutSeconds" in params:'),
 )
@@ -924,7 +922,7 @@ def test_catalog_wire_allowance_is_exact(relative: str, line: str) -> None:
     "src/mobe/core/edge/adapters/platform/spec.py",
     "src/mobe/core/edge/adapters/platform/storage.py",
     "src/mobe/core/edge/adapters/platform/lark/runtime/runtime.py",
-    "src/mobe/core/edge/adapters/platform/contracts/values.py",
+    "src/mobe/core/runtime/ports/platform/values.py",
     "src/mobe/core/edge/adapters/platform/common/transport/media.py",
     "src/mobe/core/edge/adapters/platform/telegram/provider.py",
 ])
