@@ -343,3 +343,52 @@ def test_group_documents_use_only_an_existing_exact_participant_space(tmp_path) 
             log.append(GROUP, [message("m1", OWNER, at=3)])
     finally:
         runtime.close()
+
+
+@pytest.fixture
+def chat_peers(tmp_path, monkeypatch):
+    from tests.daemon.orgfs.mesh.replication.state_support import open_state_peers
+
+    yield from open_state_peers(tmp_path, monkeypatch)
+
+
+def test_two_owners_recover_the_shared_document_without_admitting_a_teammate(chat_peers) -> None:
+    from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+    from tests.daemon.orgfs.mesh.replication.state_support import shared_space
+    from tests.daemon.orgfs.runtime_state.support import eventually
+
+    alice = chat_peers.add("node-a", OWNER)
+    bob = chat_peers.add("node-b", "user:bob")
+    carol = chat_peers.add("node-c", "user:carol")
+    shared_space(chat_peers, alice, bob, carol, name="team")
+    participants = (alice.author, bob.author)
+    space = shared_space(chat_peers, alice, bob, name="mobe-chat")
+    alice.fs.update_space_meta(space, {"kind": "mobe-chat", "owners": sorted(participants)})
+
+    def log(peer):
+        homes = OwnerHomePlacement(None, fs=peer.fs)
+        placement = OwnerHomeGroupPlacement(homes, peer.author, participants=participants)
+        return GroupLog(placement=placement, writer=peer.node_id)
+
+    first = created()
+    reply = message("reply", bob.author, at=2, writer=bob.node_id)
+    log(alice).append(GROUP, [first])
+    other_group = "g.aaaaaaaaaaaaaaaaaaaaaaaaaa"
+    other = dataclasses.replace(created(title="second conversation"), conversation_id=other_group)
+    log(alice).append(other_group, [other])
+
+    def expect(peer, entries):
+        peer.sync(space).sync_from(bob.node_id if peer is alice else alice.node_id)
+        assert log(peer).read(GROUP) == entries
+
+    eventually(lambda: expect(bob, (first,)))
+    log(bob).append(GROUP, [reply])
+    eventually(lambda: expect(alice, (first, reply)))
+    bob.close()
+    bob.open()
+    assert log(bob).read(GROUP) == (first, reply)
+    assert log(bob).read(other_group) == (other,)
+    with pytest.raises(OrgFsError) as refused:
+        carol.fs.join(space)
+    assert refused.value.code == "not-a-member"
+    assert space not in {item.space_id for item in carol.fs.spaces()}
