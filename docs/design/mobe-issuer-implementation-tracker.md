@@ -6,7 +6,7 @@ owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务�
 
 | 层 | PR / 分支 / base | 任务 | 内容 | 合入条件 |
 |---|---|---|---|---|
-| A · contract | 新 PR；`feat/user-key-contract`；base `dev` | 只定义消费端契约，解决 #534 的 normative/implementation 混合 | `contract/identity/user-key.md`：issuer state 是登录/identity-refresh 快照，不是运行期第二权威；token 过期 fail closed；quarantine 需人工移除后下次登录恢复；`binding.name == local owner` 与重启语义 | Draft → `cc-betterauth-review` 通过 + 同 head CI 绿 → ready → owner 合；先合 |
+| A · contract | [#549](https://github.com/Hyprial/mobe/pull/549)；`feat/user-key-contract`；base `dev` | 只定义消费端契约，解决 #534 的 normative/implementation 混合 | `contract/identity/user-key.md`：issuer state 是登录/identity-refresh 快照，不是运行期第二权威；token 过期 fail closed；quarantine 需人工移除后下次登录恢复；`binding.name == local owner` 与重启语义 | Draft → `cc-betterauth-review` 通过 + 同 head CI 绿 → ready → owner 合；先合 |
 | B · implementation | #534；`feat/mobe-user-key-consumer`；base 层 A | 消费端核心实现 | `IssuerClient`、`IssuerState`、`ensure_login_binding`、`OwnerKeyPort` sources、`Store.mark_bound`、测试、native inventory；不含 contract diff、bridge/composition、E2E | A 合入后 rebase；本地焦点测试/结构门/ruff；Draft → 评审 → 同 head CI → ready；architecture-review 绿 |
 | C · bridge/composition | 新 PR；`feat/user-key-login-bridge`；base 层 B | 把签发接到登录生命周期 | identity-service 的 refresh/access-token 桥（access token 留在 credential service，sign callback 完成 challenge/bind）；daemon login composition；按 A 的快照/刷新语义，不把 state 变成运行期权威 | B 合入后；fake issuer 集成测试；Draft → 评审 → 同 head CI → ready；登录不因绑定失败而失败 |
 | D · E2E | 新 PR；`test/user-key-e2e`；base `dev`（独立，不进入 stack） | 两台真实 daemon 的验收测试 | 设备 A 登录/绑定；设备 B 得到 verified；撤销后 absent；过期/重启/回滚返回 unavailable；两个真实 daemon + staging issuer | 与 A/B/C 并行开发；C 合入后执行；不修改产品实现；Draft → `cc-betterauth-review` → 同 head CI → ready；PASS/FAIL/BLOCKED 如实记录 |
@@ -25,6 +25,7 @@ owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务�
 - staging 签发端验收主路径已过；`displayUsername != username` 时 `binding.name` 仍取 displayUsername，已复现为已知问题。
 - mobe #534 已 merge 最新 dev、解决 native inventory 冲突；本地相关测试 92 passed。architecture-review 仍报 `split-required`，指出 contract/implementation 混合、state 运行期新鲜度未闭合、quarantine 恢复与契约不符。
 - 容量 4096 只在自动化测试覆盖；Worker 精确 version 待 infra-ops 从 deploy task #368 补。
+- A 层已开 Draft PR #549（head `950626d7`），已请 `cc-betterauth-review` 评审；A 过后再把 #534 rebase 成 B。
 
 ## 12 月 8 日部署决定
 
