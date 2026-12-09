@@ -7,6 +7,8 @@
  * GUI rework F (P1-F8): `chat` is the default route and is never replaced by a
  * fallback. Without a chat port the chat route stays and shows no chat layout and
  * no false empty directory; the settings page is no longer where such a route lands.
+ * GUI rework P1 layer A (2026-12-09): with both chat sources the chat route renders the new chat view
+ * (`.chat-view`, `data-page="chat"`) in place of the old `chat-layout`.
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -113,7 +115,7 @@ describe('ordinary App composition', () => {
     await waitFor(() => expect(calls.map((call) => call.method)).toContain('org.list'));
 
     expect(await screen.findByRole('heading', { name: '聊天' })).toBeInTheDocument();
-    expect(await screen.findByTestId('chat-layout')).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.app-main [data-page="chat"].chat-view')).not.toBeNull());
     await waitFor(() => {
       expect(calls.filter((call) => call.method === 'message.query')).toHaveLength(2);
     });
@@ -461,7 +463,7 @@ describe('chat sources follow the served catalog', () => {
   it('shows the chat page when both sources are callable and the history read is the only refused one', async () => {
     const { connection, calls, capabilities } = served(['targets', 'message.query']);
     render(<App backend={{ status: 'connected', connection }} capabilities={capabilities} />);
-    expect(await screen.findByTestId('chat-layout')).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.app-main [data-page="chat"].chat-view')).not.toBeNull());
     await waitFor(() => expect(calls).toContain('targets'));
     expect(calls).not.toContain('conversations.history');
   });

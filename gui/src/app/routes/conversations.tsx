@@ -14,6 +14,11 @@
  * - (P1, 2026-12-09; P1-plan §2.7) The connected chat page gets the shell route and `navigate`: the route names
  *   the open conversation and in-page selections navigate. The sidebar recents slot lists the same shared
  *   controller's conversations; selecting a row navigates to `chat.conversationId`.
+ * - (P1 layer A, 2026-12-09; P1-plan §2.1, §2.6) A connection with the chat ports renders the new `ChatView` through
+ *   `useChatController`; the route component holds no logic. The module's ports come from `createConversationPorts`
+ *   (avatars through the shared loader). Other compositions (fixture, live, contract runtime, read-only reader)
+ *   keep the old pages until layer G deletes them. Until layers B, E and F land, the connected chat has no mention
+ *   picker, group creation or member panel.
  */
 import { PlaceholderPage } from '../../components/shell';
 import { MessageSessionsSection } from '../../features/chat-channels';
@@ -21,12 +26,39 @@ import { accessRefusal } from '../../client';
 import { ChatPage } from '../../pages/ChatPage';
 import { ConnectedChatPage } from '../../pages/ConnectedChatPage';
 import { LiveChatPage } from '../../pages/live';
-import { ConnectedRecents } from '../../features/chat';
+import {
+  ChatView,
+  ConnectedRecents,
+  createConversationPorts,
+  useChatController,
+  type ConversationPorts,
+} from '../../features/chat';
 import type { ChatRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
 import { defineRouteModule, type AvailabilityContext, type RouteContext } from './types';
 
-function LegacyChat({ ctx, route }: { readonly ctx: RouteContext<undefined>; readonly route: ChatRoute }) {
+type Ctx = RouteContext<ConversationPorts>;
+
+function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRoute }) {
+  const { capabilities, composition } = ctx;
+  if (composition.chat.connected && capabilities.chatTargets && capabilities.messageRead) {
+    return <ConnectedChat ctx={ctx} route={route} />;
+  }
+  return <LegacyChat ctx={ctx} route={route} />;
+}
+
+function ConnectedChat({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRoute }) {
+  const chat = useChatController({
+    capabilities: ctx.capabilities,
+    route,
+    navigate: ctx.shell.navigate,
+    openPanel: ctx.shell.openPanel,
+    avatar: ctx.ports?.avatar,
+  });
+  return <ChatView {...chat} />;
+}
+
+function LegacyChat({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRoute }) {
   const { capabilities, state, dispatch, composition } = ctx;
   const { connected, live, chatContract } = composition.chat;
   const contactsShown = usePageAvailable('contacts');
@@ -66,7 +98,7 @@ function LegacyChat({ ctx, route }: { readonly ctx: RouteContext<undefined>; rea
   return <ChatPage state={state} dispatch={dispatch} />;
 }
 
-function Recents({ ctx }: { readonly ctx: RouteContext<undefined> }) {
+function Recents({ ctx }: { readonly ctx: Ctx }) {
   const { shell, capabilities, composition } = ctx;
   const newShown = usePageAvailable('chat-new');
   if (!composition.chat.connected) return null;
@@ -81,16 +113,17 @@ function Recents({ ctx }: { readonly ctx: RouteContext<undefined> }) {
   );
 }
 
-function useChatEntryAvailable({ capabilities, composition }: AvailabilityContext<undefined>): boolean {
+function useChatEntryAvailable({ capabilities, composition }: AvailabilityContext<ConversationPorts>): boolean {
   return composition.chat.connected
     ? capabilities.chatTargets !== undefined || capabilities.messageRead !== undefined
     : composition.chat.live !== null || composition.chat.chatContract !== null;
 }
 
-export const conversationsModule = defineRouteModule<undefined>({
+export const conversationsModule = defineRouteModule<ConversationPorts>({
   id: 'conversations',
+  createPorts: (input) => createConversationPorts(input),
   pages: {
-    chat: (ctx) => <LegacyChat ctx={ctx} route={ctx.route} />,
+    chat: (ctx) => <ChatRoutePage ctx={ctx} route={ctx.route} />,
     'chat-new': () => <PlaceholderPage title="新对话" />,
     'group-new': () => <PlaceholderPage title="新建群聊" />,
   },

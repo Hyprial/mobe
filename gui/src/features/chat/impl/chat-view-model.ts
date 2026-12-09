@@ -1,0 +1,168 @@
+/**
+ * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.1, §1.3, §1.5, §2.3, layer A):
+ * - `ChatViewModel` is all the chat view reads. It is built from the controller snapshots by pure functions, so
+ *   the Contract Mock entry and the daemon entry render the same structure from different data.
+ * - Status: `landing` when no conversation is open and the route names none (the phone shows the recent list, the desktop a hint),
+ *   `loading` until the first read (or while a named conversation
+ *   is being opened), `error` when the first read fails or the named conversation cannot be found, `empty` for a conversation without
+ *   messages (a new one included), `ready` otherwise. A later read that fails keeps the rows and adds
+ *   `staleNotice` in place rather than replacing the stream with an error.
+ * - The composer is `ready` or `readonly`. A group the reader is not in, or a conversation without the send port,
+ *   is read-only and draws no input; a refusal at send time is the controller's notice, not a closed composer.
+ * - The operation of the open conversation becomes one line under the stream (`outgoing`): pending, failed with
+ *   the wire copy, or unknown. A tab-local recovery key is a separate line whose only actions are the key lookup
+ *   and dropping the key; neither ever resends.
+ * - Recap, summarize, thinking, quote and mentions belong to later layers; their fields are present and empty so
+ *   the view has one shape throughout.
+ */
+import type { AvatarSubject } from '../../../components/avatar';
+import type { ConversationMessage } from '../../../state/gui-view-model';
+import type { OperationStatus } from '../../../state/operation-lifecycle';
+import type { ObjectPanelSubject } from '../../../state/routes';
+import { chatItems, type ChatItem, type QuoteModel } from './message/message-view-model';
+
+export type ChatStatus = 'landing' | 'loading' | 'ready' | 'empty' | 'error';
+
+export interface ChatSubjectModel {
+  readonly kind: 'direct' | 'group';
+  readonly id: string;
+  readonly title: string;
+  readonly avatar: AvatarSubject;
+  readonly panel: ObjectPanelSubject | null;
+}
+
+export type ChatMembership = 'member' | 'not-member' | 'removed' | null;
+
+export interface ChatComposerModel {
+  readonly placeholder: string;
+  readonly draft: string;
+  readonly capability: 'ready' | 'readonly';
+  readonly sending: boolean;
+  readonly quote: QuoteModel | null;
+  readonly mentions: readonly { readonly id: string; readonly label: string }[];
+}
+
+export type OutgoingModel =
+  | { readonly status: 'pending' }
+  | { readonly status: 'failed'; readonly error?: string }
+  | { readonly status: 'unknown'; readonly error?: string };
+
+export interface ChatViewModel {
+  readonly status: ChatStatus;
+  readonly error: string | null;
+  readonly staleNotice: string | null;
+  readonly notice: string | null;
+  readonly subject: ChatSubjectModel | null;
+  readonly items: readonly ChatItem[];
+  readonly history: { readonly canLoadOlder: boolean; readonly loadingOlder: boolean; readonly notice: string | null };
+  readonly composer: ChatComposerModel;
+  readonly membership: ChatMembership;
+  readonly outgoing: OutgoingModel | null;
+  readonly recovery: { readonly notice: string } | null;
+}
+
+export interface ChatActions {
+  readonly onSend?: (draft: string) => void;
+  readonly onDraftChange: (draft: string) => void;
+  readonly onLoadOlder?: () => void;
+  readonly onRetryRead?: () => void;
+  readonly onLookupUnknown?: () => void;
+  readonly onAbandonUnknown?: () => void;
+  readonly onDismissUnknown?: () => void;
+  readonly onQuote?: (messageId: string) => void;
+  readonly onOpenPanel?: () => void;
+  readonly onOpenReference: (ref: string) => void;
+}
+
+export interface ChatHistoryInput {
+  readonly status: 'loading' | 'ready' | 'error' | 'new' | 'unread' | 'unconfirmed';
+  readonly error?: string;
+  readonly stale?: boolean;
+  readonly messages: readonly ConversationMessage[];
+  readonly canLoadOlder?: boolean;
+  readonly loadingOlder?: boolean;
+  readonly notice?: string;
+}
+
+export interface ChatModelInput {
+  readonly subject: ChatSubjectModel | null;
+  readonly now: number;
+  /** The route names a conversation the controllers have not opened yet. */
+  readonly opening?: boolean;
+  /** Why the conversation the route names cannot be opened. */
+  readonly openError?: string | null;
+  readonly history?: ChatHistoryInput;
+  readonly composer?: 'ready' | 'readonly';
+  readonly draft?: string;
+  readonly membership?: ChatMembership;
+  readonly operation?: { readonly status: OperationStatus; readonly error?: string };
+  readonly recovery?: { readonly notice: string } | null;
+  readonly notice?: string | null;
+  readonly quote?: QuoteModel | null;
+  readonly mentions?: readonly { readonly id: string; readonly label: string }[];
+}
+
+function placeholderOf(subject: ChatSubjectModel | null): string {
+  if (!subject) return '发消息';
+  return subject.kind === 'group' ? `给 ${subject.title} 发消息，@ 提及成员` : `给 ${subject.title} 发消息`;
+}
+
+function outgoingOf(operation: ChatModelInput['operation']): OutgoingModel | null {
+  if (!operation) return null;
+  switch (operation.status) {
+    case 'in-flight': return { status: 'pending' };
+    case 'definitive-failure': return operation.error ? { status: 'failed', error: operation.error } : { status: 'failed' };
+    case 'unknown': return operation.error ? { status: 'unknown', error: operation.error } : { status: 'unknown' };
+    default: return null;
+  }
+}
+
+function statusOf(input: ChatModelInput): { status: ChatStatus; error: string | null; staleNotice: string | null } {
+  const history = input.history;
+  if (!input.subject) {
+    if (input.openError) return { status: 'error', error: input.openError, staleNotice: null };
+    return { status: input.opening ? 'loading' : 'landing', error: null, staleNotice: null };
+  }
+  if (!history || history.status === 'loading') return { status: 'loading', error: null, staleNotice: null };
+  const hasRows = history.messages.length > 0;
+  if (history.status === 'error') {
+    return hasRows
+      ? { status: 'ready', error: null, staleNotice: history.error ?? '最新消息暂时读不到。' }
+      : { status: 'error', error: history.error ?? '对话暂时读不到。', staleNotice: null };
+  }
+  const staleNotice = history.stale ? history.error ?? '最新消息暂时读不到。' : null;
+  return { status: hasRows ? 'ready' : 'empty', error: null, staleNotice };
+}
+
+/** The chat view model from one conversation's controller state; pure. */
+export function chatViewModel(input: ChatModelInput): ChatViewModel {
+  const { subject, history } = input;
+  const membership = input.membership ?? null;
+  const closed = membership === 'not-member' || membership === 'removed';
+  const capability = !subject || closed || input.composer !== 'ready' ? 'readonly' : 'ready';
+  const outgoing = outgoingOf(input.operation);
+  return {
+    ...statusOf(input),
+    notice: input.notice ?? null,
+    subject,
+    items: subject && history
+      ? chatItems(history.messages, { kind: subject.kind, now: input.now, peerName: subject.title })
+      : [],
+    history: {
+      canLoadOlder: history?.canLoadOlder === true,
+      loadingOlder: history?.loadingOlder === true,
+      notice: history?.notice ?? null,
+    },
+    composer: {
+      placeholder: placeholderOf(subject),
+      draft: input.draft ?? '',
+      capability,
+      sending: outgoing?.status === 'pending',
+      quote: input.quote ?? null,
+      mentions: input.mentions ?? [],
+    },
+    membership,
+    outgoing,
+    recovery: input.recovery ?? null,
+  };
+}

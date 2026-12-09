@@ -1,0 +1,75 @@
+/**
+ * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.1, §1.3, §1.5, §1.19a, layer A):
+ * - One message row renders its model only. Mine sit right in a light bubble; others sit left with an avatar, and in
+ *   a group the first of a run carries the author's name.
+ * - A `mobe://` reference is a button that hands the string unchanged to `onOpenReference`; P5 resolves it.
+ * - Delivery stays on the row: 发送中…, 发送失败, 结果未知. A row held without its body says so instead of
+ *   showing an empty bubble.
+ * - The reply control is drawn only when `onQuote` is given (a group the reader can post to); a direct chat has no
+ *   reply until the contract records one (P1-plan §1.8).
+ */
+import { Avatar, defaultMobeLook } from '../../../../components/avatar';
+import { Button, Icon } from '../../../../components/primitives';
+import type { MessageItemModel, TextSegment } from './message-view-model';
+
+const DELIVERY_COPY = { pending: '发送中…', failed: '发送失败', unknown: '结果未知' } as const;
+
+function renderText(segments: readonly TextSegment[], onOpenReference: (ref: string) => void) {
+  return segments.map((segment, index) => segment.kind === 'reference'
+    ? (
+      <Button key={index} variant="text" size="sm" className="chat-message__ref" onClick={() => onOpenReference(segment.ref)}>
+        {segment.ref}
+      </Button>
+    )
+    : <span key={index}>{segment.text}</span>);
+}
+
+export interface MessageRowProps {
+  readonly item: MessageItemModel;
+  readonly onOpenReference: (ref: string) => void;
+  readonly onQuote?: (messageId: string) => void;
+}
+
+export function MessageRow({ item, onOpenReference, onQuote }: MessageRowProps) {
+  const mine = item.author === 'me';
+  return (
+    <li className={`chat-message chat-message--${item.author}`} data-message-id={item.id} data-author={item.author}>
+      {!mine && (
+        <span className="chat-message__avatar">
+          <Avatar subject={{ kind: 'agent', name: item.authorName, look: defaultMobeLook(item.authorId ?? item.authorName) }}
+            size={28} decorative />
+        </span>
+      )}
+      <div className="chat-message__body">
+        {item.showAuthor && <span className="chat-message__author">{item.authorName}</span>}
+        {item.quote && (
+          <blockquote className="chat-message__quote" data-quote-id={item.quote.messageId}>
+            <span className="chat-message__quote-author">{item.quote.authorName}</span>
+            <span className="chat-message__quote-text">{item.quote.excerpt}</span>
+          </blockquote>
+        )}
+        <div className="chat-message__bubble">
+          {item.bodyNotRecorded
+            ? <span className="chat-message__missing">这条消息没有保存正文。</span>
+            : renderText(item.segments, onOpenReference)}
+        </div>
+        {(item.delivery || onQuote) && (
+          <div className="chat-message__meta">
+            {item.delivery && (
+              <span className={`chat-message__delivery chat-message__delivery--${item.delivery}`}
+                role={item.delivery === 'failed' ? 'alert' : undefined}>
+                {DELIVERY_COPY[item.delivery]}
+              </span>
+            )}
+            {onQuote && !item.bodyNotRecorded && (
+              <Button variant="text" size="sm" className="chat-message__reply" aria-label={item.replyLabel}
+                leadingIcon={<Icon name="reply" size="sm" />} onClick={() => onQuote(item.id)}>
+                回复
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}

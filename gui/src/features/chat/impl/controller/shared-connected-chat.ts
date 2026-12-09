@@ -9,8 +9,8 @@
  * - No chat directory without both `chatTargets` and `messageRead`: the hook then returns null and nothing is faked.
  */
 import { useEffect } from 'react';
-import type { GuiCapabilities } from '../../../app/capabilities';
-import { ConnectedChatController, pollHistory, type ConnectedChatPort } from '../../chat-channels';
+import type { GuiCapabilities } from '../../../../app/capabilities';
+import { ConnectedChatController, pollHistory, type ConnectedChatPort } from '../../../chat-channels';
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
 

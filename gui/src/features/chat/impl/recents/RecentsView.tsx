@@ -11,7 +11,7 @@ import { useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { Avatar, defaultMobeLook, type AvatarSubject } from '../../../../components/avatar';
 import { EmptyState, ErrorState, ListRow, LoadingState } from '../../../../components/primitives';
-import { useSharedConnectedChat } from '../shared-connected-chat';
+import { useSharedConnectedChat } from '../controller/shared-connected-chat';
 import {
   recentTime,
   recentsViewModel,

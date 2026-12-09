@@ -1,6 +1,6 @@
 export { getChatUnavailableNotice } from './impl/chat-copy';
 export { useChatSimulation } from './impl/useChatSimulation';
-export { useSharedConnectedChat } from './impl/shared-connected-chat';
+export { useSharedConnectedChat } from './impl/controller/shared-connected-chat';
 export {
   chatRouteKey,
   routeForTarget,
@@ -8,7 +8,7 @@ export {
   type ChatDirectory,
   type ChatRouteRef,
   type ChatSelection,
-} from './impl/route-bridge';
+} from './impl/controller/route-bridge';
 export {
   recentRows,
   recentTime,
@@ -20,3 +20,31 @@ export {
   type RecentsViewModel,
 } from './impl/recents/recents-view-model';
 export { RecentsView, ConnectedRecents } from './impl/recents/RecentsView';
+export {
+  chatViewModel,
+  type ChatActions,
+  type ChatComposerModel,
+  type ChatHistoryInput,
+  type ChatMembership,
+  type ChatModelInput,
+  type ChatStatus,
+  type ChatSubjectModel,
+  type ChatViewModel,
+  type OutgoingModel,
+} from './impl/chat-view-model';
+export {
+  chatItems,
+  replyLabel,
+  splitReferences,
+  timeSeparatorLabel,
+  type ChatItem,
+  type DeliveryModel,
+  type MessageItemModel,
+  type QuoteModel,
+  type SystemEventModel,
+  type TextSegment,
+  type TimeSeparatorModel,
+} from './impl/message/message-view-model';
+export { ChatView, type ChatViewProps } from './impl/ChatView';
+export { useChatController, type ChatController, type ChatControllerInput } from './impl/controller/use-chat-controller';
+export { createConversationPorts, type ConversationPorts } from './impl/ports';

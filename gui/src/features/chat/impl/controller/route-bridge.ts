@@ -10,8 +10,8 @@
  * - The route a selection produces prefers the conversation's document id, then the target URI, so a target
  *   without a conversation is `targetUri` and moves to its document id once the first send creates one.
  */
-import type { ChatRoute } from '../../../state/routes';
-import type { ConversationHead } from '../../chat-channels';
+import type { ChatRoute } from '../../../../state/routes';
+import type { ConversationHead } from '../../../chat-channels';
 
 export type ChatSelection =
   | { readonly kind: 'none' }
