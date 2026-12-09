@@ -26,6 +26,140 @@ async function send(p, text) {
   await p.locator('input[aria-label="发消息"]').fill(text);
   await p.locator('input[aria-label="发消息"]').press("Enter");
 }
+async function creationCases(browser, width) {
+  const ctx = await browser.newContext({
+    viewport: { width, height: 900 },
+    isMobile: width === 390,
+    hasTouch: width === 390,
+  });
+  await ctx.route(/^https?:/, (r) => r.abort());
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(5000);
+  await p.goto(url + "?viewer=alice", { waitUntil: "domcontentloaded" });
+  await side(p);
+  await p.getByRole("button", { name: "新建", exact: true }).click();
+  await p.getByRole("button", { name: "新建群聊", exact: true }).click();
+  await p.getByLabel("群聊名称").fill("无 Research 的评审");
+  const research = p.getByRole("switch", {
+    name: "Research · Alice 的 Agent",
+    exact: true,
+  });
+  await research.click();
+  assert.equal(
+    await research.getAttribute("aria-checked"),
+    "false",
+    "Research必须能真正取消",
+  );
+  await p
+    .getByRole("switch", { name: "mobe · Alice 的 Agent", exact: true })
+    .click();
+  await p.getByRole("button", { name: "先创建组织", exact: true }).click();
+  await p.getByRole("dialog").locator("input").fill("Acme");
+  await p
+    .getByRole("dialog")
+    .getByRole("button", { name: "创建组织", exact: true })
+    .click();
+  assert.equal(
+    await p.getByLabel("群聊名称").inputValue(),
+    "无 Research 的评审",
+  );
+  assert.equal(await research.getAttribute("aria-checked"), "false");
+  await p.reload({ waitUntil: "domcontentloaded" });
+  await side(p);
+  await p.getByRole("button", { name: "新建", exact: true }).click();
+  await p.getByRole("button", { name: "新建群聊", exact: true }).click();
+  assert.equal(
+    await p.getByLabel("群聊名称").inputValue(),
+    "无 Research 的评审",
+  );
+  assert.equal(await research.getAttribute("aria-checked"), "false");
+  await p.getByRole("button", { name: "创建群聊", exact: true }).click();
+  let data = await snapshot(p);
+  assert.deepEqual(data.members, ["alice", "mobe"]);
+  const gid = data.group.id;
+  await send(p, "@Research 小团队怎么设计 memory？");
+  await p.waitForTimeout(300);
+  assert.equal(
+    (await snapshot(p)).messages.length,
+    0,
+    "未入群Research不得回答",
+  );
+  await members(p);
+  await p
+    .getByRole("button", { name: "添加 Research 到群", exact: true })
+    .click();
+  await closeDetail(p);
+  await send(p, "@Research 小团队怎么设计 memory？");
+  assert.equal(
+    (await snapshot(p)).messages.filter((m) => m.author === "research").length,
+    1,
+  );
+  await side(p);
+  await p.getByRole("button", { name: "新建", exact: true }).click();
+  await p.getByRole("button", { name: "新建群聊", exact: true }).click();
+  await p.getByRole("button", { name: "打开已有群聊", exact: true }).click();
+  assert.equal((await snapshot(p)).group.id, gid);
+  assert.equal((await snapshot(p)).messages.length, 2);
+  await p.reload({ waitUntil: "domcontentloaded" });
+  assert.equal((await snapshot(p)).group.id, gid);
+  assert.equal(
+    (await snapshot(p)).members.filter((x) => x === "research").length,
+    1,
+  );
+  await ctx.close();
+  const c2 = await browser.newContext({
+    viewport: { width, height: 900 },
+    isMobile: width === 390,
+    hasTouch: width === 390,
+  });
+  await c2.route(/^https?:/, (r) => r.abort());
+  const a = await c2.newPage(),
+    z = await c2.newPage();
+  for (const q of [a, z]) q.setDefaultTimeout(5000);
+  await a.goto(url + "?viewer=alice", { waitUntil: "domcontentloaded" });
+  await side(a);
+  await a.getByRole("button", { name: "加入 / 创建组织", exact: true }).click();
+  await a.getByRole("dialog").locator("input").fill("Acme");
+  await a
+    .getByRole("dialog")
+    .getByRole("button", { name: "创建组织", exact: true })
+    .click();
+  await side(a);
+  await a.getByRole("button", { name: "新建", exact: true }).click();
+  await a.getByRole("button", { name: "邀请成员", exact: true }).click();
+  const invite = await a.getByLabel("组织邀请链接").inputValue();
+  await closeDetail(a);
+  await z.goto(invite, { waitUntil: "domcontentloaded" });
+  await side(z);
+  await z.getByRole("button", { name: "加入 / 创建组织", exact: true }).click();
+  await z
+    .getByRole("dialog")
+    .getByRole("button", { name: "加入", exact: true })
+    .click();
+  await z.getByRole("dialog").locator("input").fill(invite);
+  await z
+    .getByRole("dialog")
+    .getByRole("button", { name: "加入组织", exact: true })
+    .click();
+  await side(a);
+  await a.getByRole("button", { name: "新建", exact: true }).click();
+  await a.getByRole("button", { name: "新建群聊", exact: true }).click();
+  await a
+    .getByRole("switch", { name: "Research · Alice 的 Agent", exact: true })
+    .click();
+  await a.getByRole("switch", { name: "小周", exact: true }).click();
+  assert.equal(await a.getByRole("switch", { name: /Code/ }).count(), 0);
+  await a.getByRole("button", { name: "创建群聊", exact: true }).click();
+  assert.deepEqual((await snapshot(a)).members, ["alice", "zhou"]);
+  await z.waitForFunction(() =>
+    HandoffDemo.snapshot().members.includes("zhou"),
+  );
+  await a.reload({ waitUntil: "domcontentloaded" });
+  assert.deepEqual((await snapshot(a)).members, ["alice", "zhou"]);
+  await c2.close();
+  console.log(JSON.stringify({ width, creationCases: "PASS" }));
+}
+
 async function rejectCode(p, text, button) {
   const before = (await snapshot(p)).messages.length;
   await p.locator('input[aria-label="发消息"]').fill(text);
@@ -45,6 +179,7 @@ async function rejectCode(p, text, button) {
   const browser = await chromium.launch();
   try {
     for (const width of [1440, 390]) {
+      await creationCases(browser, width);
       const context = await browser.newContext({
         viewport: { width, height: 900 },
         isMobile: width === 390,
