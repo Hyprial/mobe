@@ -4,6 +4,11 @@ Decision: a harness member starts only with a logical model binding (owner
 2026-12-08). Tests that launch harnesses obtain one through the public
 ``agent.model.configure`` path with a deterministic gateway port; they never
 write binding records by hand.
+
+``save_session`` writes the stopped desired row that a bound run leaves behind
+(2026-12-09): a resume of a bound member is admitted only when such a row names
+the session with the member's current binding, and the row is launch state, not
+a binding record.
 """
 
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
@@ -72,3 +77,18 @@ def create_bound(app, name, *, harness="pi", mode="headless", model=TEST_MODEL, 
     if result["modelConfiguration"]["state"] != "configured":
         raise AssertionError(f"agent was created without a binding: {result['modelConfiguration']}")
     return app.agents.require(name)
+
+
+def save_session(app, name, session_ref, *, harness="pi", member=None, headless=True, **fields):
+    """Leave the stopped desired row a bound run of ``name`` leaves for ``session_ref``."""
+    from mobe.kernel import HarnessLaunchSpec
+
+    target = {"name": name, **({} if member is None else {"member": member})}
+    binding = _invoke(app, "agent.model.status", target)["binding"]
+    app.desired_state.upsert_harness(HarnessLaunchSpec(
+        harness, name, headless, member=member, session_ref=session_ref,
+        model=binding["configuration"]["model"], status="stopped",
+        model_binding={"bindingRef": binding["bindingRef"],
+                       "bindingRevision": binding["bindingRevision"]},
+        **fields,
+    ))

@@ -6,13 +6,19 @@ Decision record (S9 D, 2026-12-09)
   are pinned at the daemon over the real wire.
 - Lives beside ``inventory/`` because that directory and its parent are at the
   seven-file limit.
+- Provider retirement (2026-12-09): the member is bound first, and the unknown
+  session is one its saved stopped row names while the native transcript is
+  missing. A session ref with no saved row is refused earlier by model
+  admission, so that is the case that still reaches the session check.
 """
 
 from __future__ import annotations
 
 import pytest
 
+from mobe.core.app.composition.cells import cell_runtime
 from tests.daemon.ipc.contracts.agent.inventory.enumeration import _wire_af_unix
+from tests.support.model_binding import bind_model, save_session
 
 
 def _recording_host(lifecycle_host):
@@ -32,8 +38,12 @@ def test_unknown_session_ref_is_refused_without_changing_the_agent(
 ):
     work = tmp_path / "work"
     work.mkdir()
+    assert cell_runtime(app) is not None
     app.agents.create("worker", cwd=str(work))
+    bind_model(app, "worker", harness=harness, mode="interactive")
+    save_session(app, "worker", "missing-native-session", harness=harness, headless=False, cwd=str(work))
     before = app.agents.current("worker")
+    rows = app.desired_state.load().harnesses
     calls = _recording_host(lifecycle_host)
 
     response = _wire_af_unix(
@@ -46,7 +56,7 @@ def test_unknown_session_ref_is_refused_without_changing_the_agent(
     assert response["error"]["code"] == "RESUME_SESSION_NOT_FOUND", response
     assert calls == []
     assert app.agents.current("worker") == before
-    assert not app.desired_state.load().harnesses
+    assert app.desired_state.load().harnesses == rows
 
 
 @pytest.mark.parametrize("harness", ["claude", "codex", "pi"])

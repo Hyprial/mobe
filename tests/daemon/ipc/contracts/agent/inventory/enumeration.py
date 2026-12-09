@@ -660,7 +660,7 @@ class _Harnesses:
     def status(self) -> tuple[()]:
         return ()
 
-def _application(root: Path):
+def _application(root: Path, *, user_id: str | None = None):
     from mobe.core.app.application import DaemonApplication
     from mobe.core.app.daemon_wiring import daemon_dependencies
 
@@ -669,6 +669,7 @@ def _application(root: Path):
         socket_path=root / "daemon.sock",
         node_id="inventory-node",
         owner="inventory-owner",
+        user_id=user_id,
         **daemon_dependencies(),
     )
     app._inbox = _Unused()  # type: ignore[assignment]
