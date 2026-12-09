@@ -100,6 +100,7 @@ jobs:
           else
             node scripts/ci/check_mobile_gui_boundary.mjs
           fi
+          node --test scripts/ci/check_mobile_gui_boundary.selftest.mjs
       - name: Layer 3 - Mobile GUI runtime boundary Vitest tests
         run: |
           set -euo pipefail
