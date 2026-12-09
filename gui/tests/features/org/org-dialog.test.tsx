@@ -15,7 +15,7 @@ import {
 } from '../../support/org/shell-harness';
 import { orgBackendFor } from '../../support/org-backend';
 
-const LINK = 'https://hyprial.ai/join#v2.secret-token';
+const LINK = 'https://mobe.example/join#v2.secret-token';
 
 function port(write: OrgHandler) {
   const rows = [{ org: 'group-acme', role: 'owner' as const, current: true }];

@@ -171,7 +171,7 @@ export const TEAM_CONFIG_V3: OrgConfig = {
       lead: '林澄',
       coordinator: 'Squire',
       board: 'gui-init',
-      repo: 'HyprialOS/harness-bridge',
+      repo: 'mobe/gui',
     },
   ],
   roles: [

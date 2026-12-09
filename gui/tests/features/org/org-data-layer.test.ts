@@ -80,9 +80,9 @@ const INVITE_RESULT = {
   org: 'group-acme',
   spaceId: 'space-acme',
   aclSpaceId: 'space-acme-acl',
-  link: 'https://hyprial.ai/join#v2.example-only',
+  link: 'https://mobe.example/join#v2.example-only',
   deepLink: 'mobe://join#v2.example-only',
-  command: "mobe org join 'https://hyprial.ai/join#v2.example-only'",
+  command: "mobe org join 'https://mobe.example/join#v2.example-only'",
   invite: 'mobe-invite:v2:example-only',
   expiresAt: '2026-12-09T09:30:00Z',
 };
