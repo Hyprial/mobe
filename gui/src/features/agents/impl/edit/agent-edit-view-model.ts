@@ -32,6 +32,7 @@ import {
   type ConnectionDraft,
   type ConnectionTrigger,
 } from './cell-draft';
+import type { AgentDirectoryRow } from '../api';
 import type { AgentModelConfiguration, AgentModelMode } from '../api/model-binding';
 import { connectionSummary, diffGroups, type DiffExtra, type DiffGroup } from './cell-diff';
 import type { ModelEdits } from './model/publication';
@@ -254,6 +255,7 @@ export interface AgentEditSource {
   readonly responsibilityError?: string | null;
   readonly readOnlyStructure: boolean;
   readonly adapters: readonly AdapterInfo[] | null;
+  readonly agentDirectory?: readonly AgentDirectoryRow[] | null;
   readonly routes: Readonly<Record<string, readonly string[]>>;
   readonly cwd: string;
   readonly startAfterCreate: boolean;
@@ -323,6 +325,19 @@ function memberData(draft: CellDraft, ref: string) {
   return draft.members.find((member) => member.ref === ref) ?? null;
 }
 
+function adapterHolderName(directory: AgentEditSource['agentDirectory'], holder: string): string {
+  const agent = directory?.find(({ actor, uri, agentId }) => holder === actor || holder === uri || holder === agentId);
+  if (agent) {
+    const name = agent.displayName.trim();
+    const actorUriFallback = name === agent.actor && name.startsWith('agent:');
+    if (name && name !== agent.uri && !actorUriFallback) return name;
+    if (agent.agentId) return agent.agentId;
+  }
+  const prefixLength = holder.startsWith('agent:') ? 'agent:'.length : 0;
+  const start = Math.max(prefixLength, holder.length - 12);
+  return start > 0 ? `…${holder.slice(start)}` : holder;
+}
+
 function adapterEditor(source: AgentEditSource, ref: string): AgentEditEditor {
   const member = memberData(source.draft, ref);
   const adapterId = stringField(member?.data ?? null, 'adapter');
@@ -338,7 +353,9 @@ function adapterEditor(source: AgentEditSource, ref: string): AgentEditEditor {
   const occupied = adapters.flatMap((adapter): OccupiedRow[] => {
     if (adapter.adapterId === adapterId) return [];
     if (heldHere.has(adapter.adapterId)) return [{ adapterId: adapter.adapterId, name: adapter.name, holder: '本 Agent 的另一个成员' }];
-    if (adapter.agent !== null && adapter.agent !== source.agentId) return [{ adapterId: adapter.adapterId, name: adapter.name, holder: `已绑定给 ${adapter.agent}` }];
+    if (adapter.agent !== null && adapter.agent !== source.agentId) {
+      return [{ adapterId: adapter.adapterId, name: adapter.name, holder: `已绑定给 ${adapterHolderName(source.agentDirectory, adapter.agent)}` }];
+    }
     return [];
   });
   return {

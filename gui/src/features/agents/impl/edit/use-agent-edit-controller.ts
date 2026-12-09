@@ -177,6 +177,7 @@ interface EditState {
   readonly startAfterCreate: boolean;
   readonly runState: string | null;
   readonly adapters: readonly AdapterInfo[] | null;
+  readonly agentDirectory: readonly AgentDirectoryRow[] | null;
   readonly routes: Readonly<Record<string, readonly string[]>>;
   readonly editor: EditorTarget | null;
   readonly review: boolean;
@@ -224,6 +225,7 @@ function initialState(mode: AgentEditMode, drafts: AgentDraftStore | undefined, 
     startAfterCreate: stored?.startAfterCreate ?? true,
     runState: null,
     adapters: null,
+    agentDirectory: null,
     routes: {},
     editor: null,
     review: false,
@@ -389,6 +391,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       pendingModel: stored?.pendingModel ?? null,
       ...(stored?.pendingModel ? { review: true, publish: { state: 'unknown', message: MODEL_READBACK_REQUIRED } } : {}),
       actor: row?.actor ?? null,
+      agentDirectory: rows,
       cwd: row?.cwd ?? '',
       runState: runStateOf(row),
       tab: s.base === null ? modeTab ?? stored?.tab ?? s.tab : s.tab,
@@ -412,8 +415,13 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     listAdapters()
       .then((adapters) => { if (live) patch({ adapters }); })
       .catch(() => { if (live) patch({ adapters: null }); });
+    if (creating && ports.list) {
+      ports.list()
+        .then((agentDirectory) => { if (live) patch({ agentDirectory }); })
+        .catch(() => { if (live) patch({ agentDirectory: null }); });
+    }
     return () => { live = false; };
-  }, [ports, patch]);
+  }, [creating, ports, patch]);
 
   useEffect(() => {
     const listRoutes = ports?.routes;
@@ -880,6 +888,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     responsibilityError: state.responsibilityError,
     readOnlyStructure: state.readOnlyStructure,
     adapters,
+    agentDirectory: state.agentDirectory,
     routes: state.routes,
     cwd: state.cwd,
     startAfterCreate: state.startAfterCreate,

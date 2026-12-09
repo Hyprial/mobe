@@ -6,8 +6,9 @@
  *   to the same Agent, and a rebind to another Agent. Refresh must never replay the write.
  *   A same-Agent rebind requires a new explicit publish using the refreshed revision.
  * - Read Cell revisions and adapter ownership independently over the isolated daemon's IPC.
- * - Seeds `channels.json` and `secrets/lark-lark-e1-test.json` after
- *   `prepareDaemonHome` and before `startRealDaemon(..., { prepareHome: false })`.
+ *   Keep a spare adapter so the original Agent can open the adapter picker after a takeover
+ *   and verify the occupied row names the new holder.
+ * - Seed the adapter and its spare after `prepareDaemonHome` and before starting the daemon.
  */
 
 import assert from 'node:assert/strict';
@@ -164,15 +165,34 @@ async function runLarkUnbindBrowser(gui, daemon, evidenceDir, { adapter, expecte
     const thirdBefore = await readCell(third);
     await publishAndRefresh(drift, 'third', empty);
     await publish.waitFor({ state: 'hidden' });
-    const oldPanel = await openAgent(expectedName, '未绑定');
-    await oldPanel.getByRole('button', { name: '关闭面板', exact: true }).click();
-    await openAgent(thirdName, adapter);
+    const thirdPanel = await openAgent(thirdName, adapter);
     const thirdAfter = await readCell(third);
     assert.equal(thirdAfter.revision, thirdBefore.revision + 1);
     assert.ok(thirdAfter.members.some(({ ref, role }) => ref === adapter && role === 'adapter'));
+    const { agents } = await ipcCall(upstreamPath, 'agent.list', {});
+    assert.equal(agents.find(({ uri }) => uri === third)?.displayName, thirdName);
+    await thirdPanel.getByRole('button', { name: '关闭面板', exact: true }).click();
+
+    const unboundPanel = await openAgent(expectedName, '未绑定');
+    const [adapterList] = await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === '/daemon/request/adapter.list'),
+      unboundPanel.getByRole('button', { name: '编辑', exact: true }).click(),
+    ]);
+    assert.equal(adapterList.status(), 200);
+    await adapterList.finished();
+    await editor.getByRole('tab', { name: '成员', exact: true }).click();
+    await platforms.getByRole('button', { name: '＋ 添加平台接入', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '平台接入 adapter', exact: true });
+    const holderScreenshot = join(evidenceDir, 'lark-unbind-third-holder.png');
+    await dialog.screenshot({ path: holderScreenshot });
+    screenshots.thirdHolder = { path: holderScreenshot, sha256: await fileDigest(holderScreenshot) };
+    const occupied = dialog.getByRole('region', { name: '已被占用', exact: true });
+    const row = occupied.locator('dl > div').filter({ has: page.getByText(adapter, { exact: true }) });
+    const occupiedHolder = await row.locator('dd').innerText();
+    assert.equal(occupiedHolder, `已绑定给 ${thirdName}`);
     await record('lost-response-third', drift, [drift.revision], drift.revision + 1, third);
 
-    const evidence = { adapter, expected, third, observed, screenshots,
+    const evidence = { adapter, expected, third, observed, screenshots, occupiedHolder,
       totalUnbindRequests: writes().length, droppedResponses: proxy.dropped.length };
     await writeFile(join(evidenceDir, 'lark-unbind-e1.json'), `${JSON.stringify(evidence, null, 2)}\n`);
     return evidence;
@@ -193,22 +213,22 @@ test('actual CLI real daemon unbinds Lark through the shared Agent editor', { ti
       await prepareRoot(root);
       await prepareDaemonHome(root);
       const adapter = 'lark-e1-test';
-      await writeFile(join(root, 'home', 'channels.json'), JSON.stringify({
-        version: 1,
-        gateways: [{
-          provider: 'lark',
-          name: adapter,
-          appId: 'cli_synthetic_e1',
-          credentialRef: 'lark-lark-e1-test',
-          routes: [],
-        }],
+      const gateways = [adapter, 'lark-e1-spare'].map((name, index) => ({
+        provider: 'lark',
+        name,
+        appId: `cli_synthetic_e1_${index}`,
+        credentialRef: `lark-${name}`,
+        routes: [],
       }));
+      await writeFile(join(root, 'home', 'channels.json'), JSON.stringify({ version: 1, gateways }));
       await mkdir(join(root, 'home', 'secrets'), { recursive: true, mode: 0o700 });
-      await writeFile(
-        join(root, 'home', 'secrets', 'lark-lark-e1-test.json'),
-        JSON.stringify({ appSecret: 'isolated-synthetic-e1-secret' }),
-        { mode: 0o600 },
-      );
+      for (const { credentialRef } of gateways) {
+        await writeFile(
+          join(root, 'home', 'secrets', `${credentialRef}.json`),
+          JSON.stringify({ appSecret: 'isolated-synthetic-e1-secret' }),
+          { mode: 0o600 },
+        );
+      }
       const bindViaCell = async (upstreamPath, actor) => {
         const current = await ipcCall(upstreamPath, 'agent.cell.get', { name: actor });
         const cell = current.cell;
@@ -249,6 +269,8 @@ test('actual CLI real daemon unbinds Lark through the shared Agent editor', { ti
       }, 'real daemon serving phase', 30_000);
       const createdExpected = await ipcCall(daemon.upstreamPath, 'agent.create', { name: 'lark-e1-old' });
       const createdThird = await ipcCall(daemon.upstreamPath, 'agent.create', { name: 'lark-e1-third' });
+      const thirdName = 'Lark-Takeover-Agent';
+      await ipcCall(daemon.upstreamPath, 'agent.rename', { name: createdThird.agent.uri, displayName: thirdName });
       daemon.actors = {
         expected: createdExpected.agent.uri,
         third: createdThird.agent.uri,
@@ -262,7 +284,7 @@ test('actual CLI real daemon unbinds Lark through the shared Agent editor', { ti
         adapter,
         expectedId: createdExpected.agent.agentId ?? daemon.actors.expected,
         expectedName: 'lark-e1-old',
-        thirdName: 'lark-e1-third',
+        thirdName,
         bindViaCell,
       });
       assert.deepEqual(evidence.observed.map((entry) => [entry.scenario, entry.unbindRequests]), [
