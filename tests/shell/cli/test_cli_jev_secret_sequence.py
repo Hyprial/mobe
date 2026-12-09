@@ -29,11 +29,6 @@ def test_clean_home_public_cli_sequence_and_second_instance_isolation(monkeypatc
                 raise _cli_get_services().CliError("INVALID_ARGUMENT", "actor is absent")
             state["grants"][actor] = dict(params)  # type: ignore[index]
             return {"ok": True, "grant": {"actor": actor, "grantId": params["grantId"]}}
-        if method == "lifecycle.start":
-            actor = params["name"]
-            if actor not in state["actors"] or actor not in state["grants"]:  # type: ignore[operator]
-                raise _cli_get_services().CliError("INVALID_ARGUMENT", "actor must be created and granted first")
-            return {"ok": True, "id": f"jev:{actor}"}
         if method == "agent.start":
             return {"ok": True, "accepted": True, "running": False}
         raise AssertionError(method)

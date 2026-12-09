@@ -6,8 +6,14 @@ but never the Claude Code <-> child stdio transport. Before this change the poll
 loop raised on the dropped socket, killing the child; Claude Code cannot respawn
 a dead stdio child, so only a full session restart recovered it. These tests
 pin that a daemon restart mid-session now recovers with NO session restart:
-the child stays alive, reconnects to the new daemon generation, re-registers,
+the child stays alive, reconnects to the new daemon generation, refreshes,
 and read/reply/ack return the new generation's truth.
+
+S9: the channel speaks member mode only.  ``FakeDaemon`` also answers the
+member hello and turn reports, standing in for the daemon-owned relay that a
+restart replaces; a ``MemberReportClient`` reaches it on the same socket.  The
+core's Register/Refresh split is read from the requests the adapter performs
+(``_record_requests``), since both are one member hello on the wire.
 """
 
 from __future__ import annotations
@@ -22,7 +28,6 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -31,16 +36,15 @@ import pytest
 from mcp.client.session import ClientSession
 from mcp.shared.memory import create_client_server_memory_streams
 
-from mobe.core.app import DesiredState, InteractiveSession
 from mobe.core.app.inbox_watch import Heartbeat, InboxWatch, Ok, Rejected, Unreachable
 from mobe.core.edge.api.mcp import (
     ClaudeChannelAdapter,
     ClaudeChannelDriver,
     DaemonDisconnected,
-    RuntimeKind,
     StatelessDaemonProxy,
     UnixDaemonConnectionFactory,
     WakeCoordinator,
+    WakeTarget,
     run_channel_session,
 )
 from mobe.core.edge.api.mcp.channel.loops import (
@@ -48,24 +52,22 @@ from mobe.core.edge.api.mcp.channel.loops import (
     _run_channel_poll_loop,
 )
 from mobe.core.edge.api.mcp.channel import session as channel_session
+from mobe.core.edge.api.mcp.channel.member import MemberReportClient
+from tests.daemon.channels.member_rig import HELLO, TURN_ENDED, TURN_REFRESH, TURN_STARTED
 
 
 class FakeDaemon:
-    """One daemon generation on a real Unix socket.
+    """One daemon generation, and its member relay, on a real Unix socket.
 
     Speaks the same newline-framed v1 IPC envelope as the real daemon (see
     ``mobe.mcp.unix``). A restart is stopping one generation and starting another
-    on the same socket path with fresh ``deliveryId``s and an empty session
-    registry -- exactly what a real ``mobe`` daemon restart looks like to the
+    on the same socket path with fresh ``deliveryId``s and a new epoch -- what a
+    real ``mobe`` daemon restart (and its new relay generation) looks like to the
     stdio child.
     """
 
     def __init__(
-        self,
-        socket_path: Path,
-        *,
-        pending: list[dict[str, str]],
-        doorbell: bool = False,
+        self, socket_path: Path, *, pending: list[dict[str, str]], doorbell: bool = False
     ) -> None:
         self.socket_path = Path(socket_path)
         self.pending = [dict(item) for item in pending]
@@ -166,33 +168,13 @@ class FakeDaemon:
             self.pending.append(dict(item))
 
     def _dispatch(self, method: str, params: dict[str, Any]) -> dict[str, Any] | None:
-        if method == "session.register":
-            return {
-                "ok": True,
-                "registered": True,
-                "actor": params.get("actor"),
-                "sessionRef": params.get("sessionRef"),
-                "daemonEpoch": self.epoch,
-            }
-        if method == "session.refresh":
-            return {
-                "ok": True,
-                "refreshed": True,
-                "actor": params.get("actor"),
-                "sessionRef": params.get("sessionRef"),
-                "daemonEpoch": self.epoch,
-            }
-        if method == "session.heartbeat":
-            return {
-                "ok": True,
-                "alive": True,
-                "actor": params.get("actor"),
-                "sessionRef": params.get("sessionRef"),
-                "daemonEpoch": self.epoch,
-            }
-        if method == "session.unregister":
-            return {"ok": True, "unregistered": True, "actor": params.get("actor")}
-        if method in {"session.turn.started", "session.turn.ended"}:
+        if method == HELLO:
+            return {"ok": True, "daemonEpoch": self.epoch, "ready": True, "refreshRequired": False}
+        if method == TURN_REFRESH:
+            current = params.get("daemonEpoch") == self.epoch
+            return {"ok": True, "applied": current,
+                    "rejectionReason": None if current else "stale_daemon_epoch"}
+        if method in {TURN_STARTED, TURN_ENDED}:
             return {"ok": True}
         if method == "message.pending.list":
             return {
@@ -244,14 +226,6 @@ class FakeDaemon:
             ]
             return {"ok": True, "acknowledged": True, "messageId": message_id}
         return None
-
-
-@dataclass
-class _FakeStore:
-    state: DesiredState
-
-    def load(self) -> DesiredState:
-        return self.state
 
 
 class _RecordingChannel:
@@ -310,16 +284,24 @@ def sock_path() -> Iterator[Path]:
         shutil.rmtree(directory, ignore_errors=True)
 
 
-def _interactive() -> InteractiveSession:
-    return InteractiveSession(
-        actor="coordinator",
-        cwd="/work/coordinator",
-        command=("claude",),
-        source="claude-channel",
-        session_ref="session-1",
-        runtime=RuntimeKind.CLAUDE_INTERACTIVE,
-        channel_confirmed=True,
-    )
+def _wake_targets() -> dict[str, WakeTarget]:
+    return {"coordinator": WakeTarget(cwd="/work/coordinator", command=("claude",))}
+
+
+def _reports(socket_path: Path) -> MemberReportClient:
+    return MemberReportClient("editor", socket_path, token="member-token")
+
+
+def _record_requests(adapter: ClaudeChannelAdapter) -> list[str]:
+    """Record the kind of each core request (Register, Refresh, ...) performed."""
+    kinds: list[str] = []
+    request = adapter._request
+
+    async def recording(action: Any) -> dict[str, Any]:
+        return kinds.append(type(action).__name__) or await request(action)
+
+    adapter._request = recording  # type: ignore[method-assign]
+    return kinds
 
 
 @pytest.mark.anyio
@@ -333,7 +315,7 @@ async def test_poll_loop_recovers_and_reregisters_across_daemon_restart(
     gen1.start()
     channel = _RecordingChannel()
     coordinator = WakeCoordinator(
-        _FakeStore(DesiredState(interactive_sessions=(_interactive(),))),
+        _wake_targets(),
         ClaudeChannelDriver(channel),
     )
     adapter = ClaudeChannelAdapter(
@@ -343,7 +325,9 @@ async def test_poll_loop_recovers_and_reregisters_across_daemon_restart(
         session_ref="session-1",
         cwd="/work/coordinator",
         command=("claude",),
+        member_reports=_reports(socket_path),
     )
+    kinds = _record_requests(adapter)
     errors: list[BaseException] = []
     gen2 = FakeDaemon(
         socket_path, pending=[{"messageId": "m2", "deliveryId": "gen2-d2"}]
@@ -360,7 +344,7 @@ async def test_poll_loop_recovers_and_reregisters_across_daemon_restart(
 
             # Generation 1: registered, tracking its delivery key, and the wake
             # edge fired for it.
-            await _until(lambda: "session.register" in gen1.methods)
+            await _until(lambda: HELLO in gen1.methods)
             await _until(
                 lambda: coordinator.delivery_state("coordinator", "gen1-d1") is not None
             )
@@ -373,6 +357,7 @@ async def test_poll_loop_recovers_and_reregisters_across_daemon_restart(
 
             # Daemon restart. Leave a real gap so the loop actually polls the
             # dropped socket and takes the DaemonDisconnected path.
+            mark = len(kinds)
             gen1.stop()
             await anyio.sleep(0.15)
             assert errors, "poll loop should observe the daemon disconnect"
@@ -385,8 +370,8 @@ async def test_poll_loop_recovers_and_reregisters_across_daemon_restart(
 
             # Generation 2: the SAME live loop uses a ref-guarded refresh
             # (never last-writer registration) and prunes the stale wake key.
-            await _until(lambda: "session.refresh" in gen2.methods)
-            assert "session.register" not in gen2.methods
+            await _until(lambda: "Refresh" in kinds[mark:] and HELLO in gen2.methods)
+            assert "Register" not in kinds[mark:]
             await _until(
                 lambda: coordinator.delivery_state("coordinator", "gen2-d2") is not None
             )
@@ -447,11 +432,13 @@ async def test_held_open_client_session_survives_daemon_restart(
         socket_path, pending=[{"messageId": "m2", "deliveryId": "gen2-d2"}]
     )
     adapters: list[ClaudeChannelAdapter] = []
+    kinds: list[list[str]] = []
     real_adapter = channel_session.ClaudeChannelAdapter
 
     def capture_adapter(*args: Any, **kwargs: Any) -> ClaudeChannelAdapter:
         adapter = real_adapter(*args, **kwargs)
         adapters.append(adapter)
+        kinds.append(_record_requests(adapter))
         return adapter
 
     monkeypatch.setattr(channel_session, "ClaudeChannelAdapter", capture_adapter)
@@ -472,6 +459,7 @@ async def test_held_open_client_session_survives_daemon_restart(
                         session_ref="session-1",
                         cwd="/work/coordinator",
                         command=("claude",),
+                        member_reports=_reports(socket_path),
                         poll_interval=0.02,
                         on_error=lambda _error, _n: None,
                         # This in-process test exercises daemon reconnect, not
@@ -489,13 +477,10 @@ async def test_held_open_client_session_survives_daemon_restart(
                     first = await client.call_tool("harness_read", {})
                     assert first.is_error is not True
                     assert first.structured_content["items"][0]["messageId"] == "m1"
-                    # A held-open restart presupposes that generation 1 owns the
-                    # session.  Without this fence the MCP tool can win startup
-                    # scheduling and the first registration correctly lands on
-                    # generation 2, for which no refresh is owed.
-                    await _until(lambda: "session.register" in gen1.methods)
+                    await _until(lambda: HELLO in gen1.methods and adapters[0].watch.registered)
 
                     # Daemon restart underneath the SAME held-open session.
+                    mark = len(kinds[0])
                     gen1.stop()
                     await anyio.sleep(restart_gap)
                     gen2.start()
@@ -511,8 +496,6 @@ async def test_held_open_client_session_survives_daemon_restart(
 
                     await _until_async(read_is_generation_two)
 
-                    # The background channel confirms its persisted ref without
-                    # invoking last-writer registration on the new daemon.
                     def refresh_diagnostic() -> str:
                         if not adapters:
                             return (
@@ -528,10 +511,10 @@ async def test_held_open_client_session_survives_daemon_restart(
                         )
 
                     await _until(
-                        lambda: "session.refresh" in gen2.methods,
+                        lambda: "Refresh" in kinds[0][mark:] and HELLO in gen2.methods,
                         diagnostic=refresh_diagnostic,
                     )
-                    assert "session.register" not in gen2.methods
+                    assert "Register" not in kinds[0][mark:]
 
                     # ack keyed on the durable messageId flows to the new daemon.
                     acked = await client.call_tool("harness_ack", {"messageId": "m2"})
@@ -737,7 +720,7 @@ async def test_turn_pulses_are_forwarded_then_removed(tmp_path: Path) -> None:
 async def test_rejected_turn_report_keeps_pulses_and_never_degrades_delivery(
     tmp_path: Path,
 ) -> None:
-    """A daemon that rejects session.turn.ended (older daemon, runtime
+    """A daemon that rejects a turn-ended report (older daemon, runtime
     mismatch) must not flip the poll loop into its failure/refresh path:
     delivery polling continues unforced, and the pulses wait on disk."""
 
@@ -809,27 +792,19 @@ async def test_superseded_turn_report_still_ends_the_channel(tmp_path: Path) -> 
 async def test_a_heartbeat_must_not_swallow_the_generation_change(
     sock_path: Path,
 ) -> None:
-    """The restart signal has two observers; only one of them acts on it.
+    """The restart signal has two observers (heartbeat and poll lanes); the
+    one that reaches the new daemon first must not swallow the refresh.
 
-    ``_read_daemon`` (the poll loop) compares the daemon epoch and issues
-    ``session.refresh`` when it changed.  ``heartbeat`` -- a SIBLING task,
-    running concurrently -- only ``_remember_daemon_epoch``: it overwrites
-    the stored epoch and tells nobody.  So whichever observer reaches the
-    new daemon first decides whether the refresh ever happens, and when the
-    heartbeat wins, the poll sees "no change" and the session keeps talking
-    to a generation it never confirmed.
-
-    This test fixes the order instead of racing for it: heartbeat first,
-    then poll.  ⛔ No sleeps, no budgets -- the failure this reproduces is
-    "the event never occurs", which no timeout can distinguish from "slow"
-    (CI tasks 16430, 16581, 16644: the wait reached the full 30s).
+    The order is fixed instead of raced: heartbeat first, then poll.  No
+    sleeps or budgets -- the failure is "the event never occurs", which no
+    timeout tells from "slow" (CI tasks 16430, 16581, 16644).
     """
 
     socket_path = sock_path
     gen1 = FakeDaemon(socket_path, pending=[])
     gen1.start()
     coordinator = WakeCoordinator(
-        _FakeStore(DesiredState(interactive_sessions=(_interactive(),))),
+        _wake_targets(),
         ClaudeChannelDriver(_RecordingChannel()),
     )
     adapter = ClaudeChannelAdapter(
@@ -839,11 +814,13 @@ async def test_a_heartbeat_must_not_swallow_the_generation_change(
         session_ref="session-1",
         cwd="/work/coordinator",
         command=("claude",),
+        member_reports=_reports(socket_path),
     )
+    kinds = _record_requests(adapter)
     gen2 = FakeDaemon(socket_path, pending=[])
     try:
         await adapter.start()
-        assert "session.register" in gen1.methods
+        assert HELLO in gen1.methods and "Refresh" not in kinds
 
         gen1.stop()
         gen2.start()
@@ -853,7 +830,7 @@ async def test_a_heartbeat_must_not_swallow_the_generation_change(
         # ...and then the poll loop's read happens.
         await adapter.poll_once()
 
-        assert "session.refresh" in gen2.methods, (
+        assert "Refresh" in kinds and HELLO in gen2.methods, (
             "the generation change was observed by the heartbeat and never "
             "acted on: the poll then saw no change"
         )
@@ -862,10 +839,10 @@ async def test_a_heartbeat_must_not_swallow_the_generation_change(
         # now, so the check and the act have to be a single step -- otherwise
         # two of them pass "changed?" and the daemon is asked to confirm the
         # same session twice for one restart.
-        before = gen2.methods.count("session.refresh")
+        before = kinds.count("Refresh")
         await _heartbeat_step(adapter)
         await adapter.poll_once()
-        assert gen2.methods.count("session.refresh") == before == 1
+        assert kinds.count("Refresh") == before == 1
     finally:
         gen2.stop()
         gen1.stop()
@@ -899,13 +876,14 @@ def _channel_adapter(socket_path: Path, channel: _RecordingChannel) -> ClaudeCha
     return ClaudeChannelAdapter(
         StatelessDaemonProxy(UnixDaemonConnectionFactory(socket_path)),
         WakeCoordinator(
-            _FakeStore(DesiredState(interactive_sessions=(_interactive(),))),
+            _wake_targets(),
             ClaudeChannelDriver(channel),
         ),
         actor="coordinator",
         session_ref="session-1",
         cwd="/work/coordinator",
         command=("claude",),
+        member_reports=_reports(socket_path),
     )
 
 
@@ -949,6 +927,7 @@ async def test_a_restart_seen_first_by_the_heartbeat_rewakes_the_signalled_backl
     gen1.start()
     channel = _RecordingChannel()
     adapter = _channel_adapter(sock_path, channel)
+    kinds = _record_requests(adapter)
     gen2 = FakeDaemon(sock_path, pending=pending)
     try:
         async with anyio.create_task_group() as tasks:
@@ -958,14 +937,15 @@ async def test_a_restart_seen_first_by_the_heartbeat_rewakes_the_signalled_backl
                 )
             )
             await _until(lambda: _wakes_for(channel, "d1") == 1)
+            mark = len(kinds)
             gen1.stop()
             gen2.start()
             # Heartbeats run every 50 ms and polls every 1.5 s, so the
             # heartbeat lane sees the new epoch first.
             await _until(lambda: _wakes_for(channel, "d1") == 2, timeout=4.0)
-            assert "session.register" not in gen2.methods
+            assert "Register" not in kinds[mark:] and HELLO in gen2.methods
             # Two lanes saw the new epoch; the core let exactly one refresh.
-            assert gen2.methods.count("session.refresh") == 1
+            assert kinds[mark:].count("Refresh") == 1
             tasks.cancel_scope.cancel()
     finally:
         gen2.stop()

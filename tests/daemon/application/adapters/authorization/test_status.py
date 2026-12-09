@@ -61,7 +61,6 @@ def test_failed_observation_is_not_misreported_as_no_permissions(app, observatio
 
 
 @pytest.mark.parametrize("params,origin,code", [
-    ({"name": "demo"}, "worker", "CALLER_NOT_AUTHORIZED"),
     ({"name": "demo", "actor": "forged"}, None, "INVALID_ARGUMENT"),
     ({"name": "absent"}, None, "ADAPTER_NOT_FOUND"),
 ])

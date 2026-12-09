@@ -391,7 +391,6 @@ def _build_registry() -> MethodRegistry:
     from .routine.plan import BINDINGS as ROUTINE_PLAN_BINDINGS
     from .workflow import BINDINGS as WORKFLOW_CONTEXT_BINDINGS
     from .pac_gc import BINDINGS as PAC_GC_BINDINGS
-    from .session import SESSION_BINDINGS
     from .setup import SETUP_BINDINGS
     from .model import BINDINGS as MODEL_BINDINGS, admit as model_admit
     from .setup.routes import SPEC as ROUTE_SPEC, handle as route_handle, admit as route_admit
@@ -429,7 +428,7 @@ def _build_registry() -> MethodRegistry:
         OUTBOX_LIST_BINDING, MEMBER_DELIVERY_RETRY_BINDING,
         PENDING_BATCH_BINDING, *CHAT_DIRECTORY_BINDINGS, *CHAT_PROGRESS_BINDINGS,
         *MESSAGE_SEND_BINDINGS, *MESSAGE_SEND_KEY_LOOKUP_BINDINGS,
-        TUI_ATTACH_BINDING, *SESSION_BINDINGS, *AGENT_BINDINGS, *AGENT_LIFECYCLE_BINDINGS,
+        TUI_ATTACH_BINDING, *AGENT_BINDINGS, *AGENT_LIFECYCLE_BINDINGS,
         *AGENT_PROVIDER_BINDINGS, *NATIVE_AUTH_BINDINGS, *AGENT_ATTACH_BINDINGS, *AGENT_RENAME_BINDINGS,
         *(BoundMethod(spec, handler, preauthorize=destroy_admit) for spec, handler in AGENT_DESTROY_BINDINGS),
         *RELATIONS_BINDINGS, *WORKFLOW_HISTORY_BINDINGS, *GRANT_SIMULATION_BINDINGS,

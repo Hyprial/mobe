@@ -74,9 +74,6 @@ class _AdapterAdminMixin:
     def _ipc_adapter_authorization_operation(self, params, *, action, trusted_message_origin=None):
         from mobe.core.edge.adapters.platform.lark.credentials.authorization.receipts import AuthorizationReceiptError
 
-        operator, _ = self._identity_binding_operator(params, trusted_message_origin=trusted_message_origin)
-        if not operator:
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "local operator required")
         if action == "begin":
             self._require_adapter(params.get("name"))
         try:
@@ -113,9 +110,6 @@ class _AdapterAdminMixin:
         }
 
     def _ipc_adapter_register(self, params, *, trusted_message_origin=None) -> Any:
-        operator, _ = self._identity_binding_operator(params, trusted_message_origin=trusted_message_origin)
-        if not operator:
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "local operator required")
         name = _required_string(params.get("name"), "name")
         return self._register_adapter_configuration(name, params["appId"], params["appSecret"])
 
@@ -159,9 +153,6 @@ class _AdapterAdminMixin:
         )
         from mobe.kernel import PersistentConfigError
 
-        operator, _ = self._identity_binding_operator(params, trusted_message_origin=trusted_message_origin)
-        if not operator:
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "local operator required")
         try:
             with self._registry_management_lock:
                 if self._lark_authorization_closed:
@@ -197,11 +188,6 @@ class _AdapterAdminMixin:
                 **({"expiresAt": int(result["expiresAt"] * 1000)} if "expiresAt" in result else {})}
 
     def _admit_configured_adapter(self, params, *, trusted_message_origin=None) -> str:
-        operator, _ = self._identity_binding_operator(
-            params, trusted_message_origin=trusted_message_origin
-        )
-        if not operator:
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "local operator required")
         return self._require_adapter(params.get("name"))
 
     def _ipc_adapter_routes(self, params, *, action, trusted_message_origin=None):
@@ -266,9 +252,6 @@ class _AdapterAdminMixin:
 
         from mobe.core.edge.adapters.transport.network.route_push import PushFailure, push_to_route_name
 
-        operator, _ = self._identity_binding_operator(params, trusted_message_origin=trusted_message_origin)
-        if not operator:
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "local operator required")
         route = _required_string(params.get("route"), "route")
         text = _required_string(params.get("message"), "message")
         sender = self._route_send_sender(_required_string(params.get("sender"), "sender"))

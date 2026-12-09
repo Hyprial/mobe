@@ -5,6 +5,10 @@ agents/routine/workflow/org families and http-exposes agent.start; the
 release/v0.5.5.4 line adds session.turn.refresh. The expectations below are
 the union of both parents on the merged registry; the release-side
 session family rows ride on the daemon/ declaration fold.
+
+S9 layer B (2026-12-09): ``session.turn.refresh`` is retired, so the
+``session`` family leaves the declared registry; members refresh through the
+private ``agent.member.turn.refresh`` on their member relay.
 """
 
 from __future__ import annotations
@@ -147,7 +151,6 @@ def test_every_declared_method_is_declared_and_bound_one_to_one() -> None:
         "userKey.rotate",
         "userKey.sign",
         "userKey.status",
-        "session.turn.refresh",
     } <= set(METHOD_REGISTRY.names)
     for spec in METHOD_REGISTRY.specs:
         validate_method_spec(spec)
@@ -233,10 +236,10 @@ def test_agent_family_stays_partially_migrated() -> None:
 def test_every_declared_name_is_served_before_any_legacy_fallback() -> None:
     """A declared name may live in a still-legacy family; it never falls back.
 
-    ``link`` is fully migrated (no legacy chain at all). ``session`` is not: its
-    boundary reports stay on the frozen legacy chain, so only the declared
-    ``session.turn.refresh`` is served here, before that chain, and the
-    legacy-method ledger still forbids the chain from growing.
+    ``link`` is fully migrated (no legacy chain at all). The ``session``
+    family has no declared method left: ``session.turn.refresh`` was retired
+    in S9 layer B, and the legacy-method ledger still forbids the chain from
+    growing.
     """
 
     families = {name.split(".", 1)[0] for name in METHOD_REGISTRY.names}
@@ -263,7 +266,6 @@ def test_every_declared_name_is_served_before_any_legacy_fallback() -> None:
         'progress',
         'routine',
         'service',
-        'session',
         'targets',
         'teleport',
         'top',
@@ -272,7 +274,7 @@ def test_every_declared_name_is_served_before_any_legacy_fallback() -> None:
         'user',
         'userKey',
     }
-    assert "session.turn.refresh" in METHOD_REGISTRY
+    assert "session.turn.refresh" not in METHOD_REGISTRY
     assert not any(name.startswith("work.") for name in METHOD_REGISTRY.names)
 
 

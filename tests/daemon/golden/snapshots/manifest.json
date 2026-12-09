@@ -16,7 +16,6 @@
  "snapshots": {
   "control/agents.json": "0e90dee9cb898499f7ccfd7eb85b03396dcc93fd0d65e13d14c6dd7d9c9c0dcf",
   "control/routines.json": "f0aa1dac7b22ad49dbc10a48c236d62781b7e95fe7e39be2a2f82b141b375379",
-  "control/sessions.json": "da2af4e71f32c04eacf381d43c5d9a7c9a03448afae036c30175c321e36cbe8f",
   "control/workflows-live.json": "ce38cfb7267a463b68358b1c88776764a4472af032749a32f0a694a79ab99315",
   "control/workflows.json": "56d0ec6a9f40b9130aeee6be5605d23908cd0353b36d762f3de977f93e8b9bcf",
   "convergence/top-inspect.json": "4482bbf6a4679c413e67c5080380aba09c25d2ba3159e586db3415e80e43c368",
@@ -306,23 +305,7 @@
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
   },
-  "agent.resume.restore": {
-   "covered": false,
-   "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
-  },
   "agent.revoke": {
-   "covered": false,
-   "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
-  },
-  "agent.runtime-launch.acquire": {
-   "covered": false,
-   "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
-  },
-  "agent.runtime-launch.custody": {
-   "covered": false,
-   "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
-  },
-  "agent.runtime-launch.release": {
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
   },
@@ -355,10 +338,6 @@
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
   },
   "agent.start": {
-   "covered": false,
-   "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
-  },
-  "agent.start.preflight": {
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
   },
@@ -465,14 +444,6 @@
   "identity.whoami": {
    "covered": false,
    "reason": "Identity binding surface; not touched by S2-S7."
-  },
-  "lifecycle.resume.preflight": {
-   "covered": false,
-   "reason": "Harness launch; needs real harness supervisors; not touched by S2-S7."
-  },
-  "lifecycle.start": {
-   "covered": false,
-   "reason": "Harness launch; needs real harness supervisors; not touched by S2-S7."
   },
   "log.page": {
    "covered": false,
@@ -1086,82 +1057,6 @@
   "service.revoke": {
    "covered": false,
    "reason": "Service grant surface (OrgFS grant documents); not touched by S2-S7."
-  },
-  "session.heartbeat": {
-   "covered": true,
-   "coverage": "result",
-   "scenarios": [
-    "control/sessions"
-   ],
-   "errorCodes": [
-    "SESSION_SUPERSEDED",
-    "STALE_SESSION"
-   ]
-  },
-  "session.refresh": {
-   "covered": true,
-   "coverage": "result",
-   "scenarios": [
-    "control/sessions"
-   ],
-   "errorCodes": []
-  },
-  "session.register": {
-   "covered": true,
-   "coverage": "result",
-   "scenarios": [
-    "control/sessions"
-   ],
-   "errorCodes": [
-    "INVALID_ARGUMENT"
-   ]
-  },
-  "session.register_guarded": {
-   "covered": true,
-   "coverage": "result",
-   "scenarios": [
-    "control/sessions"
-   ],
-   "errorCodes": [
-    "AGENT_ALREADY_RUNNING",
-    "AGENT_NOT_FOUND"
-   ]
-  },
-  "session.turn.ended": {
-   "covered": true,
-   "coverage": "result",
-   "scenarios": [
-    "control/sessions"
-   ],
-   "errorCodes": []
-  },
-  "session.turn.refresh": {
-   "covered": true,
-   "coverage": "result",
-   "scenarios": [
-    "control/sessions"
-   ],
-   "errorCodes": [
-    "INVALID_ARGUMENT"
-   ]
-  },
-  "session.turn.started": {
-   "covered": true,
-   "coverage": "result",
-   "scenarios": [
-    "control/sessions"
-   ],
-   "errorCodes": [
-    "INVALID_ARGUMENT"
-   ]
-  },
-  "session.unregister": {
-   "covered": true,
-   "coverage": "result",
-   "scenarios": [
-    "control/sessions"
-   ],
-   "errorCodes": []
   },
   "shutdown": {
    "covered": false,

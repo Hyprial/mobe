@@ -188,7 +188,7 @@ def make_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def _seed_worker(
     app: DaemonApplication, name: str = "wk", session_ref: str | None = "session-1"
 ) -> None:
-    app.handle(
+    app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
         {"provider": "pi", "name": name, "headless": True, "cwd": WORKSPACE},
     )

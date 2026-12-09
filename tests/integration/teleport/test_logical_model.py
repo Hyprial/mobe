@@ -116,8 +116,8 @@ def test_logical_session_moves_before_offline_start(pair, tmp_path):
     assert pair.stub_calls() == []
     failed = request(
         pair.target,
-        "lifecycle.start",
-        {"name": name, "provider": "claude", "headless": True},
+        "agent.start",
+        {"name": name, "harness": "claude"},
     )
     assert failed["error"]["code"] == "SERVICE_UNAVAILABLE", failed
     assert set(pair.stub_calls()) == {"magpie daemon status"}

@@ -1,11 +1,16 @@
-"""AgentSessionDomains: the agent/session actor domain facade composed at daemon startup."""
+"""AgentSessionDomains: the agent actor domain facade composed at daemon startup.
+
+The SessionActor and its correlated event stream are deleted (S9 layer F,
+2026-12-09); the class keeps its name so composition and tests stay stable.
+Layer F3 also deleted the import of Agent records from pre-Agent interactive
+sessions: the interactive_sessions table is gone and S9 adds no migration.
+"""
 
 from __future__ import annotations
 
 from __future__ import annotations
 from __future__ import annotations
 import threading
-import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -22,16 +27,10 @@ from mobe.identity import (
     ConfirmAgentLifecycleReceiptCommand,
 )
 from mobe.kernel import PortAdmission
-from mobe.core.app.lifecycle.lifecycle_receipts  import (
-    ConfirmLifecycleReceiptCommand,
-    LifecycleReceiptCompleted,
-    RetireLifecycleReceiptCommand,
-)
 from mobe.core.runtime.agent.desired_state  import DesiredStateStore
 from mobe.core.edge.adapters.harness.agy import prepare_agy_runtime_context
 from mobe.core.edge.adapters.harness.claude.runtime import prepare_claude_runtime_context
 from mobe.core.edge.adapters.harness.codex.native_env import prepare_codex_runtime_context
-from mobe.core.runtime.harness.session_actor  import SessionActor
 
 from .actors import ActorHostRegistry
 from .events import (
@@ -39,52 +38,13 @@ from .events import (
     DomainCommandError,
     _AGENT_RECEIPT_NAMESPACE,
     _EventT,
-    _check_domain_receipt,
 )
 from .cell_observation import CellObservationView
 from mobe.core.domain.cells.observability.policy import RunPolicies
 from .views import (
-    AgentIdentityProjectionView,
     AgentDirectoryFacade,
     AgentLivenessProjectionFacade,
 )
-
-
-def _import_legacy_session_agents(
-    registry: AgentRegistry, desired_state: DesiredStateStore
-) -> tuple[str, ...]:
-    """Materialize local Agent records missing from pre-Agent session state.
-
-    Before the Agent entity existed, ``session.register`` persisted only an
-    interactive session.  Big-bang SessionActor recovery correctly requires
-    every session to name a real local Agent, so a direct upgrade must bridge
-    that one historical shape before either actor starts.  Foreign canonical
-    URIs remain foreign and fail closed; existing records are never rewritten.
-    """
-
-    imported: list[str] = []
-    source_harness = {
-        "claude-channel": "claude",
-        "pi-extension": "pi",
-        "codex-app-server": "codex",
-    }
-    for session in desired_state.load().interactive_sessions:
-        actor = registry.local_actor(session.actor)
-        if actor is None or registry.exists(actor):
-            continue
-        runtime = (session.runtime or "").split("_", 1)[0]
-        preferred = (
-            runtime
-            if runtime in {"claude", "pi", "codex"}
-            else source_harness.get(session.source)
-        )
-        registry.create(
-            actor,
-            cwd=session.cwd,
-            preferred_harness=preferred,
-        )
-        imported.append(f"interactiveSession:{session.actor}")
-    return tuple(imported)
 
 
 def _is_agent_mutation(event: object) -> bool:
@@ -100,7 +60,7 @@ def _mutated_actor(event: object) -> str | None:
 
 
 class AgentSessionDomains:
-    """Own the private Agent registry and the Agent/Session actor fan-out."""
+    """Own the private Agent registry and the Agent actor fan-out."""
 
     def __init__(
         self,
@@ -109,13 +69,9 @@ class AgentSessionDomains:
         desired_state: DesiredStateStore,
         owner: str,
         node_id: str,
-        daemon_epoch: str,
         mobe_home: Path,
         worker_running: Callable[..., bool | None],
-        interactive_process_alive: Callable[[str], bool | None] | None = None,
         clock: Callable[[], float],
-        persistence_late_result: Callable[[str], object | None] | None = None,
-        session_desired_state: object | None = None,
         agent_runtime_notice_reporter: Callable[[object], None] | None = None,
         actor_hosts: ActorHostRegistry | None = None,
     ) -> None:
@@ -126,8 +82,7 @@ class AgentSessionDomains:
             machine=node_id,
             mobe_home=mobe_home,
         )
-        imported_sessions = _import_legacy_session_agents(registry, desired_state)
-        self.imported_legacy = (*registry.imported_legacy, *imported_sessions)
+        self.imported_legacy = tuple(registry.imported_legacy)
         self._registry = registry
         self._domains_closed = False
         self._close_lock = threading.Lock()
@@ -135,24 +90,13 @@ class AgentSessionDomains:
             ActorHostRegistry() if actor_hosts is None else actor_hosts
         )
         self._agent_events = CorrelatedDomainEvents()
-        self._session_events = CorrelatedDomainEvents()
-        self._session: SessionActor | None = None
         self._mutation_listeners: tuple[Callable[[], None], ...] = ()
         self._listeners_lock = threading.Lock()
 
         def agent_event(event: AgentEvent) -> None:
             self._agent_events.publish(event)
-            session = self._session
-            if session is not None:
-                session.accept_agent_event(event)
             if _is_agent_mutation(event):
                 self._notify_mutation(_mutated_actor(event))
-
-        def session_originated(correlation_id: str) -> bool:
-            session = self._session
-            return session is not None and session.owns_agent_correlation(
-                correlation_id
-            )
 
         self.agent = AgentActor(
             registry,
@@ -160,9 +104,7 @@ class AgentSessionDomains:
             event_sink=agent_event,
             desired_state=desired_state,
             worker_running=worker_running,
-            interactive_process_alive=interactive_process_alive,
             clock=clock,
-            session_originated=session_originated,
             home_runtime_preparers={
                 "claude": prepare_claude_runtime_context,
                 "codex": prepare_codex_runtime_context,
@@ -170,18 +112,7 @@ class AgentSessionDomains:
             },
             home_notice_reporter=agent_runtime_notice_reporter,
         )
-        self.session = SessionActor(
-            desired_state if session_desired_state is None else session_desired_state,
-            actor_host=self.actor_hosts.host_for("agent-session"),
-            daemon_epoch=daemon_epoch,
-            event_sink=self._session_events.publish,
-            agent_commands=self.agent,
-            agent_identity=AgentIdentityProjectionView(self),
-            clock=clock,
-            persistence_late_result=persistence_late_result,
-        )
-        self._session = self.session
-        self.cells = CellObservationView(self.agent, self.session, node_id, policies=cell_policies)
+        self.cells = CellObservationView(self.agent, node_id, policies=cell_policies)
         self.agents = AgentDirectoryFacade(self)
         self.liveness = AgentLivenessProjectionFacade(self)
 
@@ -257,32 +188,10 @@ class AgentSessionDomains:
             correlation_id, expected
         )
 
-    def call_session(
-        self,
-        command: object,
-        expected: type[_EventT],
-        *,
-        timeout: float = 5.0,
-    ) -> _EventT:
-        admission = self.session.submit(command)  # type: ignore[arg-type]
-        if admission is not PortAdmission.ACCEPTED:
-            raise DomainCommandError(
-                f"PORT_{admission.value.upper()}",
-                f"session command admission is {admission.value}",
-            )
-        return self._session_events.wait(
-            str(getattr(command, "correlation_id")), expected, timeout=timeout
-        )
-
     def wait_agent_lifecycle(
         self, correlation_id: str, expected: type[_EventT]
     ) -> _EventT:
         return self._agent_events.wait(correlation_id, expected, timeout=5.0)
-
-    def wait_session_lifecycle(
-        self, correlation_id: str, expected: type[_EventT]
-    ) -> _EventT:
-        return self._session_events.wait(correlation_id, expected, timeout=5.0)
 
     def retire_agent_lifecycle_receipt(
         self, attempt_token: str, resource_token: str
@@ -343,56 +252,19 @@ class AgentSessionDomains:
                 "STALE_AGENT_RECEIPT", "agent receipt completion fence mismatch"
             )
 
-    def retire_session_lifecycle_receipt(
-        self, attempt_token: str, resource_token: str
-    ) -> bool:
-        generation = self.session.generation
-        event = self.call_session(
-            RetireLifecycleReceiptCommand(
-                f"session:receipt:retire:{uuid.uuid4().hex}",
-                attempt_token, resource_token,
-            ),
-            LifecycleReceiptCompleted,
-        )
-        _check_domain_receipt(
-            event, "session", generation, attempt_token, resource_token, "retire"
-        )
-        return event.matched
-
-    def confirm_session_lifecycle_receipt(
-        self, attempt_token: str, resource_token: str
-    ) -> None:
-        generation = self.session.generation
-        event = self.call_session(
-            ConfirmLifecycleReceiptCommand(
-                f"session:receipt:confirm:{uuid.uuid4().hex}",
-                attempt_token, resource_token,
-            ),
-            LifecycleReceiptCompleted,
-        )
-        _check_domain_receipt(
-            event, "session", generation, attempt_token, resource_token, "confirm"
-        )
-
     def close(
         self, timeout: float = 5.0, *, shutdown_hosts: bool = True
     ) -> bool:
         with self._close_lock:
             if self._domains_closed:
                 return self.actor_hosts.shutdown(timeout) if shutdown_hosts else True
-            started = time.monotonic()
             self.cells.close()
-            session = self.session.drain(timeout * 0.6)
-            if not session.complete:
-                return False
-            remaining = max(0.0, timeout - (time.monotonic() - started))
-            agent = self.agent.drain(remaining)
+            agent = self.agent.drain(timeout)
             if not agent.complete:
                 return False
             hosts_stopped = (
                 self.actor_hosts.shutdown(timeout) if shutdown_hosts else True
             )
-            self._session_events.close()
             self._agent_events.close()
             self._registry.close()
             self._domains_closed = True

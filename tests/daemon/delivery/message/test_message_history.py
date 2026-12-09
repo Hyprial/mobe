@@ -9,6 +9,12 @@ caller chain as the other message methods.
 The remote-delivery tests below use a second durable inbox as the peer node:
 the sender's own store receives no inbox row and the delivered outbox row is
 deleted, exactly the cross-node shape that used to erase the sender's copy.
+
+Decisions:
+- S9-A: every participant is a daemon-launched member.  Another participant's
+  session ref presented for the actor is refused with ``STALE_SESSION``; the
+  ``SESSION_SUPERSEDED`` answer that case used to get came from the actor's
+  legacy interactive-session row, which members do not have.
 """
 
 from __future__ import annotations
@@ -140,21 +146,10 @@ class _HistoryHarness:
 
 @pytest.fixture
 def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _HistoryHarness:
-    yield from _harness(tmp_path, monkeypatch, legacy_sessions=False)
+    yield from _harness(tmp_path, monkeypatch)
 
 
-@pytest.fixture
-def legacy_session_harness(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> _HistoryHarness:
-    """The participants as ``session.register`` carriers, for the legacy-path test."""
-
-    yield from _harness(tmp_path, monkeypatch, legacy_sessions=True)
-
-
-def _harness(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, legacy_sessions: bool
-):
+def _harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("MOBE_SENDER_AUTH_MODE", "enforce")
     state = tmp_path / "state"
     workspace = tmp_path / "workspace"
@@ -184,20 +179,7 @@ def _harness(
             (READER_NAME, READER_SESSION),
             (OTHER_NAME, OTHER_SESSION),
         ):
-            if not legacy_sessions:
-                bring_member_online(app, name, session, cwd=workspace)
-                continue
-            app.handle(
-                "session.register",
-                {
-                    "actor": name,
-                    "sessionRef": session,
-                    "cwd": str(workspace),
-                    "command": ["test-carrier"],
-                    "source": "claude-channel",
-                    "runtime": "claude_interactive",
-                },
-            )
+            bring_member_online(app, name, session, cwd=workspace)
         yield harness
     finally:
         for peer in harness.peers:
@@ -600,9 +582,8 @@ def test_history_defaults_to_fifty_and_bounds_the_page(
 
 
 def test_history_requires_an_authenticated_ipc_caller_even_in_observe_mode(
-    legacy_session_harness: _HistoryHarness,
+    harness: _HistoryHarness,
 ) -> None:
-    harness = legacy_session_harness
     _deliver(harness, "m-1", created_at_ms=1000)
     records: list[tuple[str, dict[str, object]]] = []
     harness.app._sender_auth_enforced = False  # type: ignore[attr-defined]
@@ -623,7 +604,7 @@ def test_history_requires_an_authenticated_ipc_caller_even_in_observe_mode(
         for event, fields in records
     )
 
-    with pytest.raises(DaemonRequestError) as superseded:
+    with pytest.raises(DaemonRequestError) as foreign:
         harness.app.handle(
             "message.history",
             {
@@ -633,7 +614,7 @@ def test_history_requires_an_authenticated_ipc_caller_even_in_observe_mode(
             },
             _trusted_message_origin="ipc",
         )
-    assert superseded.value.code == "SESSION_SUPERSEDED"
+    assert foreign.value.code == "STALE_SESSION"
 
     with pytest.raises(DaemonRequestError) as unresolved:
         harness.app.handle(

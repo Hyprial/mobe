@@ -6,9 +6,9 @@ an agent minted under its ``a.`` id reads only its own address: a name-URI
 row is not listed, reported or woken for, so a later agent with the same
 name never drains mail addressed to an earlier one.  The consumer plumbing
 still reads several keys when it is given them (headless batching below).
-The desired-state interactive session normalization that migrates session
-actors runs after the identity registry (and the identity migration it
-runs) is open.
+Decision (S9 layer F, 2026-12-09): the desired-state interactive session
+normalization is deleted with the interactive_sessions table, so the case
+that ordered it after the identity registry open was deleted with it.
 """
 
 from __future__ import annotations
@@ -21,17 +21,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.application.actors.agents_registry import (
-    _AgentsRegistryMixin,
-)
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
     InboxMessage,
     InboxService,
     MemoryDeliveryTransport,
 )
-from mobe.core.runtime.agent.desired_state import InteractiveSession
-from mobe.identity import AgentRegistry
 from mobe.core.domain.cells.kinds.agent import addressing
 from mobe.kernel import canonical_agent_uri
 from tests.daemon.application.composition.composition.test_final_composition_lifecycle import (
@@ -151,49 +146,6 @@ def test_switch_off_reads_no_extra_key(
 
     assert app._pending_restore_work(app.agents.require("worker")) is False
     assert asked == [NAME_URI, "worker"]
-
-
-def test_session_normalization_runs_after_the_identity_registry_opens(
-    tmp_path: Path, request, id_form, monkeypatch
-) -> None:
-    seed = _application(tmp_path, request)
-    id_uri = seed.agents.create("worker").uri
-    seed.desired_state.register_interactive(
-        InteractiveSession(
-            actor=NAME_URI,
-            cwd="/work",
-            command=("claude",),
-            source="claude-channel",
-            session_ref="pre-flip-session",
-        )
-    )
-    _close_application(seed)
-    order: list[str] = []
-    opened = AgentRegistry.__init__
-    normalize = _AgentsRegistryMixin._normalize_persisted_interactive_sessions
-
-    def open_registry(self, *args, **kwargs):
-        order.append("identity-registry-open")
-        opened(self, *args, **kwargs)
-
-    def normalize_sessions(self):
-        order.append("interactive-session-normalize")
-        normalize(self)
-
-    monkeypatch.setattr(AgentRegistry, "__init__", open_registry)
-    monkeypatch.setattr(
-        _AgentsRegistryMixin,
-        "_normalize_persisted_interactive_sessions",
-        normalize_sessions,
-    )
-    app = _application(tmp_path, request)
-    app._startup_prepare_state()
-
-    assert order.index("identity-registry-open") < order.index(
-        "interactive-session-normalize"
-    )
-    (session,) = app.desired_state.load().interactive_sessions
-    assert (session.actor, session.session_ref) == (id_uri, "pre-flip-session")
 
 
 @pytest.mark.parametrize("fetched", [False, True])

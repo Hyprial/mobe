@@ -31,7 +31,7 @@ DEADLINE = 0.5
 def _coordinator(tmp_path: Path, ports: _CompletionPorts, router, events, actor_host):  # type: ignore[no-untyped-def]
     return LifecycleCoordinator(
         tmp_path / "coordinator.sqlite3",
-        LifecyclePorts(ports, ports, ports, ports),
+        LifecyclePorts(ports, ports, ports),
         router,
         completion_timeout=0.05,
         operation_deadline=DEADLINE,

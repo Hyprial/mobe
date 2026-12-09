@@ -940,5 +940,4 @@ def test_http_exposure_is_explicit() -> None:
         "org.acl.grant",
         "org.acl.ls",
         "org.acl.revoke",
-        "session.turn.refresh",
     }.isdisjoint(exposed)

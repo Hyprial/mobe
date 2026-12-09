@@ -73,7 +73,7 @@ def test_the_cell_methods_reach_the_cell_service_for_the_user_agent(
             assert _code(app, method, params) == _code(app, method, {**params, "name": "plain"}) == "DAEMON_ERROR"
     shown = app.handle("agent.cell.get", {"name": target}, _trusted_message_origin="ipc")
     assert shown["cell"]["params"]["agent.template"] == "user"
-    assert _code(app, "agent.cell.get", {"name": target}, origin="worker") == CODE
+    assert _code(app, "agent.cell.get", {"name": target}, origin="worker") is None
 
 
 def test_the_cell_update_keeps_the_earlier_answers_first(tmp_path: Path, actor_host) -> None:

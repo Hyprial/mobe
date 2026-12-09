@@ -139,7 +139,7 @@ def _observe_application(*, bound: tuple[str, ...], sessions, online: bool):
         agents=SimpleNamespace(get=lambda name: agent),
         _canonical_harness_uri=lambda name, spec: f"agent:o:n:{name}",
         _managed_worker_running=lambda actor: True,
-        _registered_interactive_actors=lambda: frozenset(sessions),
+        _interactive_member_actors=lambda: frozenset(sessions),
         _presence=SimpleNamespace(actor_online=lambda actor: online),
         _cell_runtime=runtime,
     )

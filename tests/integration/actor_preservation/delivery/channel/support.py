@@ -1,9 +1,17 @@
+"""Shared doubles for the actor-preserved daemon channel tests.
+
+Decision (S9-A, the legacy ``session.*`` IPC methods are deleted): the
+``session.register`` helpers, the raw IPC session request pair, the
+real-presence heartbeat wiring and the route-close doubles of the deleted
+register/unregister tests went with those methods; ``register_member`` is
+how these tests put alice online.
+"""
+
 from __future__ import annotations
 
 from dataclasses import replace
 
 import json
-import socket
 import threading
 from pathlib import Path
 
@@ -13,13 +21,8 @@ import mobe.core.edge.api.ipc.server as ipc_server
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 
 
-from mobe.core.app.application import DaemonApplication,_LocalPresence
+from mobe.core.app.application import DaemonApplication
 from mobe.core.app.correlation.correlation import CompletionReceipt, CorrelationEventRouter
-from mobe.kernel import LifecycleMutationRequest
-from mobe.core.edge.adapters.transport.network.route_ports import DropRouteCommand
-from mobe.core.app.route_registration import (
-    RouteRegistrationIo,
-)
 from mobe.core.domain.messaging.inbox import (
     AckResult,
     DeliveryLifecycle,
@@ -39,7 +42,7 @@ def official_address(app: DaemonApplication, name: str = "alice") -> str:
 
     Once id-form minting is on this is the agent's ``a.`` id URI, not the
     name URI ``CANONICAL`` spells.  No agent reads rows at ``CANONICAL``, so
-    ``register`` moves the ``FakeInbox`` rows queued there to this address.
+    ``register_member`` moves the ``FakeInbox`` rows queued there to this address.
     """
 
     agent = app.agents.get(name)
@@ -128,35 +131,6 @@ class _RouteTransport:
 
     def declare_queryable(self, _key: str, _handler: object) -> _RouteRegistration:
         return _RouteRegistration()
-
-
-class _FailOnceCloseRouteTransport(_RouteTransport):
-    """Fail the first close of the first queryable declared for ``target``."""
-
-    def __init__(self, target: str = "alice") -> None:
-        self.target = target
-        self.failed_registration: _RouteRegistration | None = None
-
-    def declare_queryable(self, key: str, _handler: object) -> _RouteRegistration:
-        hit = self.target in key and self.failed_registration is None
-        item = _RouteRegistration(close_failures=1 if hit else 0)
-        if hit:
-            self.failed_registration = item
-        return item
-
-
-class _RecordingRouteIo(RouteRegistrationIo):
-    def __init__(self, *args, **kwargs) -> None:  # type: ignore[no-untyped-def]
-        self.drop_attempts: list[str] = []
-        super().__init__(*args, **kwargs)
-
-    def submit(self, command: object):  # type: ignore[no-untyped-def]
-        payload = (
-            command.payload if isinstance(command, LifecycleMutationRequest) else command
-        )
-        if isinstance(payload, DropRouteCommand):
-            self.drop_attempts.append(payload.attempt_token)
-        return super().submit(command)
 
 
 class _HeldApplicationRoute:
@@ -309,9 +283,6 @@ def application(tmp_path: Path, inbox: FakeInbox) -> DaemonApplication:
     return app
 
 
-ROUTE_PROGRESS_SECONDS = 2.0
-
-
 _TEST_APPLICATIONS: list[DaemonApplication] = []
 
 
@@ -335,22 +306,6 @@ def _close_application_domains():  # type: ignore[no-untyped-def]
             app._close_home_lease()
 
 
-def register(app: DaemonApplication, session_ref: str = "session-1") -> None:
-    app.handle(
-        "session.register",
-        {
-            "actor": "alice",
-            "sessionRef": session_ref,
-            "cwd": "/work/alice",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
-    if isinstance(app._inbox, FakeInbox):
-        app._inbox.address_rows_to(CANONICAL, official_address(app))
-
-
 def register_member(app: DaemonApplication, session_ref: str = "session-1") -> str:
     """Put alice online as a daemon-launched member; return her official address."""
 
@@ -371,71 +326,13 @@ def register_member(app: DaemonApplication, session_ref: str = "session-1") -> s
 IPC_WAIT_SECONDS = ipc_server._IPC_CLIENT_IDLE_TIMEOUT
 
 
-def _ipc_session_request(
-    app: DaemonApplication, request_id: str, method: str, session_ref: str
-) -> tuple[threading.Thread, socket.socket]:
-    server, client = socket.socketpair()
-    params: dict[str, object] = {
-        "actor": "alice",
-        "sessionRef": session_ref,
-    }
-    if method == "session.register":
-        params.update(
-            {
-                "cwd": "/work/alice",
-                "command": ["claude"],
-                "source": "claude-channel",
-                "channelConfirmed": True,
-            }
-        )
-    client.sendall(
-        json.dumps(
-            {"version": 1, "id": request_id, "method": method, "params": params}
-        ).encode()
-        + b"\n"
-    )
-    worker = threading.Thread(target=app._serve_client, args=(server,), daemon=True)
-    worker.start()
-    return worker, client
-
-
-def _finish_ipc_request(
-    worker: threading.Thread, client: socket.socket
-) -> dict[str, object]:
-    try:
-        client.settimeout(IPC_WAIT_SECONDS)
-        response = json.loads(client.makefile("rb").readline())
-        worker.join(timeout=IPC_WAIT_SECONDS)
-        assert not worker.is_alive()
-        return response
-    finally:
-        client.close()
-
-
-# --- Connector liveness: a dead MCP connector must stop reporting online ---
-#
-# _ensure_interactive_route declares an interactive session's zenoh
-# liveliness token on the DAEMON's own transport session, not the
-# connector's (see its docstring in application.py). That token therefore
-# survives for as long as the daemon runs, regardless of whether the
-# connector process (Claude Code's stdio MCP child) is still alive -- `ps`
-# and `targets` used to trust that raw token alone and so reported a dead
-# connector as `channelConfirmed=true` / `status=online` forever. These
-# tests wire the real `_LocalPresence` (the tests above all inject a dumb
-# always-online `_StubPresence`, which cannot exercise this) against a fake
-# liveliness directory that reproduces exactly that "daemon-owned token never
-# expires on its own" defect, and prove a real per-contact heartbeat closes
-# the gap.
-
-
 class _FakeLivelinessDirectory:
     """A raw zenoh liveliness view that never expires tokens on its own.
 
-    This mirrors production `_ensure_interactive_route`: once `add()` is
-    called (standing in for `transport.declare_liveliness`, which the
-    application-level tests never exercise -- see `_ensure_interactive_route`'s
-    "Unit-level application.handle seams do not start transport" guard), the
-    actor stays "online" forever from the raw token's point of view. Only
+    Once `add()` is called (standing in for `transport.declare_liveliness`,
+    which the application-level tests never exercise: unit-level
+    `application.handle` seams do not start transport), the actor stays
+    "online" forever from the raw token's point of view. Only
     `_LocalPresence.interactive_liveness` can tell a dead connector apart
     from a live one on top of this.
     """
@@ -454,33 +351,3 @@ class _FakeLivelinessDirectory:
 
     def online_mailboxes(self) -> tuple[str, ...]:
         return ()
-
-
-def _wire_real_presence(app: DaemonApplication) -> _FakeLivelinessDirectory:
-    """Swap the dumb `_StubPresence` for the real heartbeat-gating logic."""
-
-    directory = _FakeLivelinessDirectory()
-    app._presence = _LocalPresence(  # type: ignore[assignment]
-        directory, app.node_id, interactive_liveness=app._interactive_actor_liveness
-    )
-    return directory
-
-
-def _register_channel_session(
-    app: DaemonApplication, directory: _FakeLivelinessDirectory, actor: str = "alice"
-) -> None:
-    app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": "session-1",
-            "cwd": "/work/alice",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "runtime": "claude_interactive",
-            "channelConfirmed": True,
-        },
-    )
-    # Stand-in for the real daemon declaring the raw token via
-    # _ensure_interactive_route -> transport.declare_liveliness.
-    directory.add(app._canonical_interactive_actor(actor))

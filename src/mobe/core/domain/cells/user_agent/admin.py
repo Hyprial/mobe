@@ -27,7 +27,7 @@
 #   and refuses the user agent in its handler, after that check,
 #   so a caller refused for authorization on an ordinary agent is refused the
 #   same way on the user agent.
-# - ``agent.create`` and ``agent.start.preflight`` take
+# - ``agent.create`` takes
 #   the reserved name as input: the name gate (``bootstrap.names``) refuses it
 #   with INVALID_ARGUMENT, as for any other unusable name.
 # - Rows of the status producer behind ``agent.list``/``agent.get`` carry two
@@ -39,8 +39,9 @@
 # - ``agent.cell.get`` and ``agent.cell.update`` are the literal
 #   ``CELL_DOCUMENT_EXEMPT`` and are never refused here: they are the owner's
 #   one write path for the user agent cell's adapter members.  The cell
-#   service applies the allow-list on update and keeps the reader to the
-#   local operator; a test pins the set to these two names.
+#   service applies the allow-list on update; a test pins the set to these
+#   two names.  R29 deleted the reader's local operator check, so reading the
+#   cell is not refused by caller kind.
 """Refuse agent administration on the user agent; mark its status rows."""
 
 from __future__ import annotations
@@ -68,7 +69,7 @@ _TARGET_PARAMS = ("name", "actor", "agent")
 _NOT_REFUSED = frozenset({"agent.create"})
 _ALWAYS_REFUSED = frozenset({"agent.destroy.preview"})
 CELL_DOCUMENT_EXEMPT = frozenset({"agent.cell.get", "agent.cell.update"})
-"""The user agent cell's read and write path; the cell service guards both."""
+"""The user agent cell's read and write path; the cell service guards the update."""
 NEVER_REFUSED = frozenset({
     "agent.provider.revoke",
     "agent.revoke",
@@ -93,7 +94,6 @@ LEGACY_TARGET_PARAMS: Mapping[str, str] = {
     "agent.migrate.preflight": "agent",
     "agent.migrate.rollback": "agent",
     "agent.restore-policy": "name",
-    "agent.resume.restore": "name",
     "agent.unblock": "name",
 }
 """Legacy router methods refused for the user agent, and the param naming it."""

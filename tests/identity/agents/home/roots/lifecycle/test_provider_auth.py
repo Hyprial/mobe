@@ -304,7 +304,6 @@ def test_agent_session_domains_close_preserves_lease_release_then_retries(
         desired_state=desired,
         owner="owner",
         node_id="node",
-        daemon_epoch="epoch",
         mobe_home=tmp_path / "home",
         worker_running=lambda *_args, **_kwargs: False,
         clock=time.time,
@@ -377,20 +376,14 @@ def test_agent_session_domains_close_preserves_lease_release_then_retries(
             domains.close(3.0)
 
 
-def test_agent_session_domains_keep_agent_alive_when_session_drain_is_incomplete() -> None:
+def test_agent_session_domains_stay_open_when_agent_drain_is_incomplete() -> None:
     calls = []
-
-    class Session:
-        @staticmethod
-        def drain(_timeout):
-            calls.append("session")
-            return SimpleNamespace(complete=False)
 
     class Agent:
         @staticmethod
         def drain(_timeout):
             calls.append("agent")
-            return SimpleNamespace(complete=True)
+            return SimpleNamespace(complete=False)
 
     class CloseProbe:
         @staticmethod
@@ -406,14 +399,12 @@ def test_agent_session_domains_keep_agent_alive_when_session_drain_is_incomplete
     domains._domains_closed = False
     domains._close_lock = threading.Lock()
     domains.cells = CellsProbe()
-    domains.session = Session()
     domains.agent = Agent()
-    domains._session_events = CloseProbe()
     domains._agent_events = CloseProbe()
     domains._registry = CloseProbe()
 
     assert not domains.close(0.01)
-    assert calls == ["cells", "session"]
+    assert calls == ["cells", "agent"]
     assert not domains._domains_closed
 
 

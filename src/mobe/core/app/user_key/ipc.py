@@ -36,8 +36,6 @@ def preauthorize(method, app, params, *, trusted_message_origin=None):
     """Refuse known agents before schema validation; JSON cannot set origin."""
     peer_pid = getattr(getattr(app, "_ipc_peer", None), "pid", None)
     agent = trusted_message_origin == "worker" or any(k in params for k in ("actor", "sessionRef"))
-    if not agent and peer_pid is not None:
-        agent = app._interactive_identity_binding_peer(peer_pid)
     if agent or trusted_message_origin not in (None, "ipc", "daemon"):
         # Do not retain caller-supplied actor/session/purpose in a refusal log.
         caller = Caller("worker" if trusted_message_origin == "worker" else "session", "unverified", frozenset(), pid=peer_pid)

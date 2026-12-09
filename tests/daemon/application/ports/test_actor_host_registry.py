@@ -42,7 +42,6 @@ def _domains(tmp_path, *, actor_hosts: object) -> AgentSessionDomains:
         desired_state=DesiredStateStore(tmp_path / "state" / "desired-state.json"),
         owner="owner",
         node_id="node",
-        daemon_epoch="test-epoch",
         mobe_home=home,
         worker_running=lambda *_args, **_kwargs: False,
         clock=time.time,

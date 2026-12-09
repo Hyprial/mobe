@@ -42,9 +42,9 @@ Decision record (implB2, 2026-11-02; codex-daemon-request REWORK of PR #2270)
   registered ``agent.create`` authority, ``_refuse_if_running``, durable
   launch intent from desired state, the ``_ipc_lifecycle_start`` funnel with
   its registered-args merge, custody and readiness observation) moved into
-  ``DaemonApplication._ipc_agent_start``; interactive/terminal starts and the
-  resume/replace flows stay on ``lifecycle.start`` because the declared
-  params carry no sessionRef/replaceInteractive/runtime args.
+  ``DaemonApplication._ipc_agent_start``.  S9 C/E (2026-12-09) removed the
+  frozen ``lifecycle.start`` wire method and its replaceInteractive switch;
+  ``agent.start`` is the only start method.
 - The result distinguishes accepted from running: ``running`` is true only
   when the lifecycle funnel's readiness observation confirmed the harness
   actor came up; an accepted start whose readiness window elapsed reports
