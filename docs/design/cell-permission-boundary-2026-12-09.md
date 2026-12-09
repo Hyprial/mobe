@@ -49,7 +49,7 @@
 - **扫描范围现值：** `kinds/user/**`、`core/app/user_key`、`core/edge/adapters/storage/user_delivery`、`core/edge/adapters/transport/user_delivery`。
 - **规则细节：** `remove` 这个名字太常见（列表、集合、路径），只在接收者的点分名含 `network` 时算违规。字符串只在作为调用参数、且是被禁的 daemon 方法名（`org.invite`、`org.remove`、`orgfs.invite`、`orgfs.remove_member`）或被禁模块名时才算。
 - **负对照在脚本内：** 每次运行先跑内置负对照（新加调用、新加导入、按方法名派发、别名引用、动态导入等），有一条没报出就失败，规则失效时门不会静默变绿。
-- **接入：** gate 的 static job。
+- **接入：** PR static 与 nightly-static 的模块边界检查入口均执行本检查。
 
 ## 5. 自查方法（各线提交前）
 

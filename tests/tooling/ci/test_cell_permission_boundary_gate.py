@@ -10,7 +10,6 @@ a new call or a new import in a scanned file must turn the gate red.
 from __future__ import annotations
 
 import importlib.util
-import re
 import shutil
 import subprocess
 import sys
@@ -63,10 +62,20 @@ def test_every_scan_root_exists_and_holds_python_files() -> None:
 
 
 def test_gate_runs_in_the_gate_static_job() -> None:
-    workflow = (ROOT / ".github" / "workflows" / "gate.yml").read_text(encoding="utf-8")
-    loop = re.search(r"for gate in (.*?); do", workflow, re.S)
-    assert loop is not None
-    assert "check_cell_permission_boundary" in loop.group(1).split()
+    for name in ("gate", "nightly-full"):
+        workflow = (ROOT / ".github" / "workflows" / f"{name}.yml").read_text(encoding="utf-8")
+        assert "check_module_boundaries" in workflow
+
+
+def test_module_gate_rejects_permission_writes(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    (root / USER_FILE).write_text("def grant(fs):\n    fs.invite('space', 'bob')\n")
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/ci/check_module_boundaries.py"), "--root", str(root)],
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 1
+    assert "CPB001" in result.stderr
 
 
 @pytest.mark.parametrize(
