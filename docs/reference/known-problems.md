@@ -243,7 +243,7 @@
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 待修（0.5.5.5 发版后开 PR；bad-port 表与 Contract Mock 同一来源） |
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | 修复中：重复 register（a+b）开 fix/ PR；卡死（c）另查根因 |
-| KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 修复中（#516） |
+| KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
 | KP-311 | 成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径时抛 `InvalidAgentNameError`，回执永不确认，`hooks.member_turn_retry` 持续刷屏（实测 6 分 23 秒 63,197 行） | 已修复（#515，2026-12-09 合入 dev） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
@@ -3188,7 +3188,7 @@
 - 现象：codex-cli 0.171 在成员完成第一轮后，于 Codex native 根写入 `session_index.jsonl`（每行 `id`、`thread_name`、`updated_at`）与 `session_index.jsonl.lock`。`src/mobe/core/edge/adapters/harness/codex/native_env.py` 的 `_CODEX_MUTABLE_FILES` 不含这两个名字，此后每次启动该成员都在 home 准备阶段被拒：`AGENT_HOME_ACCESS_FAILED: Codex native root contains unprojected personality item session_index.jsonl`。
 - 影响：用 codex-cli 0.171 的 Codex 成员跑过一轮后无法再启动（stop 后 start、daemon 重启后恢复都走同一检查）。
 - 规避：未验证。从 native 根移走这两个文件应能通过检查，只丢会话标题索引；未实测。
-- 决定：修（协调者 2026-12-09）。两个精确文件名作为运行时状态进入允许清单（与 `history.jsonl` 同类），测试用实测 0.171 一轮后的文件布局；`.bak`、`.json`、子目录同名仍拒绝。修复 PR #516。
+- 决定：修（协调者 2026-12-09）。两个精确文件名作为运行时状态进入允许清单（与 `history.jsonl` 同类），测试用实测 0.171 一轮后的文件布局；`.bak`、`.json`、子目录同名仍拒绝。修复 PR #516，2026-12-09 合入 dev（a974dbcb4）。
 - 依据：隔离 home E2E（dev ad04d3df4）中 relaunch 的实测报错与 native 根文件清单。
 - 负责人：hc 终端后端线（hc-terminal-backend）。
 
