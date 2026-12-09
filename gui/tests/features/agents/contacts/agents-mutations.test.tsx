@@ -10,34 +10,34 @@
  * (onNavigateConnections) left with the connections page; the prop is gone from
  * AgentDetail.
  */
-import { createTestAgentsApi as createAgentsApi } from '../../unified-backend/agents-test-client';
+import { createTestAgentsApi as createAgentsApi } from '../../../unified-backend/agents-test-client';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import { contractExamples } from '../../../src/dev/contract-mock';
-import { FixtureApp } from '../../../src/dev/FixtureApp';
+import { contractExamples } from '../../../../src/dev/contract-mock';
+import { FixtureApp } from '../../../../src/dev/FixtureApp';
 import {
   AgentRequestError,
   createContractAgentGateway,
   createRuntimeActionHandler,
   type AgentsApi,
-} from '../../../src/features/agents/impl/api';
-import { authenticatedTestActions } from '../../support/demo-baseline';
+} from '../../../../src/features/agents/impl/api';
+import { authenticatedTestActions } from '../../../support/demo-baseline';
 
-import { AgentDetail } from '../../../src/features/agents/impl/AgentDetail';
-import { getAgentExtension } from '../../../src/features/agents/impl/agent-extensions';
+import { AgentDetail } from '../../../../src/features/agents/impl/AgentDetail';
+import { getAgentExtension } from '../../../../src/features/agents/impl/agent-extensions';
 import {
   AGENTS_LIST_ROWS_DATA,
   type AgentsListRowFixture,
-} from '../../fixtures/agents/agent-list';
+} from '../../../fixtures/agents/agent-list';
 import {
   CREATE_NEW_AGENT,
   EXAMPLE_AGENT_NAME,
   STOP_RUNNING_AGENT,
   STOP_UNSETTLED,
-} from '../../fixtures/agents/agent-mutations';
-import { openFromPlus } from '../../support/shell-navigation';
+} from '../../../fixtures/agents/agent-mutations';
+import { openFromPlus } from '../../../support/shell-navigation';
 
 beforeAll(() => {
   window.Element.prototype.hasPointerCapture ??= () => false;

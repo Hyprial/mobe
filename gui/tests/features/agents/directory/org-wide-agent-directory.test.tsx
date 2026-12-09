@@ -1,15 +1,15 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { vi } from 'vitest';
 
-import { GuiCapabilitiesProvider } from '../../../src/app/capabilities';
-import { createFixtureState } from '../../../src/dev/fixtures/fixture-state';
-import { OrgDomainProvider } from '../../../src/features/org/impl/domain/context';
-import { createUnwiredGateway } from '../../../src/features/org/impl/domain/unwired';
-import { ORG_TEAM, ownerSnapshot } from '../../support/org-fixture-data';
-import { ContactsPage } from '../../../src/pages/ContactsPage';
-import { CREATE_NEW_AGENT } from '../../fixtures/agents/agent-mutations';
-import { createTestAgentsApi } from '../../unified-backend/agents-test-client';
-import { stubAccountActions } from '../../support/account-actions';
+import { GuiCapabilitiesProvider } from '../../../../src/app/capabilities';
+import { createFixtureState } from '../../../../src/dev/fixtures/fixture-state';
+import { OrgDomainProvider } from '../../../../src/features/org/impl/domain/context';
+import { createUnwiredGateway } from '../../../../src/features/org/impl/domain/unwired';
+import { ORG_TEAM, ownerSnapshot } from '../../../support/org-fixture-data';
+import { ContactsPage } from '../../../../src/pages/ContactsPage';
+import { CREATE_NEW_AGENT } from '../../../fixtures/agents/agent-mutations';
+import { createTestAgentsApi } from '../../../unified-backend/agents-test-client';
+import { stubAccountActions } from '../../../support/account-actions';
 
 const ids = ['a.' + 'a'.repeat(26), 'a.' + 'b'.repeat(26), 'a.' + 'c'.repeat(26), 'a.' + 'd'.repeat(26)];
 const names = ['test-1', 'test-b-1', 'test-b-2', 'test-b-3'];

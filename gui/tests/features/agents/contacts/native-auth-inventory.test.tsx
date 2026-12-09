@@ -11,7 +11,7 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import { NativeAuthList, type NativeAuthRecord } from '../../../src/features/agents/impl/detail/native-auth';
+import { NativeAuthList, type NativeAuthRecord } from '../../../../src/features/agents/impl/detail/native-auth';
 
 const STORED: NativeAuthRecord = {
   actor: 'agent:owner:node:assistant', displayName: 'assistant', harness: 'claude',

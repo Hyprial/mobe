@@ -1,0 +1,406 @@
+/**
+ * GUI rework P2 layer 5 (2026-12-09; P2-plan §1.7, §1.8, §5.1): the Agent object panel. The real ports run against the
+ * in-browser Contract Mock (rows, library, delete, the expired and name-taken examples); fake ports cover what the
+ * examples cannot select: start/stop outcomes, a deleted agent, a list failure, a stale preview and missing ports.
+ */
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { AgentCellGetResult, AgentDestroyPreviewResult } from '../../../../src/client/generated/types';
+import { agentsModule } from '../../../../src/app/routes/agents';
+import { connectContractMock, type Selection } from '../../../../src/dev/contract-mock/index';
+import type { AgentDirectoryRow } from '../../../../src/features/agents/impl/api';
+import { AgentRequestError } from '../../../../src/features/agents/impl/api/agent-writes';
+import type { RuntimeActionHandler, RuntimeActionOutcome } from '../../../../src/features/agents/impl/api/contract-gateway';
+import { AgentPanelView } from '../../../../src/features/agents/impl/panel/AgentPanelView';
+import { PREVIEW_EXPIRED_TEXT } from '../../../../src/features/agents/impl/panel/DeleteAgentDialog';
+import { relativeTime } from '../../../../src/features/agents/impl/panel/agent-panel-view-model';
+import {
+  EMPTY_NAME_TEXT,
+  GONE_TEXT,
+  useAgentPanelController,
+  type AgentPanelControllerInput,
+  type AgentPanelPorts,
+} from '../../../../src/features/agents/impl/panel/use-agent-panel-controller';
+import { createAgentPorts } from '../../../../src/features/agents/impl/ports/agent-ports';
+
+function Panel(props: AgentPanelControllerInput) {
+  const { model, actions, deleteDialog } = useAgentPanelController(props);
+  return <AgentPanelView agentId={props.agentId} model={model} actions={actions} deleteDialog={deleteDialog} />;
+}
+
+function fakeShell() {
+  return { toast: vi.fn(), notify: vi.fn(), close: vi.fn() };
+}
+
+function mount(ports: AgentPanelPorts | undefined, extra: Partial<AgentPanelControllerInput> = {}) {
+  const shell = fakeShell();
+  const onDeleted = vi.fn();
+  const view = render(
+    <Panel agentId="worker" ports={ports} shell={shell} avatar={{ look: null, image: null }} onDeleted={onDeleted} {...extra} />,
+  );
+  return { ...view, shell, onDeleted };
+}
+
+async function mockPanelPorts(selection: Selection) {
+  const bootstrap = await connectContractMock(selection);
+  return createAgentPorts(bootstrap.connection).panel;
+}
+
+function row(runtime: 'online' | 'offline' | 'unknown', overrides: Partial<AgentDirectoryRow> = {}): AgentDirectoryRow {
+  return {
+    actor: 'worker',
+    agentId: 'a.worker',
+    uri: 'agent:acme:node-1:worker',
+    displayName: 'Worker',
+    owner: 'acme',
+    host: 'node-1',
+    provider: null,
+    model: null,
+    harness: 'claude',
+    preferredHarness: null,
+    capabilities: [],
+    runState: { runtime },
+    cwd: '/work/worker',
+    homeMtimeMs: null,
+    createdAtMs: null,
+    hasLastSessionId: null,
+    lastActiveAtMs: null,
+    ...overrides,
+  };
+}
+
+function cellResult(): AgentCellGetResult {
+  return {
+    ok: true,
+    cell: {
+      cellId: 'c.1',
+      revision: 3,
+      members: [{ ref: 'lead', role: 'harness' }, { ref: 'review', role: 'harness' }, { ref: 'lark', role: 'adapter' }],
+      params: {
+        'cell.members': { lead: { kind: 'claude' }, review: { kind: 'codex' }, lark: { adapter: 'lark-research' } },
+        responsibility: 'Reviews releases.',
+      },
+    },
+    snapshot: null,
+  } as AgentCellGetResult;
+}
+
+function preview(expiresAt: number, operationId = 'op-1'): AgentDestroyPreviewResult {
+  return {
+    ok: true,
+    actor: 'agent:acme:node-1:worker',
+    agent: 'worker',
+    operationId,
+    expiresAt,
+    summary: 'Remove this Agent and its home.',
+    irreversible: true,
+    workspace: { path: '/home/worker', exists: true, files: 1, bytes: 1, unreadableEntries: 0 },
+    adapterBindings: [],
+    routines: [],
+    pendingMessages: 0,
+    modelBindingCleanup: { bindings: 2, operations: 1 },
+  } as AgentDestroyPreviewResult;
+}
+
+describe('Agent panel against the Contract Mock', () => {
+  it('shows the settings rows and the library from the examples', async () => {
+    const ports = await mockPanelPorts({ scenario: 'success' });
+    mount(ports);
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'worker' })).toBeTruthy());
+    expect(screen.getByText('1 个 harness')).toBeTruthy();
+    expect(screen.getByText('/work/worker')).toBeTruthy();
+    expect(screen.getByText('网关账号')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '网关账号' })).toBeNull();
+    expect(screen.getByText('未绑定')).toBeTruthy();
+    expect(screen.getByText('状态未知')).toBeTruthy();
+    expect(screen.getByRole('switch', { name: '启用' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '重命名' })).toBeTruthy();
+
+    const tabs = screen.getByRole('tablist', { name: 'Agent 面板' });
+    expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['资料库', '设置']);
+    fireEvent.click(within(tabs).getByRole('tab', { name: '资料库' }));
+    await waitFor(() => expect(screen.getByRole('list', { name: '资料库' })).toBeTruthy());
+    const items = within(screen.getByRole('list', { name: '资料库' })).getAllByRole('listitem');
+    expect(items.length).toBeGreaterThan(0);
+    expect(items[0]!.textContent).toContain('release notes v1.4.0');
+    expect(items[0]!.textContent).toContain('OrgFS');
+  });
+
+  it('lists the preview rows and deletes, then closes the panel and toasts', async () => {
+    const ports = await mockPanelPorts({ scenario: 'success' });
+    const { shell, onDeleted } = mount(ports);
+    await waitFor(() => expect(screen.getByRole('button', { name: '删除 Agent' })).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: '删除 Agent' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除 worker' });
+    await waitFor(() => expect(within(dialog).getByText('解除 1 个')).toBeTruthy());
+    expect(within(dialog).getByText('<agent-home>/workspace')).toBeTruthy();
+    expect(within(dialog).getByText('worker-duty')).toBeTruthy();
+    expect(within(dialog).getByText('1 条')).toBeTruthy();
+    expect(within(dialog).queryByText('模型绑定清理')).toBeNull();
+
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '删除 Agent' })); });
+    await waitFor(() => expect(shell.close).toHaveBeenCalled());
+    expect(shell.toast).toHaveBeenCalledWith('已删除 worker');
+    expect(onDeleted).toHaveBeenCalledTimes(1);
+  });
+
+  it('rereads the preview when the daemon answers PREVIEW_EXPIRED and deletes nothing', async () => {
+    const ports = await mockPanelPorts({ scenario: 'success', cases: { 'agent.destroy': 'expired' } });
+    const { shell } = mount(ports);
+    await waitFor(() => expect(screen.getByRole('button', { name: '删除 Agent' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '删除 Agent' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除 worker' });
+    await waitFor(() => expect(within(dialog).getByText('解除 1 个')).toBeTruthy());
+
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '删除 Agent' })); });
+    await waitFor(() => expect(within(dialog).getByText(PREVIEW_EXPIRED_TEXT)).toBeTruthy());
+    expect(shell.close).not.toHaveBeenCalled();
+  });
+
+  it('keeps the rename dialog and toasts the declared text on the name-taken example', async () => {
+    const ports = await mockPanelPorts({ scenario: 'success', cases: { 'agent.rename': 'name-taken' } });
+    const { shell } = mount(ports);
+    await waitFor(() => expect(screen.getByRole('button', { name: '重命名' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '重命名' }));
+    const dialog = await screen.findByRole('dialog', { name: '重命名 worker' });
+    fireEvent.change(within(dialog).getByLabelText('名字'), { target: { value: 'builder' } });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '保存' })); });
+
+    await waitFor(() => expect(shell.notify).toHaveBeenCalledWith({ tone: 'error', text: '名称已被占用：本机已有同名 Agent。' }));
+    expect(shell.toast).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: '重命名 worker' })).toBeTruthy();
+  });
+
+  it('leaves out the library tab, 启用 and 删除 when the catalog refuses their methods', async () => {
+    const bootstrap = await connectContractMock({ scenario: 'success' });
+    const refused = new Set(['agent.library.list', 'agent.stop', 'agent.destroy']);
+    const methodAccess = (method: string) => (refused.has(method)
+      ? { available: false, code: 'METHOD_NOT_FOUND' }
+      : { available: true });
+    const ports = createAgentPorts({ client: bootstrap.connection.client, methodAccess }).panel;
+    expect(ports.library).toBeUndefined();
+    expect(ports.runtime).toBeUndefined();
+    expect(ports.destroy).toBeUndefined();
+    expect(ports.list).toBeDefined();
+    mount(ports);
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'worker' })).toBeTruthy());
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('button', { name: '删除 Agent' })).toBeNull();
+    expect(screen.getByRole('button', { name: '重命名' })).toBeTruthy();
+  });
+
+  it('registers the agent panel in the agents route module', () => {
+    expect(typeof agentsModule.panels?.agent).toBe('function');
+  });
+});
+
+describe('Agent panel on fake ports', () => {
+  it('shows the cell rows: harness and adapter counts, responsibility and the adapter it holds', async () => {
+    const ports: AgentPanelPorts = { list: async () => [row('online')], cellGet: async () => cellResult() };
+    const onOpenMembers = vi.fn();
+    const onOpenCredential = vi.fn();
+    mount(ports, { onOpenMembers, onOpenCredential });
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Worker' })).toBeTruthy());
+    expect(screen.getByText('运行中 · 本机')).toBeTruthy();
+    expect(screen.getByText('Reviews releases.')).toBeTruthy();
+    expect(screen.getByText('lark-research')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '2 个 harness · 1 个平台接入' }));
+    fireEvent.click(screen.getByRole('button', { name: '网关账号' }));
+    expect(onOpenMembers).toHaveBeenCalledTimes(1);
+    expect(onOpenCredential).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('button', { name: '重命名' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '删除 Agent' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /recap/ })).toBeNull();
+  });
+
+  it('deduplicates runtime actions and ignores an answer after the panel closes', async () => {
+    let finish: (outcome: RuntimeActionOutcome) => void = () => {};
+    const runtime = vi.fn(() => new Promise<RuntimeActionOutcome>((resolve) => { finish = resolve; }));
+    const list = vi.fn(async () => [row('offline')]);
+    const input = { agentId: 'worker', ports: { list, runtime }, shell: fakeShell(), avatar: { look: null, image: null } };
+    const { result, unmount } = renderHook(() => useAgentPanelController(input));
+    await waitFor(() => expect(result.current.actions.onToggle).toBeDefined());
+    act(() => {
+      result.current.actions.onToggle?.(true);
+      result.current.actions.onToggle?.(true);
+    });
+    expect(runtime).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => { finish({ tone: 'status', text: '启动已受理。', dispatched: true }); });
+    expect(input.shell.toast).not.toHaveBeenCalled();
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts the agent, toasts the outcome and follows the reread row', async () => {
+    let running = false;
+    const runtime: RuntimeActionHandler = vi.fn(async () => {
+      running = true;
+      return { tone: 'status' as const, text: '启动已受理，运行中。', dispatched: true };
+    });
+    const list = vi.fn(async () => [row(running ? 'online' : 'offline')]);
+    const { shell } = mount({ list, runtime });
+
+    await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('false'));
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '启用' })); });
+
+    await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('true'));
+    expect(runtime).toHaveBeenCalledWith('start', 'worker');
+    expect(shell.toast).toHaveBeenCalledWith('启动已受理，运行中。');
+    expect(screen.getByText('运行中 · 本机')).toBeTruthy();
+  });
+
+  it('bounces the switch back and toasts the declared text when stop fails', async () => {
+    let release: () => void = () => undefined;
+    const runtime: RuntimeActionHandler = vi.fn(() => new Promise<RuntimeActionOutcome>((resolve) => {
+      release = () => resolve({ tone: 'error' as const, text: '停止失败。', dispatched: true });
+    }));
+    const { shell } = mount({ list: async () => [row('online')], runtime });
+
+    await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('true'));
+    fireEvent.click(screen.getByRole('switch', { name: '启用' }));
+    await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('false'));
+    expect((screen.getByRole('switch', { name: '启用' }) as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => { release(); });
+    await waitFor(() => expect((screen.getByRole('switch', { name: '启用' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('true');
+    expect(runtime).toHaveBeenCalledWith('stop', 'worker');
+    expect(shell.notify).toHaveBeenCalledWith({ tone: 'error', text: '停止失败。' });
+    expect(shell.toast).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty name without calling rename', async () => {
+    const rename = vi.fn(async () => undefined);
+    const { shell } = mount({ list: async () => [row('offline')], rename });
+    await waitFor(() => expect(screen.getByRole('button', { name: '重命名' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '重命名' }));
+    const dialog = await screen.findByRole('dialog', { name: '重命名 Worker' });
+    fireEvent.change(within(dialog).getByLabelText('名字'), { target: { value: '   ' } });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '保存' })); });
+
+    expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: EMPTY_NAME_TEXT });
+    expect(shell.toast).not.toHaveBeenCalled();
+    expect(rename).not.toHaveBeenCalled();
+  });
+
+  it('renames by agent id and rereads the list', async () => {
+    let name = 'Worker';
+    const rename = vi.fn(async (_id: string, displayName: string) => { name = displayName; });
+    const { shell } = mount({ list: async () => [row('offline', { displayName: name })], rename }, { agentId: 'a.worker' });
+    await waitFor(() => expect(screen.getByRole('button', { name: '重命名' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '重命名' }));
+    const dialog = await screen.findByRole('dialog', { name: '重命名 Worker' });
+    fireEvent.change(within(dialog).getByLabelText('名字'), { target: { value: '研究助手' } });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '保存' })); });
+
+    expect(rename).toHaveBeenCalledWith('a.worker', '研究助手');
+    await waitFor(() => expect(screen.getByRole('heading', { name: '研究助手' })).toBeTruthy());
+    expect(shell.toast).toHaveBeenCalledWith('已改名为 研究助手');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('rereads a preview whose time ran out instead of deleting on it, and shows the model binding cleanup', async () => {
+    let clock = 1_000;
+    const previewDestroy = vi.fn(async () => preview(clock + 500, `op-${previewDestroy.mock.calls.length}`));
+    const destroy = vi.fn(async () => ({ ok: true }));
+    mount({ list: async () => [row('offline')], previewDestroy, destroy }, { now: () => clock });
+    await waitFor(() => expect(screen.getByRole('button', { name: '删除 Agent' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '删除 Agent' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除 Worker' });
+    await waitFor(() => expect(within(dialog).getByText('2 个绑定 · 1 个操作')).toBeTruthy());
+    expect(within(dialog).getAllByText('无', { selector: 'dd' })).toHaveLength(2);
+
+    clock = 2_000;
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '删除 Agent' })); });
+    await waitFor(() => expect(within(dialog).getByText(PREVIEW_EXPIRED_TEXT)).toBeTruthy());
+    expect(destroy).not.toHaveBeenCalled();
+    expect(previewDestroy).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['DAEMON_UNAVAILABLE', 'unknown'],
+    ['AGENT_DESTROY_SETTLEMENT_UNKNOWN', 'dispatched'],
+    ['LIFECYCLE_OPERATION_UNSETTLED', 'dispatched'],
+    ['SUBMIT_OUTCOME_UNKNOWN', 'dispatched'],
+    ['DOMAIN_COMMAND_TIMEOUT', 'dispatched'],
+    ['OPERATION_IN_PROGRESS', 'dispatched'],
+    ['MODEL_CONFIGURATION_INCOMPLETE', 'dispatched'],
+  ] as const)('does not resend a delete after %s', async (code, dispatch) => {
+    const destroy = vi.fn(async () => { throw new AgentRequestError(code, 'lost', dispatch); });
+    mount({ list: async () => [row('offline')], previewDestroy: async () => preview(Number.MAX_SAFE_INTEGER), destroy });
+    await waitFor(() => expect(screen.getByRole('button', { name: '删除 Agent' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '删除 Agent' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除 Worker' });
+    await waitFor(() => expect(within(dialog).getByText('/home/worker')).toBeTruthy());
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '删除 Agent' })); });
+
+    await waitFor(() => expect(within(dialog).getByRole('alert')).toBeTruthy());
+    expect((within(dialog).getByRole('button', { name: '删除 Agent' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes itself and toasts when the agent is gone from the list', async () => {
+    const { shell } = mount({ list: async () => [row('offline', { actor: 'other', agentId: 'a.other' })] });
+    await waitFor(() => expect(shell.close).toHaveBeenCalledTimes(1));
+    expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: GONE_TEXT });
+    expect(shell.toast).not.toHaveBeenCalled();
+  });
+
+  it('treats AGENT_NOT_FOUND from the cell read as gone', async () => {
+    const { shell } = mount({
+      list: async () => [row('offline')],
+      cellGet: async () => { throw new AgentRequestError('AGENT_NOT_FOUND', 'missing', 'dispatched'); },
+    });
+    await waitFor(() => expect(shell.close).toHaveBeenCalledTimes(1));
+    expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: GONE_TEXT });
+    expect(shell.toast).not.toHaveBeenCalled();
+  });
+
+  it('shows a list failure with 重试 and recovers on retry', async () => {
+    let fail = true;
+    const list = vi.fn(async () => {
+      if (fail) throw new AgentRequestError('DAEMON_UNAVAILABLE', 'down', 'not-dispatched');
+      return [row('offline')];
+    });
+    mount({ list });
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+    fail = false;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重试' })); });
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Worker' })).toBeTruthy());
+  });
+
+  it('says the list cannot be read when there are no ports, and still closes', () => {
+    const { shell } = mount(undefined);
+    expect(screen.getByText('这个会话读不到 Agent 列表')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '关闭面板' }));
+    expect(shell.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders 编辑 and the recap link only with their actions', async () => {
+    const onEdit = vi.fn();
+    const onOpenRecap = vi.fn();
+    mount({ list: async () => [row('offline')] }, { onEdit, onOpenRecap });
+    await waitFor(() => expect(screen.getByRole('button', { name: '编辑' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+    fireEvent.click(screen.getByRole('button', { name: '这个对话推送到动态的 recap →' }));
+    expect(onEdit).toHaveBeenCalledTimes(1);
+    expect(onOpenRecap).toHaveBeenCalledTimes(1);
+  });
+
+  it('formats library times relatively', () => {
+    const now = Date.UTC(2026, 11, 9, 12);
+    expect(relativeTime(now - 10_000, now)).toBe('刚刚');
+    expect(relativeTime(now - 5 * 60_000, now)).toBe('5 分钟前');
+    expect(relativeTime(now - 3 * 3_600_000, now)).toBe('3 小时前');
+    expect(relativeTime(now - 2 * 86_400_000, now)).toBe('2 天前');
+  });
+});

@@ -1,10 +1,10 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { DomainError, HttpTransport } from '../../../src/client';
-import { createGeneratedClient } from '../../../src/client/generated';
-import { createAdapterRoutesApi, type AdapterRoutesApi, type RouteSnapshot } from '../../../src/features/agents/impl/routes/api';
-import { RouteSettings } from '../../../src/features/agents/impl/routes/RouteSettings';
-import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
+import { DomainError, HttpTransport } from '../../../../src/client';
+import { createGeneratedClient } from '../../../../src/client/generated';
+import { createAdapterRoutesApi, type AdapterRoutesApi, type RouteSnapshot } from '../../../../src/features/agents/impl/routes/api';
+import { RouteSettings } from '../../../../src/features/agents/impl/routes/RouteSettings';
+import { expectUnavailableToast, renderWithNotifications } from '../../../support/notify-harness';
 
 beforeAll(() => {
   window.Element.prototype.hasPointerCapture ??= () => false;
