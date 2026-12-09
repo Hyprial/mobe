@@ -359,14 +359,6 @@
         "count": 1
       }
     },
-    "contract/wire/org-invite-short-link.md": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
-      }
-    },
     "contract/wire/trajectory.schema.json": {
       "hyprial": {
         "categories": [
@@ -2044,14 +2036,6 @@
         "count": 1
       }
     },
-    "src/mobe/core/app/invites/shortlink.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
     "src/mobe/core/app/operations/service/__init__.py": {
       "hyprial": {
         "categories": [
@@ -2150,12 +2134,6 @@
       "Hyprial": {
         "categories": [
           "github_org"
-        ],
-        "count": 1
-      },
-      "hyprial": {
-        "categories": [
-          "company_domain"
         ],
         "count": 1
       }

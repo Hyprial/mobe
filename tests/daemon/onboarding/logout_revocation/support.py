@@ -392,20 +392,6 @@ def revoke(
     )
 
 
-def short_link_refresh(issuer: RevokingIssuer, home: Path, *, timeout: float = 5.0):
-    """Spend the stored refresh through the invite short link; ``/j`` is unreachable."""
-
-    from tests.daemon.identity.invite_short_link.support import UNREACHABLE, short_link
-
-    return short_link(
-        home,
-        issuer=issuer.issuer,
-        endpoint=UNREACHABLE,
-        client_id=CLIENT_ID,
-        refresh_timeout=timeout,
-    )
-
-
 def mint(home: Path, *, issuer: str, timeout: float = 5.0):
     from mobe.identity import HttpTransport
 

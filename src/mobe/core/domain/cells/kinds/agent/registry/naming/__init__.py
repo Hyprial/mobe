@@ -173,6 +173,23 @@ class _RegistryNamingMixin:
             ).fetchone()
             return held is None
 
+    def retired_session_ref_reason(self, actor: str, session_ref: str) -> str | None:
+        """Why ``session_ref`` was retired for the incarnation ``actor`` names now."""
+
+        with self._lock:
+            local = self.local_actor(actor)
+            row = None if local is None else self._db.execute(
+                "SELECT uri, entity_token FROM agents WHERE actor = ?", (local,)
+            ).fetchone()
+            if row is None:
+                return None
+            found = self._db.execute(
+                "SELECT reason FROM retired_session_refs WHERE session_ref = ? "
+                "AND (actor = ? OR entity_token = ?) ORDER BY retired_at_ms DESC LIMIT 1",
+                (session_ref, str(row["uri"]), str(row["entity_token"])),
+            ).fetchone()
+            return None if found is None else str(found["reason"])
+
     def release_retired_session_ref(self, actor: str, session_ref: str) -> bool:
         """Release exactly one explicit-resume credential, never its peers.
 

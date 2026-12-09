@@ -10,10 +10,18 @@ line per assertion and never prints an App secret or access token.
 
 ## Preconditions
 
-- `[REAL ENV]` `/opt/homebrew/bin/lark-cli` has a verified, unexpired user
-  identity with message send/read/reaction scopes.
-- `[REAL ENV]` The exact App is `allenwoods-mobe-e2e`
-  (`cli_aaf9ea19d4b8dbe4`); only its read-only local credential files are used.
+- `[REAL ENV]` `lark-cli` has a verified, unexpired user identity with
+  message send/read/reaction scopes. The runner uses
+  `/opt/homebrew/bin/lark-cli`, or the path in `MOBE_E2E_LARK_CLI` when that
+  variable is set and not blank.
+- `[REAL ENV]` The exact App is `mobe-e2e`
+  (`cli_aaf9ea19d4b8dbe4`); only its read-only local credential files are used:
+  the gateway named `mobe-e2e` in `~/.mobe/channels.json` and the secret file
+  `~/.mobe/secrets/lark-mobe-e2e.json`. With `MOBE_E2E_LARK_APP_ID`,
+  `MOBE_E2E_LARK_APP_SECRET` and `MOBE_E2E_LARK_CHAT_ID` set, the runner reads
+  no local configuration at all. (The App name used to carry a personal
+  handle; a local setup made before the rename renames its secret file to
+  `lark-mobe-e2e.json` and its test gateway to `mobe-e2e`.)
   The three production Apps (`hq-adjutant-feishu`, `mobe-kanban`,
   `mac-studio-feishu`) are a red line and must never be used for testing.
 - `[REAL ENV]` The contract target is the App's shared test GROUP chat selected
@@ -37,8 +45,9 @@ line per assertion and never prints an App secret or access token.
 - `[REAL ENV]` No competing connection owns the same App during inbound-event
   assertions.
 - `[REAL ENV]` The caller has an open p2p DM with the approved App's bot. The
-  non-text assertions require it and it is resolved live from the App name at
-  preflight, never committed: the shared group only delivers messages that
+  non-text assertions require it and it is resolved live at preflight by the
+  bot's open_id (`p2p_target_id`), never by a display name, and never
+  committed: the shared group only delivers messages that
   @mention the bot, and `image`, `file` and `merge_forward` messages cannot
   carry a mention, so those types provably never arrive there (measured: sent
   to the group, no `im.message.receive_v1` event is produced). Opening the DM
@@ -46,6 +55,15 @@ line per assertion and never prints an App secret or access token.
   instruction.
 - The runner can allocate a disposable `MOBE_HOME`, `HARNESS_STATE_DIR`,
   correlation store, command directory, and evidence log.
+
+## Controlled run
+
+`.github/workflows/e2e-lark-credentialed.yml` runs this scenario by hand
+(`workflow_dispatch` on dev, behind the `lark-e2e` environment) on a
+self-hosted macOS runner whose operator keeps `lark-cli` and the test user's
+login; the App credential comes from the environment's secrets and the chat
+id from its variable. Exit codes 0/1/2 are reported as PASS/FAIL/BLOCKED and
+the job is red unless PASS. Operator runbook: `docs/guides/e2e-lark-runner.md`.
 
 ## Steps
 
@@ -122,22 +140,27 @@ reachable as "unknown" either, so the unknown-type case is deterministic too.
   body matches the contract exactly -- title line, paragraph lines, and each
   link contributing its visible label and never its href -- reaches the agent
   with that same body, is answered by a native reply, and is not dead-lettered.
-- `[REAL ENV]` A `file` message reaches the agent as
-  `[Lark file: <name> ref:<message_id>/<file_key>]` and an `image` message as
+- `[REAL ENV]` A `file` message normalizes to
+  `[Lark file: <name> ref:<message_id>/<file_key>]` and an `image` message to
   `[Lark image ref:<message_id>/<image_key>]`: never empty, never an
   `[Unreadable ...]` or `[Unsupported ...]` placeholder. The `ref` handle is
   the input to `mobe adapter media get` (2026-08-14 ruling: media retrieval is
   a directed pull through the adapter, not a coordinator API replay). The
-  Harness request names the exact command with its configured adapter name.
-  Each is answered by a native reply and neither is dead-lettered.
+  Harness request contains the exact normalized body, then a blank line and
+  `[Fetch media: mobe adapter media get <adapter> <ref>]`, with `<adapter>`
+  replaced by the configured adapter name. Each is answered by a native
+  reply and neither is dead-lettered.
 - `[REAL ENV]` The exact checkout's public `mobe message send --file` command, running
   against a disposable `MOBE_HOME`/`HARNESS_STATE_DIR`, uploads a file through
   the approved test App and sends a native `file` message to the user's bot DM.
   Its route result contains the text message ID plus one file-level native
   message ID, file name, MIME type, byte size, upload type, and file key. The
   user identity reads that attachment back and downloads byte-for-byte content
-  equal to the source. The test home only symlinks the approved read-only test
-  credential; it never copies a secret or touches the production daemon.
+  equal to the source. The outbound daemon uses a synthetic owner and matching
+  UID so its cell runtime can bind the test adapter to the sender. The test
+  home either symlinks the approved read-only credential or receives the
+  approved CI credential in a private file; it never touches the production
+  daemon.
 - A `merge_forward` message normalizes as `merge_forward`, forwards exactly one
   Harness request carrying the merged-forward stand-in text, and is not
   dead-lettered. A child image/file ref is shell-aware:
@@ -160,7 +183,9 @@ reachable as "unknown" either, so the unknown-type case is deterministic too.
 - Evidence lines contain timestamps, nonce, Harness IDs, native message IDs,
   stable digest labels for the resolved chat/open-user identity, and routing
   outcomes, but no raw chat/open-user ID, token, App secret, dead-letter body,
-  or request plaintext.
+  or request plaintext. On failure, only `evidence.ndjson` and the two gateway
+  generations' stdout/stderr files are preserved, never daemon state or
+  credential files.
 
 Run with the project environment that contains `lark-oapi`:
 

@@ -49,13 +49,8 @@ BOUND_PARAMS = {
 }
 
 
-def _operator(params: dict[str, Any], *, trusted_message_origin: str | None) -> tuple[bool, None]:
-    return trusted_message_origin != "worker", None
-
-
 def _user_app(*, members: tuple[Any, ...] = (), params: dict[str, Any] | None = None) -> Any:
     app, _ = _make_app(cell=_make_cell(revision=7), snapshot=_make_snapshot())
-    app._identity_binding_operator = _operator
     app._cell_runtime._cells[USER_CELL_ID] = Cell(
         cell_id=USER_CELL_ID,
         kind="agent",
@@ -218,13 +213,12 @@ def test_the_local_operator_reads_the_user_agent_cell() -> None:
     assert shown["cell"]["params"] == USER_PARAMS
 
 
-def test_a_bound_agent_caller_cannot_read_the_user_agent_cell() -> None:
+def test_a_worker_origin_reads_the_user_agent_cell_like_the_operator() -> None:
     app = _user_app()
 
-    with pytest.raises(DaemonRequestError) as refused:
-        get_agent_cell(app, {"name": "mobe-user"}, trusted_message_origin="worker")
+    read = get_agent_cell(app, {"name": "mobe-user"}, trusted_message_origin="worker")
 
-    assert refused.value.code == ipc_errors.USER_AGENT_IMMUTABLE
+    assert read == get_agent_cell(app, {"name": "mobe-user"}, trusted_message_origin="ipc")
     assert get_agent_cell(app, {"name": "worker"}, trusted_message_origin="worker")["ok"] is True
 
 
@@ -245,6 +239,3 @@ def test_a_user_agent_cell_without_its_template_seed_fails_closed() -> None:
     assert harness.code == ipc_errors.USER_AGENT_IMMUTABLE
     assert template.code == ipc_errors.USER_AGENT_IMMUTABLE
     assert adapter.code == ipc_errors.INVALID_ARGUMENT
-    with pytest.raises(DaemonRequestError) as read:
-        get_agent_cell(app, {"name": "mobe-user"}, trusted_message_origin="worker")
-    assert read.value.code == ipc_errors.USER_AGENT_IMMUTABLE

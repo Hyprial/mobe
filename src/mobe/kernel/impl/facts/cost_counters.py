@@ -5,6 +5,12 @@ own one without importing the daemon package, whose ``__init__`` imports the
 application and would make the import circular.  What the counters mean --
 the attribution rule and the calibration contract -- is documented once, in
 ``mobe.core.app.ipc_stats``.
+
+S9 layer F, 2026-12-09: the SessionActor and its ``sessionActor`` and
+``sessionPersistenceIo`` sides are retired, so ``session-authority`` and
+``desired-state-io`` are no longer excluded from the generic runtime rows.
+The remaining ``desired-state-io`` lanes (harness and service-connect) had
+no side of their own and are now counted once, in ``runtime``.
 """
 
 from __future__ import annotations
@@ -57,8 +63,6 @@ _RUNTIME_EXCLUDED_OWNERS = frozenset(
         # generic actor/effect choke point as well would charge the same CPU
         # twice and break the calibration upper bound.
         "agent-registry-authority",
-        "desired-state-io",
-        "session-authority",
         "state-persistence-authority",
     }
 )

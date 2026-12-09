@@ -151,6 +151,7 @@ def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch, t
 
     service = object.__new__(OrgNetworkService)
     steps = (SimpleNamespace(kind="join-org"), SimpleNamespace(kind="register-device"))
+    service._join_tokens = module.JoinTokenLedger()
     service._validate_join = lambda _parsed: (steps, None)
     service._redeem_tailnet = lambda parsed: clock.__setitem__(0, 100)
     service._announce_tailnet = lambda space: None

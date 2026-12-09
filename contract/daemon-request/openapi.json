@@ -7520,22 +7520,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "USER_AGENT_IMMUTABLE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "AGENT_ERROR"
                         },
                         "message": {
@@ -7875,22 +7859,6 @@
                             "current"
                           ],
                           "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
                         },
                         "message": {
                           "type": "string"
@@ -27858,6 +27826,112 @@
                                 "unreadable"
                               ],
                               "type": "string"
+                            },
+                            "restoreError": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "code": {
+                                  "const": "RESUME_AGENT_RESTORE_FAILED"
+                                },
+                                "message": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "code",
+                                "message"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "dependentRequired": {
+                            "phase": [
+                              "reason"
+                            ],
+                            "reason": [
+                              "phase"
+                            ]
+                          },
+                          "properties": {
+                            "phase": {
+                              "const": "admission"
+                            },
+                            "reason": {
+                              "const": "gateway-unavailable"
+                            },
+                            "restoreError": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "code": {
+                                  "const": "RESUME_AGENT_RESTORE_FAILED"
+                                },
+                                "message": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "code",
+                                "message"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "dependentRequired": {
+                            "phase": [
+                              "reason"
+                            ],
+                            "reason": [
+                              "phase"
+                            ]
+                          },
+                          "properties": {
+                            "phase": {
+                              "const": "admission"
+                            },
+                            "reason": {
+                              "const": "model-not-found"
                             },
                             "restoreError": {
                               "additionalProperties": false,
@@ -66907,14 +66981,14 @@
                   "description": "the real join producer reports each completed bootstrap step",
                   "summary": "bootstrap-complete",
                   "value": {
-                    "link": "mobe-invite:v2:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiOTk5OS0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6MjUzMzcwNzY0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwib3duZXIiOiJib2IiLCJ0YWlsbmV0SWQiOiJzcGFjZS1tb2JlLWRldiIsInRva2VuIjoic3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3NzcyIsInZlcnNpb24iOjJ9LCJ0b2tlbiI6InN5bnRoZXRpYy1leGFtcGxlIiwid29ya2Zsb3dTaGEyNTYiOiJmNWZmNzQ1MDkyNTMxNjUyNTZiMzllMDlkYTJiNmFhZWM3NWFmOTJlNzRlZWQ4NzZlOTEzYTE4YTgyMTY5MmRjIiwid29ya2Zsb3dZYW1sIjoic3RlcHM6XG4tIGtpbmQ6IGNvbm5lY3QtaW52aXRlclxuLSBraW5kOiBqb2luLW9yZ1xuLSBraW5kOiByZWdpc3Rlci1kZXZpY2Vcbi0ga2luZDogY29ubmVjdC1tZW1iZXJzXG52ZXJzaW9uOiAxXG4ifQ"
+                    "link": "mobe-invite:v3:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiOTk5OS0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6MjUzMzcwNzY0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwidGFpbG5ldElkIjoic3BhY2UtbW9iZS1kZXYiLCJ0b2tlbiI6InNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3MiLCJ2ZXJzaW9uIjozfSwidG9rZW4iOiJzeW50aGV0aWMtZXhhbXBsZSIsIndvcmtmbG93U2hhMjU2IjoiZjVmZjc0NTA5MjUzMTY1MjU2YjM5ZTA5ZGEyYjZhYWVjNzVhZjkyZTc0ZWVkODc2ZTkxM2ExOGE4MjE2OTJkYyIsIndvcmtmbG93WWFtbCI6InN0ZXBzOlxuLSBraW5kOiBjb25uZWN0LWludml0ZXJcbi0ga2luZDogam9pbi1vcmdcbi0ga2luZDogcmVnaXN0ZXItZGV2aWNlXG4tIGtpbmQ6IGNvbm5lY3QtbWVtYmVyc1xudmVyc2lvbjogMVxuIn0"
                   }
                 },
                 "expired-invite": {
                   "description": "the invite producer rejects an expired link",
                   "summary": "expired-invite",
                   "value": {
-                    "link": "mobe-invite:v2:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiMjAwMC0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6OTQ2Njg0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwib3duZXIiOiJib2IiLCJ0YWlsbmV0SWQiOiJzcGFjZS1tb2JlLWRldiIsInRva2VuIjoic3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3NzcyIsInZlcnNpb24iOjJ9LCJ0b2tlbiI6InN5bnRoZXRpYy1leGFtcGxlIiwid29ya2Zsb3dTaGEyNTYiOiJmNWZmNzQ1MDkyNTMxNjUyNTZiMzllMDlkYTJiNmFhZWM3NWFmOTJlNzRlZWQ4NzZlOTEzYTE4YTgyMTY5MmRjIiwid29ya2Zsb3dZYW1sIjoic3RlcHM6XG4tIGtpbmQ6IGNvbm5lY3QtaW52aXRlclxuLSBraW5kOiBqb2luLW9yZ1xuLSBraW5kOiByZWdpc3Rlci1kZXZpY2Vcbi0ga2luZDogY29ubmVjdC1tZW1iZXJzXG52ZXJzaW9uOiAxXG4ifQ"
+                    "link": "mobe-invite:v3:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiMjAwMC0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6OTQ2Njg0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwidGFpbG5ldElkIjoic3BhY2UtbW9iZS1kZXYiLCJ0b2tlbiI6InNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3MiLCJ2ZXJzaW9uIjozfSwidG9rZW4iOiJzeW50aGV0aWMtZXhhbXBsZSIsIndvcmtmbG93U2hhMjU2IjoiZjVmZjc0NTA5MjUzMTY1MjU2YjM5ZTA5ZGEyYjZhYWVjNzVhZjkyZTc0ZWVkODc2ZTkxM2ExOGE4MjE2OTJkYyIsIndvcmtmbG93WWFtbCI6InN0ZXBzOlxuLSBraW5kOiBjb25uZWN0LWludml0ZXJcbi0ga2luZDogam9pbi1vcmdcbi0ga2luZDogcmVnaXN0ZXItZGV2aWNlXG4tIGtpbmQ6IGNvbm5lY3QtbWVtYmVyc1xudmVyc2lvbjogMVxuIn0"
                   }
                 }
               },
@@ -66922,10 +66996,10 @@
                 "additionalProperties": false,
                 "examples": [
                   {
-                    "link": "mobe-invite:v2:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiOTk5OS0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6MjUzMzcwNzY0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwib3duZXIiOiJib2IiLCJ0YWlsbmV0SWQiOiJzcGFjZS1tb2JlLWRldiIsInRva2VuIjoic3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3NzcyIsInZlcnNpb24iOjJ9LCJ0b2tlbiI6InN5bnRoZXRpYy1leGFtcGxlIiwid29ya2Zsb3dTaGEyNTYiOiJmNWZmNzQ1MDkyNTMxNjUyNTZiMzllMDlkYTJiNmFhZWM3NWFmOTJlNzRlZWQ4NzZlOTEzYTE4YTgyMTY5MmRjIiwid29ya2Zsb3dZYW1sIjoic3RlcHM6XG4tIGtpbmQ6IGNvbm5lY3QtaW52aXRlclxuLSBraW5kOiBqb2luLW9yZ1xuLSBraW5kOiByZWdpc3Rlci1kZXZpY2Vcbi0ga2luZDogY29ubmVjdC1tZW1iZXJzXG52ZXJzaW9uOiAxXG4ifQ"
+                    "link": "mobe-invite:v3:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiOTk5OS0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6MjUzMzcwNzY0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwidGFpbG5ldElkIjoic3BhY2UtbW9iZS1kZXYiLCJ0b2tlbiI6InNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3MiLCJ2ZXJzaW9uIjozfSwidG9rZW4iOiJzeW50aGV0aWMtZXhhbXBsZSIsIndvcmtmbG93U2hhMjU2IjoiZjVmZjc0NTA5MjUzMTY1MjU2YjM5ZTA5ZGEyYjZhYWVjNzVhZjkyZTc0ZWVkODc2ZTkxM2ExOGE4MjE2OTJkYyIsIndvcmtmbG93WWFtbCI6InN0ZXBzOlxuLSBraW5kOiBjb25uZWN0LWludml0ZXJcbi0ga2luZDogam9pbi1vcmdcbi0ga2luZDogcmVnaXN0ZXItZGV2aWNlXG4tIGtpbmQ6IGNvbm5lY3QtbWVtYmVyc1xudmVyc2lvbjogMVxuIn0"
                   },
                   {
-                    "link": "mobe-invite:v2:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiMjAwMC0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6OTQ2Njg0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwib3duZXIiOiJib2IiLCJ0YWlsbmV0SWQiOiJzcGFjZS1tb2JlLWRldiIsInRva2VuIjoic3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3NzcyIsInZlcnNpb24iOjJ9LCJ0b2tlbiI6InN5bnRoZXRpYy1leGFtcGxlIiwid29ya2Zsb3dTaGEyNTYiOiJmNWZmNzQ1MDkyNTMxNjUyNTZiMzllMDlkYTJiNmFhZWM3NWFmOTJlNzRlZWQ4NzZlOTEzYTE4YTgyMTY5MmRjIiwid29ya2Zsb3dZYW1sIjoic3RlcHM6XG4tIGtpbmQ6IGNvbm5lY3QtaW52aXRlclxuLSBraW5kOiBqb2luLW9yZ1xuLSBraW5kOiByZWdpc3Rlci1kZXZpY2Vcbi0ga2luZDogY29ubmVjdC1tZW1iZXJzXG52ZXJzaW9uOiAxXG4ifQ"
+                    "link": "mobe-invite:v3:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiMjAwMC0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6OTQ2Njg0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwidGFpbG5ldElkIjoic3BhY2UtbW9iZS1kZXYiLCJ0b2tlbiI6InNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3MiLCJ2ZXJzaW9uIjozfSwidG9rZW4iOiJzeW50aGV0aWMtZXhhbXBsZSIsIndvcmtmbG93U2hhMjU2IjoiZjVmZjc0NTA5MjUzMTY1MjU2YjM5ZTA5ZGEyYjZhYWVjNzVhZjkyZTc0ZWVkODc2ZTkxM2ExOGE4MjE2OTJkYyIsIndvcmtmbG93WWFtbCI6InN0ZXBzOlxuLSBraW5kOiBjb25uZWN0LWludml0ZXJcbi0ga2luZDogam9pbi1vcmdcbi0ga2luZDogcmVnaXN0ZXItZGV2aWNlXG4tIGtpbmQ6IGNvbm5lY3QtbWVtYmVyc1xudmVyc2lvbjogMVxuIn0"
                   }
                 ],
                 "properties": {
@@ -67146,6 +67220,22 @@
                       "properties": {
                         "code": {
                           "const": "INVITE_INVALID"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MEMBER_CONFLICT"
                         },
                         "message": {
                           "type": "string"
@@ -67481,7 +67571,7 @@
             "kind": "success",
             "name": "bootstrap-complete",
             "params": {
-              "link": "mobe-invite:v2:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiOTk5OS0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6MjUzMzcwNzY0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwib3duZXIiOiJib2IiLCJ0YWlsbmV0SWQiOiJzcGFjZS1tb2JlLWRldiIsInRva2VuIjoic3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3NzcyIsInZlcnNpb24iOjJ9LCJ0b2tlbiI6InN5bnRoZXRpYy1leGFtcGxlIiwid29ya2Zsb3dTaGEyNTYiOiJmNWZmNzQ1MDkyNTMxNjUyNTZiMzllMDlkYTJiNmFhZWM3NWFmOTJlNzRlZWQ4NzZlOTEzYTE4YTgyMTY5MmRjIiwid29ya2Zsb3dZYW1sIjoic3RlcHM6XG4tIGtpbmQ6IGNvbm5lY3QtaW52aXRlclxuLSBraW5kOiBqb2luLW9yZ1xuLSBraW5kOiByZWdpc3Rlci1kZXZpY2Vcbi0ga2luZDogY29ubmVjdC1tZW1iZXJzXG52ZXJzaW9uOiAxXG4ifQ"
+              "link": "mobe-invite:v3:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiOTk5OS0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6MjUzMzcwNzY0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwidGFpbG5ldElkIjoic3BhY2UtbW9iZS1kZXYiLCJ0b2tlbiI6InNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3MiLCJ2ZXJzaW9uIjozfSwidG9rZW4iOiJzeW50aGV0aWMtZXhhbXBsZSIsIndvcmtmbG93U2hhMjU2IjoiZjVmZjc0NTA5MjUzMTY1MjU2YjM5ZTA5ZGEyYjZhYWVjNzVhZjkyZTc0ZWVkODc2ZTkxM2ExOGE4MjE2OTJkYyIsIndvcmtmbG93WWFtbCI6InN0ZXBzOlxuLSBraW5kOiBjb25uZWN0LWludml0ZXJcbi0ga2luZDogam9pbi1vcmdcbi0ga2luZDogcmVnaXN0ZXItZGV2aWNlXG4tIGtpbmQ6IGNvbm5lY3QtbWVtYmVyc1xudmVyc2lvbjogMVxuIn0"
             },
             "result": {
               "org": "group-mobe-dev",
@@ -67531,7 +67621,7 @@
             "kind": "domain-error",
             "name": "expired-invite",
             "params": {
-              "link": "mobe-invite:v2:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiMjAwMC0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6OTQ2Njg0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwib3duZXIiOiJib2IiLCJ0YWlsbmV0SWQiOiJzcGFjZS1tb2JlLWRldiIsInRva2VuIjoic3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3NzcyIsInZlcnNpb24iOjJ9LCJ0b2tlbiI6InN5bnRoZXRpYy1leGFtcGxlIiwid29ya2Zsb3dTaGEyNTYiOiJmNWZmNzQ1MDkyNTMxNjUyNTZiMzllMDlkYTJiNmFhZWM3NWFmOTJlNzRlZWQ4NzZlOTEzYTE4YTgyMTY5MmRjIiwid29ya2Zsb3dZYW1sIjoic3RlcHM6XG4tIGtpbmQ6IGNvbm5lY3QtaW52aXRlclxuLSBraW5kOiBqb2luLW9yZ1xuLSBraW5kOiByZWdpc3Rlci1kZXZpY2Vcbi0ga2luZDogY29ubmVjdC1tZW1iZXJzXG52ZXJzaW9uOiAxXG4ifQ"
+              "link": "mobe-invite:v3:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiMjAwMC0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6OTQ2Njg0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwidGFpbG5ldElkIjoic3BhY2UtbW9iZS1kZXYiLCJ0b2tlbiI6InNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3MiLCJ2ZXJzaW9uIjozfSwidG9rZW4iOiJzeW50aGV0aWMtZXhhbXBsZSIsIndvcmtmbG93U2hhMjU2IjoiZjVmZjc0NTA5MjUzMTY1MjU2YjM5ZTA5ZGEyYjZhYWVjNzVhZjkyZTc0ZWVkODc2ZTkxM2ExOGE4MjE2OTJkYyIsIndvcmtmbG93WWFtbCI6InN0ZXBzOlxuLSBraW5kOiBjb25uZWN0LWludml0ZXJcbi0ga2luZDogam9pbi1vcmdcbi0ga2luZDogcmVnaXN0ZXItZGV2aWNlXG4tIGtpbmQ6IGNvbm5lY3QtbWVtYmVyc1xudmVyc2lvbjogMVxuIn0"
             }
           }
         ],
@@ -68326,32 +68416,21 @@
                   "description": "the forwarding sidecar has not written this device's address",
                   "summary": "address-not-written",
                   "value": {
-                    "org": "group-mobe-dev",
-                    "user": "user:bob@example"
+                    "org": "group-mobe-dev"
                   }
                 },
                 "invite-created": {
-                  "description": "one invite with the https, deep-link and token forms",
+                  "description": "one recipient-free invitation with its join command",
                   "summary": "invite-created",
                   "value": {
-                    "org": "group-mobe-dev",
-                    "user": "user:bob@example"
+                    "org": "group-mobe-dev"
                   }
                 },
                 "policy-denies-missing-org": {
                   "description": "a missing org fails closed in the ACL policy before any space lookup, so the code is authorization, not unknown-space",
                   "summary": "policy-denies-missing-org",
                   "value": {
-                    "org": "group-missing",
-                    "user": "user:bob@example"
-                  }
-                },
-                "user-not-a-user-uri": {
-                  "description": "a user:<owner> URI may not carry another colon",
-                  "summary": "user-not-a-user-uri",
-                  "value": {
-                    "org": "group-mobe-dev",
-                    "user": "a:b"
+                    "org": "group-missing"
                   }
                 }
               },
@@ -68359,35 +68438,23 @@
                 "additionalProperties": false,
                 "examples": [
                   {
-                    "org": "group-mobe-dev",
-                    "user": "user:bob@example"
+                    "org": "group-mobe-dev"
                   },
                   {
-                    "org": "group-mobe-dev",
-                    "user": "a:b"
+                    "org": "group-missing"
                   },
                   {
-                    "org": "group-missing",
-                    "user": "user:bob@example"
-                  },
-                  {
-                    "org": "group-mobe-dev",
-                    "user": "user:bob@example"
+                    "org": "group-mobe-dev"
                   }
                 ],
                 "properties": {
                   "org": {
                     "minLength": 1,
                     "type": "string"
-                  },
-                  "user": {
-                    "minLength": 1,
-                    "type": "string"
                   }
                 },
                 "required": [
-                  "org",
-                  "user"
+                  "org"
                 ],
                 "type": "object"
               }
@@ -68403,56 +68470,17 @@
                   "additionalProperties": false,
                   "examples": [
                     {
-                      "aclMember": {
-                        "mode": "ro",
-                        "spaceId": "space-mobe-dev-acl",
-                        "user": "user:bob@example"
-                      },
                       "aclSpaceId": "space-mobe-dev-acl",
-                      "command": "mobe org join 'mobe://join#v2.example-payload'",
-                      "deepLink": "mobe://join#v2.example-payload",
+                      "command": "mobe org join 'mobe://join#v3.example-payload'",
+                      "deepLink": "mobe://join#v3.example-payload",
                       "expiresAt": "2026-11-02T10:30:00Z",
-                      "invite": "mobe-invite:v2:example-payload",
-                      "link": "mobe://join#v2.example-payload",
-                      "member": {
-                        "mode": "rw",
-                        "spaceId": "space-mobe-dev",
-                        "user": "user:bob@example"
-                      },
+                      "invite": "mobe-invite:v3:example-payload",
+                      "link": "mobe://join#v3.example-payload",
                       "org": "group-mobe-dev",
-                      "short": null,
-                      "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN",
-                      "spaceId": "space-mobe-dev",
-                      "user": "user:bob@example"
+                      "spaceId": "space-mobe-dev"
                     }
                   ],
                   "properties": {
-                    "aclMember": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "mode": {
-                          "enum": [
-                            "ro",
-                            "rw"
-                          ],
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "user": {
-                          "minLength": 1,
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "spaceId",
-                        "user",
-                        "mode"
-                      ],
-                      "type": "object"
-                    },
                     "aclSpaceId": {
                       "minLength": 1,
                       "type": "string"
@@ -68477,71 +68505,11 @@
                       "minLength": 1,
                       "type": "string"
                     },
-                    "member": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "mode": {
-                          "enum": [
-                            "ro",
-                            "rw"
-                          ],
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "user": {
-                          "minLength": 1,
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "spaceId",
-                        "user",
-                        "mode"
-                      ],
-                      "type": "object"
-                    },
                     "org": {
                       "minLength": 1,
                       "type": "string"
                     },
-                    "short": {
-                      "minLength": 1,
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "shortLinkReason": {
-                      "enum": [
-                        null,
-                        "SHORT_LINK_NOT_LOGGED_IN",
-                        "SHORT_LINK_RELOGIN_REQUIRED",
-                        "SHORT_LINK_TIMEOUT",
-                        "SHORT_LINK_TOO_LARGE",
-                        "SHORT_LINK_TARGET_MISMATCH",
-                        "SHORT_LINK_REDIRECT_REFUSED",
-                        "SHORT_LINK_FAILED",
-                        "SHORT_LINK_REFUSED",
-                        "SHORT_LINK_UNREACHABLE",
-                        "SHORT_LINK_INVALID_ANSWER",
-                        "SHORT_LINK_IDENTITY_BUSY",
-                        "SHORT_LINK_ISSUER_UNAVAILABLE",
-                        "SHORT_LINK_ISSUER_MISMATCH",
-                        "SHORT_LINK_IDENTITY_CHANGED"
-                      ],
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
                     "spaceId": {
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "user": {
                       "minLength": 1,
                       "type": "string"
                     }
@@ -68550,16 +68518,11 @@
                     "org",
                     "spaceId",
                     "aclSpaceId",
-                    "user",
                     "link",
                     "deepLink",
                     "command",
                     "invite",
-                    "expiresAt",
-                    "member",
-                    "aclMember",
-                    "short",
-                    "shortLinkReason"
+                    "expiresAt"
                   ],
                   "type": "object"
                 }
@@ -68871,60 +68834,34 @@
         },
         "x-mobe-examples": [
           {
-            "description": "one invite with the https, deep-link and token forms",
+            "description": "one recipient-free invitation with its join command",
             "kind": "success",
             "name": "invite-created",
             "params": {
-              "org": "group-mobe-dev",
-              "user": "user:bob@example"
+              "org": "group-mobe-dev"
             },
             "result": {
-              "aclMember": {
-                "mode": "ro",
-                "spaceId": "space-mobe-dev-acl",
-                "user": "user:bob@example"
-              },
               "aclSpaceId": "space-mobe-dev-acl",
-              "command": "mobe org join 'mobe://join#v2.example-payload'",
-              "deepLink": "mobe://join#v2.example-payload",
+              "command": "mobe org join 'mobe://join#v3.example-payload'",
+              "deepLink": "mobe://join#v3.example-payload",
               "expiresAt": "2026-11-02T10:30:00Z",
-              "invite": "mobe-invite:v2:example-payload",
-              "link": "mobe://join#v2.example-payload",
-              "member": {
-                "mode": "rw",
-                "spaceId": "space-mobe-dev",
-                "user": "user:bob@example"
-              },
+              "invite": "mobe-invite:v3:example-payload",
+              "link": "mobe://join#v3.example-payload",
               "org": "group-mobe-dev",
-              "short": null,
-              "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN",
-              "spaceId": "space-mobe-dev",
-              "user": "user:bob@example"
+              "spaceId": "space-mobe-dev"
             }
           },
           {
-            "description": "user is required alongside org",
+            "description": "only the organization is accepted when issuing a link",
             "error": {
               "code": "INVALID_ARGUMENT",
-              "message": "user must be a non-empty string"
+              "message": "unexpected parameter: user"
             },
             "kind": "invalid-params",
-            "name": "user-missing",
-            "params": {
-              "org": "group-mobe-dev"
-            }
-          },
-          {
-            "description": "a user:<owner> URI may not carry another colon",
-            "error": {
-              "code": "INVALID_ARGUMENT",
-              "message": "user identity owner must not contain ':'"
-            },
-            "kind": "semantic-param-error",
-            "name": "user-not-a-user-uri",
+            "name": "recipient-field-rejected",
             "params": {
               "org": "group-mobe-dev",
-              "user": "a:b"
+              "user": "user:bob@example"
             }
           },
           {
@@ -68936,8 +68873,7 @@
             "kind": "domain-error",
             "name": "policy-denies-missing-org",
             "params": {
-              "org": "group-missing",
-              "user": "user:bob@example"
+              "org": "group-missing"
             }
           },
           {
@@ -68949,8 +68885,7 @@
             "kind": "domain-error",
             "name": "address-not-written",
             "params": {
-              "org": "group-mobe-dev",
-              "user": "user:bob@example"
+              "org": "group-mobe-dev"
             }
           }
         ],
@@ -68977,28 +68912,28 @@
                   "description": "the standard four-step bootstrap ran in order",
                   "summary": "all-steps-executed",
                   "value": {
-                    "link": "mobe://join#v2.example-payload"
+                    "link": "mobe://join#v3.example-payload"
                   }
                 },
                 "expired-link": {
                   "description": "an otherwise valid link whose expiry passed",
                   "summary": "expired-link",
                   "value": {
-                    "link": "mobe://join#v2.expired-payload"
+                    "link": "mobe://join#v3.expired-payload"
                   }
                 },
                 "holder-offline": {
                   "description": "no other holder of the space answered within the join budget",
                   "summary": "holder-offline",
                   "value": {
-                    "link": "mobe://join#v2.example-payload"
+                    "link": "mobe://join#v3.example-payload"
                   }
                 },
                 "malformed-link": {
                   "description": "an https URL without the /join path is not an invite",
                   "summary": "malformed-link",
                   "value": {
-                    "link": "https://invite.example.org/wrong#v2.abc"
+                    "link": "https://invite.example.org/wrong#v3.abc"
                   }
                 }
               },
@@ -69006,16 +68941,16 @@
                 "additionalProperties": false,
                 "examples": [
                   {
-                    "link": "mobe://join#v2.example-payload"
+                    "link": "mobe://join#v3.example-payload"
                   },
                   {
-                    "link": "https://invite.example.org/wrong#v2.abc"
+                    "link": "https://invite.example.org/wrong#v3.abc"
                   },
                   {
-                    "link": "mobe://join#v2.expired-payload"
+                    "link": "mobe://join#v3.expired-payload"
                   },
                   {
-                    "link": "mobe://join#v2.example-payload"
+                    "link": "mobe://join#v3.example-payload"
                   }
                 ],
                 "properties": {
@@ -69232,6 +69167,22 @@
                       "properties": {
                         "code": {
                           "const": "INVITE_INVALID"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MEMBER_CONFLICT"
                         },
                         "message": {
                           "type": "string"
@@ -69698,7 +69649,7 @@
             "kind": "success",
             "name": "all-steps-executed",
             "params": {
-              "link": "mobe://join#v2.example-payload"
+              "link": "mobe://join#v3.example-payload"
             },
             "result": {
               "org": "group-mobe-dev",
@@ -69746,7 +69697,7 @@
             "kind": "domain-error",
             "name": "malformed-link",
             "params": {
-              "link": "https://invite.example.org/wrong#v2.abc"
+              "link": "https://invite.example.org/wrong#v3.abc"
             }
           },
           {
@@ -69758,7 +69709,7 @@
             "kind": "domain-error",
             "name": "expired-link",
             "params": {
-              "link": "mobe://join#v2.expired-payload"
+              "link": "mobe://join#v3.expired-payload"
             }
           },
           {
@@ -69773,7 +69724,7 @@
             "kind": "domain-error",
             "name": "holder-offline",
             "params": {
-              "link": "mobe://join#v2.example-payload"
+              "link": "mobe://join#v3.example-payload"
             }
           }
         ],
@@ -80213,6 +80164,50 @@
                         "message"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "enum": [
+                                "orgfs.invite",
+                                "orgfs.remove_member"
+                              ],
+                              "type": "string"
+                            },
+                            "org": {
+                              "type": "string"
+                            },
+                            "use": {
+                              "enum": [
+                                "org.invite",
+                                "org.remove"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "org",
+                            "use"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -88701,6 +88696,50 @@
                             "spaceId",
                             "reason",
                             "guide"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "enum": [
+                                "orgfs.invite",
+                                "orgfs.remove_member"
+                              ],
+                              "type": "string"
+                            },
+                            "org": {
+                              "type": "string"
+                            },
+                            "use": {
+                              "enum": [
+                                "org.invite",
+                                "org.remove"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "org",
+                            "use"
                           ],
                           "type": "object"
                         },
@@ -109341,11 +109380,6 @@
           "description": "No agent with that name is registered on this machine."
         },
         {
-          "code": "USER_AGENT_IMMUTABLE",
-          "dataSchema": null,
-          "description": "The named agent is the owner's user agent and the caller is not the host local operator, who alone reads its cell."
-        },
-        {
           "code": "AGENT_ERROR",
           "dataSchema": null,
           "description": "The local agent registry could not be read; no data payload."
@@ -109841,11 +109875,6 @@
             "type": "object"
           },
           "description": "Parameters or cell structure are invalid, immutable fields were supplied, the update changes the owner's user agent cell outside its adapter members, their adapter and user connections, or expectedRevision conflicts with current revision (data carries expected/current)."
-        },
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": "Only the host local operator may update an agent cell."
         },
         {
           "code": "AGENT_NOT_FOUND",
@@ -126800,6 +126829,88 @@
             "type": "object"
           },
           "description": "The Pi connection/session precondition refused this start without credential fallback."
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "dependentRequired": {
+              "phase": [
+                "reason"
+              ],
+              "reason": [
+                "phase"
+              ]
+            },
+            "properties": {
+              "phase": {
+                "const": "admission"
+              },
+              "reason": {
+                "const": "gateway-unavailable"
+              },
+              "restoreError": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "const": "RESUME_AGENT_RESTORE_FAILED"
+                  },
+                  "message": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "description": "The model gateway refused admission of this gateway-bound launch; nothing started."
+        },
+        {
+          "code": "TARGET_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "dependentRequired": {
+              "phase": [
+                "reason"
+              ],
+              "reason": [
+                "phase"
+              ]
+            },
+            "properties": {
+              "phase": {
+                "const": "admission"
+              },
+              "reason": {
+                "const": "model-not-found"
+              },
+              "restoreError": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "const": "RESUME_AGENT_RESTORE_FAILED"
+                  },
+                  "message": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "description": "The model gateway refused admission of this gateway-bound launch; nothing started."
         },
         {
           "code": "USER_AGENT_IMMUTABLE",
@@ -155319,7 +155430,12 @@
         {
           "code": "INVITE_INVALID",
           "dataSchema": null,
-          "description": "the invitation is invalid for the signed-in user"
+          "description": "the invitation is invalid or was issued with a recipient on v2"
+        },
+        {
+          "code": "MEMBER_CONFLICT",
+          "dataSchema": null,
+          "description": "the claimed user already belongs to the organization"
         },
         {
           "code": "INVITE_CONSUMED",
@@ -155563,7 +155679,7 @@
           "kind": "success",
           "name": "bootstrap-complete",
           "params": {
-            "link": "mobe-invite:v2:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiOTk5OS0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6MjUzMzcwNzY0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwib3duZXIiOiJib2IiLCJ0YWlsbmV0SWQiOiJzcGFjZS1tb2JlLWRldiIsInRva2VuIjoic3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3NzcyIsInZlcnNpb24iOjJ9LCJ0b2tlbiI6InN5bnRoZXRpYy1leGFtcGxlIiwid29ya2Zsb3dTaGEyNTYiOiJmNWZmNzQ1MDkyNTMxNjUyNTZiMzllMDlkYTJiNmFhZWM3NWFmOTJlNzRlZWQ4NzZlOTEzYTE4YTgyMTY5MmRjIiwid29ya2Zsb3dZYW1sIjoic3RlcHM6XG4tIGtpbmQ6IGNvbm5lY3QtaW52aXRlclxuLSBraW5kOiBqb2luLW9yZ1xuLSBraW5kOiByZWdpc3Rlci1kZXZpY2Vcbi0ga2luZDogY29ubmVjdC1tZW1iZXJzXG52ZXJzaW9uOiAxXG4ifQ"
+            "link": "mobe-invite:v3:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiOTk5OS0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6MjUzMzcwNzY0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwidGFpbG5ldElkIjoic3BhY2UtbW9iZS1kZXYiLCJ0b2tlbiI6InNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3MiLCJ2ZXJzaW9uIjozfSwidG9rZW4iOiJzeW50aGV0aWMtZXhhbXBsZSIsIndvcmtmbG93U2hhMjU2IjoiZjVmZjc0NTA5MjUzMTY1MjU2YjM5ZTA5ZGEyYjZhYWVjNzVhZjkyZTc0ZWVkODc2ZTkxM2ExOGE4MjE2OTJkYyIsIndvcmtmbG93WWFtbCI6InN0ZXBzOlxuLSBraW5kOiBjb25uZWN0LWludml0ZXJcbi0ga2luZDogam9pbi1vcmdcbi0ga2luZDogcmVnaXN0ZXItZGV2aWNlXG4tIGtpbmQ6IGNvbm5lY3QtbWVtYmVyc1xudmVyc2lvbjogMVxuIn0"
           },
           "result": {
             "org": "group-mobe-dev",
@@ -155613,7 +155729,7 @@
           "kind": "domain-error",
           "name": "expired-invite",
           "params": {
-            "link": "mobe-invite:v2:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiMjAwMC0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6OTQ2Njg0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwib3duZXIiOiJib2IiLCJ0YWlsbmV0SWQiOiJzcGFjZS1tb2JlLWRldiIsInRva2VuIjoic3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3NzcyIsInZlcnNpb24iOjJ9LCJ0b2tlbiI6InN5bnRoZXRpYy1leGFtcGxlIiwid29ya2Zsb3dTaGEyNTYiOiJmNWZmNzQ1MDkyNTMxNjUyNTZiMzllMDlkYTJiNmFhZWM3NWFmOTJlNzRlZWQ4NzZlOTEzYTE4YTgyMTY5MmRjIiwid29ya2Zsb3dZYW1sIjoic3RlcHM6XG4tIGtpbmQ6IGNvbm5lY3QtaW52aXRlclxuLSBraW5kOiBqb2luLW9yZ1xuLSBraW5kOiByZWdpc3Rlci1kZXZpY2Vcbi0ga2luZDogY29ubmVjdC1tZW1iZXJzXG52ZXJzaW9uOiAxXG4ifQ"
+            "link": "mobe-invite:v3:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiMjAwMC0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6OTQ2Njg0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwidGFpbG5ldElkIjoic3BhY2UtbW9iZS1kZXYiLCJ0b2tlbiI6InNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3MiLCJ2ZXJzaW9uIjozfSwidG9rZW4iOiJzeW50aGV0aWMtZXhhbXBsZSIsIndvcmtmbG93U2hhMjU2IjoiZjVmZjc0NTA5MjUzMTY1MjU2YjM5ZTA5ZGEyYjZhYWVjNzVhZjkyZTc0ZWVkODc2ZTkxM2ExOGE4MjE2OTJkYyIsIndvcmtmbG93WWFtbCI6InN0ZXBzOlxuLSBraW5kOiBjb25uZWN0LWludml0ZXJcbi0ga2luZDogam9pbi1vcmdcbi0ga2luZDogcmVnaXN0ZXItZGV2aWNlXG4tIGtpbmQ6IGNvbm5lY3QtbWVtYmVyc1xudmVyc2lvbjogMVxuIn0"
           }
         }
       ]
@@ -156275,47 +156391,16 @@
           "org": {
             "minLength": 1,
             "type": "string"
-          },
-          "user": {
-            "minLength": 1,
-            "type": "string"
           }
         },
         "required": [
-          "org",
-          "user"
+          "org"
         ],
         "type": "object"
       },
       "resultSchema": {
         "additionalProperties": false,
         "properties": {
-          "aclMember": {
-            "additionalProperties": false,
-            "properties": {
-              "mode": {
-                "enum": [
-                  "ro",
-                  "rw"
-                ],
-                "type": "string"
-              },
-              "spaceId": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "user": {
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "spaceId",
-              "user",
-              "mode"
-            ],
-            "type": "object"
-          },
           "aclSpaceId": {
             "minLength": 1,
             "type": "string"
@@ -156340,71 +156425,11 @@
             "minLength": 1,
             "type": "string"
           },
-          "member": {
-            "additionalProperties": false,
-            "properties": {
-              "mode": {
-                "enum": [
-                  "ro",
-                  "rw"
-                ],
-                "type": "string"
-              },
-              "spaceId": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "user": {
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "spaceId",
-              "user",
-              "mode"
-            ],
-            "type": "object"
-          },
           "org": {
             "minLength": 1,
             "type": "string"
           },
-          "short": {
-            "minLength": 1,
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "shortLinkReason": {
-            "enum": [
-              null,
-              "SHORT_LINK_NOT_LOGGED_IN",
-              "SHORT_LINK_RELOGIN_REQUIRED",
-              "SHORT_LINK_TIMEOUT",
-              "SHORT_LINK_TOO_LARGE",
-              "SHORT_LINK_TARGET_MISMATCH",
-              "SHORT_LINK_REDIRECT_REFUSED",
-              "SHORT_LINK_FAILED",
-              "SHORT_LINK_REFUSED",
-              "SHORT_LINK_UNREACHABLE",
-              "SHORT_LINK_INVALID_ANSWER",
-              "SHORT_LINK_IDENTITY_BUSY",
-              "SHORT_LINK_ISSUER_UNAVAILABLE",
-              "SHORT_LINK_ISSUER_MISMATCH",
-              "SHORT_LINK_IDENTITY_CHANGED"
-            ],
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "spaceId": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "user": {
             "minLength": 1,
             "type": "string"
           }
@@ -156413,16 +156438,11 @@
           "org",
           "spaceId",
           "aclSpaceId",
-          "user",
           "link",
           "deepLink",
           "command",
           "invite",
-          "expiresAt",
-          "member",
-          "aclMember",
-          "short",
-          "shortLinkReason"
+          "expiresAt"
         ],
         "type": "object"
       },
@@ -156432,60 +156452,34 @@
       },
       "x-mobe-examples": [
         {
-          "description": "one invite with the https, deep-link and token forms",
+          "description": "one recipient-free invitation with its join command",
           "kind": "success",
           "name": "invite-created",
           "params": {
-            "org": "group-mobe-dev",
-            "user": "user:bob@example"
+            "org": "group-mobe-dev"
           },
           "result": {
-            "aclMember": {
-              "mode": "ro",
-              "spaceId": "space-mobe-dev-acl",
-              "user": "user:bob@example"
-            },
             "aclSpaceId": "space-mobe-dev-acl",
-            "command": "mobe org join 'mobe://join#v2.example-payload'",
-            "deepLink": "mobe://join#v2.example-payload",
+            "command": "mobe org join 'mobe://join#v3.example-payload'",
+            "deepLink": "mobe://join#v3.example-payload",
             "expiresAt": "2026-11-02T10:30:00Z",
-            "invite": "mobe-invite:v2:example-payload",
-            "link": "mobe://join#v2.example-payload",
-            "member": {
-              "mode": "rw",
-              "spaceId": "space-mobe-dev",
-              "user": "user:bob@example"
-            },
+            "invite": "mobe-invite:v3:example-payload",
+            "link": "mobe://join#v3.example-payload",
             "org": "group-mobe-dev",
-            "short": null,
-            "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN",
-            "spaceId": "space-mobe-dev",
-            "user": "user:bob@example"
+            "spaceId": "space-mobe-dev"
           }
         },
         {
-          "description": "user is required alongside org",
+          "description": "only the organization is accepted when issuing a link",
           "error": {
             "code": "INVALID_ARGUMENT",
-            "message": "user must be a non-empty string"
+            "message": "unexpected parameter: user"
           },
           "kind": "invalid-params",
-          "name": "user-missing",
-          "params": {
-            "org": "group-mobe-dev"
-          }
-        },
-        {
-          "description": "a user:<owner> URI may not carry another colon",
-          "error": {
-            "code": "INVALID_ARGUMENT",
-            "message": "user identity owner must not contain ':'"
-          },
-          "kind": "semantic-param-error",
-          "name": "user-not-a-user-uri",
+          "name": "recipient-field-rejected",
           "params": {
             "org": "group-mobe-dev",
-            "user": "a:b"
+            "user": "user:bob@example"
           }
         },
         {
@@ -156497,8 +156491,7 @@
           "kind": "domain-error",
           "name": "policy-denies-missing-org",
           "params": {
-            "org": "group-missing",
-            "user": "user:bob@example"
+            "org": "group-missing"
           }
         },
         {
@@ -156510,8 +156503,7 @@
           "kind": "domain-error",
           "name": "address-not-written",
           "params": {
-            "org": "group-mobe-dev",
-            "user": "user:bob@example"
+            "org": "group-mobe-dev"
           }
         }
       ]
@@ -156563,7 +156555,12 @@
         {
           "code": "INVITE_INVALID",
           "dataSchema": null,
-          "description": "the invitation is invalid for the signed-in user"
+          "description": "the invitation is invalid or was issued with a recipient on v2"
+        },
+        {
+          "code": "MEMBER_CONFLICT",
+          "dataSchema": null,
+          "description": "the claimed user already belongs to the organization"
         },
         {
           "code": "INVITE_CONSUMED",
@@ -156925,7 +156922,7 @@
           "kind": "success",
           "name": "all-steps-executed",
           "params": {
-            "link": "mobe://join#v2.example-payload"
+            "link": "mobe://join#v3.example-payload"
           },
           "result": {
             "org": "group-mobe-dev",
@@ -156973,7 +156970,7 @@
           "kind": "domain-error",
           "name": "malformed-link",
           "params": {
-            "link": "https://invite.example.org/wrong#v2.abc"
+            "link": "https://invite.example.org/wrong#v3.abc"
           }
         },
         {
@@ -156985,7 +156982,7 @@
           "kind": "domain-error",
           "name": "expired-link",
           "params": {
-            "link": "mobe://join#v2.expired-payload"
+            "link": "mobe://join#v3.expired-payload"
           }
         },
         {
@@ -157000,7 +156997,7 @@
           "kind": "domain-error",
           "name": "holder-offline",
           "params": {
-            "link": "mobe://join#v2.example-payload"
+            "link": "mobe://join#v3.example-payload"
           }
         }
       ]
@@ -163850,6 +163847,38 @@
             "type": "object"
           },
           "description": "the space is stored in a layout this daemon does not open; see guide"
+        },
+        {
+          "code": "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "enum": [
+                  "orgfs.invite",
+                  "orgfs.remove_member"
+                ],
+                "type": "string"
+              },
+              "org": {
+                "type": "string"
+              },
+              "use": {
+                "enum": [
+                  "org.invite",
+                  "org.remove"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "method",
+              "org",
+              "use"
+            ],
+            "type": "object"
+          },
+          "description": "an org directory space changes members only through the org method named in use"
         }
       ],
       "httpBinding": {
@@ -169298,6 +169327,38 @@
             "type": "object"
           },
           "description": "the space is stored in a layout this daemon does not open; see guide"
+        },
+        {
+          "code": "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "enum": [
+                  "orgfs.invite",
+                  "orgfs.remove_member"
+                ],
+                "type": "string"
+              },
+              "org": {
+                "type": "string"
+              },
+              "use": {
+                "enum": [
+                  "org.invite",
+                  "org.remove"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "method",
+              "org",
+              "use"
+            ],
+            "type": "object"
+          },
+          "description": "an org directory space changes members only through the org method named in use"
         }
       ],
       "httpBinding": {
@@ -180327,202 +180388,6 @@
           }
         }
       ]
-    },
-    {
-      "audience": [
-        "local-operator",
-        "bound-agent"
-      ],
-      "confirmation": "none",
-      "errors": [
-        {
-          "code": "INVALID_ARGUMENT",
-          "dataSchema": null,
-          "description": "payload, session or ledger fence rejected the report"
-        },
-        {
-          "code": "STALE_SESSION",
-          "dataSchema": null,
-          "description": "no current interactive session owns this actor"
-        },
-        {
-          "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": "a newer session owns the actor, or it was retired"
-        },
-        {
-          "code": "INVALID_CHANNEL_LEASE",
-          "dataSchema": null,
-          "description": "the lease does not match the registered session"
-        },
-        {
-          "code": "CHANNEL_LIVENESS_UNAVAILABLE",
-          "dataSchema": null,
-          "description": "a lease-backed session has no operational lease"
-        }
-      ],
-      "httpBinding": null,
-      "httpExposed": false,
-      "idempotency": {
-        "keyField": null,
-        "mode": "safe",
-        "scope": "current-run-observation"
-      },
-      "mode": "unary",
-      "mutates": false,
-      "name": "session.turn.refresh",
-      "owner": "daemon.sessions",
-      "paramsSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "actor": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "capabilities": {
-            "additionalProperties": false,
-            "properties": {
-              "permissionWait": {
-                "type": "boolean"
-              },
-              "preparation": {
-                "type": "boolean"
-              },
-              "producerActivity": {
-                "type": "boolean"
-              },
-              "wholeSessionTurns": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "wholeSessionTurns",
-              "preparation",
-              "permissionWait",
-              "producerActivity"
-            ],
-            "type": "object"
-          },
-          "channelLeaseToken": {
-            "maxLength": 256,
-            "minLength": 32,
-            "type": "string"
-          },
-          "daemonEpoch": {
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
-          },
-          "openRuns": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "elapsedMs": {
-                  "maximum": 604800000,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "phase": {
-                  "enum": [
-                    "prepared",
-                    "executing"
-                  ],
-                  "type": "string"
-                },
-                "reportId": {
-                  "maxLength": 128,
-                  "minLength": 1,
-                  "type": "string"
-                }
-              },
-              "required": [
-                "reportId",
-                "phase"
-              ],
-              "type": "object"
-            },
-            "maxItems": 64,
-            "type": "array"
-          },
-          "producerEpoch": {
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
-          },
-          "schemaVersion": {
-            "enum": [
-              1
-            ],
-            "type": "integer"
-          },
-          "seq": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "sessionRef": {
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "actor",
-          "sessionRef",
-          "schemaVersion",
-          "producerEpoch",
-          "seq",
-          "openRuns",
-          "capabilities"
-        ],
-        "type": "object"
-      },
-      "resultSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "applied": {
-            "type": "boolean"
-          },
-          "observationGapCleared": {
-            "type": "boolean"
-          },
-          "ok": {
-            "const": true
-          },
-          "refreshedAtMs": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "rejectionReason": {
-            "enum": [
-              null,
-              "retired_producer",
-              "producer_history_exhausted",
-              "stale_sequence",
-              "mount_unavailable",
-              "stale_daemon_epoch"
-            ]
-          },
-          "resyncCleared": {
-            "type": "boolean"
-          },
-          "schemaVersion": {
-            "enum": [
-              1
-            ],
-            "type": "integer"
-          }
-        },
-        "required": [
-          "ok",
-          "schemaVersion",
-          "refreshedAtMs",
-          "applied",
-          "resyncCleared",
-          "observationGapCleared",
-          "rejectionReason"
-        ],
-        "type": "object"
-      },
-      "retry": "safe"
     },
     {
       "audience": [

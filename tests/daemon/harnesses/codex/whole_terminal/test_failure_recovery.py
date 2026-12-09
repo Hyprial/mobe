@@ -210,22 +210,25 @@ def test_adoption_failure_is_redriven_even_if_turn_ends_before_retry():
 
 
 def test_coverage_publishes_gap_even_after_fast_reconnect_and_retries_failed_refresh():
+    """A coverage gap is published as a private member refresh, retried after a failure."""
+
     carrier = object.__new__(CodexInteractiveCarrier)
     carrier.actor = "test-actor"
     carrier.session_ref = THREAD_ID
     carrier._whole_terminal = SimpleNamespace(subscribed=True, coverage_gaps=1)
     carrier._declared_turn_coverage = "whole-session"
     carrier._declared_coverage_gaps = 0
+    carrier._store = SimpleNamespace(open_native_turns=lambda actor, ref: (), load=lambda actor, ref: ())
     records = []
     failing = True
 
-    def request(method, params):
+    def refresh(whole, known):
         if failing:
             raise ConnectionError("daemon unavailable")
-        records.append((method, params["turnCoverage"]))
+        records.append((whole, known))
         return {"ok": True}
 
-    carrier.daemon_request = request
+    carrier._member = SimpleNamespace(refresh=refresh)
     with pytest.raises(ConnectionError):
         carrier._sync_turn_coverage()
     assert carrier._declared_turn_coverage == "whole-session"
@@ -233,7 +236,4 @@ def test_coverage_publishes_gap_even_after_fast_reconnect_and_retries_failed_ref
     failing = False
     carrier._sync_turn_coverage()
     carrier._sync_turn_coverage()
-    assert records == [
-        ("session.refresh", "carrier-deliveries"),
-        ("session.refresh", "whole-session"),
-    ]
+    assert records == [(False, set()), (True, set())]

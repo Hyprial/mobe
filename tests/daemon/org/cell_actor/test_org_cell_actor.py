@@ -47,7 +47,10 @@ from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRunti
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, address_path, write_device_record
 from mobe.kernel import ActorCell, AdmissionResult, DaemonRequestError, atomic_json_write, keyed_cell_id
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
-from tests.daemon.org.cell_actor.replica_support import link_replicas
+from tests.daemon.org.cell_actor.replica_support import (
+    link_replicas,
+    seat_orgfs_member,
+)
 from tests.support.tailnet_membership import (
     FakeMembershipSidecar,
     confirm_ipc_removal,
@@ -98,6 +101,8 @@ class _OrgApp:
             owner=owner, device_id=node_id, now_ms=None
         )
         self._forwarding_supervisor.endpoints = lambda: None
+        if isinstance(self._forwarding_supervisor, FakeMembershipSidecar):
+            self._forwarding_supervisor.set_member_admission_source(self._admit_member_request)
         self._actor_hosts = ActorHostRegistry()
         self.agents = SimpleNamespace(list=lambda: ())
         self.events: list[tuple[str, str, dict[str, Any]]] = []
@@ -115,6 +120,12 @@ class _OrgApp:
         address_path(self.mobe_home).write_text(
             f"tcp://127.0.0.1:{7447 if node_id == 'node-a' else 7448}#psk-{node_id}",
             encoding="utf-8",
+        )
+
+    def _admit_member_request(self, request: dict[str, Any]) -> str:
+        return _ForwardingOpsMixin._admit_org_member(
+            self, request["tailnetId"], request["spaceId"], request["inviteId"],
+            request["owner"], request["deviceId"], request["peer"],
         )
 
     def _require_orgfs_runtime(self) -> Any:
@@ -196,7 +207,12 @@ def test_owner_org_cell_actor_writes_and_updates_org_cell_roster(tmp_path: Path)
         assert roster.source == "org-cell"
         assert {member.username for member in roster.members} == {ALICE_OWNER}
 
-        ipc_org_invite(app, {"org": "group-acme", "user": f"user:{BOB_OWNER}"})
+        seat_orgfs_member(
+            app._require_orgfs_runtime().facade,
+            space_id,
+            created["aclSpaceId"],
+            f"user:{BOB_OWNER}",
+        )
         assert {member.username for member in actor.roster().members} == {ALICE_OWNER, BOB_OWNER}
         removed = confirm_ipc_removal(
             ipc_org_remove,
@@ -279,7 +295,7 @@ def test_member_machine_org_cell_actor_is_readonly_and_does_not_hold_cells_for_o
     )
     try:
         space_id = ipc_org_create(alice_app, {"org": "group-acme"})["spaceId"]
-        invited = ipc_org_invite(alice_app, {"org": "group-acme", "user": f"user:{BOB_OWNER}"})
+        invited = ipc_org_invite(alice_app, {"org": "group-acme"})
 
         link_replicas(alice_app, bob_app)
 
@@ -362,7 +378,7 @@ def joined_org(tmp_path: Path):
     try:
         org = "group-acme"
         space_id = ipc_org_create(alice_app, {"org": org})["spaceId"]
-        link = ipc_org_invite(alice_app, {"org": org, "user": f"user:{BOB_OWNER}"})["link"]
+        link = ipc_org_invite(alice_app, {"org": org})["link"]
         link_replicas(alice_app, bob_app)
         ipc_org_join(bob_app, {"link": link})
         yield alice_app, bob_app, org, space_id
@@ -394,7 +410,7 @@ def test_confirmed_leave_waits_for_native_retirement(joined_org, monkeypatch, ou
     if deferred:
         monkeypatch.setattr(actor, "_stop_timeout_s", 0.15)
         monkeypatch.setattr(actor_registry, "DEFAULT_STOP_TIMEOUT_S", 0.2)
-        retry_link = ipc_org_invite(inviter, {"org": org, "user": BOB_OWNER})["link"]
+        retry_link = ipc_org_invite(inviter, {"org": org})["link"]
 
     class PausedCompletion(Event):
         def set(self):
@@ -835,7 +851,7 @@ class _Actor:
             self.release.wait(2)
             return self.service.repair("group-acme", apply=apply)
 
-    def org_invite(self, _user: str) -> dict[str, Any]:
+    def org_invite(self) -> dict[str, Any]:
         with self.lock:
             self.service.revision += 1
             self.service.calls.append(("invite:group-acme", self.service.revision))
@@ -883,7 +899,7 @@ def test_leave_maintenance_and_org_mutation_share_actor_barrier(
 
     def mutation() -> dict[str, Any]:
         start.wait()
-        actor.org_invite("user:bob@example")
+        actor.org_invite()
         return {"ok": True}
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -914,7 +930,10 @@ def test_bulk_repair_and_org_mutation_share_actor_barrier(
 
     def org_mutation() -> None:
         start.wait()
-        getattr(actor, mutation)("user:bob@example")
+        if mutation == "org_invite":
+            actor.org_invite()
+        else:
+            actor.org_remove("user:bob@example")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         repair_future = pool.submit(repair)

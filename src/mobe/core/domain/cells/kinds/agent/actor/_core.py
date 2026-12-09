@@ -95,7 +95,6 @@ class _AgentGeneration(_GenerationDispatchMixin, _GenerationOpsMixin):
     version: _Version
     projection: _AgentProjectionState
     command_costs: CallCostCounters | None = None
-    session_originated: Callable[[str], bool] | None = None
     home_effects: AgentHomeEffectLane | None = None
     pending_home: dict[
         tuple[str, int], _PendingHomeMutation | _PendingHomeAccess
@@ -123,11 +122,9 @@ class AgentActor(_AgentReadQueriesMixin):
         liveness: AgentLiveness | None = None,
         desired_state: _DesiredStatePort | None = None,
         worker_running: Callable[..., bool | None] | None = None,
-        interactive_process_alive: Callable[[str], bool | None] | None = None,
         clock: Callable[[], float] | None = None,
         mailbox_capacity: int = 128,
         actor_host=None,
-        session_originated: Callable[[str], bool] | None = None,
         home_runtime_preparers: Mapping[str, HomeRuntimePreparer | None] | None = None,
         home_notice_reporter: Callable[[AgentRuntimeContext], None] | None = None,
     ) -> None:
@@ -135,14 +132,12 @@ class AgentActor(_AgentReadQueriesMixin):
             raise ValueError("agent actor requires an actor host")
         self._registry = registry
         self._command_costs = CallCostCounters(_AGENT_COST_KEYS, wall=False)
-        self._session_originated = session_originated
         self._home_runtime_preparers = home_runtime_preparers
         self._home_notice_reporter = home_notice_reporter
         self._machine = registry.machine
         self._liveness = liveness or AgentLiveness(
             node_id=registry.machine,
             worker_running=worker_running,
-            interactive_process_alive=interactive_process_alive,
             clock=clock if clock is not None else time.monotonic,
         )
         self._desired_state = desired_state
@@ -206,7 +201,6 @@ class AgentActor(_AgentReadQueriesMixin):
                 version=self._version,
                 projection=self._projection,
                 command_costs=self._command_costs,
-                session_originated=self._session_originated,
                 home_effects=self._home_effects,
                 pending_home=self._pending_home,
                 complete_home_call=self._complete_home_call,
@@ -686,6 +680,12 @@ class AgentActor(_AgentReadQueriesMixin):
     def read_session_ref_retired(self, actor: str, session_ref: str) -> bool:
         return self._registry.is_session_ref_retired(actor, session_ref)
 
+    def read_session_ref_history(self, actor: str, entity_token: str) -> tuple[str, ...]:
+        return self._registry.session_ref_history(actor, entity_token)
+
+    def read_retired_session_ref_reason(self, actor: str, session_ref: str) -> str | None:
+        return self._registry.retired_session_ref_reason(actor, session_ref)
+
     def prepare_workspace(self, actor: str) -> str:
         result = self._call_home_access(
             _PrepareWorkspaceCommand(uuid4().hex, actor)
@@ -882,25 +882,5 @@ class AgentActor(_AgentReadQueriesMixin):
                 harness=str(spec.harness),
                 runtime="headless" if getattr(spec, "headless", True) else RUNTIME_INTERACTIVE,
                 session_id=getattr(spec, "session_ref", None),
-            )
-        sessions = getattr(state, "interactive_sessions", ())
-        for session in sessions:
-            agent = self._registry.get(str(getattr(session, "actor", "")))
-            if agent is None:
-                continue
-            runtime = str(getattr(session, "runtime", "") or "")
-            source = str(getattr(session, "source", "") or "")
-            harness = (
-                runtime.split("_", 1)[0]
-                if runtime
-                else source.split("-", 1)[0]
-                if source
-                else "claude"
-            )
-            self._liveness.bind(
-                agent.uri,
-                harness=harness,
-                runtime=RUNTIME_INTERACTIVE,
-                session_id=getattr(session, "session_ref", None),
             )
 AgentRegistryActor = AgentActor

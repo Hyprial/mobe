@@ -179,15 +179,15 @@ def wait_for_evidence(
 
 
 class _FailurePreservingTempDir(tempfile.TemporaryDirectory):
-    """Copy the scenario tree out before cleanup when the body raised.
+    """Preserve only the workflow's gateway evidence before deleting a failed run."""
 
-    The workflow's cleanup is success()-only, so $MOBE_E2E_ROOT survives a
-    failed run; without this copy the gateway child's evidence.ndjson and
-    stdout/stderr vanish with the TemporaryDirectory.  That is exactly how
-    the 2026-08-23 A8 red (\"OnIt did not clear\", runs #1393/#1395) lost
-    its decisive row (adapter.delivery.cleanup_error): the failure text was
-    retroactively unverifiable until this preservation existed.
-    """
+    _EVIDENCE_FILES = (
+        "evidence.ndjson",
+        "gateway-1.stdout",
+        "gateway-1.stderr",
+        "gateway-2.stdout",
+        "gateway-2.stderr",
+    )
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
         if exc_type is not None:
@@ -197,8 +197,11 @@ class _FailurePreservingTempDir(tempfile.TemporaryDirectory):
                     target = Path(preserve_root) / "artifacts" / "E2E-004"
                 else:
                     target = Path(self.name + "-preserved")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(self.name, target, dirs_exist_ok=True)
+                target.mkdir(mode=0o700, parents=True, exist_ok=True)
+                for name in self._EVIDENCE_FILES:
+                    source = Path(self.name) / name
+                    if not source.is_symlink() and source.is_file():
+                        shutil.copyfile(source, target / name)
                 print(
                     f"CLEANUP INFO E2E-004 failure state preserved at {target}",
                     file=sys.stderr,

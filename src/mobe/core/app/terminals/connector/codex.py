@@ -102,8 +102,20 @@ class _DaemonCarrier:
         self.carrier = None
 
     def _verify(self):
-        if self.process._current() != self.process.binding:
-            raise DaemonRequestError(ipc_errors.STALE_SESSION, 'Codex member generation changed')
+        """Admit a carrier request only for the live current launch.
+
+        A launch desired state no longer names, or whose terminal ended or is
+        gone, never comes back: answer SESSION_SUPERSEDED so the carrier goes
+        quiet. Evidence that may still recover answers STALE_SESSION.
+        """
+        process = self.process
+        if process._current() == process.binding:
+            return
+        if not process._launch_current():
+            raise DaemonRequestError(ipc_errors.SESSION_SUPERSEDED, 'Codex member launch changed')
+        if process._observed() in (TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.ABSENT):
+            raise DaemonRequestError(ipc_errors.SESSION_SUPERSEDED, 'Codex member terminal ended')
+        raise DaemonRequestError(ipc_errors.STALE_SESSION, 'Codex member terminal is not live')
 
     def report(self, method, params):
         with self._lock:
@@ -285,7 +297,7 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
                 def run(role):
                     argv = prepared.server_argv if role == 'app-server' else prepared.tui_argv
                     return supervisor.ensure_running_and_run_terminal(argv, agent_id=key.agent_id, member=key.member,
-                        role=role, spec_digest=digest, launch_id=generation, cwd=str(cwd), env=prepared.environment, keep=True)
+                        role=role, spec_digest=digest, launch_id=generation, cwd=str(cwd), env=prepared.environment, keep=False)
 
                 pair = launch_pair(supervisor, key, generation, run, client.connect)
         native = _thread(client, session)

@@ -41,7 +41,7 @@ def test_verified_exit_is_published_without_a_concurrent_recovery_actor():
     process, projection = Process(), HarnessProjection()
     record = _Record(HarnessLaunchSpec("pi", "a", True), process=process,
                      observation_entity_token="token", observation_binding_revision=1)
-    cells = CellObservationView(agents, SimpleNamespace(read_session=lambda _: None), "n")
+    cells = CellObservationView(agents, "n")
     cells.attach_harnesses(projection)
     try:
         projection.publish({"pi:a": record}, 1)

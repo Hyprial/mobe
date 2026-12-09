@@ -64,7 +64,7 @@ def test_ipc_self_leave_offline_completes_without_a_replicating_request(
         user = f"user:{BOB_OWNER}"
         created = ipc_org_create(owner, {"org": org})
         spaces = (created["spaceId"], created["aclSpaceId"])
-        invite = ipc_org_invite(owner, {"org": org, "user": user})
+        invite = ipc_org_invite(owner, {"org": org})
         replicas = link_replicas(owner, bob)
         ipc_org_join(bob, {"link": invite["link"]})
         other_id = ipc_org_create(bob, {"org": "group-other"})["spaceId"]
@@ -154,13 +154,14 @@ def test_ipc_self_leave_offline_completes_without_a_replicating_request(
             fs.read_text(spaces[0], leave_path)
         assert missing.value.code == "unknown-doc"
         if case == "active":
-            new_invite = ipc_org_invite(owner, {"org": org, "user": user})
-            assert ipc_org_join(bob, {"link": new_invite["link"]})["spaceId"] == spaces[0]
-            with pytest.raises(DaemonRequestError) as stale:
-                ipc_org_leave(bob, confirm)
-            assert stale.value.code == "REMOVAL_CONFIRMATION_STALE"
-            assert org not in ipc_org_list(bob, {})["leftOrgs"]
-            assert set(spaces).issubset({space.space_id for space in member_fs.spaces()})
+            new_invite = ipc_org_invite(owner, {"org": org})
+            with pytest.raises(DaemonRequestError) as conflict:
+                ipc_org_join(bob, {"link": new_invite["link"]})
+            assert conflict.value.code == "MEMBER_CONFLICT"
+            assert ipc_org_leave(bob, confirm) == receipt
+            assert org in ipc_org_list(bob, {})["leftOrgs"]
+            assert set(spaces).isdisjoint(space.space_id for space in member_fs.spaces())
+            assert [fs.members(space_id) for space_id in spaces] == original_seats
     finally:
         bob.close()
         runtime.close()
@@ -187,7 +188,7 @@ def test_ipc_self_leave_completes_once_when_the_departure_notice_fails(
         org = "group-acme"
         created = ipc_org_create(owner, {"org": org})
         spaces = (created["spaceId"], created["aclSpaceId"])
-        invite = ipc_org_invite(owner, {"org": org, "user": f"user:{BOB_OWNER}"})
+        invite = ipc_org_invite(owner, {"org": org})
         replicas = link_replicas(owner, bob)
         ipc_org_join(bob, {"link": invite["link"]})
         sidecar = bob._forwarding_supervisor
@@ -272,7 +273,7 @@ def test_ipc_self_leave_sends_its_notice_and_discards_replicas_outside_the_org_c
         org = "group-acme"
         created = ipc_org_create(owner, {"org": org})
         spaces = (created["spaceId"], created["aclSpaceId"])
-        invite = ipc_org_invite(owner, {"org": org, "user": f"user:{BOB_OWNER}"})
+        invite = ipc_org_invite(owner, {"org": org})
         replicas = link_replicas(owner, bob)
         ipc_org_join(bob, {"link": invite["link"]})
         calls = []
@@ -325,7 +326,7 @@ def test_ipc_zero_device_self_leave_preserves_seats_for_admin_removal(
         org = "group-acme"
         user = f"user:{BOB_OWNER}"
         created = ipc_org_create(owner, {"org": org})
-        invite = ipc_org_invite(owner, {"org": org, "user": user})
+        invite = ipc_org_invite(owner, {"org": org})
         link_replicas(owner, bob)
         ipc_org_join(bob, {"link": invite["link"]})
         revoked = confirm_ipc_removal(

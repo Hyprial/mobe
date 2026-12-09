@@ -440,6 +440,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/services/forwarding/slots/telemetry.py": ("resident", ("new-module: bounded connection telemetry parser split from forwarding controller",)),
     "core/edge/services/forwarding/slots/mobile_expose.py": ("resident", ("new-module: mobile-expose-v1 wire operations mixin for forwarding controller",)),
     "core/edge/adapters/provider/magpie/grants.py": ("resident", ("new-module: recipient Magpie provider for a model-gateway service grant (D4 slice 4)",)),
+    "core/runtime/agent/desired_state/registrations.py": ("resident", ("new-module: desired-state agent registration helpers moved out of the retired sessions.py (S9 layer F3)",)),
     "core/runtime/ports/platform/__init__.py": ("resident", ("new-module: staged adapter library from bfbf09540",)),
     "core/runtime/ports/platform/content.py": ("resident", ("new-module: staged adapter library from bfbf09540",)),
     "core/runtime/ports/platform/driver.py": ("resident", ("new-module: staged adapter library from bfbf09540",)),
@@ -457,8 +458,6 @@ NATIVE_ORIGINS_PART = {
     "core/app/composition/platform_workers/whatsapp.py": ("resident", ("new-module: WhatsApp worker child process root",)),
     "core/edge/adapters/platform/lark/interface.py": ("resident", ("new-module: Lark adapter face for the app process roots",)),
     "core/app/composition/platform_workers/lark.py": ("resident", ("new-module: Lark gateway worker child process root",)),
-    "core/app/application/invites/__init__.py": ("resident", ("new-module: org.invite short-link package face (step 5 L1); no credentials",)),
-    "core/app/application/invites/short_link.py": ("resident", ("new-module: org.invite short link asked of the identity port (step 5 L1); no credentials, no token",)),
     "core/domain/cells/kinds/user/impl/records.py": ("resident", ("new-module: project signed and owner-approved User Cell device records",)),
     "core/edge/adapters/storage/replicated_spaces/storage/owner_records.py": ("resident", ("new-module: read and create immutable owner-home device files",)),
     "core/app/composition/cell_delivery/approval.py": ("resident", ("new-module: corroborate owner approvals against the bound login and owner-home device records",)),
@@ -469,4 +468,6 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/netendpoints/org_admission.py": ("resident", ("new-module: serve and install OrgFS admission descriptions over the fixed Tailcat authority",)),
     "core/domain/cells/kinds/org/network/lifecycle/leave.py": ("resident", ("new-module: member self-departure confirmation, journal and local recovery for org leave",)),
     "core/edge/adapters/storage/replicated_spaces/composition/member_departure/__init__.py": ("resident", ("new-module: OrgFS runtime discard of a left org's directory and ACL replicas, with restart resume",)),
+    "core/app/terminals/topology.py": ("resident", ("new-module: refuse peers hosted by this home's private hc core for operator-only requests",)),
+    "core/runtime/ports/adapter_spec.py": ("resident", ("new-module: adapter intent record owned by runtime ports, moved from the platform adapter edge",)),
 }

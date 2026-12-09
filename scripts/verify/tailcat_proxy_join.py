@@ -220,7 +220,7 @@ def run(binary: Path, relay_binary: Path, fixture: Path) -> dict:
                     if not created.get("ok") or not created.get("devicePublished"):
                         raise AssertionError("authority org creation failed")
                     prepend_rejected_regions(a, created["spaceId"], fixture)
-                    invited = a.command("org", "invite", ORG, "--user", "bob", "--json")
+                    invited = a.command("org", "invite", ORG, "--json")
                     link = invited.get("link")
                     if not isinstance(link, str):
                         raise AssertionError("missing synthetic invitation")

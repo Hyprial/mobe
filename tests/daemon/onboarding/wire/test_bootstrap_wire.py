@@ -199,7 +199,6 @@ def test_device_ensure_is_refused_before_the_commit_and_succeeds_after_it(open_w
         "workflow.start",
         "message.ack",
         "routine.add",
-        "lifecycle.start",
     ],
 )
 def test_business_methods_are_refused_with_account_required(open_wire, method):

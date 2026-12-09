@@ -46,11 +46,8 @@ def test_request_begin_poll_cancel_keeps_one_worker(app, registrar):
 
 
 @pytest.mark.parametrize("method,params,origin,code", [
-    ("begin", {"name": "demo", "capabilities": CAPABILITIES, "operationKey": "x"}, "worker", "CALLER_NOT_AUTHORIZED"),
     ("begin", {"name": "absent", "capabilities": CAPABILITIES, "operationKey": "x"}, None, "ADAPTER_NOT_FOUND"),
     ("begin", {"name": "demo", "capabilities": ["chat-read"], "operationKey": "x"}, None, "INVALID_ARGUMENT"),
-    ("operation", {"operationId": "missing"}, "worker", "CALLER_NOT_AUTHORIZED"),
-    ("cancel", {"operationId": "missing"}, "worker", "CALLER_NOT_AUTHORIZED"),
     ("begin", {"name": "demo", "capabilities": CAPABILITIES, "operationKey": "x", "actor": "forged"}, None, "INVALID_ARGUMENT"),
 ])
 def test_admission_precedes_effect(app, registrar, method, params, origin, code):

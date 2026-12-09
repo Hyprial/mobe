@@ -84,8 +84,9 @@ The catalog registers local-only methods; none is HTTP-exposed:
 | `userKey.revoke` | `{deviceUid}` | `USER_KEY_UNBOUND`; no mutation |
 | `userKey.renew` | `{}` | `USER_KEY_UNBOUND`; no issuance or publication |
 
-Unknown fields are rejected. `actor`, `sessionRef`, known interactive peers and
-worker origin never become operator authority. Worker requests are refused before
+Unknown fields are rejected. `actor`, `sessionRef` and worker origin never
+become operator authority. Since R29 no local IPC peer is classified by its
+process. Worker requests are refused before
 schema validation, even if they claim `caller:"operator"`. The trusted origin is
 an in-process transport argument, not JSON data. Operator IPC comes through the
 local socket; direct in-process origin is daemon, not operator. Rotate/revoke are

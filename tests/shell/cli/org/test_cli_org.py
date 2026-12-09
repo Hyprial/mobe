@@ -399,16 +399,16 @@ def test_org_create_rejects_a_non_group_name_before_ipc(
 
 
 def _invite_result() -> dict[str, object]:
-    """The daemon's post-§5.1 invite answer: one payload, three forms."""
-    link = "mobe://join#v1.secretpayload"
+    """The daemon's recipient-free v3 invite answer: one payload, three forms."""
+    link = "mobe://join#v3.secretpayload"
     return {
         "org": "group-acme",
         "spaceId": "space-1",
-        "user": "bob",
+        "aclSpaceId": "space-1-acl",
         "link": link,
         "deepLink": link,
         "command": f"mobe org join '{link}'",
-        "invite": "mobe-invite:v1:secretpayload",
+        "invite": "mobe-invite:v3:secretpayload",
         "expiresAt": "2026-10-04T00:00:00+00:00",
     }
 
@@ -426,18 +426,57 @@ def test_org_invite_json_passes_the_three_link_forms_through(
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
     result = CliRunner().invoke(
-        _cli_root_app, ["org", "invite", "group-acme", "--user", "bob", "--json"]
+        _cli_root_app, ["org", "invite", "group-acme", "--json"]
     )
 
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert payload["ok"] is True
-    for field in ("link", "deepLink", "command", "invite", "expiresAt"):
+    for field in ("org", "spaceId", "aclSpaceId", "link", "deepLink", "command", "invite", "expiresAt"):
         assert payload[field] == _invite_result()[field]
+    assert payload["link"].startswith("mobe://join#v3.")
+    assert payload["invite"].startswith("mobe-invite:v3:")
+    assert "user" not in payload
+    assert "member" not in payload
+    assert "aclMember" not in payload
     assert observed == {
         "method": "org.invite",
-        "params": {"org": "group-acme", "user": "bob"},
+        "params": {"org": "group-acme"},
     }
+
+
+def test_org_invite_and_group_alias_reject_user_and_send_userless_org(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _org_ipc_env(monkeypatch, tmp_path)
+    calls: list[tuple[str, object]] = []
+
+    def request(method, params=None, **_kwargs):
+        calls.append((method, params))
+        return _invite_result()
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+
+    for argv in (
+        ["org", "invite", "group-acme", "--user", "bob"],
+        ["org", "invite", "group-acme", "bob"],
+        ["org", "group", "invite", "group-acme", "--user", "bob"],
+        ["org", "group", "invite", "group-acme", "bob"],
+    ):
+        rejected = CliRunner().invoke(_cli_root_app, argv)
+        assert rejected.exit_code == 2, (argv, rejected.output)
+    assert calls == []
+
+    alias = CliRunner().invoke(
+        _cli_root_app, ["org", "group", "invite", "acme", "--json"]
+    )
+    assert alias.exit_code == 0, alias.output
+    payload = json.loads(alias.stdout)
+    assert payload["ok"] is True
+    assert "user" not in payload
+    assert "member" not in payload
+    assert "aclMember" not in payload
+    assert calls == [("org.invite", {"org": "group-acme"})]
 
 
 def test_org_invite_human_prints_the_link_and_the_command(
@@ -446,11 +485,13 @@ def test_org_invite_human_prints_the_link_and_the_command(
     _org_ipc_env(monkeypatch, tmp_path)
 
     def request(method, params=None, **_kwargs):
+        assert method == "org.invite"
+        assert params == {"org": "group-acme"}
         return _invite_result()
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
-    result = CliRunner().invoke(_cli_root_app, ["org", "invite", "group-acme", "--user", "bob"])
+    result = CliRunner().invoke(_cli_root_app, ["org", "invite", "group-acme"])
 
     assert result.exit_code == 0, result.output
     link = _invite_result()["link"]
@@ -463,7 +504,7 @@ def test_org_invite_human_prints_the_link_and_the_command(
 def test_org_join_passes_every_link_form_through_untouched(
     monkeypatch, tmp_path: Path
 ) -> None:
-    """mobe:// / 裸 token / 裸 v1.：shell 不解码，原样交给 daemon。"""
+    """mobe:// / 裸 token / 裸 v3.：shell 不解码，原样交给 daemon。"""
     _org_ipc_env(monkeypatch, tmp_path)
     calls: list[dict[str, object]] = []
 
@@ -475,9 +516,9 @@ def test_org_join_passes_every_link_form_through_untouched(
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
     forms = [
-        "mobe://join#v1.payload",
-        "mobe-invite:v1:payload",
-        "v1.payload",
+        "mobe://join#v3.payload",
+        "mobe-invite:v3:payload",
+        "v3.payload",
     ]
     for form in forms:
         result = CliRunner().invoke(_cli_root_app, ["org", "join", form, "--json"])
@@ -504,13 +545,13 @@ def test_org_join_reads_the_link_from_stdin_to_avoid_shell_history(
     result = CliRunner().invoke(
         _cli_root_app,
         ["org", "join", "-", "--json"],
-        input="mobe-invite:v1:from-stdin\n",
+        input="mobe-invite:v3:from-stdin\n",
     )
 
     assert result.exit_code == 0, result.output
     assert observed == {
         "method": "org.join",
-        "params": {"link": "mobe-invite:v1:from-stdin"},
+        "params": {"link": "mobe-invite:v3:from-stdin"},
     }
 
 
@@ -559,7 +600,7 @@ def test_org_join_never_starts_a_device_grant(monkeypatch, tmp_path: Path) -> No
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
-    result = CliRunner().invoke(_cli_root_app, ["org", "join", "v1.payload", "--json"])
+    result = CliRunner().invoke(_cli_root_app, ["org", "join", "v3.payload", "--json"])
 
     assert result.exit_code == 0, result.output
     assert sent == ["org.join"]
@@ -833,6 +874,7 @@ def test_org_invite_keeps_the_membership_timeout_code(monkeypatch, tmp_path: Pat
 
     def request(method, params=None, **_kwargs):
         assert method == "org.invite"
+        assert params == {"org": "group-acme"}
         raise _cli_support.CliError(
             "MEMBERSHIP_SIDECAR_TIMEOUT",
             "Tailnet membership command invite-create timed out after 10s.",
@@ -842,7 +884,7 @@ def test_org_invite_keeps_the_membership_timeout_code(monkeypatch, tmp_path: Pat
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
     result = CliRunner().invoke(
-        _cli_root_app, ["org", "invite", "group-acme", "--user", "bob", "--json"]
+        _cli_root_app, ["org", "invite", "group-acme", "--json"]
     )
 
     assert result.exit_code == 1

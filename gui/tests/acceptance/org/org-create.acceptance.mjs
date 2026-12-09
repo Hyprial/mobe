@@ -5,7 +5,7 @@
  *   join-or-create dialog, an invalid name is refused in place without a request, and a valid one sends one
  *   `org.create` whose isolated-daemon result keeps the nullable publication (`tailnetInitialized: false`,
  *   `published: null`, `devicePublished: null`). The page then lands on the new organisation with the owner
- *   listed as 所有者 · 我, the tabs 概览 成员 子组织 机器 文件 邀请 and no 拓扑 (owner #19), and the daemon's
+ *   listed as 所有者 · 我, the tabs 概览 成员 子组织 机器 文件 and no 拓扑 (owner #19), and the daemon's
  *   `orgfs.members` holds the owner. A second create of the same name from the switcher is idempotent:
  *   `existed: true`, the same space, one `org.list` row.
  * - `org-sub-create-delete` creates a sub-organisation from the manage page (`org.create {org, parent}`) and
@@ -46,7 +46,7 @@ import {
   withOrgApp,
 } from './org-page.mjs';
 
-const ORG_TABS = ['概览', '成员', '子组织', '机器', '文件', '邀请'];
+const ORG_TABS = ['概览', '成员', '子组织', '机器', '文件'];
 const MOCK_NAME = 'mobe-dev';
 const MOCK_ORG = `group-${MOCK_NAME}`;
 const mode = process.env.MOBE_ORG_CREATE_MODE === 'normal' ? 'normal' : 'dev';

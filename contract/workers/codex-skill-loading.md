@@ -10,7 +10,7 @@ remains in force. Malformed RPC results are not converted to warnings.
 - Native-load evidence carries an immutable `warnings` tuple. Managed-process
   facts and harness status project these startup warnings without changing
   readiness, failure counters, or persistent desired state.
-- A managed `lifecycle.start` success includes optional `warnings: string[]`.
+- A managed `agent.start` success includes optional `warnings: string[]`.
   Harness status rows use the same optional field. The field is absent when the
   current process has no startup warnings.
 - Interactive Codex start uses the existing structured warning shape:

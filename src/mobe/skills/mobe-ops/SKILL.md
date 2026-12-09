@@ -79,15 +79,12 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   remain separate from permission waits, including on a stopped agent.
   No remote run-state or Lark notifications are added. `scope=carrier-deliveries`
   means the producer did not negotiate whole-session coverage: the row is
-  unknown/partial, not idle. Claude Channel and Pi attach negotiate coverage on
-  registration and re-publish their current open run when they recover the
-  daemon generation, so a disconnect, a lost end pulse or a daemon restart is
-  replaced by the real current state without extra inbox traffic, and an
-  accepted refresh also acknowledges a contact gap the session owner recorded
-  (a heartbeat alone cannot). A failed refresh is retried by the ordinary poll
-  cadence; a daemon that does not know the method is cached for that generation
-  instead of being retried. A refresh is observation only: no turn event, no
-  fetch/ack/reply, no lease renewal.
+  unknown/partial, not idle. Claude Channel, Pi attach and the interactive
+  Codex carrier negotiate coverage on the member relay and refresh their current
+  open run (`agent.member.turn.refresh`) when they find a new daemon epoch, so a
+  disconnect, a lost end pulse or a daemon restart is replaced by the real
+  current state without extra inbox traffic. A refresh is observation only: no
+  turn event, no fetch/ack/reply.
   Codex whole-TUI and permission evidence require separate E2/E3 acceptance;
   CLI goldens are not native acceptance. See
   `contract/daemon-lifecycle/run-state.md` and
@@ -141,10 +138,9 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
 - 组织网络：`mobe org create <org>` 建组织。客户端超时后用同名命令重试。daemon 会按创建者专属 intent 恢复，不会重复建 space。
   只有显式 `creating` / `partial` 状态表示创建未完成。生命周期标记缺失、缺少 state 或 JSON 损坏时按 ACL 绑定回退：有绑定为 `legacy-active`，无绑定为 `partial`。JSON 损坏、未知状态及无效/内容未到达的设备行会出现在 `org network --json` 的 `dataProblems` 与 doctor 警告中；设备行问题不阻断同一空间的其它有效设备。
   设备发布失败时，create 输出 `published:false`、`ok:false` 并退出 1，可同名重试。`org network` 的不可用原因是 `creating`、`partial` 或 `policy-denied`。
-  `mobe org repair [org]` 默认只读列出不完整创建。显式 `--apply` 才恢复当前 owner 的候选。不得用生产运行做测试。`mobe org invite <org> --user <u>` 生成邀请链接
-  （https 主形式，另附可复制的 `mobe org join '<链接>'`；登录态下会附
-  `https://hyprial.ai/j` 短链，`--json` 的 `short` 失败为 null；短链同样是凭据，
-  私发勿贴群，短链失败只给长链；链接含连接凭据，只发给被邀请人）；
+  `mobe org repair [org]` 默认只读列出不完整创建。显式 `--apply` 才恢复当前 owner 的候选。不得用生产运行做测试。`mobe org invite <org>` 生成不绑定特定受邀人的 `mobe://join#v3…` 长邀请链接
+  （另附可复制的 `mobe org join '<链接>'`；不再接受 `--user`，`--json` 不包含 `user` / `member` / `aclMember`；托管短链服务已退役，不再生成短链，
+  `--json` 也不再包含 `short` / `shortLinkReason`；链接含连接凭据，私发勿贴群，只发给被邀请人）；
   把邀请链接私发给对方，由对方用 `mobe org join <链接|->` 加入。
   用 `org list`、`org network [<org>]` 查看状态。退出后要重新加入时使用显式邀请链接，
   `org join` 成功后清除本机退出记录。
@@ -163,7 +159,7 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   设备 key 在 `mobe login` 时生成；
   `mobe doctor` 的 `tailcat-sidecar`、`device-key` 两项缺失时为 warn，存在但无效时为 fail。
 - Tailnet 升级：daemon 与边车须同时升级到 stdio v7（跨机器的边车间控制协议仍为 v1，同机 daemon 与边车须同批升级），维护窗口先升级固定 authority；
-  不支持混合版本或自动选举。旧邀请返回 `INVITE_VERSION_UNSUPPORTED`，须重新签发 v2。
+  不支持混合版本或自动选举。旧邀请（含 v1 及带受邀人的 v2）会被拒绝，须重新签发 v3。
   成员表只由边车维护；Directory 是发布副本，不是准入来源。一次性离线迁移遇到
   `MIGRATION_AUTHORITY_MISSING` 时补齐明确的 owner 设备 pin，禁止任意选择设备（0.5.5.1.1）：
   先 `mobe org migration-status --json` 看每个 org space 的 pin/回执/accepted-rejected-dropped/
@@ -556,7 +552,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   要显式新会话请先 stop 掉旧规格再 start。id 取自 start/transfer 返回的 `sessionRef`,或 transcript 文件名
   (claude `~/.claude/projects/<编码cwd>/<id>.jsonl`)。要么续上那个会话,要么拒绝,⛔ 不会悄悄换新会话:
   找不到 transcript ⇒ `RESUME_SESSION_NOT_FOUND`(什么都不起);起了却没续上 ⇒ `STRICT_RESUME_FAILED`(worker 已停)。
-  交互转 headless 必须显式 `--replace-interactive` 并带 `--resume <sid>`;daemon 会先向带 PID/birth fence 的交互承载发 SIGTERM 并等待退出,超时或无 PID/birth fence/unknown 状态则拒绝切换（`INTERACTIVE_CARRIER_STOP_FAILED`，不是 `STRICT_RESUME_FAILED`）。不带 `--resume` 的 switch 在 CLI 和 daemon 都拒绝。
+  交互与 headless 之间换模式:先 `mobe agent stop <name>`,再以新模式 `mobe agent start ... --resume <sid>`(同一 `--cwd`);没有就地切换,`--replace-interactive` 已删除,CLI 以 `INVALID_ARGUMENT` 拒绝。
   `--cwd` 要与原会话一致(pi 只在当前 cwd 的会话目录里找)。
   (headless codex 带 `-- -a on-request -s workspace-write`;mobe 客户端只批准 worker 自己的 mobe MCP 工具调用,其它 elicitation 与命令/文件审批一律拒;reviewer 在 worker 线程级为 user,任何提供方下一致。批准≠授权,授权仍在 daemon 侧)
 - interactive codex(`mobe agent start codex`,不带 `--headless`)的 harness 工具(`harness_reply/ack/read_body/send`)是 MCP 工具,

@@ -1,9 +1,16 @@
 """E1: the pi attach carrier publishes its current run set on recovery.
 
 The extension opens a turn before it consumes a batch and on ``agent_start``.
-On registration and on a daemon-generation refresh it now reports exactly that
-open run (with producer-local elapsed time), so a daemon that lost its receipt
-ledger recovers the state without any inbox traffic or extra model turn.
+On the member handshake and on a daemon-generation change it reports exactly
+that open run (with producer-local elapsed time) to the member relay, so a
+daemon that lost its receipt ledger recovers the state without any inbox
+traffic or extra model turn.
+
+S9 decisions: the extension runs in member mode only.  The legacy refusal
+cache (``METHOD_NOT_FOUND`` cached per daemon generation) and the heartbeat
+``observationGap`` hint belonged to the session protocol and their tests went
+with it; in member mode any refused refresh stays owed and fails the
+handshake, which is retried.
 """
 from __future__ import annotations
 
@@ -15,8 +22,11 @@ from typing import Any
 import pytest
 
 from tests.daemon.harnesses.pi.extension._pi_attach_support import (
-    POLL_MS,
+    REPORT_TOKEN,
     SDK_AVAILABLE,
+    TURN_ENDED,
+    TURN_REFRESH,
+    TURN_STARTED,
     Carrier,
     carrier_for,
     request_message,
@@ -27,7 +37,6 @@ pytestmark = pytest.mark.skipif(
     reason="node and a pi installation (bundled typebox) are required",
 )
 
-TURN_REFRESH = "session.turn.refresh"
 CAPABILITIES = {
     "wholeSessionTurns": True,
     "preparation": True,
@@ -56,16 +65,21 @@ def _wait_refreshes(carrier: Carrier, count: int) -> list[dict[str, Any]]:
     return [frame["params"] for frame in carrier.daemon.frames_for(TURN_REFRESH)]
 
 
+def _refresh_at(carrier: Carrier, epoch: str) -> dict[str, Any]:
+    _wait_until(lambda: bool(carrier.daemon.refreshes_at(epoch)))
+    return carrier.daemon.refreshes_at(epoch)[0]
+
+
 @pytest.mark.parametrize('failure', ['unset', 'missing', 'malformed'])
 def test_invalid_member_config_cannot_fall_back_to_daemon(tmp_path: Path, failure: str):
-    extra_env = {'MOBE_MANAGED_WORKER': '1'}
+    extra_env = {}
     if failure != 'unset':
         path = tmp_path / 'member.json'
         extra_env['MOBE_PI_MEMBER_CONFIG'] = str(path)
         if failure == 'malformed':
             path.write_text('{', encoding='utf8')
             path.chmod(0o600)
-    rig = Carrier(tmp_path, extra_env=extra_env)
+    rig = Carrier(tmp_path, member=False, extra_env=extra_env)
     try:
         assert rig.process.wait(timeout=5) != 0
         assert 'Invalid Pi member launch configuration' in rig.process.stderr.read()
@@ -74,77 +88,30 @@ def test_invalid_member_config_cannot_fall_back_to_daemon(tmp_path: Path, failur
         rig.stop()
 
 
-def test_member_reconnect_refreshes_live_turn_and_settles_once(tmp_path: Path):
-    from mobe import __version__
-    from mobe.kernel import CHANNEL_PROTOCOL_VERSION, WorkerBinding, bound_request
-    from tests.daemon.harnesses.pi.extension._pi_attach_support import ACTOR, SESSION_REF, FakeDaemon
-
-    token = 'ab' * 32
-
-    class ReportRelay(FakeDaemon):
-        def _respond(self, frame):
-            params = frame['params']
-            if (params['actor'], params['sessionRef'], params['member'], params['reportToken']) != (
-                ACTOR, SESSION_REF, 'editor', token,
-            ):
-                return {'version': 1, 'id': frame['id'], 'error': {'code': 'CALLER_NOT_AUTHORIZED'}}
-            if frame['method'] == 'agent.member.carrier.hello':
-                ready = (params['channelBuildVersion'], params['channelProtocolVersion']) == (
-                    __version__, CHANNEL_PROTOCOL_VERSION,
-                )
-                return {'version': 1, 'id': frame['id'], 'result': {
-                    'ready': ready, 'daemonEpoch': self.epoch, 'refreshRequired': False,
-                }}
-            if params['daemonEpoch'] != self.epoch:
-                return {'version': 1, 'id': frame['id'], 'error': {'code': 'STALE_SESSION'}}
-            return super()._respond({**frame, 'method': frame['method'].replace('agent.member.', 'session.')})
-
-    class WorkerDaemon(FakeDaemon):
-        def _respond(self, frame):
-            binding = WorkerBinding(ACTOR, SESSION_REF, self.epoch)
-            if frame['method'] != 'worker.channel.request':
-                return {'version': 1, 'id': frame['id'], 'error': {'code': 'METHOD_NOT_FOUND'}}
-            inner = frame['params']['request']
-            if frame['params'] != binding.envelope(inner):
-                return {'version': 1, 'id': frame['id'], 'error': {'code': 'STALE_SESSION'}}
-            method, params = bound_request(inner, binding)
-            return super()._respond({**inner, 'method': method, 'params': params})
-
-    relay = ReportRelay(tmp_path / 'relay')
-    worker = WorkerDaemon(tmp_path / 'worker')
-    config = tmp_path / 'member.json'
-    config.write_text(json.dumps({'member': 'editor', 'relay': str(relay.socket_path), 'reportToken': token,
-                                 'channelBuildVersion': __version__, 'channelProtocolVersion': CHANNEL_PROTOCOL_VERSION}))
-    config.chmod(0o600)
-    rig = Carrier(tmp_path, daemon=worker, extra_env={'MOBE_PI_MEMBER_CONFIG': str(config)})
-    try:
-        worker.pending.append(request_message('m-1', 'status?'))
-        rig.command({'cmd': 'start'})
-        _wait_until(lambda: bool(relay.accepted_turns), timeout=3)
-        first, = relay.accepted_turns
-        assert first[0] == 'started'
-        _wait_until(lambda: bool(rig.command({'cmd': 'noop'})['sent']))
-        rig.command({'cmd': 'consumed'})
-        rig.command({'cmd': 'agent_start'})
-        worker.epoch = relay.epoch = 'epoch-2'
-        _wait_until(lambda: any(r['daemonEpoch'] == 'epoch-2' for r in relay.accepted_refreshes))
-        current = next(r for r in relay.accepted_refreshes if r['daemonEpoch'] == 'epoch-2')
-        run, = current['openRuns']
-        assert (run['reportId'], run['phase']) == (first[1], 'executing')
-        assert current['producerEpoch'] == relay.accepted_refreshes[0]['producerEpoch']
-        rig.command({'cmd': 'settled'})
-        assert len(rig.command({'cmd': 'settled'})['sent']) == 1
-        assert relay.accepted_turns == [first, ('ended', first[1], 'completed')]
-        rig.command({'cmd': 'shutdown'})
-        assert set(worker.methods()) == {'worker.channel.request'}
-        inners = [frame['params']['request']['method'] for frame in worker.frames]
-        assert inners.count('message.pending.batch') == inners.count('message.ack') == 1
-        assert token not in json.dumps(worker.frames)
-        assert all(method.startswith('agent.member.') for method in relay.methods())
-    finally:
-        rig.stop()
-        relay.close()
-        worker.close()
+def test_member_reconnect_refreshes_live_turn_and_settles_once(carrier: Carrier):
+    relay = worker = carrier.daemon
+    worker.pending.append(request_message('m-1', 'status?'))
+    carrier.command({'cmd': 'start'})
+    _wait_until(lambda: bool(relay.accepted_turns), timeout=3)
+    first, = relay.accepted_turns
+    assert first[0] == 'started'
+    _wait_until(lambda: bool(carrier.command({'cmd': 'noop'})['sent']))
+    carrier.command({'cmd': 'consumed'})
+    carrier.command({'cmd': 'agent_start'})
+    relay.epoch = 'epoch-2'
+    current = _refresh_at(carrier, 'epoch-2')
+    run, = current['openRuns']
+    assert (run['reportId'], run['phase']) == (first[1], 'executing')
+    assert current['producerEpoch'] == relay.accepted_refreshes[0]['producerEpoch']
+    carrier.command({'cmd': 'settled'})
+    assert len(carrier.command({'cmd': 'settled'})['sent']) == 1
+    assert relay.accepted_turns == [first, ('ended', first[1], 'completed')]
+    carrier.command({'cmd': 'shutdown'})
+    assert set(worker.wire_methods('worker')) == {'worker.channel.request'}
+    assert all(method.startswith('agent.member.') for method in relay.wire_methods('relay'))
+    assert worker.methods().count('message.pending.batch') == worker.methods().count('message.ack') == 1
+    assert REPORT_TOKEN not in json.dumps([wire for role, wire in worker.wire if role == 'worker'])
+    assert not [method for method in worker.methods() if method.startswith('session.')]
 
 
 def test_registration_reports_an_empty_current_run_set(carrier: Carrier) -> None:
@@ -158,8 +125,7 @@ def test_registration_reports_an_empty_current_run_set(carrier: Carrier) -> None
     assert params["seq"] == 0
     assert isinstance(params["producerEpoch"], str) and params["producerEpoch"]
     assert params["capabilities"] == CAPABILITIES
-    # Observation only: no extra consumption and no business turn report.
-    assert carrier.daemon.frames_for("session.turn.started") == []
+    assert carrier.daemon.frames_for(TURN_STARTED) == []
     assert carrier.daemon.frames_for("message.pending.batch") == []
     assert carrier.command({"cmd": "noop"})["sent"] == []
 
@@ -168,32 +134,28 @@ def test_reconnect_reports_the_open_run_with_elapsed_time(carrier: Carrier) -> N
     carrier.command({"cmd": "start"})
     first = _wait_refreshes(carrier, 1)[0]
     carrier.command({"cmd": "agent_start"})
-    carrier.wait_for_frames("session.turn.started", 1)
-    open_id = carrier.daemon.frames_for("session.turn.started")[0]["params"]["reportId"]
+    carrier.wait_for_frames(TURN_STARTED, 1)
+    open_id = carrier.daemon.frames_for(TURN_STARTED)[0]["params"]["reportId"]
 
     carrier.daemon.epoch = "epoch-2"
-    carrier.wait_for_frames("session.refresh", 1)
-    params = _wait_refreshes(carrier, 2)[1]
+    params = _refresh_at(carrier, "epoch-2")
 
     assert len(params["openRuns"]) == 1
     row = params["openRuns"][0]
     assert row["reportId"] == open_id
     assert row["phase"] == "executing"
     assert row["elapsedMs"] >= 0
-    assert params["seq"] == first["seq"] + 1
+    assert params["seq"] > first["seq"]
     assert params["producerEpoch"] == first["producerEpoch"]
-    assert params["daemonEpoch"] == "epoch-2"
     assert first["daemonEpoch"] != params["daemonEpoch"]
 
 
 def test_a_queued_turn_is_reported_as_preparation(carrier: Carrier) -> None:
     carrier.daemon.pending.append(request_message("m-1", "status?"))
     carrier.command({"cmd": "start"})
-    # The batch is captured and a turn opens before any model run starts.
-    carrier.wait_for_frames("session.turn.started", 1)
+    carrier.wait_for_frames(TURN_STARTED, 1)
     carrier.daemon.epoch = "epoch-2"
-    carrier.wait_for_frames("session.refresh", 1)
-    params = _wait_refreshes(carrier, 2)[1]
+    params = _refresh_at(carrier, "epoch-2")
 
     assert [row["phase"] for row in params["openRuns"]] == ["prepared"]
 
@@ -201,36 +163,12 @@ def test_a_queued_turn_is_reported_as_preparation(carrier: Carrier) -> None:
 def test_reconnect_after_the_turn_ended_reports_no_open_run(carrier: Carrier) -> None:
     carrier.command({"cmd": "start"})
     carrier.command({"cmd": "agent_start"})
-    carrier.wait_for_frames("session.turn.started", 1)
+    carrier.wait_for_frames(TURN_STARTED, 1)
     carrier.command({"cmd": "settled"})
-    carrier.wait_for_frames("session.turn.ended", 1)
+    carrier.wait_for_frames(TURN_ENDED, 1)
 
     carrier.daemon.epoch = "epoch-2"
-    carrier.wait_for_frames("session.refresh", 1)
-    params = _wait_refreshes(carrier, 2)[1]
-    assert params["openRuns"] == []
-
-
-def test_an_old_daemon_without_the_method_keeps_delivery_working(
-    carrier: Carrier,
-) -> None:
-    carrier.daemon.fail_next(TURN_REFRESH, "METHOD_NOT_FOUND", times=1000)
-    carrier.daemon.pending.append(request_message("m-1", "status?"))
-    carrier.command({"cmd": "start"})
-
-    _wait_until(lambda: bool(carrier.daemon.frames_for(TURN_REFRESH)))
-    deadline = time.monotonic() + 10.0
-    answer: dict[str, Any] = {}
-    while time.monotonic() < deadline:
-        answer = carrier.command({"cmd": "noop"})
-        if len(answer["sent"]) >= 1:
-            break
-        time.sleep(0.03)
-    assert len(answer["sent"]) == 1
-    carrier.wait_for_frames("session.turn.started", 1)
-    time.sleep(POLL_MS * 4 / 1000)
-    # A refused observation call is not retried in a loop.
-    assert len(carrier.daemon.frames_for(TURN_REFRESH)) == 1
+    assert _refresh_at(carrier, "epoch-2")["openRuns"] == []
 
 
 def test_a_lost_initial_refresh_is_recovered_by_ordinary_polling(
@@ -242,7 +180,6 @@ def test_a_lost_initial_refresh_is_recovered_by_ordinary_polling(
 
     _wait_until(lambda: len(carrier.daemon.frames_for(TURN_REFRESH)) >= 3)
     assert carrier.daemon.frames_for(TURN_REFRESH)[-1]["params"]["seq"] >= 2
-    # Delivery is untouched: one batch, one injection, and the turn reports.
     carrier.wait_for_frames("message.pending.batch", 1)
     deadline = time.monotonic() + 10.0
     sent: dict[str, Any] = {}
@@ -252,106 +189,22 @@ def test_a_lost_initial_refresh_is_recovered_by_ordinary_polling(
             break
         time.sleep(0.03)
     assert len(sent["sent"]) == 1
-    carrier.wait_for_frames("session.turn.started", 1)
-
-
-def test_same_epoch_ttl_recovery_refreshes_once_per_gap(
-    carrier: Carrier, monkeypatch,
-) -> None:
-    from mobe.core.runtime.harness.session_actor.internals import _SessionRuntimeState
-
-    owner = _SessionRuntimeState("epoch-1", lease_ttl_seconds=1)
-    clock = {"now": 0}
-    respond = carrier.daemon._respond
-
-    def with_contact_gap(frame):
-        answer = respond(frame)
-        result = answer.get("result")
-        if result is None:
-            return answer
-        method = frame["method"]
-        if method == "session.heartbeat":
-            result["observationGap"] = owner.read(
-                "actor", "session", now_ms=clock["now"], ttl_seconds=1,
-            ).observation_gap
-        if method == TURN_REFRESH:
-            gap = owner.read("actor", "session", now_ms=clock["now"], ttl_seconds=1)
-            owner.acknowledge_observation_gap(
-                "actor", "session", now_ms=clock["now"], ttl_seconds=1,
-                gap_revision=gap.observation_gap_revision,
-            )
-        return answer
-
-    monkeypatch.setattr(carrier.daemon, "_respond", with_contact_gap)
-    try:
-        owner.register("actor", "session", 0, confirmed=True)
-        carrier.command({"cmd": "start"})
-        _wait_refreshes(carrier, 1)
-        carrier.daemon.turn_delay[TURN_REFRESH] = 0.2
-        for round_number in (1, 2):
-            clock["now"] += 2_000
-            owner.register("actor", "session", clock["now"], confirmed=True)
-            _wait_refreshes(carrier, round_number + 1)
-            _wait_until(lambda: not owner.read(
-                "actor", "session", now_ms=clock["now"], ttl_seconds=1,
-            ).observation_gap)
-            heartbeats = len(carrier.daemon.frames_for("session.heartbeat"))
-            _wait_until(lambda: len(carrier.daemon.frames_for("session.heartbeat")) >= heartbeats + 3)
-            assert len(carrier.daemon.frames_for(TURN_REFRESH)) == round_number + 1
-        assert len(carrier.daemon.frames_for("session.register")) == 1
-        assert carrier.daemon.frames_for("session.refresh") == []
-        assert carrier.daemon.frames_for("message.pending.batch") == []
-        assert carrier.daemon.frames_for("session.turn.started") == []
-        assert carrier.command({"cmd": "noop"})["sent"] == []
-    finally:
-        owner.lifecycle_observations.close()
-
-
-def test_old_inflight_refusal_does_not_cache_against_new_epoch(carrier: Carrier, monkeypatch) -> None:
-    carrier.command({"cmd": "start"})
-    _wait_refreshes(carrier, 1)
-    gap = {"pending": True}
-    respond = carrier.daemon._respond
-
-    def with_gap_hint(frame):
-        answer = respond(frame)
-        result = answer.get("result")
-        if result is not None:
-            if frame["method"] == "session.heartbeat":
-                result["observationGap"] = gap["pending"]
-            elif frame["method"] == TURN_REFRESH:
-                gap["pending"] = False
-        return answer
-
-    monkeypatch.setattr(carrier.daemon, "_respond", with_gap_hint)
-    carrier.daemon.turn_delay[TURN_REFRESH] = 0.5
-    carrier.daemon.fail_next(TURN_REFRESH, "METHOD_NOT_FOUND")
-    _wait_refreshes(carrier, 2)
-    carrier.daemon.epoch = "epoch-2"
-    carrier.wait_for_frames("session.refresh", 1)
-    _wait_until(lambda: not gap["pending"])
-    polls = len(carrier.daemon.frames_for("message.pending.list"))
-    _wait_until(lambda: len(carrier.daemon.frames_for("message.pending.list")) >= polls + 12)
-    assert len(carrier.daemon.frames_for(TURN_REFRESH)) == 3
-    gap["pending"] = True
-    _wait_until(lambda: not gap["pending"])
-    assert len(carrier.daemon.frames_for(TURN_REFRESH)) == 4
-    assert len(carrier.daemon.frames_for("session.register")) == 1
+    carrier.wait_for_frames(TURN_STARTED, 1)
 
 
 def test_stale_daemon_epoch_refusal_keeps_refresh_owed(carrier: Carrier, monkeypatch) -> None:
-    respond = carrier.daemon._respond
+    relay = carrier.daemon._relay
     attempts = []
 
-    def refuse_once(frame):
-        answer = respond(frame)
-        if frame["method"] == TURN_REFRESH:
-            attempts.append(frame["params"])
+    def refuse_once(request_id, method, params):
+        answer = relay(request_id, method, params)
+        if method == TURN_REFRESH:
+            attempts.append(params)
             if len(attempts) == 1:
                 answer["result"].update(applied=False, rejectionReason="stale_daemon_epoch")
         return answer
 
-    monkeypatch.setattr(carrier.daemon, "_respond", refuse_once)
+    monkeypatch.setattr(carrier.daemon, "_relay", refuse_once)
     carrier.command({"cmd": "start"})
     _wait_refreshes(carrier, 2)
     polls = len(carrier.daemon.frames_for("message.pending.list"))
@@ -360,16 +213,3 @@ def test_stale_daemon_epoch_refusal_keeps_refresh_owed(carrier: Carrier, monkeyp
     assert attempts[1]["seq"] > attempts[0]["seq"]
     assert attempts[1]["daemonEpoch"] == carrier.daemon.epoch
     assert carrier.daemon.frames_for("message.pending.batch") == []
-
-
-def test_an_unknown_method_is_cached_instead_of_retried(carrier: Carrier) -> None:
-    carrier.daemon.fail_next(TURN_REFRESH, "METHOD_NOT_FOUND", times=1000)
-    carrier.command({"cmd": "start"})
-    _wait_until(lambda: bool(carrier.daemon.frames_for(TURN_REFRESH)))
-
-    # Many further poll/heartbeat contacts: the cached refusal is not retried.
-    polls = len(carrier.daemon.frames_for("message.pending.list"))
-    _wait_until(
-        lambda: len(carrier.daemon.frames_for("message.pending.list")) >= polls + 8
-    )
-    assert len(carrier.daemon.frames_for(TURN_REFRESH)) == 1

@@ -2,6 +2,13 @@
 
 Turn settlement behaviors live in settlement.py as an explicit mixin;
 carrier state is created and owned by CodexInteractiveCarrier.__init__.
+
+Decisions (S9): the carrier runs in member mode only. Turn reports and the
+handshake go through the member channel (agent.member.carrier.hello and
+agent.member.turn.*); native starts need an inbox submission ticket. It never
+calls session.register, session.heartbeat, session.refresh or session.turn.*,
+and it never holds message.pending.wait: Register, Heartbeat and Refresh all
+become the member hello plus the private turn refresh.
 """
 from __future__ import annotations
 
@@ -69,7 +76,6 @@ from mobe.core.app.inbox_watch import (
     Request,
     Sleep,
     Unreachable,
-    Wait,
 )
 
 # Quiet-period report sensitivity (issue #277 ruling: liveness becomes the
@@ -82,9 +88,7 @@ from mobe.core.app.inbox_watch import (
 # status inProgress" never counts as activity.
 MANAGED_TURN_IDLE_TIMEOUT_SECONDS = 900.0
 
-_INBOX_HOLD_MS = 2_000
 _ERROR_CODE_PREFIX = re.compile(r"([A-Z][A-Z0-9_]*):")
-_IDLE_HOLDS_PER_LIST = 2
 
 class CodexInteractiveTurnClient:
     """TurnClient adapter over the already-running external app-server."""
@@ -95,9 +99,9 @@ class CodexInteractiveTurnClient:
         prepare_delivery: Callable[[HarnessDelivery], HarnessDelivery | None] | None = None,
         *,
         ownership: CarrierTurnOwnership | None = None,
-        detach: threading.Event | None = None,
-        member_submissions: MemberSubmissions | None = None,
-        start_uncertain: Callable[[HarnessDelivery], None] | None = None,
+        detach: threading.Event,
+        member_submissions: MemberSubmissions,
+        start_uncertain: Callable[[HarnessDelivery], None],
     ) -> None:
         self._submissions = member_submissions
         self._start_uncertain = start_uncertain
@@ -138,7 +142,7 @@ class CodexInteractiveTurnClient:
     @property
     def running(self) -> bool:
         """The member's native process is verified by its terminal owner, not this pump."""
-        return not self._detach.is_set() if self._detach is not None else self.server.pid is not None
+        return not self._detach.is_set()
 
     @property
     def pid(self) -> int | None:
@@ -160,20 +164,10 @@ class CodexInteractiveTurnClient:
                 return
             delivery = prepared
         try:
-            if self._submissions is None:
-                await self.query(delivery.model_prompt())
-            else:
-                await self._start(lambda: self._submissions.start(self.server, delivery, self._detach.is_set))
+            await self._start(lambda: self._submissions.start(self.server, delivery, self._detach.is_set))
         except Exception:
-            if self._start_uncertain is None:
-                raise
             self._start_uncertain(delivery)
             self.delivery_skipped = True
-
-    async def query(self, prompt: str) -> None:
-        if self._submissions is not None:
-            raise RuntimeError('A member turn requires an inbox delivery')
-        await self._start(lambda: self.server.start_turn(prompt))
 
     async def _start(self, start: Callable[[], str]) -> None:
         if self._turn_id is not None:
@@ -205,7 +199,7 @@ class CodexInteractiveTurnClient:
         # The turn ends when the app-server says so, or on interrupt.
         try:
             while True:
-                if self._detach is not None and self._detach.is_set():
+                if self._detach.is_set():
                     return
                 with self._observation_lock:
                     reconciled = self._reconciled_final
@@ -253,7 +247,7 @@ class CodexInteractiveTurnClient:
 
     async def interrupt(self) -> None:
         turn_id = self.turn_id
-        if turn_id is not None and not (self._detach is not None and self._detach.is_set()):
+        if turn_id is not None and not self._detach.is_set():
             await asyncio.to_thread(self.server.interrupt_turn, turn_id)
 
 
@@ -262,7 +256,7 @@ def create_member_carrier(server, *, binding, report_request, worker_request, su
     """Attach a daemon-side producer; its caller owns the verified server connection."""
     channel = MemberTurnChannel(binding, report_request, server)
     return CodexInteractiveCarrier(
-        server, actor=binding.actor, session_ref=binding.session_ref, cwd=server.cwd, command=[],
+        server, actor=binding.actor, session_ref=binding.session_ref,
         daemon_request=worker_request, state_path=state_path, member_channel=channel,
         member_submissions=MemberSubmissions(submission_port, binding),
         logger=logger, actor_host=actor_host, poll_seconds=poll_seconds,
@@ -270,29 +264,23 @@ def create_member_carrier(server, *, binding, report_request, worker_request, su
 
 
 class CodexInteractiveCarrier(_CarrierSettlementMixin):
-        _member = None
-
         def __init__(
             self,
             server: CodexInteractiveAppServer,
             *,
             actor: str,
             session_ref: str,
-            cwd: Path,
-            command: list[str],
             daemon_request: Callable[[str, dict[str, object]], dict[str, object]],
             state_path: Path,
-            process_pid: int | None = None,
-            process_identity: str | None = None,
+            member_channel: MemberTurnChannel,
+            member_submissions: MemberSubmissions,
             poll_seconds: float = 0.5,
             logger: Logger | None = None,
             settlement_retry_seconds: float | None = None,
             clock: Callable[[], float] = time.monotonic,
             actor_host: ActorHost | None = None,
-            member_channel: MemberTurnChannel | None = None,
-            member_submissions: MemberSubmissions | None = None,
         ) -> None:
-            if (member_channel is None) != (member_submissions is None):
+            if member_channel is None or member_submissions is None:
                 raise ValueError('Codex member reporting and submission authorities must be bound together')
             self._submissions = member_submissions
             self._member = member_channel
@@ -301,15 +289,7 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
             self.server = server
             self.actor = actor
             self.session_ref = session_ref
-            self.cwd = cwd
-            self.command = command
             self.daemon_request = daemon_request
-            if (process_pid is None) != (process_identity is None):
-                raise ValueError(
-                    "Codex carrier process pid and identity must be provided together"
-                )
-            self.process_pid = process_pid
-            self.process_identity = process_identity
             self.poll_seconds = poll_seconds
             self._heartbeat_clock = clock
             self._inbox_watch = InboxWatch(
@@ -317,7 +297,7 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
                 heartbeat_interval_ms=max(
                     1, int(CHANNEL_HEARTBEAT_INTERVAL_SECONDS * 1000)
                 ),
-                hold_ms=_INBOX_HOLD_MS,
+                use_wait=False,
             )
             self._inbox_watch.adopt_registered_session(
                 int(self._heartbeat_clock() * 1000)
@@ -345,12 +325,11 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
             # re-adding a row the daemon already confirmed.
             self._carrier_reported_ended: set[str] = set()
             self._turn_ownership = CarrierTurnOwnership()
-            if member_submissions is not None:
-                try:
-                    member_submissions.recover(self._store, actor, session_ref, self._turn_ownership)
-                except BaseException:
-                    self._store.close()
-                    raise
+            try:
+                member_submissions.recover(self._store, actor, session_ref, self._turn_ownership)
+            except BaseException:
+                self._store.close()
+                raise
             self._whole_terminal: WholeTerminalTurns | None = None
             self._whole_terminal_detach: Callable[[], None] | None = None
             self._declared_turn_coverage = "carrier-deliveries"
@@ -371,8 +350,8 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
                 label="Codex interactive app-server",
                 client_factory=lambda: CodexInteractiveTurnClient(
                     server, self._prepare_dequeued_delivery, ownership=self._turn_ownership,
-                    detach=self._stop if member_channel is not None else None, member_submissions=member_submissions,
-                    start_uncertain=self._member_start_uncertain if member_channel is not None else None,
+                    detach=self._stop, member_submissions=member_submissions,
+                    start_uncertain=self._member_start_uncertain,
                 ),
                 thread_name=f"mobe-codex-interactive-pump-{session_ref[:8]}",
                 logger=logger,
@@ -393,10 +372,7 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
                 self._store,
                 actor=actor,
                 session_ref=session_ref,
-                request=self.daemon_request,
-                signed=self._signed,
-                member_port=member_channel,
-                code_of=self._daemon_error_code,
+                port=member_channel,
                 retry_seconds=self.settlement_retry_seconds,
                 log=lambda level, event, **fields: self._log(level, event, **fields),
             )
@@ -410,8 +386,7 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
             return self.server.pid
 
         def start(self) -> None:
-            if self._member is not None:
-                self._member.hello()
+            self._member.hello()
             self._start_whole_terminal()
             self._thread.start()
 
@@ -461,8 +436,8 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
                 read_thread=read_thread,
                 record=self._record_whole_terminal_turn,
                 owned=self._turn_ownership.owns,
-                previously_open=self._store.open_native_turns(self.actor, self.session_ref) if self._member else (),
-                verify_snapshot=self._member.verify_snapshot if self._member else None,
+                previously_open=self._store.open_native_turns(self.actor, self.session_ref),
+                verify_snapshot=self._member.verify_snapshot,
                 log=lambda event, detail: self._log(
                     "warn", "worker.carrier.error", stage=event, error=detail
                 ),
@@ -530,21 +505,15 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
                 )
 
         def _refresh(self, coverage):
-            if self._member is not None:
-                known = set(self._store.open_native_turns(self.actor, self.session_ref))
-                known.update(row.turn_id for row in self._store.load(self.actor, self.session_ref)
-                             if row.state in {"TURN_STARTED", STATUS_UNKNOWN} and row.turn_id)
-                return self._member.refresh(coverage == "whole-session", known)
-            return self.daemon_request("session.refresh", self._signed({"turnCoverage": coverage}))
+            known = set(self._store.open_native_turns(self.actor, self.session_ref))
+            known.update(row.turn_id for row in self._store.load(self.actor, self.session_ref)
+                         if row.state in {"TURN_STARTED", STATUS_UNKNOWN} and row.turn_id)
+            return self._member.refresh(coverage == "whole-session", known)
 
         def _signed(self, extra: dict[str, object] | None = None) -> dict[str, object]:
-            if self._member is not None:
-                return extra or {}
-            return {
-                "actor": self.actor,
-                "sessionRef": self.session_ref,
-                **(extra or {}),
-            }
+            """Worker requests are scoped by the member binding, not by signed params."""
+
+            return extra or {}
 
         def _poll_main(self) -> None:
             while not self._stop.is_set():
@@ -589,7 +558,6 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
             self._inbox_watch.poll_interval_ms = max(
                 1, int(self.poll_seconds * 1000)
             )
-            self._inbox_watch.use_wait = self._inbox_hold_allowed()
             action = self._inbox_watch.poll_next(self._now_ms())
             if isinstance(action, Quiet):
                 self._log(
@@ -603,19 +571,6 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
                 return action.ms / 1000
 
             outcome = self._perform_watch(action)
-            if isinstance(action, ListInbox) and isinstance(outcome, Ok):
-                # Between poll_next and poll_done nothing may raise: the
-                # request would stay outstanding and wedge the poll lane.
-                try:
-                    self._inbox_watch.use_wait = self._list_may_hold(outcome.response)
-                except Exception as exc:  # noqa: BLE001 - never leave a request unsettled
-                    self._inbox_watch.use_wait = False
-                    self._log(
-                        "warn",
-                        "worker.carrier.error",
-                        stage="inbox-hold-check",
-                        error=f"{type(exc).__name__}: {exc}",
-                    )
             change = self._inbox_watch.poll_done(action, outcome, self._now_ms())
             if not isinstance(outcome, Ok):
                 self._report_watch_failure(action, outcome)
@@ -653,57 +608,10 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
             return Ok(response)
 
         def _request_watch(self, action: Request) -> dict[str, object]:
-            if isinstance(action, Refresh) or (self._member is not None and isinstance(action, (Register, Heartbeat))):
+            if isinstance(action, (Register, Refresh, Heartbeat)):
                 return self._refresh(self._turn_coverage())
-            if isinstance(action, Register):
-                return self.daemon_request("session.register", self._registration_params())
-            if isinstance(action, Heartbeat):
-                return self.daemon_request("session.heartbeat", self._signed())
-            if isinstance(action, ListInbox):
-                return self.daemon_request("message.pending.list", self._signed())
-            assert isinstance(action, Wait)
-            params = self._signed(
-                {
-                    "knownMessageIds": list(action.known_message_ids),
-                    "holdMs": min(_INBOX_HOLD_MS, action.hold_ms or _INBOX_HOLD_MS),
-                }
-            )
-            response = self.daemon_request("message.pending.wait", params)
-            # A 2s hold is the largest safe individual IPC block.  Coalesce two
-            # unchanged holds before listing again (15 idle lists/minute), while
-            # checking liveness between them.  A due refresh/re-register breaks
-            # the coalescing immediately, so restart recovery never waits out a
-            # second hold.
-            for _hold in range(1, _IDLE_HOLDS_PER_LIST):
-                if (
-                    self._stop.is_set()
-                    or response.get("held") is not True
-                    or response.get("changed") is True
-                ):
-                    break
-                active, urgent = self._drive_heartbeat()
-                if not active or urgent:
-                    break
-                response = self.daemon_request("message.pending.wait", params)
-            return response
-
-        def _registration_params(self) -> dict[str, object]:
-            return {
-                **self._signed(),
-                "cwd": str(self.cwd),
-                "command": self.command,
-                "source": "codex-app-server",
-                "runtime": "codex_interactive",
-                **(
-                    {
-                        "processPid": self.process_pid,
-                        "processIdentity": self.process_identity,
-                    }
-                    if self.process_pid is not None
-                    and self.process_identity is not None
-                    else {}
-                ),
-            }
+            assert isinstance(action, ListInbox)
+            return self.daemon_request("message.pending.list", self._signed())
 
         @staticmethod
         def _daemon_error_code(error: Exception) -> str | None:
@@ -724,24 +632,6 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
                 "worker.carrier.error",
                 stage=f"inbox-watch-{action.op}",
                 error=(outcome.code if isinstance(outcome, Rejected) else "unreachable"),
-            )
-
-        def _inbox_hold_allowed(self) -> bool:
-            return self._member is None and not any(
-                state.stage != STATUS_UNKNOWN
-                for state in self._carrier_runtime.snapshots()
-            ) and self._pump.idle
-
-        def _list_may_hold(self, response: Mapping[str, object]) -> bool:
-            if not self._inbox_hold_allowed():
-                return False
-            known = self._known_ids()
-            rows = response.get("messages", ())
-            return not any(
-                isinstance(item, Mapping)
-                and isinstance(item.get("messageId"), str)
-                and item["messageId"] not in known
-                for item in rows if isinstance(rows, list)
             )
 
         def _known_ids(self) -> set[str]:
@@ -776,7 +666,7 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
                 if isinstance(item, Mapping) and isinstance(item.get("messageId"), str)
             }
             gone = store.kept_ids(self.actor) - listed
-            if self._member and gone:
+            if gone:
                 gone -= {r.delivery.delivery_id for r in store.load(self.actor, self.session_ref)
                          if r.state == "KEPT" and listed.intersection(r.delivery.message_ids)}
             for message_id in gone:
@@ -813,74 +703,8 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
                 for item in (rows if isinstance(rows, list) else ())
                 if isinstance(item, Mapping) and isinstance(item.get("messageId"), str)
             }
-            if self._member is not None:
-                self._submissions.capture(self, listed_ids, known)
-            elif listed_ids - known:
-                batch = self.daemon_request("message.pending.batch", self._signed())
-                items = batch.get("items")
-                delivery_block = batch.get("delivery")
-                cursor = batch.get("cursor")
-                text = (
-                    delivery_block.get("text")
-                    if isinstance(delivery_block, Mapping)
-                    else None
-                )
-                members = tuple(
-                    item["messageId"]
-                    for item in (items if isinstance(items, list) else [])
-                    if isinstance(item, Mapping)
-                    and isinstance(item.get("messageId"), str)
-                )
-                if isinstance(text, str) and text and isinstance(cursor, str) and members:
-                    fresh = [member for member in members if member not in known]
-                    first = next(
-                        (
-                            item
-                            for item in (items if isinstance(items, list) else [])
-                            if isinstance(item, Mapping)
-                            and item.get("messageId") == (fresh[0] if fresh else members[0])
-                        ),
-                        {},
-                    )
-                    delivery = HarnessDelivery(
-                        delivery_id=(fresh[0] if fresh else members[0]),
-                        conversation_id=str(
-                            first.get("conversationId")
-                            or (fresh[0] if fresh else members[0])
-                        ),
-                        sender=str(first.get("from") or "unknown"),
-                        recipient=self.actor,
-                        message=text,
-                        origin=(
-                            first.get("origin")
-                            if isinstance(first.get("origin"), dict)
-                            else None
-                        ),
-                        batch_cursor=cursor,
-                        message_ids=members,
-                    )
-                    try:
-                        accepted = self._stage_carrier_fetched(
-                            delivery,
-                            str(first.get("intent") or "request"),
-                        )
-                    except Exception as error:  # noqa: BLE001 - isolate one poisoned edge
-                        self._log(
-                            "error",
-                            "worker.carrier.error",
-                            stage="carrier-admission",
-                            messageId=delivery.delivery_id,
-                            error=str(error) or type(error).__name__,
-                        )
-                        accepted = True
-                    if not accepted:
-                        self._log(
-                            "error",
-                            "worker.carrier.error",
-                            stage="carrier-admission",
-                            error="carrier actor deferred durable fetched fact",
-                        )
-    
+            self._submissions.capture(self, listed_ids, known)
+
             # Reconcile first: a completed authoritative thread/read must win over
             # a concurrent pump-side FAILED result caused by a transient RPC gap.
             self._reconcile_inflight_turns()
@@ -889,8 +713,7 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
                 with self._carrier_io_lock:
                     if result.delivery_id in self._carrier_skipped_deliveries:
                         self._carrier_skipped_deliveries.discard(result.delivery_id)
-                        if self._member is not None:
-                            self._carrier_enqueued = {key for key in self._carrier_enqueued if key[0] != result.delivery_id}
+                        self._carrier_enqueued = {key for key in self._carrier_enqueued if key[0] != result.delivery_id}
                         continue
                 state = self._carrier_runtime.snapshot(result.delivery_id)
                 if state is None or state.stage == STATUS_UNKNOWN:

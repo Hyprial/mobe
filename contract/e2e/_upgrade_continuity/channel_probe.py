@@ -100,6 +100,7 @@ async def _run_stdio_client(_entry: dict[str, Any], /, *, command, args, child_e
     successful_calls = 0
     last_tool_error_kind: str | None = None
     last_readiness_shape: tuple[bool, bool, bool, bool] | None = None
+    last_answer: dict[str, object] | None = None
     try:
         print("channel-probe-stage stdio-enter", file=_entry['sys'].stderr, flush=True)
         async with (
@@ -158,7 +159,17 @@ async def _run_stdio_client(_entry: dict[str, Any], /, *, command, args, child_e
                             flush=True,
                         )
                         last_readiness_shape = readiness_shape
+                    answered_epoch = content.get("daemonEpoch")
+                    answer = {
+                        "toolOk": readiness_shape[0],
+                        "sessionRegistered": content.get("sessionRegistered") is True,
+                        "daemonEpoch": answered_epoch if isinstance(answered_epoch, str) else None,
+                    }
+                    if not all(readiness_shape) and answer != last_answer:
+                        _entry['_merge_probe_state'](ready, {"lastToolAnswer": answer})
+                        last_answer = answer
                     if all(readiness_shape):
+                        last_answer = None
                         successful_calls += 1
                         _entry['_write_probe_state'](
                             ready,
@@ -518,6 +529,59 @@ def _channel_diagnostic(_entry: dict[str, Any], /, path):
         return "unavailable"
     text = path.read_text(encoding="utf-8", errors="replace")[-2000:]
     return " ".join(text.replace("\x00", "").split()) or "empty"
+
+
+def wait_for_channel_rejected(_entry: dict[str, Any], /, path, error_log, *, log_offset, daemon_epoch, process, stage, timeout):
+    """Prove the upgraded daemon refuses the held-open old Channel.
+
+    The old child must stay up, log at least one METHOD_NOT_FOUND refusal of
+    its own daemon calls after ``log_offset``, have its whoami answered with
+    ``sessionRegistered`` false under ``daemon_epoch``, and never record a
+    current-generation tool call under ``daemon_epoch``.  Calls it made
+    against the old daemon before the upgrade are legitimate and not counted.
+    """
+
+    deadline = _entry['time'].monotonic() + timeout
+    refused: list[str] = []
+    answer: object = None
+    document: dict[str, object] = {}
+    while _entry['time'].monotonic() < deadline:
+        if process.poll() is not None:
+            raise AssertionError(
+                f"old Channel probe exited during {stage} "
+                f"(pid={process.pid}, code={process.returncode}, "
+                f"diagnostic={_entry['_channel_diagnostic'](error_log)})"
+            )
+        loaded = _entry['json'].loads(path.read_text(encoding="utf-8"))
+        document = loaded if isinstance(loaded, dict) else {}
+        if daemon_epoch in (document.get("daemonEpoch"), document.get("channelCurrentEpoch")):
+            raise AssertionError(
+                f"old Channel made a current-generation call under the upgraded "
+                f"epoch {daemon_epoch} during {stage}: {document}"
+            )
+        with error_log.open("rb") as stream:
+            stream.seek(log_offset)
+            tail = stream.read().decode("utf-8", errors="replace")
+        refused = sorted(set(_entry['re'].findall(
+            r"daemon contact failed \(attempt \d+\)[^\n]*?: METHOD_NOT_FOUND: (\S+) refused",
+            tail,
+        )))
+        answer = document.get("lastToolAnswer")
+        if (
+            refused
+            and isinstance(answer, dict)
+            and answer.get("toolOk") is True
+            and answer.get("sessionRegistered") is False
+            and answer.get("daemonEpoch") == daemon_epoch
+        ):
+            return {"refused": refused, "answer": answer}
+        _entry['time'].sleep(0.1)
+    raise AssertionError(
+        f"old Channel was not refused as expected during {stage} "
+        f"(daemonEpoch={daemon_epoch}, refused={refused}, answer={answer}, "
+        f"pid={process.pid}, code={process.poll()}, document={document}, "
+        f"diagnostic={_entry['_channel_diagnostic'](error_log)})"
+    )
 
 
 def wait_for_new_tool_call(_entry: dict[str, Any], /, path, previous, *, daemon_epoch, process, error_log, stage, timeout):

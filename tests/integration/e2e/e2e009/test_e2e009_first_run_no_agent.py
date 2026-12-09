@@ -199,3 +199,16 @@ def test_the_runner_declares_the_scenario_and_reads_no_credential(runner) -> Non
     source = RUNNER.read_text(encoding="utf-8")
     assert "MOBE_E2E_LARK" not in source
     assert "~/.mobe" not in source
+
+
+@pytest.mark.parametrize(("database", "table"), [
+    ("routines.sqlite3", "routines"),
+    ("pac-graph.sqlite3", "graphs"),
+])
+def test_first_run_rejects_implicit_work(runner, tmp_path, database, table) -> None:
+    daemon = FakeDaemon(tmp_path, [])
+    with sqlite3.connect(tmp_path / "state" / database) as connection:
+        connection.execute(f"CREATE TABLE {table} (id TEXT)")
+        connection.execute(f"INSERT INTO {table} VALUES ('unexpected')")
+    with pytest.raises(AssertionError, match=table):
+        runner._assert_nothing_was_created(daemon, "restart")

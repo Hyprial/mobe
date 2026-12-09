@@ -2,6 +2,7 @@ from __future__ import annotations
 
 
 from contextlib import contextmanager
+import functools
 
 
 
@@ -20,7 +21,7 @@ from mobe.kernel import (
     ActorSpec,
     AdmissionResult)
 
-from mobe.kernel import EffectCompleted, EffectRequest
+from mobe.kernel import EffectCompleted, EffectRequest, release_off_turn
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
@@ -392,7 +393,7 @@ class FacadeEffects:
 
     def __del__(self) -> None:
         try:
-            self.close_effects(timeout=1.0)
+            release_off_turn(functools.partial(self.close_effects, 1.0))
         except Exception:
             pass
 

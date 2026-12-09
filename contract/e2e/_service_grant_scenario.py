@@ -245,9 +245,9 @@ class Scenario:
         for role in ("b", "c"):
             try:
                 device = self.devices[role]
-                invited = self.a.request("org.invite", {"org": ORG, "user": device.owner})
+                invited = self.a.request("org.invite", {"org": ORG})
                 link = invited.get("link")
-                if not isinstance(link, str) or not link.startswith("mobe://join#v2."):
+                if not isinstance(link, str) or not link.startswith("mobe://join#v3."):
                     raise ScenarioFailure("invite returned no mobe://join link")
                 self.protected.add(link)
                 if isinstance(invited.get("invite"), str):

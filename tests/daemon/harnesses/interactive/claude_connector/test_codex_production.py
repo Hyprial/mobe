@@ -160,7 +160,9 @@ def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, change, refusal
 @pytest.mark.parametrize('ended', ['tui', 'app-server'])
 def test_confirm_native_thread_adopt_pair_and_retain_on_either_exit(rig, adopted_pair, ended):
     adopted, replacement, durable = adopted_pair
-    rig.host.rows = tuple(replace(r, evidence=TerminalEvidence.PROGRAM_ENDED) if r.key.role == ended else r
+    launch = next(options for _, options in rig.host.launches if options['role'] == ended)
+    evidence = TerminalEvidence.LIVE if launch.get('keep', False) else TerminalEvidence.PROGRAM_ENDED
+    rig.host.rows = tuple(replace(r, evidence=evidence, process_pid=None) if r.key.role == ended else r
                           for r in rig.host.rows)
     assert not adopted.running and not replacement.automatic_restore_allowed(durable)
     assert len(rig.host.removed) == 2 and not rig.host.rows
@@ -326,3 +328,32 @@ def test_native_thread_can_appear_after_cold_catalog_read(monkeypatch):
     monkeypatch.setattr(codex, 'monotonic', lambda: clock[0])
     monkeypatch.setattr(codex, 'sleep', advance)
     assert codex._thread(SimpleNamespace(member_thread=member_thread), None) == 'native-id'
+
+
+@pytest.mark.parametrize(('change', 'code'), [
+    ('program-ended', 'SESSION_SUPERSEDED'),
+    ('absent', 'SESSION_SUPERSEDED'),
+    ('launch-replaced', 'SESSION_SUPERSEDED'),
+    ('unknown', 'STALE_SESSION'),
+    ('host-lost', 'STALE_SESSION'),
+])
+def test_carrier_verify_silences_a_launch_that_cannot_come_back(adopted_pair, monkeypatch, change, code):
+    from mobe.core.app.terminals.connector.codex import _DaemonCarrier
+    from mobe.kernel import DaemonRequestError, ipc_errors
+
+    process, _, _ = adopted_pair
+    relay = _DaemonCarrier(process, SimpleNamespace())
+    relay._verify()
+    evidence = {
+        'program-ended': TerminalEvidence.PROGRAM_ENDED,
+        'absent': TerminalEvidence.ABSENT,
+        'unknown': TerminalEvidence.UNKNOWN,
+        'host-lost': TerminalEvidence.HOST_LOST,
+    }
+    if change == 'launch-replaced':
+        monkeypatch.setattr(process, 'token', 'replacement-launch')
+    else:
+        monkeypatch.setattr(process, '_observed', lambda: evidence[change])
+    with pytest.raises(DaemonRequestError) as failure:
+        relay._verify()
+    assert failure.value.code == getattr(ipc_errors, code)

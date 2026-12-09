@@ -19,10 +19,6 @@ is the recipient; trusted worker origin, session identity and registered
 interactive peer checks still gate mutation. This remains L0 local bookkeeping,
 not a new authentication boundary. ``agent.create.providerDefault`` reports the
 captured source object, historical name, or null, so the CLI does not copy again.
-
-This module also holds the bounded sqlite-to-environment launch helper. The
-adjacent ``registry_ops`` dispatch file is already at the structural line gate;
-the helper still runs inside its acquire/compensate boundary.
 """
 
 from __future__ import annotations
@@ -41,12 +37,10 @@ from mobe.identity import (
     AgentError,
     AgentHomeError,
     AgentSecretStore,
-    FingerprintUnavailable,
     NativeCredentialError,
     install_native_credential_set,
     inspect_native_credentials,
     remove_native_credentials,
-    secret_environment_name_is_allowed,
 )
 from mobe.kernel import DaemonRequestError, atomic_json_write, ipc_errors
 
@@ -172,92 +166,6 @@ def change_default_credential(app: Any, params: JsonObject, *, operator: bool) -
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "default credential completion fence mismatch")
     return {"ok": True, "provider": "claude" if event.reference else None,
             "credentialSource": kind if event.reference else None, "defaultCredential": event.reference}
-
-
-def materialize_agent_secret_environment(*, registry: Any, actor: str) -> dict[str, str]:
-    """Read one agent's sqlite values and record the launch decision."""
-
-    from mobe.identity import SecretResolutionError, SecretResolver, SecretSource
-
-    agent = registry.require(actor)
-    receipt = registry.home_receipt(agent.actor)
-    resolver = SecretResolver(registry.home_provisioner.mobe_home, registry)
-    for grant in registry.secret_inventory(agent.actor):
-        if grant.source is SecretSource.USER_PROVIDER and (
-            grant.route_required or resolver.model_route_required(grant.entry_id, grant.field_name)
-        ):
-            raise SecretResolutionError("route-unsupported", grant.entry_id, "interactive-launch")
-    store = AgentSecretStore(Path(receipt.path))
-    write_receipts: dict[tuple[str, str], tuple[str, int]] = {}
-    for event in store.history():
-        if event.field is None or event.result != "ok":
-            continue
-        key = (event.service, event.field)
-        if event.action in {"set", "rotate"} and event.fingerprint is not None:
-            write_receipts[key] = (event.fingerprint, event.at_ms)
-        elif event.action == "remove":
-            write_receipts.pop(key, None)
-
-    environment: dict[str, str] = {}
-    at_ms = registry.now_ms()
-    for secret in store.list():
-        result = None
-        recorded = write_receipts.get((secret.service, secret.field))
-        if not secret_environment_name_is_allowed(secret.field):
-            result = "rejected:reserved-name"
-        elif recorded != (secret.fingerprint, secret.updated_at_ms):
-            result = "rejected:no-write-event"
-        else:
-            try:
-                matches = store.fingerprint_matches(
-                    secret.field, secret.value, secret.fingerprint
-                )
-            except FingerprintUnavailable:
-                result = "rejected:fingerprint-unavailable"
-            else:
-                if not matches:
-                    result = "rejected:no-write-event"
-        if result is not None:
-            store.record_event(
-                action="rejected",
-                service=secret.service,
-                field=secret.field,
-                actor=agent.actor,
-                via="daemon",
-                at_ms=at_ms,
-                result=result,
-            )
-            continue
-        if secret.field in environment:
-            store.record_event(
-                action="rejected",
-                service=secret.service,
-                field=secret.field,
-                actor=agent.actor,
-                via="daemon",
-                at_ms=at_ms,
-                result="rejected:environment-conflict",
-            )
-            store.record_event(
-                action="materialize",
-                service="runtime-launch",
-                field=None,
-                actor=agent.actor,
-                via="daemon",
-                at_ms=at_ms,
-                result="rejected:environment-conflict",
-            )
-            raise ValueError(f"agent secret environment conflict for {secret.field}")
-        environment[secret.field] = secret.value
-    store.record_event(
-        action="materialize",
-        service="runtime-launch",
-        field=",".join(sorted(environment)) or None,
-        actor=agent.actor,
-        via="daemon",
-        at_ms=at_ms,
-    )
-    return environment
 
 
 def handle_provider_login(application: Any, params: JsonObject) -> dict[str, object]:

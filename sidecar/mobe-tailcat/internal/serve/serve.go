@@ -48,16 +48,21 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 	}
 
 	descriptions := &admissionDescriptionBroker{writer: writer, pending: make(map[string]chan json.RawMessage)}
+	memberAdmits := newMemberAdmitBroker(writer)
 	eng.AdmissionDescription = descriptions.read
+	eng.MemberAdmit = memberAdmits.admit
 	eng.OrgLeaveNotice = func(spaceID string) {
 		logf("org-leave-notice received space=%q", spaceID)
 	}
 
 	lines := make(chan []byte)
 	scanErr := make(chan error, 1)
-	go scanLines(input, lines, scanErr, descriptions.consume)
+	go scanLines(input, lines, scanErr, func(line []byte) bool {
+		return descriptions.consume(line) || memberAdmits.consume(line)
+	})
 
 	shutdown := func() error {
+		memberAdmits.close()
 		eng.Down()
 		return writer.Write(proto.Exited())
 	}

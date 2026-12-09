@@ -94,10 +94,12 @@ def _join_attempt(
         except FileLockBusy as error:
             raise OrgNetworkError("INVITE_CONSUMED", "join token is already in use") from error
         try:
-            service._join_tokens.consume(token_id)
+            consumed = service._join_tokens.is_consumed(token_id)
         except JoinIdentityError as error:
-            if error.code != "INVITE_CONSUMED" or not attempt.can_resume():
-                raise OrgNetworkError(error.code, str(error), error.details) from error
+            raise OrgNetworkError(error.code, str(error), error.details) from error
+        if consumed:
+            if not attempt.can_resume():
+                raise OrgNetworkError("INVITE_CONSUMED", "join token was already consumed")
             attempt.resuming = True
         yield attempt
 
@@ -109,6 +111,7 @@ def execute_join(service: OrgNetworkService, parsed: InviteLink) -> dict[str, An
         try:
             if not attempt.resuming:
                 service._redeem_tailnet(parsed)
+                service._join_tokens.consume(attempt.path.stem)
             service._join_budget.remaining("member-announce")
             service._announce_tailnet(link_tailnet_id(parsed))
             executed: list[dict[str, Any]] = []

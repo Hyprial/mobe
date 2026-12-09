@@ -138,7 +138,7 @@ def test_invite_on_an_unbound_org_fails_with_the_named_error(
     _seed_member(runtime, "group-acme")
 
     with pytest.raises(OrgNetworkError) as raised:
-        service.invite("group-acme", f"user:{BOB}")
+        service.invite("group-acme")
 
     assert raised.value.code == "ORG_CELL_UNBOUND"
     assert "'group-acme'" in str(raised.value)
@@ -213,9 +213,13 @@ def test_bound_orgs_keep_working(
     service, _probe = _service(runtime, home, bound=True)
     service.create("group-acme")
 
-    invited = service.invite("group-acme", f"user:{BOB}")
+    invited = service.invite("group-acme")
 
     assert invited["org"] == "group-acme"
+    assert invited["link"].startswith("mobe://join#v3.")
+    assert "user" not in invited
+    assert "member" not in invited
+    assert "aclMember" not in invited
 
 
 def test_leave_on_a_deleted_unbound_org_still_cleans_up_locally(

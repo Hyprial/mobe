@@ -22,6 +22,12 @@
 # - Package F5 (2026-11-25, O report §4): the org-context bridge is built with
 #   the application's invalid-device quarantine, the one the network panel
 #   uses, so a bad directory row is logged once per quiet window daemon-wide.
+# - Cell permission boundary (2026-12-09, design cell-permission-boundary):
+#   ``orgfs.invite`` / ``orgfs.remove_member`` on an org directory space
+#   (sub-orgs included) are refused with ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG,
+#   naming ``org.invite`` / ``org.remove`` in ``use``.  Only the daemon
+#   method is guarded: the org layer's own facade calls are unaffected.
+#   ACL spaces keep their earlier external-mutation refusal.
 """OrgFs runtime bridge: the orgfs.* IPC family, owner notices and the org-context bridge.
 
 R2 (owner ruling 2026-11-19): an OrgFS owner notice to this node's owner is
@@ -192,6 +198,16 @@ _ORG_ACL_CONTENT_WRITE_METHODS = frozenset(
 #: The reserved name suffix binding ``group-NAME-acl`` to org ``group-NAME``
 #: (kept in lockstep with ``is_org_acl_space`` / the service's ``create``).
 _ORG_ACL_SPACE_SUFFIX = "-acl"
+
+
+def _org_of_directory_space(fs: Any, params: JsonObject) -> str | None:
+    space_id = params.get("spaceId")
+    if not isinstance(space_id, str):
+        return None
+    for space in fs.spaces():
+        if space.space_id == space_id:
+            return org_from_space_name(space.name)
+    return None
 
 
 def _targets_org_acl_space(fs: Any, method: str, params: JsonObject) -> bool:
@@ -402,6 +418,15 @@ class _OrgFsBridgeMixin:
             and _targets_org_acl_space(fs, method, params)
         ):
             self._admit_org_acl_mutation(fs, method, params, trusted_origin)
+        if method == "orgfs.invite" or method == "orgfs.remove_member":
+            org = _org_of_directory_space(fs, params)
+            if org is not None:
+                replacement = "org.invite" if method == "orgfs.invite" else "org.remove"
+                raise DaemonRequestError(
+                    ipc_errors.ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG,
+                    f"{org} is an org space; change its members with {replacement}",
+                    {"method": method, "org": org, "use": replacement},
+                )
 
         if method in _ORG_CONTEXT_READ_METHODS:
             self._enforce_org_context(self._capability_caller(params))

@@ -54,9 +54,6 @@ from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import (
 )
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
-from mobe.kernel import (
-    SESSION_CARRIER_SOURCES,
-)
 from mobe.core.domain.messaging.inbox.contracts.summary import summary_from_text
 from mobe.core.app.application.messaging.delivery.wake import observe_user_wake
 from mobe.core.runtime.ports.interface import (
@@ -69,9 +66,6 @@ from mobe.core.domain.messaging.inbox.links.io import (
 )
 from mobe.core.app.composition  import (
     DomainCommandError,
-)
-from mobe.core.app.operations.session_ports  import (
-    SessionMutationCompleted,
 )
 from mobe.core.app.configuration.identity import (
     classify_target_identity,
@@ -421,32 +415,3 @@ class _UserDeliveryMixin:
             )
         return blocked, changed, reason if block is None else block.reason
 
-    def _carrier_session(
-        self, actor: str, session_ref: str
-    ) -> Any | None:
-        """The persisted session one carrier-source caller owns.
-
-        The closed carrier source set (claude-channel, pi-extension,
-        codex-app-server -- mobe.contracts.session.SESSION_CARRIER_SOURCES)
-        shares the refresh/heartbeat protocol; only claude-channel sessions
-        additionally carry an operational liveness lease.
-        """
-
-        return next(
-            (
-                session
-                for session in self._agent_session_domains.session.read_sessions()
-                if session.actor == actor
-                and session.session_ref == session_ref
-                and session.source in SESSION_CARRIER_SOURCES
-            ),
-            None,
-        )
-
-    def _call_session(self, command: object) -> SessionMutationCompleted:
-        try:
-            return self._agent_session_domains.call_session(
-                command, SessionMutationCompleted
-            )
-        except DomainCommandError as error:
-            raise DaemonRequestError(error.code, error.detail) from error

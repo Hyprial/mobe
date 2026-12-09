@@ -10,14 +10,6 @@ Decision record (org lifecycle batch 2, 2026-11-02)
 - Result fixtures are the shapes a real isolated daemon returned over AF_UNIX
   (see docs/notes/org-lifecycle-batch2-2026-11-02); the negative cases pin the
   fields the GUI depends on.
-
-Decision record (invite short link, step 5 L1, 2026-12-08)
-- ``org.invite`` answers ``short`` and ``shortLinkReason`` on top of what
-  ``ipc_org_invite`` returns (B1).  The fixture is the ``ipc_org_invite``
-  answer; the handler result adds the two fields, and an application without
-  the short-link service answers ``SHORT_LINK_NOT_LOGGED_IN``.  The former
-  negative case (``short`` refused as an unknown key) became: both fields are
-  required and a free-text reason is refused.
 """
 
 from __future__ import annotations
@@ -89,26 +81,12 @@ _ORG_INVITE_RESULT = {
     "org": "group-mobe-dev",
     "spaceId": "space-mobe-dev",
     "aclSpaceId": "space-mobe-dev-acl",
-    "user": "user:bob@example",
-    "link": "mobe://join#v2.example-payload",
-    "deepLink": "mobe://join#v2.example-payload",
-    "command": "mobe org join 'mobe://join#v2.example-payload'",
-    "invite": "mobe-invite:v2:example-payload",
+    "link": "mobe://join#v3.example-payload",
+    "deepLink": "mobe://join#v3.example-payload",
+    "command": "mobe org join 'mobe://join#v3.example-payload'",
+    "invite": "mobe-invite:v3:example-payload",
     "expiresAt": "2026-11-02T10:30:00Z",
-    "member": {
-        "spaceId": "space-mobe-dev",
-        "user": "user:bob@example",
-        "mode": "rw",
-    },
-    "aclMember": {
-        "spaceId": "space-mobe-dev-acl",
-        "user": "user:bob@example",
-        "mode": "ro",
-    },
 }
-
-_NOT_LOGGED_IN = {"short": None, "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN"}
-_ORG_INVITE_ANSWER = {**_ORG_INVITE_RESULT, **_NOT_LOGGED_IN}
 
 _ORG_JOIN_RESULT = {
     "org": "group-mobe-dev",
@@ -240,9 +218,8 @@ def test_the_lifecycle_profiles_are_write_shaped_unary_declarations() -> None:
     [
         (ORG_CREATE_SPEC, {"org": "group-mobe-dev"}),
         (ORG_CREATE_SPEC, {"org": "group-dept", "parent": "group-mobe-dev"}),
-        (ORG_INVITE_SPEC, {"org": "group-mobe-dev", "user": "user:bob"}),
-        (ORG_INVITE_SPEC, {"org": "group-mobe-dev", "user": "bob"}),
-        (ORG_JOIN_SPEC, {"link": "mobe://join#v2.payload"}),
+        (ORG_INVITE_SPEC, {"org": "group-mobe-dev"}),
+        (ORG_JOIN_SPEC, {"link": "mobe://join#v3.payload"}),
     ],
 )
 def test_lifecycle_params_accept_the_real_wire_shapes(
@@ -260,7 +237,7 @@ def test_lifecycle_params_accept_the_real_wire_shapes(
         (ORG_CREATE_SPEC, {"org": "group-x", "extra": True}),
         (ORG_CREATE_SPEC, []),
         (ORG_INVITE_SPEC, {}),
-        (ORG_INVITE_SPEC, {"org": "group-x"}),
+        (ORG_INVITE_SPEC, {"org": "group-x", "user": "user:bob"}),
         (ORG_INVITE_SPEC, {"org": "group-x", "user": ""}),
         (ORG_INVITE_SPEC, {"org": "group-x", "user": "user:bob", "extra": 1}),
         (ORG_JOIN_SPEC, {}),
@@ -310,30 +287,28 @@ def test_create_result_needs_both_spaces_and_both_publish_flags() -> None:
     )
 
 
-def test_invite_result_carries_the_three_forms_and_both_member_modes() -> None:
-    assert _accepts(ORG_INVITE_SPEC.result_schema, _ORG_INVITE_ANSWER)
+def test_invite_result_carries_link_forms_and_rejects_recipient_fields() -> None:
+    assert _accepts(ORG_INVITE_SPEC.result_schema, _ORG_INVITE_RESULT)
     for field in (
         "link",
         "deepLink",
         "command",
         "invite",
-        "member",
-        "aclMember",
-        "short",
-        "shortLinkReason",
+        "expiresAt",
     ):
         assert not _accepts(
             ORG_INVITE_SPEC.result_schema,
-            {key: value for key, value in _ORG_INVITE_ANSWER.items() if key != field},
+            {key: value for key, value in _ORG_INVITE_RESULT.items() if key != field},
         ), field
-    wrong_mode = {
-        **_ORG_INVITE_ANSWER,
-        "member": {**_ORG_INVITE_ANSWER["member"], "mode": "admin"},
-    }
-    assert not _accepts(ORG_INVITE_SPEC.result_schema, wrong_mode)
+    for field, value in (("user", "user:bob"), ("member", {}), ("aclMember", {})):
+        assert not _accepts(ORG_INVITE_SPEC.result_schema, {**_ORG_INVITE_RESULT, field: value})
     assert not _accepts(
         ORG_INVITE_SPEC.result_schema,
-        {**_ORG_INVITE_ANSWER, "shortLinkReason": "short link service timed out"},
+        {**_ORG_INVITE_RESULT, "short": "https://s.example.invalid/1"},
+    )
+    assert not _accepts(
+        ORG_INVITE_SPEC.result_schema,
+        {**_ORG_INVITE_RESULT, "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN"},
     )
 
 
@@ -390,15 +365,15 @@ def test_every_handler_forwards_to_the_real_ipc_entry(
         app, "org.create", {"org": "group-mobe-dev"}
     ) == _ORG_CREATE_RESULT
     assert METHOD_REGISTRY.invoke(
-        app, "org.invite", {"org": "group-mobe-dev", "user": "user:bob"}
-    ) == _ORG_INVITE_ANSWER
+        app, "org.invite", {"org": "group-mobe-dev"}
+    ) == _ORG_INVITE_RESULT
     assert METHOD_REGISTRY.invoke(
-        app, "org.join", {"link": "v2.payload"}
+        app, "org.join", {"link": "v3.payload"}
     ) == _ORG_JOIN_RESULT
     assert calls == [
         ("create", app, {"org": "group-mobe-dev"}),
-        ("invite", app, {"org": "group-mobe-dev", "user": "user:bob"}),
-        ("join", app, {"link": "v2.payload"}),
+        ("invite", app, {"org": "group-mobe-dev"}),
+        ("join", app, {"link": "v3.payload"}),
     ]
 
 
@@ -419,31 +394,31 @@ def test_every_handler_forwards_to_the_real_ipc_entry(
         ),
         (
             "org.invite",
-            {"org": "group-mobe-dev", "user": "user:bob"},
+            {"org": "group-mobe-dev"},
             "unknown-space",
             {"org": "group-mobe-dev", "reason": "unknown-acl-space-id"},
         ),
         (
             "org.join",
-            {"link": "mobe://join#v2.payload"},
+            {"link": "mobe://join#v3.payload"},
             "no-holder-online",
             {"spaceId": "space-mobe-dev"},
         ),
         (
             "org.join",
-            {"link": "mobe://join#v2.payload"},
+            {"link": "mobe://join#v3.payload"},
             "not-a-member",
             {},
         ),
         (
             "org.join",
-            {"link": "mobe://join#v2.payload"},
+            {"link": "mobe://join#v3.payload"},
             "unavailable",
             {"leg": "join-orgfs", "budgetSeconds": 1.5},
         ),
         (
             "org.join",
-            {"link": "mobe://join#v2.payload"},
+            {"link": "mobe://join#v3.payload"},
             ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
             {
                 "operation": "join",
@@ -458,13 +433,13 @@ def test_every_handler_forwards_to_the_real_ipc_entry(
         ),
         (
             "org.join",
-            {"link": "mobe://join#v2.payload"},
+            {"link": "mobe://join#v3.payload"},
             "invalid-argument",
             {},
         ),
         (
             "org.join",
-            {"link": "mobe://join#v2.payload"},
+            {"link": "mobe://join#v3.payload"},
             "no-holder-online",
             {
                 "reason": "sync-timeout",
@@ -477,7 +452,7 @@ def test_every_handler_forwards_to_the_real_ipc_entry(
         ),
         (
             "org.join",
-            {"link": "mobe://join#v2.payload"},
+            {"link": "mobe://join#v3.payload"},
             "not-a-member",
             {"status": "partial", "missingStep": "join", "inviteId": "inv-1"},
         ),
@@ -529,7 +504,7 @@ def test_declared_lifecycle_errors_keep_code_and_data_through_the_registry(
         ),
         (
             "org.join",
-            {"link": "mobe://join#v2.payload"},
+            {"link": "mobe://join#v3.payload"},
             OrgNetworkError(
                 ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
                 "Tailnet membership command membership-status timed out",
@@ -539,7 +514,7 @@ def test_declared_lifecycle_errors_keep_code_and_data_through_the_registry(
         ),
         (
             "org.join",
-            {"link": "mobe://join#v2.payload"},
+            {"link": "mobe://join#v3.payload"},
             OrgNetworkError(
                 ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
                 "Tailnet membership command join timed out",
@@ -550,7 +525,7 @@ def test_declared_lifecycle_errors_keep_code_and_data_through_the_registry(
         ),
         (
             "org.join",
-            {"link": "mobe://join#v2.payload"},
+            {"link": "mobe://join#v3.payload"},
             OrgFsError(
                 "unavailable",
                 {
@@ -564,7 +539,7 @@ def test_declared_lifecycle_errors_keep_code_and_data_through_the_registry(
         ),
         (
             "org.join",
-            {"link": "mobe://join#v2.payload"},
+            {"link": "mobe://join#v3.payload"},
             OrgNetworkError(
                 "DEVICE_RECORD_MISSING",
                 "no device record under the mobe home",
@@ -816,6 +791,7 @@ def test_the_openapi_projection_carries_the_lifecycle_examples_and_errors() -> N
         for case in join_cases
         if "result" in case
     )
+    assert "MEMBER_CONFLICT" in {error["code"] for error in methods["org.join"]["errors"]}
     invite_codes = {error["code"] for error in methods["org.invite"]["errors"]}
     assert not any(code.startswith("CASDOOR_") for code in invite_codes)
     create_codes = {error["code"] for error in methods["org.create"]["errors"]}

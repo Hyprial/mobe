@@ -89,6 +89,7 @@ def test_coordinator_launches_by_name_and_answers_the_official_address(
         return {"actor": id_uri}
 
     app.handle = handle
+    app._ipc_lifecycle_start = handle
 
     result = app._ensure_routine_coordinator_from_specs(
         _routine(_produces(spelling, id_uri)),
@@ -115,6 +116,7 @@ def test_coordinator_launch_answering_another_agent_is_refused(
     )
     calls: list[str] = []
     app.handle = lambda method, params: calls.append(method) or {"actor": other}
+    app._ipc_lifecycle_start = app.handle
 
     with pytest.raises(DaemonRequestError) as failure:
         app._ensure_routine_coordinator_from_specs(

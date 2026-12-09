@@ -10,6 +10,14 @@ verdict 各自支付一次 ``_harnesses.status()`` actor 往返,而
 
 doubles 与 test_agent_entity.py 同型:这里钉的是 DaemonApplication 的
 ps/agent 状态面与调用次数上界,不是 supervisor 语义。
+
+Decisions:
+- S9-A: interactive agents come online as daemon-launched members: the
+  start path's ``_ensure_agent(interactive=True)`` creates the record and
+  ``bring_member_online(live=True)`` binds the member's session ref, so the
+  frozen ps rows (fresh/stale interactive verdicts included) stay unchanged.
+- The member's session fence keys its ref under the registered agent's
+  public URI, which is what the old registration reply pinned.
 """
 
 from __future__ import annotations
@@ -45,6 +53,7 @@ from mobe.core.domain.messaging.inbox import (
     SubmissionResult,
 )
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.members import MemberRefs, bring_member_online
 
 OWNER = "op"
 NODE = "node-1"
@@ -219,16 +228,14 @@ def application(tmp_path: Path) -> DaemonApplication:
 
 
 class LoadCounter:
-    """实例级包装 DesiredStateStore.load — SessionActor 与 application
-    持有同一个 store 对象,实例包装对两条读路径都计数。"""
+    """实例级包装 DesiredStateStore.load。SessionActor 已删除(S9 layer F,
+    2026-12-09),不再有会话投影读路径。"""
 
     def __init__(
         self, monkeypatch: pytest.MonkeyPatch, store: DesiredStateStore,
-        session: Any | None = None,
     ) -> None:
         self.count = 0
         self.desired_count = 0
-        self.session_count = 0
         real_load = store.load
 
         def counting_load() -> Any:
@@ -237,19 +244,12 @@ class LoadCounter:
             return real_load()
 
         monkeypatch.setattr(store, "load", counting_load)
-        if session is not None:
-            real_sessions = session.read_sessions
-
-            def counting_sessions() -> Any:
-                self.count += 1
-                self.session_count += 1
-                return real_sessions()
-
-            monkeypatch.setattr(session, "read_sessions", counting_sessions)
 
 
 def supervisor(app: DaemonApplication) -> CountingSupervisor:
     harnesses = app._harnesses
+    if isinstance(harnesses, MemberRefs):
+        harnesses = harnesses.inner
     assert isinstance(harnesses, CountingSupervisor)
     return harnesses
 
@@ -301,24 +301,18 @@ def fleet(app: DaemonApplication, *, agents: int, connectors: int) -> None:
 
 
 def start_headless(app: DaemonApplication, harness: str, name: str) -> dict[str, Any]:
-    return app.handle(
+    return app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
         {"provider": harness, "name": name, "headless": True, "cwd": "/work"},
     )
 
 
-def register_interactive(app: DaemonApplication, actor: str) -> dict[str, Any]:
-    return app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": f"session-{actor.rsplit(':', 1)[-1]}",
-            "cwd": "/work",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "runtime": "claude_interactive",
-            "channelConfirmed": True,
-        },
+def bring_interactive_online(app: DaemonApplication, name: str) -> str:
+    app._ensure_agent(
+        f"agent:{OWNER}:{NODE}:{name}", harness="claude", interactive=True, cwd="/work"
+    )
+    return bring_member_online(
+        app, name, f"session-{name}", cwd="/work", create=False, live=True
     )
 
 
@@ -338,9 +332,9 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
     app = application(tmp_path)
     clock = {"now": 1000.0}
     app._clock = lambda: clock["now"]  # type: ignore[assignment]
-    register_interactive(app, f"agent:{OWNER}:{NODE}:web")
+    bring_interactive_online(app, "web")
     clock["now"] += AGENT_HEARTBEAT_TTL_SECONDS + 1.0
-    register_interactive(app, f"agent:{OWNER}:{NODE}:tui")
+    bring_interactive_online(app, "tui")
     start_headless(app, "pi", "foo")
     start_headless(app, "codex", "bar")
     supervisor(app).running[("codex", "bar")] = False
@@ -522,22 +516,19 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
 def test_ps_loads_desired_state_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """一次 ps 全程的 desired-state load 是常数 2:请求级 worker 快照一次,
-    会话投影(read_sessions,同一个 store)一次。改造前是
+    """一次 ps 全程的 desired-state load 是常数 1:请求级 worker 快照一次。
+    会话投影随 SessionActor 删除(S9 layer F,2026-12-09)。改造前是
     O(agents × connectors) 次。
     """
 
     app = application(tmp_path)
     fleet(app, agents=5, connectors=4)
-    loads = LoadCounter(
-        monkeypatch, app.desired_state, app._agent_session_domains.session
-    )
+    loads = LoadCounter(monkeypatch, app.desired_state)
 
     app.handle("ps", {})
 
-    assert loads.count == 2
+    assert loads.count == 1
     assert loads.desired_count == 1
-    assert loads.session_count == 1
 
 
 @pytest.mark.parametrize("agents", [1, 58])
@@ -548,17 +539,14 @@ def test_ps_status_call_count_constant(
 
     app = application(tmp_path)
     fleet(app, agents=agents, connectors=20)
-    loads = LoadCounter(
-        monkeypatch, app.desired_state, app._agent_session_domains.session
-    )
+    loads = LoadCounter(monkeypatch, app.desired_state)
     supervisor(app).status_calls = 0
 
     app.handle("ps", {})
 
     assert supervisor(app).status_calls == 1
-    assert loads.count == 2
+    assert loads.count == 1
     assert loads.desired_count == 1
-    assert loads.session_count == 1
 
 
 def test_agent_list_and_get_share_the_request_snapshot(
@@ -735,18 +723,12 @@ def test_member_worker_registry_and_session_registration_use_public_uri(
 
     assert agent is not None
     assert app.agents.get(actor) == agent
-    registered = app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": "member-session-a",
-            "cwd": "/work",
-            "command": ["codex"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
+    member = bring_member_online(
+        app, spec.name, "member-session-a", harness="codex", headless=True,
+        member="member-a", cwd="/work", create=False,
     )
-    assert registered["actor"] == agent.uri
+    assert member == agent.uri
+    assert app._worker_session_ref(agent.uri) == "member-session-a"
 
 
 @pytest.mark.parametrize("status", ["running", "failed", "stopped"])

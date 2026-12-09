@@ -111,16 +111,11 @@ const INVITE_RESULT = {
   org: 'group-mobe-dev',
   spaceId: 'space-team',
   aclSpaceId: 'space-team-acl',
-  user: 'user:bob@example',
   link: 'mobe://join#v2.example-only',
   deepLink: 'mobe://join#v2.example-only',
   command: "mobe org join 'mobe://join#v2.example-only'",
   invite: 'mobe-invite:v2:example-only',
   expiresAt: '2026-11-02T09:30:00Z',
-  member: { spaceId: 'space-team', user: 'user:bob@example', mode: 'rw' },
-  aclMember: { spaceId: 'space-team-acl', user: 'user:bob@example', mode: 'ro' },
-  short: null,
-  shortLinkReason: 'SHORT_LINK_NOT_LOGGED_IN',
 };
 
 const JOIN_RESULT = {
@@ -226,14 +221,11 @@ describe('org lifecycle request adapter', () => {
 
   it('invite maps the link, command and local expiry with no invented short link', async () => {
     const port = fakePort(() => INVITE_RESULT);
-    const result = await createOrgRequestApiForPort(port).invite(
-      'group-mobe-dev',
-      'user:bob@example',
-    );
+    const result = await createOrgRequestApiForPort(port).invite('group-mobe-dev');
     expect(port.calls).toEqual([
       {
         method: 'org.invite',
-        params: { org: 'group-mobe-dev', user: 'user:bob@example' },
+        params: { org: 'group-mobe-dev' },
       },
     ]);
     expect(result).toEqual({
@@ -244,19 +236,19 @@ describe('org lifecycle request adapter', () => {
     });
   });
 
-  it('invite rejects a result with an invalid member mode or expiry', async () => {
+  it('invite rejects a result with an empty link or expiry', async () => {
     await expect(
       createOrgRequestApiForPort(
         fakePort(() => ({
           ...INVITE_RESULT,
-          member: { ...INVITE_RESULT.member, mode: 'admin' },
+          link: '',
         })),
-      ).invite('group-mobe-dev', 'user:bob@example'),
+      ).invite('group-mobe-dev'),
     ).rejects.toThrow(/格式不正确/);
     await expect(
       createOrgRequestApiForPort(
         fakePort(() => ({ ...INVITE_RESULT, expiresAt: 'not-a-time' })),
-      ).invite('group-mobe-dev', 'user:bob@example'),
+      ).invite('group-mobe-dev'),
     ).rejects.toThrow(/格式不正确/);
   });
 
@@ -305,9 +297,9 @@ describe('org lifecycle request adapter', () => {
       createOrgRequestApiForPort(
         fakePort(() => ({
           ...INVITE_RESULT,
-          member: { ...INVITE_RESULT.member, mode: 'admin' },
+          link: '',
         })),
-      ).invite('group-mobe-dev', 'user:bob@example'),
+      ).invite('group-mobe-dev'),
       createOrgRequestApiForPort(
         fakePort(() => ({
           ...JOIN_RESULT,
@@ -441,17 +433,30 @@ describe('org lifecycle live source', () => {
     expect(port.calls).toHaveLength(1);
   });
 
-  it('invites once and keeps the link out of storage and the URL', async () => {
+  it('refuses the retired account form without requesting an unbound invitation', async () => {
+    const port = fakePort(() => INVITE_RESULT);
+    const source = createOrgLiveSourceForPort(port);
+    const refusal = { code: 'GUI_CAPABILITY_UNAVAILABLE', source: 'org.invite' };
+
+    expect(source.refusal?.('createInvite')).toEqual(refusal);
+    const result = await source
+      .createGateway(memoryStore(source.initial))
+      .createInvite('group-mobe-dev', 'user:bob@example');
+    expect(result).toEqual({ kind: 'unavailable', refusal });
+    expect(port.calls).toEqual([]);
+  });
+
+  it('adapts the unbound invite contract once and keeps the link out of storage and the URL', async () => {
     const port = fakePort(() => INVITE_RESULT);
     const source = createOrgLiveSourceForPort(port);
     const href = window.location.href;
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .createInvite('group-mobe-dev', 'user:bob@example');
+      .createInvite('group-mobe-dev');
     expect(port.calls).toEqual([
       {
         method: 'org.invite',
-        params: { org: 'group-mobe-dev', user: 'user:bob@example' },
+        params: { org: 'group-mobe-dev' },
       },
     ]);
     expect(result.kind).toBe('ok');
@@ -478,7 +483,7 @@ describe('org lifecycle live source', () => {
     const source = createOrgLiveSourceForPort(port);
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .createInvite('group-mobe-dev', 'user:nobody');
+      .createInvite('group-mobe-dev');
     expect(result).toEqual({
       kind: 'failed',
       code: 'AUTHORITY_REQUIRED',
@@ -564,12 +569,12 @@ describe('org lifecycle live source', () => {
   it('keeps a malformed invite result unknown and never invents a link', async () => {
     const port = fakePort(() => ({
       ...INVITE_RESULT,
-      member: { ...INVITE_RESULT.member, mode: 'admin' },
+      expiresAt: 'invalid',
     }));
     const source = createOrgLiveSourceForPort(port);
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .createInvite('group-mobe-dev', 'user:bob@example');
+      .createInvite('group-mobe-dev');
 
     expect(result).toEqual({
       kind: 'failed',

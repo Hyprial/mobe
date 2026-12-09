@@ -25,11 +25,6 @@ Decision record (OrgFS package D4b, 2026-11-25)
 - ``orgfs.restore`` lost its ``version`` (design §1.1), so the domain error
   that keeps its data through the registry and HTTP is now the restore of a
   node removed with ``permanent: true``: ``unknown-doc`` naming the node.
-
-Decision record (step 5 L1, 2026-12-08)
-- No login, so ``org.invite`` answers ``SHORT_LINK_NOT_LOGGED_IN``; the daemon's
-  ``MOBE_SHORTLINK_ENDPOINT`` is a closed loopback port (a sent POST would be
-  ``SHORT_LINK_UNREACHABLE``), so the real service is never reached.
 """
 
 from __future__ import annotations
@@ -122,7 +117,6 @@ def _in_process_http(server: RequestHttpServer, isolation: Isolation) -> HttpPro
 def org_daemon(isolation: Isolation):
     """A real daemon whose only double is the documented membership port."""
 
-    isolation.env["MOBE_SHORTLINK_ENDPOINT"] = "http://127.0.0.1:9/j"
     process = DaemonProcess(
         isolation,
         pythonpath=REPO_ROOT,
@@ -645,7 +639,7 @@ def test_org_invite_success_returns_the_three_real_link_forms(
     status, _, payload = org_http_server.request(
         "POST",
         "/daemon/request/org.invite",
-        body={"org": "group-http-invite", "user": "user:bob@example"},
+        body={"org": "group-http-invite"},
     )
 
     assert status == 200, {
@@ -657,18 +651,18 @@ def test_org_invite_success_returns_the_three_real_link_forms(
     assert result["org"] == "group-http-invite"
     assert result["spaceId"] == created["spaceId"]
     assert result["aclSpaceId"] == created["aclSpaceId"]
-    assert result["user"] == "user:bob@example"
+    assert "user" not in result
 
     link = result["link"]
     deep_link = result["deepLink"]
     command = result["command"]
     token = result["invite"]
-    link_shaped = link.startswith("mobe://join#v2.") and link == deep_link
+    link_shaped = link.startswith("mobe://join#v3.") and link == deep_link
     assert link_shaped, {
         "invite": "link-shape-mismatch",
         "sha256": _invite_marker(link),
     }
-    deep_link_shaped = deep_link.startswith("mobe://join#v2.")
+    deep_link_shaped = deep_link.startswith("mobe://join#v3.")
     assert deep_link_shaped, {
         "invite": "deep-link-shape-mismatch",
         "sha256": _invite_marker(deep_link),
@@ -678,24 +672,15 @@ def test_org_invite_success_returns_the_three_real_link_forms(
         "invite": "command-shape-mismatch",
         "sha256": _invite_marker(command),
     }
-    token_shaped = token.startswith("mobe-invite:v2:")
+    token_shaped = token.startswith("mobe-invite:v3:")
     assert token_shaped, {
         "invite": "token-shape-mismatch",
         "sha256": _invite_marker(token),
     }
     assert isinstance(result["expiresAt"], str) and result["expiresAt"]
-    assert result["member"] == {
-        "spaceId": created["spaceId"],
-        "user": "user:bob@example",
-        "mode": "rw",
-    }
-    assert result["aclMember"] == {
-        "spaceId": created["aclSpaceId"],
-        "user": "user:bob@example",
-        "mode": "ro",
-    }
-    assert result["short"] is None
-    assert result["shortLinkReason"] == "SHORT_LINK_NOT_LOGGED_IN"
+    assert "member" not in result and "aclMember" not in result
+    assert "short" not in result
+    assert "shortLinkReason" not in result
 
 
 def test_org_invite_parameter_rejection_and_fail_closed_policy(
@@ -703,7 +688,7 @@ def test_org_invite_parameter_rejection_and_fail_closed_policy(
 ) -> None:
     _create_org(org_http_server, "group-http-invite")
 
-    for body in ({}, {"org": "group-http-invite"}, {"org": "group-http-invite", "user": ""}):
+    for body in ({}, {"org": "group-http-invite", "user": "bob"}, {"org": "group-http-invite", "user": ""}):
         status, _, payload = org_http_server.request(
             "POST", "/daemon/request/org.invite", body=body
         )
@@ -716,7 +701,7 @@ def test_org_invite_parameter_rejection_and_fail_closed_policy(
     status, _, payload = org_http_server.request(
         "POST",
         "/daemon/request/org.invite",
-        body={"org": "group-missing", "user": "user:bob@example"},
+        body={"org": "group-missing"},
     )
     assert status == 500, payload
     assert payload["dispatch"] == "dispatched"
@@ -817,7 +802,7 @@ def test_org_invite_post_dispatch_timeout_is_unknown_and_never_retried(
         status, _, payload = http.request(
             "POST",
             "/daemon/request/org.invite",
-            body={"org": "group-http-timeout", "user": "user:bob@example"},
+            body={"org": "group-http-timeout"},
             timeout=20,
         )
         assert status == 504, payload

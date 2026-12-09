@@ -1,11 +1,14 @@
-"""Owners publish lifecycle facts without changing their execution policy."""
+"""Owners publish lifecycle facts without changing their execution policy.
+
+S9 layer F (2026-12-09) deleted the SessionActor runtime state, so the
+session-contact owner case is removed; harness owners stay pinned.
+"""
 
 from types import SimpleNamespace
 
 from mobe.kernel import LifecycleTarget, HarnessLaunchSpec, ProcessLiveness, ProcessLivenessState
 from mobe.core.runtime.harness.actor.contracts import HarnessProjection, _Record
 from mobe.core.app.lifecycle.observation.ports import LifecycleObservationOwner
-from mobe.core.runtime.harness.session_actor.internals import _SessionRuntimeState
 from mobe.core.app.application.actors.lifecycle_ops import _LifecycleOpsMixin
 
 
@@ -40,19 +43,6 @@ def test_replaced_source_cannot_update_old_bound_target():
     current = owner.reader.snapshot(TARGET)
     assert current.state == "unknown" and not current.available
     assert current.cause == "binding-changed"
-
-
-def test_session_contact_is_not_process_liveness_and_drop_is_not_exit():
-    runtime = _SessionRuntimeState("daemon-epoch")
-    runtime.register("agent:o:host:a", "session-1", 100, confirmed=True)
-    owner = runtime.lifecycle_observations
-    owner.bind(TARGET, "agent:o:host:a", "session-1")
-    assert owner.reader.snapshot(TARGET).state == "unknown"
-    assert owner.reader.snapshot(TARGET).cause == "session-contact"
-    runtime.drop("agent:o:host:a")
-    assert owner.reader.snapshot(TARGET).state == "unknown"
-    assert owner.reader.snapshot(TARGET).cause == "session-detached"
-    assert not owner.reader.snapshot(TARGET).available
 
 
 def test_unbind_closes_observer_without_process_command():

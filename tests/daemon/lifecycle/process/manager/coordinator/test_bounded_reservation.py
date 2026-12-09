@@ -24,7 +24,7 @@ def test_reservation_timeout_reports_stable_receipt_and_recovers_after_restart(
     ports = _CompletionPorts(router)
     coordinator = LifecycleCoordinator(
         database,
-        LifecyclePorts(ports, ports, ports, ports),
+        LifecyclePorts(ports, ports, ports),
         router,
         actor_host=actor_host,
     )
@@ -82,7 +82,7 @@ def test_reservation_timeout_reports_stable_receipt_and_recovers_after_restart(
 
         recovered = LifecycleCoordinator(
             database,
-            LifecyclePorts(ports, ports, ports, ports),
+            LifecyclePorts(ports, ports, ports),
             router,
             actor_host=actor_host,
         )

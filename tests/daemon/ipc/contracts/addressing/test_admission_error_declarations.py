@@ -57,7 +57,6 @@ ADMISSION_CODES: dict[str, frozenset[str]] = {
     # The local-file path policy authenticates ``from``.
     "orgfs.export": frozenset({RETIRED, SUPERSEDED}),
     "orgfs.import": frozenset({RETIRED, SUPERSEDED}),
-    "session.turn.refresh": frozenset({SUPERSEDED}),
     "targets": frozenset({SUPERSEDED}),
     "conversations.list": frozenset({RETIRED, SUPERSEDED}),
     "conversations.history": frozenset({RETIRED, SUPERSEDED}),

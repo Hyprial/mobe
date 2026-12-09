@@ -3,16 +3,20 @@
  * interactive attach carrier).
  *
  * Decision record (W1E-1, 2026-11-21):
- * - processBirthIdentity supports win32 by reading the live process creation
- *   FILETIME (100-ns ticks since 1601-01-01 UTC) via PowerShell's
- *   Process.StartTime.ToFileTimeUtc() and formatting `win-filetime:<stamp>`,
- *   matching mobe.kernel.windows_process_identity byte-for-byte.
  * - sessionRefFromFile drops the POSIX-only group/other mode-bit mask check per
  *   Owner Shell-3 ruling (relying on the private Home/state root boundary while
  *   keeping non-symlink, regular-file, size, and POSIX euid checks) so Windows
  *   synthesized file modes do not reject valid interactive session-ref files.
  * - daemonSocketPath resolves the default home directory fallback via Node's
  *   `os.homedir()` instead of an ambient POSIX home environment variable.
+ *
+ * Decision record (S9): the attach carrier runs in member mode only.
+ * - readMemberConfig always requires MOBE_PI_MEMBER_CONFIG; an unset, missing
+ *   or malformed configuration throws, so the extension refuses at load and
+ *   never falls back to the daemon's legacy session protocol.
+ * - processBirthIdentity (and its ps / PowerShell readers) is gone with the
+ *   legacy session.register payload, its only caller; the member relay
+ *   checks the peer process daemon-side.
  *
  * Both extensions answer with ONE request against the owning daemon's
  * version-1 newline-delimited JSON IPC (the exact wire
@@ -28,7 +32,6 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
@@ -56,85 +59,6 @@ export class DaemonIpcError extends Error {
     this.code = code;
     this.data = data;
   }
-}
-
-export interface ProcessBirthIdentityOptions {
-  platform?: string;
-  readPs?: (pid: number) => string | null;
-  readWinFiletime?: (pid: number) => string | null;
-}
-
-function readPsStart(pid: number): string | null {
-  try {
-    return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
-      encoding: "utf-8",
-      env: { PATH: "/bin:/usr/bin", TZ: "UTC0", LC_ALL: "C" },
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim() || null;
-  } catch {
-    return null;
-  }
-}
-
-function windowsPowershellExecutable(): string {
-  const root = (
-    process.env.SystemRoot ||
-    process.env.SYSTEMROOT ||
-    process.env.WINDIR
-  )?.trim();
-  return root
-    ? `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
-    : "powershell.exe";
-}
-
-function readWinFiletime(pid: number): string | null {
-  const script = `$p = [System.Diagnostics.Process]::GetProcessById(${pid}); if (-not $p.HasExited) { $p.StartTime.ToFileTimeUtc() }`;
-  try {
-    const output = execFileSync(
-      windowsPowershellExecutable(),
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-      {
-        encoding: "utf-8",
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 5000,
-        windowsHide: true,
-      },
-    ).trim();
-    return /^\d+$/.test(output) ? output : null;
-  } catch {
-    return null;
-  }
-}
-
-export function processBirthIdentity(
-  pid: number,
-  options: ProcessBirthIdentityOptions = {},
-): string | null {
-  if (!Number.isInteger(pid) || pid <= 0) return null;
-  const platform = options.platform ?? process.platform;
-  if (platform === "win32") {
-    const filetime = (options.readWinFiletime ?? readWinFiletime)(pid);
-    return filetime && /^\d+$/.test(filetime) ? `win-filetime:${filetime}` : null;
-  }
-  if (platform === "linux") {
-    try {
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf-8");
-      const closing = stat.lastIndexOf(")");
-      const fields = closing >= 0 ? stat.slice(closing + 2).trim().split(/\s+/) : [];
-      const starttime = fields[19];
-      if (starttime && /^\d+$/.test(starttime)) {
-        return `proc-starttime:${starttime}`;
-      }
-    } catch {
-      void 0;
-    }
-  }
-  const started = (options.readPs ?? readPsStart)(pid);
-  if (started) return `ps-lstart:${started}`;
-  if (platform === "darwin") {
-    return `darwin-startsec:${Math.floor(Date.now() / 1000 - process.uptime())}`;
-  }
-  return null;
 }
 
 function sessionRefFromFile(path: string): string | null {
@@ -186,9 +110,8 @@ export interface MemberConfig {
   channelProtocolVersion: number;
 }
 
-export function readMemberConfig(): MemberConfig | null {
+export function readMemberConfig(): MemberConfig {
   const path = process.env.MOBE_PI_MEMBER_CONFIG;
-  if (path === undefined && process.env.MOBE_MANAGED_WORKER !== "1") return null;
   let descriptor: number | undefined;
   try {
     if (!path || !isAbsolute(path) || !lstatSync(path).isFile()) throw new Error();

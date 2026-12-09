@@ -143,7 +143,7 @@ runpy.run_path(script, run_name='__main__')
     assert completed.stderr == ""
 
 
-INVITE_LINK = "mobe://join#v2.synthetic-invite-secret"
+INVITE_LINK = "mobe://join#v3.synthetic-invite-secret"
 RELAY_PREFIX = "E2E-025 org join stderr:\n"
 
 
@@ -181,7 +181,7 @@ def test_failed_invite_relays_stderr_without_a_link(scenario, monkeypatch, tmp_p
     daemon = scenario["IsolatedDaemon"](Path(sys.executable), tmp_path, "test-node")
     monkeypatch.setattr(subprocess, "run", _completed(1, '{"ok": false}', "invite refused\n"))
     with pytest.raises(AssertionError, match=r"^org invite: unclassified failure$"):
-        scenario["_invite_command"](daemon, "invite", "group-test", "--user", "bob")
+        scenario["_invite_command"](daemon, "invite", "group-test")
     assert capsys.readouterr().err == "E2E-025 org invite stderr:\ninvite refused\n\n"
 
 

@@ -80,16 +80,11 @@ const INVITE_RESULT = {
   org: 'group-acme',
   spaceId: 'space-acme',
   aclSpaceId: 'space-acme-acl',
-  user: 'user:bob',
   link: 'https://hyprial.ai/join#v2.example-only',
   deepLink: 'mobe://join#v2.example-only',
   command: "mobe org join 'https://hyprial.ai/join#v2.example-only'",
   invite: 'mobe-invite:v2:example-only',
   expiresAt: '2026-12-09T09:30:00Z',
-  member: { spaceId: 'space-acme', user: 'user:bob', mode: 'rw' },
-  aclMember: { spaceId: 'space-acme-acl', user: 'user:bob', mode: 'ro' },
-  short: 'https://hyprial.ai/j/abc123',
-  shortLinkReason: null,
 };
 
 describe('org list rows carry the tree', () => {
@@ -150,18 +145,12 @@ describe('createOrg under a parent', () => {
   });
 });
 
-describe('invite short link', () => {
-  it('reads short when the daemon gives one', async () => {
+describe('one-time invitation contract', () => {
+  it('sends only the organisation and does not require retired reply fields', async () => {
     const port = fakePort(() => INVITE_RESULT);
-    const result = await createOrgRequestApiForPort(port).invite('group-acme', 'user:bob');
-    expect(result.shortLink).toBe('https://hyprial.ai/j/abc123');
-  });
-
-  it('keeps null when short is null', async () => {
-    const port = fakePort(() => ({ ...INVITE_RESULT, short: null, shortLinkReason: 'SHORT_LINK_TIMEOUT' }));
-    const result = await createOrgRequestApiForPort(port).invite('group-acme', 'user:bob');
-    expect(result.shortLink).toBeNull();
-    expect(JSON.stringify(result)).not.toContain('SHORT_LINK_TIMEOUT');
+    const result = await createOrgRequestApiForPort(port).invite('group-acme');
+    expect(port.calls).toEqual([{ method: 'org.invite', params: { org: 'group-acme' } }]);
+    expect(result).toMatchObject({ link: INVITE_RESULT.link, shortLink: null });
   });
 });
 
