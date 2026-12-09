@@ -317,6 +317,46 @@ def test_stop_returns_within_three_seconds_while_polling(tmp_path: Path) -> None
     assert not carrier._thread.is_alive()
 
 
+def test_fetched_delivery_never_holds_before_actor_projection(tmp_path: Path, monkeypatch) -> None:
+    from mobe.kernel import PortAdmission
+
+    clock = _Clock()
+    daemon = _FakeDaemon(clock)
+    daemon.messages = [_message()]
+    server = _BlockingTurnServer(clock)
+    carrier = _carrier(tmp_path, daemon, server=server, clock=clock)
+    queued = []
+    submit = carrier._carrier_runtime.submit
+
+    def admit(command, *, timeout):
+        queued.append(command)
+        return PortAdmission.ACCEPTED
+
+    requests = []
+    request_watch = carrier._request_watch
+
+    def observe(action):
+        requests.append(action.op)
+        return request_watch(action)
+
+    try:
+        with monkeypatch.context() as delayed:
+            delayed.setattr(carrier._carrier_runtime, "submit", admit)
+            delayed.setattr(carrier, "_request_watch", observe)
+            _drive(carrier, clock, clock.now + 0.25)
+        assert queued and not carrier._carrier_runtime.snapshots()
+        assert any(row.state == "FETCHED" for row in carrier._store.load(ACTOR, SESSION_REF))
+        assert requests.count("list") >= 2
+        assert "wait" not in requests
+        for command in queued:
+            assert submit(command) is PortAdmission.ACCEPTED
+        assert _pump_until(carrier, server.started)
+        assert len(server.prompts) == 1
+    finally:
+        server.release.set()
+        _stop_unstarted(carrier)
+
+
 def test_inflight_delivery_never_holds_before_settlement(tmp_path: Path) -> None:
     daemon = _FakeDaemon()
     daemon.messages = [_message()]
