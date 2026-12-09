@@ -157,6 +157,14 @@ describe('AgentEditView', () => {
     expect(screen.getByLabelText('入口成员')).toBeInTheDocument();
   });
 
+  it('shows a harness without a runtime snapshot as 未创建 in its member dialog', () => {
+    inShell(<AgentEditView model={model({ tab: 'members', snapshot: null, runState: null, editor: { kind: 'member', ref: 'lead' } })} actions={actions()} />);
+    const dialog = screen.getByRole('dialog', { name: 'harness 成员 lead' });
+    expect(within(dialog).getByText('状态')).toBeInTheDocument();
+    expect(within(dialog).getByText('未创建')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/就绪|运行中|已停止/)).toBeNull();
+  });
+
   it('keeps the owner user agent from adding or removing harness members', () => {
     inShell(
       <AgentEditView
