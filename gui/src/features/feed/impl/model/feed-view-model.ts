@@ -7,6 +7,7 @@
  *   (`user:<owner>` is a person, `a.<id>` an Agent) to the shared loader's key, built only with `avatarKey`
  *   (P2 `features/avatar`); other prefixes get no key. A look or image from the loader wins; a key the map lacks
  *   falls back on `defaultMobeLook(<subject id>)` with no image, the loader's own fallback.
+ * - The reply draft lives in the controller, so a sent reply clears it and a blank or unknown one keeps it.
  * - Times: today as `HH:MM`, yesterday as 「昨天 HH:MM」, earlier as 「M月D日」, all in local time.
  */
 import { defaultMobeLook, type AvatarSubject, type MobeLook } from '../../../../components/avatar';
@@ -45,6 +46,7 @@ export type FeedComposerViewModel =
   | {
     readonly mode: 'open';
     readonly replyTo: { readonly messageId: string; readonly author: string } | null;
+    readonly draft: string;
     readonly busy: boolean;
     readonly notice: string | null;
   }
@@ -116,7 +118,8 @@ export interface FeedActions {
   readonly onCloseShare?: () => void;
   readonly onToggleReplies?: (postId: string) => void;
   readonly onReplyTo?: (postId: string, target: { readonly messageId: string; readonly author: string } | null) => void;
-  readonly onSubmitReply?: (postId: string, text: string) => void;
+  readonly onDraftChange?: (postId: string, text: string) => void;
+  readonly onSubmitReply?: (postId: string) => void;
   readonly onCardVisible?: (postId: string, visible: boolean) => void;
   readonly onLoadMore?: () => void;
   readonly onRetry?: () => void;
