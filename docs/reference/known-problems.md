@@ -268,6 +268,7 @@
 | KP-406 | `test_serving_encryption_key.py` 的跨进程持锁用例偶发超出 5.0 秒时间预算 | 观察（同 SHA 重跑通过；不放宽阈值，待测试维护者评估等待预算） |
 | KP-401 | `test_close_settles_failed_removal_on_actor_not_calling_thread` 偶发红在 `:744` `read_harness` 仍为 `version=14`：0.2 s `close_runtime` 期限到时存储已写盘，actor 回合 2 尚未更新投影 | 已修复（只改测试；回合 1 提交前超时窗口由 KP-402 修复） |
 | KP-404 | `test_sync_pull_birth_is_one_created_version_with_content` 偶发红在 `:90` `assert imported > 0`（实测 `0 > 0`）：owner 后台拉取先拉走 member 出生记录（探针实测 requester-ahead 与直接后台调度，读码另有 maintain/rerun） | 已修复（只改测试，发版前） |
+| KP-405 | `test_pi_headless_worker_fetch_path_is_not_rejected[asyncio]` 在 `message.send` 偶发 `SUBMIT_OUTCOME_UNKNOWN`（`commandAdmission=accepted`、`outcomeKnown=false`），teardown 报 `agents.sqlite3`、WAL、SHM 3 个 fd | 暂按偶发登记，不改产品（attempt 2 同 SHA 通过；两基线各 30/30 未复现，无法排除低概率回归；再现时收集提交结算现场） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3544,3 +3545,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：只改测试，发版前，2026-12-09。去掉 `assert imported > 0`，显式拉取与后台先拉走两条路径统一由一次 `_eventually(lambda: _assert_true(owner.facade.read_text(space.space_id, node_ref)[0] == BIRTH_TEXT))` 确认内容收敛（`_eventually` 仅在异常时重试），后续 `_change_sizes` 唯一 `created` 版本、`birth_version` 与后续 `modified` 断言保持不变；新增确定性回归用例 `test_sync_pull_birth_after_background_pull_is_one_created_version_with_content`（先经 `member-pull` 触发 `requester-ahead` 后台拉取并等 owner 读到内容，改前在原断言处确定性红出 `assert 0 > 0`，改后绿且保留 `imported == 0` 与全部版本断言）。
 - 依据：CI run `48287329971`（job `148245413840`）；探针 `test_zz_atomic_probe.py`（无触发 `imported=1`，`member-pull` 与 `owner-background` 均稳定 `imported=0`，dev `41e677b1d5` 与 PR #535 结果相同）；本分支改前红、改后绿与重复验证实测。
 - 负责人：发布线（release-0555）。
+
+## KP-405 `test_pi_headless_worker_fetch_path_is_not_rejected[asyncio]` 偶发 `SUBMIT_OUTCOME_UNKNOWN` 及 3 个 SQLite fd
+
+- 现象：dev `9234509d2d` 的 gate run `48303681886` attempt 1（pytest(2)，job `148302360358`）中，`test_pi_headless_worker_fetch_path_is_not_rejected[asyncio]` 在 `message.send` 收到 `SUBMIT_OUTCOME_UNKNOWN`（`commandAdmission=accepted`、`outcomeKnown=false`）；teardown 报 `agents.sqlite3`、WAL、SHM 3 个 fd。
+- 影响：偶发挡住 push gate。
+- 规避：遇到时重跑失败作业，并留存失败与重跑证据。
+- 决定：暂按偶发登记，暂不改产品代码；若再次出现，收集 `message.send` 提交与结算现场进一步定位。
+- 依据：
+  - 同一 run attempt 2 同 SHA 同用例通过，gate 绿。
+  - `303c6d419e` 与 `9234509d2d` 使用同一份 native 扩展与测试代码，锁内 `-n 4`、每边 3 批×10 交错运行，各 30/30 通过，两种签名（`SUBMIT_OUTCOME_UNKNOWN` 与 3 个 SQLite fd）均未出现；#535 在两点都已包含。当前未证实回归，该样本量无法排除低概率回归。
+  - 独立临时 WAL 对照证明 `sqlite3.Connection` 上下文退出不关闭连接，失败 traceback 保留连接引用时出现相同 3 个描述符（主库、WAL、SHM），显式关闭后消失；该证据不归因 `message.send` 超时本身。
+- 负责人：发版线（release-0555）。
