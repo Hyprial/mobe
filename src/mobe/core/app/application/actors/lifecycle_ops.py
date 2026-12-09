@@ -13,11 +13,9 @@ failed on missing local facts adopts the harness this start just ran.
 
 Provider retirement (2026-12-09): ``lifecycle.start`` answers its pure
 parameter errors before it pins the model binding; the decision record is
-in ``agent_start/parameters.py``.  A fenced start (``expected_entity_token``)
-checks its fence against the registered agent before the model admission, so
-a stale or vanished incarnation still answers AGENT_INCARNATION_MISMATCH now
-that an unregistered name is refused at admission (coordinator ruling
-2026-12-09); the later re-check after the stored-args read stays.
+in ``agent_start/parameters.py``.  A fenced start checks its fence before
+the model admission, so a stale or vanished incarnation still answers
+AGENT_INCARNATION_MISMATCH (coordinator ruling 2026-12-09).
 """
 
 from __future__ import annotations

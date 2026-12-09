@@ -181,25 +181,17 @@ Decision record (implBc round 2, 2026-11-02; revBc REJECT @ a598bd911a)
   allowance stays only for genuinely unknown legacy extension keys.
 
 Decision record (credential-method retirement, design 2026-12-08 §3.2 item 8)
-- A request that creates an agent with a harness names its logical model:
-  ``require_model_selection`` refuses a missing ``modelConfiguration`` or one
-  naming another harness with INVALID_ARGUMENT before the agent exists.
-  ``agent.create`` (unless it reuses an existing agent) and ``agent.start``
-  creating its agent call this one function; start also matches the mode.
-  A resume never creates, so a missing agent still answers AGENT_NOT_FOUND;
-  an adapter harness keeps its USE_ADAPTER_COMMAND guidance (coordinator
-  ruling, 2026-12-09).
-- ``member`` passes through to ``agent.model.configure``; the start's inner
-  create carries the caller's message origin so configure authorizes the
-  same caller.
-- A creating request with ``modelConfiguration`` runs configure's caller
-  admission before the agent exists, so a caller configure would refuse
-  gets CALLER_NOT_AUTHORIZED and leaves no unbound agent behind (coordinator
-  ruling, 2026-12-09).  Binding failures after admission keep the created
-  agent and report ``modelConfiguration.state=failed`` as before.
-- jev picks its model per request and never carries a logical binding, so
-  ``require_model_selection`` exempts it as it exempts adapter harnesses
-  (coordinator ruling, 2026-12-09).
+- Creating with a harness needs a logical model: ``require_model_selection``
+  refuses a missing ``modelConfiguration`` or another harness (start: mode)
+  with INVALID_ARGUMENT before the agent exists, for ``agent.create`` unless
+  it reuses and for ``agent.start`` creating its agent.  Exempt: adapter
+  harnesses (USE_ADAPTER_COMMAND) and jev, which picks its model per request.
+  A resume never creates, so a missing agent answers AGENT_NOT_FOUND.
+- Configure's caller admission runs before the agent exists with the
+  caller's message origin: a refused caller gets CALLER_NOT_AUTHORIZED and no
+  agent.  Binding failures after admission keep the agent and report
+  ``modelConfiguration.state=failed``.  ``member`` passes through to
+  configure.  (Coordinator rulings 2026-12-08 and 2026-12-09.)
 """
 
 from __future__ import annotations
