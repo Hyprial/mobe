@@ -113,7 +113,9 @@ def validate_cell(app, agent, member, binding):
 def select(app, spec, *, allow_unpinned=False, creating=False):
     from mobe.core.app.composition.cells.reconcile import launch_member_name
 
-    if spec.harness == "jev":
+    from mobe.core.runtime.harness import requires_model
+
+    if not requires_model(spec.harness):
         if spec.model_binding is not None:
             refuse(codes.MODEL_CONFIGURATION_CONFLICT, "bind", "revision-mismatch")
         return None

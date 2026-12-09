@@ -349,11 +349,13 @@ def require_model_selection(params: Mapping[str, Any], *, creating: bool, mode: 
     """Refuse a harness member that a creating request would leave without a logical model."""
     from mobe.core.edge.adapters.platform import is_adapter_provider
 
+    from mobe.core.runtime.harness import requires_model
+
     harness = params.get("harness")
     selection = params.get("modelConfiguration")
     if not creating or not (isinstance(harness, str) and harness) or is_adapter_provider(harness):
         return
-    if harness == "jev":
+    if not requires_model(harness):
         return
     if selection is None:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "a new agent with a harness needs modelConfiguration")

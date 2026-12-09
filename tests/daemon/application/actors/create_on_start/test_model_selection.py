@@ -88,6 +88,23 @@ def test_a_lifecycle_start_of_an_unregistered_name_is_refused_without_creating_i
     assert launcher.launches == []
 
 
+@pytest.mark.parametrize(("method", "expected"), [
+    ("agent.create", "INVALID_ARGUMENT"),
+    ("lifecycle.start", "MODEL_CONFIGURATION_INCOMPLETE"),
+])
+def test_model_admission_follows_the_runtime_declaration(rig, monkeypatch, method, expected):
+    from mobe.core.runtime.harness import capabilities
+
+    app, launcher = rig
+    monkeypatch.setitem(capabilities._MODEL_REQUIRED, "jev", True)
+    launch = {"harness": "jev"} if method == "agent.create" else {"provider": "jev", "headless": True}
+    error = _refused(app, method, {**launch, "name": "caller", "cwd": app.test_workspace})
+
+    assert error.code == expected
+    assert app.agents.get("caller") is None
+    assert launcher.launches == []
+
+
 def test_an_unregistered_jev_starts_without_a_model_binding(rig: Any) -> None:
     app, launcher = rig
 

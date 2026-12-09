@@ -289,6 +289,20 @@ _DECLARATIONS: dict[tuple[str, bool], dict[Capability, CapabilitySupport]] = {
     },
 }
 
+_MODEL_REQUIRED = {
+    "claude": True,
+    "codex": True,
+    "pi": True,
+    "agy": True,
+    "jev": False,
+}
+
+
+def requires_model(harness: str) -> bool:
+    """Unknown harnesses retain the model requirement until explicitly declared."""
+    return _MODEL_REQUIRED.get(harness, True)
+
+
 _CONCURRENCY: dict[tuple[str, bool], HarnessConcurrency] = {
     ("jev", True): HarnessConcurrency("pool", 10),
     ("jev", False): HarnessConcurrency("pool", 10),
