@@ -28,6 +28,8 @@ _UNAVAILABLE = MethodError(ipc_errors.SERVICE_UNAVAILABLE, description="the mail
 _LIMIT = MethodError(ipc_errors.RATE_LIMITED, _record(retryAfterMs=_DELAY), "retry after the indicated delay")
 ORG_REQUEST_ERRORS = (
     _CLOSED, _CHANGED, _IDENTITY, _UNAVAILABLE, _LIMIT,
+    MethodError(ipc_errors.ORG_REQUEST_OWNER_UNSUPPORTED,
+                description="the signed owner name cannot be represented as a membership principal"),
     MethodError(ipc_errors.REQUEST_PENDING, _record(requestId=_TEXT, retryAfterMs=_DELAY),
                 "repeat org.request with the same address after the indicated delay"),
     MethodError(ipc_errors.REQUEST_EXPIRED, description="the membership request or approved invitation expired"),

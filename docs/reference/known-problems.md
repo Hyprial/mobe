@@ -243,6 +243,7 @@
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 | KP-365 | 已加入组织的用户在第二台设备上兑换 v3 邀请时收到 `MEMBER_CONFLICT` | 发版后增加已有设备担保 |
 | KP-366 | v2、v3 组织邀请链接携带服务端长期传输 PSK；v3 不限接收人，转发扩大影响 | 发版后改用收件箱交付，并逐项验证控制操作的传输 peer 绑定 |
+| KP-367 | 历史账号的登录名含冒号或首尾空白时，组织加入申请返回 `ORG_REQUEST_OWNER_UNSUPPORTED` | 本版在签发前拒绝，保留原始身份 |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 待修（0.5.5.5 发版后开 PR；bad-port 表与 Contract Mock 同一来源） |
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | 修复中：重复 register（a+b）开 fix/ PR；卡死（c）另查根因 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
@@ -3241,3 +3242,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：0.5.5.5 按计划交付 P1。发版后改用收件箱方案，使邀请链接不再携带 PSK；在隔离环境逐个主动验证 membership 控制分支的传输 peer 绑定，覆盖拒绝、回执及关闭状态。
 - 依据：v2、v3 邀请编码、sidecar 密钥加载、Tailcat 地址序列化与各入口准入逻辑的源码审查。三设备 E2E 已验证一次性兑换；控制分支的主动验证仍待完成。
 - 负责人：org-cell 维护线（2026-12-09）。
+
+## KP-367 历史登录名无法表示为组织成员身份
+
+身份服务签发的 `preferred_username` 是不透明字符串。部分历史账号的登录名含冒号或首尾空白，现有 `user:<owner>` 成员 URI 无法表示这些名字。此类账号使用 `org.request` 时，authority 在签发邀请和写成员记录前拒绝，申请方收到 `ORG_REQUEST_OWNER_UNSUPPORTED`。常规用户名只含字母、数字和下划线，不受影响。
+
+同一账号重复申请仍会收到相同错误。该账号目前没有客户端规避办法，截断、去空白或替换字符可能指向另一身份。本版保留原值并明确拒绝。依据为 `canonical_user_uri` 的语法及成员预检、申请方和公开契约的回归测试。负责人为 org-cell 维护线（2026-12-09）。

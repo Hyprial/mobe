@@ -6276,10 +6276,10 @@
      "org": "group-mobe-dev"
     },
     "result": {
-     "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0",
+     "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ",
      "authorityServerPublic": "nodekey:1212121212121212121212121212121212121212121212121212121212121212",
      "issuer": "https://issuer.example.invalid",
-     "mailboxId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+     "mailboxId": "AQEBAQEBAQEBAQEBAQEBAQ",
      "org": "group-mobe-dev"
     }
    },
@@ -7344,7 +7344,7 @@
     "kind": "success",
     "name": "joined",
     "params": {
-     "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+     "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
     },
     "result": {
      "org": "group-mobe-dev",
@@ -7388,7 +7388,7 @@
     "error": {
      "code": "REQUEST_PENDING",
      "data": {
-      "requestId": "request-example",
+      "requestId": "AgICAgICAgICAgICAgICAg",
       "retryAfterMs": 5000
      },
      "message": "awaiting authority reply"
@@ -7396,7 +7396,7 @@
     "kind": "domain-error",
     "name": "pending",
     "params": {
-     "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+     "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
     }
    },
    {
@@ -7408,7 +7408,7 @@
     "kind": "domain-error",
     "name": "closed",
     "params": {
-     "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+     "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
     }
    }
   ],
@@ -46860,6 +46860,11 @@
       "type": "object"
      },
      "description": "retry after the indicated delay"
+    },
+    {
+     "code": "ORG_REQUEST_OWNER_UNSUPPORTED",
+     "dataSchema": null,
+     "description": "the signed owner name cannot be represented as a membership principal"
     },
     {
      "code": "REQUEST_PENDING",

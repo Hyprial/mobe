@@ -59,7 +59,7 @@ def test_one_step_request_contract():
     assert request.params_schema["additionalProperties"] is False
     errors = {error.code: error for error in request.errors}
     assert {"ORG_REQUESTS_CLOSED", "REQUEST_PENDING", "REQUEST_EXPIRED", "RATE_LIMITED",
-            "ORG_REQUEST_AUTHORITY_CHANGED", "MEMBER_CONFLICT"} <= errors.keys()
+            "ORG_REQUEST_AUTHORITY_CHANGED", "ORG_REQUEST_OWNER_UNSUPPORTED", "MEMBER_CONFLICT"} <= errors.keys()
     assert set(errors["REQUEST_PENDING"].data_schema["required"]) == {"requestId", "retryAfterMs"}
     assert errors["RATE_LIMITED"].data_schema["required"] == ("retryAfterMs",)
     assert request.retry == "never"

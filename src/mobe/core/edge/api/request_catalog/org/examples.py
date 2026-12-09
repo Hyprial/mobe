@@ -463,7 +463,7 @@ _ORG_JOIN = MethodExampleSet(
 
 def _mailbox_examples() -> tuple[MethodExampleSet, ...]:
     organization = {"org": "group-mobe-dev"}
-    public = {**organization, "issuer": "https://issuer.example.invalid", "mailboxId": "a1" * 16,
+    public = {**organization, "issuer": "https://issuer.example.invalid", "mailboxId": "AQEBAQEBAQEBAQEBAQEBAQ",
               "authorityServerPublic": "nodekey:" + "12" * 32}
     encoded = base64.urlsafe_b64encode(json.dumps(public, sort_keys=True, separators=(",", ":")).encode()).rstrip(b"=")
     address = {"address": "mobe-org:v1:" + encoded.decode("ascii")}
@@ -489,7 +489,7 @@ def _mailbox_examples() -> tuple[MethodExampleSet, ...]:
                           result=_ORG_JOIN.cases[0].result),
             invalid, MethodExample("pending", "domain-error", "use the same address to resume", address,
                                    error=MethodExampleError(ipc_errors.REQUEST_PENDING, "awaiting authority reply",
-                                                            {"requestId": "request-example", "retryAfterMs": 5000})),
+                                                            {"requestId": "AgICAgICAgICAgICAgICAg", "retryAfterMs": 5000})),
             MethodExample("closed", "domain-error", "the mailbox is closed", address, error=closed),
         ), empty_not_applicable="admission completes with the executed join steps"),
     )
