@@ -38,7 +38,7 @@ steps:
       - 仅发出邀请时，不新增小周的会话。接受后，同一账号只出现一个小周条目；刷新后仍能打开。入组织不增加聊天未读数。
       - 保存组织、群及两个账号的标识。接受组织邀请与加入设计评审群有各自的成功结果。
       - 用群成员表核对 Research 的标识与 Alice 设备上试用的 Agent 相同。Code 此时不在群里。
-    coverage: 第 7 支从 Alice 已创建 Acme 开始，拍到建群、接受组织邀请和单独加群。创建组织由浏览器用例覆盖。真实跨账号群成员仍待联测。
+    coverage: 第 7 支从 Alice 已创建 Acme 开始，拍到建群、Alice 看到小周已加入组织，以及 Alice 单独添加群成员。创建组织由浏览器用例覆盖。真实跨账号群成员仍待联测。
   - id: J02
     stage: 首次交付
     actor: 小周、Research
@@ -120,8 +120,8 @@ film:
     seconds: 101.08
     frames: 2527
     audio_streams: 0
-    sha256: c9f2e8bfdb529213d591aaac65fcbca502fed7f28a36c46ed6572d0f806f5e72
-  next_take:
+    sha256: 8ad39e9dfafb078710247ad2a9f69bcac89ff75dce4e729f1c37694b446cf9a8
+  recorded_sequence:
     - 邀请段保持 Alice 的画面。小周在画外接受邀请。镜头停在设计评审群，直到“最近会话”出现小周。
     - Alice 在群内勾选小周并确认。小周首次向 Research 提问时，画面再切到小周。
   chapters:

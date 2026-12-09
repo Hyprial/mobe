@@ -48,7 +48,7 @@ for (const [id, name, text] of [
 }
 for (const [id, name] of [
   ["alice", "group.create"],
-  ["zhou", "organization.join"],
+  ["arrival", "alice.arrival.visible"],
   ["add-zhou", "group.member.add"],
   ["ask-research", "research.request.send"],
   ["approve", "code.request.approve"],

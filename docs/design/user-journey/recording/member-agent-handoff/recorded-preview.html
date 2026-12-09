@@ -1412,6 +1412,7 @@ class Component extends DCLogic {
     this.flash(''); this.openFeedPost(postId);
   }
   lastText(id) {
+    if(this._j&&id===this.jPeer()&&!(this.state.threads[id]||[]).some(m=>m.text))return id==='zhou'?'已加入 '+this._j.org.name:this._j.org.name+' 组织创建者';
     const th = this.state.threads[id] || [];
     for (let i = th.length - 1; i >= 0; i--) if (th[i].text) return (this.state.ents[id].kind === 'group' && th[i].from !== 'me' ? this.state.ents[th[i].from].name + '：' : '') + th[i].text;
     return '还没有消息';
@@ -1686,7 +1687,8 @@ class Component extends DCLogic {
   jPref(k,value) {const prefs=Object.assign({},this.state.prefs,{[k]:value});try{localStorage.setItem(this._jDraftKey,JSON.stringify(Object.fromEntries(Object.entries(prefs).filter(([key])=>key.startsWith('ng:')))));}catch{this.flash('建群选择未能保存。请保留当前页面。');}this.setState({prefs});}
   jContinueOrg() {this.jPref('ng:pendingOrg',true);this.setState({detail:null,pop:'orgDialog',orgMode:this._jRole==='alice'?'create':'join',orgName:''});}
   jRead() {try {return JSON.parse(localStorage.getItem(this._jKey))||{v:1,org:null,group:null,orgMembers:[],members:[],messages:[],records:[],deliveries:[],invite:null,request:null};}catch{return {v:1,org:null,group:null,orgMembers:[],members:[],messages:[],records:[],deliveries:[],invite:null,request:null};}}
-  jProjection() {
+  jPeer(){const d=this._j,a=d.orgArrivals?.zhou;return d.org&&a?.orgId===d.org.id&&d.orgMembers.includes('zhou')&&d.orgMembers.includes(this._jRole)?(this._jRole==='alice'?'zhou':'alice'):null;}
+  jProjection(preserve=false) {
     const d=this._j,role=this._jRole,member=d.members.includes(role),orgMember=d.orgMembers.includes(role),E=JSON.parse(JSON.stringify(ENT));
     E.alice=Object.assign({},E.me,{name:'Alice',role:'组织创建者'});E.zhou=Object.assign({},E.zhou,{name:'小周'});E.me=Object.assign({},E[role==='alice'?'alice':'zhou']);
     E.research=Object.assign({},E.research,{ownerId:'alice',role:'Alice 的 Agent · Alice 的 MacBook',device:'Alice 的 MacBook',agentId:'research-alice'});
@@ -1698,12 +1700,13 @@ class Component extends DCLogic {
     if(!orgMember&&role==='zhou'&&d.org)th.mobe.push({id:'j7-wait',from:'mobe',text:'Alice 邀请小周加入 '+d.org.name+'。请在组织入口确认加入；加入组织不会自动入群。'});
     if(orgMember&&!member&&d.group)th.mobe.push({id:'j7-group-wait',from:'mobe',text:'已加入 '+d.org.name+'。等待 Alice 把小周添加到群聊。'});
     if(member)th.handoff=d.messages.map(m=>({id:m.id,from:m.author===role?'me':m.author,text:m.text,quote:m.quoteId?{conv:'handoff',id:m.quoteId}:null,jAuthor:m.author,agentId:m.agentId}));
-    const conv=member?'handoff':'mobe';
-    return {ents:E,threads:th,org:orgMember?d.org.name:null,posts:[],order:member?['handoff',role==='alice'?'research':'code']:[role==='alice'?'research':'code'],unread:{},times:{},conv,view:'chat',m:'main',typing:null,dec8Unread:{},dec8Read:{},dec8Received:{},dec8Published:{}};
+    const peer=this.jPeer();if(peer)th[peer]=(d.directMessages||[]).filter(m=>(m.author===role&&m.to===peer)||(m.author===peer&&m.to===role)).map(m=>({id:m.id,from:m.author===role?'me':m.author,text:m.text}));
+    const own=role==='alice'?'research':'code',order=(peer?[peer]:[]).concat(member?['handoff',own]:[own]),allowed=['mobe'].concat(order),conv=preserve&&allowed.includes(this.state.conv)?this.state.conv:member?'handoff':'mobe';
+    return {ents:E,threads:th,org:orgMember?d.org.name:null,posts:[],order,unread:{},times:{},conv,view:preserve?this.state.view:'chat',m:preserve?this.state.m:'main',typing:null,dec8Unread:{},dec8Read:{},dec8Received:{},dec8Published:{}};
   }
   jMount() {
-    this._jChanged=()=>{const next=this.jRead();if(JSON.stringify(next)!==JSON.stringify(this._j)){this._j=next;this.setState(this.jProjection());}};
-    window.addEventListener('storage',this._jChanged);this._jTimer=setInterval(this._jChanged,450);
+    this._jChanged=()=>{const next=this.jRead();if(JSON.stringify(next)!==JSON.stringify(this._j)){const newlyInGroup=!this._j.members.includes(this._jRole)&&next.members.includes(this._jRole);this._j=next;this.setState(this.jProjection(!newlyInGroup));}};
+    window.addEventListener('storage',this._jChanged);
     try{this._jChannel=new BroadcastChannel('mobe-film7-native:'+location.pathname);this._jChannel.onmessage=this._jChanged;}catch{}
     window.HandoffDemo=Object.freeze({snapshot:()=>{const d=structuredClone(this._j);if(!d.members.includes(this._jRole)){d.messages=[];d.deliveries=[];}return d;},attempt:action=>this.jAction(action)});
   }
@@ -1757,8 +1760,8 @@ class Component extends DCLogic {
     return deny();
   }
   jCreateOrg() {
-    const d=structuredClone(this._j),role=this._jRole;
-    if(role==='zhou'){const entry=this.state.orgName.trim();let token=entry;try{token=new URL(entry).searchParams.get('invite')||'';}catch{}if(!d.org||!d.invite||token!==d.invite)return this.flash('请使用 Alice 发出的有效组织邀请。');if(!d.orgMembers.includes('zhou')){d.orgMembers.push('zhou');d.records.push('小周接受组织邀请，加入 '+d.org.name);}return this.jSave(d,{pop:null,detail:null});}
+    this._j=this.jRead();const d=structuredClone(this._j),role=this._jRole;
+    if(role==='zhou'){const entry=this.state.orgName.trim();let token=entry;try{token=new URL(entry).searchParams.get('invite')||'';}catch{}if(!d.org||!d.invite||token!==d.invite)return this.flash('请使用 Alice 发出的有效组织邀请。');if(!d.orgMembers.includes('zhou')){d.orgMembers.push('zhou');d.records.push('小周接受组织邀请，加入 '+d.org.name);}if(d.orgArrivals?.zhou?.orgId!==d.org.id)d.orgArrivals=Object.assign({},d.orgArrivals,{zhou:{id:'org-join-'+crypto.randomUUID(),orgId:d.org.id,memberId:'zhou'}});return this.jSave(d,{pop:null,detail:null});}
     if(d.org)return this.flash('组织已创建。');const name=this.state.orgName.trim();if(!name)return this.flash('请填写组织名称。');d.org={id:'org-'+crypto.randomUUID(),name,owner:'alice'};d.orgMembers=['alice'];this.jSave(d,{pop:null,detail:this.state.prefs['ng:pendingOrg']?'act:newGroup':null});
   }
   jCreateGroup() {
@@ -1769,6 +1772,8 @@ class Component extends DCLogic {
     if(this.jSave(d,{detail:null,pop:null,panel:false})){localStorage.removeItem(this._jDraftKey);this.setState({prefs:Object.fromEntries(Object.entries(p).filter(([key])=>!key.startsWith('ng:')))});}
   }
   jSay(id,text,context) {
+    this._j=this.jRead();const peer=this.jPeer();
+    if(peer&&id===peer){const textValue=String(text).trim();if(!textValue)return null;const d=structuredClone(this._j),q={id:'dm-'+crypto.randomUUID(),author:this._jRole,to:peer,text:textValue};d.directMessages=(d.directMessages||[]).concat([q]);if(!this.jSave(d,{conv:peer,view:'chat',m:'main',draft:'',chatQuotes:{}}))return null;return q;}
     if(id!=='handoff'){this.flash('本次预览请在设计评审群完成 Research 与 Code 接力。');return null;}
     this._j=this.jRead();const d=structuredClone(this._j),role=this._jRole;if(!d.members.includes(role))return null;
     const source=context?.quote&&d.messages.find(m=>m.id===context.quote.id),t=String(text).trim();if(!t)return null;
@@ -2308,6 +2313,7 @@ class Component extends DCLogic {
     return sent;
   }
   openConv(id, mid) {
+    if(this._j&&id!==this.state.conv&&(id===this.jPeer()||this.state.conv===this.jPeer()))this.setState({draft:this.state.mentionDrafts?.[id]?.text||'',mentionPopup:null});
     this.setState((s) => { const u = Object.assign({}, s.unread); delete u[id]; return { unread: u, view: 'chat', conv: id, m: 'main', pop: null, settingsPage: null, detail: null, hiReference: null, hiMsg: mid == null ? null : id + ':' + mid }; });
     if (mid == null) return;
     const k = (this.state.threads[id] || []).slice(0, mid).filter((x) => x.recap).length;
@@ -5359,6 +5365,7 @@ class Component extends DCLogic {
     this.flash(''); this.openFeedPost(postId);
   }
   lastText(id) {
+    if(this._j&&id===this.jPeer()&&!(this.state.threads[id]||[]).some(m=>m.text))return id==='zhou'?'已加入 '+this._j.org.name:this._j.org.name+' 组织创建者';
     const th = this.state.threads[id] || [];
     for (let i = th.length - 1; i >= 0; i--) if (th[i].text) return (this.state.ents[id].kind === 'group' && th[i].from !== 'me' ? this.state.ents[th[i].from].name + '：' : '') + th[i].text;
     return '还没有消息';
@@ -5633,7 +5640,8 @@ class Component extends DCLogic {
   jPref(k,value) {const prefs=Object.assign({},this.state.prefs,{[k]:value});try{localStorage.setItem(this._jDraftKey,JSON.stringify(Object.fromEntries(Object.entries(prefs).filter(([key])=>key.startsWith('ng:')))));}catch{this.flash('建群选择未能保存。请保留当前页面。');}this.setState({prefs});}
   jContinueOrg() {this.jPref('ng:pendingOrg',true);this.setState({detail:null,pop:'orgDialog',orgMode:this._jRole==='alice'?'create':'join',orgName:''});}
   jRead() {try {return JSON.parse(localStorage.getItem(this._jKey))||{v:1,org:null,group:null,orgMembers:[],members:[],messages:[],records:[],deliveries:[],invite:null,request:null};}catch{return {v:1,org:null,group:null,orgMembers:[],members:[],messages:[],records:[],deliveries:[],invite:null,request:null};}}
-  jProjection() {
+  jPeer(){const d=this._j,a=d.orgArrivals?.zhou;return d.org&&a?.orgId===d.org.id&&d.orgMembers.includes('zhou')&&d.orgMembers.includes(this._jRole)?(this._jRole==='alice'?'zhou':'alice'):null;}
+  jProjection(preserve=false) {
     const d=this._j,role=this._jRole,member=d.members.includes(role),orgMember=d.orgMembers.includes(role),E=JSON.parse(JSON.stringify(ENT));
     E.alice=Object.assign({},E.me,{name:'Alice',role:'组织创建者'});E.zhou=Object.assign({},E.zhou,{name:'小周'});E.me=Object.assign({},E[role==='alice'?'alice':'zhou']);
     E.research=Object.assign({},E.research,{ownerId:'alice',role:'Alice 的 Agent · Alice 的 MacBook',device:'Alice 的 MacBook',agentId:'research-alice'});
@@ -5645,12 +5653,13 @@ class Component extends DCLogic {
     if(!orgMember&&role==='zhou'&&d.org)th.mobe.push({id:'j7-wait',from:'mobe',text:'Alice 邀请小周加入 '+d.org.name+'。请在组织入口确认加入；加入组织不会自动入群。'});
     if(orgMember&&!member&&d.group)th.mobe.push({id:'j7-group-wait',from:'mobe',text:'已加入 '+d.org.name+'。等待 Alice 把小周添加到群聊。'});
     if(member)th.handoff=d.messages.map(m=>({id:m.id,from:m.author===role?'me':m.author,text:m.text,quote:m.quoteId?{conv:'handoff',id:m.quoteId}:null,jAuthor:m.author,agentId:m.agentId}));
-    const conv=member?'handoff':'mobe';
-    return {ents:E,threads:th,org:orgMember?d.org.name:null,posts:[],order:member?['handoff',role==='alice'?'research':'code']:[role==='alice'?'research':'code'],unread:{},times:{},conv,view:'chat',m:'main',typing:null,dec8Unread:{},dec8Read:{},dec8Received:{},dec8Published:{}};
+    const peer=this.jPeer();if(peer)th[peer]=(d.directMessages||[]).filter(m=>(m.author===role&&m.to===peer)||(m.author===peer&&m.to===role)).map(m=>({id:m.id,from:m.author===role?'me':m.author,text:m.text}));
+    const own=role==='alice'?'research':'code',order=(peer?[peer]:[]).concat(member?['handoff',own]:[own]),allowed=['mobe'].concat(order),conv=preserve&&allowed.includes(this.state.conv)?this.state.conv:member?'handoff':'mobe';
+    return {ents:E,threads:th,org:orgMember?d.org.name:null,posts:[],order,unread:{},times:{},conv,view:preserve?this.state.view:'chat',m:preserve?this.state.m:'main',typing:null,dec8Unread:{},dec8Read:{},dec8Received:{},dec8Published:{}};
   }
   jMount() {
-    this._jChanged=()=>{const next=this.jRead();if(JSON.stringify(next)!==JSON.stringify(this._j)){this._j=next;this.setState(this.jProjection());}};
-    window.addEventListener('storage',this._jChanged);this._jTimer=setInterval(this._jChanged,450);
+    this._jChanged=()=>{const next=this.jRead();if(JSON.stringify(next)!==JSON.stringify(this._j)){const newlyInGroup=!this._j.members.includes(this._jRole)&&next.members.includes(this._jRole);this._j=next;this.setState(this.jProjection(!newlyInGroup));}};
+    window.addEventListener('storage',this._jChanged);
     try{this._jChannel=new BroadcastChannel('mobe-film7-native:'+location.pathname);this._jChannel.onmessage=this._jChanged;}catch{}
     window.HandoffDemo=Object.freeze({snapshot:()=>{const d=structuredClone(this._j);if(!d.members.includes(this._jRole)){d.messages=[];d.deliveries=[];}return d;},attempt:action=>this.jAction(action)});
   }
@@ -5704,8 +5713,8 @@ class Component extends DCLogic {
     return deny();
   }
   jCreateOrg() {
-    const d=structuredClone(this._j),role=this._jRole;
-    if(role==='zhou'){const entry=this.state.orgName.trim();let token=entry;try{token=new URL(entry).searchParams.get('invite')||'';}catch{}if(!d.org||!d.invite||token!==d.invite)return this.flash('请使用 Alice 发出的有效组织邀请。');if(!d.orgMembers.includes('zhou')){d.orgMembers.push('zhou');d.records.push('小周接受组织邀请，加入 '+d.org.name);}return this.jSave(d,{pop:null,detail:null});}
+    this._j=this.jRead();const d=structuredClone(this._j),role=this._jRole;
+    if(role==='zhou'){const entry=this.state.orgName.trim();let token=entry;try{token=new URL(entry).searchParams.get('invite')||'';}catch{}if(!d.org||!d.invite||token!==d.invite)return this.flash('请使用 Alice 发出的有效组织邀请。');if(!d.orgMembers.includes('zhou')){d.orgMembers.push('zhou');d.records.push('小周接受组织邀请，加入 '+d.org.name);}if(d.orgArrivals?.zhou?.orgId!==d.org.id)d.orgArrivals=Object.assign({},d.orgArrivals,{zhou:{id:'org-join-'+crypto.randomUUID(),orgId:d.org.id,memberId:'zhou'}});return this.jSave(d,{pop:null,detail:null});}
     if(d.org)return this.flash('组织已创建。');const name=this.state.orgName.trim();if(!name)return this.flash('请填写组织名称。');d.org={id:'org-'+crypto.randomUUID(),name,owner:'alice'};d.orgMembers=['alice'];this.jSave(d,{pop:null,detail:this.state.prefs['ng:pendingOrg']?'act:newGroup':null});
   }
   jCreateGroup() {
@@ -5716,6 +5725,8 @@ class Component extends DCLogic {
     if(this.jSave(d,{detail:null,pop:null,panel:false})){localStorage.removeItem(this._jDraftKey);this.setState({prefs:Object.fromEntries(Object.entries(p).filter(([key])=>!key.startsWith('ng:')))});}
   }
   jSay(id,text,context) {
+    this._j=this.jRead();const peer=this.jPeer();
+    if(peer&&id===peer){const textValue=String(text).trim();if(!textValue)return null;const d=structuredClone(this._j),q={id:'dm-'+crypto.randomUUID(),author:this._jRole,to:peer,text:textValue};d.directMessages=(d.directMessages||[]).concat([q]);if(!this.jSave(d,{conv:peer,view:'chat',m:'main',draft:'',chatQuotes:{}}))return null;return q;}
     if(id!=='handoff'){this.flash('本次预览请在设计评审群完成 Research 与 Code 接力。');return null;}
     this._j=this.jRead();const d=structuredClone(this._j),role=this._jRole;if(!d.members.includes(role))return null;
     const source=context?.quote&&d.messages.find(m=>m.id===context.quote.id),t=String(text).trim();if(!t)return null;
@@ -6255,6 +6266,7 @@ class Component extends DCLogic {
     return sent;
   }
   openConv(id, mid) {
+    if(this._j&&id!==this.state.conv&&(id===this.jPeer()||this.state.conv===this.jPeer()))this.setState({draft:this.state.mentionDrafts?.[id]?.text||'',mentionPopup:null});
     this.setState((s) => { const u = Object.assign({}, s.unread); delete u[id]; return { unread: u, view: 'chat', conv: id, m: 'main', pop: null, settingsPage: null, detail: null, hiReference: null, hiMsg: mid == null ? null : id + ':' + mid }; });
     if (mid == null) return;
     const k = (this.state.threads[id] || []).slice(0, mid).filter((x) => x.recap).length;

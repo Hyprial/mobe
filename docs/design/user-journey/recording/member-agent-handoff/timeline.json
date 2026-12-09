@@ -11,14 +11,14 @@
       "text": "原型演示：\nAlice 建群带 Agent。"
     },
     {
-      "id": "zhou",
-      "startFrame": 396,
-      "endFrame": 574,
-      "text": "切到小周：\n先接受组织邀请。"
+      "id": "arrival",
+      "startFrame": 476,
+      "endFrame": 601,
+      "text": "小周已加入 Acme。\n最近会话出现小周。"
     },
     {
       "id": "add-zhou",
-      "startFrame": 669,
+      "startFrame": 660,
       "endFrame": 824,
       "text": "Alice 再把小周\n加入评审群。"
     },
@@ -36,19 +36,19 @@
     },
     {
       "id": "code-owner",
-      "startFrame": 1422,
-      "endFrame": 1522,
+      "startFrame": 1421,
+      "endFrame": 1521,
       "text": "Code 属于小周，\n入群需要 Alice 批准。"
     },
     {
       "id": "approve",
-      "startFrame": 1635,
+      "startFrame": 1634,
       "endFrame": 1774,
       "text": "切到 Alice：\n批准 Code 入群。"
     },
     {
       "id": "quote",
-      "startFrame": 1899,
+      "startFrame": 1898,
       "endFrame": 2161,
       "text": "小周用自己的 Code，\n接着原回答估算。"
     },
@@ -63,7 +63,7 @@
     {
       "event": "alice.ready",
       "actor": "Alice",
-      "t": 0.02015972137451172,
+      "t": 0.020394086837768555,
       "frame": 1,
       "box": null,
       "locator": null
@@ -71,7 +71,7 @@
     {
       "event": "group.menu.open",
       "actor": "Alice",
-      "t": 3.351759910583496,
+      "t": 3.3518941402435303,
       "frame": 84,
       "box": {
         "x": 156,
@@ -85,7 +85,7 @@
     {
       "event": "group.create.open",
       "actor": "Alice",
-      "t": 3.71806001663208,
+      "t": 3.718294143676758,
       "frame": 93,
       "box": {
         "x": 104,
@@ -94,12 +94,12 @@
         "height": 44
       },
       "locator": "getByRole('button', { name: '新建群聊', exact: true })",
-      "endFrame": 95
+      "endFrame": 94
     },
     {
       "event": "group.research.select",
       "actor": "Alice",
-      "t": 4.0849597454071045,
+      "t": 4.084794044494629,
       "frame": 103,
       "box": {
         "x": 1124.75,
@@ -113,7 +113,7 @@
     {
       "event": "group.create",
       "actor": "Alice",
-      "t": 8.335059881210327,
+      "t": 8.335194110870361,
       "frame": 209,
       "box": {
         "x": 1370,
@@ -127,7 +127,7 @@
     {
       "event": "organization.menu.open",
       "actor": "Alice",
-      "t": 11.334159851074219,
+      "t": 11.335094213485718,
       "frame": 284,
       "box": {
         "x": 156,
@@ -141,7 +141,7 @@
     {
       "event": "organization.invite",
       "actor": "Alice",
-      "t": 11.700759887695312,
+      "t": 11.701194286346436,
       "frame": 293,
       "box": {
         "x": 104,
@@ -153,88 +153,10 @@
       "endFrame": 294
     },
     {
-      "event": "organization.invite.open",
-      "actor": "Alice",
-      "t": 15.334559917449951,
-      "frame": 384,
-      "box": {
-        "x": 750,
-        "y": 181.796875,
-        "width": 124,
-        "height": 44
-      },
-      "locator": "getByRole('button', { name: '打开小周邀请', exact: true })",
-      "endFrame": 385
-    },
-    {
-      "event": "zhou.invite.visible",
-      "actor": "小周",
-      "t": 15.447759866714478,
-      "frame": 387,
-      "box": null,
-      "locator": null
-    },
-    {
-      "event": "organization.join.open",
-      "actor": "小周",
-      "t": 15.78715991973877,
-      "frame": 395,
-      "box": {
-        "x": 86.796875,
-        "y": 182,
-        "width": 126.40625,
-        "height": 30
-      },
-      "locator": "getByRole('button', { name: '加入 / 创建组织', exact: true })",
-      "endFrame": 396
-    },
-    {
-      "event": "organization.join.tab",
-      "actor": "小周",
-      "t": 16.15395975112915,
-      "frame": 404,
-      "box": {
-        "x": 812,
-        "y": 258.78125,
-        "width": 56,
-        "height": 34
-      },
-      "locator": "getByRole('dialog').getByRole('button', { name: '加入', exact: true })",
-      "endFrame": 405
-    },
-    {
-      "event": "organization.invite.input.complete",
-      "actor": "小周",
-      "t": 16.198359966278076,
-      "frame": 405,
-      "box": {
-        "x": 752,
-        "y": 335.578125,
-        "width": 416,
-        "height": 44
-      },
-      "locator": "getByRole('dialog').locator('input')",
-      "source": "Alice real invitation"
-    },
-    {
-      "event": "organization.join",
-      "actor": "小周",
-      "t": 22.32025980949402,
-      "frame": 559,
-      "box": {
-        "x": 752,
-        "y": 395.578125,
-        "width": 416,
-        "height": 44
-      },
-      "locator": "getByRole('dialog').getByRole('button', { name: '加入组织', exact: true })",
-      "endFrame": 559
-    },
-    {
       "event": "detail.close",
       "actor": "Alice",
-      "t": 26.33385992050171,
-      "frame": 659,
+      "t": 15.334094047546387,
+      "frame": 384,
       "box": {
         "x": 750,
         "y": 12,
@@ -242,21 +164,36 @@
         "height": 40
       },
       "locator": "getByRole('button', { name: '返回对话', exact: true })",
-      "endFrame": 660
+      "endFrame": 385
+    },
+    {
+      "event": "alice.arrival.visible",
+      "actor": "Alice",
+      "t": 19.034094095230103,
+      "frame": 476,
+      "box": {
+        "x": 12,
+        "y": 261.1875,
+        "width": 276,
+        "height": 62
+      },
+      "locator": "locator('aside.side button').filter({ hasText: '已加入 Acme' }).filter({ hasText: '小周' })",
+      "acceptedBy": "小周",
+      "camera": "Alice"
     },
     {
       "event": "alice.group.return",
       "actor": "Alice",
-      "t": 26.373459815979004,
-      "frame": 660,
+      "t": 26.000694274902344,
+      "frame": 651,
       "box": null,
       "locator": null
     },
     {
       "event": "members.panel.open",
       "actor": "Alice",
-      "t": 26.70036005973816,
-      "frame": 668,
+      "t": 26.334294080734253,
+      "frame": 659,
       "box": {
         "x": 1041.5,
         "y": 12,
@@ -264,13 +201,13 @@
         "height": 44
       },
       "locator": "getByRole('button', { name: '打开对象面板', exact: true })",
-      "endFrame": 669
+      "endFrame": 660
     },
     {
       "event": "members.open",
       "actor": "Alice",
-      "t": 27.067359924316406,
-      "frame": 677,
+      "t": 26.70009422302246,
+      "frame": 668,
       "box": {
         "x": 1579,
         "y": 460.796875,
@@ -278,13 +215,13 @@
         "height": 40
       },
       "locator": "getByRole('button', { name: '＋ 添加成员', exact: true })",
-      "endFrame": 678
+      "endFrame": 669
     },
     {
       "event": "group.member.search.begin",
       "actor": "Alice",
-      "t": 27.99955987930298,
-      "frame": 700,
+      "t": 28.000394105911255,
+      "frame": 701,
       "box": {
         "x": 766,
         "y": 141.390625,
@@ -297,7 +234,7 @@
     {
       "event": "group.member.search.complete",
       "actor": "Alice",
-      "t": 28.18365979194641,
+      "t": 28.18329405784607,
       "frame": 705,
       "box": {
         "x": 766,
@@ -311,7 +248,7 @@
     {
       "event": "group.member.select",
       "actor": "Alice",
-      "t": 30.333959817886353,
+      "t": 30.334094047546387,
       "frame": 759,
       "box": {
         "x": 1124.75,
@@ -325,7 +262,7 @@
     {
       "event": "group.member.add",
       "actor": "Alice",
-      "t": 32.33395981788635,
+      "t": 32.33419418334961,
       "frame": 809,
       "box": {
         "x": 1398,
@@ -339,7 +276,7 @@
     {
       "event": "group.member.visible",
       "actor": "Alice",
-      "t": 32.375659704208374,
+      "t": 32.375094175338745,
       "frame": 810,
       "box": {
         "x": 786,
@@ -348,7 +285,7 @@
         "height": 40
       },
       "locator": "locator('input[aria-label=\"发消息\"]')",
-      "groupId": "group-343e879a-df02-4700-ba52-44375b8cfd12",
+      "groupId": "group-19b2e42e-07a4-4a61-85f6-182b3f7d643c",
       "members": [
         "alice",
         "research",
@@ -358,7 +295,7 @@
     {
       "event": "zhou.group.visible",
       "actor": "小周",
-      "t": 36.003259897232056,
+      "t": 36.02869415283203,
       "frame": 901,
       "box": null,
       "locator": null
@@ -366,7 +303,7 @@
     {
       "event": "research.request.input.begin",
       "actor": "小周",
-      "t": 39.998860120773315,
+      "t": 39.99869418144226,
       "frame": 1000,
       "box": {
         "x": 786,
@@ -380,7 +317,7 @@
     {
       "event": "research.request.input.complete",
       "actor": "小周",
-      "t": 42.55445981025696,
+      "t": 42.554694175720215,
       "frame": 1064,
       "box": {
         "x": 786,
@@ -394,7 +331,7 @@
     {
       "event": "research.request.send",
       "actor": "小周",
-      "t": 42.88625979423523,
+      "t": 42.88669419288635,
       "frame": 1073,
       "box": {
         "x": 1442,
@@ -408,7 +345,7 @@
     {
       "event": "research.answer.visible",
       "actor": "小周",
-      "t": 42.93055987358093,
+      "t": 42.93059420585632,
       "frame": 1074,
       "box": {
         "x": 750,
@@ -416,15 +353,15 @@
         "width": 720,
         "height": 99.1875
       },
-      "locator": "locator('.chat-msg[data-message-id=\"msg-8caebaea-da5d-493d-96d2-59bfac94fd55\"]')",
-      "messageId": "msg-8caebaea-da5d-493d-96d2-59bfac94fd55",
+      "locator": "locator('.chat-msg[data-message-id=\"msg-96e554a2-1354-448f-8633-7ea0ba458f19\"]')",
+      "messageId": "msg-96e554a2-1354-448f-8633-7ea0ba458f19",
       "text": "方案：各 Agent 保留自己的 memory，通过共享 blackboard 交换结果。小团队先用 Postgres 一张表，记录来源、版本和更新时间。"
     },
     {
       "event": "members.panel.open",
       "actor": "小周",
-      "t": 55.33665990829468,
-      "frame": 1384,
+      "t": 55.31989407539368,
+      "frame": 1383,
       "box": {
         "x": 1041.5,
         "y": 12,
@@ -432,12 +369,12 @@
         "height": 44
       },
       "locator": "getByRole('button', { name: '打开对象面板', exact: true })",
-      "endFrame": 1385
+      "endFrame": 1384
     },
     {
       "event": "members.open",
       "actor": "小周",
-      "t": 55.7192599773407,
+      "t": 55.686594009399414,
       "frame": 1393,
       "box": {
         "x": 1579,
@@ -451,8 +388,8 @@
     {
       "event": "code.management.open",
       "actor": "小周",
-      "t": 56.08565974235535,
-      "frame": 1403,
+      "t": 56.05299425125122,
+      "frame": 1402,
       "box": {
         "x": 750,
         "y": 583.390625,
@@ -460,13 +397,13 @@
         "height": 42.390625
       },
       "locator": "getByRole('button', { name: '群成员与 Agent 申请', exact: true })",
-      "endFrame": 1404
+      "endFrame": 1403
     },
     {
       "event": "code.request.open",
       "actor": "小周",
-      "t": 56.45235991477966,
-      "frame": 1412,
+      "t": 56.41969418525696,
+      "frame": 1411,
       "box": {
         "x": 750,
         "y": 500.171875,
@@ -474,20 +411,20 @@
         "height": 44
       },
       "locator": "getByRole('button', { name: '申请带入 Code', exact: true })",
-      "endFrame": 1413
+      "endFrame": 1412
     },
     {
       "event": "code.ownership.visible",
       "actor": "小周",
-      "t": 56.48955988883972,
-      "frame": 1413,
+      "t": 56.457793951034546,
+      "frame": 1412,
       "box": null,
       "locator": null
     },
     {
       "event": "code.request.submit",
       "actor": "小周",
-      "t": 61.31895995140076,
+      "t": 61.31969428062439,
       "frame": 1533,
       "box": {
         "x": 750,
@@ -501,15 +438,15 @@
     {
       "event": "alice.approval.begin",
       "actor": "Alice",
-      "t": 65.00365972518921,
-      "frame": 1626,
+      "t": 64.99929404258728,
+      "frame": 1625,
       "box": null,
       "locator": null
     },
     {
       "event": "members.panel.open",
       "actor": "Alice",
-      "t": 65.33215975761414,
+      "t": 65.33249425888062,
       "frame": 1634,
       "box": {
         "x": 1041.5,
@@ -523,7 +460,7 @@
     {
       "event": "members.open",
       "actor": "Alice",
-      "t": 65.69885993003845,
+      "t": 65.699294090271,
       "frame": 1643,
       "box": {
         "x": 1579,
@@ -537,7 +474,7 @@
     {
       "event": "code.management.review",
       "actor": "Alice",
-      "t": 66.06515979766846,
+      "t": 66.06569409370422,
       "frame": 1652,
       "box": {
         "x": 750,
@@ -551,7 +488,7 @@
     {
       "event": "code.request.approve",
       "actor": "Alice",
-      "t": 70.33225989341736,
+      "t": 70.3321943283081,
       "frame": 1759,
       "box": {
         "x": 750,
@@ -565,7 +502,7 @@
     {
       "event": "detail.close",
       "actor": "Alice",
-      "t": 73.3314597606659,
+      "t": 73.33209419250488,
       "frame": 1834,
       "box": {
         "x": 750,
@@ -579,30 +516,30 @@
     {
       "event": "research.answer.quote",
       "actor": "小周",
-      "t": 76.3349597454071,
-      "frame": 1909,
+      "t": 76.31959414482117,
+      "frame": 1908,
       "box": {
         "x": 1430,
         "y": 243.1875,
         "width": 40,
         "height": 28
       },
-      "locator": "locator('.chat-msg[data-message-id=\"msg-8caebaea-da5d-493d-96d2-59bfac94fd55\"]').getByRole('button', { name: /^回复：/ })",
-      "endFrame": 1910
+      "locator": "locator('.chat-msg[data-message-id=\"msg-96e554a2-1354-448f-8633-7ea0ba458f19\"]').getByRole('button', { name: /^回复：/ })",
+      "endFrame": 1909
     },
     {
       "event": "quote.selected",
       "actor": "小周",
-      "t": 76.3731598854065,
-      "frame": 1910,
+      "t": 76.35689425468445,
+      "frame": 1909,
       "box": null,
       "locator": null,
-      "messageId": "msg-8caebaea-da5d-493d-96d2-59bfac94fd55"
+      "messageId": "msg-96e554a2-1354-448f-8633-7ea0ba458f19"
     },
     {
       "event": "code.request.input.begin",
       "actor": "小周",
-      "t": 80.99886012077332,
+      "t": 80.99719429016113,
       "frame": 2025,
       "box": {
         "x": 786,
@@ -616,7 +553,7 @@
     {
       "event": "code.request.input.complete",
       "actor": "小周",
-      "t": 82.58265972137451,
+      "t": 82.57879400253296,
       "frame": 2065,
       "box": {
         "x": 786,
@@ -630,8 +567,8 @@
     {
       "event": "code.request.send",
       "actor": "小周",
-      "t": 86.31785988807678,
-      "frame": 2158,
+      "t": 86.33539414405823,
+      "frame": 2159,
       "box": {
         "x": 1442,
         "y": 1014,
@@ -639,12 +576,12 @@
         "height": 40
       },
       "locator": "getByRole('button', { name: '发送', exact: true })",
-      "endFrame": 2159
+      "endFrame": 2160
     },
     {
       "event": "code.estimate.visible",
       "actor": "小周",
-      "t": 86.36155986785889,
+      "t": 86.38299417495728,
       "frame": 2160,
       "box": {
         "x": 750,
@@ -652,22 +589,22 @@
         "width": 720,
         "height": 127.5625
       },
-      "locator": "locator('.chat-msg[data-message-id=\"msg-0955afbd-80a5-4475-9213-92259e1dc291\"]')",
-      "messageId": "msg-0955afbd-80a5-4475-9213-92259e1dc291",
+      "locator": "locator('.chat-msg[data-message-id=\"msg-f91a78fc-5af4-4399-90a6-3490b677f9a3\"]')",
+      "messageId": "msg-f91a78fc-5af4-4399-90a6-3490b677f9a3",
       "text": "共享 blackboard 用 Postgres 一张表，模拟估算 2 天。包含表结构、来源版本字段与并发更新测试。",
-      "sourceId": "msg-8caebaea-da5d-493d-96d2-59bfac94fd55"
+      "sourceId": "msg-96e554a2-1354-448f-8633-7ea0ba458f19"
     },
     {
       "event": "handoff.complete",
       "actor": "小周",
-      "t": 101.00735998153687,
+      "t": 101.02499437332153,
       "frame": 2526,
       "box": null,
       "locator": null
     }
   ],
   "observedIds": {
-    "groupId": "group-343e879a-df02-4700-ba52-44375b8cfd12",
+    "groupId": "group-19b2e42e-07a4-4a61-85f6-182b3f7d643c",
     "membersBefore": [
       "alice",
       "research"
@@ -677,47 +614,47 @@
       "research",
       "zhou"
     ],
-    "requestId": "msg-c35dc8bf-67ac-463c-8436-0181eeaab9a0",
-    "researchId": "msg-8caebaea-da5d-493d-96d2-59bfac94fd55",
+    "requestId": "msg-63d4e1df-f395-4ee1-84a2-2ce5a9a78dc1",
+    "researchId": "msg-96e554a2-1354-448f-8633-7ea0ba458f19",
     "researchText": "方案：各 Agent 保留自己的 memory，通过共享 blackboard 交换结果。小团队先用 Postgres 一张表，记录来源、版本和更新时间。",
-    "codeId": "msg-0955afbd-80a5-4475-9213-92259e1dc291",
+    "codeId": "msg-f91a78fc-5af4-4399-90a6-3490b677f9a3",
     "codeText": "共享 blackboard 用 Postgres 一张表，模拟估算 2 天。包含表结构、来源版本字段与并发更新测试。",
     "delivery": {
-      "id": "78d9624b-b803-4c92-9d86-9da6843b4994",
+      "id": "503611c8-e7d3-4414-bc20-ab652ccfe49e",
       "agentId": "code-zhou",
       "ownerId": "zhou",
       "deviceId": "zhou-mini",
       "context": [
         {
-          "id": "msg-8caebaea-da5d-493d-96d2-59bfac94fd55",
+          "id": "msg-96e554a2-1354-448f-8633-7ea0ba458f19",
           "text": "方案：各 Agent 保留自己的 memory，通过共享 blackboard 交换结果。小团队先用 Postgres 一张表，记录来源、版本和更新时间。"
         }
       ],
       "request": {
-        "id": "msg-b2a74e12-7dd8-437f-8577-812710e721ee",
+        "id": "msg-cb2a99e0-62a5-41f8-9ab1-c77952e33cdf",
         "text": "@Code 基于这个方案估算实现成本"
       },
-      "resultId": "msg-0955afbd-80a5-4475-9213-92259e1dc291"
+      "resultId": "msg-f91a78fc-5af4-4399-90a6-3490b677f9a3"
     }
   },
   "source": {
     "prototype": "recorded-preview.html",
-    "prototypeSha256": "3052192b7dbc1ca9d980f6b5b115818bf9b3be11fce8d2f728de5f05b992a531",
+    "prototypeSha256": "706df234633b5ad11485868a01e2035ab0e54140596e268d30dc2a20cbb41f36",
     "planSha256": {
-      "SCRIPT.md": "f46b714c35deae61d791ee5e91cc44664cf17b99c8212bbab0a3a9ce36742786"
+      "SCRIPT.md": "f28e7dab4fe8e8522b94827ab57027ef59810fbf7287739cf5ca926c3c41a022"
     },
-    "recordingScriptSha256": "758d9571af7741a256b6c4d636afef6231fdf7a6f911abe95d702f886e1f4b6b",
+    "recordingScriptSha256": "b24209a97ee4dca1474f4ddbb53f05b811477417f0f1d68dbd0d03096ab5fe88",
     "mode": "real CDP capture",
     "camera": "fixed full viewport",
     "fault": "local deterministic Agent simulation; no real backend or device connection",
-    "captureScriptSha256": "758d9571af7741a256b6c4d636afef6231fdf7a6f911abe95d702f886e1f4b6b",
+    "captureScriptSha256": "b24209a97ee4dca1474f4ddbb53f05b811477417f0f1d68dbd0d03096ab5fe88",
     "encoding": {
       "filter": "fps=25,tpad=stop_mode=clone:stop_duration=0.1",
       "frameLimit": 2527,
       "retimed": false
     },
-    "assetSha256": "77732baa296d2d34d753e0962ad337ba67008d23951647aa554d4205ca6cdb0b",
-    "capturedFrames": 4824
+    "assetSha256": "f3f800aa42276e97e6f08573d9ae94cdd07d7eb16b3c95f3d9b93d48262d6740",
+    "capturedFrames": 4277
   },
   "pageErrors": [],
   "scenes": [
@@ -730,18 +667,18 @@
     {
       "id": "J02",
       "startFrame": 809,
-      "endFrame": 1412,
+      "endFrame": 1411,
       "title": "小周入群并向 Research 提问"
     },
     {
       "id": "J03",
-      "startFrame": 1412,
-      "endFrame": 1909,
+      "startFrame": 1411,
+      "endFrame": 1908,
       "title": "小周申请自己的 Code，Alice 批准"
     },
     {
       "id": "J04",
-      "startFrame": 1909,
+      "startFrame": 1908,
       "endFrame": 2527,
       "title": "引用 Research 原回答，由 Code 估算"
     }

@@ -268,47 +268,27 @@ async function runStory(a, base) {
   await click(a, btn(a, "邀请成员"), "organization.invite");
   const invite = await a.getByLabel("组织邀请链接").inputValue();
   await waitUntil(15);
-  const popup = a.context().waitForEvent("page");
-  await click(a, btn(a, "打开小周邀请"), "organization.invite.open");
-  const z = await popup;
+  await close(a);
+  const z = await a.context().newPage();
   z.setDefaultTimeout(10000);
   z.on("pageerror", (e) => errors.push(e.message));
-  await z.waitForLoadState("domcontentloaded");
-  await capture(z, "小周");
-  actor = "小周";
-  cue(
-    "zhou",
-    await mark("zhou.invite.visible", z, null),
-    "切到小周：\n先接受组织邀请。",
-    4,
-  );
-  await click(z, btn(z, "加入 / 创建组织"), "organization.join.open");
-  await click(
-    z,
-    z.getByRole("dialog").getByRole("button", { name: "加入", exact: true }),
-    "organization.join.tab",
-  );
-  await z.getByRole("dialog").locator("input").fill(invite);
-  await mark(
-    "organization.invite.input.complete",
-    z,
-    z.getByRole("dialog").locator("input"),
-    { source: "Alice real invitation" },
-  );
-  await waitUntil(22);
-  await click(
-    z,
-    z
-      .getByRole("dialog")
-      .getByRole("button", { name: "加入组织", exact: true }),
-    "organization.join",
-  );
+  await z.goto(invite, { waitUntil: "domcontentloaded" });
+  await a.bringToFront();
+  await btn(z, "加入 / 创建组织").click();
+  const joinDialog = z.getByRole("dialog");
+  await joinDialog.getByRole("button", { name: "加入", exact: true }).click();
+  await joinDialog.locator("input").fill(invite);
+  await waitUntil(19);
+  await joinDialog.getByRole("button", { name: "加入组织", exact: true }).click();
   assert.ok((await snap(z)).orgMembers.includes("zhou"));
-  assert.ok(!(await snap(z)).members.includes("zhou"));
+  const newChat = a.locator("aside.side button").filter({hasText:"已加入 Acme"}).filter({hasText:"小周"});
+  await newChat.waitFor({state:"visible"});
+  assert.equal(await newChat.count(),1);
+  assert.deepEqual((await snap(a)).members, ["alice", "research"]);
+  const arrival = await mark("alice.arrival.visible", a, newChat, { acceptedBy: "小周", camera: "Alice" });
+  cue("arrival", arrival, "小周已加入 Acme。\n最近会话出现小周。", 5, 0);
+  await photo(a, "alice-sees-arrival");
   await waitUntil(26);
-  await capture(a, "Alice");
-  actor = "Alice";
-  await close(a);
   cue(
     "add-zhou",
     await mark("alice.group.return", a, null),
@@ -626,7 +606,7 @@ if (encodeExisting) {
       const durationInFrames = Math.ceil((end - origin) * fps);
       for (const [id, name] of [
         ["alice", "group.create"],
-        ["zhou", "organization.join"],
+        ["arrival", "alice.arrival.visible"],
         ["add-zhou", "group.member.add"],
         ["ask-research", "research.request.send"],
         ["approve", "code.request.approve"],

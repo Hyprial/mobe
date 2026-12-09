@@ -7,7 +7,7 @@ const hash = (p) =>
 const t = JSON.parse(fs.readFileSync("timeline.json"));
 assert.equal(
   hash("recorded-preview.html"),
-  "3052192b7dbc1ca9d980f6b5b115818bf9b3be11fce8d2f728de5f05b992a531",
+  "706df234633b5ad11485868a01e2035ab0e54140596e268d30dc2a20cbb41f36",
 );
 assert.equal(t.source.prototypeSha256, hash("recorded-preview.html"));
 assert.equal(t.fps, 25);
@@ -73,7 +73,7 @@ console.log(
 
 for (const [id, name] of [
   ["alice", "group.create"],
-  ["zhou", "organization.join"],
+  ["arrival", "alice.arrival.visible"],
   ["add-zhou", "group.member.add"],
   ["ask-research", "research.request.send"],
   ["approve", "code.request.approve"],
@@ -116,3 +116,8 @@ assert.ok(
   t.events.find((e) => e.event === "group.member.select").frame <
     t.events.find((e) => e.event === "group.member.add").frame,
 );
+
+const arrival = t.events.find(e => e.event === "alice.arrival.visible");
+assert.equal(arrival.camera,"Alice");
+assert.equal(t.events.find(e=>e.actor==="小周").event,"zhou.group.visible");
+assert.ok(arrival.frame < t.events.find(e=>e.event==="group.member.add").frame);
