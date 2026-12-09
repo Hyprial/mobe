@@ -61,6 +61,8 @@ export interface ShellApi {
   readonly openPanel: (subject: ObjectPanelSubject | null) => void;
   readonly openPopover: (popover: ShellPopover) => void;
   readonly closePopover: () => void;
+  /** The popover or modal now open, read-only: a trigger reads it for `aria-expanded`. */
+  readonly popover: ShellPopover | null;
   readonly compact: boolean;
   readonly notify: (input: NotifyInput) => void;
   readonly toast: (message: string, action?: ToastAction) => void;

@@ -6,7 +6,7 @@ import { MIGRATION_STATUS_LABELS, ORG_COPY, zh } from '../domain/copy';
 import { useOrgDomain } from '../domain/context';
 import { findOrg, orgDisplayName, sortOrgs } from '../domain/selectors';
 import type { MigrationTicket, OrgResult } from '../domain/types';
-import { OrgDialog } from '../dialogs/OrgDialog';
+import { OrgDialog } from '../workspace/OrgDialog';
 import { MigrationPlanView, MigrationProgressView } from '../dialogs/MigrationPlanView';
 import { resultMessage } from '../workspace/api';
 import { useBusy } from '../workspace/controls';

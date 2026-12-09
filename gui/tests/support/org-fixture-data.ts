@@ -42,6 +42,8 @@ export const ORGS: Readonly<Record<string, OrgSummary>> = {
     ownerLabel: ME,
     authorityDevice: true,
     deviceCount: 4,
+    parentId: null,
+    tailnetId: null,
   },
   [ORG_PARTNER]: {
     id: ORG_PARTNER,
@@ -52,6 +54,8 @@ export const ORGS: Readonly<Record<string, OrgSummary>> = {
     ownerLabel: '林澄',
     authorityDevice: false,
     deviceCount: 2,
+    parentId: null,
+    tailnetId: null,
   },
 };
 

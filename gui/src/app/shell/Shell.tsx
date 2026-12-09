@@ -49,6 +49,9 @@
  * - Avatar drafts are kept in memory only (GUI rework line ruling, 2026-12-08); they vanish on reload and
  *   with the account that uploaded them: the store is new for every session identity the reducer confirms,
  *   so one account's uploaded image id is never handed to the next (critic-486 m4).
+ * - `shell.popover` hands the open popover or modal to the modules read-only, so a trigger a module draws (the
+ *   organisation pill) can state `aria-expanded`; opening and closing still go through openPopover/closePopover
+ *   (GUI rework line ruling, 2026-12-09).
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, type Dispatch, type ReactNode } from 'react';
 import { accessRefusal } from '../../client';
@@ -233,6 +236,7 @@ function ShellBody({
     openPanel,
     openPopover: (popover) => openPopover(popover),
     closePopover,
+    popover: shellState.popover,
     compact,
     notify,
     toast: (message, action) => notify({ tone: 'success', text: message, action }),
@@ -244,7 +248,7 @@ function ShellBody({
     currentOrgId: shellState.currentOrgId,
     setCurrentOrgId: (orgId) => dispatch({ type: 'shell-current-org', orgId }),
     ...(capabilities.beginTransition ? { beginTransition: capabilities.beginTransition } : {}),
-  }), [route, navigate, shellState.lastChat, shellState.currentOrgId, openPanel, openPopover, closePopover, compact, notify, dispatch, capabilities.beginTransition, drafts]);
+  }), [route, navigate, shellState.lastChat, shellState.currentOrgId, shellState.popover, openPanel, openPopover, closePopover, compact, notify, dispatch, capabilities.beginTransition, drafts]);
 
   const contextFor = (module: RouteModule): RouteContext => ({
     shell,

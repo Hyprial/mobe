@@ -15,7 +15,7 @@ const target: SessionTarget = { id: 'agent:alice:host:stable-id', agentId: 'stab
 const directory = [{ uri: target.id, owner: 'Alice', host: 'mac-studio' }];
 const snapshot: OrgDomainSnapshot = { ...UNWIRED_SNAPSHOT, status: 'ready',
   orgs: [{ id: 'visible', name: 'Team', kind: 'work', role: 'member', lifecycle: 'active',
-    ownerLabel: null, authorityDevice: null, deviceCount: null }],
+    ownerLabel: null, authorityDevice: null, deviceCount: null, parentId: null, tailnetId: null }],
   agentOrgs: { 'stable-id': ['visible', 'hidden'] } };
 
 describe('chat object facts', () => {

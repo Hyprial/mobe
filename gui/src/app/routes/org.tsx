@@ -1,6 +1,6 @@
 /**
  * Decision record (GUI rework F, 2026-12-08; owner slice P3):
- * - Pages contacts, org and org-manage. F mounts the existing contacts and organisation pages unchanged;
+ * - Pages contacts, org and org-manage. F mounted the existing contacts and organisation pages unchanged;
  *   org-manage is a placeholder until P3 builds it.
  * - `available.contacts` needs an Agent source (directory api, or outside a live runtime an injected seed or
  *   gateway).
@@ -12,15 +12,69 @@
  *   the snapshot (signed in, the live source read an empty organisation list) is gone with the rule. A
  *   composition that brings its own provider is read the same way.
  * - P3 owns this file from here: org pill, org switcher, org dialog, account org line and the object org pill.
+ *
+ * Decision record (GUI rework P3 layer A, 2026-12-09; P3-plan §1.1, §1.2, §1.7, §2.1):
+ * - The entry slots hand the shell to `features/org` screens; the feature owns the views and controllers, this
+ *   file only names the slots. `accountOrgLine` is a hook the shell calls on every render, so it also carries
+ *   the effect that clears a viewed organisation a refresh no longer lists.
+ *
+ * Decision record (GUI rework P3 layer B, 2026-12-09; P3-plan §1.3, §2.1, coordinator ruling on #499):
+ * - `pages.org` is the new overview. Features do not import `app/`, so this file reads which pages are available
+ *   (chat for 发消息, org-manage for 编辑组织) and hands them to the screen.
+ * - `createPorts` adds the shared avatar loader, `avatar: createAvatarPorts(input)`; the organisation pages only
+ *   read avatars through it.
+ *
+ * Decision record (GUI rework P3 layer C, 2026-12-09; P3-plan §1.4):
+ * - `pages['org-manage']` is the manage page; it reads the route's `orgId` and tab and the same avatar ports.
  */
-import { useOrgDomain } from '../../features/org';
-import { PlaceholderPage } from '../../components/shell';
+import {
+  ObjectOrgPillScreen,
+  OrgDialogScreen,
+  OrgManageScreen,
+  OrgOverviewScreen,
+  OrgPillScreen,
+  OrgSwitcherScreen,
+  useAccountOrgLine,
+  useOrgDomain,
+} from '../../features/org';
+import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
 import { ContactsPage } from '../../pages/ContactsPage';
-import { OrgPage } from '../../pages/OrgPage';
-import { defineRouteModule } from './types';
+import type { GuiRoute } from '../../state/routes';
+import { usePageAvailable } from '../page-availability';
+import { defineRouteModule, type RouteContext } from './types';
 
-export const orgModule = defineRouteModule<undefined>({
+interface OrgPorts {
+  readonly avatar: AvatarPorts;
+}
+
+function OrgOverviewRoute({ ctx, route }: {
+  readonly ctx: RouteContext<OrgPorts>;
+  readonly route: Extract<GuiRoute, { page: 'org' }>;
+}) {
+  const chat = usePageAvailable('chat');
+  const manage = usePageAvailable('org-manage');
+  return (
+    <OrgOverviewScreen
+      shell={ctx.shell}
+      route={{ orgId: route.orgId, tab: route.tab }}
+      access={{ chat, manage }}
+      avatarPorts={ctx.ports?.avatar}
+    />
+  );
+}
+
+function useOrgAvailable(): boolean {
+  return useOrgDomain().snapshot.status !== 'unwired';
+}
+
+function OrgSwitcherRoute({ shell }: { readonly shell: RouteContext<OrgPorts>['shell'] }) {
+  const manage = usePageAvailable('org-manage');
+  return <OrgSwitcherScreen shell={shell} manage={manage} />;
+}
+
+export const orgModule = defineRouteModule<OrgPorts>({
   id: 'org',
+  createPorts: (input) => ({ avatar: createAvatarPorts(input) }),
   pages: {
     contacts: ({ state, dispatch, composition }) => {
       const live = Boolean(composition.chat.live);
@@ -33,12 +87,24 @@ export const orgModule = defineRouteModule<undefined>({
         />
       );
     },
-    org: ({ dispatch }) => <OrgPage dispatch={dispatch} />,
-    'org-manage': () => <PlaceholderPage title="管理组织" />,
+    org: (ctx) => <OrgOverviewRoute ctx={ctx} route={ctx.route} />,
+    'org-manage': (ctx) => (
+      <OrgManageScreen shell={ctx.shell} route={{ orgId: ctx.route.orgId, tab: ctx.route.tab }} avatarPorts={ctx.ports?.avatar} />
+    ),
   },
   available: {
     contacts: ({ capabilities, composition }) => capabilities.agents?.list !== undefined
       || (!composition.chat.live && (composition.agentSeed !== undefined || composition.agentGateway !== undefined)),
-    org: () => useOrgDomain().snapshot.status !== 'unwired',
+    org: useOrgAvailable,
+    'org-manage': useOrgAvailable,
+  },
+  popovers: {
+    'org-switcher': ({ shell }) => <OrgSwitcherRoute shell={shell} />,
+    'org-dialog': ({ shell }) => <OrgDialogScreen shell={shell} />,
+  },
+  objectOrgPill: ({ shell, subject }) => <ObjectOrgPillScreen shell={shell} subject={subject} />,
+  sidebar: {
+    orgPill: ({ shell }) => <OrgPillScreen shell={shell} />,
+    accountOrgLine: ({ shell }) => useAccountOrgLine(shell),
   },
 });

@@ -1,0 +1,223 @@
+/**
+ * 测试专用：用真实 AppShell 与产品 org 路由模块渲染组织入口，组织数据走 createOrgLiveSource +
+ * 生成客户端（fake request port 记录每一次请求）。探针模块的 feed 页取 ctx.shell，并给一个
+ * 「探针刷新」按钮调用外壳内组织域的 gateway.refresh，用来模拟列表在别处发生变化。
+ */
+import { useReducer } from 'react';
+import { render, screen } from '@testing-library/react';
+import { AppShell } from '../../../src/app/AppShell';
+import { GuiCapabilitiesProvider, type GuiCapabilities } from '../../../src/app/capabilities';
+import { createRouteRegistry, type RouteModule, type ShellApi } from '../../../src/app/routes';
+import { orgModule } from '../../../src/app/routes/org';
+import { DomainError, type RequestDiagnostics } from '../../../src/client';
+import { createOrgLiveSource, useOrgDomain, type OrgGateway } from '../../../src/features/org';
+import { appReducer, createEmptyState } from '../../../src/state/appReducer';
+import type { GuiPage, GuiRoute, ObjectPanelSubject } from '../../../src/state/routes';
+import { AUTHENTICATED_TEST_CAPABILITIES } from '../demo-baseline';
+import { orgBackendFor } from '../org-backend';
+
+export interface RecordedCall {
+  readonly method: string;
+  readonly params: Record<string, unknown>;
+}
+
+export type OrgHandler = (method: string, params: Record<string, unknown>) => unknown;
+
+export interface OrgPortDouble {
+  readonly calls: RecordedCall[];
+  handler: OrgHandler;
+  request(method: string, params: Record<string, unknown>): Promise<unknown>;
+}
+
+export function orgPortDouble(handler: OrgHandler): OrgPortDouble {
+  const port: OrgPortDouble = {
+    calls: [],
+    handler,
+    async request(method, params) {
+      port.calls.push({ method, params });
+      return port.handler(method, params);
+    },
+  };
+  return port;
+}
+
+export function domainError(code: string, method: string, dispatch: RequestDiagnostics['dispatch'] = 'not-dispatched'): DomainError {
+  return new DomainError(code, code, null, {
+    method,
+    requestId: null,
+    status: null,
+    dispatch,
+    catalogDigest: null,
+    attempts: 1,
+    startedAt: 0,
+    durationMs: 1,
+  });
+}
+
+export const notServed = (method: string): never => {
+  throw domainError('NOT_FOUND', method);
+};
+
+export interface OrgRow {
+  readonly org: string;
+  readonly role?: 'owner' | 'member' | null;
+  readonly parent?: string;
+  readonly current?: boolean;
+}
+
+export function orgList(rows: readonly OrgRow[]) {
+  return {
+    ok: true,
+    leftOrgs: [],
+    notices: [],
+    orgs: rows.map((row) => ({
+      org: row.org,
+      spaceId: `space-${row.org}`,
+      role: row.role === undefined ? 'member' : row.role,
+      devices: 1,
+      state: 'active',
+      kind: 'work',
+      current: row.current ?? false,
+      authorityDevice: null,
+      ...(row.parent ? { parent: row.parent, tailnetId: 'tn' } : { tailnetId: 'tn' }),
+    })),
+  };
+}
+
+function space(spaceId: string, name: string) {
+  return { spaceId, name, owner: 'user:me', createdAt: '2026-12-09T09:30:00Z' };
+}
+
+/** A well-formed org.create result; `overrides` replaces the publish flags and the like. */
+export function createResult(org: string, overrides: Record<string, unknown> = {}) {
+  return {
+    org,
+    spaceId: `space-${org}`,
+    aclSpaceId: `space-${org}-acl`,
+    space: space(`space-${org}`, org),
+    aclSpace: space(`space-${org}-acl`, `${org}-acl`),
+    existed: false,
+    aclExisted: false,
+    tailnetInitialized: true,
+    published: true,
+    devicePublished: true,
+    ...overrides,
+  };
+}
+
+/** A well-formed org.join result with all four steps done. */
+export function joinResult(org: string) {
+  return {
+    org,
+    spaceId: `space-${org}`,
+    steps: [
+      { kind: 'connect-inviter', ok: true, detail: 'tailnet redeemed' },
+      { kind: 'join-org', ok: true, detail: 'joined both spaces' },
+      { kind: 'register-device', ok: true, detail: 'registered this device' },
+      { kind: 'connect-members', ok: true, detail: 'mapped 1 member device(s)' },
+    ],
+  };
+}
+
+/** A targets row for an agent in the given organisations. */
+export function agentTarget(agentId: string, orgs?: readonly string[]) {
+  return {
+    targetKind: 'agent',
+    targetUri: `agent:me:node-a:${agentId}`,
+    actor: `agent:me:node-a:${agentId}`,
+    status: 'online',
+    deliverable: true,
+    agentId,
+    displayName: agentId,
+    ...(orgs ? { orgs: [...orgs] } : {}),
+  };
+}
+
+let probeShell: ShellApi | undefined;
+let probeGateway: OrgGateway | undefined;
+
+export function refreshOrgList() {
+  if (!probeGateway) throw new Error('the probe page was not rendered');
+  return probeGateway.refresh(null);
+}
+
+const probeModule: RouteModule = {
+  id: 'feed',
+  pages: {
+    feed: (ctx) => {
+      probeShell = ctx.shell;
+      return <ProbePage />;
+    },
+  },
+};
+
+function ProbePage() {
+  const domain = useOrgDomain();
+  probeGateway = domain.gateway;
+  return (
+    <section>
+      <h1>探针页</h1>
+      <button type="button" onClick={() => void domain.gateway.refresh(null)}>探针刷新</button>
+    </section>
+  );
+}
+
+/** The ShellApi the probe page last saw; the probe page renders on every shell render while it is the route. */
+export function harnessShell(): ShellApi {
+  if (!probeShell) throw new Error('the probe page was not rendered');
+  return probeShell;
+}
+
+let routeNow: GuiRoute | null = null;
+
+/** The committed route, read from the reducer state. */
+export function harnessRoute(): GuiRoute | null {
+  return routeNow;
+}
+
+let viewedNow: string | null = null;
+
+/** The committed shell organisation, read from the reducer state (the probe page stops rendering off the feed). */
+export function harnessViewedOrg(): string | null {
+  return viewedNow;
+}
+
+export interface OrgShellOptions {
+  readonly panel?: ObjectPanelSubject;
+  readonly extraModules?: readonly RouteModule[];
+  readonly capabilities?: Partial<GuiCapabilities>;
+  readonly hiddenPages?: readonly GuiPage[];
+}
+
+export async function renderOrgShell(port: OrgPortDouble, options: OrgShellOptions = {}) {
+  probeShell = undefined;
+  probeGateway = undefined;
+  routeNow = null;
+  viewedNow = null;
+  const registry = createRouteRegistry([orgModule, probeModule, ...(options.extraModules ?? [])]);
+  const capabilities: GuiCapabilities = {
+    ...AUTHENTICATED_TEST_CAPABILITIES,
+    orgSource: createOrgLiveSource(orgBackendFor(port), () => ({ available: true })),
+    ...options.capabilities,
+  };
+  const Harness = () => {
+    const [state, dispatch] = useReducer(appReducer, undefined, () => {
+      const start = appReducer(createEmptyState(), { type: 'navigate', page: 'feed' });
+      return options.panel ? appReducer(start, { type: 'shell-panel', subject: options.panel }) : start;
+    });
+    routeNow = state.route ?? null;
+    viewedNow = state.shell?.currentOrgId ?? null;
+    return <AppShell state={state} dispatch={dispatch} registry={registry} hiddenPages={new Set(['settings', ...(options.hiddenPages ?? [])])} />;
+  };
+  const view = render(
+    <GuiCapabilitiesProvider value={capabilities}>
+      <Harness />
+    </GuiCapabilitiesProvider>,
+  );
+  await screen.findByRole('heading', { level: 1, name: '探针页' });
+  return view;
+}
+
+export function sidebar(): HTMLElement {
+  return screen.getByRole('navigation', { name: '侧栏' });
+}
