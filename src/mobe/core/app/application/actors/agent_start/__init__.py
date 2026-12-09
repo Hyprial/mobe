@@ -152,6 +152,10 @@ class _AgentStartMixin:
                 "preferred harness by creating the agent first",
             )
         if harness == "jev":
+            from mobe.core.domain.cells.runtime.agents import refuse_external_launch, refuse_foreign_owner_launch
+
+            refuse_external_launch(agent)
+            refuse_foreign_owner_launch(agent, self.owner)
             if binding is None:
                 raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT,
                                          "Configure a Jev binding with agent.model.configure before starting.")

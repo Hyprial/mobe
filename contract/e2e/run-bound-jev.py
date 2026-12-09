@@ -8,12 +8,14 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _daemon_runner import IsolatedDaemon
 from mobe.core.edge.adapters.provider.magpie.gateway import Gateway
 from mobe.core.runtime.ports import ModelProviderError

@@ -63,8 +63,10 @@ def resolve(words: list[str], paths: dict[str, set[str]]) -> tuple[str, list[str
 def test_guide_has_fenced_mobe_commands() -> None:
     commands = fenced_commands(GUIDE.read_text(encoding="utf-8"))
 
-    assert len(commands) == 4
+    assert len(commands) == 6
     assert {" ".join(words[:3]) for words in commands} == {
+        "mobe agent model",
+        "mobe agent start",
         "mobe provider list",
         "mobe provider logout",
         "mobe provider login",
