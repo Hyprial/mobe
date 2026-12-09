@@ -209,6 +209,8 @@ export function createFixtureGateway(
         ownerLabel: '我',
         authorityDevice: true,
         deviceCount: 1,
+        parentId: null,
+        tailnetId: null,
       };
       addOrg(summary, { ...newOrgDetail(), updatedAt: clock() });
       return { kind: 'ok', value: summary };
@@ -322,6 +324,8 @@ export function createFixtureGateway(
         ownerLabel: invite.inviterLabel,
         authorityDevice: false,
         deviceCount: null,
+        parentId: null,
+        tailnetId: null,
       };
       addOrg(summary, joinedOrgDetail());
       return { kind: 'ok', value: summary };
@@ -356,6 +360,8 @@ export function createFixtureGateway(
         ownerLabel: '许沐',
         authorityDevice: false,
         deviceCount: null,
+        parentId: null,
+        tailnetId: null,
       };
       addOrg(summary, joinedOrgDetail());
       return { kind: 'ok', value: summary };

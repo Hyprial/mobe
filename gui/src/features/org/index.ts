@@ -7,7 +7,14 @@ export {
   type OrgStore,
 } from './impl/domain/context';
 export { createOrgLiveSource } from './impl/domain/live-source';
-export { orgDisplayName } from './impl/domain/selectors';
+export {
+  childOrgs,
+  orgDisplayName,
+  orgTree,
+  resolveViewedOrgId,
+  rootOf,
+  type OrgTreeRow,
+} from './impl/domain/selectors';
 export { UNWIRED_SNAPSHOT, createUnwiredGateway } from './impl/domain/unwired';
 export {
   JOIN_FAILURES,

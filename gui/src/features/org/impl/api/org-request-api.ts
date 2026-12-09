@@ -15,7 +15,7 @@
  *   两个发布标志为 null，表示未尝试发布，不能补成 true 或丢失。create 不返回 role/state/机器数：它们留 null/unknown，
  *   由随后的 org.list 刷新补齐，不按 “刚创建” 猜成 owner/active。
  * - `org.invite` 映射为现有 `InviteResult`：`command` → `joinCommand`，
- *   `expiresAt`（UTC ISO）→ 本地 hh:mm，`shortLink` 固定 null（后端没有短链）。
+ *   `expiresAt`（UTC ISO）→ 本地 hh:mm；`shortLink` 的取法见下方 2026-12-09 决策。
  *   `deepLink` / `invite` 只做形状校验，不进入视图模型。
  * - `org.join` 映射为 `OrgJoinOutcome`：`connect-inviter`/`join-org`/
  *   `register-device`/`connect-members` 依次映射到现有 `JoinStep`；未声明的 kind
@@ -41,6 +41,12 @@
  *   状态分开保存，互不覆盖。
  * - `org.execute` 与 `org.join` 是同一 handler 的别名；GUI 只用 `org.join`，不重复
  *   暴露两个动作。
+ *
+ * 决策（组织与通讯录重做，2026-12-09）
+ * - `org.invite` 的 `short` 非空时映射为 `shortLink`，为 null 时保持 null；
+ *   `shortLinkReason` 是失败原因码，不进入视图模型、不显示。
+ * - `org.create` 接受可选 `parent`，新建子组织；根组织不发送该字段。返回的摘要以
+ *   `parent` 为 `parentId`，`tailnetId` 留 null，由随后的 org.list 刷新补齐。
  */
 import type { OrgRequestClient } from './backend';
 import type {
@@ -151,7 +157,7 @@ export interface OrgRepairApplied {
 export interface OrgRequestApi {
   listOrgs(): Promise<OrgListResult>;
   fetchContext(options?: OrgFetchOptions): Promise<OrgContextSyncResult>;
-  createOrg(org: string): Promise<OrgCreateOutcome>;
+  createOrg(org: string, parent?: string): Promise<OrgCreateOutcome>;
   invite(org: string, account: string): Promise<InviteResult>;
   join(link: string): Promise<OrgJoinOutcome>;
   network(org: string): Promise<OrgNetworkResult>;
@@ -315,7 +321,7 @@ function checkSpace(value: unknown, shape: string): void {
   }
 }
 
-function createdOrg(org: string): OrgSummary {
+function createdOrg(org: string, parent: string | null): OrgSummary {
   return {
     id: org,
     name: orgNameFromId(org),
@@ -325,10 +331,12 @@ function createdOrg(org: string): OrgSummary {
     ownerLabel: null,
     authorityDevice: null,
     deviceCount: null,
+    parentId: parent,
+    tailnetId: null,
   };
 }
 
-function checkCreate(result: OrgCreateResult): OrgCreateOutcome {
+function checkCreate(result: OrgCreateResult, parent: string | null): OrgCreateOutcome {
   if (!isRecord(result) || typeof result.org !== 'string' || result.org.length === 0) {
     throw bad('org');
   }
@@ -347,7 +355,7 @@ function checkCreate(result: OrgCreateResult): OrgCreateOutcome {
     throw bad('published');
   }
   return {
-    org: createdOrg(result.org),
+    org: createdOrg(result.org, parent),
     tailnetInitialized: result.tailnetInitialized,
     published: result.published,
     devicePublished: result.devicePublished,
@@ -396,7 +404,7 @@ function checkInvite(result: OrgInviteResult): InviteResult {
     link: result.link,
     joinCommand: result.command,
     expiresAt: localClock(result.expiresAt),
-    shortLink: null,
+    shortLink: typeof result.short === 'string' && result.short.length > 0 ? result.short : null,
   };
 }
 
@@ -419,7 +427,7 @@ function checkJoin(result: OrgJoinResult): OrgJoinOutcome {
     if (!mapped) throw bad('step');
     return mapped;
   });
-  return { org: createdOrg(result.org), steps };
+  return { org: createdOrg(result.org, null), steps };
 }
 
 function checkNetwork(result: OrgNetworkResult): OrgNetworkResult {
@@ -637,8 +645,9 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
         }),
       );
     },
-    async createOrg(org) {
-      return checkCreate(await client.org.create({ org }));
+    async createOrg(org, parent) {
+      const params = parent === undefined ? { org } : { org, parent };
+      return checkCreate(await client.org.create(params), parent ?? null);
     },
     async invite(org, account) {
       return checkInvite(await client.org.invite({ org, user: account }));

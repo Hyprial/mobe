@@ -72,6 +72,11 @@
  * - 不增加“在本机”的设备规则：拓扑页签在 live 数据源不提供（method-access.ts 的
  *   LIVE_UNPROVIDED_TABS），且发送 link（link.*）正由另一条线从产品中移除；
  *   为隐藏且将被删除的功能建设设备规则不值得，所以 mine 只按用户判定。
+ *
+ * 决策（组织与通讯录重做，2026-12-09）
+ * - org.list 的 `parent` / `tailnetId` 映射为 `OrgSummary.parentId` / `tailnetId`，缺省为
+ *   null；组织树、子组织与根组织都由 selectors 按 parentId 求出，不另读。
+ * - createOrg 带可选 parent 新建子组织；名字规则与根组织相同。
  */
 import {
   ClientError,
@@ -511,6 +516,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             ownerLabel: null,
             authorityDevice: row.authorityDevice ?? null,
             deviceCount: row.devices,
+            parentId: row.parent ?? null,
+            tailnetId: row.tailnetId ?? null,
           }));
           const networkTargets = await client.targets({ kind: 'agent' }).catch(() => null);
           const sharedTargets = networkTargets?.targets ?? [];
@@ -678,10 +685,10 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             return withMessage(failed(error), ORG_COPY.syncConfigFailed(reasonFor(error)));
           }
         },
-        async createOrg(name) {
+        async createOrg(name, parent) {
           let outcome: OrgCreateOutcome;
           try {
-            outcome = await api.createOrg(orgIdFromName(name));
+            outcome = await api.createOrg(orgIdFromName(name), parent);
           } catch (error) {
             if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.createUnknown);
             return failed(error);

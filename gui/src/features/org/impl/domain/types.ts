@@ -28,6 +28,10 @@ export interface OrgSummary {
   readonly authorityDevice: boolean | null;
   /** org.list 的 devices；未连接来源时为 null。 */
   readonly deviceCount: number | null;
+  /** org.list 的 parent：子组织的上级组织 id；根组织为 null。 */
+  readonly parentId: string | null;
+  /** org.list 的 tailnetId；子组织与根组织相同，来源未提供时为 null。 */
+  readonly tailnetId: string | null;
 }
 
 export type SyncState = 'synced' | 'syncing' | 'unknown';
@@ -462,7 +466,8 @@ export interface OrgRepairApplied {
  */
 export interface OrgGateway {
   setCurrentOrg?(orgId: string): Promise<OrgResult>;
-  createOrg(name: string): Promise<OrgResult<OrgSummary>>;
+  /** `parent` 为上级组织 id 时新建子组织（org.create 的 parent）。 */
+  createOrg(name: string, parent?: string): Promise<OrgResult<OrgSummary>>;
   previewDelete(orgId: string): Promise<OrgResult<OrgDeletePreview>>;
   deleteOrg(orgId: string, operationId: string): Promise<OrgResult>;
   previewRepair(orgId: string): Promise<OrgResult<readonly OrgRepairCandidate[]>>;

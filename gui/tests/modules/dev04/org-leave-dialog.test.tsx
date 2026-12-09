@@ -21,6 +21,8 @@ const ORG: OrgSummary = {
   ownerLabel: null,
   authorityDevice: null,
   deviceCount: 1,
+  parentId: null,
+  tailnetId: null,
 };
 
 const PREVIEW: LeavePreview = {

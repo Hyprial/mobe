@@ -215,6 +215,8 @@ describe('org lifecycle request adapter', () => {
         ownerLabel: null,
         authorityDevice: null,
         deviceCount: null,
+        parentId: null,
+        tailnetId: null,
       },
       published: true,
       devicePublished: true,
@@ -302,6 +304,8 @@ describe('org lifecycle request adapter', () => {
       role: null,
       lifecycle: 'unknown',
       deviceCount: null,
+      parentId: null,
+      tailnetId: null,
     });
   });
 
@@ -377,6 +381,8 @@ describe('org lifecycle live source', () => {
         role: 'owner',
         lifecycle: 'active',
         deviceCount: 1,
+        parentId: null,
+        tailnetId: null,
       },
     });
     expect(store.get().orgs?.[0].id).toBe('group-design');
@@ -644,8 +650,8 @@ describe('org lifecycle live source', () => {
       status: 'ready',
       currentOrgId: 'org-one',
       orgs: [
-        { id: 'org-one', name: 'one', kind: 'work', role: 'owner', lifecycle: 'active', ownerLabel: null, authorityDevice: false, deviceCount: 1 },
-        { id: 'org-two', name: 'two', kind: 'work', role: 'member', lifecycle: 'active', ownerLabel: null, authorityDevice: false, deviceCount: 1 },
+        { id: 'org-one', name: 'one', kind: 'work', role: 'owner', lifecycle: 'active', ownerLabel: null, authorityDevice: false, deviceCount: 1, parentId: null, tailnetId: null },
+        { id: 'org-two', name: 'two', kind: 'work', role: 'member', lifecycle: 'active', ownerLabel: null, authorityDevice: false, deviceCount: 1, parentId: null, tailnetId: null },
       ],
     });
     const gateway = source.createGateway(store);
