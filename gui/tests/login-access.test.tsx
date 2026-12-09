@@ -1,3 +1,8 @@
+/*
+ * Decision record (GUI rework P4 layer D, 2026-12-09): signed out, 用户设置 opens with the sign-in block
+ * (登录 mobe); signed in, the list offers 账号与登录 and logout asks through the shared confirmation (退出登录).
+ * The device page needs the device ports, so without a connection its route is not entered and nothing is read.
+ */
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -6,12 +11,6 @@ import { type AccountSnapshot } from '../src/features/account';
 import type { GuiCapabilities } from '../src/app/capabilities';
 import { OrgDomainProvider, UNWIRED_SOURCE, createUnwiredGateway, useOrgDomain, type OrgDomainSource } from '../src/features/org';
 import { stubAccountActions } from './support/account-actions';
-
-/*
- * Decision record (GUI rework P4 layer D, 2026-12-09): signed out, 用户设置 opens with the sign-in block
- * (登录 mobe); signed in, the list offers 账号与登录 and logout asks through the shared confirmation (退出登录).
- * The device page needs the device ports, so without a connection its route is not entered and nothing is read.
- */
 
 function accountCapabilities() {
   let authenticated = false;
