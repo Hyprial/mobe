@@ -2139,7 +2139,7 @@
           "description": "A responsibility longer than 500 characters is refused.",
           "error": {
             "code": "INVALID_ARGUMENT",
-            "message": "params.responsibility is longer than 500 characters"
+            "message": "agent.cell.update params do not match the declared schema at params/responsibility"
           },
           "kind": "invalid-params",
           "name": "responsibility-too-long",

@@ -100,7 +100,8 @@ CELL_EXAMPLES = (
                     "params": {"responsibility": "Reviews releases and reports failing gates. " * 12},
                 },
                 error=MethodExampleError(
-                    ipc_errors.INVALID_ARGUMENT, "params.responsibility is longer than 500 characters"
+                    ipc_errors.INVALID_ARGUMENT,
+                    "agent.cell.update params do not match the declared schema at params/responsibility",
                 ),
             ),
             MethodExample(
