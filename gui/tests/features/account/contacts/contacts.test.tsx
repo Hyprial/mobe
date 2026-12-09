@@ -217,22 +217,71 @@ describe('contacts', () => {
     expect(within(group(page, 'members')).queryByText('Amie')).toBeNull();
   });
 
-  it('reads the local directory after an unknown guest result without resending the write', async () => {
-    const port = backend({ 'identity.users.add': () => { throw new Error('test response lost'); } });
+  it.each([
+    ['lost response', () => { throw new Error('test response lost'); }],
+    ['DAEMON_ERROR reply', () => { throw domainError('DAEMON_ERROR', 'identity.users.add', 'dispatched'); }],
+    ['receipt with an owner', () => ({ user: { kind: 'guest', userKey: 'guest-2', owner: 'other@example.invalid' } })],
+  ])('reads the local directory after an unknown guest result (%s) without resending the write', async (_scenario, add) => {
+    const port = backend({ 'identity.users.add': add });
     const page = await openContacts(port);
     fireEvent.click(within(page).getByRole('button', { name: '新增本地用户' }));
     const dialog = screen.getByRole('dialog', { name: '新增本地用户' });
-    fireEvent.change(within(dialog).getByLabelText('用户类型'), { target: { value: 'guest' } });
-    fireEvent.change(within(dialog).getByLabelText(/^显示名称/), { target: { value: ' Local guest ' } });
+    const kind = within(dialog).getByLabelText('用户类型');
+    fireEvent.change(kind, { target: { value: 'guest' } });
+    const name = within(dialog).getByLabelText(/^显示名称/);
+    fireEvent.change(name, { target: { value: ' Local guest ' } });
+    const form = dialog.querySelector('form')!;
     fireEvent.click(within(dialog).getByRole('button', { name: '新增' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('结果未知');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/^结果未知。请重读本地用户，确认记录是否已经登记。$/);
     expect(within(dialog).queryByRole('button', { name: /^新增$/ })).toBeNull();
-    expect(within(dialog).queryByText('test response lost')).toBeNull();
+    expect(kind).toBeDisabled();
+    expect(name).toBeDisabled();
+    fireEvent.submit(form);
     const readCount = port.calls.filter((call) => call.method === 'identity.users.list').length;
     fireEvent.click(within(dialog).getByRole('button', { name: '重读本地用户' }));
     await waitFor(() => expect(port.calls.filter((call) => call.method === 'identity.users.list')).toHaveLength(readCount + 1));
     expect(port.calls.filter((call) => call.method === 'identity.users.add')).toEqual([
       { method: 'identity.users.add', params: { kind: 'guest', displayName: 'Local guest' } },
+    ]);
+  });
+
+  it('requires a member receipt to match the submitted account', async () => {
+    const port = backend({
+      'identity.users.add': () => ({ user: { kind: 'member', userKey: 'local-other', owner: 'other@example.invalid' } }),
+    });
+    const page = await openContacts(port);
+    fireEvent.click(within(page).getByRole('button', { name: '新增本地用户' }));
+    const dialog = screen.getByRole('dialog', { name: '新增本地用户' });
+    fireEvent.change(within(dialog).getByLabelText(/^用户账号/), { target: { value: 'amie@example.invalid' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '新增' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('结果未知');
+    expect(within(dialog).getByRole('button', { name: '重读本地用户' })).toBeEnabled();
+  });
+
+  it.each([
+    ['USER_EXISTS', '这个用户已登记。'],
+    ['USER_OWNER_REQUIRED', '请填写用户账号。'],
+    ['USER_OWNER_FORBIDDEN', '访客不能填写用户账号。'],
+    ['INVALID_ARGUMENT', '请核对用户类型和账号格式。'],
+    ['IDENTITY_SOURCE_UNAVAILABLE', '无法访问本地用户目录。'],
+    ['IDENTITY_OVERRIDE_FORBIDDEN', '当前会话无权登记本地用户。'],
+  ])('shows the fixed copy and retains the registration form on %s', async (code, text) => {
+    const port = backend({ 'identity.users.add': () => { throw domainError(code, 'identity.users.add', 'dispatched'); } });
+    const page = await openContacts(port);
+    fireEvent.click(within(page).getByRole('button', { name: '新增本地用户' }));
+    const dialog = screen.getByRole('dialog', { name: '新增本地用户' });
+    const owner = within(dialog).getByLabelText(/^用户账号/);
+    const name = within(dialog).getByLabelText('显示名称');
+    fireEvent.change(owner, { target: { value: ' amie@example.invalid ' } });
+    fireEvent.change(name, { target: { value: ' Amie ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '新增' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(text);
+    expect(within(dialog).getByLabelText('用户类型')).toHaveValue('member');
+    expect(owner).toHaveValue(' amie@example.invalid ');
+    expect(name).toHaveValue(' Amie ');
+    expect(within(dialog).getByRole('button', { name: '新增' })).toBeEnabled();
+    expect(port.calls.filter((call) => call.method === 'identity.users.add')).toEqual([
+      { method: 'identity.users.add', params: { kind: 'member', owner: 'amie@example.invalid', displayName: 'Amie' } },
     ]);
   });
 
