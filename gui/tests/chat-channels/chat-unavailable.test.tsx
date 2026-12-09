@@ -335,6 +335,35 @@ describe('connected chat controller refusals', () => {
     await controller.start();
     expect(controller.getSnapshot()).toMatchObject({ status: 'ready', notice: undefined, conversationsUnknown: true });
   });
+
+  it('without a message.query port reads the directory alone and ends as a refused discovery read would', async () => {
+    const controller = new ConnectedChatController({
+      conversations: read.conversations,
+      history: read.history,
+      identity: 'user:owner',
+    });
+    await controller.start();
+    expect(controller.getSnapshot()).toMatchObject({ status: 'ready', notice: undefined, conversationsUnknown: true });
+    expect(controller.getSnapshot().sessions.map(session => session.conversationId)).toEqual(['c1']);
+  });
+});
+
+describe('the shared chat reader under a catalog without message.query (#569 mobile guard)', () => {
+  it('never asks message.query, so a mobile catalog sees only its whitelisted reads', async () => {
+    const asked: string[] = [];
+    const spyRead: MessageReadApi = {
+      ...read,
+      query: async view => { asked.push(`query:${view}`); return read.query(view); },
+      conversations: async (cursor, kinds) => { asked.push('conversations'); return read.conversations(cursor, kinds); },
+    };
+    const mobileAccess: MethodAccess = method => method === 'message.query'
+      ? { available: false, code: 'METHOD_NOT_FOUND', reason: '目录没有声明该方法。' }
+      : { available: true };
+    render(<ConnectedRecents capabilities={connected({ messageRead: spyRead, chatTargets: undefined, methodAccess: mobileAccess })}
+      selectedId={null} onOpen={vi.fn()} />);
+    await waitFor(() => expect(asked).toContain('conversations'));
+    expect(asked.filter(call => call.startsWith('query:'))).toEqual([]);
+  });
 });
 
 describe('refused history read on the connected view', () => {

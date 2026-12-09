@@ -35,14 +35,19 @@ const FIXTURE_FILES = [
   'gui/src/app/backend/connection.ts',
   'gui/src/app/capabilities.tsx',
   'gui/src/app/AppShell.tsx',
-  'gui/src/pages/StartPage.tsx',
-  'gui/src/pages/DevicePage.tsx',
-  'gui/src/pages/SettingsPage.tsx',
-  'gui/src/components/Rail.tsx',
-  'gui/src/features/settings/impl/LocalManagementSection.tsx',
-  'gui/src/features/settings/impl/read-adapters/index.ts',
-  'gui/src/features/chat-channels/impl/MessageSessionsSection.tsx',
-  'gui/src/features/account/impl/AccountLoginSection.tsx',
+  'gui/src/App.tsx',
+  'gui/src/state/routes.ts',
+  'gui/src/app/routes/conversations.tsx',
+  'gui/src/app/routes/device.tsx',
+  'gui/src/app/routes/org.tsx',
+  'gui/src/app/shell/Shell.tsx',
+  'gui/src/app/shell/Sidebar.tsx',
+  'gui/src/features/account/impl/contacts/contact-users.ts',
+  'gui/src/features/account/impl/settings/use-user-settings-controller.ts',
+  'gui/src/features/account/impl/settings/UserSettingsView.tsx',
+  'gui/src/features/chat/impl/controller/shared-connected-chat.ts',
+  'gui/src/features/settings/impl/api/device-apis.ts',
+  'gui/src/features/settings/impl/device-page/use-device-page-controller.ts',
 ];
 
 function runGuard(root, extraArgs = []) {
@@ -78,6 +83,7 @@ test('real repository passes Layer 3 and reads MOBILE_WHITELIST from admission.p
   assert.equal(code, 0, JSON.stringify(payload));
   assert.equal(payload.status, 'PASS');
   assert.deepEqual(payload.violations, []);
+  assert.equal(payload.catalogBoundedClient, true);
   assert.deepEqual(payload.whitelist, [...expected.methods].sort());
   assert.deepEqual(payload.verifiedWrites, [...expected.verifiedWrites].sort());
   for (const method of payload.mobileGuiMethods) {
@@ -117,9 +123,37 @@ const NEGATIVE_CASES = [
   {
     id: 'mobile-wizard-enabled',
     relPath: 'gui/src/app/backend/mobile-shell.tsx',
-    target: 'firstRunWizardEnabled: false as const,',
-    replacement: 'firstRunWizardEnabled: true as const,',
+    target: '      getAccountState: async () => snapshot,\n    }),',
+    replacement: '      getAccountState: async () => snapshot,\n    }),\n    firstRunWizardEnabled: true as const,',
     expectedKind: 'mobile-wizard-not-disabled',
+  },
+  {
+    id: 'first-run-route-restored',
+    relPath: 'gui/src/state/routes.ts',
+    target: 'export type GuiRoute =',
+    replacement: "export type GuiRoute =\n  | { readonly page: 'first-run' }",
+    expectedKind: 'missing-hidden-page-guard',
+  },
+  {
+    id: 'mobile-account-port-expanded',
+    relPath: 'gui/src/app/backend/mobile-shell.tsx',
+    target: '      getAccountState: async () => snapshot,',
+    replacement: '      getAccountState: async () => snapshot,\n      logout: async () => undefined,',
+    expectedKind: 'mobile-first-run-expanded',
+  },
+  {
+    id: 'mobile-account-override-order',
+    relPath: 'gui/src/App.tsx',
+    target: '{ ...connectedCapabilities, ...(capabilities ?? {}) }',
+    replacement: '{ ...(capabilities ?? {}), ...connectedCapabilities }',
+    expectedKind: 'mobile-override-not-applied',
+  },
+  {
+    id: 'mobile-account-override-key',
+    relPath: 'gui/src/app/backend/mobile-shell.tsx',
+    target: '    account: Object.freeze({\n      getAccountState:',
+    replacement: '    firstRun: Object.freeze({\n      getAccountState:',
+    expectedKind: 'mobile-first-run-invalid',
   },
   {
     id: 'mobile-direct-fetch',
@@ -131,9 +165,56 @@ const NEGATIVE_CASES = [
   {
     id: 'new-unconditional-capability',
     relPath: 'gui/src/app/capabilities.tsx',
-    target: '    firstRun,',
-    replacement: '    firstRun,\n    harnessInstaller: Object.freeze({}),',
+    target: '    client,\n    methodAccess,',
+    replacement: '    client,\n    methodAccess,\n    harnessInstaller: Object.freeze({}),',
     expectedKind: 'unconditional-capability-on-mobile',
+    capability: 'harnessInstaller',
+  },
+  {
+    id: 'mobile-client-not-from-connection',
+    relPath: 'gui/src/app/capabilities.tsx',
+    target: 'const client = connection.client;',
+    replacement: 'const client = otherClient;',
+    expectedKind: 'unconditional-capability-on-mobile',
+    capability: 'client',
+  },
+  {
+    id: 'mobile-catalog-not-forwarded',
+    relPath: 'gui/src/app/backend/mobile-shell.tsx',
+    target: 'methods: descriptor.methods,',
+    replacement: 'methods: undefined,',
+    expectedKind: 'unconditional-capability-on-mobile',
+    capability: 'client',
+  },
+  {
+    id: 'mobile-connection-missing',
+    relPath: 'gui/src/app/backend/connection.ts',
+    expectedKind: 'unconditional-capability-on-mobile',
+    capability: 'client',
+  },
+  {
+    id: 'connection-without-descriptor-methods',
+    relPath: 'gui/src/app/backend/connection.ts',
+    target: 'descriptor.methods',
+    replacement: 'unrestrictedMethods',
+    expectedKind: 'unconditional-capability-on-mobile',
+    capability: 'client',
+  },
+  {
+    id: 'connection-refusal-not-enforced',
+    relPath: 'gui/src/app/backend/connection.ts',
+    target: 'if (!availability.available) {',
+    replacement: 'if (!retired) {',
+    expectedKind: 'unconditional-capability-on-mobile',
+    capability: 'client',
+  },
+  {
+    id: 'mobile-restart-transition-reachable',
+    relPath: 'gui/src/app/capabilities.tsx',
+    target: "connection.beginTransition && served('daemon.restart')",
+    replacement: 'connection.beginTransition',
+    expectedKind: 'mobile-reachable-pc-capability',
+    capability: 'beginTransition',
   },
   {
     id: 'stale-baseline-when-fixed',
@@ -143,31 +224,45 @@ const NEGATIVE_CASES = [
     expectedKind: 'stale-baseline-entry',
   },
   {
-    id: 'mobile-page-reads-gap03-account',
-    relPath: 'gui/src/pages/StartPage.tsx',
-    target: 'export function StartPage(',
-    replacement: 'function _leak(capabilities: { account?: unknown }) { return capabilities.account; }\nexport function StartPage(',
+    id: 'mobile-page-reads-gap03-binding',
+    relPath: 'gui/src/app/routes/conversations.tsx',
+    target: 'export const conversationsModule',
+    replacement: 'function _leak(capabilities: GuiCapabilities) { return capabilities.agentAdapterBindings; }\nexport const conversationsModule',
     expectedKind: 'mobile-component-reads-pc-capability',
   },
   {
     id: 'mobile-page-direct-client-call',
-    relPath: 'gui/src/pages/DevicePage.tsx',
-    target: 'export function DevicePage(',
-    replacement: 'function _leak(client: { agent: { start: () => void } }) { client.agent.start(); }\nexport function DevicePage(',
+    relPath: 'gui/src/app/routes/device.tsx',
+    target: 'export const deviceModule',
+    replacement: 'function _leak(client: GeneratedClient) { client.daemon.status({}); }\nexport const deviceModule',
     expectedKind: 'mobile-component-direct-client-call',
   },
   {
     id: 'mobile-chat-disallowed-query',
-    relPath: 'gui/src/features/chat-channels/impl/MessageSessionsSection.tsx',
-    target: 'void api.conversations()',
-    replacement: "void api.query('inbox');\n    void api.conversations()",
+    relPath: 'gui/src/features/chat/impl/controller/shared-connected-chat.ts',
+    target: "accessRefusal(capabilities.methodAccess, 'message.query') === null",
+    replacement: 'true',
     expectedKind: 'mobile-chat-disallowed-method',
   },
   {
+    id: 'mobile-device-operation-behind-wrong-method',
+    relPath: 'gui/src/features/settings/impl/api/device-apis.ts',
+    target: "admits('top.snapshot')",
+    replacement: "admits('daemon.status')",
+    expectedKind: 'local-management-disallowed-rpc',
+  },
+  {
+    id: 'mobile-contacts-availability-ungated',
+    relPath: 'gui/src/app/routes/org.tsx',
+    target: 'contacts: ({ capabilities, ports }) => capabilities.agents?.list !== undefined || ports?.users !== undefined',
+    replacement: 'contacts: () => true',
+    expectedKind: 'missing-hidden-page-guard',
+  },
+  {
     id: 'gui-tui-attach-introduced',
-    relPath: 'gui/src/pages/StartPage.tsx',
-    target: 'export function StartPage(',
-    replacement: "const _PC_ONLY = 'agent.tui.attach';\nexport function StartPage(",
+    relPath: 'gui/src/app/routes/conversations.tsx',
+    target: 'export const conversationsModule',
+    replacement: "const _PC_ONLY = 'agent.tui.attach';\nexport const conversationsModule",
     expectedKind: 'forbidden-tui-attach-in-gui',
   },
 ];
@@ -179,14 +274,18 @@ for (const item of NEGATIVE_CASES) {
       assert.equal(clean.code, 0, JSON.stringify(clean.payload));
 
       const targetPath = join(workspace, item.relPath);
-      const original = readFileSync(targetPath, 'utf8');
-      assert.ok(original.includes(item.target), `target snippet missing in ${item.relPath}`);
-      writeFileSync(targetPath, original.replace(item.target, item.replacement), 'utf8');
+      if (item.target === undefined) {
+        rmSync(targetPath);
+      } else {
+        const original = readFileSync(targetPath, 'utf8');
+        assert.ok(original.includes(item.target), `target snippet missing in ${item.relPath}`);
+        writeFileSync(targetPath, original.replaceAll(item.target, item.replacement), 'utf8');
+      }
 
       const mutated = runGuard(workspace);
       assert.equal(mutated.code, 1, JSON.stringify(mutated.payload));
       assert.ok(
-        mutated.payload.violations.some(v => v.kind === item.expectedKind),
+        mutated.payload.violations.some(v => v.kind === item.expectedKind && (!item.capability || v.capability === item.capability)),
         `expected violation ${item.expectedKind}, got ${JSON.stringify(mutated.payload.violations)}`,
       );
     });
@@ -223,7 +322,7 @@ test('negative control: shrink-only baseline growth fails against --base-ref', (
     const capsText = readFileSync(capsPath, 'utf8');
     writeFileSync(
       capsPath,
-      capsText.replace('    firstRun,', '    firstRun,\n    harnessInstaller: Object.freeze({}),'),
+      capsText.replace('    client,\n    methodAccess,', '    client,\n    methodAccess,\n    harnessInstaller: Object.freeze({}),'),
       'utf8',
     );
 
