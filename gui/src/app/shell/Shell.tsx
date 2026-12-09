@@ -28,7 +28,8 @@
  *   tests/app/compact-layout.test.tsx).
  * - A popover is offered only while the page it is gated on is not hidden (P5, 2026-12-09): the registry's
  *   `popoverGates` names it (`gatedBy`, else the page of the same name), so a module whose `available` hides
- *   `notifications` draws no bell, and one hiding `device` no `devices` popover.
+ *   `notifications` draws no bell, and one hiding `device` no `devices` popover. The same check holds for the modal
+ *   popovers, so a modal opened directly while its gate page is hidden draws nothing.
  * - The shell owns the way back at every width. It is worded as in the prototype: 「返回对话」 on a desktop,
  *   「返回」 on a phone. The sidebar reaches the chat page only through the recent list, so while that list is
  *   still empty the bar is the only way back, on a desktop too. Three targets (P5 R2, P1-F11):
@@ -325,7 +326,9 @@ function ShellBody({
     return (subject: ObjectPanelSubject) => <Slot render={() => render({ ...contextFor(pillModule), subject })} />;
   }, [pillModule, capabilities, route, state, shellState, authenticated, connected, live, chatContract, agentSeed, agentGateway, dispatch, shell, canCall]);
 
-  const modal = shellState.popover && isShellModal(shellState.popover) ? renderPopover(shellState.popover) : null;
+  const modal = shellState.popover && isShellModal(shellState.popover) && hasPopover(shellState.popover)
+    ? renderPopover(shellState.popover)
+    : null;
   const anchoredPopover = shellState.popover && !isShellModal(shellState.popover) ? shellState.popover : null;
 
   useEffect(() => {
