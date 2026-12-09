@@ -66,6 +66,12 @@ C2 按设计第 21 条删除：mobe 不再管理 worker 访问上游的代理。
 2. 读取 `ps`、`ping` 中 `workerProxy` 块，或按 `WORKER_PROXY_*` 错误码分支的脚本：删掉这部分。
 3. 模型请求需要经代理出网时，把代理放进 Magpie 网关进程的运行环境；mobe 没有对应的设置。
 
+## 创建和启动成员
+
+原先在 `agent.start` 顶层发送 `provider` 或 `model` 的客户端需要更新。新建成员时，把实际的限定模型 ID、harness 和模式一起放入 `modelConfiguration`。CLI 可用 `mobe agent create --name worker --harness claude --mode headless --model group/work`，再用 `mobe agent start claude --name worker --headless` 启动。`group/work` 须替换成网关目录里已启用的条目。
+
+已有成员启动时沿用当前绑定。原脚本若每次启动都传 `--provider`、`--tier` 或 `--model`，应从启动命令移除这些参数；需要切换模型时走下面的配置流程。
+
 ## 改模型
 
 成员的模型只来自它的逻辑模型绑定，改模型用 `mobe agent model configure`（先 `mobe agent model status`
