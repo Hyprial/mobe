@@ -12,6 +12,11 @@ Two gates, two codes, never the shape of any other failure:
   running under the name).
 
 Without ``sessionRef`` the default is unchanged: a fresh session.
+
+Decision (S9 layer C/E, 2026-12-09): ``lifecycle.start`` and
+``lifecycle.resume.preflight`` are deleted from the wire.  The cases drive the
+internal start funnel ``_ipc_lifecycle_start``, which ``agent.start`` uses; the
+read-only preflight case is deleted with its method.
 """
 
 from __future__ import annotations
@@ -41,7 +46,7 @@ CWD = "/work"
 def make_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """The transfer tests' application: real runtime + desired state, stub launcher.
 
-    A claude ``lifecycle.start`` composes the cell runtime to seed the member's
+    A claude start through the funnel composes the cell runtime to seed the member's
     launch rules (I6-5a), so teardown closes it and the OrgFS runtime too.
     """
 
@@ -96,7 +101,7 @@ def _claude_transcript(home: Path, session_id: str) -> Path:
 
 
 def _start(app, harness: str = "pi", **extra: object) -> dict[str, object]:
-    return app.handle(
+    return app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
         {"provider": harness, "name": "wk", "headless": True, "cwd": CWD, **extra},
     )
@@ -130,51 +135,6 @@ def test_a_found_session_is_resumed_and_reported(make_app, home: Path) -> None:
     assert result["sessionRef"] == "session-1"
     assert app.desired_state.load().harnesses[0].session_ref == "session-1"
     assert launcher.processes[("pi", "wk")].stopped is False
-
-
-def test_resume_preflight_is_read_only(make_app, home: Path) -> None:
-    launcher = _StubLauncher()
-    app = make_app(NODE, launcher)
-    app.handle(
-        "agent.create",
-        {
-            "name": "wk",
-            "harness": "pi",
-            "runtime": "headless",
-            "cwd": CWD,
-        },
-    )
-    before = app.agents.require("wk")
-    transcript_dir = home.parent / "agents" / "wk" / "state" / "pi"
-    transcript_dir.mkdir(parents=True)
-    transcript_dir.chmod(0o700)
-    (transcript_dir / "2026-10-06T00-00-00-000Z_session-1.jsonl").write_text(
-        json.dumps({"type": "session", "id": "session-1"}) + "\n",
-        encoding="utf-8",
-    )
-
-    result = app.handle(
-        "lifecycle.resume.preflight",
-        {
-            "provider": "pi",
-            "name": "wk",
-            "headless": True,
-            "cwd": CWD,
-            "sessionRef": "session-1",
-        },
-    )
-
-    assert result == {
-        "ok": True,
-        "resumable": True,
-        "harness": "pi",
-        "name": "wk",
-        "sessionRef": "session-1",
-        "agentSnapshot": before.to_json(),
-    }
-    assert app.agents.require("wk") == before
-    assert launcher.started == []
-    assert app.desired_state.load().harnesses == ()
 
 
 def test_a_missing_pi_session_is_refused_before_anything_starts(

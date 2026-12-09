@@ -293,6 +293,7 @@ class RetireAgentSessionRefsCommand:
     session_refs: tuple[str, ...]
     reason: str
     destroy_attempt: str
+    keep: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

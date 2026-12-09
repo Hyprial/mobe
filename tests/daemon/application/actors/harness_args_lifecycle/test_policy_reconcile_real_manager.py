@@ -97,7 +97,7 @@ def _shut_down(app: Any) -> Path:
     return home
 
 
-@pytest.mark.parametrize("entry", ["lifecycle.start", "pac"])
+@pytest.mark.parametrize("entry", ["funnel", "pac"])
 def test_invalid_home_refuses_start_before_the_harness_launches(real_rig: Any, entry: str) -> None:
     app, launcher = real_rig
     agent = app.agents.create("foo")
@@ -113,7 +113,7 @@ def test_invalid_home_refuses_start_before_the_harness_launches(real_rig: Any, e
             )
         else:
             params = {"provider": "claude", "name": "foo", "cwd": app.test_workspace, "headless": True}
-            assert app.handle(entry, params)["ok"]
+            assert app._ipc_lifecycle_start("lifecycle.start", params)["ok"]  # noqa: SLF001
 
     with pytest.raises(DaemonRequestError, match="invalid-receipt") as failure:
         launch()

@@ -303,6 +303,14 @@ def worker_spec(
     return matches[0] if len(matches) == 1 else None
 
 
+def running_interactive_members(
+    specs: Iterable[HarnessLaunchSpec],
+) -> tuple[HarnessLaunchSpec, ...]:
+    """Every running interactive member launch row; adapters never match."""
+    return tuple(spec for spec in specs if not spec.headless
+                 and spec.status == "running" and spec.harness in DECLARED_HARNESSES)
+
+
 def declare(harness: str, *, headless: bool) -> dict[Capability, CapabilitySupport]:
     """The capability row for one (harness, mode) pair.
 

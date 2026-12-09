@@ -1,4 +1,19 @@
-"""Session claim liveness, B5 no-stale-block invariants, lock order, and REVIEW3 cross-actor ref reuse."""
+"""Session claim liveness, B5 no-stale-block invariants, and lock order.
+
+Decision (S9-A, the legacy ``session.*`` IPC methods are deleted): only
+``session.register`` wrote the ``interactive_sessions`` rows that make an IPC
+caller a SESSION origin claimant, and only ``session.unregister`` made such a
+claim stale.  The register/unregister/re-register scenarios (REVIEW3 cross-actor
+ref reuse, register-time supersede, same-ref re-register) went with them.  The
+B5 invariant still governs session claims persisted by an older daemon, so those
+tests seed a session claim whose ref holds no session directly at the custody
+boundary (``batch_snapshot`` with a session claimant); this is not the member
+path, whose IPC reads claim as a non-holding worker ref.
+
+S9 layer F, 2026-12-09: the SessionActor and its leaf-lock session projection
+are deleted, so ``_origin_session_current`` reads no lock at all and the
+projection lock-order test is retired with the projection.
+"""
 
 from __future__ import annotations
 
@@ -13,7 +28,7 @@ from mobe.core.domain.messaging.inbox import (
     DeliveryCustodyFacade,
     MemoryDeliveryTransport,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.core.domain.messaging.inbox.contracts.origin import OriginClaimant
 from tests.support.actor_hosts import new_actor_host
 
 from .support import (
@@ -23,153 +38,28 @@ from .support import (
     build_bridge,
     close_app,
     make_message,
-    register_session,
-    unregister_session,
 )
 
 
-@pytest.mark.parametrize("acquirer_kind", ["new-session", "principal", "headless-retry"])
-def test_cross_actor_session_ref_reuse_does_not_keep_dead_actor_claim_alive(
-    tmp_path: Path, acquirer_kind: str
-) -> None:
-    """REVIEW3 mandatory regression: (actor, sessionRef) must bind claims.
+def _seed_stale_session_claim(facade, alpha_uri: str, message_id: str) -> None:  # type: ignore[no-untyped-def]
+    """Fetch ``message_id`` under a session claim whose ref holds no session."""
 
-    Actor A claims m1 under shared-ref, then unregisters.  Actor B registers
-    with the identical shared-ref.  Because validity checks (actor, sessionRef)
-    together, A's dead claim must yield to every subsequent acquirer of A.
-    """
-    app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha", "beta"))
-    try:
-        alpha_uri = register_session(app, "alpha", "shared-ref")
-        assert facade.receive(make_message("m1", alpha_uri, created_at_ms=1)).accepted
-
-        batch_a = app.handle(
-            "message.pending.batch",
-            {"actor": "alpha", "sessionRef": "shared-ref"},
-        )
-        assert [item["messageId"] for item in batch_a["items"]] == ["m1"]
-        claims = facade.read_origin_claims()
-        assert claims["m1"].owner_actor == alpha_uri
-        assert claims["m1"].owner_id == "shared-ref"
-
-        unregister_session(app, "alpha", "shared-ref")
-        register_session(app, "beta", "shared-ref")
-
-        if acquirer_kind == "new-session":
-            register_session(app, "alpha", "session-a2")
-            listed = app.handle(
-                "message.pending.list",
-                {"actor": "alpha", "sessionRef": "session-a2", "fetched": True},
-            )
-            assert [row["messageId"] for row in listed["messages"]] == ["m1"]
-            batch_a2 = app.handle(
-                "message.pending.batch",
-                {"actor": "alpha", "sessionRef": "session-a2"},
-            )
-            assert [item["messageId"] for item in batch_a2["items"]] == ["m1"]
-            assert facade.read_origin_claims()["m1"].owner_id == "session-a2"
-        elif acquirer_kind == "principal":
-            batch_op = app.handle(
-                "message.pending.batch",
-                {"actor": "user:op", "onBehalfOf": "alpha"},
-            )
-            assert [item["messageId"] for item in batch_op["items"]] == ["m1"]
-            assert "m1" not in facade.read_origin_claims()
-        else:
-            from mobe.core.domain.messaging.inbox.contracts.origin import OriginClaimant
-
-            now_ms = int(time.time() * 1000)
-            facade.settle_harness_failure(
-                alpha_uri,
-                "m1",
-                "TRANSIENT",
-                permanent=False,
-                max_attempts=3,
-                backoff_ms=(1,),
-                now_ms=now_ms - 100,
-            )
-            dispatched = facade.admitted_dispatchable(
-                alpha_uri,
-                now_ms=now_ms,
-                origin_claim=OriginClaimant.headless(alpha_uri),
-            )
-            assert [m.message_id for m in dispatched] == ["m1"]
-            taken = facade.claim_origin(
-                alpha_uri,
-                ("m1",),
-                OriginClaimant.headless(alpha_uri),
-                now_ms=now_ms,
-            )
-            assert taken.claimed_ids == ("m1",)
-            assert facade.read_origin_claims()["m1"].owner_kind.value == "headless"
-    finally:
-        close_app(app, facade)
-
-
-def test_superseded_session_claim_is_replaced_on_contention(tmp_path: Path) -> None:
-    app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha",))
-    try:
-        alpha_uri = register_session(app, "alpha", "session-1")
-        assert facade.receive(make_message("m1", alpha_uri)).accepted
-
-        first = app.handle(
-            "message.pending.batch",
-            {"actor": "alpha", "sessionRef": "session-1"},
-        )
-        assert [item["messageId"] for item in first["items"]] == ["m1"]
-
-        register_session(app, "alpha", "session-2")
-
-        with pytest.raises(DaemonRequestError) as refused:
-            app.handle(
-                "message.pending.batch",
-                {"actor": "alpha", "sessionRef": "session-1"},
-            )
-        assert refused.value.code == ipc_errors.SESSION_SUPERSEDED
-
-        second = app.handle(
-            "message.pending.batch",
-            {"actor": "alpha", "sessionRef": "session-2"},
-        )
-        assert [item["messageId"] for item in second["items"]] == ["m1"]
-        assert facade.read_origin_claims()["m1"].owner_id == "session-2"
-    finally:
-        close_app(app, facade)
-
-
-def test_unregistered_session_claim_is_replaced_by_new_session(tmp_path: Path) -> None:
-    app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha",))
-    try:
-        alpha_uri = register_session(app, "alpha", "session-1")
-        assert facade.receive(make_message("m1", alpha_uri)).accepted
-        app.handle(
-            "message.pending.list",
-            {"actor": "alpha", "sessionRef": "session-1", "fetched": True},
-        )
-        unregister_session(app, "alpha", "session-1")
-        register_session(app, "alpha", "session-2")
-        batch = app.handle(
-            "message.pending.batch",
-            {"actor": "alpha", "sessionRef": "session-2"},
-        )
-        assert [item["messageId"] for item in batch["items"]] == ["m1"]
-        assert facade.read_origin_claims()["m1"].owner_id == "session-2"
-    finally:
-        close_app(app, facade)
+    seeded = facade.batch_snapshot(
+        alpha_uri,
+        keys=(alpha_uri,),
+        mark_fetched=True,
+        origin_claim=OriginClaimant.session(alpha_uri, "session-1"),
+    )
+    assert [row.message.message_id for row in seeded.rows] == [message_id]
+    assert facade.read_origin_claims()[message_id].owner_id == "session-1"
 
 
 def test_stale_session_claim_yields_on_headless_retry_path(tmp_path: Path) -> None:
-    from mobe.core.domain.messaging.inbox.contracts.origin import OriginClaimant
-
     app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha",))
     try:
-        alpha_uri = register_session(app, "alpha", "session-1")
+        alpha_uri = app.agents.require("alpha").uri
         assert facade.receive(make_message("m1", alpha_uri)).accepted
-        app.handle(
-            "message.pending.batch",
-            {"actor": "alpha", "sessionRef": "session-1"},
-        )
-        unregister_session(app, "alpha", "session-1")
+        _seed_stale_session_claim(facade, alpha_uri, "m1")
 
         now_ms = int(time.time() * 1000)
         facade.settle_harness_failure(
@@ -201,7 +91,7 @@ def test_stale_session_claim_yields_on_headless_retry_path(tmp_path: Path) -> No
 
 @pytest.mark.parametrize(
     "case",
-    ["ordinary-headless", "new-session", "principal-batch", "headless-retry"],
+    ["ordinary-headless", "principal-batch", "headless-retry"],
 )
 def test_stale_session_claim_on_request_row_blocks_no_acquirer(
     tmp_path: Path, case: str
@@ -209,14 +99,10 @@ def test_stale_session_claim_on_request_row_blocks_no_acquirer(
     """B5 required test: stale session claim never creates a new block."""
     app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha",))
     try:
-        alpha_uri = register_session(app, "alpha", "session-1")
+        alpha_uri = app.agents.require("alpha").uri
         assert facade.receive(make_message("m-req", alpha_uri, intent="request")).accepted
-        app.handle(
-            "message.pending.batch",
-            {"actor": "alpha", "sessionRef": "session-1"},
-        )
+        _seed_stale_session_claim(facade, alpha_uri, "m-req")
         assert facade.has_fetched("m-req") is True
-        unregister_session(app, "alpha", "session-1")
 
         if case == "ordinary-headless":
             harnesses = RecordingHarnesses(("alpha",))
@@ -260,19 +146,6 @@ def test_stale_session_claim_on_request_row_blocks_no_acquirer(
             finally:
                 plain_facade.close()
                 plain_host.shutdown()
-        elif case == "new-session":
-            register_session(app, "alpha", "session-2")
-            listed = app.handle(
-                "message.pending.list",
-                {"actor": "alpha", "sessionRef": "session-2", "fetched": True},
-            )
-            assert [row["messageId"] for row in listed["messages"]] == ["m-req"]
-            batch = app.handle(
-                "message.pending.batch",
-                {"actor": "alpha", "sessionRef": "session-2"},
-            )
-            assert [item["messageId"] for item in batch["items"]] == ["m-req"]
-            assert facade.read_origin_claims()["m-req"].owner_id == "session-2"
         elif case == "principal-batch":
             batch = app.handle(
                 "message.pending.batch",
@@ -281,8 +154,6 @@ def test_stale_session_claim_on_request_row_blocks_no_acquirer(
             assert [item["messageId"] for item in batch["items"]] == ["m-req"]
             assert "m-req" not in facade.read_origin_claims()
         else:
-            from mobe.core.domain.messaging.inbox.contracts.origin import OriginClaimant
-
             now_ms = int(time.time() * 1000)
             facade.settle_harness_failure(
                 alpha_uri,
@@ -306,32 +177,6 @@ def test_stale_session_claim_on_request_row_blocks_no_acquirer(
                 now_ms=now_ms,
             )
             assert claimed.claimed_ids == ("m-req",)
-    finally:
-        close_app(app, facade)
-
-
-def test_same_session_ref_reregister_keeps_claim(tmp_path: Path) -> None:
-    from mobe.core.domain.messaging.inbox.contracts.origin import OriginClaimant
-
-    app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha",))
-    try:
-        alpha_uri = register_session(app, "alpha", "session-1")
-        assert facade.receive(make_message("m1", alpha_uri)).accepted
-        app.handle(
-            "message.pending.batch",
-            {"actor": "alpha", "sessionRef": "session-1"},
-        )
-        unregister_session(app, "alpha", "session-1")
-        register_session(app, "alpha", "session-1")
-
-        assert facade.claim_origin(
-            alpha_uri, ("m1",), OriginClaimant.headless(alpha_uri)
-        ).claimed_ids == ()
-        replayed = app.handle(
-            "message.pending.batch",
-            {"actor": "alpha", "sessionRef": "session-1"},
-        )
-        assert [item["messageId"] for item in replayed["items"]] == ["m1"]
     finally:
         close_app(app, facade)
 
@@ -389,55 +234,6 @@ def test_owner_only_relocation_keeps_origin_claim(tmp_path: Path) -> None:
     finally:
         facade.close()
         host.shutdown()
-
-
-def test_session_projection_read_is_leaf_lock(tmp_path: Path) -> None:
-    from mobe.core.domain.messaging.inbox.contracts.origin import OriginClaimant
-
-    app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha",))
-    try:
-        alpha_uri = register_session(app, "alpha", "session-1")
-        assert facade.receive(make_message("m1", alpha_uri)).accepted
-        assert facade.fetch_pending(
-            alpha_uri,
-            only=frozenset({"m1"}),
-            origin_claim=OriginClaimant.session(alpha_uri, "session-1"),
-        )
-        proj = app._agent_session_domains.session._session_projection  # noqa: SLF001
-        entered = threading.Event()
-        release = threading.Event()
-        errors: list[BaseException] = []
-
-        def hold_and_contend() -> None:
-            try:
-                with proj._lock:  # noqa: SLF001
-                    entered.set()
-                    assert release.wait(5.0)
-            except BaseException as error:
-                errors.append(error)
-
-        thread = threading.Thread(target=hold_and_contend, daemon=True)
-        thread.start()
-        assert entered.wait(2.0)
-
-        def run_inbox() -> None:
-            try:
-                facade.claim_origin(
-                    alpha_uri, ("m1",), OriginClaimant.headless(alpha_uri)
-                )
-            except BaseException as error:
-                errors.append(error)
-
-        contender = threading.Thread(target=run_inbox, daemon=True)
-        contender.start()
-        release.set()
-        thread.join(timeout=5.0)
-        contender.join(timeout=5.0)
-        assert not thread.is_alive()
-        assert not contender.is_alive()
-        assert errors == []
-    finally:
-        close_app(app, facade)
 
 
 def test_stale_eviction_rechecks_session_after_lock_reacquire() -> None:

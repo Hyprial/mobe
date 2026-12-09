@@ -90,8 +90,6 @@ def mapping(
 
 
 class FakeStatePort:
-    supports_state_cost_origin = False
-
     def __init__(self) -> None:
         self.snapshot = DesiredState()
         self.calls: list[tuple[str, object]] = []

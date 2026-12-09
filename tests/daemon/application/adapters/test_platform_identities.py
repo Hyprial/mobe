@@ -71,15 +71,19 @@ def test_sync_drains_pages_reports_partial_and_preserves_verified_rows(platform_
 
 
 @pytest.mark.parametrize("method", ["adapter.identities.list", "adapter.identities.sync"])
-def test_identity_requests_reject_workers_unknown_names_and_body_identity(platform_app, monkeypatch, method):
+def test_identity_requests_reject_unknown_names_and_body_identity(platform_app, monkeypatch, method):
     app = platform_app
     monkeypatch.setattr(identities, "open_identity_store", lambda *args: pytest.fail("store accessed before admission"))
-    for params, origin, code in (({"name": "main"}, "worker", "CALLER_NOT_AUTHORIZED"),
-                                 ({"name": "missing"}, None, "ADAPTER_NOT_FOUND"),
+    for params, origin, code in (({"name": "missing"}, None, "ADAPTER_NOT_FOUND"),
                                  ({"name": "main", "actor": "forged"}, None, "INVALID_ARGUMENT")):
         with pytest.raises(DaemonRequestError) as error:
             app.handle(method, params, _trusted_message_origin=origin)
         assert error.value.code == code
+
+
+def test_identity_list_does_not_classify_a_worker_origin(platform_app):
+    worker = platform_app.handle("adapter.identities.list", {"name": "main"}, _trusted_message_origin="worker")
+    assert worker == platform_app.handle("adapter.identities.list", {"name": "main"})
 
 
 def test_identity_request_specs_have_separate_read_and_write_semantics():

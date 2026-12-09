@@ -145,7 +145,7 @@ class DaemonActorRuntime:
         if not names:
             return False
         try:
-            matched = names & set(self.application._registered_interactive_actors())
+            matched = names & set(self.application._interactive_member_actors())
         except Exception:  # noqa: BLE001 - unknown session state is in use
             return True
         if not matched:

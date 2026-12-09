@@ -57,15 +57,10 @@ SPEC = MethodSpec(
 
 
 def admit(app, params, *, trusted_message_origin=None):
-    if trusted_message_origin == "ipc":
-        operator, _ = app._identity_binding_operator(
-            dict(params), trusted_message_origin="ipc"
+    if trusted_message_origin != "ipc":
+        raise DaemonRequestError(
+            ipc_errors.CALLER_NOT_AUTHORIZED, "Terminal attach requires local operator IPC"
         )
-        if operator:
-            return
-    raise DaemonRequestError(
-        ipc_errors.CALLER_NOT_AUTHORIZED, "Terminal attach requires local operator IPC"
-    )
 
 
 def attach(app, params, *, trusted_message_origin=None):

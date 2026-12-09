@@ -432,10 +432,10 @@ def test_explicit_lifecycle_start_retires_same_entity_restore_aba(
         )
     )
 
-    result_b = app.handle("lifecycle.start", spec_b.to_json())
+    result_b = app._ipc_lifecycle_start("lifecycle.start", spec_b.to_json())  # noqa: SLF001
     assert app.desired_state.load().harnesses == (spec_b,)
     assert app.agents.require("worker").entity_token == agent.entity_token
-    result_a = app.handle("lifecycle.start", spec_a.to_json())
+    result_a = app._ipc_lifecycle_start("lifecycle.start", spec_a.to_json())  # noqa: SLF001
     assert app.desired_state.load().harnesses == (spec_a,)
     assert result_b["changed"] is True
     assert result_a["changed"] is True

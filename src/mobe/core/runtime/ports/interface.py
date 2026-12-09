@@ -3,6 +3,14 @@
 from dataclasses import dataclass
 from typing import Protocol
 
+from .adapter_spec import (
+    ADAPTER_PROVIDERS,
+    DEFAULT_ADAPTER_PROVIDER,
+    AdapterSpec,
+    is_adapter_platform,
+    is_adapter_provider,
+    split_legacy_launch_rows,
+)
 from .model_projection import binding_directory, execution_directory, write_settings
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from .platform.values import (
@@ -169,6 +177,12 @@ class ModelProviderPort(Protocol):
 
 
 __all__ = [
+    "ADAPTER_PROVIDERS",
+    "DEFAULT_ADAPTER_PROVIDER",
+    "AdapterSpec",
+    "is_adapter_platform",
+    "is_adapter_provider",
+    "split_legacy_launch_rows",
     "MemberTerminalKey",
     "ObservedTerminal",
     "TerminalEvidence",

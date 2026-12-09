@@ -1,14 +1,22 @@
+"""Interactive carrier actor runtime under overload and rebuild.
+
+Decisions (S9): the Codex carrier runs in member mode only, so these tests
+build it with ``member_carrier``; the driver-level facts under test do not
+depend on the member doubles.  The fake daemon no longer answers
+``session.turn.started``/``session.turn.ended``: the member carrier reports
+turns through ``agent.member.turn.*`` and sends neither, so such a call now
+fails the fake's ``message.ack`` assert.
+"""
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from pathlib import Path
 
 from mobe.core.engine import AdmissionResult
 from mobe.kernel.impl.contracts.ports import PortAdmission
 from mobe.core.app.api import HarnessDelivery
 from mobe.core.runtime.harness.carrier.codex_carrier_store import CodexCarrierStore
-from mobe.core.edge.adapters.harness import codex
+from tests.daemon.harnesses.codex.whole_terminal.support import member_carrier
 from mobe.core.runtime.harness.carrier.interactive_carrier_runtime import (
     CarrierFetched,
     CarrierFinalObserved,
@@ -214,7 +222,7 @@ def test_codex_driver_retains_final_and_settled_facts_across_forced_overload(
     class Server:
         pid = 123
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             raise AssertionError("turn I/O is not part of this fact-relay test")
 
         def read_turn(self, turn_id: str) -> dict[str, object]:
@@ -223,12 +231,10 @@ def test_codex_driver_retains_final_and_settled_facts_across_forced_overload(
         def interrupt_turn(self, turn_id: str) -> None:
             return None
 
-    carrier = codex.CodexInteractiveCarrier(
+    carrier = member_carrier(
         Server(),  # type: ignore[arg-type]
         actor="agent:op:node:worker",
         session_ref="session",
-        cwd=Path("/tmp"),
-        command=["codex"],
         daemon_request=lambda method, params: {"messages": []},
         state_path=tmp_path / "carrier.sqlite3",
         poll_seconds=0.01,
@@ -318,7 +324,7 @@ def test_remote_dual_true_journal_prevents_reply_after_overload_and_rebuild(
     class Server:
         pid = 123
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             raise AssertionError("no turn start expected")
 
         def read_turn(self, turn_id: str) -> dict[str, object]:
@@ -333,18 +339,14 @@ def test_remote_dual_true_journal_prevents_reply_after_overload_and_rebuild(
     def first_daemon(method: str, params: dict[str, object]) -> dict[str, object]:
         if method == "message.settle_hint":
             return {"ok": True, "hint": "ack", "pending": True}
-        if method in {"session.turn.started", "session.turn.ended"}:
-            return {"ok": True}
         assert method == "message.ack"
         replies.append(params)
         return {"ok": True, "acknowledged": True}
 
-    first = codex.CodexInteractiveCarrier(
+    first = member_carrier(
         Server(),  # type: ignore[arg-type]
         actor="agent:op:node:worker",
         session_ref="session",
-        cwd=Path("/tmp"),
-        command=["codex"],
         daemon_request=first_daemon,
         state_path=path,
         poll_seconds=0.01,
@@ -389,12 +391,10 @@ def test_remote_dual_true_journal_prevents_reply_after_overload_and_rebuild(
             raise AssertionError("REMOTE_SETTLED recovery must not ack again")
         return {"messages": []}
 
-    rebuilt = codex.CodexInteractiveCarrier(
+    rebuilt = member_carrier(
         Server(),  # type: ignore[arg-type]
         actor=delivery.recipient,
         session_ref="session",
-        cwd=Path("/tmp"),
-        command=["codex"],
         daemon_request=rebuilt_daemon,
         state_path=path,
         poll_seconds=0.01,
@@ -417,7 +417,7 @@ def test_fetched_custody_burst_is_staged_before_overloaded_actor_admission(
     class Server:
         pid = 123
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             raise AssertionError("turn execution is outside custody staging")
 
         def read_turn(self, turn_id: str) -> dict[str, object]:
@@ -426,12 +426,10 @@ def test_fetched_custody_burst_is_staged_before_overloaded_actor_admission(
         def interrupt_turn(self, turn_id: str) -> None:
             return None
 
-    carrier = codex.CodexInteractiveCarrier(
+    carrier = member_carrier(
         Server(),  # type: ignore[arg-type]
         actor="agent:op:node:worker",
         session_ref="session",
-        cwd=Path("/tmp"),
-        command=["codex"],
         daemon_request=lambda method, params: {"messages": []},
         state_path=tmp_path / "carrier.sqlite3",
         poll_seconds=0.01,

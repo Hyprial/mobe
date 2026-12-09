@@ -18,10 +18,6 @@ def operation_fence(view, actor):
             runtime = view._harnesses.read_run_instance(
                 f"{binding.harness}:{entity.actor}", entity.entity_token, binding.revision,
             )
-        elif binding.runtime == "interactive":
-            session = view._sessions.read_session(actor)
-            if session is not None:
-                runtime = (session.session_ref, session.process_pid, session.process_identity)
     current, after = view._identity(actor)
     if current is None or current.entity_token != entity.entity_token or after != binding:
         return None

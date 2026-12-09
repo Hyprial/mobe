@@ -95,7 +95,6 @@ def test_cancel_reaps_worker_without_claiming_remote_rollback(app, factory):
 
 
 @pytest.mark.parametrize("params,origin,code", [
-    ({"provider": "lark", "name": "new-demo", "operationKey": "x"}, "worker", "CALLER_NOT_AUTHORIZED"),
     ({"provider": "lark", "name": "demo", "operationKey": "x"}, None, "ADAPTER_EXISTS"),
     ({"provider": "lark", "name": "../bad", "operationKey": "x"}, None, "INVALID_ARGUMENT"),
     ({"provider": "lark", "name": "new-demo", "operationKey": "x", "actor": "forged"}, None, "INVALID_ARGUMENT"),

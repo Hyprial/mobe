@@ -12,8 +12,7 @@ named ``agent``, ``actor``, ``name``, ``target``, ``owner``, ``to`` or
 depth of its params schema (``properties``, ``items``, ``oneOf``,
 ``anyOf``, ``allOf``, ``additionalProperties``), and for every legacy
 non-``agent.*`` method: ``REFUSED_OTHER`` refuse the user agent
-as the target of administration in their handlers, ``REFUSED_OTHER_LEGACY``
-(no spec) refuse to bind a session to it; ``OTHER_NOT_A_TARGET``
+as the target of administration in their handlers; ``OTHER_NOT_A_TARGET``
 take no agent to administer (the param is the caller, an adapter, a user, a
 host or a graph actor) or are covered elsewhere (the name gate, the work
 refusals of ``test_work_refusals``, the harness requirement of
@@ -23,6 +22,18 @@ guard until it is classified.
 Widening the match to any depth and to those names (PR 2941 second review)
 surfaced no new method; it surfaced these params of methods already
 classified, each with its reason in ``DEEP_PARAMS``.
+
+Decision (S9-A, 2026-12-08): the seven legacy interactive-session methods
+left the router and ``scripts/ci/legacy-method-baseline.json``, so the
+legacy-only refused list (``session.register``/``register_guarded``) and the
+five session entries of ``OTHER_NOT_A_TARGET`` left these lists with them;
+the lists stay exact against the current method set.
+
+Decision (S9 layer C/E, 2026-12-09): ``lifecycle.start``,
+``lifecycle.resume.preflight``, ``agent.start.preflight`` and
+``agent.resume.restore`` left the router and the legacy baseline, so they left
+``REFUSED_LEGACY``, ``NAME_GATED`` and ``OTHER_NOT_A_TARGET``; the internal
+start funnel keeps the name gate (``test_session_refusals``).
 """
 
 from __future__ import annotations
@@ -61,11 +72,11 @@ REFUSED_CATALOG = frozenset({
 REFUSED_LEGACY = frozenset({
     "agent.config.rebind", "agent.grant", "agent.migrate.execute",
     "agent.migrate.preflight", "agent.migrate.rollback", "agent.restore-policy",
-    "agent.resume.restore", "agent.unblock",
+    "agent.unblock",
 })
 REVOKES = frozenset({"agent.provider.revoke", "agent.revoke", "agent.secret.revoke"})
 """Allowed on purpose: revocation only removes (``test_revoke_allowed``)."""
-NAME_GATED = frozenset({"agent.create", "agent.start.preflight"})
+NAME_GATED = frozenset({"agent.create"})
 ALLOWED = REVOKES | frozenset({
     "agent.tui.attach",
     "agent.model.status",
@@ -74,16 +85,13 @@ ALLOWED = REVOKES | frozenset({
     "agent.harness-args.get", "agent.harness-args.validate", "agent.home-census",
     "agent.list", "agent.provider.auth.list", "agent.provider.default",
     "agent.provider.status", "agent.readiness", "agent.resolve", "agent.restore-threshold",
-    "agent.runtime-launch.acquire", "agent.runtime-launch.custody",
-    "agent.runtime-launch.release", "agent.secret.list", "agent.secret.provider-configure",
+    "agent.secret.list", "agent.secret.provider-configure",
     "agent.secret.provider-list", "agent.secret.provider-test",
     "agent.secret." + "provider-write",
 }) | admin.CELL_DOCUMENT_EXEMPT
 REFUSED_OTHER = frozenset({
     "org.acl.grant", "teleport.run",
 })
-REFUSED_OTHER_LEGACY = frozenset({"session.register", "session.register_guarded"})
-"""Legacy router methods (no spec) that refuse the user agent: ``test_session_refusals``."""
 _GROUP_WHY = (
     "its only target-like param is the caller alias ``actor``; a user-agent member "
     "resolves to the owner and is never administered"
@@ -119,17 +127,14 @@ OTHER_NOT_A_TARGET = frozenset({
     "orgfs.trash", "orgfs.watch", "orgfs.write", "progress.list",
     "routine.audit", "routine.list", "routine.pause", "routine.plan", "routine.resume",
     "routine.status", "service.connect", "service.disconnect", "service.grant", "service.guide",
-    "session.turn.refresh", "targets", "userKey.sign", "workflow.history.list",
+    "targets", "userKey.sign", "workflow.history.list",
     "workflow.list", "workflow.node.context",
     "autoupdate.trigger", "dispatch.matrix.resolve", "down",
-    "lifecycle.resume.preflight", "lifecycle.start",
     "message.ack", "message.pending.list", "onboarding.firstRun.begin",
     "message.pending.wait", "message.read_body", "message.reply", "message.settle_hint",
     "outbox.prune", "pac.actor.stop", "pac.flag.reset", "pac.flag.set",
     "pac.graph.activate", "pac.graph.close", "ping", "ps", "routine.add",
-    "routine.remove", "routine.set", "session.heartbeat", "session.refresh",
-    "session.turn.ended",
-    "session.turn.started", "session.unregister", "shutdown", "worker.channel.request",
+    "routine.remove", "routine.set", "shutdown", "worker.channel.request",
     "workflow.cancel", "workflow.complete", "workflow.expansion.plan", "workflow.fail",
     "workflow.history.status", "workflow.node.inspect", "workflow.plan",
     "workflow.remote.current", "workflow.start", "workflow.status",
@@ -214,12 +219,11 @@ def _other_methods_naming_a_target() -> set[str]:
 
 def test_every_other_method_naming_a_target_is_classified() -> None:
     every = _other_methods_naming_a_target()
-    refused = REFUSED_OTHER | REFUSED_OTHER_LEGACY
+    refused = REFUSED_OTHER
     assert not refused & OTHER_NOT_A_TARGET, "a method sits in two lists"
     unclassified = every - refused - OTHER_NOT_A_TARGET
     assert unclassified == set(), f"classify these for the user agent: {sorted(unclassified)}"
     assert refused | OTHER_NOT_A_TARGET <= every
-    assert not REFUSED_OTHER_LEGACY & set(METHOD_REGISTRY.names)
 
 
 def test_every_deep_or_suffixed_target_param_has_a_reason() -> None:
@@ -343,7 +347,6 @@ def _attempts(target: str) -> dict[str, dict[str, object]]:
         "agent.migrate.rollback": {"agent": target, "migrationId": "m-1",
                                    "authorizationWindow": {}},
         "agent.restore-policy": {"name": target, "policy": "always"},
-        "agent.resume.restore": {"name": target, "expected": {}, "replacement": {}},
         "agent.unblock": {"name": target},
     }
 
@@ -408,8 +411,6 @@ def test_an_unauthorized_caller_keeps_its_authorization_refusal(tmp_path: Path) 
             mismatched[(method, origin)] = (ordinary, mine)
 
     assert {("agent.destroy.preview", "worker", False),
-            ("agent.harness-args.set", "worker", False),
-            ("agent.harness-args.clear", "worker", False),
             ("agent.provider.login", "worker", True)} <= authorization_refused
     assert mismatched == {}
 

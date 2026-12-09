@@ -293,7 +293,6 @@ class _WiringTransportMixin:
         # before ANY lifecycle consumer of this daemon is constructed.
         self._expire_previous_generation_lifecycle_state()
         self.load_persistent_configuration()
-        self._normalize_persisted_interactive_sessions()
         desired = self.desired_state.load()
         # Deprecated fields speak up; unknown ones stay silent.
         #
@@ -565,8 +564,6 @@ class _WiringTransportMixin:
                     "hold_policy": hold_policy,
                     "logger": self._logger,
                     "alarm_human_delivery": deliver_human_alarm,
-                    "interactive_recipient": lambda recipient: recipient
-                    in self._registered_interactive_actors(),
                     "notice_recipient_resolver": lambda name: self._resolve_agent_alias(
                         normalize_agent_recipient(name)
                     ),

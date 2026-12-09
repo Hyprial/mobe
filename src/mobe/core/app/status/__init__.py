@@ -13,7 +13,6 @@ from typing import Any
 
 from mobe.kernel import (
     canonical_agent_uri,
-    is_agent_id_segment,
     parse_agent_uri,
     short_actor_name,
 )
@@ -37,7 +36,6 @@ def build_actor_status_snapshot(
     owner: str,
     node_id: str,
     connectors: Iterable[Mapping[str, object]],
-    interactive_sessions: Iterable[Mapping[str, object]],
     registered_actors: Iterable[str],
     presence_actors: Iterable[str],
     status_for_actor: Callable[[str, frozenset[str]], str],
@@ -109,24 +107,6 @@ def build_actor_status_snapshot(
         error = connector.get("error")
         if isinstance(error, str) and error:
             row["error"] = error
-
-    for session in interactive_sessions:
-        actor = session.get("actor")
-        if not isinstance(actor, str) or not actor:
-            continue
-        if parse_agent_uri(actor) is None and ":" not in actor:
-            minted = registered_by_name.get(actor)
-            actor = (
-                minted
-                if minted is not None and is_agent_id_segment(short_actor_name(minted))
-                else canonical_agent_uri(owner, node_id, actor)
-            )
-        row = ensure(actor, "interactive_session")
-        if row is None:
-            continue
-        if row["runtime"] is None:
-            runtime = session.get("runtime") or session.get("source")
-            row["runtime"] = runtime if isinstance(runtime, str) else None
 
     canonical_presence = frozenset(
         actor for actor in presence_actors if parse_agent_uri(actor) is not None

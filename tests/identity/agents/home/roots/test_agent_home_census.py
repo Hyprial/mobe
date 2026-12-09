@@ -96,10 +96,20 @@ def _ensure_home(app: DaemonApplication, actor: str) -> dict[str, object]:
 def _runtime_projection(
     app: DaemonApplication, *, name: str, harness: str, cwd: str | None = None
 ) -> dict[str, object]:
-    launch: dict[str, object] = {"name": name, "harness": harness}
-    if cwd is not None:
-        launch["cwd"] = cwd
-    return app.handle("agent.runtime-launch.acquire", {"launch": launch})["projection"]
+    """Resolve a launch context the way the daemon's worker channel does."""
+
+    context = app._agent_session_domains.agent.prepare_runtime_context(
+        app.agents.actor_key(name),
+        harness,
+        cwd,
+        None,
+        containerized=False,
+        legacy_reporter=app._report_legacy_agent_home,
+    )
+    if context is None:
+        return {"mode": "legacy"}
+    app._report_agent_runtime_notices(context)
+    return dict(context.public_projection())
 
 
 def test_home_census_reports_every_agent_without_mutating_state(

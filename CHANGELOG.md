@@ -658,6 +658,10 @@ All notable changes to mobe are documented here.
 - 托管邀请短链服务退役（owner 2026-12-09）：删除 daemon 侧短链签发路径（`core/app/invites/shortlink.py`、`core/app/application/invites/`、`IdentityCredentialPort.mint_invite_short_link` 及 `OidcClient.post_text`）、`org.invite` 应答中的 `short` 与 `shortLinkReason` 字段、`SHORT_LINK_*` 原因码、CLI 的 `org.invite.short_link_unavailable` stderr 提示与短链优先展示、GUI 邀请弹窗中的短链展示，以及 `contract/wire/org-invite-short-link.md`。`org.invite` 与 `org.join` 继续只使用 `mobe://join#v2…` 长链接；历史托管 `/j/…` 短链不再解析。无迁移代码，见[迁移说明](docs/guides/migration-invite-short-link-retired.md)。
 
 ### Changed
+- `ps` 的 `interactiveSessions` 保留键、位置与类型，恒为 `[]`；`daemon.ipcStats.sessionActor` 与 `sessionPersistenceIo` 恒为零值，desired-state IO 的其余通道计入 `ipcStats.runtime`；恢复摘要的 `missing_interactive` 恒为空。
+- 成员重新启动后，旧 launch 的会话引用返回 `SESSION_SUPERSEDED`，旧载体不再重试；从未签发的引用仍为 `STALE_SESSION`。没有新增或删除错误码。
+- Claude 交互成员的 `PERMISSION_SET` 由不支持改为经启动参数的降级支持：没有确认握手，`allow` 表示 TUI 不再询问而非上限，策略变化要重启 TUI。
+- `agent.start` 声明模型网关拒绝准入时早已产生的 `SERVICE_UNAVAILABLE`（`phase: admission`、`reason: gateway-unavailable`）与 `TARGET_NOT_FOUND`（`reason: model-not-found`）：此前只有已删的 `lifecycle.start` 原样返回，`agent.start` 把它们报成 `DAEMON_ERROR`。没有新增或删除错误码，`contract/daemon-request/openapi.json` 已重生。
 - daemon: 受管无界面 claude worker 不再被内置规则禁止执行 `mobe agent stop`（`WORKER_CLI_DENY_TOOLS` 去掉该项；
   `agent destroy`、`daemon`、`init`、`org`、`daemon upgrade` 等其余禁令不变）。依据 Allen 2026-11-04 18:08 的裁定
   （经 hq-manager 转述、hr-steward 转达；Allen 18:06 亦说明 2026-10-17 裁定的 "infra controlled window" 指的是
@@ -699,8 +703,13 @@ All notable changes to mobe are documented here.
   超过本地文件名上限，导致 `mobe org invite` 失败。本地文档文件与 replica 文档目录
   改为按 id 的哈希命名（`docs/h-<hash>.loro`，replica 下为 `h-<hash>/`），id 本身写在文件头
   或 `.docid` 里。id 编码与线上协议不变。
+- Pi 成员：一条被 harness 判为 keep 的消息，在 daemon 重启（epoch 变更）后会再注入一次。此前扩展的后继捕获排除了已捕获过的批次，这条消息不再交给 Pi，扩展还在每次轮询时开一个空 turn（KP-300）。
+- Codex 成员：daemon 以已声明的错误码拒绝的 turn report（例如成员已被接替）不再无限重试并挡住后面的 report，而是记录后丢弃；daemon 未确认的 report 连续重试 8 次后丢弃。unavailable ack 的日志 stage 由过时的 `message.status` 改为 `message.ack`（KP-301）。
 
 ### Upgrade notes
+- **升级前先让会话 agent 空闲/停止，否则未完成 effect 丢失。** 新 daemon 打开 store 时删除两张旧会话表并丢弃未完成的会话 agent effect。步骤见[迁移说明](docs/guides/migration-interactive-sessions-retired.md#1-升级前必须做的事)。
+- 从 agent 注册表之前的版本升级，须先升到中间版本 0.5.5.5，再升本版。已在 0.5.5.5 或之后版本上运行过的 home 可直接升级。
+- 升级前启动、仍在运行的旧 Claude Channel 会得到 `METHOD_NOT_FOUND`。成员经 `mobe agent start <harness> --name <名>` 重新起。
 - ⚠️ **产品改名为 mobe；这是一次破坏性升级，没有迁移**（Allen 2026-12-03，
   [设计记录](docs/design/product-rename-mobe-2026-12-03.md)）。命令、Python 包、仓库、配置目录、
   服务单元、环境变量、Zenoh key、签名域与全部持久化标识都换了名字。
@@ -729,6 +738,7 @@ All notable changes to mobe are documented here.
   以 StoreError（invalid document id）明确报错，而不是把文档当作不存在。
 
 ### Removed
+- 旧交互会话子系统（S9，owner 2026-12-09 逐项批准）。交互 agent 只由 daemon 以成员终端启动。删除 `session.register`、`session.register_guarded`、`session.unregister`、`session.heartbeat`、`session.refresh`、`session.turn.started`、`session.turn.ended`、已发布的 `session.turn.refresh`（载体改用成员私有的 `agent.member.turn.refresh`，`contract/daemon-request/openapi.json` 已重生）、`agent.runtime-launch.{acquire,custody,release}` 与冻结的启动方法 `lifecycle.start`、`lifecycle.resume.preflight`、`agent.start.preflight`、`agent.resume.restore`（受管启动只经 `agent.start`），调用返回 `METHOD_NOT_FOUND`，不留垫片。交互转无界面的就地切换（`replaceInteractive` 及其 PID/出生栅栏与补偿）删除，换模式先 `mobe agent stop` 再 `mobe agent start --resume`。Claude Channel、Pi 扩展与交互 Codex 载体只剩成员模式。CLI 的三个交互前台启动器与 `materialize_agent_secret_environment` 删除（现行授权读取路径的核对缺口见 KP-239）。`interactive_sessions` 与 `pending_session_agent_effects` 两张表、SessionActor 与升级桥 `_import_legacy_session_agents` 删除，KP-238 随之关闭。只由就地切换产出的错误码 `INTERACTIVE_CARRIER_STOP_FAILED` 从注册表删除（负责人 2026-12-09 批准删除已无产出点的错误码；它不在 openapi 与 GUI 生成客户端中）。载体与 daemon 的版本不一致只经成员握手 `agent.member.carrier.hello` 的 `ready: false` 呈现（Claude Channel 的工具调用得到 `MCP_CHANNEL_STALE`）；`doctor` 的 `mcp-channel-generation` 检查读取恒为空的 `interactiveSessions`，不再报告（成员视图的失配信号见 KP-307，发版后排期）。本机 IPC 不再把调用方分成 agent 与运维者（R29）：读写 user agent cell、`agent.cell.update`、adapter 管理、`agent.harness-args.set|clear`、成员终端 attach 与删除预览的本地拒绝删除，`agent.cell.get` / `agent.cell.update` 的契约去掉已无产出点的 `USER_AGENT_IMMUTABLE` / `CALLER_NOT_AUTHORIZED`；daemon worker 仍只能经 `worker.channel.request` 的 15 方法信封调用，模型密钥相关的三处同类拒绝随模型网关改造删除（KP-130）。无迁移代码，见[迁移说明](docs/guides/migration-interactive-sessions-retired.md)。
 - 移除 Kernel 的五个 PAC dispatch Python 导出及旧 `operation_key` pickle 定义路径。外部 Python 使用方见 [迁移指南](docs/guides/migration-kernel-pac-dispatch-vocabulary.md)。
 - ⚠️ **破坏性变更**：整条删除 `agent host-invite`（owner 裁定 2026-11-21：不再使用；
   teleport 只允许同一用户的 host 之间迁移）。删除 CLI 命令 `mobe agent host-invite`、
