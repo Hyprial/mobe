@@ -1,5 +1,10 @@
 """E2E-004 scenarios / probes; explicit callbacks keep entrypoint seams live."""
 
+# Decisions:
+# - 2026-12-09: LarkAdapter takes an injected actor host and alarm factory
+#   (2026-12-08 product change). The probes share one process-wide
+#   ActorHostCustody and use LARK_WORKER_ALARMS, as the worker entry does.
+
 from __future__ import annotations
 
 import json
@@ -25,7 +30,6 @@ from mobe.kernel.impl.log import Logger
 from feishu.evidence import ContractFailure, native_id_label, text_digest
 
 
-# One process-wide actor host for the probes, matching the worker's custody.
 _PROBE_HOSTS = ActorHostCustody(None, owner="lark-e2e-probes")
 
 
