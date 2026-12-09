@@ -52,7 +52,7 @@ function useDialogModes(): readonly OrgDialogMode[] {
   return modes;
 }
 
-function useJoinOrCreate(shell: OrgEntryShell): (() => void) | undefined {
+export function useJoinOrCreate(shell: OrgEntryShell): (() => void) | undefined {
   const modes = useDialogModes();
   return modes.length > 0 ? () => shell.openPopover('org-dialog') : undefined;
 }

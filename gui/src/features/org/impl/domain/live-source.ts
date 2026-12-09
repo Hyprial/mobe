@@ -538,6 +538,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
                   machineLabel: parts[2] ?? ORG_COPY.unknown,
                   runState: 'unknown' as const,
                   orgIds: [org.id],
+                  chatTargetId: row.targetUri,
                 };
               }));
               directoryStatus[org.id] = networkTargets.orgDirectoryStatus?.[org.id] ?? 'partial';

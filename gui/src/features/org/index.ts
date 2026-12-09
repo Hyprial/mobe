@@ -21,6 +21,8 @@ export { OrgDialogScreen } from './impl/entry/OrgDialogView';
 export { OrgPillScreen } from './impl/entry/OrgPill';
 export { OrgSwitcherScreen } from './impl/entry/OrgSwitcherView';
 export { useAccountOrgLine, type OrgEntryShell } from './impl/entry/use-org-entry-controller';
+export { OrgOverviewScreen } from './impl/overview/OrgOverviewView';
+export type { OrgPageAccess } from './impl/overview/use-org-overview-controller';
 export {
   JOIN_FAILURES,
   MACHINE_STATUS_LABELS,

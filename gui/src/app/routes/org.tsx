@@ -17,22 +17,52 @@
  * - The entry slots hand the shell to `features/org` screens; the feature owns the views and controllers, this
  *   file only names the slots. `accountOrgLine` is a hook the shell calls on every render, so it also carries
  *   the effect that clears a viewed organisation a refresh no longer lists.
+ *
+ * Decision record (GUI rework P3 layer B, 2026-12-09; P3-plan §1.3, §2.1, coordinator ruling on #499):
+ * - `pages.org` is the new overview. Features do not import `app/`, so this file reads which pages are available
+ *   (chat for 发消息, org-manage for 编辑组织) and hands them to the screen.
+ * - `createPorts` adds the shared avatar loader, `avatar: createAvatarPorts(input)`; the organisation pages only
+ *   read avatars through it.
  */
 import {
   ObjectOrgPillScreen,
   OrgDialogScreen,
+  OrgOverviewScreen,
   OrgPillScreen,
   OrgSwitcherScreen,
   useAccountOrgLine,
   useOrgDomain,
 } from '../../features/org';
+import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
 import { PlaceholderPage } from '../../components/shell';
 import { ContactsPage } from '../../pages/ContactsPage';
-import { OrgPage } from '../../pages/OrgPage';
-import { defineRouteModule } from './types';
+import type { GuiRoute } from '../../state/routes';
+import { usePageAvailable } from '../page-availability';
+import { defineRouteModule, type RouteContext } from './types';
 
-export const orgModule = defineRouteModule<undefined>({
+interface OrgPorts {
+  readonly avatar: AvatarPorts;
+}
+
+function OrgOverviewRoute({ ctx, route }: {
+  readonly ctx: RouteContext<OrgPorts>;
+  readonly route: Extract<GuiRoute, { page: 'org' }>;
+}) {
+  const chat = usePageAvailable('chat');
+  const manage = usePageAvailable('org-manage');
+  return (
+    <OrgOverviewScreen
+      shell={ctx.shell}
+      route={{ orgId: route.orgId, tab: route.tab }}
+      access={{ chat, manage }}
+      avatarPorts={ctx.ports?.avatar}
+    />
+  );
+}
+
+export const orgModule = defineRouteModule<OrgPorts>({
   id: 'org',
+  createPorts: (input) => ({ avatar: createAvatarPorts(input) }),
   pages: {
     contacts: ({ state, dispatch, composition }) => {
       const live = Boolean(composition.chat.live);
@@ -45,7 +75,7 @@ export const orgModule = defineRouteModule<undefined>({
         />
       );
     },
-    org: ({ dispatch }) => <OrgPage dispatch={dispatch} />,
+    org: (ctx) => <OrgOverviewRoute ctx={ctx} route={ctx.route} />,
     'org-manage': () => <PlaceholderPage title="管理组织" />,
   },
   available: {
