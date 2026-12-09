@@ -239,6 +239,7 @@
 | KP-291 | dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s） | 待查（读代码的推断，未实测；倾向改为断言顺序） |
 | KP-303 | `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败 | 只登记，不修、不阻塞 |
 | KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（0.5.5.5 发版前；产品先取 grant source 再起 scheduler，测试只看本用例自己的线程） |
+| KP-342 | `test_confirming_a_member_whose_exit_was_handled_is_answered_at_once` 偶发 `record.process` 仍为 `ProcessOwner`：用例只做 50 次无间隔 reconcile，负载下退出还没被观察到就停了 | 已修复（0.5.5.5 发版前，只改测试：带 5 s 期限和短暂 sleep 等到退出处理完成） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 待修（0.5.5.5 发版后开 PR；bad-port 表与 Contract Mock 同一来源） |
 
@@ -3115,6 +3116,24 @@
   - 红测试（在 `8096ec97f7` 上先红）：启动失败用例与新增的 `test_failed_first_service_call_leaves_no_scheduler_thread` 都断言，本用例新建的 `service-connect-scheduler` 线程数为 0。
   - 测试：并发首调用例不再扫描整个进程，只看本用例 manager 自己的 scheduler 线程（`created[0]._scheduler._thread`）。这一写法由 #485 的 `673c2e9f4b` 先合入 dev，本修复合并 dev 时采用它。
   - 验证：只套用修复后的 `services.py`、保留原测试，最小复现（先跑漏线程用例、再跑 lifecycle）从 3/3 红变为 3/3 绿。68 个相关文件的逐用例线程探针显示，没有任何用例再漏线程。
+- 负责人：core-fixes 线（2026-12-09 登记并修复）。
+
+## KP-342 成员确认用例偶发 `record.process` 仍为 `ProcessOwner`：等待退出的循环次数不够
+
+- 现象：dev `321c554df5` 的 push gate（run 48218061520，作业 pytest (1)，gw1）中，`tests/daemon/harnesses/actors/observation/test_preflight_member_confirmation.py::test_confirming_a_member_whose_exit_was_handled_is_answered_at_once[managed]` 第 342 行 `assert record.process is None` 失败，值仍是 `ProcessOwner`。
+- 原因（测试竞态，不是产品顺序问题）：
+  - 用例把假进程置为已退出后，最多做 50 次 `runtime.reconcile()`，中间不 sleep，看到 `status()` 不再 running 就停。循环结束后不检查是否真的看到了退出，直接断言 `record.process is None`。
+  - 退出要经 I/O worker 上的 facts poll 落定，再由 actor 的 reconcile 回合清掉 `record.process`。负载重时，50 次空转跑完了，poll 还没落定。
+  - 探针实测（1000 次，加负载，23 次失败）：在循环结束、取 `record` 那一刻记录状态。有 24 次 `record.process` 尚未清空：23 次就是失败的那些；另有 1 次在探针读取之后、断言之前清掉，用例通过。这 24 次 `status()` 都仍为 running，owner 的 `running` 也都仍为 True，即退出还没被观察到。「status 已不 running、但 `record.process` 还没清」这个窗口一次也没出现。
+  - 同文件 `40c6970322` 已把另一个用例（`test_preflight_does_not_confirm_a_member_that_is_not_running`）改成带期限的等待，这个用例没改。
+  - 产品侧：preflight 只在看到成员仍在运行时才请求确认，所以退出处理与确认应答的先后不影响 `agent.start` 的判定。相关产品提交是 `ba687ece34`（KP-281），本次不改产品。
+- 复现（`321c554df5` / `1a1410cb2b`，umask 0022，32 个 CPU 占满进程 + `-n 16`，每个参数重复 500 次）：
+  - 原用例：每 1000 次分别失败 18、21、23、11 次，managed 与 port 两种组合都有；不加负载时 400 次全过。
+- 影响：只影响该用例。
+- 规避（修复前）：重跑失败的作业。
+- 决定：0.5.5.5 发版前修，只改测试（协调者 2026-12-09）：
+  - 改为带 5 s 期限的循环：每轮 reconcile 后 sleep 5 ms，直到 `record.process is None` 且 `status()` 不再 running。之后两者都断言。
+  - 验证：同样负载下修复后 3 轮共 3000 次全部通过；同一会话中套回 dev 原文件作对照，1000 次失败 11 次。
 - 负责人：core-fixes 线（2026-12-09 登记并修复）。
 
 ## KP-360 Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening`
