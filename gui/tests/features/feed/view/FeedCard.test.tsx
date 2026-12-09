@@ -3,16 +3,59 @@
  * - Pure view tests for `FeedCard` and `FeedReplies`: verifies exact accessible labels, capability-based control
  *   hiding, stopPropagation isolation from card navigation, `asLink` semantics and all composer states.
  */
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FEED_COPY } from '../../../../src/features/feed/impl/daemon-api/feed-outcomes';
 import type {
   FeedActions,
   FeedCardViewModel,
+  FeedRelatedItemViewModel,
   FeedRepliesViewModel,
 } from '../../../../src/features/feed/impl/model/feed-view-model';
+import { createDwellTracker } from '../../../../src/features/feed/impl/model/read-dwell';
 import { FeedCard } from '../../../../src/features/feed/impl/view/FeedCard';
+import { FeedRelatedList } from '../../../../src/features/feed/impl/view/FeedRelatedList';
+
+const shownElements = new Set<Element>();
+const observers = new Set<MockIntersectionObserver>();
+
+class MockIntersectionObserver {
+  private readonly targets = new Set<Element>();
+
+  constructor(private readonly callback: IntersectionObserverCallback) {
+    observers.add(this);
+  }
+
+  observe(element: Element) {
+    this.targets.add(element);
+    this.report(element);
+  }
+
+  disconnect() {
+    this.targets.clear();
+    observers.delete(this);
+  }
+
+  report(element: Element) {
+    if (!this.targets.has(element)) return;
+    const visible = shownElements.has(element);
+    const entry = { target: element, isIntersecting: visible, intersectionRatio: visible ? 1 : 0 } as IntersectionObserverEntry;
+    this.callback([entry], this as unknown as IntersectionObserver);
+  }
+}
+
+function showFully(element: Element) {
+  shownElements.add(element);
+  for (const observer of [...observers]) observer.report(element);
+}
+
+afterEach(() => {
+  shownElements.clear();
+  observers.clear();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 function makeCard(overrides: Partial<FeedCardViewModel> = {}): FeedCardViewModel {
   return {
@@ -266,5 +309,60 @@ describe('FeedCard', () => {
       />,
     );
     expect(screen.getByRole('button', { name: '续写' })).toBeDisabled();
+  });
+});
+
+describe('read dwell across re-renders (fresh action functions on every render, as the controller gives them)', () => {
+  const relatedItem: FeedRelatedItemViewModel = {
+    eventId: 'e.1',
+    kind: 'reply',
+    actor: { name: '陈默', avatar: { kind: 'person', name: '陈默', look: { shape: 'bean', hue: 'amber' }, image: null } },
+    excerpt: '实测结果一致。',
+    post: { postId: 'p.card1', summary: '同步了本周性能基线数据。' },
+    messageId: 'm.10',
+    timeLabel: '14:20',
+    unread: true,
+  };
+
+  it('keeps a card’s 1200 ms count running when the card list renders again', () => {
+    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+    vi.useFakeTimers();
+    const onDwell = vi.fn();
+    const tracker = createDwellTracker({ onDwell });
+    const actionsNow = (): FeedActions => ({ onCardVisible: (postId, visible) => tracker.visible(postId, visible) });
+    const { container, rerender } = render(<FeedCard card={makeCard()} copied={false} actions={actionsNow()} />);
+    act(() => showFully(container.querySelector('.feed-card__body')!));
+    act(() => { vi.advanceTimersByTime(600); });
+    rerender(<FeedCard card={makeCard({ likeCount: 6 })} copied={false} actions={actionsNow()} />);
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(onDwell).toHaveBeenCalledExactlyOnceWith('p.card1');
+  });
+
+  it('keeps a related row’s 1200 ms count running when the list renders again', () => {
+    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+    vi.useFakeTimers();
+    const onDwell = vi.fn();
+    const tracker = createDwellTracker({ onDwell });
+    const actionsNow = (): FeedActions => ({ onRelatedVisible: (eventId, visible) => tracker.visible(eventId, visible) });
+    const { container, rerender } = render(<FeedRelatedList items={[relatedItem]} actions={actionsNow()} />);
+    act(() => showFully(container.querySelector('.feed-related__item')!));
+    act(() => { vi.advanceTimersByTime(600); });
+    rerender(<FeedRelatedList items={[{ ...relatedItem, timeLabel: '14:21' }]} actions={actionsNow()} />);
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(onDwell).toHaveBeenCalledExactlyOnceWith('e.1');
+  });
+
+  it('still stops the count when the card leaves the page', () => {
+    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+    vi.useFakeTimers();
+    const onDwell = vi.fn();
+    const tracker = createDwellTracker({ onDwell });
+    const actions: FeedActions = { onCardVisible: (postId, visible) => tracker.visible(postId, visible) };
+    const { container, unmount } = render(<FeedCard card={makeCard()} copied={false} actions={actions} />);
+    act(() => showFully(container.querySelector('.feed-card__body')!));
+    act(() => { vi.advanceTimersByTime(600); });
+    unmount();
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(onDwell).not.toHaveBeenCalled();
   });
 });

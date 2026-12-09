@@ -7,8 +7,11 @@
  *   reads the daemon's flag again.
  * - The tracker is plain timers so it is tested with fake timers; `useFullVisibility` is the only DOM part and
  *   does nothing where `IntersectionObserver` is missing (jsdom), so tests drive visibility through actions.
+ * - `useFullVisibility` keeps the latest callback in a ref and observes again only when the element or the on/off
+ *   state changes: the controller hands out new action functions on every render, and re-observing on each one
+ *   reported "not visible" and restarted every running 1200 ms count whenever anything on the page rendered.
  */
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 export const READ_DWELL_MS = 1200;
 const FULLY_VISIBLE = 0.99;
@@ -74,23 +77,26 @@ export function createDwellTracker({ onDwell, dwellMs = READ_DWELL_MS, gate = tr
 
 /** Reports whether the element is fully inside the viewport; a no-op without IntersectionObserver. */
 export function useFullVisibility(ref: RefObject<Element | null>, onChange: ((visible: boolean) => void) | undefined): void {
+  const latest = useRef(onChange);
+  latest.current = onChange;
+  const enabled = onChange !== undefined;
   useEffect(() => {
     const element = ref.current;
-    if (!element || !onChange || typeof IntersectionObserver === 'undefined') return undefined;
+    if (!element || !enabled || typeof IntersectionObserver === 'undefined') return undefined;
     let last = false;
     const observer = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         const next = entry.isIntersecting && entry.intersectionRatio >= FULLY_VISIBLE;
         if (next !== last) {
           last = next;
-          onChange(next);
+          latest.current?.(next);
         }
       }
     }, { threshold: [0, FULLY_VISIBLE, 1] });
     observer.observe(element);
     return () => {
       observer.disconnect();
-      if (last) onChange(false);
+      if (last) latest.current?.(false);
     };
-  }, [ref, onChange]);
+  }, [ref, enabled]);
 }
