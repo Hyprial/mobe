@@ -63,6 +63,15 @@ function OrgOverviewRoute({ ctx, route }: {
   );
 }
 
+function useOrgAvailable(): boolean {
+  return useOrgDomain().snapshot.status !== 'unwired';
+}
+
+function OrgSwitcherRoute({ shell }: { readonly shell: RouteContext<OrgPorts>['shell'] }) {
+  const manage = usePageAvailable('org-manage');
+  return <OrgSwitcherScreen shell={shell} manage={manage} />;
+}
+
 export const orgModule = defineRouteModule<OrgPorts>({
   id: 'org',
   createPorts: (input) => ({ avatar: createAvatarPorts(input) }),
@@ -86,10 +95,11 @@ export const orgModule = defineRouteModule<OrgPorts>({
   available: {
     contacts: ({ capabilities, composition }) => capabilities.agents?.list !== undefined
       || (!composition.chat.live && (composition.agentSeed !== undefined || composition.agentGateway !== undefined)),
-    org: () => useOrgDomain().snapshot.status !== 'unwired',
+    org: useOrgAvailable,
+    'org-manage': useOrgAvailable,
   },
   popovers: {
-    'org-switcher': ({ shell }) => <OrgSwitcherScreen shell={shell} />,
+    'org-switcher': ({ shell }) => <OrgSwitcherRoute shell={shell} />,
     'org-dialog': ({ shell }) => <OrgDialogScreen shell={shell} />,
   },
   objectOrgPill: ({ shell, subject }) => <ObjectOrgPillScreen shell={shell} subject={subject} />,

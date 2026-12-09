@@ -8,7 +8,8 @@
  * - A confirmed removal reads 已提交，等待处理 with its stages; the roster changes only on an event or refresh.
  * - Inside a sub-organisation removal frees only that seat; the dialog says so.
  * - Reads and writes go through the gateway labelled with the pressed control, so an unavailable result is one
- *   toast and closes the dialog. A reply after the dialog closed is dropped; a running request cannot be doubled.
+ *   toast and closes the dialog. A reply after the dialog closed is dropped; an in-flight ref blocks double clicks.
+ *   An unknown confirmation retires the preview and instructs the owner to verify the roster.
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { Dialog, Field, Notice } from '../../../../components/primitives';
@@ -37,9 +38,11 @@ export function RemoveMemberDialog({ orgId, orgName, person, subSeat, onSubmitte
   const [changed, setChanged] = useState(false);
   const [typed, setTyped] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const [unknown, setUnknown] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const requested = useRef(false);
+  const inFlight = useRef(false);
   const alive = useRef(true);
   const confirmLabel = changed ? '再次确认移除' : '确认移除';
   const matches = typed.trim() === orgName;
@@ -64,34 +67,42 @@ export function RemoveMemberDialog({ orgId, orgName, person, subSeat, onSubmitte
   }, []);
 
   const confirm = async () => {
-    if (busy || preview === null || !matches) return;
+    if (inFlight.current || preview === null || !matches) return;
+    inFlight.current = true;
     setBusy(true);
     setMessage(null);
-    let result;
     try {
-      result = await domain.labelled(confirmLabel).removeMember(orgId, person.id, preview.revision);
+      const result = await domain.labelled(confirmLabel).removeMember(orgId, person.id, preview.revision);
+      if (!alive.current || result.kind === 'unavailable') return;
+      if (result.kind === 'failed' && result.code === 'stale') {
+        setChanged(true);
+        setPrevious(preview);
+        setPreview(null);
+        setTyped('');
+        await loadPreview(confirmLabel);
+        return;
+      }
+      if (result.kind === 'ok' || result.kind === 'submitted') {
+        setSubmitted(true);
+        onSubmitted(`移出 ${person.name}：${ORG_COPY.submitted}`);
+        return;
+      }
+      if (result.kind === 'failed' && result.unknown) {
+        setUnknown(true);
+        setPreview(null);
+        setTyped('');
+        setMessage(ORG_COPY.removeUnknown);
+        return;
+      }
+      setMessage(result.message ?? null);
     } finally {
+      inFlight.current = false;
       if (alive.current) setBusy(false);
     }
-    if (!alive.current || result.kind === 'unavailable') return;
-    if (result.kind === 'failed' && result.code === 'stale') {
-      setChanged(true);
-      setPrevious(preview);
-      setPreview(null);
-      setTyped('');
-      await loadPreview(confirmLabel);
-      return;
-    }
-    if (result.kind === 'ok' || result.kind === 'submitted') {
-      setSubmitted(true);
-      onSubmitted(`移出 ${person.name}：${ORG_COPY.submitted}`);
-      return;
-    }
-    setMessage(result.message ?? null);
   };
 
   const dismiss = () => {
-    if (!busy) onClose();
+    if (!inFlight.current) onClose();
   };
 
   if (submitted) {
@@ -131,7 +142,7 @@ export function RemoveMemberDialog({ orgId, orgName, person, subSeat, onSubmitte
       ]}
     >
       {subSeat ? <Notice tone="info">{SUB_SEAT_NOTE}</Notice> : null}
-      {changed ? <Notice tone="warning" role="alert">{ORG_COPY.previewChanged}</Notice> : null}
+      {changed && !unknown ? <Notice tone="warning" role="alert">{ORG_COPY.previewChanged}</Notice> : null}
       {preview ? <RemovalPreviewView preview={preview} previous={previous} /> : message === null ? <p role="status">正在读取移出预览…</p> : null}
       <Field label="输入组织名确认" htmlFor={fieldId} hint={ORG_COPY.typeNameToConfirm(orgName)} required>
         <input
@@ -144,7 +155,7 @@ export function RemoveMemberDialog({ orgId, orgName, person, subSeat, onSubmitte
           onChange={(event) => setTyped(event.target.value)}
         />
       </Field>
-      {message ? <Notice tone="danger" role="alert">{message}</Notice> : null}
+      {message ? <Notice tone={unknown ? 'warning' : 'danger'} role="alert">{message}</Notice> : null}
     </Dialog>
   );
 }

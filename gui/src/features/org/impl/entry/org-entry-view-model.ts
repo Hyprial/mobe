@@ -86,6 +86,7 @@ export function selectionFor(orgId: string, snapshot: OrgDomainSnapshot): string
 
 export function accountOrgLine(snapshot: OrgDomainSnapshot, viewedId: string | null): string | null {
   if (snapshot.status === 'unwired' || snapshot.orgs === null) return null;
+  if (snapshot.status === 'error') return '组织读取失败';
   if (snapshot.orgs.length === 0) return '还没有组织';
   const org = viewedOrg(snapshot, viewedId);
   return org === null ? null : `${roleName(org)} · ${org.name}`;

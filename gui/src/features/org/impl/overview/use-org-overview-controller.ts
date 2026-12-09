@@ -2,9 +2,9 @@
  * Decision record (GUI rework P3 layer B, 2026-12-09; P3-plan §1.3, §1.6, §2.2, F §8.10):
  * - The viewed organisation is the route's `orgId`, else the shell's current organisation resolved against the
  *   snapshot. Viewing an organisation does not change the shell's current one; only the switcher does.
- * - A refresh reads one organisation's detail. Any other viewed organisation is read once with
- *   `loadOrgDetail`, which drops a late older read itself. A failed read shows its reason with a retry; the retry
- *   re-reads the list while the viewed organisation is not in it, and otherwise re-reads that organisation.
+ * - Detail requests are scoped to the gateway and listed selection. Returning to an organisation without a
+ *   cached detail starts a new read, and superseded failures are ignored. A list error retries the list; a
+ *   detail-only error retries that organisation.
  * - The tab lives in the route, so back and forward move between tabs and the plus menu can open 邀请 directly.
  *   Changing tab keeps the route's `orgId` as it was: a page opened without one keeps following the current org.
  * - Navigation targets are routes only: 发消息 hands `{page:'chat', targetUri}` to the chat slice (v2 §8.1), which
@@ -12,7 +12,7 @@
  *   `org-manage` for an owner while that page is available.
  * - Avatars come from the shared loader through the route's ports; no `avatar.*` request is made here.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { avatarKey, useAvatars, type AvatarKey, type AvatarPorts, type ResolvedAvatar } from '../../../avatar';
 import { useOrgDomain } from '../domain/context';
 import { resolveViewedOrgId } from '../domain/selectors';
@@ -63,39 +63,39 @@ export interface ViewedOrgDetail {
 export function useViewedOrgDetail(shell: Pick<OrgEntryShell, 'currentOrgId'>, routeOrgId: string | undefined): ViewedOrgDetail {
   const { snapshot, gateway } = useOrgDomain();
   const viewedId = routeOrgId ?? resolveViewedOrgId(shell.currentOrgId, snapshot);
-  const [detailError, setDetailError] = useState<{ readonly id: string; readonly message: string } | null>(null);
-  const requested = useRef(new Set<string>());
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-
   const listed = viewedId !== null && snapshot.orgs?.some((org) => org.id === viewedId) === true;
   const loaded = viewedId !== null && snapshot.details[viewedId] !== undefined;
-  const refreshing = snapshot.status === 'loading';
+  const scope = useMemo(() => ({ gateway, viewedId, listed }), [gateway, viewedId, listed]);
+  const request = useRef<{ readonly scope: typeof scope } | null>(null);
+  const [failure, setFailure] = useState<{ readonly scope: typeof scope; readonly message: string } | null>(null);
+
+  useEffect(() => () => {
+    request.current = null;
+  }, [scope]);
+
   const load = (orgId: string) => {
-    requested.current.add(orgId);
+    const attempt = { scope };
+    request.current = attempt;
+    setFailure(null);
     void gateway.loadOrgDetail(orgId).then((result) => {
-      if (alive.current && result.kind === 'failed') setDetailError({ id: orgId, message: result.message });
+      if (request.current === attempt && result.kind === 'failed') {
+        setFailure({ scope, message: result.message });
+      }
     });
   };
   useEffect(() => {
-    if (!listed || loaded || refreshing || viewedId === null || requested.current.has(viewedId)) return;
+    if (!listed || loaded || snapshot.status !== 'ready' || viewedId === null || request.current?.scope === scope) return;
     load(viewedId);
   });
 
   return {
     viewedId,
-    detailError: detailError !== null && detailError.id === viewedId ? detailError.message : null,
+    detailError: failure?.scope === scope ? failure.message : null,
     retry: () => {
-      if (!listed || viewedId === null) {
-        void gateway.refresh(null);
+      if (snapshot.status === 'error' || !listed || viewedId === null) {
+        void gateway.refresh(listed ? viewedId : null);
         return;
       }
-      setDetailError(null);
       load(viewedId);
     },
   };

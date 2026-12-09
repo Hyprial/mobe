@@ -315,16 +315,12 @@ describe('org all-method gateway', () => {
     expect(confirmations).toBe(2);
   });
 
-  it('loads text content with the file listing and binds the opaque version', async () => {
+  it('lists files without requesting content or trash', async () => {
     const port = fakePort({});
     const { gateway, store } = storeAndGateway(port);
     await expect(gateway.refresh(ORG)).resolves.toMatchObject({ kind: 'ok' });
-    expect(store.get().details[ORG]?.files[SPACE]?.[0]).toMatchObject({
-      path: 'a.md',
-      content: 'hello',
-      version: 0,
-      versionKey: V3,
-    });
+    expect(store.get().details[ORG]?.files[SPACE]?.[0]).toMatchObject({ path: 'a.md', version: 0 });
+    expect(port.calls.filter(({ method }) => method === 'orgfs.read' || method === 'orgfs.trash')).toEqual([]);
   });
 
   it('does not turn a failed file listing into an empty space', async () => {

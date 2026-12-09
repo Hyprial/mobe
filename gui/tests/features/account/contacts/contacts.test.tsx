@@ -6,12 +6,12 @@
  * agent-create 不可用时没有「创建 Agent」；显示名按 owner 命中（userKey 不同也命中），identity.users.list
  * 被拒时显示 owner 段且不提示；头像只经共享加载器按 avatarKey 读取。
  */
-import { fireEvent, render, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ContactsScreen, createContactUsersPort, type ContactsShell } from '../../../../src/features/account';
 import type { AgentDirectoryRow, AgentsApi } from '../../../../src/features/agents';
 import { createAvatarPorts } from '../../../../src/features/avatar';
-import { createOrgLiveSource, OrgDomainProvider } from '../../../../src/features/org';
+import { createOrgLiveSource, OrgDomainProvider, useOrgDomain } from '../../../../src/features/org';
 import type { MethodAccess } from '../../../../src/client';
 import { createGeneratedClient, type GeneratedClient } from '../../../../src/client/generated';
 import type { GuiRoute, ObjectPanelSubject, ShellPopover } from '../../../../src/state/routes';
@@ -22,7 +22,7 @@ import {
   orgList,
   orgPortDouble,
   type OrgHandler,
-} from '../../../support/org-shell-harness';
+} from '../../../support/org/shell-harness';
 
 const NO_ORG_TEXT = '加入组织后，这里会显示 OrgFS 空间中可达的成员。';
 const WRITER = `a.${'w'.repeat(26)}`;
@@ -147,6 +147,11 @@ function recordingShell(): ContactsShell {
   };
 }
 
+function RefreshOrganisations() {
+  const { gateway } = useOrgDomain();
+  return <button type="button" onClick={() => void gateway.refresh(null)}>重读组织列表</button>;
+}
+
 async function openContacts(port: Port, options: OpenOptions = {}): Promise<HTMLElement> {
   const client = clientFor(port);
   const refused = new Set(options.refuse ?? []);
@@ -157,6 +162,7 @@ async function openContacts(port: Port, options: OpenOptions = {}): Promise<HTML
   const users = createContactUsersPort(client, methodAccess);
   render(
     <OrgDomainProvider source={createOrgLiveSource(client, methodAccess)}>
+      <RefreshOrganisations />
       <ContactsScreen
         shell={recordingShell()}
         access={{ chat: true, agentCreate: options.agentCreate ?? true }}
@@ -279,6 +285,22 @@ describe('contacts', () => {
     expect(await within(group(page, 'members')).findByRole('button', { name: /^Bob Chen/ })).toBeTruthy();
     fireEvent.click(within(agentGroup).getByRole('button', { name: '重新读取' }));
     expect(await within(agentGroup).findByRole('button', { name: /^Writer/ })).toBeTruthy();
+  });
+
+  it('reports a failed list re-read over an empty organisation list', async () => {
+    let fail = false;
+    const port = backend({ 'org.list': () => {
+      if (fail) throw domainError('INTERNAL', 'org.list', 'dispatched');
+      return orgList([]);
+    } });
+    const page = await openContacts(port);
+    const members = group(page, 'members');
+    await within(members).findByText(NO_ORG_TEXT);
+    fail = true;
+    fireEvent.click(screen.getByRole('button', { name: '重读组织列表' }));
+    expect(await within(members).findByText('成员读取失败')).toBeInTheDocument();
+    expect(within(members).queryByText(NO_ORG_TEXT)).toBeNull();
+    expect(await within(group(page, 'agents')).findByRole('button', { name: /^Writer/ })).toBeInTheDocument();
   });
 
   it('keeps the Agents when the organisation list fails', async () => {

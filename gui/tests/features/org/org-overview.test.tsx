@@ -3,8 +3,10 @@
  * 断言页签按数据出现、统计卡未知显示「—」、所有者才有写入口、子组织机器页签只给根组织入口、
  * 文件页签只读、邀请对话框（账号字段、短链优先、有效期）。
  */
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createUnwiredGateway, OrgDomainProvider, UNWIRED_SNAPSHOT, useViewedOrgDetail, type OrgGateway, type OrgSummary } from '../../../src/features/org';
 import type { GuiRoute } from '../../../src/state/routes';
 import {
   agentTarget,
@@ -14,9 +16,10 @@ import {
   notServed,
   orgList,
   orgPortDouble,
+  refreshOrgList,
   renderOrgShell,
   type OrgHandler,
-} from '../../support/org-shell-harness';
+} from '../../support/org/shell-harness';
 
 const ORGS = orgList([
   { org: 'group-acme', role: 'owner', current: true },
@@ -86,7 +89,7 @@ function backend(overrides: Partial<Record<string, OrgHandler>> = {}) {
         return {
           spaces: ['group-acme', 'group-design', 'group-beta'].map((org) => ({
             space_id: `space-${org}`,
-            name: org.replace('group-', ''),
+            name: org,
             owner: org === 'group-beta' ? 'user:carol' : 'user:me',
             created_at: '2026-12-09T09:30:00Z',
           })),
@@ -144,17 +147,86 @@ function stat(label: string): HTMLElement {
   return within(shellPage()).getByText(label, { selector: '.org-stat__label' }).closest<HTMLElement>('.org-stat')!;
 }
 
+function detailHarness(loadOrgDetail: OrgGateway['loadOrgDetail']) {
+  const orgs = ['group-a', 'group-b'].map((id): OrgSummary => ({
+    id,
+    name: id,
+    kind: 'work',
+    role: 'owner',
+    lifecycle: 'active',
+    ownerLabel: null,
+    authorityDevice: null,
+    deviceCount: 0,
+    parentId: null,
+    tailnetId: null,
+  }));
+  const source = {
+    initial: { ...UNWIRED_SNAPSHOT, status: 'ready' as const, orgs },
+    createGateway: () => ({ ...createUnwiredGateway(), loadOrgDetail }),
+  };
+  return renderHook(({ id }) => useViewedOrgDetail({ currentOrgId: null }, id), {
+    initialProps: { id: 'group-a' },
+    wrapper: ({ children }: { readonly children: ReactNode }) => <OrgDomainProvider source={source}>{children}</OrgDomainProvider>,
+  });
+}
+
+describe('viewed organisation detail', () => {
+  it('starts a fresh detail read when returning to an organisation whose read failed', async () => {
+    const load = vi.fn<OrgGateway['loadOrgDetail']>().mockImplementation(async (id) => ({ kind: 'failed', message: id }));
+    const hook = detailHarness(load);
+    await waitFor(() => expect(hook.result.current.detailError).toBe('group-a'));
+    hook.rerender({ id: 'group-b' });
+    await waitFor(() => expect(hook.result.current.detailError).toBe('group-b'));
+    hook.rerender({ id: 'group-a' });
+    await waitFor(() => expect(hook.result.current.detailError).toBe('group-a'));
+    expect(load.mock.calls).toEqual([['group-a'], ['group-b'], ['group-a']]);
+  });
+
+  it('ignores a failure from a read superseded by a retry', async () => {
+    type DetailResult = Awaited<ReturnType<OrgGateway['loadOrgDetail']>>;
+    let finishOld!: (result: DetailResult) => void;
+    const old = new Promise<DetailResult>((resolve) => { finishOld = resolve; });
+    const load = vi.fn<OrgGateway['loadOrgDetail']>()
+      .mockReturnValueOnce(old)
+      .mockResolvedValueOnce({ kind: 'ok', value: undefined });
+    const hook = detailHarness(load);
+    await act(async () => hook.result.current.retry());
+    await act(async () => finishOld({ kind: 'failed', message: 'old failure' }));
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.detailError).toBeNull();
+  });
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 describe('organisation overview page', () => {
+  it('keeps the cached page visible and retries the list after a failed re-read', async () => {
+    let fail = false;
+    const port = backend({ 'org.list': () => {
+      if (fail) throw domainError('INTERNAL', 'org.list', 'dispatched');
+      return ORGS;
+    } });
+    await openOrg(port);
+    const page = shellPage();
+    await within(page).findByRole('tablist');
+    fail = true;
+    await act(async () => { await refreshOrgList(); });
+    expect(within(page).getByText('组织读取失败')).toBeInTheDocument();
+    expect(within(page).getByRole('tablist')).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(within(page).getByRole('button', { name: '重新读取' }));
+    await waitFor(() => expect(within(page).queryByText('组织读取失败')).toBeNull());
+    expect(port.calls.filter((call) => call.method === 'org.list')).toHaveLength(3);
+  });
+
   it('shows the viewed organisation with stat cards, members and agents, and one back control', async () => {
     const port = backend();
     await openOrg(port);
     const page = shellPage();
     expect(await within(page).findByRole('heading', { level: 1, name: 'acme' })).toBeTruthy();
-    expect(within(page).getByText('OrgFS 空间 · /acme')).toBeTruthy();
+    expect(within(page).getByText('OrgFS 空间 · /group-acme')).toBeTruthy();
     await within(page).findByText('bob');
     expect(tabNames()).toEqual(['概览', '成员', '子组织', '机器', '文件', '邀请']);
     expect(within(stat('成员')).getByText('2')).toBeTruthy();
@@ -196,7 +268,7 @@ describe('organisation overview page', () => {
     const port = backend();
     await openOrg(port, { page: 'org', orgId: 'group-design', tab: 'machines' });
     const page = shellPage();
-    expect(await within(page).findByText('OrgFS 空间 · /acme/design')).toBeTruthy();
+    expect(await within(page).findByText('OrgFS 空间 · /group-design')).toBeTruthy();
     expect(await within(page).findByText('设备在根组织 acme 管理')).toBeTruthy();
     fireEvent.click(within(page).getByRole('button', { name: '查看 acme 的机器' }));
     expect(harnessRoute()).toEqual({ page: 'org', orgId: 'group-acme', tab: 'machines' });
@@ -216,9 +288,9 @@ describe('organisation overview page', () => {
     const port = backend();
     await openOrg(port, { page: 'org', tab: 'files' });
     const page = shellPage();
-    expect(await within(page).findByText('/acme')).toBeTruthy();
+    expect(await within(page).findByText('/group-acme')).toBeTruthy();
     expect(within(page).getByText('3 份文档')).toBeTruthy();
-    expect(within(page).getByText('/acme/designs')).toBeTruthy();
+    expect(within(page).getByText('/group-acme/designs')).toBeTruthy();
     expect(within(page).getByText('2 份文档')).toBeTruthy();
     const panel = page.querySelector<HTMLElement>('[data-org-section="files"]')!;
     expect(within(panel).queryAllByRole('button')).toHaveLength(0);

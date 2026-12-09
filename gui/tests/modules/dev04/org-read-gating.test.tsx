@@ -3,7 +3,7 @@
  * in the formal build a detail read that the served catalog refuses is no
  * port, not a failure. The tab built only on that read is not rendered (and
  * nothing links into it): 机器 needs org.network, 成员 needs org.network or
- * orgfs.members, 文件 needs orgfs.spaces, orgfs.ls and orgfs.read. A read that
+ * orgfs.members, 文件 needs orgfs.spaces and orgfs.ls. A read that
  * was dispatched and failed keeps its text and its 刷新.
  * GUI rework P3 (2026-12-09): the new organisation page (tablist 组织页签) keeps
  * the catalog rule for 文件. 成员 and 机器 appear only when their data arrived,
@@ -78,8 +78,8 @@ describe('formal organization detail reads follow the served catalog', () => {
     expect(screen.getByRole('button', { name: '刷新' })).toBeInTheDocument();
   });
 
-  it('hides 文件 when any one of its three reads is refused', async () => {
+  it('still offers 文件 when file content is refused but listing is served', async () => {
     await openFormal(['orgfs.spaces', 'orgfs.ls']);
-    expect(tabNames()).not.toContain('文件');
+    expect(tabNames()).toContain('文件');
   });
 });

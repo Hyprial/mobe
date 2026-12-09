@@ -92,7 +92,7 @@ export const STATE: CopyMap = {
   "features/org/impl/domain/copy.ts": [
     "组织服务暂时不可用。",
   ],
-  "features/org/impl/workspace/MigrationPlanView.tsx": [
+  "features/org/impl/dialogs/MigrationPlanView.tsx": [
     "原因未提供",
   ],
 };

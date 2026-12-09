@@ -227,24 +227,22 @@ function emptyModel(status: OrgOverviewStatus, error: string | null, org: Overvi
 export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
   const { snapshot, viewedId } = input;
   const orgs = snapshot.orgs;
-  if (orgs === null) {
-    return snapshot.status === 'error'
-      ? emptyModel('error', snapshot.readError ?? ORG_COPY.unknown, null)
-      : emptyModel('loading', null, null);
-  }
+  const listError = snapshot.status === 'error' ? snapshot.readError ?? ORG_COPY.unknown : null;
+  if (orgs === null) return listError === null ? emptyModel('loading', null, null) : emptyModel('error', listError, null);
   const summary = viewedId === null ? undefined : orgs.find((row) => row.id === viewedId);
-  if (!summary && snapshot.status === 'error') return emptyModel('error', snapshot.readError ?? ORG_COPY.unknown, null);
+  if (!summary && listError !== null) return emptyModel('error', listError, null);
   if (orgs.length === 0 || viewedId === null) return emptyModel('empty', null, null);
   if (!summary) return emptyModel('missing', null, null);
+  const detail = snapshot.details[summary.id];
   const org: OverviewOrg = {
     id: summary.id,
     name: summary.name,
-    path: `/${ancestry(orgs, summary).map((row) => row.name).join('/')}`,
+    path: `/${detail?.spaces?.[0]?.name ?? summary.id}`,
     owner: summary.role === 'owner',
   };
-  const detail = snapshot.details[summary.id];
   if (detail === undefined) {
-    return input.detailError === null ? emptyModel('loading', null, org) : emptyModel('error', input.detailError, org);
+    const error = listError ?? input.detailError;
+    return error === null ? emptyModel('loading', null, org) : emptyModel('error', error, org);
   }
 
   const directory = snapshot.orgAgentDirectory?.[summary.id] ?? null;
@@ -282,7 +280,7 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
   const tab = input.requestedTab !== undefined && tabs.includes(input.requestedTab) ? input.requestedTab : 'overview';
   return {
     status: 'ready',
-    error: null,
+    error: listError,
     org,
     tabs,
     tab,

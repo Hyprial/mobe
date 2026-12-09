@@ -6,8 +6,8 @@
  *   sub-organisation sheet.
  * - A preview whose phase is not pending-confirmation resumes an earlier delete and says so; a preview already
  *   `complete` counts as deleted. `OPERATION_CONFLICT` (it still has sub-organisations) and the other refusals
- *   show the data layer's text. After a failed confirmation the preview is read again, so the next confirmation
- *   carries a fresh `operationId`; the typed name is cleared.
+ *   show the data layer's text. A known failure rereads the preview and clears the typed name. An unknown
+ *   result retires the confirmation and asks the owner to verify the list.
  * - Reads and writes go through the gateway labelled with the pressed control, so an unavailable result is one
  *   toast and closes the dialog. The dialog cannot be dismissed while a request runs; a reply after it closed is
  *   dropped. The preview is requested once per open, also under React's doubled mount effects.
@@ -34,9 +34,11 @@ export function DeleteOrgDialog({ orgId, orgName, onDeleted, onClose }: DeleteOr
   const [preview, setPreview] = useState<OrgDeletePreview | null>(null);
   const [typed, setTyped] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const [unknown, setUnknown] = useState(false);
   const [reread, setReread] = useState<Reread>('idle');
   const [busy, setBusy] = useState(false);
   const requested = useRef(false);
+  const inFlight = useRef(false);
   const alive = useRef(true);
   const matches = typed.trim() === orgName;
 
@@ -70,28 +72,33 @@ export function DeleteOrgDialog({ orgId, orgName, onDeleted, onClose }: DeleteOr
   }, []);
 
   const confirm = async () => {
-    if (busy || preview === null || !matches) return;
+    if (inFlight.current || preview === null || !matches) return;
+    inFlight.current = true;
     setBusy(true);
-    let result;
     try {
-      result = await domain.labelled('确认删除').deleteOrg(orgId, preview.operationId);
+      const result = await domain.labelled('确认删除').deleteOrg(orgId, preview.operationId);
+      if (!alive.current || result.kind === 'unavailable') return;
+      if (result.kind === 'ok' || result.kind === 'submitted') {
+        onDeleted();
+        return;
+      }
+      setMessage(result.message ?? null);
+      setPreview(null);
+      setTyped('');
+      if (result.kind === 'failed' && result.unknown) {
+        setUnknown(true);
+        return;
+      }
+      setReread('loading');
+      await loadPreview(true);
     } finally {
+      inFlight.current = false;
       if (alive.current) setBusy(false);
     }
-    if (!alive.current || result.kind === 'unavailable') return;
-    if (result.kind === 'ok' || result.kind === 'submitted') {
-      onDeleted();
-      return;
-    }
-    setMessage(result.kind === 'failed' || result.kind === 'skipped' ? result.message : null);
-    setPreview(null);
-    setTyped('');
-    setReread('loading');
-    await loadPreview(true);
   };
 
   const dismiss = () => {
-    if (!busy) onClose();
+    if (!inFlight.current) onClose();
   };
   const loading = preview === null && (reread === 'loading' || (reread === 'idle' && message === null));
 
@@ -157,7 +164,7 @@ export function DeleteOrgDialog({ orgId, orgName, onDeleted, onClose }: DeleteOr
         />
       </Field>
       {message ? (
-        <Notice tone="danger" role="alert">
+        <Notice tone={unknown ? 'warning' : 'danger'} role="alert">
           {reread === 'failed' ? `${message} ${ORG_COPY.deletePreviewRereadFailed}` : message}
         </Notice>
       ) : null}

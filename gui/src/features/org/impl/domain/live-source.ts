@@ -32,7 +32,7 @@
  *   自动重试。
  *
  * 决策（org 全方法接线，2026-11-02）
- * - refresh 除 org.list 外读取当前组织的 org.network/hosts/orgfs.spaces/members/status/ls/trash；
+ * - refresh 除 org.list 外读取当前组织的 org.network/hosts/orgfs.spaces/members/status/ls；
  *   单项失败保持 null/空，页面显示“状态未确认”，不把详情读取失败说成组织列表失败。
  * - 成员页的人来自 orgfs.members：space owner 标 owner，其余标 member；isMe 用
  *   org.network.self.owner 比较，machineIds 用 directory.owner 关联。读不到成员或
@@ -50,11 +50,7 @@
  *   complete 时，删除可能已部分执行：先刷新列表，再提示“可能已部分执行、再次删除并确认会继续”；
  *   OPERATION_CONFLICT（子组织）在写入前拒绝，提示未删除。REMOVAL_CONFIRMATION_STALE 与
  *   AUTHORITY_REQUIRED 不断言删除结果：竞争或续删时组织可能已经删除，只提示列表已刷新、仍在列表中再删。
- * - OrgFS 文件动作走 orgfs.write/mkdir/move/remove/stat/restore（内容清除 2026-11-25 D4a 退场）；
- *   保存使用 orgfs.ls 学到的原始版本串，版本未知或已变化时拒绝保存。
- * - 2026-11-25（orgfs-minimal G）：恢复只发一次 `orgfs.restore(spaceId, node)`，文件与文件夹相同；
- *   文件夹的后代由 daemon 按删除批次带回（设计 §6），更早单独删除的子项留在回收站。
- *   回收站快照只记录节点 id，用来在发请求前拒绝已不在列表里的条目（ORG_TRASH_UNKNOWN）。
+ * - 文件页只读空间和目录元数据；不读取正文、原始编辑版本或回收站。
  * - 2026-11-22（G1）：移除 link.*（link.add/link.drop/link.list）调用及 addLink/revokeLink 网关成员。
  * - claimInvite / renameOrg / 模板 / 配置采信 / 迁移 / Agent-org 等
  *   没有 daemon 方法的动作不在网关里定义，对应控件不渲染。
@@ -77,6 +73,8 @@
  * - org.list 的 `parent` / `tailnetId` 映射为 `OrgSummary.parentId` / `tailnetId`，缺省为
  *   null；组织树、子组织与根组织都由 selectors 按 parentId 求出，不另读。
  * - createOrg 带可选 parent 新建子组织；名字规则与根组织相同。
+ * - `currentOrgId` 只取 daemon 标记的行，缺省取第一行；指定刷新目标只决定读取哪个组织的明细。
+ * - 明细重读与列表刷新共享每个组织的读取代次，过期结果与过期失败都不再生效。
  */
 import {
   ClientError,
@@ -104,7 +102,6 @@ import type {
   OrgRole,
   OrgSpace,
   OrgSummary,
-  TrashEntry,
 } from './types';
 import type { OrgNetworkResult } from '../../../../client/generated/types';
 import { networkViewFor } from './network/network-view';
@@ -253,12 +250,7 @@ function fileVersion(version: string): number {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 }
 
-interface LoadedContent {
-  readonly text: string;
-  readonly version: string;
-}
-
-function fileEntry(node: OrgfsNodeView, loaded?: LoadedContent): OrgFileEntry {
+function fileEntry(node: OrgfsNodeView): OrgFileEntry {
   return {
     path: node.path,
     name: node.name,
@@ -266,26 +258,6 @@ function fileEntry(node: OrgfsNodeView, loaded?: LoadedContent): OrgFileEntry {
     modifiedBy: node.modified_by,
     modifiedAt: '',
     version: fileVersion(node.version),
-    ...(loaded === undefined
-      ? {}
-      : { content: loaded.text, versionKey: loaded.version }),
-  };
-}
-
-function trashEntry(node: OrgfsNodeView, trash: readonly OrgfsNodeView[]): TrashEntry {
-  return {
-    id: node.node_id,
-    path: node.path,
-    deletedBy: node.modified_by,
-    deletedAt: '',
-    kind: fileKind(node.kind),
-    ...(node.kind === 'dir'
-      ? {
-          childCount: trash.filter(
-            (candidate) => candidate.path.startsWith(`${node.path}/`),
-          ).length,
-        }
-      : {}),
   };
 }
 
@@ -310,10 +282,7 @@ function detailFor(
   members: readonly OrgfsMemberView[] | null,
   agents: readonly OrgAgentRecord[] | null,
   nodes: readonly OrgfsNodeView[],
-  contents: ReadonlyMap<string, LoadedContent>,
-  trash: readonly OrgfsNodeView[],
   filesStatus: 'ready' | 'error',
-  trashStatus: 'ready' | 'error',
   healthy: boolean,
 ): OrgDetail {
   const hostStatus = new Map(hosts.map((host) => [host.nodeId, host.status]));
@@ -367,13 +336,9 @@ function detailFor(
     files:
       spaceId === null || filesStatus === 'error'
         ? {}
-        : { [spaceId]: nodes.map((node) => fileEntry(node, contents.get(node.path))) },
-    trash:
-      spaceId === null || trashStatus === 'error'
-        ? {}
-        : { [spaceId]: trash.map((node) => trashEntry(node, trash)) },
+        : { [spaceId]: nodes.map(fileEntry) },
+    trash: {},
     filesStatus,
-    trashStatus,
     config: null,
     routes: null,
     stats: null,
@@ -392,36 +357,19 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       const api = createOrgRequestApi(client);
       const orgfs = createOrgfsRequestApi(client);
       const spaceByOrg = new Map<string, string>();
-      const rawVersions = new Map<string, string>();
-      const trashKeys = new Set<string>();
       const agentsByOrg = new Map<string, readonly OrgAgentRecord[] | null>();
-      // Per-org generation for switch-triggered detail reads; a late response
-      // from an older selection must not overwrite a newer one.
-      const detailLoadGeneration = new Map<string, number>();
+      const detailLoadGeneration = new Map<string, symbol>();
 
-      interface DetailRead {
-        readonly detail: OrgDetail;
-        readonly versions: ReadonlyMap<string, string>;
-        readonly trash: ReadonlySet<string>;
-      }
-
-      /** 只提交被接受的那次读取，避免旧响应污染版本/回收站元数据。 */
-      function commitAux(spaceId: string | null, read: DetailRead): void {
-        if (spaceId !== null) {
-          for (const key of [...trashKeys]) {
-            if (key.startsWith(`${spaceId}:`)) trashKeys.delete(key);
-          }
-          for (const key of read.trash) trashKeys.add(key);
-        }
-        for (const [key, value] of read.versions) rawVersions.set(key, value);
+      function beginDetailRead(orgId: string): symbol {
+        const generation = Symbol();
+        detailLoadGeneration.set(orgId, generation);
+        return generation;
       }
 
       /** 当前组织的只读明细；单项失败保持 null/空，由页面显示“状态未确认”。 */
-      async function loadDetail(org: string, agents: readonly OrgAgentRecord[] | null): Promise<DetailRead> {
+      async function loadDetail(org: string, agents: readonly OrgAgentRecord[] | null): Promise<OrgDetail> {
         const spaceId = spaceByOrg.get(org) ?? null;
-        const versions = new Map<string, string>();
-        const trashEntries = new Set<string>();
-        const [networkR, hostsR, spacesR, membersR, statusR, nodesR, trashR] =
+        const [networkR, hostsR, spacesR, membersR, statusR, nodesR] =
           await Promise.allSettled([
             api.network(org),
             api.hosts(),
@@ -429,67 +377,21 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             spaceId === null ? Promise.resolve(null) : orgfs.members(spaceId),
             spaceId === null ? Promise.resolve(null) : orgfs.status(spaceId),
             spaceId === null ? Promise.resolve([]) : orgfs.listNodes(spaceId),
-            spaceId === null ? Promise.resolve([]) : orgfs.listTrash(spaceId),
           ]);
-        const network = networkR.status === 'fulfilled' ? networkR.value : null;
-        const hosts = hostsR.status === 'fulfilled' ? hostsR.value.hosts : [];
-        const spaces = spacesR.status === 'fulfilled' ? spacesR.value : [];
-        const members = membersR.status === 'fulfilled' ? membersR.value : null;
-        const nodes = nodesR.status === 'fulfilled' ? nodesR.value : [];
-        const trash = trashR.status === 'fulfilled' ? trashR.value : [];
-        const contents = new Map<string, LoadedContent>();
-        if (spaceId !== null) {
-          for (const node of nodes) {
-            versions.set(`${spaceId}:${node.path}`, node.version);
-          }
-          for (const node of trash) trashEntries.add(`${spaceId}:${node.node_id}`);
-          // Bound the eager text load; later entries stay unloaded and the
-          // editor refuses to save them until a refresh/read succeeds.
-          await Promise.all(
-            nodes
-              .filter(
-                (node) =>
-                  node.kind !== 'dir' && (node.size === null || node.size <= 262_144),
-              )
-              .slice(0, 50)
-              .map(async (node) => {
-                try {
-                  const read = await orgfs.read(spaceId, node.path);
-                  versions.set(`${spaceId}:${node.path}`, read.version);
-                  if (read.text !== null) {
-                    contents.set(node.path, { text: read.text, version: read.version });
-                  }
-                } catch {
-                  // Content stays unknown; the editor refuses to save it.
-                }
-              }),
-          );
-        }
-        const healthy =
-          statusR.status === 'fulfilled' &&
-          statusR.value !== null &&
-          spacesR.status === 'fulfilled' &&
-          nodesR.status === 'fulfilled' &&
-          trashR.status === 'fulfilled';
-        return {
-          detail: detailFor(
-            org,
-            spaceId,
-            network,
-            hosts,
-            spaces,
-            members,
-            agents,
-            nodes,
-            contents,
-            trash,
-            nodesR.status === 'fulfilled' ? 'ready' : 'error',
-            trashR.status === 'fulfilled' ? 'ready' : 'error',
-            healthy,
-          ),
-          versions,
-          trash: trashEntries,
-        };
+        const healthy = statusR.status === 'fulfilled' && statusR.value !== null &&
+          spacesR.status === 'fulfilled' && nodesR.status === 'fulfilled';
+        return detailFor(
+          org,
+          spaceId,
+          networkR.status === 'fulfilled' ? networkR.value : null,
+          hostsR.status === 'fulfilled' ? hostsR.value.hosts : [],
+          spacesR.status === 'fulfilled' ? spacesR.value : [],
+          membersR.status === 'fulfilled' ? membersR.value : null,
+          agents,
+          nodesR.status === 'fulfilled' ? nodesR.value : [],
+          nodesR.status === 'fulfilled' ? 'ready' : 'error',
+          healthy,
+        );
       }
 
       async function refresh(orgId: string | null): Promise<OrgResult> {
@@ -546,34 +448,24 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
               directoryStatus[org.id] = 'unavailable';
             }
           }
-          const current = store.get();
-          const keep = current.currentOrgId && orgs.some((org) => org.id === current.currentOrgId);
-          const target =
-            orgId !== null && orgs.some((org) => org.id === orgId)
-              ? orgId
-              : keep
-                ? current.currentOrgId
-                : (rows.find((row) => row.current === true)?.org ?? orgs[0]?.id ?? null);
-          // A refresh and a switch-triggered detail read share one generation
-          // per org.  Only the newest read may land, including its version
-          // and trash metadata; a late older response is dropped whole.
-          let accepted: DetailRead | null = null;
+          const listed = new Set(orgs.map((org) => org.id));
+          const currentOrgId = rows.find((row) => row.current === true)?.org ?? orgs[0]?.id ?? null;
+          const target = orgId !== null && listed.has(orgId) ? orgId : currentOrgId;
+          for (const id of detailLoadGeneration.keys()) {
+            if (!listed.has(id)) detailLoadGeneration.delete(id);
+          }
+          let accepted: OrgDetail | null = null;
           if (target !== null) {
-            const generation = (detailLoadGeneration.get(target) ?? 0) + 1;
-            detailLoadGeneration.set(target, generation);
+            const generation = beginDetailRead(target);
             const read = await loadDetail(target, agentsByOrg.get(target) ?? null);
             if (detailLoadGeneration.get(target) === generation) accepted = read;
           }
-          if (accepted !== null && target !== null) {
-            commitAux(spaceByOrg.get(target) ?? null, accepted);
-          }
           store.update((state) => {
             const details = { ...state.details };
-            const listed = new Set(orgs.map((org) => org.id));
             for (const key of Object.keys(details)) {
               if (!listed.has(key)) delete details[key];
             }
-            if (accepted !== null && target !== null) details[target] = accepted.detail;
+            if (accepted !== null && target !== null) details[target] = accepted;
             return {
               ...state,
               status: 'ready',
@@ -582,7 +474,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
               agentOrgs: networkTargets !== null ? agentOrgs : null,
               orgAgentDirectory: Object.fromEntries(agentsByOrg),
               orgAgentDirectoryStatus: directoryStatus,
-              currentOrgId: target,
+              currentOrgId,
               details,
             };
           });
@@ -636,20 +528,19 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       return {
         refresh,
         async loadOrgDetail(orgId) {
-          const generation = (detailLoadGeneration.get(orgId) ?? 0) + 1;
-          detailLoadGeneration.set(orgId, generation);
+          const generation = beginDetailRead(orgId);
           try {
             const read = await loadDetail(orgId, agentsByOrg.get(orgId) ?? null);
             if (detailLoadGeneration.get(orgId) !== generation) {
               return { kind: 'ok', value: undefined };
             }
-            commitAux(spaceByOrg.get(orgId) ?? null, read);
             store.update((state) => ({
               ...state,
-              details: { ...state.details, [orgId]: read.detail },
+              details: { ...state.details, [orgId]: read },
             }));
             return { kind: 'ok', value: undefined };
           } catch (error) {
+            if (detailLoadGeneration.get(orgId) !== generation) return { kind: 'ok', value: undefined };
             return withMessage(failed(error), ORG_COPY.refreshFailed(reasonFor(error)));
           }
         },

@@ -10,7 +10,7 @@
  */
 import type { ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
-import { Button, EmptyState, ErrorState, ListRow, LoadingState, Tabs } from '../../../../components/primitives';
+import { Button, EmptyState, ErrorState, ListRow, LoadingState, Notice, Tabs } from '../../../../components/primitives';
 import { ShellPage } from '../../../../components/shell';
 import type { AvatarPorts } from '../../../avatar';
 import { DeleteOrgDialog } from '../dialogs/DeleteOrgDialog';
@@ -141,6 +141,11 @@ function Body({ controller }: { readonly controller: OrgManageController }): Rea
     default:
       return (
         <>
+          {model.error !== null ? (
+            <Notice tone="danger" title="组织读取失败" action={{ label: '重新读取', onClick: controller.onRetry }}>
+              {model.error}
+            </Notice>
+          ) : null}
           <Tabs
             label="管理组织页签"
             value={model.tab}

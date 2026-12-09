@@ -17,7 +17,7 @@ import './org-entry.css';
 function SwitcherRow({ row, onSelect, onManage }: {
   readonly row: OrgSwitcherRow;
   readonly onSelect: (orgId: string) => void;
-  readonly onManage: (orgId: string) => void;
+  readonly onManage?: (orgId: string) => void;
 }) {
   const subtitleId = useId();
   return (
@@ -41,8 +41,8 @@ function SwitcherRow({ row, onSelect, onManage }: {
           <span className="org-switcher__role" id={subtitleId}>{row.roleLabel}</span>
         </span>
       </Button>
-      {row.manageable ? (
-        <Button variant="text" size="compact" aria-label={`管理 ${row.name}`} onClick={() => onManage(row.id)}>
+      {row.manageable && onManage ? (
+        <Button variant="ghost" size="compact" aria-label={`管理 ${row.name}`} onClick={() => onManage(row.id)}>
           管理
         </Button>
       ) : null}
@@ -68,6 +68,6 @@ export function OrgSwitcherView({ controller }: { readonly controller: OrgSwitch
 }
 
 /** The `org-switcher` popover wired to the shell. */
-export function OrgSwitcherScreen({ shell }: { readonly shell: OrgEntryShell }) {
-  return <OrgSwitcherView controller={useOrgSwitcher(shell)} />;
+export function OrgSwitcherScreen({ shell, manage }: { readonly shell: OrgEntryShell; readonly manage: boolean }) {
+  return <OrgSwitcherView controller={useOrgSwitcher(shell, manage)} />;
 }

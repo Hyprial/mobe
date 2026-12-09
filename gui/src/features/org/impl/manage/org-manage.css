@@ -72,7 +72,7 @@
 .org-manage__sheet {
   display: grid;
   gap: var(--ui-space-4);
-  width: 320px;
+  width: min(320px, 32vw);
   padding: var(--ui-space-4);
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-lg);
@@ -105,7 +105,7 @@
   .org-manage__sheet {
     position: fixed;
     inset: 0;
-    z-index: 20;
+    z-index: var(--ui-z-overlay);
     width: auto;
     border: 0;
     border-radius: 0;

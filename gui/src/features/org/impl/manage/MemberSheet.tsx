@@ -36,7 +36,7 @@ export function MemberSheet({ sheet, avatar, onClose, onRemove }: {
           <dd>
             {sheet.devices === null ? ORG_COPY.unknown : sheet.devices.length === 0 ? '没有设备' : (
               <ul className="org-manage__devices">
-                {sheet.devices.map((device) => <li key={device}>{device}</li>)}
+                {sheet.devices.map((device) => <li key={device.id}>{device.label}</li>)}
               </ul>
             )}
           </dd>

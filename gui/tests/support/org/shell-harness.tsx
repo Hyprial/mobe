@@ -5,16 +5,16 @@
  */
 import { useReducer } from 'react';
 import { render, screen } from '@testing-library/react';
-import { AppShell } from '../../src/app/AppShell';
-import { GuiCapabilitiesProvider, type GuiCapabilities } from '../../src/app/capabilities';
-import { createRouteRegistry, type RouteModule, type ShellApi } from '../../src/app/routes';
-import { orgModule } from '../../src/app/routes/org';
-import { DomainError, type RequestDiagnostics } from '../../src/client';
-import { createOrgLiveSource, useOrgDomain } from '../../src/features/org';
-import { appReducer, createEmptyState } from '../../src/state/appReducer';
-import type { GuiRoute, ObjectPanelSubject } from '../../src/state/routes';
-import { AUTHENTICATED_TEST_CAPABILITIES } from './demo-baseline';
-import { orgBackendFor } from './org-backend';
+import { AppShell } from '../../../src/app/AppShell';
+import { GuiCapabilitiesProvider, type GuiCapabilities } from '../../../src/app/capabilities';
+import { createRouteRegistry, type RouteModule, type ShellApi } from '../../../src/app/routes';
+import { orgModule } from '../../../src/app/routes/org';
+import { DomainError, type RequestDiagnostics } from '../../../src/client';
+import { createOrgLiveSource, useOrgDomain, type OrgGateway } from '../../../src/features/org';
+import { appReducer, createEmptyState } from '../../../src/state/appReducer';
+import type { GuiPage, GuiRoute, ObjectPanelSubject } from '../../../src/state/routes';
+import { AUTHENTICATED_TEST_CAPABILITIES } from '../demo-baseline';
+import { orgBackendFor } from '../org-backend';
 
 export interface RecordedCall {
   readonly method: string;
@@ -134,6 +134,12 @@ export function agentTarget(agentId: string, orgs?: readonly string[]) {
 }
 
 let probeShell: ShellApi | undefined;
+let probeGateway: OrgGateway | undefined;
+
+export function refreshOrgList() {
+  if (!probeGateway) throw new Error('the probe page was not rendered');
+  return probeGateway.refresh(null);
+}
 
 const probeModule: RouteModule = {
   id: 'feed',
@@ -147,6 +153,7 @@ const probeModule: RouteModule = {
 
 function ProbePage() {
   const domain = useOrgDomain();
+  probeGateway = domain.gateway;
   return (
     <section>
       <h1>探针页</h1>
@@ -179,10 +186,12 @@ export interface OrgShellOptions {
   readonly panel?: ObjectPanelSubject;
   readonly extraModules?: readonly RouteModule[];
   readonly capabilities?: Partial<GuiCapabilities>;
+  readonly hiddenPages?: readonly GuiPage[];
 }
 
 export async function renderOrgShell(port: OrgPortDouble, options: OrgShellOptions = {}) {
   probeShell = undefined;
+  probeGateway = undefined;
   routeNow = null;
   viewedNow = null;
   const registry = createRouteRegistry([orgModule, probeModule, ...(options.extraModules ?? [])]);
@@ -198,7 +207,7 @@ export async function renderOrgShell(port: OrgPortDouble, options: OrgShellOptio
     });
     routeNow = state.route ?? null;
     viewedNow = state.shell?.currentOrgId ?? null;
-    return <AppShell state={state} dispatch={dispatch} registry={registry} hiddenPages={new Set(['settings'])} />;
+    return <AppShell state={state} dispatch={dispatch} registry={registry} hiddenPages={new Set(['settings', ...(options.hiddenPages ?? [])])} />;
   };
   const view = render(
     <GuiCapabilitiesProvider value={capabilities}>

@@ -10,7 +10,7 @@
  */
 import type { ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
-import { Button, EmptyState, ErrorState, LoadingState, Tabs } from '../../../../components/primitives';
+import { Button, EmptyState, ErrorState, LoadingState, Notice, Tabs } from '../../../../components/primitives';
 import { ShellPage } from '../../../../components/shell';
 import type { AvatarPorts } from '../../../avatar';
 import { InviteDialog } from '../dialogs/InviteDialog';
@@ -99,6 +99,11 @@ function Body({ controller }: { readonly controller: OrgOverviewController }): R
     default:
       return (
         <>
+          {model.error !== null ? (
+            <Notice tone="danger" title="组织读取失败" action={{ label: '重新读取', onClick: controller.onRetry }}>
+              {model.error}
+            </Notice>
+          ) : null}
           <Tabs
             label="组织页签"
             value={model.tab}

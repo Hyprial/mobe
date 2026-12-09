@@ -11,6 +11,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Dialog, Field, Notice } from '../../../../components/primitives';
 import { useOrgDomain } from '../domain/context';
+import { ORG_COPY } from '../domain/copy';
 import type { OrgSummary } from '../domain/types';
 import { validateOrgName } from '../domain/validation';
 import './org-dialogs.css';
@@ -60,6 +61,8 @@ export function NewSubOrgDialog({ parentId, parentName, onCreated, onClose }: Ne
         else if (result.code === 'AUTHORITY_REQUIRED') setOutcome({ tone: 'danger', text: SUB_ORG_AUTHORITY_REQUIRED });
         else setOutcome({ tone: 'danger', text: `新建子组织未完成：${result.message}` });
       }
+    } catch {
+      if (alive.current) setOutcome({ tone: 'warning', text: ORG_COPY.createUnknown });
     } finally {
       inFlight.current = false;
       if (alive.current) setBusy(false);

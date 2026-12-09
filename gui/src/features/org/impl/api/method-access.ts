@@ -36,7 +36,7 @@ const CATALOG_METHODS: Readonly<Partial<Record<OrgGuardKey, readonly string[]>>>
 const TAB_READS: Readonly<Partial<Record<OrgTab, readonly (readonly string[])[]>>> = {
   members: [['orgfs.members'], ['org.network']],
   machines: [['org.network']],
-  files: [['orgfs.spaces', 'orgfs.ls', 'orgfs.read']],
+  files: [['orgfs.spaces', 'orgfs.ls']],
 };
 
 const LIVE_UNPROVIDED_TABS: ReadonlySet<OrgTab> = new Set<OrgTab>(['topology', 'stats']);

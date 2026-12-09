@@ -61,7 +61,6 @@ const DETAIL_METHODS = [
   'orgfs.members',
   'orgfs.status',
   'orgfs.ls',
-  'orgfs.trash',
 ];
 
 const LIST_RESULT = {
@@ -146,7 +145,6 @@ describe('org live source', () => {
       { method: 'orgfs.members', params: { spaceId: 'space-team' } },
       { method: 'orgfs.status', params: { spaceId: 'space-team' } },
       { method: 'orgfs.ls', params: { spaceId: 'space-team', recursive: true } },
-      { method: 'orgfs.trash', params: { spaceId: 'space-team' } },
     ]);
   });
 
@@ -431,14 +429,15 @@ describe('org live source', () => {
     expect(store.get().orgs).toBeNull();
   });
 
-  it('keeps the previous current org while it is still listed', async () => {
-    const source = createOrgLiveSourceForPort(fakePort(() => LIST_RESULT));
+  it('falls back to the first org when the daemon marks no current org', async () => {
+    const rows = { ...LIST_RESULT, orgs: LIST_RESULT.orgs.map((org) => ({ ...org, current: false })) };
+    const source = createOrgLiveSourceForPort(fakePort(() => rows));
     const store = memoryStore({ ...source.initial, currentOrgId: 'group-acme-lab' });
     await source.createGateway(store).refresh(null);
-    expect(store.get().currentOrgId).toBe('group-acme-lab');
+    expect(store.get().currentOrgId).toBe(rows.orgs[0].org);
   });
 
-  it('uses daemon current only for the initial browser selection', async () => {
+  it('keeps daemon current when refreshing a different viewed org', async () => {
     const rows = {
       orgs: [
         { org: 'group-team', spaceId: 'space-team', role: 'member', devices: 2, state: 'active', kind: 'work', current: false },
@@ -452,9 +451,12 @@ describe('org live source', () => {
     expect(store.get().orgs?.map((org) => org.kind)).toEqual(['work', 'work']);
     expect(store.get().currentOrgId).toBe('group-acme');
 
-    store.update((snapshot) => ({ ...snapshot, currentOrgId: 'group-team' }));
-    await source.createGateway(store).refresh(null);
-    expect(store.get().currentOrgId).toBe('group-team');
+    const gateway = source.createGateway(store);
+    await gateway.refresh('group-team');
+    expect(store.get().details['group-team']).toBeDefined();
+    expect(store.get().currentOrgId).toBe('group-acme');
+    await gateway.refresh(null);
+    expect(store.get().currentOrgId).toBe('group-acme');
   });
 
   it('loads shared Agent organization visibility from targets', async () => {

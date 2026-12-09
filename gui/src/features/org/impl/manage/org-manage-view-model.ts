@@ -40,7 +40,7 @@ export type OrgManageSheet =
 export interface MemberSheetModel {
   readonly person: PersonRow;
   readonly role: string;
-  readonly devices: readonly string[] | null;
+  readonly devices: readonly { readonly id: string; readonly label: string }[] | null;
   readonly removable: boolean;
   readonly subSeat: boolean;
 }
@@ -103,37 +103,35 @@ function emptyModel(status: OrgOverviewStatus, error: string | null, org: Overvi
   };
 }
 
-function deviceLabels(person: OrgPerson, machines: readonly OrgMachineRecord[] | null): readonly string[] | null {
+function deviceRows(person: OrgPerson, machines: readonly OrgMachineRecord[] | null): MemberSheetModel['devices'] {
   if (machines === null) return null;
   return person.machineIds.map((id) => {
     const machine = machines.find((row) => row.id === id);
-    return machine ? `${machine.hostname} · ${MACHINE_STATUS_LABELS[machine.status]}` : id;
+    return { id, label: machine ? `${machine.hostname} · ${MACHINE_STATUS_LABELS[machine.status]}` : id };
   });
 }
 
 export function orgManageModel(input: OrgManageInput): OrgManageModel {
   const { snapshot, viewedId, offers } = input;
   const orgs = snapshot.orgs;
-  if (orgs === null) {
-    return snapshot.status === 'error'
-      ? emptyModel('error', snapshot.readError ?? ORG_COPY.unknown, null)
-      : emptyModel('loading', null, null);
-  }
+  const listError = snapshot.status === 'error' ? snapshot.readError ?? ORG_COPY.unknown : null;
+  if (orgs === null) return listError === null ? emptyModel('loading', null, null) : emptyModel('error', listError, null);
   const summary = viewedId === null ? undefined : orgs.find((row) => row.id === viewedId);
-  if (!summary && snapshot.status === 'error') return emptyModel('error', snapshot.readError ?? ORG_COPY.unknown, null);
+  if (!summary && listError !== null) return emptyModel('error', listError, null);
   if (orgs.length === 0 || viewedId === null) return emptyModel('empty', null, null);
   if (!summary) return emptyModel('missing', null, null);
   const chain = ancestry(orgs, summary);
   const owner = summary.role === 'owner';
+  const detail = snapshot.details[summary.id];
   const org: OverviewOrg = {
     id: summary.id,
     name: summary.name,
-    path: `/${chain.map((row) => row.name).join('/')}`,
+    path: `/${detail?.spaces?.[0]?.name ?? summary.id}`,
     owner,
   };
-  const detail = snapshot.details[summary.id];
   if (detail === undefined) {
-    return input.detailError === null ? emptyModel('loading', null, org) : emptyModel('error', input.detailError, org);
+    const error = listError ?? input.detailError;
+    return error === null ? emptyModel('loading', null, org) : emptyModel('error', error, org);
   }
 
   const isSub = chain.length > 1;
@@ -150,7 +148,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
     ? {
         person: personRow(person),
         role: person.role === 'owner' ? '所有者' : '成员',
-        devices: deviceLabels(person, detail.machines),
+        devices: deviceRows(person, detail.machines),
         removable: owner && offers.remove && !person.isMe,
         subSeat: isSub,
       }
@@ -168,7 +166,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
 
   return {
     status: 'ready',
-    error: null,
+    error: listError,
     org,
     ownerLabel: owner ? '我' : '未确认',
     isSub,

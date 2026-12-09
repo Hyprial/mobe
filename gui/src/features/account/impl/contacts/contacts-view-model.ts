@@ -135,7 +135,8 @@ function membersGroup(input: ContactsOrgInput, names: ReadonlyMap<string, string
     orgName,
   });
   if (input.status === 'unwired') return group('unavailable');
-  if (input.orgs === null) return input.status === 'error' ? group('error', input.readError ?? CONTACTS_UNKNOWN) : group('loading');
+  if (orgName === null && input.status === 'error') return group('error', input.readError ?? CONTACTS_UNKNOWN);
+  if (input.orgs === null) return group('loading');
   if (input.orgs.length === 0 || input.viewedId === null) return group('no-org');
   if (input.detailError !== null) return group('error', input.detailError);
   if (input.detail === undefined) return group('loading');

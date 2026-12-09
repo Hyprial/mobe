@@ -7,7 +7,7 @@ import { useOrgDomain } from '../domain/context';
 import { findOrg, orgDisplayName, sortOrgs } from '../domain/selectors';
 import type { MigrationTicket, OrgResult } from '../domain/types';
 import { OrgDialog } from '../workspace/OrgDialog';
-import { MigrationPlanView, MigrationProgressView } from '../workspace/MigrationPlanView';
+import { MigrationPlanView, MigrationProgressView } from '../dialogs/MigrationPlanView';
 import { resultMessage } from '../workspace/api';
 import { useBusy } from '../workspace/controls';
 import { agentOrgs } from './agent-org';

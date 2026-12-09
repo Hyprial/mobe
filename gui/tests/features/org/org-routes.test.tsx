@@ -12,7 +12,7 @@ import {
   orgPortDouble,
   renderOrgShell,
   sidebar,
-} from '../../support/org-shell-harness';
+} from '../../support/org/shell-harness';
 
 const panelModule: RouteModule = {
   id: 'agents',
@@ -59,13 +59,21 @@ async function panelFor(subject: ObjectPanelSubject): Promise<HTMLElement> {
 }
 
 describe('the organisation route module', () => {
-  it('hides the organisation page while the source is unwired', async () => {
+  it.each(['org', 'org-manage'] as const)('hides the %s page while the source is unwired', async (page) => {
     await renderOrgShell(directory(), { capabilities: { orgSource: undefined } });
 
-    act(() => harnessShell().navigate({ page: 'org' }));
+    act(() => harnessShell().navigate({ page }));
 
-    await waitFor(() => expect(harnessRoute()?.page).toBe('org'));
-    expect(document.querySelector('[data-shell-page]')?.getAttribute('data-shell-page')).not.toBe('org');
+    await waitFor(() => expect(harnessRoute()?.page).toBe(page));
+    expect(document.querySelector('[data-shell-page]')?.getAttribute('data-shell-page')).toBe('settings');
+  });
+
+  it('does not offer management from the switcher when the page is hidden', async () => {
+    await renderOrgShell(directory(), { hiddenPages: ['org-manage'] });
+    fireEvent.click(await within(sidebar()).findByRole('button', { name: '当前组织，点击切换' }));
+    const switcher = screen.getByRole('group', { name: '切换组织' });
+    expect(within(switcher).getByRole('button', { name: 'acme' })).toBeInTheDocument();
+    expect(within(switcher).queryByRole('button', { name: '管理 acme' })).toBeNull();
   });
 });
 

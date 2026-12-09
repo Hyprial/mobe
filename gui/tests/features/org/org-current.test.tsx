@@ -12,7 +12,7 @@ import {
   renderOrgShell,
   sidebar,
   type OrgRow,
-} from '../../support/org-shell-harness';
+} from '../../support/org/shell-harness';
 
 const TREE: readonly OrgRow[] = [
   { org: 'group-acme', role: 'owner', current: true },

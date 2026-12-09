@@ -121,6 +121,7 @@ describe('accountOrgLine', () => {
 
   it('says there is no organisation only for a read empty list', () => {
     expect(accountOrgLine(ready({ orgs: [], currentOrgId: null }), null)).toBe('还没有组织');
+    expect(accountOrgLine(ready({ orgs: [], currentOrgId: null, status: 'error', readError: 'read failed' }), null)).toBe('组织读取失败');
   });
 
   it('draws no line while unwired, loading without a list, or failed without a list', () => {

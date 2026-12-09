@@ -12,7 +12,7 @@ import {
   orgPortDouble,
   renderOrgShell,
   type OrgHandler,
-} from '../../support/org-shell-harness';
+} from '../../support/org/shell-harness';
 import { orgBackendFor } from '../../support/org-backend';
 
 const LINK = 'https://hyprial.ai/join#v2.secret-token';

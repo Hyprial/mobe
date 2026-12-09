@@ -155,7 +155,6 @@ const DETAIL_METHODS = [
   'orgfs.members',
   'orgfs.status',
   'orgfs.ls',
-  'orgfs.trash',
 ];
 
 function localClock(iso: string): string {

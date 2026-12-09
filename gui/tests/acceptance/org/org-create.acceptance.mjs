@@ -128,7 +128,7 @@ test('org-create: the pill creates an organisation, the page shows it, and a sec
     const main = mainArea(page);
     await main.getByRole('heading', { level: 1, name: unique, exact: true }).waitFor();
     assert.equal(await shellPage(page), 'org');
-    await main.getByText(`OrgFS 空间 · /${unique}`).waitFor();
+    await main.getByText(`OrgFS 空间 · /group-${unique}`).waitFor();
     await waitFor(async () => (await sidebarPill(page).getAttribute('aria-label')) === '当前组织，点击切换', 'pill shows the organisation', 10_000);
     assert.match(await sidebarPill(page).innerText(), new RegExp(unique));
     assert.deepEqual(await orgTabNames(page), ORG_TABS);
