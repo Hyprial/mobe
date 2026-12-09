@@ -73,7 +73,7 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
     await openOrganisation(page, 'overview');
     await main.getByRole('heading', { level: 1, name: unique, exact: true }).waitFor();
     await main.getByText(`OrgFS 空间 · /group-${unique}`).waitFor();
-    assert.deepEqual(await orgTabNames(page), ['概览', '成员', '子组织', '机器', '文件']);
+    assert.deepEqual(await orgTabNames(page), ['概览', '成员', '子组织', '机器', '文件', '邀请']);
 
     const members = await tabPanel(page, 'members');
     await members.getByText(account).waitFor();

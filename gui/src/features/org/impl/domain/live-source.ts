@@ -348,11 +348,10 @@ function detailFor(
 }
 
 export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAccess): OrgDomainSource {
-  const retiredInviteForm = { code: 'GUI_CAPABILITY_UNAVAILABLE', source: 'org.invite' };
   return {
     initial: { ...UNWIRED_SNAPSHOT, status: 'loading' },
     autoload: true,
-    refusal: (method) => orgMethodRefusal(access, method) ?? (method === 'createInvite' ? retiredInviteForm : null),
+    refusal: (method) => orgMethodRefusal(access, method),
     tabRefusal: (tab) => orgTabRefusal(access, tab),
     provides: orgTabProvided,
     createGateway(store: OrgStore): OrgGateway {
@@ -586,8 +585,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           await refresh(null);
           return { kind: 'ok', value: undefined };
         },
-        async createInvite(orgId, account) {
-          if (account !== undefined) return { kind: 'unavailable', refusal: retiredInviteForm };
+        async createInvite(orgId) {
           try {
             return { kind: 'ok', value: await api.invite(orgId) };
           } catch (error) {

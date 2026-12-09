@@ -232,7 +232,6 @@ describe('org lifecycle request adapter', () => {
       link: INVITE_RESULT.link,
       joinCommand: INVITE_RESULT.command,
       expiresAt: localClock(INVITE_RESULT.expiresAt),
-      shortLink: null,
     });
   });
 
@@ -433,19 +432,6 @@ describe('org lifecycle live source', () => {
     expect(port.calls).toHaveLength(1);
   });
 
-  it('refuses the retired account form without requesting an unbound invitation', async () => {
-    const port = fakePort(() => INVITE_RESULT);
-    const source = createOrgLiveSourceForPort(port);
-    const refusal = { code: 'GUI_CAPABILITY_UNAVAILABLE', source: 'org.invite' };
-
-    expect(source.refusal?.('createInvite')).toEqual(refusal);
-    const result = await source
-      .createGateway(memoryStore(source.initial))
-      .createInvite('group-mobe-dev', 'user:bob@example');
-    expect(result).toEqual({ kind: 'unavailable', refusal });
-    expect(port.calls).toEqual([]);
-  });
-
   it('adapts the unbound invite contract once and keeps the link out of storage and the URL', async () => {
     const port = fakePort(() => INVITE_RESULT);
     const source = createOrgLiveSourceForPort(port);
@@ -464,7 +450,6 @@ describe('org lifecycle live source', () => {
       link: INVITE_RESULT.link,
       joinCommand: INVITE_RESULT.command,
       expiresAt: localClock(INVITE_RESULT.expiresAt),
-      shortLink: null,
     });
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);

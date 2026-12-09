@@ -274,11 +274,10 @@ describe('a refusal is decided before anything opens', () => {
     await user.click(await screen.findByRole('button', { name: '邀请成员' }));
     await user.click(screen.getByRole('button', { name: '生成邀请链接' }));
     const dialog = await screen.findByRole('dialog', { name: /^邀请成员加入/ });
-    await user.type(within(dialog).getByRole('textbox', { name: '对方账号' }), 'user:new');
     await user.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
 
     await waitFor(() => expectUnavailableToast('生成邀请链接暂不可用。'));
-    expect(within(dialog).getByRole('textbox', { name: '对方账号' })).toHaveValue('user:new');
+    expect(dialog).toBeVisible();
     expect(screen.queryByRole('dialog', { name: '邀请链接已生成' })).toBeNull();
   });
 
