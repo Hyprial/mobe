@@ -19,7 +19,7 @@
 
 | ID | 任务 | 现状 | 完成标准 | 依赖 |
 |---|---|---|---|---|
-| INT-1 | 合 P3 #532 到 `intg/gui-rework` | PR OPEN，MERGEABLE/CLEAN，review 未定 | #532 合入 intg，intg 上 org/contacts 不再是旧页面 | linyilun/owner |
+| INT-1 | 合 P3 #532 到 `intg/gui-rework` | **已合**（2026-12-09） | intg 上 org/contacts 已是新页面 | linyilun/owner |
 | INT-2 | 给 P1 开 PR 并合入 intg | `feat/gui-rework-p1` @ `83a698a39b`，无 PR | P1 合入，intg 对话页换成 ChatView | linyilun |
 | INT-3 | 给 P2 开 PR 并合入 intg | `feat/gui-rework-p2` @ `5eda1ed569`，无 PR | P2 合入，intg Agent 页面不再是 placeholder | linyilun |
 | INT-4 | 把 `dev@cebd9156a` 同步进 intg | intg 基于 `8096ec97f`，落后 150 个提交 | 同步提交；`gui/` 10 个、`contract/` 28 个差异文件处理完；`session.turn.refresh` 按 dev 删除；OpenAPI/client/contract.generated 重生成 | INT-1..3 |

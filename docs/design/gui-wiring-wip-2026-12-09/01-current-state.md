@@ -16,8 +16,8 @@
 | P2 Agent | Agent 新建/编辑、cell 四页签、对象面板、头像页 | `feat/gui-rework-p2` @ `5eda1ed569` | **无 PR** |
 | P3 组织/通讯录 | 组织胶囊/切换、加入/创建、概览、管理、子组织、通讯录 | #532 @ `fa7ab56b6d` | **OPEN**，MERGEABLE/CLEAN |
 
-- `intg/gui-rework` 停在 `181c99b6b`（#509 之后），比 `dev@9234509d2` 落后 168 个提交；两边自 `8096ec97f` 分叉，`intg` 领先 90 个提交。
-- P1/P2/P3 都基于 `181c99b6b`，分别领先 13/14/20 个提交，都是 0 behind。
+- `intg/gui-rework` 在 #532 之后到 `1246bbfe2`，比 `dev@421bf6c28` 落后 170 个提交；两边自 `8096ec97f` 分叉，`intg` 领先 111 个提交。
+- P3 #532 已合入 intg；P1 @ `83a698a39b`、P2 @ `8a8899e2e` 仍未合，分别领先旧 intg 基线 13/14 个提交。
 - P1/P2/P3 自己的页面已经没有 `PlaceholderPage`：P1 的 `conversations.tsx`、P2 的 `agents.tsx`、P3 的 `org.tsx` 都换成真实视图/控制器。其他片的页面仍是旧页面或 placeholder，这是分片开发的结果，不是缺口。
 - `dev` 上没有新 GUI；`dev` 的 `gui/src` 仍是旧 GUI（P1–P3 的改动只在各自分支）。
 
@@ -33,8 +33,8 @@
 
 | 对象 | MethodSpec | HTTP `/daemon/request/<method>` | IPC-only |
 |---|---:|---:|---:|
-| `dev@9234509d2` | 187 | 127 | 60 |
-| `intg/gui-rework@181c99b6b` | 221 | 160 | 61 |
+| `dev@421bf6c28` | 187 | 127 | 60 |
+| `intg/gui-rework@1246bbfe2` | 221 | 160 | 61 |
 | P1/P2/P3 分支 | 221 | 160 | 61 |
 
 `intg` 的 221 = `dev` 的 187 + 33 个 declared-only + `session.turn.refresh`。后者在 `dev` 已删除、在 `intg` 尚未同步；同步后预期 220（160 HTTP + 60 IPC）。

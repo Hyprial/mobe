@@ -12,7 +12,7 @@
 
 - **jjkysy 现在可做**：TST-1/2/4 验收测试修复、ACC 验收矩阵脚本、wheel 冒烟、WIR-4 legacy 去向审计与删除、declared-only 页面核对、TST-5 GUI unit 进 CI。
 - **留在 GUI 重构线**：`agent.start` 错误文案与 Agent 模型绑定（P2）、组织邀请与通讯录含 WIR-1（P3）、对话端口（P1）、dev→intg 同步。
-- **合并顺序**：#532 合入 intg → dev→intg 同步（Allen 实测 9 处冲突，不是 3 处）→ 重构 P1/P2 开 PR。jjkysy 的 dev-based 改动独立 PR，不互等。
+- **合并顺序**：P3 #532 已合 intg → dev→intg 同步（Allen 实测 9 处冲突，不是 3 处）→ 重构 P1/P2 开 PR。jjkysy 的 dev-based 改动独立 PR，不互等。
 
 ## 2. 我们的范围
 
@@ -117,7 +117,7 @@ export TASKRC="$KANBAN_STAGE_RC" TASKDATA="$KANBAN_DATA_DIR"
 
 ## 7. 已知风险
 
-- P1–P3 未合入；intg 同步 dev 有 9 处冲突；我们的 intg-based PR 要 rebase。
+- P3 #532 已合 intg；P1/P2 未合；intg 同步 dev 有 9 处冲突；我们的 intg-based PR 要 rebase。
 - `agent.start` 文案在 GUI 重构线，GUI07 依赖它。
 - 登录（真实 auth）与 provider（Magpie）可能 BLOCKED；不阻塞其他验收。
 - GUI unit 进 CI 可能暴露更多存量失败，按 PR 逐个修，不把 CI job 做成 continue-on-error。
