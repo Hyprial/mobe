@@ -11,6 +11,9 @@
  *   A control that opens a chat (the Agent detail's 开始对话) asks `usePageAvailable('chat')` and is absent when
  *   no composition can start a conversation.
  * - P1 owns this file from here: search popover, group/person panels, mobe card and recents go here.
+ * - (P1, 2026-12-09; P1-plan §2.7) The connected chat page gets the shell route and `navigate`: the route names
+ *   the open conversation and in-page selections navigate. The sidebar recents slot lists the same shared
+ *   controller's conversations; selecting a row navigates to `chat.conversationId`.
  */
 import { PlaceholderPage } from '../../components/shell';
 import { MessageSessionsSection } from '../../features/chat-channels';
@@ -18,10 +21,12 @@ import { accessRefusal } from '../../client';
 import { ChatPage } from '../../pages/ChatPage';
 import { ConnectedChatPage } from '../../pages/ConnectedChatPage';
 import { LiveChatPage } from '../../pages/live';
+import { ConnectedRecents } from '../../features/chat';
+import type { ChatRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
 import { defineRouteModule, type AvailabilityContext, type RouteContext } from './types';
 
-function LegacyChat({ ctx }: { readonly ctx: RouteContext<undefined> }) {
+function LegacyChat({ ctx, route }: { readonly ctx: RouteContext<undefined>; readonly route: ChatRoute }) {
   const { capabilities, state, dispatch, composition } = ctx;
   const { connected, live, chatContract } = composition.chat;
   const contactsShown = usePageAvailable('contacts');
@@ -40,6 +45,8 @@ function LegacyChat({ ctx }: { readonly ctx: RouteContext<undefined> }) {
         initialTargetId={state.chatIntentTargetId}
         openedTargetIds={state.openedChatTargetIds}
         onIntentConsumed={() => dispatch({ type: 'clear-chat-intent' })}
+        route={route}
+        onNavigate={ctx.shell.navigate}
       />
     );
   }
@@ -59,6 +66,21 @@ function LegacyChat({ ctx }: { readonly ctx: RouteContext<undefined> }) {
   return <ChatPage state={state} dispatch={dispatch} />;
 }
 
+function Recents({ ctx }: { readonly ctx: RouteContext<undefined> }) {
+  const { shell, capabilities, composition } = ctx;
+  const newShown = usePageAvailable('chat-new');
+  if (!composition.chat.connected) return null;
+  const selectedId = shell.route.page === 'chat' ? shell.route.conversationId ?? null : null;
+  return (
+    <ConnectedRecents
+      capabilities={capabilities}
+      selectedId={selectedId}
+      onOpen={conversationId => shell.navigate({ page: 'chat', conversationId })}
+      onNew={newShown ? () => shell.navigate({ page: 'chat-new' }) : undefined}
+    />
+  );
+}
+
 function useChatEntryAvailable({ capabilities, composition }: AvailabilityContext<undefined>): boolean {
   return composition.chat.connected
     ? capabilities.chatTargets !== undefined || capabilities.messageRead !== undefined
@@ -68,7 +90,7 @@ function useChatEntryAvailable({ capabilities, composition }: AvailabilityContex
 export const conversationsModule = defineRouteModule<undefined>({
   id: 'conversations',
   pages: {
-    chat: (ctx) => <LegacyChat ctx={ctx} />,
+    chat: (ctx) => <LegacyChat ctx={ctx} route={ctx.route} />,
     'chat-new': () => <PlaceholderPage title="新对话" />,
     'group-new': () => <PlaceholderPage title="新建群聊" />,
   },
@@ -77,5 +99,9 @@ export const conversationsModule = defineRouteModule<undefined>({
     chat: useChatEntryAvailable,
     'chat-new': () => false,
     'group-new': () => false,
+  },
+
+  sidebar: {
+    recents: (ctx) => <Recents ctx={ctx} />,
   },
 });

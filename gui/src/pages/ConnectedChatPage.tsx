@@ -19,6 +19,12 @@
   message can start a conversation. Target directory failures show
   the wire code and request id; an unknown send keeps the recovery key and its
   manual lookup button, and never resends.
+- GUI rework P1 (2026-12-09; P1-plan §2.7): the controller is the connection's shared one, so the sidebar recent
+  list and this page never read the directory twice. Given the shell route, the route names the open
+  conversation and the page follows it; a selection made in the page navigates once and the route it leaves is
+  not re-applied while that navigation is on its way. A route that only names a target moves to the
+  conversation's document id once one is known. The landing route closes the open conversation. Without a route
+  the old intent selection is kept for compositions that pass none.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -51,11 +57,19 @@ import {
   type SingleAgentChatSendTarget,
   historyNotice,
   mergeGroupDisplayedMessages,
-  useConnectedChat,
+  type ConnectedChatController,
   useGroupAdmin,
   useGroupChat,
   useGroupSend,
 } from '../features/chat-channels';
+import {
+  chatRouteKey,
+  routeForTarget,
+  selectionForRoute,
+  useSharedConnectedChat,
+  type ChatRouteRef,
+} from '../features/chat';
+import type { ChatRoute } from '../state/routes';
 
 export interface ConnectedChatSendBinding {
   readonly api: ChatSendApi;
@@ -81,12 +95,17 @@ export function ConnectedChatPage({
   initialTargetId,
   openedTargetIds,
   onIntentConsumed,
+  route,
+  onNavigate,
 }: {
   readonly chatSend?: ConnectedChatSendBinding;
   readonly chatSendDirectory?: ConnectedChatSendDirectoryBinding;
   readonly initialTargetId?: string | null;
   readonly openedTargetIds?: readonly string[];
   readonly onIntentConsumed?: () => void;
+  /** The shell's chat route; when given, the route names the open conversation and selections navigate. */
+  readonly route?: ChatRouteRef;
+  readonly onNavigate?: (route: ChatRoute) => void;
 }) {
   const capabilities = useGuiCapabilities();
   if (chatSend) {
@@ -105,36 +124,50 @@ export function ConnectedChatPage({
         targets={chatSendDirectory.targets} />
     </section>;
   }
-  const { chatTargets, messageRead } = capabilities;
-  if (!chatTargets || !messageRead) return null;
   return (
-    <ConnectedChatWorkspace
-      ports={{ chatTargets, messageRead }}
+    <SharedChatWorkspace
+      capabilities={capabilities}
       initialTargetId={initialTargetId}
       openedTargetIds={openedTargetIds}
       onIntentConsumed={onIntentConsumed}
+      route={route}
+      onNavigate={onNavigate}
     />
   );
 }
 
-function ConnectedChatWorkspace({
-  ports,
-  initialTargetId,
-  openedTargetIds = [],
-  onIntentConsumed,
-}: {
-  readonly ports: { readonly chatTargets: NonNullable<GuiCapabilities['chatTargets']>; readonly messageRead: NonNullable<GuiCapabilities['messageRead']> };
+interface WorkspaceProps {
   readonly initialTargetId?: string | null;
   readonly openedTargetIds?: readonly string[];
   readonly onIntentConsumed?: () => void;
-}) {
-  const capabilities = useGuiCapabilities();
+  readonly route?: ChatRouteRef;
+  readonly onNavigate?: (route: ChatRoute) => void;
+}
+
+function SharedChatWorkspace({ capabilities, ...props }: WorkspaceProps & { readonly capabilities: GuiCapabilities }) {
   const notifyUnavailable = useNotifyUnavailable();
   const reporter = useRef(notifyUnavailable);
   reporter.current = notifyUnavailable;
   const reportUnavailable = useCallback<NonNullable<ConnectedChatPort['reportUnavailable']>>(
     (subject, detail) => reporter.current(subject, detail), []);
-  const controller = useConnectedChat(capabilities, ports, reportUnavailable);
+  const controller = useSharedConnectedChat(capabilities, reportUnavailable);
+  if (!controller) return null;
+  return <ConnectedChatWorkspace controller={controller} reportUnavailable={reportUnavailable} {...props} />;
+}
+
+function ConnectedChatWorkspace({
+  controller,
+  reportUnavailable,
+  initialTargetId,
+  openedTargetIds = [],
+  onIntentConsumed,
+  route,
+  onNavigate,
+}: WorkspaceProps & {
+  readonly controller: ConnectedChatController;
+  readonly reportUnavailable: NonNullable<ConnectedChatPort['reportUnavailable']>;
+}) {
+  const capabilities = useGuiCapabilities();
   const agentDirectory = useAgentDirectory(capabilities.agents);
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const refreshDirectory = useCallback(() => controller.refreshDirectory(), [controller]);
@@ -226,15 +259,81 @@ function ConnectedChatWorkspace({
   const [infoExpanded, setInfoExpanded] = useState(false);
   const handledIntent = useRef<string | null>(null);
 
+  const routed = route !== undefined;
+  const routeConversationId = route?.conversationId;
+  const routeTargetUri = route?.targetUri;
+  const appliedRoute = useRef<string | null>(null);
+  const leavingRoute = useRef<string | null>(null);
+  const currentRouteKey = chatRouteKey({ conversationId: routeConversationId, targetUri: routeTargetUri });
+  const groupIds = useMemo(() => mergedGroupHeads.map(group => group.conversationId), [mergedGroupHeads]);
+  const targetIds = useMemo(() => state.targets.map(target => target.id), [state.targets]);
+  const activeGroupId = groupState.activeGroupId;
+  const activeTargetId = state.activeTargetId;
+  const activeEntry = activeTargetId ? state.entries[activeTargetId] : undefined;
+
   useEffect(() => {
-    if (!initialTargetId || state.status !== 'ready') return;
+    if (!routed || state.status !== 'ready') return;
+    const ref = { conversationId: routeConversationId, targetUri: routeTargetUri };
+    const key = chatRouteKey(ref);
+    if (appliedRoute.current === key) {
+      leavingRoute.current = null;
+      return;
+    }
+    if (leavingRoute.current === key) return;
+    leavingRoute.current = null;
+    const selection = selectionForRoute(ref, { targetIds, sessions: state.sessions, groupIds });
+    if (selection.kind === 'unresolved') return;
+    appliedRoute.current = key;
+    if (selection.kind === 'none') {
+      controller.deselect();
+      groupController?.deselect();
+    } else if (selection.kind === 'group') {
+      if (activeGroupId !== selection.groupId) {
+        controller.deselect();
+        void groupController?.select(selection.groupId);
+      }
+    } else if (selection.kind === 'session') {
+      groupController?.deselect();
+      if (activeTargetId !== selection.peer || activeEntry?.conversationId !== selection.legacyId) {
+        controller.selectConversation(selection.peer, selection.legacyId);
+      }
+    } else {
+      groupController?.deselect();
+      if (activeTargetId !== selection.targetId) controller.select(selection.targetId);
+    }
+    if (initialTargetId) onIntentConsumed?.();
+  }, [routed, routeConversationId, routeTargetUri, state.status, state.sessions, targetIds, groupIds, controller,
+    groupController, activeGroupId, activeTargetId, activeEntry?.conversationId, initialTargetId, onIntentConsumed]);
+
+  useEffect(() => {
+    if (!routed || !onNavigate || state.status !== 'ready' || !activeTargetId || activeGroupId) return;
+    const ref = { conversationId: routeConversationId, targetUri: routeTargetUri };
+    const selection = selectionForRoute(ref, { targetIds, sessions: state.sessions, groupIds });
+    if (selection.kind !== 'target' || selection.targetId !== activeTargetId) return;
+    const next = routeForTarget(activeTargetId, activeEntry, state.sessions);
+    if (!next.conversationId || appliedRoute.current === chatRouteKey(next)) return;
+    leavingRoute.current = chatRouteKey(ref);
+    appliedRoute.current = chatRouteKey(next);
+    onNavigate(next);
+  }, [routed, onNavigate, routeConversationId, routeTargetUri, state.status, state.sessions, targetIds, groupIds,
+    activeTargetId, activeGroupId, activeEntry]);
+
+  function navigateTo(next: ChatRoute): void {
+    if (!routed || !onNavigate) return;
+    leavingRoute.current = currentRouteKey;
+    appliedRoute.current = chatRouteKey(next);
+    onNavigate(next);
+  }
+
+  useEffect(() => {
+    if (routed || !initialTargetId || state.status !== 'ready') return;
     if (handledIntent.current === initialTargetId) return;
     if (!state.targets.some((target) => target.id === initialTargetId)) return;
     handledIntent.current = initialTargetId;
     groupController?.deselect();
     controller.select(initialTargetId);
     onIntentConsumed?.();
-  }, [controller, groupController, initialTargetId, onIntentConsumed, state.status, state.targets]);
+  }, [routed, controller, groupController, initialTargetId, onIntentConsumed, state.status, state.targets]);
 
   const groupTargets: readonly SessionTarget[] = mergedGroupHeads.map((group) => ({
     id: group.conversationId,
@@ -347,7 +446,11 @@ function ConnectedChatWorkspace({
       {sessions.length > 1 && <>
         <label htmlFor="chat-conversation">会话</label>
         <Select id="chat-conversation" value={entry.conversationId ?? ''}
-          onValueChange={id => controller.selectConversation(active.id, id)}
+          onValueChange={id => {
+            controller.selectConversation(active.id, id);
+            const current = controller.getSnapshot();
+            navigateTo(routeForTarget(active.id, current.entries[active.id], current.sessions));
+          }}
           options={sessions.map((session, index) => ({ value: session.conversationId,
             label: `${index + 1} · ${new Date(session.lastMessageAtMs).toLocaleString()}` }))} />
       </>}
@@ -375,10 +478,13 @@ function ConnectedChatWorkspace({
       controller.deselect();
       groupAdmin?.clearHighlight(id);
       void groupController?.select(id);
+      navigateTo({ page: 'chat', conversationId: id });
       return;
     }
     groupController?.deselect();
     controller.select(id);
+    const current = controller.getSnapshot();
+    navigateTo(routeForTarget(id, current.entries[id], current.sessions));
   }
 
   function focusAfterRecovery(): void {

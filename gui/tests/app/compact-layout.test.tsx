@@ -93,10 +93,11 @@ describe('phone layout', () => {
     unmount();
   });
 
-  it('is the home screen while no slice supplies the recent list', () => {
-    expect(ROUTE_REGISTRY.sidebar.recents).toBeUndefined();
+  it('is the home screen while the recent list renders nothing', () => {
+    expect(ROUTE_REGISTRY.sidebar.recents).toBeDefined();
     stubViewport(390);
     const { container } = render(<PhoneHarness />);
+    expect(screen.queryByRole('navigation', { name: '最近对话' })).toBeNull();
     expect(container.querySelector('.app-frame')?.classList.contains('app-frame--home')).toBe(true);
   });
 
