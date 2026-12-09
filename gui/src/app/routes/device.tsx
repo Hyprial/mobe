@@ -9,7 +9,9 @@
  * - The device page exists for a signed-in account whose catalog serves at least one device read; its blocks hide
  *   by port. Signed out, or with no device read, the destination is absent and its route falls back. The four
  *   sections open only for this machine; a section named for another device, or whose port is absent, shows the
- *   device page.
+ *   device page. A route that names this machine by its id (a P5 deep link) is this machine: its section opens
+ *   once the device list confirms the id is current, and nothing is drawn while that list is read. Section rows
+ *   only exist for this machine, so they always navigate to the id-less section route (critic-509 M1, 2026-12-09).
  * - The devices popover declares `gatedBy: 'device'` (the shell's popover gate, P5 2026-12-09): its trigger is
  *   offered only while the device page is, so signed out or with no device read there is no trigger.
  * - 用户设置 is always available (the shell falls back to it), unconnected it offers only 外观.
@@ -50,6 +52,7 @@ import {
   DiagnosticsView,
   UpdatesView,
   createDeviceApis,
+  useCurrentDeviceMatch,
   useDeviceLabel,
   useDevicePageController,
   useDevicesController,
@@ -135,7 +138,7 @@ function DeviceOverview({ ctx, ports, route }: { readonly ctx: Ctx; readonly por
     deviceId,
     sections: sectionsOf(ctx, ports),
     ...(ctx.shell.beginTransition ? { beginTransition: ctx.shell.beginTransition } : {}),
-    onOpenSection: (section) => ctx.shell.navigate(deviceRoute(deviceId, section)),
+    onOpenSection: (section) => ctx.shell.navigate(deviceRoute(null, section)),
     onOpenAgent: (agentId) => ctx.shell.openPanel({ kind: 'agent', agentId }),
     onBackToDevices: () => ctx.shell.openPopover('devices'),
   });
@@ -148,9 +151,12 @@ function DeviceOverview({ ctx, ports, route }: { readonly ctx: Ctx; readonly por
 
 function DevicePageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: DeviceRoute }) {
   const ports = ctx.ports;
-  if (!ports) return null;
   const section = route.section;
-  const open = section && section !== 'overview' && !route.deviceId && sectionsOf(ctx, ports)[section] ? section : null;
+  const wanted = ports && section && section !== 'overview' && sectionsOf(ctx, ports)[section] ? section : null;
+  const match = useCurrentDeviceMatch(ports?.device, wanted ? route.deviceId ?? null : null);
+  if (!ports) return null;
+  if (wanted && match === 'reading') return null;
+  const open = match === 'current' ? wanted : null;
   if (!open) return <DeviceOverview key={route.deviceId ?? 'current'} ctx={ctx} ports={ports} route={route} />;
   return (
     <ShellPage title={SECTION_TITLES[open]} onBack={() => ctx.shell.navigate(deviceRoute(null))} backLabel="返回设备页">

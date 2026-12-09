@@ -10,7 +10,13 @@ export type {
 } from './impl/api/read-validators';
 export { DevicesPopoverView, type DevicesPopoverViewProps } from './impl/devices/DevicesPopoverView';
 export { toDevicesViewModel, type DevicesActions, type DevicesViewModel, type DeviceRowModel, type Presence } from './impl/devices/devices-view-model';
-export { useDeviceLabel, useDevicesController, useDevicesSource } from './impl/devices/use-devices-controller';
+export {
+  useCurrentDeviceMatch,
+  useDeviceLabel,
+  useDevicesController,
+  useDevicesSource,
+  type CurrentDeviceMatch,
+} from './impl/devices/use-devices-controller';
 export { DevicePageView, type DevicePageViewProps } from './impl/device-page/DevicePageView';
 export {
   toDevicePageViewModel,

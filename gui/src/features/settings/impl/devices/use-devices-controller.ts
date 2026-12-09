@@ -4,6 +4,9 @@
  * - With a device list port only that list is read. Without it the fallback reads daemon.status and agent.list
  *   side by side; each one that fails or is absent leaves its part of the subtitle out.
  * - The clock is read when the list arrives, so relative times are stable for one render of the popover.
+ * - A route may name this machine by its id (a P5 deep link does). useCurrentDeviceMatch reads the device list
+ *   only for such a route and says whether the id is the current device (critic-509 M1, 2026-12-09); without a
+ *   list, or when the list fails, the id is another device.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeviceApis } from '../api/device-apis';
@@ -67,6 +70,17 @@ export function useDevicesController(
     model: toDevicesViewModel(source, nowMs),
     actions: { onOpenDevice, onRetry: () => void retry() },
   };
+}
+
+export type CurrentDeviceMatch = 'current' | 'other' | 'reading';
+
+export function useCurrentDeviceMatch(apis: DeviceApis | undefined, deviceId: string | null): CurrentDeviceMatch {
+  const { source } = useDevicesSource(deviceId === null ? undefined : apis);
+  if (deviceId === null) return 'current';
+  if (source.kind === 'loading') return 'reading';
+  return source.kind === 'list' && source.devices.some((device) => device.current && device.deviceId === deviceId)
+    ? 'current'
+    : 'other';
 }
 
 export function useDeviceLabel(apis: DeviceApis | undefined): string | null {
