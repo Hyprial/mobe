@@ -402,6 +402,8 @@ function avatarToneOf(actor: string): ManagedAgentView['avatarTone'] {
   return AVATAR_TONES[sum % AVATAR_TONES.length];
 }
 
+export const UNKNOWN_AGENT_HOST = '未提供';
+
 function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
   const row = raw as Record<string, unknown>;
   const actor = asString(row.actor, '');
@@ -421,7 +423,7 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
     uri,
     displayName: asString(row.displayName, '').trim() || actor,
     owner: asString(row.owner, '') || '未提供',
-    host: asString(row.machine, '') || '未提供',
+    host: asString(row.machine, '') || UNKNOWN_AGENT_HOST,
     provider: asNullableString(row.provider),
     model: asNullableString(row.model),
     harness: asNullableString(row.harness),

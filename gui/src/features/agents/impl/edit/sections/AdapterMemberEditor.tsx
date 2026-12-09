@@ -17,14 +17,15 @@ export interface AdapterMemberEditorProps {
 
 export function AdapterMemberEditor({ editor, actions }: AdapterMemberEditorProps) {
   const id = useId();
-  const setRoute = actions.onSetRoute;
+  const { onSetAdapter, onRemoveMember, onSetRoute: setRoute } = actions;
+  if (!onSetAdapter || !onRemoveMember) return null;
   return (
     <Dialog
       open
       title={`平台接入 ${editor.ref}`}
       onClose={actions.onCloseEditor}
       actions={[
-        { label: '移除成员', variant: 'danger', onClick: () => actions.onRemoveMember(editor.ref) },
+        { label: '移除成员', variant: 'danger', onClick: () => onRemoveMember(editor.ref) },
         { label: '完成', variant: 'primary', onClick: actions.onCloseEditor },
       ]}
     >
@@ -35,7 +36,7 @@ export function AdapterMemberEditor({ editor, actions }: AdapterMemberEditorProp
             id={`${id}-adapter`}
             value={editor.adapterId ?? ''}
             options={editor.candidates.map((candidate) => ({ value: candidate.adapterId, label: candidate.name }))}
-            onValueChange={(value) => actions.onSetAdapter(editor.ref, value)}
+            onValueChange={(value) => onSetAdapter(editor.ref, value)}
           />
         ) : (
           <output id={`${id}-adapter`} className="agent-edit__value">没有空闲的平台接入</output>

@@ -6,10 +6,9 @@
  *   模型绑定清理 only when the preview carries `modelBindingCleanup`. The prototype's 「对话记录 保留」 row has no preview
  *   field, so the description says it instead.
  * - `ConfirmDialog` has two buttons. When the preview failed, the confirm button reads 「重新预览」 and reads it again.
- *   A preview past `expiresAt`, or a `PREVIEW_EXPIRED` answer, is read again and the dialog asks for a second
- *   confirmation; nothing is deleted on the stale operation.
- * - An unknown destroy outcome is not resent: the confirm button stays disabled and the text says the result is
- *   unknown. Every other failure shows the declared text and leaves the dialog open.
+ *   Local expiry, `PREVIEW_EXPIRED` and `PREVIEW_STALE` require a new preview and a second confirmation.
+ * - A missing settlement, an operation in progress, or incomplete model cleanup requires readback before another
+ *   confirmation. The dialog keeps confirmation disabled and shows the declared reason.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentDestroyPreviewResult } from '../../../../client/generated/types';
@@ -27,6 +26,16 @@ export interface DeleteAgentDialogProps {
 
 export const DELETE_DESCRIPTION = '删除前会先列出受影响的内容；对话记录留在 OrgFS 里。';
 export const PREVIEW_EXPIRED_TEXT = '预览已过期，已重新列出受影响的内容，请再确认一次。';
+const PREVIEW_STALE_TEXT = 'Agent 已发生变化，已重新列出受影响的内容，请再确认一次。';
+
+const DESTROY_REQUIRES_READBACK = new Set([
+  'AGENT_DESTROY_SETTLEMENT_UNKNOWN',
+  'LIFECYCLE_OPERATION_UNSETTLED',
+  'SUBMIT_OUTCOME_UNKNOWN',
+  'DOMAIN_COMMAND_TIMEOUT',
+  'OPERATION_IN_PROGRESS',
+  'MODEL_CONFIGURATION_INCOMPLETE',
+]);
 
 /** The rows a destroy preview lists, in the prototype's order. */
 export function destroyRows(preview: AgentDestroyPreviewResult): readonly { readonly label: string; readonly value: string }[] {
@@ -47,52 +56,65 @@ export function DeleteAgentDialog({ name, load, confirm, onDeleted, onCancel, no
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [settled, setSettled] = useState(false);
-  const active = useRef(true);
+  const locked = useRef(false);
+  const pending = useRef<symbol | null>(null);
+  const previewSeq = useRef(0);
 
-  const reload = useCallback(async (expired: boolean) => {
+  const reload = useCallback(async (notice: string | null) => {
+    const seq = ++previewSeq.current;
     setPreview(null);
     setError(null);
-    setNotice(expired ? PREVIEW_EXPIRED_TEXT : null);
+    setNotice(notice);
     try {
       const next = await load();
-      if (active.current) setPreview(next);
+      if (seq === previewSeq.current) setPreview(next);
     } catch (failure) {
-      if (active.current) setError(methodFailureMessage(DESTROY_DECLARED_ERROR_TEXT, toAgentRequestError(failure)).text);
+      if (seq === previewSeq.current) setError(methodFailureMessage(DESTROY_DECLARED_ERROR_TEXT, toAgentRequestError(failure)).text);
     }
   }, [load]);
 
   useEffect(() => {
-    active.current = true;
-    void reload(false);
-    return () => { active.current = false; };
+    setBusy(false);
+    void reload(null);
+    return () => {
+      previewSeq.current += 1;
+      pending.current = null;
+    };
   }, [reload]);
 
   async function execute() {
-    if (!preview) {
-      if (error && !settled) await reload(false);
-      return;
-    }
-    if (busy || settled) return;
-    if (now() >= preview.expiresAt) {
-      await reload(true);
-      return;
-    }
+    if (pending.current !== null || locked.current || (!preview && error === null)) return;
+    const attempt = Symbol();
+    pending.current = attempt;
     setBusy(true);
     try {
+      if (!preview || now() >= preview.expiresAt) {
+        await reload(preview ? PREVIEW_EXPIRED_TEXT : null);
+        return;
+      }
       await confirm(preview.operationId);
-      if (active.current) onDeleted();
+      if (pending.current !== attempt) return;
+      locked.current = true;
+      setSettled(true);
+      onDeleted();
     } catch (failure) {
+      if (pending.current !== attempt) return;
       const request = toAgentRequestError(failure);
-      if (!active.current) return;
-      if (request.code === 'PREVIEW_EXPIRED') {
-        await reload(true);
+      if (request.code === 'PREVIEW_EXPIRED' || request.code === 'PREVIEW_STALE') {
+        await reload(request.code === 'PREVIEW_EXPIRED' ? PREVIEW_EXPIRED_TEXT : PREVIEW_STALE_TEXT);
         return;
       }
       const message = methodFailureMessage(DESTROY_DECLARED_ERROR_TEXT, request);
-      if (message.dispatch === 'unknown') setSettled(true);
+      if (message.dispatch === 'unknown' || DESTROY_REQUIRES_READBACK.has(request.code)) {
+        locked.current = true;
+        setSettled(true);
+      }
       setError(message.text);
     } finally {
-      if (active.current) setBusy(false);
+      if (pending.current === attempt) {
+        pending.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -106,7 +128,7 @@ export function DeleteAgentDialog({ name, load, confirm, onDeleted, onCancel, no
       busy={busy}
       confirmDisabled={settled || (!preview && !retryPreview)}
       onConfirm={() => void execute()}
-      onCancel={() => { if (!busy) onCancel(); }}
+      onCancel={() => { if (pending.current === null) onCancel(); }}
       body={(
         <div className="agent-panel__destroy">
           <p>{DELETE_DESCRIPTION}</p>

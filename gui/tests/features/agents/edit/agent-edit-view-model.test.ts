@@ -11,14 +11,14 @@ import {
   runtimeOf,
   type AgentEditSource,
   type CellSnapshot,
-} from '../../../src/features/agents/impl/edit/agent-edit-view-model';
+} from '../../../../src/features/agents/impl/edit/agent-edit-view-model';
 import {
   draftFromCell,
   emptyDraft,
   removeMember,
   setResponsibility,
   type CellDocument,
-} from '../../../src/features/agents/impl/edit/cell-draft';
+} from '../../../../src/features/agents/impl/edit/cell-draft';
 
 function cell(): CellDocument {
   return {

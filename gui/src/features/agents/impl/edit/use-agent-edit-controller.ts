@@ -13,10 +13,12 @@
  *   `agent.cell.update` with the full params and renames only when the name changed. The success toast names the new
  *   stored `revision`: in the contract example `appliedRevision` is the revision the runtime applied (the old one), so
  *   the plan's 「r<appliedRevision>」 would repeat the base revision the review sheet already showed.
- * - A revision conflict keeps the draft, toasts the daemon's revision with a 刷新 action and puts the sheet in its
- *   conflict state. The toast action calls the current refresh through a ref, never a closure from the failed attempt.
- *   An unknown outcome is not resent; 刷新 treats a cell at expected+1 whose content equals the draft as published, and
- *   anything else like a conflict (rebase, back to the review sheet). `USER_AGENT_IMMUTABLE` makes structure read-only.
+ * - A revision conflict keeps the draft, warns with the daemon's revision and a 刷新 action, and puts the sheet in its
+ *   conflict state. The action calls the current refresh through a ref. Create refusals use error notices and partial
+ *   success uses a warning, so neither receives the shell's success badge.
+ *   A cell at expected+1 whose content equals the draft confirms the cell write. Other readbacks rebase onto the new
+ *   cell and list overlapping changes in the review. Unsettled renames require a fresh directory row before retry.
+ *   A refused rename keeps the draft name and any acknowledged cell revision. `USER_AGENT_IMMUTABLE` makes structure read-only.
  * - Create sends the typed name as `name` and the work directory (C5 `displayName` has not landed; BLOCKED on C5). When
  *   the draft holds members, connections or a responsibility, it then reads the new cell and publishes the draft against
  *   it; the avatar draft is saved by the composition. A failure in either step moves the draft to the new agent's key and
@@ -36,7 +38,7 @@ import type {
   AgentCellUpdateResult,
 } from '../../../../client/generated/types';
 import type { AgentEditTab, GuiRoute } from '../../../../state/routes';
-import type { AgentDirectoryRow } from '../api';
+import { UNKNOWN_AGENT_HOST, type AgentDirectoryRow } from '../api';
 import {
   CELL_GET_DECLARED_ERROR_TEXT,
   CREATE_DECLARED_ERROR_TEXT,
@@ -48,6 +50,7 @@ import {
   startFailureMessage,
   toAgentRequestError,
   type AgentRequestError,
+  type AgentStartOutcome,
 } from '../api/agent-writes';
 import {
   ADAPTER_ROLE,
@@ -57,10 +60,10 @@ import {
   draftFromCell,
   draftUnchanged,
   edges,
-  editConnection,
   emptyDraft,
   harnessRefs,
   rebaseDraft,
+  reviseConnection,
   removeConnection,
   removeMember,
   setAdapterRoute,
@@ -94,7 +97,7 @@ export interface AgentEditPorts {
   readonly cellUpdate?: (params: AgentCellUpdateParams) => Promise<AgentCellUpdateResult>;
   readonly create?: (input: { readonly name: string; readonly cwd: string | null }) => Promise<CreatedAgent>;
   readonly rename?: (name: string, displayName: string) => Promise<void>;
-  readonly start?: (name: string) => Promise<unknown>;
+  readonly start?: (name: string) => Promise<AgentStartOutcome>;
   readonly list?: () => Promise<readonly AgentDirectoryRow[]>;
   readonly adapters?: () => Promise<readonly AdapterInfo[]>;
   readonly routes?: (adapterId: string) => Promise<readonly string[]>;
@@ -138,8 +141,10 @@ interface EditState {
   readonly base: CellDocument | null;
   readonly snapshot: CellSnapshot | null;
   readonly draft: CellDraft;
+  readonly overlaps: readonly string[];
   readonly displayName: string;
   readonly baseDisplayName: string | null;
+  readonly pendingRename: string | null;
   readonly actor: string | null;
   readonly cwd: string;
   readonly startAfterCreate: boolean;
@@ -159,6 +164,17 @@ const IDLE: AgentEditPublish = { state: 'idle' };
 const NO_FREE_ADAPTER = '没有空闲的平台接入：每个接入只能绑给一个 Agent';
 const NEED_MORE_MEMBERS = '先在「成员」里再加一个 harness 成员或一个平台接入';
 const CELL_NOT_WRITTEN = '成员、连接与职责没有写入。';
+const EMPTY_NAME_TEXT = '名字不能为空，未发布改动。';
+const RENAME_UNKNOWN: AgentEditPublish = { state: 'unknown', message: RENAME_DECLARED_ERROR_TEXT.AGENT_ERROR };
+
+function directoryRow(rows: readonly AgentDirectoryRow[] | null, agentId: string): AgentDirectoryRow | null {
+  return rows?.find((row) => row.agentId === agentId || row.actor === agentId) ?? null;
+}
+
+function pendingName(state: EditState): string | null {
+  const name = state.displayName.trim();
+  return state.baseDisplayName !== null && name !== state.baseDisplayName ? name : null;
+}
 
 function initialState(mode: AgentEditMode, drafts: AgentDraftStore | undefined, canCreate: boolean): EditState {
   const stored = mode.kind === 'create' ? drafts?.get('create') : undefined;
@@ -169,8 +185,10 @@ function initialState(mode: AgentEditMode, drafts: AgentDraftStore | undefined, 
     base: null,
     snapshot: null,
     draft: stored?.draft ?? emptyDraft(),
+    overlaps: [],
     displayName: stored?.displayName ?? '',
     baseDisplayName: null,
+    pendingRename: null,
     actor: null,
     cwd: stored?.cwd ?? '',
     startAfterCreate: stored?.startAfterCreate ?? true,
@@ -199,7 +217,7 @@ function revisionConflict(error: AgentRequestError): number | null {
 
 function runStateOf(row: AgentDirectoryRow | null): string | null {
   if (row === null) return null;
-  if (row.runState.runtime === 'online') return row.host ? `运行中 · ${row.host}` : '运行中';
+  if (row.runState.runtime === 'online') return row.host && row.host !== UNKNOWN_AGENT_HOST ? `运行中 · ${row.host}` : '运行中';
   if (row.runState.runtime === 'offline') return '已停止';
   return null;
 }
@@ -222,6 +240,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
   const inputRef = useRef(input);
   inputRef.current = input;
   const loadSeq = useRef(0);
+  const active = useRef(false);
+  const refreshing = useRef<number | null>(null);
+  const publishing = useRef(false);
   const pendingExpected = useRef<number | null>(null);
   const requestedRoutes = useRef(new Set<string>());
   const refreshRef = useRef<() => void>(() => {});
@@ -235,7 +256,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
 
   const load = useCallback(async () => {
     const read = inputRef.current.ports;
-    if (agentId === null) return;
+    if (agentId === null || !active.current) return;
     if (!read?.cellGet) {
       patch({ status: 'unavailable' });
       return;
@@ -254,13 +275,13 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       return;
     }
     if (seq !== loadSeq.current) return;
-    const row = rows?.find((item) => item.agentId === agentId || item.actor === agentId) ?? null;
+    const row = directoryRow(rows, agentId);
     const stored = inputRef.current.drafts?.get(key);
-    const draft = stored
-      ? stored.base !== null && stored.base.revision === got.cell.revision
-        ? stored.draft
-        : rebaseDraft(stored.base ?? EMPTY_CELL, stored.draft, got.cell).draft
-      : draftFromCell(got.cell);
+    const rebased = stored && stored.base?.revision !== got.cell.revision
+      ? rebaseDraft(stored.base ?? EMPTY_CELL, stored.draft, got.cell)
+      : null;
+    const draft = rebased?.draft ?? stored?.draft ?? draftFromCell(got.cell);
+    const overlaps = [...new Set([...(stored?.overlaps ?? []), ...(rebased?.overlaps ?? [])])];
     const baseDisplayName = row ? row.displayName : null;
     patch((s) => ({
       status: 'ready',
@@ -268,8 +289,11 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       base: got.cell,
       snapshot: got.snapshot,
       draft,
+      overlaps,
       displayName: stored?.displayName ?? baseDisplayName ?? '',
       baseDisplayName,
+      pendingRename: row === null ? stored?.pendingRename ?? null : null,
+      ...(stored?.pendingRename && row === null ? { review: true, publish: RENAME_UNKNOWN } : {}),
       actor: row?.actor ?? null,
       cwd: row?.cwd ?? '',
       runState: runStateOf(row),
@@ -278,7 +302,13 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
   }, [agentId, key, modeTab, patch]);
 
   useEffect(() => {
+    active.current = true;
     void load();
+    return () => {
+      active.current = false;
+      loadSeq.current += 1;
+      refreshing.current = null;
+    };
   }, [load]);
 
   useEffect(() => {
@@ -310,11 +340,13 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       base: state.base,
       draft: state.draft,
       displayName: state.displayName,
+      ...(state.pendingRename === null ? {} : { pendingRename: state.pendingRename }),
+      ...(state.overlaps.length > 0 ? { overlaps: state.overlaps } : {}),
       cwd: state.cwd,
       startAfterCreate: state.startAfterCreate,
       tab: state.tab,
     });
-  }, [drafts, key, state.status, state.base, state.draft, state.displayName, state.cwd, state.startAfterCreate, state.tab]);
+  }, [drafts, key, state.status, state.base, state.draft, state.overlaps, state.displayName, state.pendingRename, state.cwd, state.startAfterCreate, state.tab]);
 
   const rejectTooLong = useCallback((): boolean => {
     if (!tooLong(stateRef.current.draft)) return false;
@@ -328,87 +360,122 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     if (current !== null) {
       const message = cellUpdateFailureMessage(failure).text;
       patch({ publish: { state: 'conflict', current, message } });
-      shell.toast(message, { label: '刷新', onSelect: () => refreshRef.current() });
+      shell.notify({ tone: 'warning', text: message, action: { label: '刷新', onSelect: () => refreshRef.current() } });
       return;
     }
     if (failure.dispatch === 'unknown') {
       pendingExpected.current = expected;
-      patch({ publish: { state: 'unknown' } });
+      patch({ publish: { state: 'unknown' }, review: true });
       return;
     }
-    patch({ publish: IDLE, ...(failure.code === 'USER_AGENT_IMMUTABLE' ? { readOnlyStructure: true } : {}) });
+    patch({ publish: IDLE, ...(failure.code === 'USER_AGENT_IMMUTABLE' ? { readOnlyStructure: true, review: false, editor: null } : {}) });
     shell.notify({ tone: 'error', text: cellUpdateFailureMessage(failure).text });
   }, [patch]);
 
   const publish = useCallback(async () => {
-    const write = inputRef.current.ports;
+    const { ports: write, shell } = inputRef.current;
     const s = stateRef.current;
-    if (agentId === null || s.base === null || !write?.cellUpdate || s.publish.state === 'busy') return;
+    if (!active.current || agentId === null || s.base === null || !write?.cellUpdate || publishing.current || s.publish.state !== 'idle') return;
     if (rejectTooLong()) return;
-    const name = s.displayName.trim();
-    const renameTo = write.rename && name !== '' && s.baseDisplayName !== null && name !== s.baseDisplayName ? name : null;
-    const cellChanged = !draftUnchanged(s.base, s.draft);
-    if (!cellChanged && renameTo === null) {
-      patch({ review: false, publish: IDLE });
+    const renameTo = write.rename ? pendingName(s) : null;
+    if (renameTo === '') {
+      patch({ review: false, tab: 'basics' });
+      shell.notify({ tone: 'warning', text: EMPTY_NAME_TEXT });
       return;
     }
+    const cellChanged = !draftUnchanged(s.base, s.draft);
+    if (cellChanged && s.readOnlyStructure) return;
+    if (!cellChanged && renameTo === null) {
+      patch({ review: false });
+      return;
+    }
+    const seq = loadSeq.current;
+    publishing.current = true;
     patch({ publish: { state: 'busy' } });
-    let revision = s.base.revision;
-    if (cellChanged) {
-      try {
-        revision = (await write.cellUpdate(cellUpdateParams(agentId, s.base, s.draft))).revision;
-      } catch (error) {
-        publishFailed(toAgentRequestError(error), s.base.revision);
-        return;
+    try {
+      let base = s.base;
+      if (cellChanged) {
+        const params = cellUpdateParams(agentId, base, s.draft);
+        try {
+          const { revision } = await write.cellUpdate(params);
+          base = { cellId: base.cellId, revision, members: params.members, params: params.params };
+        } catch (error) {
+          if (seq === loadSeq.current) publishFailed(toAgentRequestError(error), s.base.revision);
+          return;
+        }
       }
-    }
-    let renameFailure: string | null = null;
-    if (renameTo !== null && write.rename) {
-      try {
-        await write.rename(agentId, renameTo);
-      } catch (error) {
-        renameFailure = methodFailureMessage(RENAME_DECLARED_ERROR_TEXT, toAgentRequestError(error)).text;
+      if (seq !== loadSeq.current) return;
+      if (renameTo !== null && write.rename) {
+        try {
+          await write.rename(agentId, renameTo);
+        } catch (error) {
+          if (seq !== loadSeq.current) return;
+          const failure = toAgentRequestError(error);
+          const uncertain = failure.dispatch === 'unknown' || failure.code === 'AGENT_ERROR';
+          const text = methodFailureMessage(RENAME_DECLARED_ERROR_TEXT, failure).text;
+          patch({
+            base, draft: draftFromCell(base), overlaps: [], pendingRename: uncertain ? renameTo : null,
+            review: uncertain, publish: uncertain ? RENAME_UNKNOWN : IDLE, tab: 'basics',
+          });
+          shell.notify({
+            tone: uncertain || cellChanged ? 'warning' : 'error',
+            text: cellChanged ? `cell 已发布到 r${base.revision}。${text}` : text,
+          });
+          return;
+        }
       }
+      if (seq !== loadSeq.current) return;
+      inputRef.current.drafts?.clear(key);
+      patch({ review: false, publish: IDLE, editor: null, responsibilityError: null });
+      shell.toast(cellChanged ? `已发布 · cell 版本 r${base.revision}` : '已发布');
+      await load();
+    } finally {
+      publishing.current = false;
     }
-    const shell = inputRef.current.shell;
-    inputRef.current.drafts?.clear(key);
-    patch({ review: false, publish: IDLE, editor: null, responsibilityError: null });
-    if (renameFailure !== null) shell.notify({ tone: 'error', text: renameFailure });
-    if (cellChanged) shell.toast(`已发布 · cell 版本 r${revision}`);
-    else if (renameFailure === null) shell.toast('已发布');
-    await load();
   }, [agentId, key, load, patch, publishFailed, rejectTooLong]);
 
   const refresh = useCallback(async () => {
     const read = inputRef.current.ports;
     const s = stateRef.current;
-    if (agentId === null || !read?.cellGet) return;
-    if (s.base === null) {
-      await load();
-      return;
-    }
-    let got: AgentCellGetResult;
+    if (!active.current || agentId === null || !read?.cellGet || s.base === null || refreshing.current !== null) return;
+    if (s.publish.state !== 'unknown' && s.publish.state !== 'conflict') return;
+    const seq = ++loadSeq.current;
+    refreshing.current = seq;
+    const { shell } = inputRef.current;
     try {
-      got = await read.cellGet(agentId);
-    } catch (error) {
-      inputRef.current.shell.notify({
-        tone: 'error',
-        text: methodFailureMessage(CELL_GET_DECLARED_ERROR_TEXT, toAgentRequestError(error)).text,
-      });
-      return;
-    }
-    const expected = pendingExpected.current;
-    if (s.publish.state === 'unknown' && expected !== null && got.cell.revision === expected + 1 && draftUnchanged(got.cell, s.draft)) {
+      if (s.pendingRename !== null) {
+        const rows = await read.list?.().catch(() => null);
+        if (seq !== loadSeq.current) return;
+        const row = directoryRow(rows ?? null, agentId);
+        if (row === null) {
+          shell.notify({ tone: 'warning', text: '暂时无法核对当前名称，请刷新后再试。' });
+          return;
+        }
+        const landed = row.displayName === s.pendingRename;
+        patch({ baseDisplayName: row.displayName, pendingRename: null, publish: IDLE, review: !landed });
+        if (landed) shell.toast('已核实名字已更新');
+        return;
+      }
+      const got = await read.cellGet(agentId);
+      if (seq !== loadSeq.current) return;
+      const expected = pendingExpected.current;
       pendingExpected.current = null;
-      inputRef.current.drafts?.clear(key);
-      inputRef.current.shell.toast(`已发布 · cell 版本 r${got.cell.revision}`);
-      patch({ base: got.cell, snapshot: got.snapshot, draft: draftFromCell(got.cell), review: false, publish: IDLE });
-      return;
+      if (s.publish.state === 'unknown' && expected !== null && got.cell.revision === expected + 1 && draftUnchanged(got.cell, s.draft)) {
+        const renamePending = pendingName(s) !== null;
+        patch({ base: got.cell, snapshot: got.snapshot, draft: draftFromCell(got.cell), overlaps: [], review: renamePending, publish: IDLE });
+        if (renamePending) shell.notify({ tone: 'warning', text: `cell 已发布到 r${got.cell.revision}。名字尚未保存，请重新确认。` });
+        else shell.toast(`已发布 · cell 版本 r${got.cell.revision}`);
+        return;
+      }
+      const { draft, overlaps } = rebaseDraft(s.base, s.draft, got.cell);
+      patch({ base: got.cell, snapshot: got.snapshot, draft, overlaps: [...new Set([...s.overlaps, ...overlaps])], review: true, publish: IDLE });
+    } catch (error) {
+      if (seq !== loadSeq.current) return;
+      shell.notify({ tone: 'error', text: methodFailureMessage(CELL_GET_DECLARED_ERROR_TEXT, toAgentRequestError(error)).text });
+    } finally {
+      if (refreshing.current === seq) refreshing.current = null;
     }
-    pendingExpected.current = null;
-    const rebased = rebaseDraft(s.base, s.draft, got.cell).draft;
-    patch({ base: got.cell, snapshot: got.snapshot, draft: rebased, review: true, publish: IDLE });
-  }, [agentId, key, load, patch]);
+  }, [agentId, patch]);
   refreshRef.current = () => { void refresh(); };
 
   const create = useCallback(async () => {
@@ -433,7 +500,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
           ...(open ? { action: { label: '去通讯录查看', onSelect: () => inputRef.current.onOpenContacts?.() } } : {}),
         });
       } else {
-        current.shell.toast(failure.text);
+        current.shell.notify({ tone: 'error', text: failure.text });
       }
       return;
     }
@@ -473,16 +540,17 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     let started = false;
     if (failures.length === 0 && s.startAfterCreate && harnessRefs(draft).length > 0 && write.start) {
       try {
-        await write.start(created.agentId);
-        started = true;
+        started = (await write.start(created.agentId)).accepted;
+        if (!started) current.shell.notify({ tone: 'warning', text: '启动未受理。' });
       } catch (error) {
-        current.shell.notify({ tone: 'error', text: startFailureMessage(error).text });
+        const failure = startFailureMessage(toAgentRequestError(error));
+        current.shell.notify({ tone: failure.dispatch === 'unknown' ? 'warning' : 'error', text: failure.text });
       }
     }
     setState(initialState({ kind: 'create' }, undefined, true));
     const shell = inputRef.current.shell;
     shell.navigate({ page: 'agent-edit', agentId: created.agentId });
-    if (failures.length > 0) shell.toast(`已创建 ${name}，但${failures.join('')}`);
+    if (failures.length > 0) shell.notify({ tone: 'warning', text: `已创建 ${name}，但${failures.join('')}` });
     else shell.toast(started ? `已创建 ${name}，正在启动` : `已创建 ${name}`);
   }, [creating, patch, rejectTooLong]);
 
@@ -492,6 +560,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     inputRef.current.drafts?.clear(key);
     patch({
       draft: draftFromCell(s.base),
+      overlaps: [],
       displayName: s.baseDisplayName ?? '',
       review: false,
       editor: null,
@@ -507,7 +576,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     const mine = (holder: string | null) => holder === null || holder === agentId || holder === s.actor;
     const free = (s.adapters ?? []).filter((adapter) => !held.has(adapter.adapterId) && mine(adapter.agent));
     if (free.length === 0) {
-      inputRef.current.shell.toast(NO_FREE_ADAPTER);
+      inputRef.current.shell.notify({ tone: 'warning', text: NO_FREE_ADAPTER });
       return;
     }
     const ref = uniqueRef(s.draft, 'adapter');
@@ -521,7 +590,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     const from = harness[0];
     const to = adapters[0] ?? harness[1];
     if (from === undefined || to === undefined) {
-      inputRef.current.shell.toast(NEED_MORE_MEMBERS);
+      inputRef.current.shell.notify({ tone: 'warning', text: NEED_MORE_MEMBERS });
       return;
     }
     const draft = addConnection(s.draft, { from, to, on: [adapters[0] !== undefined ? 'user' : 'done'], route: null });
@@ -542,6 +611,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     base: state.base,
     snapshot: state.snapshot,
     draft: state.draft,
+    overlaps: state.overlaps,
     agentId,
     displayName: state.displayName,
     baseDisplayName: creating ? null : state.baseDisplayName,
@@ -564,41 +634,50 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     models: null,
   };
 
-  const canRename = creating || Boolean(ports?.rename);
+  const canRename = creating || Boolean(ports?.rename && ports.cellUpdate && state.baseDisplayName !== null && !state.readOnlyStructure);
   const actions: AgentEditActions = {
     onTab: (tab) => patch({ tab }),
-    onName: (value) => { if (canRename) patch({ displayName: value }); },
-    ...(structureWritable ? {
+    ...(canRename ? { onName: (value: string) => patch({ displayName: value }) } : {}),
+    ...(structureWritable && !state.readOnlyStructure ? {
       onResponsibility: (value: string) => setState((s) => ({ ...s, draft: setResponsibility(s.draft, value), responsibilityError: null })),
     } : {}),
     ...(input.onChangeAvatar ? { onChangeAvatar: input.onChangeAvatar } : {}),
-    ...(structureWritable && ports?.adapters && !state.readOnlyStructure ? { onAddAdapter: addAdapter } : {}),
-    onOpenMember: (ref) => patch({ editor: { kind: 'member', ref } }),
-    onSetAdapter: (ref, adapterId) => updateDraft((draft) => setMemberData(draft, ref, { adapter: adapterId })),
-    ...(ports?.routes ? {
-      onSetRoute: (ref: string, route: string | null) => updateDraft((draft) => setAdapterRoute(draft, ref, route)),
+    ...(structureWritable && !state.readOnlyStructure ? {
+      ...(ports?.adapters ? { onAddAdapter: addAdapter } : {}),
+      onOpenMember: (ref) => patch({ editor: { kind: 'member', ref } }),
+      onSetAdapter: (ref, adapterId) => updateDraft((draft) => setMemberData(draft, ref, { adapter: adapterId })),
+      ...(ports?.routes ? {
+        onSetRoute: (ref: string, route: string | null) => updateDraft((draft) => setAdapterRoute(draft, ref, route)),
+      } : {}),
+      onRemoveMember: (ref) => setState((s) => ({ ...s, draft: removeMember(s.draft, ref), editor: null })),
+      onSetEntry: (ref) => updateDraft((draft) => setEntry(draft, ref)),
+      onAddConnection: addEdge,
+      onOpenConnection: (index) => patch({ editor: { kind: 'connection', index } }),
+      onEditConnection: (index, change) => updateDraft((draft) => reviseConnection(draft, index, change)),
+      onRemoveConnection: (index) => setState((s) => ({ ...s, draft: removeConnection(s.draft, index), editor: null })),
     } : {}),
-    onRemoveMember: (ref) => setState((s) => ({ ...s, draft: removeMember(s.draft, ref), editor: null })),
-    onSetEntry: (ref) => updateDraft((draft) => setEntry(draft, ref)),
-    onAddConnection: addEdge,
-    onOpenConnection: (index) => patch({ editor: { kind: 'connection', index } }),
-    onEditConnection: (index, change) => {
-      const { on, ...rest } = change;
-      updateDraft((draft) => editConnection(draft, index, { ...rest, ...(on ? { on: [on] } : {}) }));
-    },
-    onRemoveConnection: (index) => setState((s) => ({ ...s, draft: removeConnection(s.draft, index), editor: null })),
     onCloseEditor: () => patch({ editor: null }),
     ...(creating ? {
       onCwd: (value: string) => patch({ cwd: value }),
       onStartAfterCreate: (on: boolean) => patch({ startAfterCreate: on }),
     } : {}),
     ...(!creating && ports?.cellUpdate ? {
-      onReview: () => patch({ review: true, editor: null }),
-      onPublish: () => { void publish(); },
+      ...(!state.readOnlyStructure ? {
+        onReview: () => patch({ review: true, editor: null }),
+        onPublish: () => { void publish(); },
+      } : {}),
       onDiscard: discard,
     } : {}),
     ...(creating && ports?.create ? { onCreate: () => { void create(); } } : {}),
-    onBackToEdit: () => patch((s) => (s.publish.state === 'busy' ? {} : { review: false, publish: IDLE })),
+    onBackToEdit: () => {
+      const { publish } = stateRef.current;
+      if (publish.state === 'busy' || publish.state === 'unknown') return;
+      if (refreshing.current !== null) {
+        loadSeq.current += 1;
+        refreshing.current = null;
+      }
+      patch({ review: false, publish: IDLE });
+    },
     onRefresh: () => refreshRef.current(),
     ...(input.onDelete ? { onDelete: input.onDelete } : {}),
     ...(input.onOpenDevice ? { onOpenDevice: input.onOpenDevice } : {}),

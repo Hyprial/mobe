@@ -3,7 +3,7 @@
  * a saved subject calls `avatar.set` with the loader's revision, a draft subject writes the shell's draft store; a
  * revision conflict keeps the choice; files are checked before any request; controls render only with their ports.
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DomainError, type RequestDiagnostics } from '../../../src/client';
@@ -65,12 +65,12 @@ function Page(props: AvatarPageControllerInput) {
 }
 
 function mount(overrides: Partial<AvatarPageControllerInput> & { readonly subject: AvatarPageSubject }) {
-  const toast = vi.fn();
+  const notify = vi.fn();
   const onBack = vi.fn();
   const drafts = memoryDrafts();
-  const input: AvatarPageControllerInput = { owner: 'alice', ports: undefined, drafts, toast, onBack, ...overrides };
+  const input: AvatarPageControllerInput = { owner: 'alice', ports: undefined, drafts, notify, onBack, ...overrides };
   render(<Page {...input} />);
-  return { toast, onBack, drafts: input.drafts };
+  return { notify, onBack, drafts: input.drafts };
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -119,7 +119,7 @@ describe('avatar page', () => {
 
   it('saves a changed look with the loaded revision and goes back', async () => {
     const set = vi.fn(async () => ({}) as ResolvedAvatar);
-    const { toast, onBack, drafts } = mount({ subject: { kind: 'agent', agentId: AGENT }, ports: fakePorts({}, { set }) });
+    const { notify, onBack, drafts } = mount({ subject: { kind: 'agent', agentId: AGENT }, ports: fakePorts({}, { set }) });
     await screen.findByText('当前：mobé · 弯豆 · 紫');
     expect(screen.getByRole('button', { name: '弯豆' }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: '琥珀' }));
@@ -127,7 +127,7 @@ describe('avatar page', () => {
     drafts.set(`agent:${AGENT}`, { look: null, imageId: null });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '完成' })); });
     expect(set).toHaveBeenCalledWith(`agent:${AGENT}`, { look: { shape: 'bean', hue: 'amber' }, expectedRevision: 4 });
-    expect(toast).toHaveBeenCalledWith('头像已更新');
+    expect(notify).toHaveBeenCalledWith({ tone: 'success', text: '头像已更新' });
     expect(onBack).toHaveBeenCalledTimes(1);
     expect(drafts.get(`agent:${AGENT}`)).toBeUndefined();
   });
@@ -145,11 +145,11 @@ describe('avatar page', () => {
     const set = vi.fn(async () => {
       throw new DomainError('AVATAR_REVISION_CONFLICT', 'conflict', null, diagnostics('dispatched'));
     });
-    const { toast, onBack } = mount({ subject: { kind: 'agent', agentId: AGENT }, ports: fakePorts({}, { set }) });
+    const { notify, onBack } = mount({ subject: { kind: 'agent', agentId: AGENT }, ports: fakePorts({}, { set }) });
     await screen.findByText('当前：mobé · 弯豆 · 紫');
     fireEvent.click(screen.getByRole('button', { name: '偏斜水滴' }));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '完成' })); });
-    expect(toast).toHaveBeenCalledWith('头像刚被改过，已刷新');
+    expect(notify).toHaveBeenCalledWith({ tone: 'warning', text: '头像刚被改过，已刷新' });
     expect(onBack).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: '偏斜水滴' }).getAttribute('aria-pressed')).toBe('true');
     expect((screen.getByRole('button', { name: '完成' }) as HTMLButtonElement).disabled).toBe(false);
@@ -159,12 +159,12 @@ describe('avatar page', () => {
     const set = vi.fn(async () => {
       throw new DomainError('AVATAR_SUBJECT_FORBIDDEN', 'no', null, diagnostics('dispatched'));
     });
-    const { toast, onBack } = mount({ subject: { kind: 'user' }, ports: fakePorts({}, { set }) });
+    const { notify, onBack } = mount({ subject: { kind: 'user' }, ports: fakePorts({}, { set }) });
     await screen.findByText('当前：mobé · 弯豆 · 紫');
     fireEvent.click(screen.getByRole('button', { name: '粉' }));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '完成' })); });
     expect(set).toHaveBeenCalledWith('user:alice', { look: { shape: 'bean', hue: 'pink' }, expectedRevision: 4 });
-    expect(toast).toHaveBeenCalledWith('当前身份不能修改这个主体的头像，操作未执行。');
+    expect(notify).toHaveBeenCalledWith({ tone: 'error', text: '当前身份不能修改这个主体的头像，操作未执行。' });
     expect(onBack).not.toHaveBeenCalled();
   });
 
@@ -183,15 +183,15 @@ describe('avatar page', () => {
 
   it('refuses a file that is not a JPG / PNG up to 5 MB before any request', async () => {
     const upload = vi.fn();
-    const { toast } = mount({ subject: { kind: 'agent', agentId: AGENT }, ports: fakePorts({}, { set: vi.fn(), upload }) });
+    const { notify } = mount({ subject: { kind: 'agent', agentId: AGENT }, ports: fakePorts({}, { set: vi.fn(), upload }) });
     const input = await screen.findByLabelText('上传图片');
     fireEvent.change(input, { target: { files: [new File(['x'], 'a.gif', { type: 'image/gif' })] } });
     const big = new File(['x'], 'b.png', { type: 'image/png' });
     Object.defineProperty(big, 'size', { value: 5 * 1024 * 1024 + 1 });
     fireEvent.change(input, { target: { files: [big] } });
     expect(upload).not.toHaveBeenCalled();
-    expect(toast).toHaveBeenCalledTimes(2);
-    expect(toast).toHaveBeenCalledWith(AVATAR_IMAGE_RULE);
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(notify).toHaveBeenCalledWith({ tone: 'warning', text: AVATAR_IMAGE_RULE });
   });
 
   it('uploads with progress, then saves the new image id', async () => {
@@ -213,15 +213,49 @@ describe('avatar page', () => {
     expect(set).toHaveBeenCalledWith(`agent:${AGENT}`, { look: { shape: 'bean', hue: 'purple' }, imageId: 'im.new', expectedRevision: 4 });
   });
 
+  it('reloads and releases a draft image when the avatar page is reopened', async () => {
+    const readImage = vi.fn(async () => 'blob:stored-draft');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const drafts = memoryDrafts({ 'agent:new': { look: null, imageId: 'im.draft' } });
+    const { result, unmount } = renderHook(() => useAvatarPageController({
+      subject: { kind: 'agent', agentId: null }, owner: null, drafts, onBack: vi.fn(), notify: vi.fn(),
+      ports: { readImage, set: vi.fn() },
+    }));
+    await waitFor(() => expect(result.current.model.preview).toMatchObject({ image: 'blob:stored-draft' }));
+    expect(readImage).toHaveBeenCalledWith('im.draft');
+    unmount();
+    expect(revoke).toHaveBeenCalledWith('blob:stored-draft');
+  });
+
+  it('saves once and does not navigate or notify after the avatar page unmounts', async () => {
+    let finish: (avatar: ResolvedAvatar) => void = () => {};
+    const set = vi.fn(() => new Promise<ResolvedAvatar>((resolve) => { finish = resolve; }));
+    const ports = fakePorts({}, { set });
+    const drafts = memoryDrafts();
+    const onBack = vi.fn();
+    const notify = vi.fn();
+    const { result, unmount } = renderHook(() => useAvatarPageController({
+      subject: { kind: 'agent', agentId: AGENT }, owner: null, drafts, onBack, notify, ports,
+    }));
+    await waitFor(() => expect(result.current.model.current).toContain('紫'));
+    act(() => result.current.actions.onHue?.('amber'));
+    act(() => { result.current.actions.onDone?.(); result.current.actions.onDone?.(); });
+    expect(set).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => { finish({} as ResolvedAvatar); });
+    expect(onBack).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it('cancels a running upload', async () => {
     const upload = vi.fn((_file: File, signal?: AbortSignal) => new Promise<{ imageId: string }>((_resolve, reject) => {
       signal?.addEventListener('abort', () => reject(new Error('aborted')));
     }));
-    const { toast } = mount({ subject: { kind: 'agent', agentId: AGENT }, ports: fakePorts({}, { set: vi.fn(), upload }) });
+    const { notify } = mount({ subject: { kind: 'agent', agentId: AGENT }, ports: fakePorts({}, { set: vi.fn(), upload }) });
     const input = await screen.findByLabelText('上传图片');
     await act(async () => { fireEvent.change(input, { target: { files: [new File(['x'], 'a.png', { type: 'image/png' })] } }); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '取消上传' })); });
-    expect(toast).toHaveBeenCalledWith('已取消上传');
+    expect(notify).toHaveBeenCalledWith({ tone: 'info', text: '已取消上传' });
     expect(screen.queryByRole('button', { name: '取消上传' })).toBeNull();
     expect(screen.getByText(/^当前：mobé/)).toBeTruthy();
   });
@@ -230,11 +264,11 @@ describe('avatar page', () => {
     const upload = vi.fn(async () => {
       throw new DomainError('UPLOAD_NOT_FOUND', 'x', null, diagnostics('unknown'));
     });
-    const { toast } = mount({ subject: { kind: 'agent', agentId: AGENT }, ports: fakePorts({}, { set: vi.fn(), upload }) });
+    const { notify } = mount({ subject: { kind: 'agent', agentId: AGENT }, ports: fakePorts({}, { set: vi.fn(), upload }) });
     const input = await screen.findByLabelText('上传图片');
     await act(async () => { fireEvent.change(input, { target: { files: [new File(['x'], 'a.png', { type: 'image/png' })] } }); });
     expect(screen.getByText('上传结果未知，请重新上传')).toBeTruthy();
-    expect(toast).toHaveBeenCalledWith('请求已发出但结果未知；不会自动重试，请刷新确认当前头像状态。');
+    expect(notify).toHaveBeenCalledWith({ tone: 'warning', text: '请求已发出但结果未知；不会自动重试，请刷新确认当前头像状态。' });
   });
 
   it('removes a loaded image with imageId null', async () => {

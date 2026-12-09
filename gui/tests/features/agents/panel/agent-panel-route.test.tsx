@@ -7,13 +7,13 @@ import { useReducer } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { AppShell } from '../../../src/app/AppShell';
-import { createConnectedGuiCapabilities, GuiCapabilitiesProvider, type GuiCapabilities } from '../../../src/app/capabilities';
-import { createRouteRegistry } from '../../../src/app/routes';
-import { agentsModule } from '../../../src/app/routes/agents';
-import { connectContractMock } from '../../../src/dev/contract-mock/index';
-import { appReducer, createEmptyState } from '../../../src/state/appReducer';
-import type { AppAction, AppState } from '../../../src/state/types';
+import { AppShell } from '../../../../src/app/AppShell';
+import { createConnectedGuiCapabilities, GuiCapabilitiesProvider, type GuiCapabilities } from '../../../../src/app/capabilities';
+import { createRouteRegistry } from '../../../../src/app/routes';
+import { agentsModule } from '../../../../src/app/routes/agents';
+import { connectContractMock } from '../../../../src/dev/contract-mock/index';
+import { appReducer, createEmptyState } from '../../../../src/state/appReducer';
+import type { AppAction, AppState } from '../../../../src/state/types';
 
 const registry = createRouteRegistry([agentsModule]);
 let latest: AppState | undefined;

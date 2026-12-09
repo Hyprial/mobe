@@ -25,14 +25,16 @@ function options(values: readonly string[]) {
 
 export function ConnectionEditor({ editor, actions }: ConnectionEditorProps) {
   const id = useId();
-  const edit = (patch: Parameters<AgentEditActions['onEditConnection']>[1]) => actions.onEditConnection(editor.index, patch);
+  const { onEditConnection, onRemoveConnection } = actions;
+  if (!onEditConnection || !onRemoveConnection) return null;
+  const edit = (change: Parameters<typeof onEditConnection>[1]) => onEditConnection(editor.index, change);
   return (
     <Dialog
       open
       title="连接"
       onClose={actions.onCloseEditor}
       actions={[
-        { label: '删除连接', variant: 'danger', onClick: () => actions.onRemoveConnection(editor.index) },
+        { label: '删除连接', variant: 'danger', onClick: () => onRemoveConnection(editor.index) },
         { label: '完成', variant: 'primary', onClick: actions.onCloseEditor },
       ]}
     >
@@ -43,7 +45,11 @@ export function ConnectionEditor({ editor, actions }: ConnectionEditorProps) {
         <Select
           id={`${id}-on`}
           value={editor.on}
-          options={TRIGGERS.map((trigger) => ({ value: trigger, label: CONNECTION_LABEL[trigger] ?? trigger }))}
+          options={TRIGGERS.map((trigger) => ({
+            value: trigger,
+            label: CONNECTION_LABEL[trigger] ?? trigger,
+            disabled: editor.disabledTriggers.includes(trigger),
+          }))}
           onValueChange={(on) => edit({ on: on as ConnectionTrigger })}
         />
         <label className="agent-edit__label" htmlFor={`${id}-to`}>到</label>

@@ -8,9 +8,9 @@
  *   from the cell read, means it was deleted: the panel closes itself and toasts. Any other cell failure only leaves out
  *   the rows that need the cell.
  * - Rereads after a start, stop or rename keep the panel on screen; only the first read shows 加载.
- * - 启用 uses `createRuntimeActionHandler`'s wording: a refusal before dispatch notifies, any other outcome toasts its
- *   text, and only a dispatched attempt rereads the row. The switch follows the reread row afterwards.
- * - Rename: an empty name toasts 「名字不能为空」 and sends nothing; a failure toasts the declared text and keeps the dialog.
+ * - 启用 uses `createRuntimeActionHandler`'s wording and tone. Only a dispatched attempt rereads the row; the switch
+ *   follows the reread row afterwards. Failed and unknown dispatch outcomes never receive the shell's success badge.
+ * - Rename: an empty name warns 「名字不能为空」 and sends nothing; a refusal notifies with an error and keeps the dialog.
  * - Delete: the shared `DeleteAgentDialog`; after a deletion the panel closes, toasts 「已删除 <名>」 and calls the
  *   composition's `onDeleted` (which leaves the agent's edit page when it is open).
  * - The library's first page loads with the panel when the port exists; its failure stays inside the 资料库 tab.
@@ -102,6 +102,10 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   const [toggling, setToggling] = useState<boolean | null>(null);
   const [rename, setRename] = useState<{ value: string; busy: boolean } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const lifecycle = useRef(0);
+  const readSeq = useRef(0);
+  const togglePending = useRef(false);
+  const renamePending = useRef(false);
   const shellRef = useRef(shell);
   shellRef.current = shell;
 
@@ -120,7 +124,9 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   }, [ports, agentId]);
 
   const reload = useCallback(async () => {
-    setLoaded(await read());
+    const seq = ++readSeq.current;
+    const next = await read();
+    if (seq === readSeq.current) setLoaded(next);
   }, [read]);
 
   const retry = useCallback(() => {
@@ -129,10 +135,15 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   }, [ports, reload]);
 
   useEffect(() => {
-    let active = true;
-    void read().then((next) => { if (active) setLoaded(next); });
-    return () => { active = false; };
-  }, [read]);
+    void reload();
+    return () => { readSeq.current += 1; };
+  }, [reload]);
+
+  useEffect(() => () => {
+    lifecycle.current += 1;
+    togglePending.current = false;
+    renamePending.current = false;
+  }, [agentId]);
 
   useEffect(() => {
     const port = ports?.library;
@@ -152,7 +163,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   useEffect(() => {
     if (loaded.status !== 'gone') return;
     shellRef.current.close();
-    shellRef.current.toast(GONE_TEXT);
+    shellRef.current.notify({ tone: 'warning', text: GONE_TEXT });
   }, [loaded.status]);
 
   const model = buildAgentPanelViewModel({
@@ -172,32 +183,51 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
 
   const runtime = ports?.runtime;
   const toggle = useCallback(async (on: boolean) => {
-    if (!runtime) return;
+    if (!runtime || togglePending.current) return;
+    const current = lifecycle.current;
+    togglePending.current = true;
     setToggling(on);
-    const outcome = await runtime(on ? 'start' : 'stop', agentId);
-    if (outcome.refusal) shellRef.current.notify(unavailableNotice(on ? '启动 Agent' : '停止 Agent', outcome.refusal));
-    else if (outcome.text) shellRef.current.toast(outcome.text);
-    if (outcome.dispatched) await reload();
-    setToggling(null);
+    try {
+      const outcome = await runtime(on ? 'start' : 'stop', agentId);
+      if (current !== lifecycle.current) return;
+      if (outcome.refusal) shellRef.current.notify(unavailableNotice(on ? '启动 Agent' : '停止 Agent', outcome.refusal));
+      else if (outcome.text && outcome.tone === 'error') {
+        shellRef.current.notify({ tone: outcome.awaitingObservation ? 'warning' : 'error', text: outcome.text });
+      } else if (outcome.text) shellRef.current.toast(outcome.text);
+      if (outcome.dispatched) await reload();
+    } finally {
+      if (current === lifecycle.current) {
+        togglePending.current = false;
+        setToggling(null);
+      }
+    }
   }, [runtime, agentId, reload]);
 
   const renamePort = ports?.rename;
   const saveRename = useCallback(async () => {
-    if (!renamePort || !rename || rename.busy) return;
+    if (!renamePort || !rename || renamePending.current) return;
     const value = rename.value.trim();
     if (!value) {
-      shellRef.current.toast(EMPTY_NAME_TEXT);
+      shellRef.current.notify({ tone: 'warning', text: EMPTY_NAME_TEXT });
       return;
     }
+    const current = lifecycle.current;
+    renamePending.current = true;
     setRename({ value: rename.value, busy: true });
     try {
       await renamePort(agentId, value);
+      if (current !== lifecycle.current) return;
       setRename(null);
       shellRef.current.toast(`已改名为 ${value}`);
       await reload();
     } catch (error) {
+      if (current !== lifecycle.current) return;
       setRename({ value: rename.value, busy: false });
-      shellRef.current.toast(methodFailureMessage(RENAME_DECLARED_ERROR_TEXT, toAgentRequestError(error)).text);
+      const request = toAgentRequestError(error);
+      const failure = methodFailureMessage(RENAME_DECLARED_ERROR_TEXT, request);
+      shellRef.current.notify({ tone: failure.dispatch === 'unknown' || request.code === 'AGENT_ERROR' ? 'warning' : 'error', text: failure.text });
+    } finally {
+      if (current === lifecycle.current) renamePending.current = false;
     }
   }, [renamePort, rename, agentId, reload]);
 
@@ -212,6 +242,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     name: title,
     load: loadPreview,
     confirm: destroy,
+    now,
     onDeleted: () => {
       setDeleting(false);
       shellRef.current.close();

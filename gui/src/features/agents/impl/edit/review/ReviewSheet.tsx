@@ -38,9 +38,12 @@ export function ReviewSheet({ review, publish, actions }: ReviewSheetProps) {
         <p className="agent-edit__lead">
           {review.revision === null ? '草稿是空的，不需要发布。' : `草稿和 cell 当前版本 r${review.revision} 一样，不需要发布。`}
         </p>
-        <div className="agent-edit__footer">
-          <Button variant="secondary" onClick={actions.onBackToEdit}>返回修改</Button>
-        </div>
+        <PublishState publish={publish} onRefresh={actions.onRefresh} />
+        {publish.state !== 'unknown' ? (
+          <div className="agent-edit__footer">
+            <Button variant="secondary" onClick={actions.onBackToEdit}>返回修改</Button>
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -49,6 +52,11 @@ export function ReviewSheet({ review, publish, actions }: ReviewSheetProps) {
   return (
     <div className="agent-edit__review">
       <h2 className="agent-edit__review-title">发布前确认</h2>
+      {review.overlaps?.length ? (
+        <Notice tone="warning" title="双方都修改了这些内容">
+          {`${review.overlaps.join('、')}。草稿保留了你的改动，请核对。`}
+        </Notice>
+      ) : null}
       {review.groups.map((group) => (
         <section key={group.section} className="agent-edit__group" aria-label={group.title}>
           <h3 className="agent-edit__group-title">{group.title}</h3>
@@ -72,7 +80,9 @@ export function ReviewSheet({ review, publish, actions }: ReviewSheetProps) {
         {actions.onPublish && !blocked ? (
           <Button variant="primary" loading={busy} onClick={actions.onPublish}>发布</Button>
         ) : null}
-        <Button variant="secondary" disabled={busy} onClick={actions.onBackToEdit}>返回修改</Button>
+        {publish.state !== 'unknown' ? (
+          <Button variant="secondary" disabled={busy} onClick={actions.onBackToEdit}>返回修改</Button>
+        ) : null}
       </div>
     </div>
   );

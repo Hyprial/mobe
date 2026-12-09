@@ -136,9 +136,9 @@ function setOrDelete(params: Record<string, unknown>, key: string, value: unknow
 }
 
 /** The complete `agent.cell.update` request for a draft over its base document. */
-export function cellUpdateParams(name: string, base: CellDocument, draft: CellDraft): AgentCellUpdateParams {
+export function cellUpdateParams(name: string, base: CellDocument, draft: CellDraft): AgentCellUpdateParams & Pick<CellDocument, 'members' | 'params'> {
   const before = draftFromCell(base);
-  const params: Record<string, unknown> = { ...base.params };
+  const params: CellDocument['params'] = { ...base.params };
   if (!sameValue(before.members.map((m) => [m.ref, m.data]), draft.members.map((m) => [m.ref, m.data]))) {
     const map = membersMap(draft.members);
     setOrDelete(params, 'cell.members', Object.keys(map).length > 0 || 'cell.members' in base.params ? map : undefined);
@@ -152,7 +152,7 @@ export function cellUpdateParams(name: string, base: CellDocument, draft: CellDr
     name,
     expectedRevision: base.revision,
     members: draft.members.map(({ ref, role }) => ({ ref, role })),
-    params: params as AgentCellUpdateParams['params'],
+    params,
   };
 }
 
@@ -261,6 +261,30 @@ export function editConnection(
     ...draft,
     connections: draft.connections.map((item, position) => (position === at && item.kind === 'edge' ? { ...item, ...patch } : item)),
   };
+}
+
+export type ConnectionTrigger = 'user' | 'done' | 'ask';
+export type ConnectionChange = Partial<Pick<ConnectionDraft, 'from' | 'to' | 'route'>> & { readonly on?: ConnectionTrigger };
+
+export function connectionTargets(draft: CellDraft, from: string, on: string | undefined): readonly string[] {
+  return on === 'done' || on === 'ask'
+    ? harnessRefs(draft).filter((ref) => ref !== from)
+    : draft.members.filter((member) => member.role === ADAPTER_ROLE).map((member) => member.ref);
+}
+
+export function reviseConnection(draft: CellDraft, index: number, change: ConnectionChange): CellDraft {
+  const previous = edges(draft)[index];
+  if (!previous) return draft;
+  const from = change.from ?? previous.from;
+  const on = change.on ?? previous.on[0];
+  const targets = connectionTargets(draft, from, on);
+  const candidate = change.to ?? previous.to;
+  const to = targets.includes(candidate) ? candidate : targets[0];
+  if (to === undefined) return draft;
+  const route = on === 'done' || on === 'ask' || to !== previous.to
+    ? null
+    : change.route === undefined ? previous.route : change.route;
+  return editConnection(draft, index, { from, to, route, on: change.on ? [change.on] : previous.on });
 }
 
 export function removeConnection(draft: CellDraft, index: number): CellDraft {

@@ -60,7 +60,7 @@ describe('avatar page in the shell', () => {
     fireEvent.click(screen.getByRole('button', { name: '矮椭圆' }));
     fireEvent.click(screen.getByRole('button', { name: '粉' }));
     await act(async () => { fireEvent.click(done); });
-    await waitFor(() => expect(latest?.notices.map((notice) => notice.text)).toContain('头像刚被改过，已刷新'), { timeout: 3000 });
+    await waitFor(() => expect(latest?.notices).toContainEqual(expect.objectContaining({ tone: 'warning', text: '头像刚被改过，已刷新' })), { timeout: 3000 });
     expect(latest?.route).toEqual({ page: 'avatar', subject: { kind: 'agent', agentId: WORKER } });
     expect(screen.getByText('当前：mobé · 矮椭圆 · 粉')).toBeTruthy();
 

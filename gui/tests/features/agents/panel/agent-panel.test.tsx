@@ -3,26 +3,26 @@
  * in-browser Contract Mock (rows, library, delete, the expired and name-taken examples); fake ports cover what the
  * examples cannot select: start/stop outcomes, a deleted agent, a list failure, a stale preview and missing ports.
  */
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { AgentCellGetResult, AgentDestroyPreviewResult } from '../../../src/client/generated/types';
-import { agentsModule } from '../../../src/app/routes/agents';
-import { connectContractMock, type Selection } from '../../../src/dev/contract-mock/index';
-import type { AgentDirectoryRow } from '../../../src/features/agents/impl/api';
-import { AgentRequestError } from '../../../src/features/agents/impl/api/agent-writes';
-import type { RuntimeActionHandler, RuntimeActionOutcome } from '../../../src/features/agents/impl/api/contract-gateway';
-import { AgentPanelView } from '../../../src/features/agents/impl/panel/AgentPanelView';
-import { PREVIEW_EXPIRED_TEXT } from '../../../src/features/agents/impl/panel/DeleteAgentDialog';
-import { relativeTime } from '../../../src/features/agents/impl/panel/agent-panel-view-model';
+import type { AgentCellGetResult, AgentDestroyPreviewResult } from '../../../../src/client/generated/types';
+import { agentsModule } from '../../../../src/app/routes/agents';
+import { connectContractMock, type Selection } from '../../../../src/dev/contract-mock/index';
+import type { AgentDirectoryRow } from '../../../../src/features/agents/impl/api';
+import { AgentRequestError } from '../../../../src/features/agents/impl/api/agent-writes';
+import type { RuntimeActionHandler, RuntimeActionOutcome } from '../../../../src/features/agents/impl/api/contract-gateway';
+import { AgentPanelView } from '../../../../src/features/agents/impl/panel/AgentPanelView';
+import { PREVIEW_EXPIRED_TEXT } from '../../../../src/features/agents/impl/panel/DeleteAgentDialog';
+import { relativeTime } from '../../../../src/features/agents/impl/panel/agent-panel-view-model';
 import {
   EMPTY_NAME_TEXT,
   GONE_TEXT,
   useAgentPanelController,
   type AgentPanelControllerInput,
   type AgentPanelPorts,
-} from '../../../src/features/agents/impl/panel/use-agent-panel-controller';
-import { createAgentPorts } from '../../../src/features/agents/impl/ports/agent-ports';
+} from '../../../../src/features/agents/impl/panel/use-agent-panel-controller';
+import { createAgentPorts } from '../../../../src/features/agents/impl/ports/agent-ports';
 
 function Panel(props: AgentPanelControllerInput) {
   const { model, actions, deleteDialog } = useAgentPanelController(props);
@@ -169,8 +169,8 @@ describe('Agent panel against the Contract Mock', () => {
     fireEvent.change(within(dialog).getByLabelText('名字'), { target: { value: 'builder' } });
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '保存' })); });
 
-    await waitFor(() => expect(shell.toast).toHaveBeenCalled());
-    expect(String(shell.toast.mock.calls.at(-1)![0])).not.toMatch(/^已改名/);
+    await waitFor(() => expect(shell.notify).toHaveBeenCalledWith({ tone: 'error', text: '名称已被占用：本机已有同名 Agent。' }));
+    expect(shell.toast).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog', { name: '重命名 worker' })).toBeTruthy();
   });
 
@@ -222,6 +222,24 @@ describe('Agent panel on fake ports', () => {
     expect(screen.queryByRole('button', { name: /recap/ })).toBeNull();
   });
 
+  it('deduplicates runtime actions and ignores an answer after the panel closes', async () => {
+    let finish: (outcome: RuntimeActionOutcome) => void = () => {};
+    const runtime = vi.fn(() => new Promise<RuntimeActionOutcome>((resolve) => { finish = resolve; }));
+    const list = vi.fn(async () => [row('offline')]);
+    const input = { agentId: 'worker', ports: { list, runtime }, shell: fakeShell(), avatar: { look: null, image: null } };
+    const { result, unmount } = renderHook(() => useAgentPanelController(input));
+    await waitFor(() => expect(result.current.actions.onToggle).toBeDefined());
+    act(() => {
+      result.current.actions.onToggle?.(true);
+      result.current.actions.onToggle?.(true);
+    });
+    expect(runtime).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => { finish({ tone: 'status', text: '启动已受理。', dispatched: true }); });
+    expect(input.shell.toast).not.toHaveBeenCalled();
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
   it('starts the agent, toasts the outcome and follows the reread row', async () => {
     let running = false;
     const runtime: RuntimeActionHandler = vi.fn(async () => {
@@ -256,7 +274,8 @@ describe('Agent panel on fake ports', () => {
     await waitFor(() => expect((screen.getByRole('switch', { name: '启用' }) as HTMLButtonElement).disabled).toBe(false));
     expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('true');
     expect(runtime).toHaveBeenCalledWith('stop', 'worker');
-    expect(shell.toast).toHaveBeenCalledWith('停止失败。');
+    expect(shell.notify).toHaveBeenCalledWith({ tone: 'error', text: '停止失败。' });
+    expect(shell.toast).not.toHaveBeenCalled();
   });
 
   it('refuses an empty name without calling rename', async () => {
@@ -268,7 +287,8 @@ describe('Agent panel on fake ports', () => {
     fireEvent.change(within(dialog).getByLabelText('名字'), { target: { value: '   ' } });
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '保存' })); });
 
-    expect(shell.toast).toHaveBeenCalledWith(EMPTY_NAME_TEXT);
+    expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: EMPTY_NAME_TEXT });
+    expect(shell.toast).not.toHaveBeenCalled();
     expect(rename).not.toHaveBeenCalled();
   });
 
@@ -306,8 +326,16 @@ describe('Agent panel on fake ports', () => {
     expect(previewDestroy).toHaveBeenCalledTimes(2);
   });
 
-  it('does not resend a delete whose outcome is unknown', async () => {
-    const destroy = vi.fn(async () => { throw new AgentRequestError('DAEMON_UNAVAILABLE', 'lost', 'unknown'); });
+  it.each([
+    ['DAEMON_UNAVAILABLE', 'unknown'],
+    ['AGENT_DESTROY_SETTLEMENT_UNKNOWN', 'dispatched'],
+    ['LIFECYCLE_OPERATION_UNSETTLED', 'dispatched'],
+    ['SUBMIT_OUTCOME_UNKNOWN', 'dispatched'],
+    ['DOMAIN_COMMAND_TIMEOUT', 'dispatched'],
+    ['OPERATION_IN_PROGRESS', 'dispatched'],
+    ['MODEL_CONFIGURATION_INCOMPLETE', 'dispatched'],
+  ] as const)('does not resend a delete after %s', async (code, dispatch) => {
+    const destroy = vi.fn(async () => { throw new AgentRequestError(code, 'lost', dispatch); });
     mount({ list: async () => [row('offline')], previewDestroy: async () => preview(Number.MAX_SAFE_INTEGER), destroy });
     await waitFor(() => expect(screen.getByRole('button', { name: '删除 Agent' })).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: '删除 Agent' }));
@@ -323,7 +351,8 @@ describe('Agent panel on fake ports', () => {
   it('closes itself and toasts when the agent is gone from the list', async () => {
     const { shell } = mount({ list: async () => [row('offline', { actor: 'other', agentId: 'a.other' })] });
     await waitFor(() => expect(shell.close).toHaveBeenCalledTimes(1));
-    expect(shell.toast).toHaveBeenCalledWith(GONE_TEXT);
+    expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: GONE_TEXT });
+    expect(shell.toast).not.toHaveBeenCalled();
   });
 
   it('treats AGENT_NOT_FOUND from the cell read as gone', async () => {
@@ -332,7 +361,8 @@ describe('Agent panel on fake ports', () => {
       cellGet: async () => { throw new AgentRequestError('AGENT_NOT_FOUND', 'missing', 'dispatched'); },
     });
     await waitFor(() => expect(shell.close).toHaveBeenCalledTimes(1));
-    expect(shell.toast).toHaveBeenCalledWith(GONE_TEXT);
+    expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: GONE_TEXT });
+    expect(shell.toast).not.toHaveBeenCalled();
   });
 
   it('shows a list failure with 重试 and recovers on retry', async () => {

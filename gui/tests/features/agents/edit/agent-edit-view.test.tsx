@@ -8,15 +8,15 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { ShellLayoutContext } from '../../../src/components/shell';
-import { AgentEditView } from '../../../src/features/agents/impl/edit/AgentEditView';
+import { ShellLayoutContext } from '../../../../src/components/shell';
+import { AgentEditView } from '../../../../src/features/agents/impl/edit/AgentEditView';
 import {
   buildAgentEditViewModel,
   type AgentEditActions,
   type AgentEditSource,
   type AgentEditViewModel,
-} from '../../../src/features/agents/impl/edit/agent-edit-view-model';
-import { draftFromCell, emptyDraft, setResponsibility, type CellDocument } from '../../../src/features/agents/impl/edit/cell-draft';
+} from '../../../../src/features/agents/impl/edit/agent-edit-view-model';
+import { draftFromCell, emptyDraft, setResponsibility, type CellDocument } from '../../../../src/features/agents/impl/edit/cell-draft';
 
 const SHELL_NAMES = /^(新建|返回|返回对话|设备|动态|我的账号)$/;
 
@@ -99,6 +99,21 @@ function pageButtonNames(): string[] {
 }
 
 describe('AgentEditView', () => {
+  it('shows the entry chooser with no selection when several harnesses have no valid entry', () => {
+    const base = cell();
+    inShell(<AgentEditView model={model({ tab: 'members', draft: { ...draftFromCell(base), entry: 'missing' } })} actions={actions()} />);
+    expect(screen.getByRole('combobox', { name: '入口成员' }).textContent).toBe('选择入口成员');
+    expect(screen.queryByText('harness · 入口')).toBeNull();
+  });
+
+  it('renders a read-only flow row without its editor or add button', () => {
+    inShell(<AgentEditView model={model({ tab: 'flow', editor: { kind: 'connection', index: 0 } })} actions={actions({
+      onAddConnection: undefined, onOpenConnection: undefined, onEditConnection: undefined, onRemoveConnection: undefined,
+    })} />);
+    expect(screen.getByText(/lead → lark/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /lead → lark|添加连接/ })).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
   it('draws one back control from the shell and no page button with a shell name', () => {
     inShell(
       <AgentEditView

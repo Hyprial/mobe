@@ -32,8 +32,9 @@ export function HarnessMemberEditor({ editor, readOnlyStructure, actions }: Harn
   const id = useId();
   const setKind = readOnlyStructure ? undefined : actions.onSetHarnessKind;
   const setModel = readOnlyStructure ? undefined : actions.onSetModel;
+  const remove = readOnlyStructure ? undefined : actions.onRemoveMember;
   const dialogActions: DialogAction[] = [
-    ...(readOnlyStructure ? [] : [{ label: '移除成员', variant: 'danger' as const, onClick: () => actions.onRemoveMember(editor.ref) }]),
+    ...(remove ? [{ label: '移除成员', variant: 'danger' as const, onClick: () => remove(editor.ref) }] : []),
     { label: '完成', variant: 'primary', onClick: actions.onCloseEditor },
   ];
   return (

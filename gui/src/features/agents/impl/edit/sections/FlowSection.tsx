@@ -4,7 +4,7 @@
  *   a row opens the connection editor.
  * - The empty state names where replies go: the adapter's default route when an adapter member exists, otherwise
  *   only mobe.
- * - 「＋ 添加连接」 is always offered; when the draft has too few members the controller explains with a toast.
+ * - 「＋ 添加连接」 requires a writable cell; when the draft has too few members the controller explains with a warning.
  *   Validity is the daemon's call on publish, so no rule from the cell parser is copied here.
  */
 import { Button, EmptyState, ListRow } from '../../../../../components/primitives';
@@ -16,6 +16,7 @@ export interface FlowSectionProps {
 }
 
 export function FlowSection({ flow, actions }: FlowSectionProps) {
+  const { onOpenConnection, onAddConnection } = actions;
   return (
     <div className="agent-edit__section">
       <p className="agent-edit__lead">
@@ -26,11 +27,11 @@ export function FlowSection({ flow, actions }: FlowSectionProps) {
       ) : (
         <div className="agent-edit__list">
           {flow.connections.map((row) => (
-            <ListRow key={`${row.index}:${row.label}`} title={row.label} onClick={() => actions.onOpenConnection(row.index)} />
+            <ListRow key={`${row.index}:${row.label}`} title={row.label} onClick={onOpenConnection ? () => onOpenConnection(row.index) : undefined} />
           ))}
         </div>
       )}
-      <Button variant="ghost" size="sm" onClick={actions.onAddConnection}>＋ 添加连接</Button>
+      {onAddConnection ? <Button variant="ghost" size="sm" onClick={onAddConnection}>＋ 添加连接</Button> : null}
     </div>
   );
 }

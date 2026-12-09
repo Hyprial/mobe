@@ -7,19 +7,19 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { AgentCellGetResult } from '../../../src/client/generated/types';
-import { agentsModule } from '../../../src/app/routes/agents';
-import { connectContractMock } from '../../../src/dev/contract-mock/index';
-import { AgentRequestError } from '../../../src/features/agents/impl/api/agent-writes';
-import { draftFromCell, setResponsibility, type CellDocument } from '../../../src/features/agents/impl/edit/cell-draft';
-import { createAgentDraftStore, type AgentDraftStore } from '../../../src/features/agents/impl/edit/draft-store';
+import type { AgentCellGetResult } from '../../../../src/client/generated/types';
+import { agentsModule } from '../../../../src/app/routes/agents';
+import { connectContractMock } from '../../../../src/dev/contract-mock/index';
+import { AgentRequestError } from '../../../../src/features/agents/impl/api/agent-writes';
+import { draftFromCell, setResponsibility, type CellDocument } from '../../../../src/features/agents/impl/edit/cell-draft';
+import { createAgentDraftStore, type AgentDraftStore } from '../../../../src/features/agents/impl/edit/draft-store';
 import {
   useAgentEditController,
   type AgentEditControllerInput,
   type AgentEditPorts,
-} from '../../../src/features/agents/impl/edit/use-agent-edit-controller';
-import { createAgentPorts } from '../../../src/features/agents/impl/ports/agent-ports';
-import type { Selection } from '../../../src/dev/contract-mock/index';
+} from '../../../../src/features/agents/impl/edit/use-agent-edit-controller';
+import { createAgentPorts } from '../../../../src/features/agents/impl/ports/agent-ports';
+import type { Selection } from '../../../../src/dev/contract-mock/index';
 
 function fakeShell() {
   return { navigate: vi.fn(), toast: vi.fn(), notify: vi.fn() };
@@ -79,7 +79,7 @@ describe('edit controller against the Contract Mock', () => {
     const editor = result.current.model.editor;
     if (editor?.kind !== 'adapter') throw new Error('adapter editor expected');
     expect(editor.candidates.map((row) => row.name)).toEqual(['lark-example']);
-    act(() => result.current.actions.onSetAdapter(editor.ref, 'lark-example'));
+    act(() => result.current.actions.onSetAdapter?.(editor.ref, 'lark-example'));
     act(() => result.current.actions.onCloseEditor());
     expect(drafts.get('agent:worker')?.draft.members.map((member) => member.ref)).toEqual(['worker', 'adapter']);
 
@@ -104,9 +104,12 @@ describe('edit controller against the Contract Mock', () => {
 
     await waitFor(() => expect(result.current.model.publish.state).toBe('conflict'));
     expect(result.current.model.publish.current).toBe(7);
-    const [message, action] = shell.toast.mock.calls.at(-1)!;
-    expect(message).toBe('发布失败：cell 已是 r7。刷新后草稿还在，请重新确认。');
-    expect(action.label).toBe('刷新');
+    const [notice] = shell.notify.mock.calls.at(-1)!;
+    expect(notice.tone).toBe('warning');
+    expect(notice.text).toBe('发布失败：cell 已是 r7。刷新后草稿还在，请重新确认。');
+    expect(notice.action.label).toBe('刷新');
+    expect(shell.toast).not.toHaveBeenCalled();
+    const action = notice.action;
 
     await act(async () => { action.onSelect(); });
     await waitFor(() => expect(result.current.model.publish.state).toBe('idle'));
@@ -120,7 +123,7 @@ describe('edit controller against the Contract Mock', () => {
 
     expect(result.current.model.status).toBe('ready');
     expect(result.current.model.run.startAfterCreate).toBeNull();
-    act(() => result.current.actions.onName('Ops'));
+    act(() => result.current.actions.onName?.('Ops'));
     act(() => result.current.actions.onCwd?.('/work/ops'));
     await act(async () => { result.current.actions.onCreate?.(); });
 
@@ -140,17 +143,34 @@ describe('edit controller edge cases on fake ports', () => {
     const saveCreatedAvatar = vi.fn(async () => null);
     const { result, shell, drafts } = harness({ mode: { kind: 'create' }, ports, saveCreatedAvatar });
 
-    act(() => result.current.actions.onName('Ops'));
+    act(() => result.current.actions.onName?.('Ops'));
     act(() => result.current.actions.onResponsibility?.('Keeps the lights on.'));
     await act(async () => { result.current.actions.onCreate?.(); });
 
     expect(ports.create).toHaveBeenCalledWith({ name: 'Ops', cwd: null });
     expect(saveCreatedAvatar).toHaveBeenCalledWith('a.ops');
     expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.ops' });
-    expect(shell.toast).toHaveBeenCalledWith('已创建 Ops，但参数或 cell 结构未通过校验，修改未执行。');
+    expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: '已创建 Ops，但参数或 cell 结构未通过校验，修改未执行。' });
+    expect(shell.toast).not.toHaveBeenCalled();
     expect(drafts.get('agent:a.ops')?.draft.responsibility).toBe('Keeps the lights on.');
     expect(drafts.get('agent:a.ops')?.base?.revision).toBe(1);
     expect(drafts.get('create')?.displayName ?? '').toBe('');
+  });
+
+  it('reports a created Agent without claiming a start that was not accepted', async () => {
+    const drafts = createAgentDraftStore();
+    drafts.set('create', {
+      base: null, draft: draftFromCell(cellAt(1)), displayName: 'builder', cwd: '', startAfterCreate: true, tab: 'basics',
+    });
+    const start = vi.fn(async () => ({ accepted: false, running: false, warnings: [] }));
+    const { result, shell } = harness({ mode: { kind: 'create' }, drafts, ports: {
+      create: async () => ({ agentId: 'a.builder', actor: 'builder' }),
+      cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn().mockResolvedValue({ revision: 2 }), start,
+    } });
+    await act(async () => { result.current.actions.onCreate?.(); });
+    expect(start).toHaveBeenCalledWith('a.builder');
+    expect(shell.toast).toHaveBeenCalledWith('已创建 builder');
+    expect(shell.toast).not.toHaveBeenCalledWith(expect.stringContaining('正在启动'));
   });
 
   it('reports an avatar failure after create through the same edit-page path', async () => {
@@ -160,10 +180,11 @@ describe('edit controller edge cases on fake ports', () => {
       ports,
       saveCreatedAvatar: async () => '头像没有保存。',
     });
-    act(() => result.current.actions.onName('Ops'));
+    act(() => result.current.actions.onName?.('Ops'));
     await act(async () => { result.current.actions.onCreate?.(); });
     expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.ops' });
-    expect(shell.toast).toHaveBeenCalledWith('已创建 Ops，但头像没有保存。');
+    expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: '已创建 Ops，但头像没有保存。' });
+    expect(shell.toast).not.toHaveBeenCalled();
   });
 
   it('says 创建结果未知 without retrying, offering contacts only when that page exists', async () => {
@@ -171,7 +192,7 @@ describe('edit controller edge cases on fake ports', () => {
     const ports: AgentEditPorts = { create: vi.fn(unknown) };
     const onOpenContacts = vi.fn();
     const first = harness({ mode: { kind: 'create' }, ports, onOpenContacts });
-    act(() => first.result.current.actions.onName('Ops'));
+    act(() => first.result.current.actions.onName?.('Ops'));
     await act(async () => { first.result.current.actions.onCreate?.(); });
     expect(ports.create).toHaveBeenCalledTimes(1);
     const notice = first.shell.notify.mock.calls[0]![0];
@@ -182,7 +203,7 @@ describe('edit controller edge cases on fake ports', () => {
     expect(first.result.current.model.basics.displayName).toBe('Ops');
 
     const second = harness({ mode: { kind: 'create' }, ports: { create: vi.fn(unknown) } });
-    act(() => second.result.current.actions.onName('Ops'));
+    act(() => second.result.current.actions.onName?.('Ops'));
     await act(async () => { second.result.current.actions.onCreate?.(); });
     expect(second.shell.notify.mock.calls[0]![0].action).toBeUndefined();
   });
@@ -208,6 +229,111 @@ describe('edit controller edge cases on fake ports', () => {
     expect(result.current.model.revision).toBe(5);
   });
 
+  it('deduplicates concurrent refreshes after an unknown cell write and ignores an obsolete refresh', async () => {
+    const reads: ((value: AgentCellGetResult) => void)[] = [];
+    const cellGet = vi.fn(async () => got(cellAt(4)))
+      .mockResolvedValueOnce(got(cellAt(4)))
+      .mockImplementation(() => new Promise((resolve) => { reads.push(resolve); }));
+    const cellUpdate = vi.fn(async () => { throw new AgentRequestError('TRANSPORT_FAILED', 'timeout', 'unknown'); });
+    const { result, shell, unmount } = harness({ ports: { cellGet, cellUpdate } });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    act(() => result.current.actions.onResponsibility?.('Ships builds.'));
+    act(() => result.current.actions.onReview?.());
+    await act(async () => { result.current.actions.onPublish?.(); });
+    act(() => {
+      result.current.actions.onRefresh();
+      result.current.actions.onRefresh();
+    });
+    expect(reads).toHaveLength(1);
+    unmount();
+    await act(async () => { reads[0]?.(got(cellAt(5, { responsibility: 'Ships builds.' }))); });
+    expect(shell.toast).not.toHaveBeenCalled();
+  });
+
+  it('keeps a pending name when refresh proves only the unknown cell write landed', async () => {
+    const { edit } = await mockPorts({ scenario: 'success' });
+    const cellGet = vi.fn().mockResolvedValueOnce(got(cellAt(4))).mockResolvedValue(got(cellAt(5, { responsibility: 'Ships builds.' })));
+    const rename = vi.fn();
+    const { result, shell, drafts } = harness({ mode: { kind: 'edit', agentId: 'worker' }, ports: {
+      list: edit.list, cellGet, rename,
+      cellUpdate: async () => { throw new AgentRequestError('TRANSPORT_FAILED', 'timeout', 'unknown'); },
+    } });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    act(() => result.current.actions.onName?.('builder'));
+    act(() => result.current.actions.onResponsibility?.('Ships builds.'));
+    act(() => result.current.actions.onReview?.());
+    await act(async () => { result.current.actions.onPublish?.(); });
+    await act(async () => { result.current.actions.onRefresh(); });
+    expect(result.current.model.review?.kind).toBe('diff');
+    expect(drafts.get('agent:worker')?.displayName).toBe('builder');
+    expect(result.current.model.revision).toBe(5);
+    expect(rename).not.toHaveBeenCalled();
+    expect(shell.toast).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('preserves a refused rename and does not resend a saved cell (cell write: %s)', async (changeCell) => {
+    const { edit } = await mockPorts({ scenario: 'success' });
+    const cellGet = vi.fn(async () => got(cellAt(4)));
+    const rename = vi.fn(async () => { throw new AgentRequestError('AGENT_EXISTS', 'taken', 'dispatched'); });
+    const cellUpdate = vi.fn().mockResolvedValue({ revision: 5 });
+    const { result, shell, drafts } = harness({ mode: { kind: 'edit', agentId: 'worker' }, ports: { list: edit.list, cellGet, rename, cellUpdate } });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    act(() => result.current.actions.onName?.('builder'));
+    if (changeCell) act(() => result.current.actions.onResponsibility?.('Ships builds.'));
+    act(() => result.current.actions.onReview?.());
+    await act(async () => { result.current.actions.onPublish?.(); });
+    expect(rename).toHaveBeenCalledWith('worker', 'builder');
+    expect(result.current.model.basics.displayName).toBe('builder');
+    expect(drafts.get('agent:worker')?.displayName).toBe('builder');
+    expect(shell.toast).not.toHaveBeenCalled();
+    act(() => result.current.actions.onName?.('other'));
+    act(() => result.current.actions.onReview?.());
+    await act(async () => { result.current.actions.onPublish?.(); });
+    expect(rename).toHaveBeenLastCalledWith('worker', 'other');
+    expect(cellUpdate).toHaveBeenCalledTimes(changeCell ? 1 : 0);
+  });
+
+  it('asks for readback before another rename when the prior result is unknown', async () => {
+    const { edit } = await mockPorts({ scenario: 'success' });
+    const rename = vi.fn(async () => { throw new AgentRequestError('AGENT_ERROR', 'unsettled', 'dispatched'); });
+    const cellUpdate = vi.fn();
+    const { result, rerender, unmount, input, drafts } = harness({ mode: { kind: 'edit', agentId: 'worker' }, ports: {
+      list: edit.list, cellGet: async () => got(cellAt(4)), rename, cellUpdate,
+    } });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    act(() => result.current.actions.onName?.('builder'));
+    act(() => result.current.actions.onReview?.());
+    await act(async () => { result.current.actions.onPublish?.(); });
+    expect(result.current.model.publish.state).toBe('unknown');
+    act(() => result.current.actions.onBackToEdit());
+    await act(async () => { result.current.actions.onPublish?.(); });
+    expect(rename).toHaveBeenCalledTimes(1);
+    rerender({ ...input, ports: { ...input.ports, list: async () => { throw new Error('list unavailable'); } } });
+    await act(async () => { result.current.actions.onRefresh(); });
+    expect(result.current.model.publish.state).toBe('unknown');
+    unmount();
+    const reentered = harness({ mode: input.mode, ports: input.ports, drafts });
+    await waitFor(() => expect(reentered.result.current.model.status).toBe('ready'));
+    expect(reentered.result.current.model.basics.displayName).toBe('builder');
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(cellUpdate).not.toHaveBeenCalled();
+  });
+
+  it('keeps a whitespace-only rename visible and warns without sending it', async () => {
+    const { edit } = await mockPorts({ scenario: 'success' });
+    const rename = vi.fn();
+    const cellUpdate = vi.fn();
+    const { result, shell } = harness({ mode: { kind: 'edit', agentId: 'worker' }, ports: { ...edit, rename, cellUpdate } });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    act(() => result.current.actions.onName?.('   '));
+    act(() => result.current.actions.onReview?.());
+    await act(async () => { result.current.actions.onPublish?.(); });
+    expect(result.current.model.basics.displayName).toBe('   ');
+    expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: expect.stringContaining('名字') });
+    expect(rename).not.toHaveBeenCalled();
+    expect(cellUpdate).not.toHaveBeenCalled();
+  });
+
   it('rebases onto a refreshed cell that holds someone else\'s change after an unknown publish', async () => {
     let current = cellAt(4);
     const ports: AgentEditPorts = {
@@ -219,11 +345,24 @@ describe('edit controller edge cases on fake ports', () => {
     act(() => result.current.actions.onResponsibility?.('Ships builds.'));
     await act(async () => { result.current.actions.onPublish?.(); });
 
-    current = cellAt(5, { 'cell.entry': 'lead' });
+    current = cellAt(5, { 'cell.entry': 'lead', responsibility: 'Updates dependencies.' });
     await act(async () => { result.current.actions.onRefresh(); });
-    expect(result.current.model.review?.kind).toBe('diff');
+    expect(result.current.model.review).toMatchObject({ kind: 'diff', overlaps: ['职责'] });
     expect(result.current.model.revision).toBe(5);
     expect(result.current.model.basics.responsibility).toBe('Ships builds.');
+  });
+
+  it.each(['done', 'ask'] as const)('retargets a routed connection when its trigger changes to %s', async (on) => {
+    const cell: CellDocument = {
+      ...cellAt(2, { 'cell.connections': [{ from: 'lead', on: 'user', to: 'lark', route: 'chat-a' }] }),
+      members: [...cellAt(2).members, { ref: 'helper', role: 'harness' }, { ref: 'lark', role: 'adapter' }],
+    };
+    const { result, drafts } = harness({ ports: { cellGet: async () => got(cell), cellUpdate: vi.fn() } });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    act(() => result.current.actions.onEditConnection?.(0, { on }));
+    expect(drafts.get('agent:a.lead')?.draft.connections?.[0]).toMatchObject({ from: 'lead', on: [on], to: 'helper', route: null });
+    act(() => result.current.actions.onEditConnection?.(0, { from: 'helper' }));
+    expect(drafts.get('agent:a.lead')?.draft.connections?.[0]).toMatchObject({ from: 'helper', on: [on], to: 'lead', route: null });
   });
 
   it('makes structure read-only when the daemon answers USER_AGENT_IMMUTABLE', async () => {
@@ -238,6 +377,10 @@ describe('edit controller edge cases on fake ports', () => {
     await act(async () => { result.current.actions.onPublish?.(); });
     expect(result.current.model.readOnlyStructure).toBe(true);
     expect(result.current.actions.onAddAdapter).toBeUndefined();
+    expect(result.current.actions.onOpenMember).toBeUndefined();
+    expect(result.current.actions.onAddConnection).toBeUndefined();
+    expect(result.current.actions.onOpenConnection).toBeUndefined();
+    expect(result.current.actions.onSetEntry).toBeUndefined();
     expect(shell.notify).toHaveBeenCalledWith({ tone: 'error', text: '用户 Agent 不允许修改核心结构，本次修改未执行。' });
   });
 
@@ -295,6 +438,10 @@ describe('edit controller edge cases on fake ports', () => {
     const actions = readOnly.result.current.actions;
     expect([actions.onReview, actions.onPublish, actions.onDiscard, actions.onResponsibility, actions.onAddAdapter, actions.onCreate])
       .toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
+    expect(actions.onOpenMember).toBeUndefined();
+    expect(actions.onAddConnection).toBeUndefined();
+    expect(actions.onOpenConnection).toBeUndefined();
+    expect(actions.onSetEntry).toBeUndefined();
   });
 });
 

@@ -44,7 +44,7 @@
 
 ### 验证
 
-- vitest：`tests/features/agents/{cell-draft,agent-edit-view-model,agent-edit-view,agent-edit-controller,agent-panel,agent-panel-route,model-binding}.test.*`，`tests/features/avatar/{avatar-page,avatar-page-route,avatar-loader,avatar-errors,avatar-images}.test.*`。
+- vitest：`tests/features/agents/edit/`、`tests/features/agents/panel/`、`tests/features/agents/model-binding.test.ts` 和 `tests/features/avatar/`。
 
 ## 旧通讯录 Agent 管理（历史记录）
 

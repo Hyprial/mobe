@@ -20,20 +20,24 @@ import type { AgentEditTab } from '../../../../state/routes';
 import {
   ADAPTER_ROLE,
   adapterRoute,
+  connectionTargets,
+  draftUnchanged,
   edges,
   effectiveEntry,
   harnessRefs,
   HARNESS_ROLE,
   type CellDocument,
   type CellDraft,
+  type ConnectionChange,
   type ConnectionDraft,
+  type ConnectionTrigger,
 } from './cell-draft';
 import { connectionSummary, diffGroups, type DiffExtra, type DiffGroup } from './cell-diff';
 
 export type AgentEditMode = { readonly kind: 'create' } | { readonly kind: 'edit'; readonly agentId: string; readonly tab?: AgentEditTab };
 export type CellSnapshot = NonNullable<AgentCellGetResult['snapshot']>;
 export type HarnessRuntime = 'uncreated' | 'starting' | 'ready' | 'stopped' | 'failed';
-export type ConnectionTrigger = 'user' | 'done' | 'ask';
+export type { ConnectionTrigger } from './cell-draft';
 
 export const EDIT_TABS: readonly { readonly id: AgentEditTab; readonly label: string }[] = [
   { id: 'basics', label: '基础信息' },
@@ -46,6 +50,7 @@ export const HARNESS_KINDS: readonly { readonly id: string; readonly label: stri
   { id: 'claude', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
   { id: 'pi', label: 'Pi' },
+  { id: 'jev', label: 'Jev' },
 ];
 
 export const RUNTIME_LABEL: Readonly<Record<HarnessRuntime, string>> = {
@@ -135,13 +140,20 @@ export type AgentEditEditor =
       readonly route: string | null;
       readonly fromOptions: readonly string[];
       readonly toOptions: readonly string[];
+      readonly disabledTriggers: readonly ConnectionTrigger[];
       readonly routes: readonly string[] | null;
     };
 
 export type AgentEditReview =
   | null
   | { readonly kind: 'no-change'; readonly revision: number | null }
-  | { readonly kind: 'diff'; readonly from: number | null; readonly to: number | null; readonly groups: readonly DiffGroup[] };
+  | {
+      readonly kind: 'diff';
+      readonly from: number | null;
+      readonly to: number | null;
+      readonly groups: readonly DiffGroup[];
+      readonly overlaps?: readonly string[];
+    };
 
 export interface AgentEditPublish {
   readonly state: 'idle' | 'busy' | 'conflict' | 'unknown';
@@ -167,7 +179,7 @@ export interface AgentEditViewModel {
   readonly members: {
     readonly harness: readonly HarnessMemberRow[];
     readonly adapters: readonly AdapterMemberRow[];
-    readonly entry: { readonly value: string; readonly options: readonly string[] } | null;
+    readonly entry: { readonly value: string | null; readonly options: readonly string[] } | null;
   };
   readonly flow: { readonly connections: readonly ConnectionRow[]; readonly emptyHint: string };
   readonly run: {
@@ -185,22 +197,22 @@ export interface AgentEditViewModel {
 
 export interface AgentEditActions {
   readonly onTab: (tab: AgentEditTab) => void;
-  readonly onName: (value: string) => void;
+  readonly onName?: (value: string) => void;
   readonly onResponsibility?: (value: string) => void;
   readonly onChangeAvatar?: () => void;
   readonly onAddHarness?: () => void;
   readonly onAddAdapter?: () => void;
-  readonly onOpenMember: (ref: string) => void;
+  readonly onOpenMember?: (ref: string) => void;
   readonly onSetHarnessKind?: (ref: string, kind: string) => void;
   readonly onSetModel?: (ref: string, model: string) => void;
-  readonly onSetAdapter: (ref: string, adapterId: string) => void;
+  readonly onSetAdapter?: (ref: string, adapterId: string) => void;
   readonly onSetRoute?: (ref: string, route: string | null) => void;
-  readonly onRemoveMember: (ref: string) => void;
-  readonly onSetEntry: (ref: string) => void;
-  readonly onAddConnection: () => void;
-  readonly onOpenConnection: (index: number) => void;
-  readonly onEditConnection: (index: number, patch: Partial<Pick<ConnectionDraft, 'from' | 'to' | 'route'>> & { readonly on?: ConnectionTrigger }) => void;
-  readonly onRemoveConnection: (index: number) => void;
+  readonly onRemoveMember?: (ref: string) => void;
+  readonly onSetEntry?: (ref: string) => void;
+  readonly onAddConnection?: () => void;
+  readonly onOpenConnection?: (index: number) => void;
+  readonly onEditConnection?: (index: number, change: ConnectionChange) => void;
+  readonly onRemoveConnection?: (index: number) => void;
   readonly onCloseEditor: () => void;
   readonly onCwd?: (value: string) => void;
   readonly onStartAfterCreate?: (on: boolean) => void;
@@ -225,6 +237,7 @@ export interface AgentEditSource {
   readonly base: CellDocument | null;
   readonly snapshot: CellSnapshot | null;
   readonly draft: CellDraft;
+  readonly overlaps?: readonly string[];
   readonly agentId: string | null;
   readonly displayName: string;
   readonly baseDisplayName: string | null;
@@ -300,10 +313,6 @@ function memberData(draft: CellDraft, ref: string) {
   return draft.members.find((member) => member.ref === ref) ?? null;
 }
 
-function adapterRefs(draft: CellDraft): readonly string[] {
-  return draft.members.filter((member) => member.role === ADAPTER_ROLE).map((member) => member.ref);
-}
-
 function adapterEditor(source: AgentEditSource, ref: string): AgentEditEditor {
   const member = memberData(source.draft, ref);
   const adapterId = stringField(member?.data ?? null, 'adapter');
@@ -338,7 +347,7 @@ function connectionEditor(source: AgentEditSource, index: number): AgentEditEdit
   if (!connection) return null;
   const on = connectionTrigger(connection);
   const harness = harnessRefs(source.draft);
-  const toOptions = on === 'user' ? adapterRefs(source.draft) : harness.filter((ref) => ref !== connection.from);
+  const toOptions = connectionTargets(source.draft, connection.from, on);
   const target = memberData(source.draft, connection.to);
   const targetAdapter = target?.role === ADAPTER_ROLE ? stringField(target.data, 'adapter') : null;
   return {
@@ -350,6 +359,7 @@ function connectionEditor(source: AgentEditSource, index: number): AgentEditEdit
     route: connection.route,
     fromOptions: harness,
     toOptions,
+    disabledTriggers: (['user', 'done', 'ask'] as const).filter((trigger) => connectionTargets(source.draft, connection.from, trigger).length === 0),
     routes: targetAdapter === null ? null : source.routes[targetAdapter] ?? null,
   };
 }
@@ -382,7 +392,8 @@ function reviewOf(source: AgentEditSource): AgentEditReview {
   });
   const revision = source.base?.revision ?? null;
   if (groups.length === 0) return { kind: 'no-change', revision };
-  return { kind: 'diff', from: revision, to: revision === null ? null : revision + 1, groups };
+  const cellChanged = !draftUnchanged(source.base, source.draft);
+  return { kind: 'diff', from: revision, to: revision === null || !cellChanged ? null : revision + 1, groups, overlaps: source.overlaps };
 }
 
 function diffExtra(source: AgentEditSource): DiffExtra {
@@ -458,7 +469,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
     members: {
       harness,
       adapters,
-      entry: refs.length >= 2 && entry !== null ? { value: entry, options: refs } : null,
+      entry: refs.length >= 2 ? { value: entry, options: refs } : null,
     },
     flow: {
       connections,

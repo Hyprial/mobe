@@ -5,22 +5,23 @@
  * - 完成 without a change goes back and sends nothing. A draft subject writes `{look, imageId}` to the draft store and
  *   goes back. A saved subject calls `avatar.set` with the loader's revision, sending `imageId` only when it changed
  *   (`null` removes the image); success clears that subject's draft, toasts 「头像已更新」 and goes back.
- *   `AVATAR_REVISION_CONFLICT` (the loader rereads the key) toasts 「头像刚被改过，已刷新」 and keeps the choice for another
- *   完成; any other failure toasts `avatarFailureMessage` and stays. Nothing is retried.
+ *   `AVATAR_REVISION_CONFLICT` (the loader rereads the key) warns 「头像刚被改过，已刷新」 and keeps the choice for another
+ *   完成. Other failures show `avatarFailureMessage` and stay on the page.
  * - A file that is not a JPG / PNG up to 5 MB is refused before any request with the shared rule text. The upload shows
  *   its progress and can be cancelled; a cancelled upload says so, a failed one keeps its outcome line (unknown or
- *   failed) and toasts the reason. The image just uploaded previews from the local file's `blob:` URL, released when
- *   replaced or when the page goes away.
+ *   failed) and notifies with the reason. The image just uploaded previews from the local file's `blob:` URL, released
+ *   when replaced or when the page goes away. Only a confirmed save receives a success badge.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MobeHue, MobeLook, MobeShape } from '../../../../components/avatar';
+import type { NotifyInput } from '../../../../components/notifications';
 import { DomainError } from '../../../../client';
 import type { AvatarPageSubject } from '../../../../state/routes';
 import { avatarFailureMessage } from '../data/avatar-errors';
 import { daemonSubjectOf } from '../data/avatar-keys';
 import { AVATAR_IMAGE_RULE, AvatarImageRejected, acceptsAvatarImage } from '../data/image-bytes';
 import type { AvatarPorts } from '../data/ports';
-import { useAvatar } from '../data/use-avatar';
+import { useAvatar, useAvatarImage } from '../data/use-avatar';
 import {
   avatarPageTargetOf,
   buildAvatarPageViewModel,
@@ -42,7 +43,7 @@ export interface AvatarPageControllerInput {
   readonly owner: string | null;
   readonly ports: AvatarPorts | undefined;
   readonly drafts: AvatarDraftAccess;
-  readonly toast: (text: string) => void;
+  readonly notify: (input: NotifyInput) => void;
   readonly onBack: () => void;
 }
 
@@ -81,6 +82,8 @@ export function useAvatarPageController(input: AvatarPageControllerInput): Avata
   const [uploaded, setUploaded] = useState<{ readonly imageId: string; readonly url: string | null } | null>(null);
   const [saving, setSaving] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const active = useRef(false);
+  const finishing = useRef(false);
   const inputRef = useRef(input);
   inputRef.current = input;
   const uploadedUrl = useRef<string | null>(null);
@@ -95,9 +98,14 @@ export function useAvatarPageController(input: AvatarPageControllerInput): Avata
   const baseRef = useRef(base);
   baseRef.current = base;
 
-  useEffect(() => () => {
-    abortRef.current?.abort();
-    revoke(uploadedUrl.current);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      revoke(uploadedUrl.current);
+    };
   }, []);
 
   const editable = ports?.set !== undefined && target.kind !== 'none' && (!saved || daemonSubjectOf(saved.key) !== null);
@@ -109,9 +117,9 @@ export function useAvatarPageController(input: AvatarPageControllerInput): Avata
   }, []);
 
   const onUpload = useCallback(async (file: File) => {
-    if (!send) return;
+    if (!send || !active.current || finishing.current) return;
     if (!acceptsAvatarImage(file)) {
-      inputRef.current.toast(AVATAR_IMAGE_RULE);
+      inputRef.current.notify({ tone: 'warning', text: AVATAR_IMAGE_RULE });
       return;
     }
     abortRef.current?.abort();
@@ -122,7 +130,8 @@ export function useAvatarPageController(input: AvatarPageControllerInput): Avata
       const { imageId } = await send(file, abort.signal, (sentBytes, totalBytes) => {
         if (!abort.signal.aborted) setUpload({ sentBytes, totalBytes, state: 'running' });
       });
-      if (abort.signal.aborted) return;
+      abort.signal.throwIfAborted();
+      if (abortRef.current !== abort) return;
       const url = objectUrlOf(file);
       revoke(uploadedUrl.current);
       uploadedUrl.current = url;
@@ -130,36 +139,41 @@ export function useAvatarPageController(input: AvatarPageControllerInput): Avata
       change({ imageId });
       setUpload(null);
     } catch (error) {
+      if (abortRef.current !== abort) return;
       if (abort.signal.aborted) {
         setUpload(null);
-        inputRef.current.toast(UPLOAD_CANCELLED_TEXT);
+        inputRef.current.notify({ tone: 'info', text: UPLOAD_CANCELLED_TEXT });
         return;
       }
       if (error instanceof AvatarImageRejected) {
         setUpload(null);
-        inputRef.current.toast(AVATAR_IMAGE_RULE);
+        inputRef.current.notify({ tone: 'warning', text: AVATAR_IMAGE_RULE });
         return;
       }
       const message = avatarFailureMessage(error);
       setUpload({ sentBytes: 0, totalBytes: file.size, state: message.dispatch === 'unknown' ? 'unknown' : 'failed' });
-      inputRef.current.toast(message.text);
+      inputRef.current.notify({ tone: message.dispatch === 'unknown' ? 'warning' : 'error', text: message.text });
     } finally {
       if (abortRef.current === abort) abortRef.current = null;
     }
   }, [send, change]);
 
   const onDone = useCallback(async () => {
-    const { drafts, toast, onBack } = inputRef.current;
+    if (!active.current || finishing.current || abortRef.current !== null) return;
+    const { drafts, notify, onBack } = inputRef.current;
     if (edit === null) {
+      finishing.current = true;
       onBack();
       return;
     }
     if (target.kind === 'draft') {
+      finishing.current = true;
       drafts.set(target.draftKey, { look: edit.look, imageId: edit.imageId });
       onBack();
       return;
     }
     if (!saved || !set) return;
+    finishing.current = true;
     setSaving(true);
     try {
       await set(saved.key, {
@@ -167,23 +181,28 @@ export function useAvatarPageController(input: AvatarPageControllerInput): Avata
         ...(edit.imageId !== resolved.imageId ? { imageId: edit.imageId } : {}),
         expectedRevision: resolved.revision,
       });
+      if (!active.current) return;
       drafts.clear(saved.draftKey);
       setSaving(false);
-      toast(AVATAR_SAVED_TEXT);
+      notify({ tone: 'success', text: AVATAR_SAVED_TEXT });
       onBack();
     } catch (error) {
+      if (!active.current) return;
+      finishing.current = false;
       setSaving(false);
-      toast(revisionConflict(error) ? AVATAR_REFRESHED_TEXT : avatarFailureMessage(error).text);
+      if (revisionConflict(error)) {
+        notify({ tone: 'warning', text: AVATAR_REFRESHED_TEXT });
+      } else {
+        const failure = avatarFailureMessage(error);
+        notify({ tone: failure.dispatch === 'unknown' ? 'warning' : 'error', text: failure.text });
+      }
     }
   }, [edit, target.kind, target, saved, set, resolved.imageId, resolved.revision]);
 
-  const imageUrl = choice.imageId === null
-    ? null
-    : choice.imageId === uploaded?.imageId
-      ? uploaded.url
-      : choice.imageId === resolved.imageId
-        ? resolved.image
-        : null;
+  const draftImageId = choice.imageId === uploaded?.imageId || choice.imageId === resolved.imageId ? null : choice.imageId;
+  const draftImage = useAvatarImage(ports, draftImageId);
+  const imageUrl = choice.imageId === uploaded?.imageId ? uploaded.url
+    : choice.imageId === resolved.imageId ? resolved.image : draftImage;
 
   const busy = saving || upload?.state === 'running';
   const actions: AvatarPageActions = {

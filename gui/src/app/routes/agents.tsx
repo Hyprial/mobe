@@ -57,6 +57,7 @@ import {
   avatarPageBack,
   createAvatarPorts,
   useAvatar,
+  useAvatarImage,
   useAvatarPageController,
   type AvatarPorts,
 } from '../../features/avatar';
@@ -187,6 +188,7 @@ function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
   const avatarShown = usePageAvailable('avatar');
   const contactsShown = usePageAvailable('contacts');
   const draft = ctx.shell.avatarDraft.get(NEW_AGENT_AVATAR);
+  const image = useAvatarImage(ctx.ports?.avatar, draft?.imageId ?? null);
   const set = ctx.ports?.avatar.set;
   const saveCreatedAvatar = async (agentId: string): Promise<string | null> => {
     const chosen = ref.current.avatarDraft.get(NEW_AGENT_AVATAR);
@@ -208,7 +210,7 @@ function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
     ...shared,
     mode: { kind: 'create' },
     shell: facade,
-    avatar: { look: draft?.look ?? null, image: null, ...(draft?.imageId ? { imageChange: 'uploaded' as const } : {}) },
+    avatar: { look: draft?.look ?? null, image, ...(draft?.imageId ? { imageChange: 'uploaded' as const } : {}) },
     saveCreatedAvatar,
     ...(avatarShown ? {
       onChangeAvatar: () => ref.current.navigate({ page: 'avatar', subject: { kind: 'agent', agentId: null } }),
@@ -240,7 +242,7 @@ function AvatarPage({ ctx, subject }: { readonly ctx: Ctx; readonly subject: Ava
     owner,
     ports: ctx.ports?.avatar,
     drafts,
-    toast: (text) => ref.current.toast(text),
+    notify: (input) => ref.current.notify(input),
     onBack: () => {
       const back = avatarPageBack(subject);
       if (back.route) ref.current.navigate(back.route);

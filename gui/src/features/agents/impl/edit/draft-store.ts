@@ -15,6 +15,8 @@ export interface AgentEditDraft {
   readonly base: CellDocument | null;
   readonly draft: CellDraft;
   readonly displayName: string;
+  readonly pendingRename?: string;
+  readonly overlaps?: readonly string[];
   readonly cwd: string;
   readonly startAfterCreate: boolean;
   readonly tab: AgentEditTab;

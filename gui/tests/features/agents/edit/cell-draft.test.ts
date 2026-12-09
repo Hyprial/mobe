@@ -26,8 +26,8 @@ import {
   setResponsibility,
   uniqueRef,
   type CellDocument,
-} from '../../../src/features/agents/impl/edit/cell-draft';
-import { diffGroups } from '../../../src/features/agents/impl/edit/cell-diff';
+} from '../../../../src/features/agents/impl/edit/cell-draft';
+import { diffGroups } from '../../../../src/features/agents/impl/edit/cell-diff';
 
 function cell(overrides: Partial<CellDocument['params']> = {}, revision = 4): CellDocument {
   return {

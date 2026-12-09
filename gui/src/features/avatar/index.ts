@@ -24,7 +24,7 @@ export {
   type AvatarPortInput,
   type AvatarPorts,
 } from './impl/data/ports';
-export { useAvatar, useAvatars } from './impl/data/use-avatar';
+export { useAvatar, useAvatarImage, useAvatars } from './impl/data/use-avatar';
 export { AVATAR_DECLARED_ERROR_TEXT, avatarFailureMessage } from './impl/data/avatar-errors';
 export { AvatarPageView, type AvatarPageViewProps } from './impl/page/AvatarPageView';
 export {

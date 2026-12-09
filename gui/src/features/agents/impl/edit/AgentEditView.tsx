@@ -33,7 +33,7 @@ function TabBody({ model, actions }: AgentEditViewProps) {
     case 'members':
       return <MembersSection members={model.members} readOnlyStructure={model.readOnlyStructure} actions={actions} />;
     case 'flow':
-      return <FlowSection flow={model.flow} actions={actions} />;
+      return <FlowSection flow={model.flow} actions={model.readOnlyStructure ? {} : actions} />;
     case 'run':
       return <RunSection run={model.run} actions={actions} />;
     default:
@@ -47,6 +47,7 @@ function Editor({ model, actions }: AgentEditViewProps) {
   if (editor.kind === 'harness') {
     return <HarnessMemberEditor editor={editor} readOnlyStructure={model.readOnlyStructure} actions={actions} />;
   }
+  if (model.readOnlyStructure) return null;
   if (editor.kind === 'adapter') return <AdapterMemberEditor editor={editor} actions={actions} />;
   return <ConnectionEditor editor={editor} actions={actions} />;
 }

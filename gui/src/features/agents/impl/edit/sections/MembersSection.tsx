@@ -3,8 +3,7 @@
  * - Harness members and adapter members are listed apart; each row opens its editor.
  * - 「＋ 添加 harness 成员」 is rendered only when the model binding port backs it (§3.4); 「＋ 添加平台接入」 only when
  *   `adapter.list` is reachable. The entry picker appears only with two or more harness members.
- * - The owner's user agent (`readOnlyStructure`) may change only adapter members: adding a harness member and moving
- *   the entry are not offered there.
+ * - A read-only cell retains the member rows and entry label without controls that can change them.
  */
 import { useId } from 'react';
 import { Button, Chip, ListRow, Select } from '../../../../../components/primitives';
@@ -18,7 +17,7 @@ export interface MembersSectionProps {
 
 export function MembersSection({ members, readOnlyStructure, actions }: MembersSectionProps) {
   const id = useId();
-  const addHarness = readOnlyStructure ? undefined : actions.onAddHarness;
+  const { onAddHarness, onAddAdapter, onOpenMember, onSetEntry } = readOnlyStructure ? {} : actions;
   return (
     <div className="agent-edit__section">
       <p className="agent-edit__lead">
@@ -34,23 +33,25 @@ export function MembersSection({ members, readOnlyStructure, actions }: MembersS
             subtitle={`${row.kindLabel} · ${row.model ?? '未选模型'}${row.lastError ? ` · ${row.lastError}` : ''}`}
             meta={<span className={`agent-edit__runtime agent-edit__runtime--${row.runtime}`}>{RUNTIME_LABEL[row.runtime]}</span>}
             leading={<Chip label={row.isEntry ? 'harness · 入口' : 'harness'} />}
-            onClick={() => actions.onOpenMember(row.ref)}
+            onClick={onOpenMember ? () => onOpenMember(row.ref) : undefined}
           />
         ))}
-        {addHarness ? (
-          <Button variant="ghost" size="sm" onClick={addHarness}>＋ 添加 harness 成员</Button>
+        {onAddHarness ? (
+          <Button variant="ghost" size="sm" onClick={onAddHarness}>＋ 添加 harness 成员</Button>
         ) : null}
       </section>
-      {members.entry ? (
+      {members.entry && onSetEntry ? (
         <section className="agent-edit__group" aria-labelledby={`${id}-entry`}>
           <h2 id={`${id}-entry`} className="agent-edit__group-title">入口</h2>
           <label className="agent-edit__label" htmlFor={`${id}-entry-select`}>入口成员</label>
           <Select
             id={`${id}-entry-select`}
-            value={members.entry.value}
-            options={members.entry.options.map((ref) => ({ value: ref, label: ref }))}
-            onValueChange={actions.onSetEntry}
-            disabled={readOnlyStructure}
+            value={members.entry.value ?? ''}
+            options={[
+              { value: '', label: '选择入口成员', disabled: true },
+              ...members.entry.options.map((ref) => ({ value: ref, label: ref })),
+            ]}
+            onValueChange={onSetEntry}
           />
         </section>
       ) : null}
@@ -63,11 +64,11 @@ export function MembersSection({ members, readOnlyStructure, actions }: MembersS
             title={row.ref}
             subtitle={`${row.adapterName} · ${row.route ?? '默认路由'}${row.online === false ? ' · 离线' : ''}`}
             leading={<Chip label="平台接入" />}
-            onClick={() => actions.onOpenMember(row.ref)}
+            onClick={onOpenMember ? () => onOpenMember(row.ref) : undefined}
           />
         ))}
-        {actions.onAddAdapter ? (
-          <Button variant="ghost" size="sm" onClick={actions.onAddAdapter}>＋ 添加平台接入</Button>
+        {onAddAdapter ? (
+          <Button variant="ghost" size="sm" onClick={onAddAdapter}>＋ 添加平台接入</Button>
         ) : null}
       </section>
     </div>

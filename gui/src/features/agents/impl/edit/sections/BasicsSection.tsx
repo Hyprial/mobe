@@ -32,7 +32,8 @@ export function BasicsSection({ basics, actions }: BasicsSectionProps) {
           value={basics.displayName}
           placeholder="例如：Ops"
           autoComplete="off"
-          onChange={(event) => actions.onName(event.target.value)}
+          readOnly={!actions.onName}
+          onChange={(event) => actions.onName?.(event.target.value)}
         />
       </Field>
       {basics.responsibility !== null ? (
