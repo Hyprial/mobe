@@ -19,15 +19,20 @@ def test_configuration_sends_exact_arguments_once(monkeypatch):
                 "operation": {"operationId": "op-1", "phase": "finalized"}, "runtime": "not-verified"}
 
     monkeypatch.setattr(support, "_daemon_request", request)
-    result = CliRunner().invoke(app, ["agent", "model", "configure", "worker",
-        "--model", "hy4-flash", "--connection", "ref", "--config-revision", "3",
+    runner = CliRunner()
+    result = runner.invoke(app, ["agent", "model", "configure", "worker",
+        "--model", "hy4-flash",
         "--binding-revision", "1", "--cell-revision", "4", "--operation-id", "op-1", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["operation"]["phase"] == "finalized"
     assert calls == [("agent.model.configure", {"name": "worker", "operationId": "op-1",
         "expectedBindingRevision": 1, "expectedCellRevision": 4, "configuration": {
-            "authKind": "connection", "harness": "pi", "mode": "headless", "model": "hy4-flash",
-            "connectionRef": "ref", "configRevision": 3}})]
+            "harness": "pi", "mode": "headless", "model": "hy4-flash"}})]
+    retired = runner.invoke(app, ["agent", "model", "configure", "worker",
+        "--model", "hy4-flash", "--connection", "ref", "--config-revision", "3",
+        "--binding-revision", "1", "--cell-revision", "4", "--operation-id", "op-2", "--json"])
+    assert retired.exit_code == 2
+    assert len(calls) == 1
 
 
 def test_status_cancel_and_error_are_not_hidden_or_retried(monkeypatch):
