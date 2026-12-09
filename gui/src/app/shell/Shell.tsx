@@ -26,6 +26,8 @@
  *   while its list area is still empty, because without it a phone would have no ＋, theme or account entry
  *   at all. Hidden sidebars are the one thing the stylesheet must never produce without a home (see
  *   tests/app/compact-layout.test.tsx).
+ * - A popover named like a page (`notifications`) is offered only while that page is shown (P5, 2026-12-09): a
+ *   module whose `available` hides the page draws no bell, so the bell is absent where the method is not served.
  * - The shell owns the way back at every width. It is worded as in the prototype: 「返回对话」 on a desktop,
  *   「返回」 on a phone. The sidebar reaches the chat page only through the recent list, so while that list is
  *   still empty the bar is the only way back, on a desktop too. Three targets (P5 R2, P1-F11):
@@ -279,7 +281,11 @@ function ShellBody({
   const feedUnread = value<number | boolean>('feedUnread', 0);
   const deviceLabel = value<string | null>('deviceLabel', null);
 
-  const hasPopover = useCallback((popover: ShellPopover) => registry.popovers[popover] !== undefined, [registry]);
+  const hiddenKey = [...hidden].sort().join(',');
+  const hasPopover = useCallback(
+    (popover: ShellPopover) => registry.popovers[popover] !== undefined && !hiddenKey.split(',').includes(popover),
+    [registry, hiddenKey],
+  );
   const renderPopover = (popover: ShellPopover): ReactNode => {
     const module = owner(registry.popovers, popover);
     const render = module?.popovers?.[popover];
