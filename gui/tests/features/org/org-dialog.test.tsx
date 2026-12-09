@@ -113,6 +113,46 @@ describe('the organisation dialog: create', () => {
     expect(writes(double, 'org.create')).toHaveLength(1);
   });
 
+  it('shows a read failure, not an empty state, when the list read after a create fails', async () => {
+    let listReads = 0;
+    let failNext = false;
+    const double = orgPortDouble((method, params) => {
+      if (method === 'org.list') {
+        listReads += 1;
+        if (failNext) {
+          failNext = false;
+          throw domainError('INTERNAL', 'org.list', 'unknown');
+        }
+        return orgList(listReads === 1 ? [] : [{ org: 'group-design', role: 'owner', current: true }]);
+      }
+      if (method === 'targets') return { targets: [] };
+      if (method === 'org.create') {
+        failNext = true;
+        return createResult(String(params.org));
+      }
+      return notServed(method);
+    });
+    const dialog = await openDialog(double);
+
+    createIn(dialog, 'design');
+
+    expect(await screen.findByText('已创建组织 design · OrgFS 空间已就绪')).toBeInTheDocument();
+    const page = await waitFor(() => {
+      const root = document.querySelector<HTMLElement>('[data-page="org"]');
+      expect(root).not.toBeNull();
+      return root!.closest<HTMLElement>('.ui-shell-page')!;
+    });
+    expect(await within(page).findByText('组织读取失败')).toBeInTheDocument();
+    expect(within(page).queryByText('先加入或创建一个组织，才能邀请成员')).toBeNull();
+    expect(screen.queryByRole('button', { name: '加入 / 创建组织' })).toBeNull();
+    expect(screen.getByRole('button', { name: '组织读取失败，重新读取' })).toBeInTheDocument();
+
+    fireEvent.click(within(page).getByRole('button', { name: '重新读取' }));
+
+    expect(await within(page).findByRole('heading', { level: 1, name: 'design' })).toBeInTheDocument();
+    expect(writes(double, 'org.create')).toHaveLength(1);
+  });
+
   it('switching tabs clears the field', async () => {
     const double = port(() => createResult('group-x'));
     const dialog = await openDialog(double);

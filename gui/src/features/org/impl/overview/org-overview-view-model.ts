@@ -12,6 +12,8 @@
  * - Invitations: an owner gets the generate entry when the method is offered; anyone else reads that only owners
  *   can invite (§1.6). The pending/accepted lists wait for the daemon (owner #20) and are not drawn.
  * - A person's chat target is their `user:<owner>` id; an agent's is its directory target when the source gives it.
+ * - A failed list re-read keeps the old rows (§1). When those rows lack the viewed organisation, the page is the read
+ *   failure with 重新读取, not 未加入组织: a create whose follow-up list read failed must not look like nothing.
  */
 import { MACHINE_STATUS_LABELS, ORG_COPY } from '../domain/copy';
 import { childOrgs } from '../domain/selectors';
@@ -230,8 +232,9 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
       ? emptyModel('error', snapshot.readError ?? ORG_COPY.unknown, null)
       : emptyModel('loading', null, null);
   }
+  const summary = viewedId === null ? undefined : orgs.find((row) => row.id === viewedId);
+  if (!summary && snapshot.status === 'error') return emptyModel('error', snapshot.readError ?? ORG_COPY.unknown, null);
   if (orgs.length === 0 || viewedId === null) return emptyModel('empty', null, null);
-  const summary = orgs.find((row) => row.id === viewedId);
   if (!summary) return emptyModel('missing', null, null);
   const org: OverviewOrg = {
     id: summary.id,

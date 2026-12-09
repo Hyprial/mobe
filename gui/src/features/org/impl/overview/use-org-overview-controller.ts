@@ -3,7 +3,8 @@
  * - The viewed organisation is the route's `orgId`, else the shell's current organisation resolved against the
  *   snapshot. Viewing an organisation does not change the shell's current one; only the switcher does.
  * - A refresh reads one organisation's detail. Any other viewed organisation is read once with
- *   `loadOrgDetail`, which drops a late older read itself. A failed read shows its reason with a retry.
+ *   `loadOrgDetail`, which drops a late older read itself. A failed read shows its reason with a retry; the retry
+ *   re-reads the list while the viewed organisation is not in it, and otherwise re-reads that organisation.
  * - The tab lives in the route, so back and forward move between tabs and the plus menu can open 邀请 directly.
  *   Changing tab keeps the route's `orgId` as it was: a page opened without one keeps following the current org.
  * - Navigation targets are routes only: 发消息 hands `{page:'chat', targetUri}` to the chat slice (v2 §8.1), which
@@ -90,7 +91,7 @@ export function useViewedOrgDetail(shell: Pick<OrgEntryShell, 'currentOrgId'>, r
     viewedId,
     detailError: detailError !== null && detailError.id === viewedId ? detailError.message : null,
     retry: () => {
-      if (snapshot.orgs === null || viewedId === null) {
+      if (!listed || viewedId === null) {
         void gateway.refresh(null);
         return;
       }

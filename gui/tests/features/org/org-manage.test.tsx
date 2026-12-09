@@ -7,6 +7,8 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { GuiRoute } from '../../../src/state/routes';
+import { UNWIRED_SNAPSHOT } from '../../../src/features/org';
+import { orgManageModel } from '../../../src/features/org/impl/manage/org-manage-view-model';
 import {
   createResult,
   domainError,
@@ -275,5 +277,17 @@ describe('organisation manage page', () => {
     expect((await within(dialog).findByRole('alert')).textContent).toMatch(/^请先删除它的子组织/);
     expect(within(dialog).getByRole('button', { name: '确认删除' }).hasAttribute('disabled')).toBe(true);
     expect(writes(port, 'org.delete').filter((params) => params.confirmed)).toEqual([]);
+  });
+});
+
+describe('organisation manage model', () => {
+  it('reads a failed re-read over a list without the viewed organisation as an error, not as empty', () => {
+    const offers = { invite: true, remove: true, createSubOrg: true, deleteSubOrg: true };
+    const failed = { ...UNWIRED_SNAPSHOT, status: 'error' as const, readError: 'INTERNAL', orgs: [] };
+    const model = orgManageModel({ snapshot: failed, viewedId: 'group-acme', requestedTab: undefined, detailError: null, sheet: null, offers });
+    expect(model.status).toBe('error');
+    expect(model.error).toBe('INTERNAL');
+    expect(orgManageModel({ snapshot: { ...failed, status: 'ready', readError: null }, viewedId: 'group-acme', requestedTab: undefined, detailError: null, sheet: null, offers }).status)
+      .toBe('empty');
   });
 });

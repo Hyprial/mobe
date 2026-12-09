@@ -119,8 +119,9 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
       ? emptyModel('error', snapshot.readError ?? ORG_COPY.unknown, null)
       : emptyModel('loading', null, null);
   }
+  const summary = viewedId === null ? undefined : orgs.find((row) => row.id === viewedId);
+  if (!summary && snapshot.status === 'error') return emptyModel('error', snapshot.readError ?? ORG_COPY.unknown, null);
   if (orgs.length === 0 || viewedId === null) return emptyModel('empty', null, null);
-  const summary = orgs.find((row) => row.id === viewedId);
   if (!summary) return emptyModel('missing', null, null);
   const chain = ancestry(orgs, summary);
   const owner = summary.role === 'owner';

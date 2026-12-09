@@ -4,7 +4,8 @@
  *   `resolveViewedOrgId`; every model here takes that resolved id and never writes the daemon.
  * - Selecting the daemon's current organisation writes null, which means "the daemon's current organisation".
  * - A pill, a switcher row or an account line is drawn only from a read list; unwired, loading and failed reads
- *   without a list draw nothing rather than an empty organisation.
+ *   without a list draw nothing rather than an empty organisation. A failed re-read over an empty list is the
+ *   re-read button, not join-or-create.
  * - A role the source did not give reads 「角色未确认」, never member or owner.
  * - A group conversation does not belong to an organisation (GLOSSARY), so it has no object pill.
  * - A person's pill comes from the loaded `detail.people` of each listed organisation; an agent's from the agent
@@ -60,7 +61,7 @@ export function orgPillModel(snapshot: OrgDomainSnapshot, viewedId: string | nul
   if (snapshot.orgs === null) {
     return { status: snapshot.status === 'error' ? 'error' : 'loading', current: null };
   }
-  if (snapshot.orgs.length === 0) return { status: 'none', current: null };
+  if (snapshot.orgs.length === 0) return { status: snapshot.status === 'error' ? 'error' : 'none', current: null };
   const org = viewedOrg(snapshot, viewedId);
   return { status: 'ready', current: org === null ? null : badge(org) };
 }

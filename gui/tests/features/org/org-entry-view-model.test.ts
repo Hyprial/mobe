@@ -79,6 +79,12 @@ describe('orgPillModel', () => {
     expect(orgPillModel(ready({ orgs: [], currentOrgId: null }), null)).toEqual({ status: 'none', current: null });
   });
 
+  it('is error, not none, when a re-read failed over an empty list', () => {
+    expect(orgPillModel(ready({ orgs: [], currentOrgId: null, status: 'error', readError: 'x' }), null))
+      .toEqual({ status: 'error', current: null });
+    expect(orgPillModel(ready({ status: 'error', readError: 'x' }), null).status).toBe('ready');
+  });
+
   it('names the viewed organisation, and keeps it while a refresh is loading', () => {
     expect(orgPillModel(ready(), 'group-beta')).toEqual({ status: 'ready', current: { id: 'group-beta', name: 'beta' } });
     expect(orgPillModel(ready({ status: 'loading' }), 'group-acme').current?.name).toBe('acme');
