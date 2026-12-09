@@ -8,7 +8,7 @@
  */
 import { useCallback, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import { Avatar } from '../../../../components/avatar';
-import { Icon, cx } from '../../../../components/primitives';
+import { Button, Icon, cx } from '../../../../components/primitives';
 import { FEED_COPY } from '../daemon-api/feed-outcomes';
 import type { FeedActions, FeedCardViewModel } from '../model/feed-view-model';
 import { useFullVisibility } from '../model/read-dwell';
@@ -102,14 +102,15 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
                 <>
                   <span className="feed-card__byline-sep">在</span>
                   {canOpenSource ? (
-                    <button
-                      type="button"
+                    <Button
+                      variant="text"
+                      size="compact"
                       className="feed-card__source-btn"
                       aria-label={`打开与 ${sourceTitle} 的对话`}
                       onClick={stopAnd(() => actions.onOpenSource?.(card.postId))}
                     >
                       {sourceTitle}
-                    </button>
+                    </Button>
                   ) : (
                     <span className="feed-card__source-text">{sourceTitle}</span>
                   )}
@@ -117,13 +118,14 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
               ) : null}
               <span className="feed-card__dot" aria-hidden="true">·</span>
               {canOpenSource ? (
-                <button
-                  type="button"
+                <Button
+                  variant="text"
+                  size="compact"
                   className="feed-card__time-btn"
                   onClick={stopAnd(() => actions.onOpenSource?.(card.postId))}
                 >
                   {card.timeLabel}
-                </button>
+                </Button>
               ) : (
                 <span className="feed-card__time-text">{card.timeLabel}</span>
               )}
@@ -133,13 +135,14 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
         </div>
 
         {card.parent && actions.onOpenParent ? (
-          <button
-            type="button"
+          <Button
+            variant="text"
+            size="compact"
             className="feed-card__parent"
             onClick={stopAnd(() => actions.onOpenParent?.(card.parent!.postId))}
           >
             接续动态：{card.parent.summary}
-          </button>
+          </Button>
         ) : null}
 
         <p className="feed-card__summary">{card.summary}</p>
@@ -148,15 +151,16 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
           <div className="feed-card__tags">
             {card.tags.map((tag) => (
               actions.onTag ? (
-                <button
+                <Button
                   key={tag}
-                  type="button"
+                  variant="text"
+                  size="compact"
                   className="feed-card__tag"
                   aria-label={`只看 #${tag} 的动态`}
                   onClick={stopAnd(() => actions.onTag?.(tag))}
                 >
                   #{tag}
-                </button>
+                </Button>
               ) : (
                 <span key={tag} className="feed-card__tag feed-card__tag--static">
                   #{tag}
@@ -169,8 +173,9 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
         {hasActions ? (
           <div className="feed-card__actions">
             {actions.onToggleReplies ? (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="compact"
                 className={cx('feed-card__action', card.replies !== null && 'is-active')}
                 aria-expanded={card.replies !== null}
                 onClick={stopAnd(() => actions.onToggleReplies?.(card.postId))}
@@ -178,19 +183,20 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
                 <Icon name="comment" size="sm" active={card.replies !== null} />
                 <span>评论</span>
                 <span className="feed-card__count">{card.replyCount}</span>
-              </button>
+              </Button>
             ) : null}
 
             {actions.onShare ? (
               <span className="feed-card__share-wrap">
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="compact"
                   className="feed-card__action"
                   onClick={stopAnd(() => actions.onShare?.(card.postId))}
                 >
                   <Icon name="share" size="sm" />
                   <span>分享</span>
-                </button>
+                </Button>
                 {copied ? (
                   <span
                     className="feed-card__copied"
@@ -205,8 +211,9 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
             ) : null}
 
             {actions.onToggleLike ? (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="compact"
                 className={cx('feed-card__action', card.liked && 'is-active')}
                 aria-pressed={card.liked}
                 disabled={card.pending.like}
@@ -215,12 +222,13 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
                 <Icon name="heart" size="sm" active={card.liked} />
                 <span>喜欢</span>
                 <span className="feed-card__count">{card.likeCount}</span>
-              </button>
+              </Button>
             ) : null}
 
             {actions.onToggleSave ? (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="compact"
                 className={cx('feed-card__action', card.saved && 'is-active')}
                 aria-pressed={card.saved}
                 disabled={card.pending.save}
@@ -228,18 +236,19 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
               >
                 <Icon name="bookmark" size="sm" active={card.saved} />
                 <span>收藏</span>
-              </button>
+              </Button>
             ) : null}
 
             {canOpenSource ? (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="compact"
                 className="feed-card__action feed-card__action--source"
                 aria-label={`在对话中查看：${card.summary}`}
                 onClick={stopAnd(() => actions.onOpenSource?.(card.postId))}
               >
                 <span>查看对话</span>
-              </button>
+              </Button>
             ) : null}
           </div>
         ) : null}

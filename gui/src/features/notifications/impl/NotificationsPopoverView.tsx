@@ -64,7 +64,7 @@ export function NotificationsList({ model, actions }: NotificationsViewProps) {
               {interactive ? (
                 <button
                   type="button"
-                  className="notifications-row notifications-row--interactive"
+                  className="ui-list-row notifications-row notifications-row--interactive"
                   onClick={() => actions.onOpenItem?.(item.id)}
                 >
                   {content}

@@ -40,14 +40,15 @@ export function FeedReplies({ postId, replies, actions }: FeedRepliesProps) {
                 <div className="feed-reply__head">
                   <span className="feed-reply__author">{item.author}</span>
                   {actions.onReplyTo ? (
-                    <button
-                      type="button"
+                    <Button
+                      variant="text"
+                      size="compact"
                       className="feed-reply__trigger"
                       onClick={() => actions.onReplyTo?.(postId, { messageId: item.messageId, author: item.author })}
                     >
                       <Icon name="reply" size="sm" />
                       <span>回复</span>
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
                 {item.quote ? <blockquote className="feed-reply__quote">{item.quote}</blockquote> : null}

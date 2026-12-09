@@ -54,7 +54,7 @@ function FeedRelatedRow({
       {onOpen ? (
         <button
           type="button"
-          className="feed-related__row"
+          className="ui-list-row feed-related__row"
           onClick={() => onOpen(item.eventId)}
         >
           {content}
