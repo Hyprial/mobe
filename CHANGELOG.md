@@ -10,6 +10,34 @@ All notable changes to mobe are documented here.
 > 单版本详细发布说明归档于 [docs/notes/changelog/](docs/notes/changelog/)
 > （如 [CHANGELOG-v0.4.2.dev7.md](docs/notes/changelog/CHANGELOG-v0.4.2.dev7.md)）。
 
+## [0.5.5.6] - 2026-12-10
+
+### Added
+
+- provider 与模型网关授权：新增顶层 `mobe provider` 命令与 `user.provider.*` 接入 Magpie gateway（含登录等待停放并移除 `workerProxy.*`，#480）；`network.expose` 支持声明 `exposure kind`（`model-gateway`，#367），支持按种类签发与撤销跨设备 `service grant` 及接收端托管 provider 生命周期（#328、#384、#417、#428、#476）；agent teleport 改为停止态落地且不迁移凭据（#352）。
+- 组织与 User Cell：支持无指定收件人的单次组织邀请（#527）、成员本地离开与 OrgFS 准入描述（#475）、加入证明（`JoinProof`）签发与校验（#379、#393），以及首台设备配对、签名设备投递与按参与者 owner 选择会话空间（#293、#322、#438、#444–#447、#494）。
+- 移动客户端准入与转发：补齐 host 侧 `mobile binding`、配对授权、准入线与 Tailcat 转发支持（#371、#375、#377、#382、#389、#392、#430）。
+
+### Changed
+
+- 交互成员统一经私有 core 成员终端管理（#511）：`ps.interactiveSessions` 保持键与类型为 `[]`，`daemon.ipcStats.sessionActor` 与 `sessionPersistenceIo` 为零值；成员重启后旧 launch 的会话引用返回 `SESSION_SUPERSEDED`；Claude 交互成员的 `PERMISSION_SET` 改为经启动参数的降级支持；`agent.start` 显式声明网关准入拒绝码 `SERVICE_UNAVAILABLE` 与 `TARGET_NOT_FOUND`。
+- 登出与刷新编排：登出增加远端吊销编排与跨代幂等重放（#413、#415）；刷新令牌改为单飞持锁，避免并发重放与未落盘轮换覆盖（KP-270、KP-271，#376）。
+
+### Fixed
+
+- PAC 与 routine：routine 的 `pac-journal` 源仅快照已激活且未关闭的任务图，避免已关闭图占满 worker 饿死定时任务（KP-410，#528）。
+- 交互成员与载体：修复 Codex 交互成员终端退出后旧载体零间隔重复注册及成员卡在 `TERMINAL_STILL_FINISHING` 无法停启（KP-309，#518、#524）、codex-cli `session_index.jsonl` 在原生根被拒（KP-310，#516）、成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径失败（KP-311，#515）、Pi 成员 keep 消息在 daemon 换代后不再注入（KP-300，#511）、Codex turn report 被拒后无限重试（KP-301，#511），以及交互成员刚退出立即复用误报 `AGENT_ALREADY_RUNNING`（KP-281、KP-298，#419、#454）。
+- 运行时、传输与诊断：修复 `HarnessRuntimeActor.close_runtime` 在结算超时时提前关闭持久化通道导致回执滞留（KP-402，#533）、effect lane 等待不再阻塞 actor 回合（KP-214，#535）、`service-connect` 失败泄漏 scheduler 线程（KP-341，#500）、强制 DERP 下 Tailcat 重绑后关闭挂起（KP-260，#345）、Lark 历史权限受限时保持实时回复流转（KP-420，#529），以及 `mobe doctor` 非 ok 行缺 `action`、日志路径固定与异常日志行崩溃（KP-285、KP-289、KP-294、KP-295，#423、#427、#439）。
+
+### Removed
+
+- 托管邀请短链服务退役（#506）：删除 `org.invite` 的 `short`、`shortLinkReason`、`SHORT_LINK_*` 原因码与 daemon 侧短链签发路径，统一仅使用 `mobe://join#v2…` 长邀请链接；见[迁移说明](docs/guides/migration-invite-short-link-retired.md)。
+- 旧交互会话子系统退役（S9，#511）：删除 `session.*`、`agent.runtime-launch.*`、`lifecycle.start`、`agent.start.preflight`、`agent.resume.restore`、CLI 交互前台启动器、交互转无界面就地切换、`interactive_sessions` 与 `pending_session_agent_effects` 两张表及 `INTERACTIVE_CARRIER_STOP_FAILED`，交互成员统一由 `agent.start` 管理；本机 IPC 取消旧调用方身份分类（R29）。见[迁移说明](docs/guides/migration-interactive-sessions-retired.md)。
+
+### Upgrade notes
+
+- 升级前先让现有交互会话 agent 空闲或停止，避免新版本打开 store 删除旧会话表时丢弃未完成会话 effect；从 agent 注册表之前的版本升级需先经 `0.5.5.5` 再升 `0.5.5.6`（已在 `0.5.5.5` 运行的 home 可直接升级）；升级前启动的旧 Claude Channel 需经 `mobe agent start` 重新启动为成员终端。详见[迁移说明](docs/guides/migration-interactive-sessions-retired.md#1-升级前必须做的事)。
+
 ## [0.5.5.5] - 2026-12-05
 
 ### Changed
