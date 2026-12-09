@@ -1,30 +1,15 @@
 # Harness model providers
 
-`mobe agent start` separates the harness runtime from the model vendor:
+Create a member with its harness, mode and an enabled logical model from the gateway catalog. These examples use separate names so each command creates a fresh agent. Replace `group/work` with an ID from your directory.
 
 ```sh
-mobe agent start pi --name worker --headless \
-  --provider deepseek --model deepseek-flash -- --approve
-
-mobe agent start claude --name worker --headless \
-  --provider deepseek --model deepseek-flash
-
-mobe agent start codex --name worker --headless \
-  --provider deepseek --model deepseek-flash -- -a never -s workspace-write
-
-mobe agent start dsh --name worker --headless \
-  --provider deepseek --model deepseek-flash
+mobe agent start pi --name pi-worker --headless --model group/work
+mobe agent start claude --name claude-worker --headless --model group/work
+mobe agent start codex --name codex-worker --headless --model group/work
+mobe agent start jev --name decider --model typesafe/jev-latest
 ```
 
-`start dsh` spawns and owns its own `dsh --profile web --host 127.0.0.1
---port 0` child per worker; there is no endpoint override.  The worker's real
-endpoint and private `DSH_HOME` are reported by `mobe status --json`
-(`endpoint` / `dshHome`).
-
-The schema-v1 desired-state entry keeps its historical `provider` key for the
-harness (`pi`, `claude`, `codex`, or `dsh`). The model vendor and model are
-stored separately as `modelProvider` and `model`. Credentials are never stored
-in desired state or argv.
+An existing member starts with its saved binding. Use `mobe agent model status` to read the binding and cell revisions before changing the selection with `mobe agent model configure`. Jev requires headless mode and a model from an enabled TypeSafe instance. Its request can select another enabled model in that same instance. See the [migration guide](../guides/migration-provider-magpie.md).
 
 ## Reasoning effort
 
@@ -32,21 +17,15 @@ Use the official `--effort` option before `--` for Codex or Claude, with either
 interactive or headless launches, including `--resume`:
 
 ```sh
-mobe agent start codex --name worker --headless --provider deepseek --effort max
-mobe agent start codex --name worker --resume <thread-id> --effort max
-mobe agent start claude --name worker --headless --provider deepseek --effort low
+mobe agent start codex --name codex-worker --headless --effort max
+mobe agent start codex --name codex-worker --headless --resume <thread-id> --effort max
+mobe agent start claude --name claude-worker --headless --effort low
 ```
 
-| Harness | Accepted effort values | Omitted with DeepSeek | Omitted with native provider |
-| --- | --- | --- | --- |
-| Codex | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra` | `high` (unchanged) | No injected effort; native configuration applies (unchanged). |
-| Claude | `low`, `medium`, `high`, `xhigh`, `max` | `max` (unchanged) | No injected effort; native configuration applies (unchanged). |
-
-For `deepseek`, omitting `--effort` selects the provider default.
-Codex receives `-c model_reasoning_effort="high"`, which takes precedence over
-`config.toml`; use `--effort max` when that launch must use `max`. Claude receives
-`CLAUDE_CODE_EFFORT_LEVEL=max`. With native OpenAI or Anthropic, omission injects
-nothing, so native configuration remains authoritative.
+| Harness | Accepted effort values |
+| --- | --- |
+| Codex | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra` |
+| Claude | `low`, `medium`, `high`, `xhigh`, `max` |
 
 Model/client support varies: accepting a level here does not promise that the
 selected endpoint supports it. Codex's current protocol represents effort as a
@@ -138,20 +117,7 @@ proxy variables; do not remove them from the daemon or worker environment.
 
 ## Interactive to headless switch
 
-An interactive connector blocks a headless start because two connectors may
-not speak for one agent. To move the same agent from an interactive session
-to a headless worker without killing the CLI parent, use the explicit switch:
-
-```sh
-mobe agent start pi --name worker --headless --resume <session-id> --replace-interactive
-```
-
-The daemon signals the interactive carrier process (PID plus birth identity),
-waits for it to exit with a timeout, then starts the worker with the exact
-`--resume` value. If the process does not exit, or has no PID/birth fence or an unknown
-process state, the switch is refused with `INTERACTIVE_CARRIER_STOP_FAILED`,
-not `STRICT_RESUME_FAILED`. Without `--replace-interactive` (and `--resume`),
-the start stays refused. The CLI never signals a process itself.
+A member's binding selects interactive or headless mode. Stop the active session before changing modes. Read the current binding and cell revisions with `mobe agent model status`, then use `mobe agent model configure` to select the target mode and model. A fresh start uses that configuration. Resuming a saved session also requires its binding and native history to match.
 
 | Harness | Interactive | Headless |
 | --- | --- | --- |
@@ -161,14 +127,13 @@ the start stays refused. The CLI never signals a process itself.
 | DSH | No interactive TUI connector. | Not supported: each launch mints a fresh worker MCP identity that cannot attach an existing DSH session. |
 | Jev | No interactive runtime. | Not supported: requests are stateless. The bound TypeSafe instance supplies the default model and permitted overrides. |
 
-## DeepSeek credential
+## DeepSeek through a logical binding
 
-Set `DEEPSEEK_API_KEY` in the daemon environment. For a local installation
-that already uses Pi, MOBE also reads the `deepseek.key` entry from either
-`~/.pi/agent/auth.json` or `~/my-pi-setup/agent/auth.json`. The value is used
-only in the child-process environment.
+Configure the upstream account in Magpie, select its enabled model or group at creation, and start the member with its saved binding. Upstream credentials stay with the gateway.
 
-## Harness translations
+## Historical harness translations
+
+The following table records the earlier vendor-specific launch path. Current logical bindings use Magpie.
 
 | Harness | Translation |
 | --- | --- |
@@ -177,12 +142,9 @@ only in the child-process environment.
 | Claude | DeepSeek Anthropic endpoint and model environment (`ANTHROPIC_BASE_URL`, token, default model aliases, subagent model, and the context window below). |
 | Codex | Responses custom-provider config overrides using `env_key = "DEEPSEEK_API_KEY"`; the key itself is never placed in config or argv. |
 
-DeepSeek currently exposes only `deepseek-flash` through its Codex
-Responses integration, so MOBE rejects a different model for the
-`codex/deepseek` combination before launch. Native Claude/Anthropic and
-Codex/OpenAI behavior remains the default when `--provider` is omitted.
+The earlier Codex integration accepted `deepseek-flash` for the `codex/deepseek` combination. The gateway catalog determines which model IDs a logical binding can select today.
 
-## Claude context window and compaction
+## Historical Claude context window and compaction
 
 Claude Code sizes its proactive auto-compaction from a context window it
 derives from the model id. `deepseek-flash` is not an id it can resolve, so
@@ -225,8 +187,7 @@ in the agent's model binding.
 
 ## Model routing proposal (not implemented)
 
-Current `start --tier` resolves a static harness/provider/model choice at launch;
-endpoint overrides do not provide a managed request router. The proposed
+The former `start --tier` flag selected a static harness, vendor and model at launch. Current clients can bind a gateway group by its qualified ID. The proposed
 [`start --router` integration](../design/design-model-router-integration-2026-10-09.md)
 describes agent-owned profiles, session preservation, and reuse of the existing
 Jev harness with bounded, non-retrying requests. Its flags and configuration are
