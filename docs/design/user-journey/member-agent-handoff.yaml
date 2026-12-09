@@ -134,3 +134,11 @@ film:
   recording_gate: 先走通两章。模拟画面标“原型演示”。对外表述实机已跑通前，须保存两个账号、两个 Agent 及变更输入的联测证据。
   existing_films: 第 1、2、4 支接续讲发布与回群。第 3 支继续讲分享与找回。第 5 支讲删除动态，第 6 支讲断线后确认发送结果。
   outside_group: G01、G02 先作为验收用例。Q2 确认后再判断是否单独成片。
+complete_journey:
+  title: 从建组织到更新动态
+  coverage: 同一次设计评审群演示的六步完整旅程
+  script: recording/complete-journey/SCRIPT.md
+  timeline: recording/complete-journey/timeline.json
+  source_recording: recording/complete-journey/public/complete-journey.webm
+  continuity: recording/complete-journey/continuity.json
+  scope: 本机交互原型，Agent 答复和设备状态为模拟。

@@ -1,0 +1,209 @@
+{
+  "fps": 25,
+  "sha256": {
+    "A-alice-organization-research.mp4": "daa61ce315865cb48e7e5cb3a8b084565218fb9702d41e17161b8a748e7218cc",
+    "A2-create-invite-add.mp4": "ea0f7617868d7b010ac6dd19a2b3033f52cb54c9cd7c6f655590c51c20e5caa1",
+    "BC-compare-handoff-meeting.mp4": "975fba8deea5bac6d209a6050c675326c133161122d1f6a6f5761aeeea1e530b",
+    "D-alice-summary-publish.mp4": "30a1108361f87ce78522a2b3ee7d2c208ec51d2944cfcc390ea32c444f5c61fd",
+    "E-zhou-reads-same-post.mp4": "5e2c8f79d749da779d5db393523e14e61f5e6aea7dd84694b8cc4d341290161a",
+    "F-alice-reply-and-source.mp4": "be07c0a3fff2c2364c694c08a195d302e3bbc0cbd2b3878a12c083faa9f2c1f1",
+    "G-new-conclusion-keeps-original.mp4": "41ecc3f032462f451ba0b0115ea2fa409b85591888de0b8fb93852d95a2b6b12"
+  },
+  "shots": [
+    {
+      "title": "进入：创建 Acme，试用 Research",
+      "file": "A-alice-organization-research.mp4",
+      "frames": [
+        0,
+        402
+      ],
+      "captions": [
+        [
+          0,
+          95,
+          "原型演示 · Alice\n创建 Acme 组织。"
+        ],
+        [
+          140,
+          240,
+          "建群前，先试用\n自己的 Research。"
+        ],
+        [
+          291,
+          391,
+          "查看 Research 的\n所有者和运行设备。"
+        ]
+      ]
+    },
+    {
+      "title": "进入：邀请与加群",
+      "file": "A2-create-invite-add.mp4",
+      "frames": [
+        0,
+        372
+      ],
+      "captions": [
+        [
+          0,
+          100,
+          "Alice 带上 Research\n创建设计评审群。"
+        ],
+        [
+          106,
+          161,
+          "Alice 邀请小周\n加入 Acme。"
+        ],
+        [
+          161,
+          243,
+          "小周已加入 Acme。\n最近会话出现小周。"
+        ],
+        [
+          255,
+          350,
+          "Alice 勾选小周，\n确认加群。"
+        ]
+      ]
+    },
+    {
+      "title": "使用、反馈与接力",
+      "file": "BC-compare-handoff-meeting.mp4",
+      "frames": [
+        0,
+        1116
+      ],
+      "captions": [
+        [
+          0,
+          100,
+          "小周请 Research\n比较两种记忆架构。"
+        ],
+        [
+          110,
+          222,
+          "各自保留记忆，\n通过共享黑板协作。"
+        ],
+        [
+          373,
+          473,
+          "小周提出估算成本，\n准备带入自己的 Code。"
+        ],
+        [
+          593,
+          673,
+          "小周申请带入 Code，\nAlice 批准。"
+        ],
+        [
+          673,
+          757,
+          "小周引用原回答，\n请自己的 Code 估算。"
+        ],
+        [
+          757,
+          869,
+          "Postgres 单表，\n模拟估算约 2 天。"
+        ],
+        [
+          989,
+          1089,
+          "小周约明早过原型。"
+        ]
+      ]
+    },
+    {
+      "title": "发布：从本轮群消息生成小结",
+      "file": "D-alice-summary-publish.mp4",
+      "frames": [
+        0,
+        394
+      ],
+      "captions": [
+        [
+          0,
+          75,
+          "Alice 请 Research\n总结新消息。"
+        ],
+        [
+          78,
+          203,
+          "Alice 核对本轮小结。"
+        ],
+        [
+          235,
+          310,
+          "Alice 手动发布动态。"
+        ]
+      ]
+    },
+    {
+      "title": "继续协作：小周发现同一条动态",
+      "file": "E-zhou-reads-same-post.mp4",
+      "frames": [
+        0,
+        197
+      ],
+      "captions": [
+        [
+          2,
+          64,
+          "小周看到动态小点。"
+        ],
+        [
+          70,
+          170,
+          "打开动态，\n读到刚发布的小结。"
+        ]
+      ]
+    },
+    {
+      "title": "继续协作：Alice 的留言回到原群",
+      "file": "F-alice-reply-and-source.mp4",
+      "frames": [
+        0,
+        295
+      ],
+      "captions": [
+        [
+          7,
+          102,
+          "Alice 在原帖下续写。"
+        ],
+        [
+          142,
+          267,
+          "回到设计评审群，\n留言引用了原小结。"
+        ]
+      ]
+    },
+    {
+      "title": "继续协作：接续动态保留旧讨论",
+      "file": "G-new-conclusion-keeps-original.mp4",
+      "frames": [
+        0,
+        618
+      ],
+      "captions": [
+        [
+          6,
+          106,
+          "加入联调工作后，\n估算改为 3 天。"
+        ],
+        [
+          135,
+          255,
+          "Research 生成新小结。"
+        ],
+        [
+          267,
+          342,
+          "Alice 发布接续动态。"
+        ],
+        [
+          453,
+          578,
+          "原帖仍写着 2 天，\n原来的留言也还在。"
+        ]
+      ]
+    }
+  ]
+}
