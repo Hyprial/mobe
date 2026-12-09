@@ -3225,7 +3225,7 @@
 
 ## KP-400 Codex 载体在途投递测试未在 2 秒内开始回合
 
-- 现象与依据：dev `979f7a44bc` 的 [gate 48264205421，pytest (1)](https://github.com/Hyprial/mobe/actions/runs/48264205421/job/148165363188) 中，`tests/daemon/harnesses/codex/test_codex_carrier_inbox_watch.py::test_inflight_delivery_never_holds_before_settlement` 第 360 行 `server.started.wait(2.0)` 返回 `False`。该提交早于 #518。日志未记录这两秒内的请求序列。
+- 现象与依据：dev `979f7a44bc` 的 gate run `48264205421`、pytest (1) job `148165363188` 中，`tests/daemon/harnesses/codex/test_codex_carrier_inbox_watch.py::test_inflight_delivery_never_holds_before_settlement` 第 360 行 `server.started.wait(2.0)` 返回 `False`。该提交早于 #518。日志未记录这两秒内的请求序列。
 - 影响：该测试在开始检查 settlement 之前就失败；仅凭 CI 断言不能判定产品是否发出了 `message.pending.wait`。
 - 规避：无已验证的用户侧规避；不以加长超时代替诊断。
 - 确定性对照：原用例在未改产品上单跑通过。仅把 actor 处理已接收 `CarrierFetched` 的时刻延后至第三次 list 或第一次 wait：未改产品在第二次 list 后发出 `message.pending.wait(holdMs=2000)`，此时才放行 actor；同一行 `server.started.wait(2.0)` 失败。在此交错下，载体已将 prompt 写成 `FETCHED`，去重逻辑因此把消息当作已知；决定是否等待时却只看 actor 快照和 pump 是否空闲。该机制足以产生 CI 的症状，但 CI 当时的线程交错没有记录。
