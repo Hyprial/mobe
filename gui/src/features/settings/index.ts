@@ -10,3 +10,12 @@ export type { LogsApi } from './impl/logs/api';
 export { createSettingsReadApis } from './impl/read-adapters';
 export type { UpgradeStatusApi } from './impl/upgradeApi';
 export type { LocalManagementApi } from './impl/api';
+export { createDeviceApis, type DeviceApis, type DeviceApisInput } from './impl/api/device-apis';
+export type {
+  DeviceAgent,
+  DeviceRecord,
+  DiagnosticSnapshot as DeviceDiagnosticSnapshot,
+  HistoryEntry,
+  RestartReceipt,
+  UpgradeStep,
+} from './impl/api/read-validators';
