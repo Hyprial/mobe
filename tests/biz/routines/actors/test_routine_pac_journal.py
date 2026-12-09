@@ -88,6 +88,47 @@ def test_pac_journal_rejects_malformed_public_projection() -> None:
         query([snap(assignment(at=None))])  # type: ignore[arg-type]
 
 
+def test_file_pac_journal_snapshots_only_open_activated_graphs(tmp_path, monkeypatch):
+    """KP-410: closed graphs must not pay for structure and request folding."""
+
+    from mobe.core.domain.pac.graphs import subscription
+    from mobe.core.domain.pac.graphs.edits import activate_graph, close_graph, create_graph
+    from mobe.core.domain.pac.routine.execution.source import FilePacJournal
+    from mobe.core.domain.pac.storage.store import PacGraphStore, default_database_path
+
+    database = default_database_path(tmp_path)
+    store = PacGraphStore(database)
+    try:
+        open_ids = []
+        for index in range(2):
+            graph = create_graph(store, name=f"open-{index}", created_by="user:test")["graphId"]
+            activate_graph(store, graph, actor="user:test")
+            open_ids.append(graph)
+        create_graph(store, name="never-activated", created_by="user:test")
+        for index in range(40):
+            graph = create_graph(store, name=f"closed-{index}", created_by="user:test")["graphId"]
+            activate_graph(store, graph, actor="user:test")
+            close_graph(store, graph, actor="user:test")
+    finally:
+        store.close()
+    expected = [subscription.snapshot(database, graph) for graph in sorted(open_ids)]
+
+    calls = {"_structure": 0, "_requests_and_counts": 0}
+    for name in calls:
+        original = getattr(subscription, name)
+
+        def counted(*args, _name=name, _original=original):
+            calls[_name] += 1
+            return _original(*args)
+
+        monkeypatch.setattr(subscription, name, counted)
+
+    snapshots = FilePacJournal(database).snapshots()
+
+    assert calls == {"_structure": 2, "_requests_and_counts": 2}
+    assert snapshots == expected
+
+
 def test_managed_workflow_assignments_are_visible_to_the_real_source(tmp_path):
     import yaml
     from mobe.core.domain.pac.graphs.reactor import NullSender
@@ -140,6 +181,14 @@ def test_managed_workflow_assignments_are_visible_to_the_real_source(tmp_path):
             idle_threshold_seconds=30 * 60,
         )
         assert len(tasks) == 1
+        from mobe.core.domain.pac.routine.execution.source import FilePacJournal
+
+        assert query_pac_journal(
+            FilePacJournal(service.database),
+            coordinator=COORDINATOR,
+            now_ms=NOW_MS + 31 * 60_000,
+            idle_threshold_seconds=30 * 60,
+        ) == tasks
         request_id = service.status(run_id=graph)["nodes"][0]["requestId"]
         assert tasks[0].uuid == f"pac-journal:{request_id}"
         assert (

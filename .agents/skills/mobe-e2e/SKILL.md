@@ -130,10 +130,11 @@ credentials that are not needed in the report.
    runners use `/opt/homebrew/bin/lark-cli` unless `MOBE_E2E_LARK_CLI` names
    another path. The controlled run is
    `.github/workflows/e2e-lark-credentialed.yml` on the self-hosted
-   `lark-e2e` runner (dispatch on dev with `-f sha=<dev SHA>`, behind the
-   `lark-e2e` environment approval); its operator runbook is
-   `docs/guides/e2e-lark-runner.md`. Exit code 2 there is BLOCKED and the job
-   is red: report it as BLOCKED, never as PASS or skipped.
+   `lark-e2e` runner. Dispatch manually from `dev` with `-f sha=<dev SHA>`;
+   the `lark-e2e` environment only allows deployments from `dev` and does not
+   require reviewer approval. Its credentials are not exposed to PR or fork
+   workflows. See `docs/guides/e2e-lark-runner.md`. Exit code 2 is BLOCKED and
+   the job is red: report it as BLOCKED, never as PASS or skipped.
 
    Media refs are directed pulls. A direct label carries
    `ref:<message-id>/<key>`; a merge-forward child carries

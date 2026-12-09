@@ -72,3 +72,18 @@ C2 按设计第 21 条删除：mobe 不再管理 worker 访问上游的代理。
   跳转后的回调地址贴回来，用这条命令无法完成。
 - Windows 上不能经 Magpie 使用模型：`mobe provider` 的命令返回 `SERVICE_UNAVAILABLE`，绑定逻辑模型的成员
   启动被拒。本线只交付 macOS 和 Linux，登记为 KP-225。
+
+## Jev headless worker
+
+Run `mobe agent create --name chooser` once. For a new or existing member, read
+`mobe agent model status chooser --json` for the current cell and binding revisions
+(use 0 for an empty binding). Substitute those revisions for `C` and `B` below.
+
+```sh
+mobe agent model configure chooser --harness jev --model typesafe/jev-latest --cell-revision C --binding-revision B --operation-id choose-latest
+mobe agent start jev --name chooser
+```
+
+Binding sends one minimal inference through the local Magpie gateway. A refusal reports
+its numeric HTTP status as `gatewayStatus`. The packaged worker uses the saved default
+and ordinary gateway credentials. A request may select another model in the same instance.

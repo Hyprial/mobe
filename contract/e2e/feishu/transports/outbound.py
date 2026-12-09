@@ -22,8 +22,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from _daemon_runner import E2E_TEST_ISSUER, E2E_TEST_OWNER, paired_user_id
 from _fake_codex_member import MEMBER_START_TIMEOUT, install_fake_codex, minted_session, start_arguments
 from feishu.evidence import ContractBlocked, ContractFailure, safe_cli_error
+from mobe.identity import OIDC_IDENTITY_MODE, HomeBinding, write_settings_identity
+from mobe.kernel import canonical_user_uri
 
 
 @dataclass(frozen=True)
@@ -145,6 +148,15 @@ def prepare_outbound_daemon(
         == (Path.home() / ".mobe").resolve()
     ):
         raise ContractFailure("outbound E2E home resolved to the real ~/.mobe")
+    account = HomeBinding(E2E_TEST_ISSUER, paired_user_id(E2E_TEST_OWNER), E2E_TEST_OWNER)
+    write_settings_identity(
+        account.owner,
+        mode=OIDC_IDENTITY_MODE,
+        issuer=account.issuer,
+        user_id=account.user_id,
+        home_account=account,
+        mobe_home=home,
+    )
     personality = install_fake_codex(daemon_root, environment)
     version = _ports.mobe_cli(executable, environment, "version", "--json")
     cleanup.callback(_try_stop_outbound_daemon, executable, environment.copy(), _ports=_ports)
@@ -179,7 +191,7 @@ def prepare_outbound_daemon(
     _bind_sender_cell(executable, environment, root, _ports=_ports)
     environment["MOBE_WORKER_ACTOR"] = actor
     environment["MOBE_WORKER_SESSION_REF"] = session_ref
-    environment["E2E_OUTBOUND_USER_TARGET"] = f"user:{actor.split(':')[1]}"
+    environment["E2E_OUTBOUND_USER_TARGET"] = canonical_user_uri(f"u.{account.user_id}")
     return executable, environment, version
 
 

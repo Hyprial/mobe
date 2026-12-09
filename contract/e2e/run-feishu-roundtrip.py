@@ -34,7 +34,6 @@ import lark_oapi as lark
 # lives next to this file.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _daemon_runner import paired_user_id
 from mobe.core.edge.adapters.platform.lark import (
     ActorTarget,
 )
@@ -437,29 +436,19 @@ def lark_cli(*arguments: str, cwd: Path | None = None) -> dict[str, Any]:
 
 
 def outbound_daemon_environment(home: Path, state: Path) -> dict[str, str]:
-    """The second isolated daemon's environment, built the way _daemon_runner
-    builds IsolatedDaemon's: the isolation defines the identity.
-
-    #361 made the node's owner mandatory and U5 (#366) removed `init
-    --owner`; an isolated home has no settings.json, so without MOBE_OWNER
-    `mobe init` refuses to start ("user identity is not set" -- E2E-004 A16 on
-    controlled #4971, the first run to reach A16 after #399).  A host shell's
-    MOBE_OWNER must not leak onto a throwaway node either, so the value is
-    fixed here, not inherited (card 88fa866a). The Cell Runtime also
-    needs the matching synthetic UID, never the caller's UID.
-    """
+    """Use the disposable home's pinned test account, not caller identity overrides."""
     environment = dict(os.environ)
-    owner = "e2e"
     environment.update(
         {
-            "MOBE_OWNER": owner,
-            "MOBE_USER_ID": paired_user_id(owner),
             "MOBE_HOME": str(home),
             "HARNESS_STATE_DIR": str(state),
             "MOBE_NODE_ID": "e2e004-outbound-file",
+            "MOBE_NETWORK_ISOLATED": "1",
         }
     )
     for name in (
+        "MOBE_OWNER",
+        "MOBE_USER_ID",
         "HARNESS_SOCKET_PATH",
         "MOBE_PYTHON",
         "MOBE_ZENOH_CONNECT",
