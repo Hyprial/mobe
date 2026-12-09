@@ -7,6 +7,9 @@ over rows that carry random ids, so each distinct version is bound to the next
 node's version first), with the same mechanism as ids and timestamps.
 Org-context admission is outside this read-example test; the bridge is given an
 already admitted local caller. The facade, runtime reads and wire serializer run.
+Multi-org preview (2026-12-09): ``orgfs.members`` ``sub-org-members`` is
+observed in a runtime authored by alice, who creates the sub-org space and
+invites bob; its space id and both member times are bound like the others.
 """
 
 from __future__ import annotations
@@ -25,6 +28,10 @@ SPACE = "b363d762-a06e-496d-94d0-e4695b66e206"
 NODE = "89fd8adf4f8f43f48f475bef6914c61f"
 DOC = "doc-b6fa1d65-6c38-4232-a3ab-15cdc45f8949"
 AT = "2026-11-03T09:00:00Z"
+SUB_SPACE = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
+SUB_AT = "2026-11-03T09:05:00Z"
+SUB_JOINED_AT = "2026-11-03T09:06:00Z"
+SUB_ORG_CASE = ("orgfs.members", "sub-org-members")
 VERSIONS = tuple(f"orgfs-version-{index}" for index in range(1, 9))
 HANDLERS = {spec.name: handler for spec, handler in BATCH3_ORGFS_BINDINGS}
 
@@ -38,34 +45,35 @@ def plain(value):
 
 
 class ReadApp(_OrgFsBridgeMixin):
-    def __init__(self, runtime):
+    def __init__(self, runtime, caller):
         self.runtime = runtime
+        self.caller = caller
 
     def _require_orgfs_runtime(self):
         return self.runtime
 
     def _capability_caller(self, params):
-        return "user:example"
+        return self.caller
 
     def _enforce_org_context(self, caller):
-        assert caller == "user:example"
+        assert caller == self.caller
 
 
 class Observation:
-    def __init__(self, runtime):
+    def __init__(self, runtime, caller):
         self.runtime = runtime
-        self.app = ReadApp(runtime)
+        self.app = ReadApp(runtime, caller)
         self.replacements = {}
 
     def bind(self, actual, fixed):
-        if fixed == SPACE:
+        if fixed in (SPACE, SUB_SPACE):
             assert str(UUID(actual)) == actual
         elif fixed == NODE:
             assert re.fullmatch(r"[0-9a-f]{32}", actual)
         elif fixed == DOC:
             assert actual.startswith("doc-")
             assert str(UUID(actual[4:])) == actual[4:]
-        elif fixed == AT:
+        elif fixed in (AT, SUB_AT, SUB_JOINED_AT):
             assert actual.endswith("Z")
         elif fixed in VERSIONS:
             assert isinstance(actual, str) and actual
@@ -112,9 +120,18 @@ class Observation:
 
 @contextmanager
 def observation(path: Path, method: str, case_name: str):
-    runtime = OrgFsRuntime(path, node_id="node-example", author="user:example")
-    result = Observation(runtime)
+    author = "user:alice" if (method, case_name) == SUB_ORG_CASE else "user:example"
+    runtime = OrgFsRuntime(path, node_id="node-example", author=author)
+    result = Observation(runtime, author)
     try:
+        if (method, case_name) == SUB_ORG_CASE:
+            space = runtime.facade.create_space("group-mobe-design")
+            result.bind(space.space_id, SUB_SPACE)
+            result.bind(space.created_at, SUB_AT)
+            member = runtime.facade.invite(space.space_id, "user:bob", "rw")
+            result.bind(member.added_at, SUB_JOINED_AT)
+            yield result
+            return
         if method == "orgfs.spaces" and case_name == "producer-empty":
             yield result
             return

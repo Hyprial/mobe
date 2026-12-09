@@ -8,6 +8,11 @@
  *   the same idempotency key, so the daemon replays the first upload instead of opening a second one.
  *   Append and commit outcomes that stay unknown surface as unknown; nothing is retried blindly.
  * - The GUI uploads the original file, never resized (P2 decision), and offers only JPG and PNG up to 5 MB.
+ * - 2026-12-09: read bytes must pass the same rule as an upload (`acceptsAvatarImage`), with the type taken from
+ *   the PNG / JPEG signature rather than the declared contentType; the blob is labelled with that type. Anything
+ *   else, or a `totalBytes` over 5 MB on any slice, is a read failure: no `blob:` URL is made and the loader keeps
+ *   the default look. The contract mock's sensitive-data gate makes every contentBase64 example decode to the
+ *   sentinel `example-not-a-credential`, so the preview's example image takes this path; that gate stays.
  */
 import { DomainError, TransportError } from '../../../../client';
 import type {
@@ -49,6 +54,20 @@ export function acceptsAvatarImage(file: Pick<File, 'type' | 'size'>): boolean {
   return (AVATAR_IMAGE_TYPES as readonly string[]).includes(file.type) && file.size <= AVATAR_IMAGE_MAX_BYTES;
 }
 
+const SIGNATURES: readonly (readonly [string, readonly number[]])[] = [
+  ['image/png', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
+  ['image/jpeg', [0xff, 0xd8, 0xff]],
+];
+
+function imageTypeOf(bytes: Uint8Array): string | null {
+  const match = SIGNATURES.find(([, signature]) => signature.every((value, index) => bytes[index] === value));
+  return match ? match[0] : null;
+}
+
+function notAnAvatarImage(): Error {
+  return new Error('avatar image is not a JPG or PNG up to 5 MB');
+}
+
 function toBase64(bytes: Uint8Array): string {
   let binary = '';
   for (let index = 0; index < bytes.length; index += 0x8000) {
@@ -78,10 +97,10 @@ export async function readImageBytes(
   const parts: Uint8Array[] = [];
   let offset = 0;
   let total = Number.POSITIVE_INFINITY;
-  let contentType = '';
   let digest = '';
   while (offset < total) {
     const piece = await read({ imageId, offset, length: READ_LENGTH });
+    if (piece.totalBytes > AVATAR_IMAGE_MAX_BYTES) throw notAnAvatarImage();
     const data = fromBase64(piece.dataBase64);
     if (piece.offset !== offset || (data.length === 0 && offset < piece.totalBytes)) {
       throw new Error(`avatar.image.read stopped at offset ${offset}`);
@@ -89,7 +108,6 @@ export async function readImageBytes(
     parts.push(data);
     offset += data.length;
     total = piece.totalBytes;
-    contentType = piece.contentType;
     digest = piece.sha256;
   }
   const bytes = new Uint8Array(offset);
@@ -99,6 +117,8 @@ export async function readImageBytes(
     at += part.length;
   }
   if ((await sha256Hex(bytes)) !== digest) throw new Error('avatar image digest mismatch');
+  const contentType = imageTypeOf(bytes);
+  if (!contentType || !acceptsAvatarImage({ type: contentType, size: bytes.length })) throw notAnAvatarImage();
   return { bytes, contentType };
 }
 
