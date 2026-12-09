@@ -65,7 +65,7 @@
 | KP-072 | owner 迁移的残留检查按子串匹配，随机 agent id 含旧 owner 字面量时迁移中止 | 已关闭（L3 删除 `owner_migration` 及该测试，问题代码不复存在） |
 | KP-073 | CI 上 daemon 类子进程在预算内未就绪、xdist worker 被信号终止、worker relay 返回错误帧 | 待修（worker 被杀的主因已定位为 4 GB 内存上限下的内存压力，内核判定与 shard 4 是否转绿 UNKNOWN；其余现象根因 UNKNOWN；见 dev 红色基线 F3–F5） |
 | KP-074 | 定时 macOS E2E 两条 lane 失败：E2E-010、E2E-024、E2E-004、E2E-006 | 待修（需 macOS runner；见 dev 红色基线 S） |
-| KP-075 | `npm run verify` 链上的 GUI 浏览器旅程脚本与当前界面不一致，链停在 `verify:first-run-browser` | 待修（共享视图脚本可直接修；首跑类脚本待 GUI 决定；见 dev 红色基线 B1、B2） |
+| KP-075 | `npm run verify` 链上的 GUI 浏览器旅程脚本与当前界面不一致，链停在 `verify:first-run-browser` | 部分处置（GUI 重构 F，2026-12-09）：首跑类脚本随向导退役，共享视图脚本已迁到新外壳但其中四个不再含旅程、组织页不再有浏览器门覆盖；旧 Agent 详情浏览器脚本已随第 9 层退役（见 dev 红色基线 B1、B2） |
 | KP-076 | `test:daemon-request-browser` 16 例中 10 例失败 | 不修（owner 2026-11-14 裁定，随旧 Node 宿主退场）；其中 `tailnetInitialized` 一组待核对 |
 | KP-077 | external promotion 用例在应答与服务端计数之间存在竞争，`dev` push 间歇变红 | 不修（owner 2026-11-14 裁定）；已随 external promotion 的删除关闭（Z-7 A1，#2963） |
 | KP-078 | `native-conformance` 的 PR lane：Linux arm64 单 runner 排队，Darwin arm64 工具链下载超时 | 待修（Darwin）；Linux arm64 只调查（owner 平台决定） |
@@ -87,7 +87,7 @@
 | KP-094 | serving 启动恢复进行设备登记期间，`onboarding.status` 的 `nextActions` 暂列 `device.ensure`，而 serving 拒绝该方法 | 不修（Z-3；瞬态，需要新增状态字段即契约变更；owner：daemon onboarding 维护者）；Z-5 起 daemon 驱动的首次登录在设备登记失败时也会停在这个状态（#2958） |
 | KP-095 | 原生壳每次启动换端口，GUI 的 `localStorage`（Squire 身份存储）不跨启动保留 | 不修（OD-4 默认 `--port 0`，待 owner 确认） |
 | KP-096 | 原生壳的 WKWebView 数据不随 `HOME` 重定向，测试与冒烟在真实账号 `~/Library` 下留下 `com.hyprial.mobe` 目录 | 不修（记录位置与卸载清理；冒烟只列出不删除） |
-| KP-100 | 仓库里的 workflow 条件不是 secret 的安全边界：有写权限的人推一个带新 workflow 的分支，就能在 `release-macos-arm64` 上读取任何仓库 secret，或使用 runner 账号能用的签名身份 | 接受（2026-11-20：打包完全离开 CI，两个打包 workflow 删除，只由操作者手动运行 `package-macos-shell.sh`（签名用 `--developer-id`）；身份仍在 runner 所用账号的登录 keychain 里，“CI 不签名”靠没有 workflow 而非隔离；仓库检查只防误开启，真正的控制点在仓库之外；重启后 keychain 锁定如何解锁未决） |
+| KP-100 | 仓库里的 workflow 条件不是 secret 的安全边界：有写权限的人推一个带新 workflow 的分支，就能在 `release-macos-arm64` 上读取任何仓库 secret，或使用 runner 账号能用的签名身份 | 接受（2026-11-20 打包离开 CI；2026-12-09 起五端打包回 CI，S4a 将 macOS 正式签名限定在 `package-clients.yml::desktop-macos-signed`，控制点为专用 runner 账户 `mobe-release-ci`、`release-signing` environment 审批与受保护 `dev` 分支，仓库测试只防误开启） |
 | KP-101 | daemon 在同一进程内每经历一次登出，就多留一个 `shutdown-stall.log` 的打开句柄（每次 1 个文件描述符，线程数不增长） | 待修（登记；影响小，长期运行且频繁登出时累积；负责人 daemon-first 线） |
 | KP-102 | GUI 打开时 daemon 被停掉：各情形下子进程与 GUI 的行为 | 子进程一侧已修复（Z-6c，PR #2946，已合入 dev）：第 1 条（CLI `mobe logout` 使子进程退出）与第 2 条的 `CATALOG_STALE` 建议不再出现，子进程不因 daemon 消失而退出，请求答 `DAEMON_UNAVAILABLE`，daemon 回来后原地恢复；CLI `logout` 改走一次 `auth.logout`（L1，2026-11-21，分支 `refactor/logout-via-auth-logout`，待合入）；页面在 `DAEMON_UNAVAILABLE` 时显示什么、macOS 与原生壳 UNKNOWN |
 | KP-103 | GUI 聊天页对 `recordAvailable: false`（daemon 读不到会话记录，只按本机队列作答）没有任何界面提示 | 不修（第一片接受，PR #2936 评审 2026-11-18）；需要时按现有状态约定补一个不惊扰的提示 |
@@ -265,6 +265,7 @@
 | KP-422 | E2E-004 A16 的 outbound daemon 身份与 UID 收件地址不匹配，且失败证据曾复制整棵状态目录 | 已修复（#538/#540；凭据运行 `48320979491` 的 E2E-004 PASS 16/16） |
 | KP-402 | `HarnessRuntimeActor.close_runtime` 在 `_close_lifecycle_in_actor` 超时（`terminalized=False`）时仍无条件关闭 `_persistence`，导致后续未提交回执被拒（`HARNESS_PERSISTENCE_OVERLOADED: Harness persistence admission is closed`）、回执卡在未完成且重试 `close_runtime` 持续返回 `False` | 已修复（结算仍待定时不关 `_persistence`，直接返回 `False` 供重试接续；actor 已拒收时照旧拆除） |
 | KP-403 | 无 saga journal 的孤儿未完成删除回执，在 daemon 重启时被 `_expire_previous_generation_lifecycle_state` 经 `rollback_harness_lifecycle` 回滚，已删除的 harness 行重新写回 `desired_state.harnesses` | 暂不修（2026-12-09，发版后与 U0c 设计对齐；设计意图 UNKNOWN） |
+| KP-423 | Windows 上原生壳依赖 Tauri `app.path().home_dir()` 解析用户目录，内部调用 Win32 `SHGetKnownFolderPath(FOLDERID_Profile)` 并忽略 `USERPROFILE`/`HOME`，导致未显式设置 `MOBE_HOME` 时（含 `--app-home` 冒烟）落入真实用户目录 `<真实 profile>\.mobe` | 暂不修 / 待定（2026-12-09，Windows 冒烟已改用显式隔离 `MOBE_HOME` 并在 `smoke_windows_bundle.py` 对 `--app-home` 返回 `BLOCKED preflight`） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -1014,6 +1015,8 @@
 - 规避：单独运行仍通过的脚本（`test:browser`、`verify:dev-browser-parity`、`verify:j4-browser`、`verify:agents-second-browser`）。
 - 决定：待修。共享视图脚本的原因是场景串缺 `j1=account-ready`，临时补上后 j3、j5 实测通过，可直接修；首跑类四个脚本断言已退役的常驻开发标记（KP-025、KP-026），按浮动开发工具重写还是退役由 GUI 负责人决定。
 - 依据：[dev 红色基线 2026-11-15](dev-red-baseline-2026-11-15.md) B1、B2。`org-lifecycle`、`org-rework` 两个脚本归 KP-063，已由 PR 1e-4 删除（场景清单见 KP-063）。
+- 状态更新（GUI 重构 F，2026-12-09）：基线为未改动的 `220fc2f689`（独立 git worktree、自带依赖，日志见 GUI 重构线交接目录 `reports/evidence/F/gates/base-220fc2f-git-worktree/`），逐个脚本的处置如下。① `verify:j2-browser`、`verify:safe-r1-browser` 退役：脚本与 `gui/package.json` 的条目已删除，`npm run verify` 链不再经过它们（`scripts/ci` 与 `.github` 无引用）。两者在未改动的基线 `220fc2f689`（独立 git worktree、自带依赖）上实测均红，日志见 GUI 重构线交接目录 `reports/evidence/F/gates/base-220fc2f-git-worktree/`：`j2-browser` 等待 `[data-mock-scenario="j1"]`，`selectOption` 30 秒超时，与本条现象一致；`safe-r1-browser` 也在同一个元素上失败——`completeFirstRun` 等待 `select[data-mock-scenario="j1"]`，120 秒超时：这个选择器只在浮动开发面板的「归档场景」页签里渲染，脚本在面板打开时的默认页签「当前旅程」上等它，与 home 是否完成过首次设置无关。它还有第二个断点：过了这一步之后 `assertLabels` 要求面板含六个模块入口（`.dev-module-entry`），而模拟数据源的面板在 375 与 1440 宽实测都是 0 个，即本条原来记录的失败点。② `verify:safe-r1-build` 不退役，改为只判产品闭包（`dev-tools/` 之外的文本文件）：它在基线上红是因为读了按设计随 wheel 发布的 `dev-tools/` 层（`dev-data-source`、`dev-01`），产品闭包本身没有这些标记；对照见 `gui/tests/safe-r1-build-contract.test.mjs`。③ `verify:first-run-browser`、`verify:j10-browser` 随首次设置向导与开始页删除（原型没有首启流程），条目一并删除。④ 共享视图脚本 `verify:j3/j5/j6/j7/j4/linked-browser` 已迁到最终外壳（就绪信号改为 `.app-frame[data-shell-page]`，回聊天走外壳的「返回对话」），两入口四视口实测全部 exit 0，但**覆盖面比名字所示的小**，以结果行为准：`j3`、`linked` 含聊天旅程，只在 1440 宽真正运行（每入口 1 个阶段），其余 6 个阶段记为不可达——手机宽度下聊天旅程要从首页列表进入对话，列表由后续片提供；`j4`、`j5`、`j6`、`j7` **不含任何旅程**，只检查外壳开在聊天页、无页面错误、无非 GET 请求、无存储写入、无根横向溢出。组织旅程（成员 / 机器 / 拓扑页签）不在任何浏览器门里：F 之前它就跑不通——在未改动的 `220fc2f689` 上实测，这六个门里只有 `j4` 通过，`j3`、`linked` 停在 `.chat-workspace`、`j5`、`j6`、`j7` 停在 `.org-workspace`（各 30 秒超时），原因即上面「决定」一栏所记的场景串缺 `j1`：预览组合按未登录处理，外壳把聊天页与组织页换成「请先登录」（对照：同一旅程加上 `j1=account-ready` 后 j5、j7 的步骤全部通过，j6 仍失败，因为组织页的页签里已没有「机器」）。F 之后 `j1` 维度随首次设置流程删除，预览组合固定为已登录，「补上 `j1=account-ready`」这个修法不再适用；新外壳在预览入口下不显示「通讯录」「邀请成员」（预览组合不注入组织源，外壳按能力隐藏入口），组织页只在真实驱动的验收脚本（`npm run test:acceptance` 的 daemon 驱动）里有浏览器覆盖。要让浏览器门重新覆盖组织页，需要预览组合注入组织数据，随组织页重做（P3）处理。⑤ `verify:agents-second-browser` 在未改动的 `220fc2f689` 上实测为红：`contact-worker` 卡片里找不到 `.contact-badges .badge`，8 秒超时；F 只把它的进入路径改到新外壳（＋ 菜单的「通讯录」），失败点与基线相同，根因待查（不在 GUI 重构 F 的范围内）。本条原有的待修项只剩 ⑤；另有一个新缺口：浏览器门不再覆盖组织页（见 ④）。
+- 状态更新（GUI 重构 P2 第 9 层，2026-12-09）：⑤ 的脚本与 npm 命令随旧 Agent 详情退役。共享通讯录和 Agent 对象面板的浏览器覆盖由双入口 parity 验证承担；④ 的组织页浏览器覆盖缺口继续跟踪。
 - 负责人：GUI 测试维护者。
 
 ## KP-076 `test:daemon-request-browser` 16 例中 10 例失败
@@ -1272,6 +1275,7 @@
   - 仓库公开之前的条件不变（开发迁移计划 PR #2849）：身份所在账号上不得运行由 fork 或 PR 触发的 job，或者身份离开这个账号；删除打包 workflow 不改变这一点。重启后 keychain 如何解锁仍未决（手动运行时由操作者在已登录会话里处理）。
   - 公证等待（2026-11-20，PR #2980 复评第 4 条）：上文每次 20 分钟的等待是按已删除签名 workflow 的 job 时间预算算的，手动运行没有这个预算；README 的命令不再传 `--notary-timeout-minutes`，用 `sign_bundle.py` 的默认 30 分钟（实测出现过 62 分钟的等待，需要时用该选项加长）。超时的运行在 `NOT-SIGNED.txt` 与 `sign-bundle.json` 里留下提交 id：不重新提交，稍后用 `notarytool info` 查看结果。
   - 钥匙串与 job token（owner 裁定 2026-11-20，GUI 线在 PR #2980 评论中转记）：签名身份与公证 profile 不必放入单独的钥匙串，维持现状，风险按本条已登记的条件接受（仓库公开之前仍须按上文处理）；“Mac job 只读 job token”的检查不扩展到 `macos-host`，`test_signing_only_by_switch.py` 文件头写明的缺口保留。
+- 状态变化（2026-12-09，owner 裁定与 S4a 接入）：五端打包与 macOS 正式签名回到 GitHub Actions，集中在一个 `workflow_dispatch`-only 的 workflow `.github/workflows/package-clients.yml`（旧 `shell-macos-candidate.yml`、`shell-macos-signed.yml` 保持删除）。候选打包（`signing=candidate`）跑在 GitHub 托管 runner 上，仅 ad-hoc / 本地临时 keystore、不引用任何 secret；macOS 正式签名与公证（`signing=formal`）仅在单作业 `desktop-macos-signed` 执行，使用独立签发账号 `mobe-release-ci` 的专用 runner（`runs-on: [macos-signing]`，不含 `self-hosted`）、独立 keychain `/Users/mobe-release-ci/signing.keychain-db`（仅在解锁步骤 `env` 中以 `MACOS_SIGNING_KEYCHAIN_PASSWORD` 解锁并加入用户搜索列表，作业 `if: always()` 退出时上锁并恢复原搜索列表）、公证 profile `mobe-notary` 与 Team ID `X477ZWLC8H` 核对，经 `scripts/build/package-macos-shell.sh --developer-id --discover-identity --notary-profile mobe-notary` 调用 `sign_bundle.py`。本条风险性质不变：**仓库里的 workflow 条件与策略测试（`test_signing_only_by_switch.py`、`gate_scope_policy.py`）只防误开启，不是安全边界**；真正的控制点仍在仓库之外——专用 runner 账户 `mobe-release-ci` 与普通 PR CI 隔离、GitHub `release-signing` environment 的 owner 手动审批、以及 `dev` 分支保护（仅受保护分支可用该 environment，且无 `pull_request*` 触发）。
 
 ## KP-101 同一进程内每次登出多留一个 `shutdown-stall.log` 句柄
 
@@ -3489,3 +3493,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：本次不修，发版后与 U0c 设计对齐（2026-12-09）。
 - 依据：`src/mobe/core/app/application/wiring/transport.py:294`、`src/mobe/core/app/application/startup.py:571-611`、`src/mobe/core/runtime/agent/desired_state/store.py:615-673,751-796` 代码路径及基线 `c68372e8ec` 探针实证。
 - 负责人：发版线（release-0555）。
+
+## KP-423 Windows 原生壳 `home_dir()` 忽略 `USERPROFILE`/`HOME`，`--app-home` 会写进真实用户目录
+
+- 现象：在 Windows 上启动原生壳 `mobe-desktop.exe` 且未设置 `MOBE_HOME` 时，`clients/native/src-tauri/src/main.rs:95` 通过 `app.path().home_dir()` 解析默认 app home（`<user_home>/.mobe`）。Tauri 2（`tauri-2.12.3/src/path/desktop.rs:151-154`）在 Windows 上委托 `dirs::home_dir()` 调用 Win32 `SHGetKnownFolderPath(FOLDERID_Profile)`，完全忽略进程环境中的 `USERPROFILE` 与 `HOME`，始终返回真实操作系统用户目录（如 `C:\Users\runneradmin`）。因此隔离测试或冒烟脚本仅重定向 `USERPROFILE`/`HOME` 并启用 `--app-home` 时，`mobe-desktop.exe` 仍会把 home 创建在真实用户目录 `<真实 profile>\.mobe` 下并在此启动 daemon，而隔离目录下期望的 `<root>\u\.mobe\state\gui\daemon\launch.url` 永远不会出现。
+- 影响：所有依赖 `USERPROFILE`/`HOME` 重定向的 Windows 原生壳隔离测试与 `--app-home` 冒烟均无法隔离，会直接触碰真实 Windows 用户目录的 `.mobe`（违背测试隔离红线）；日常真实用户双击启动使用系统真实 `FOLDERID_Profile` 下 `.mobe` 本身不受此影响，但原生壳与 macOS/Linux 上“尊重 `HOME` 重定向”的行为不一致。
+- 规避：Windows 自动化测试、CI 冒烟与隔离运行必须显式设置隔离的 `MOBE_HOME`（以及需要时的 `HARNESS_STATE_DIR`），不传 `--app-home`。`scripts/build/package-windows-shell.ps1` 的 `Stage-SmokeKill` 已移除 `--app-home`，`packaging/clients/smoke_windows_bundle.py` 在 `win32` 上收到 `--app-home` 时直接返回 `BLOCKED preflight` 防止污染真实用户目录。
+- 决定：暂不修 / 待定（2026-12-09；不改产品代码，由原生壳线后续评估是否在 Windows 优先读取 `USERPROFILE` 或保留 `FOLDERID_Profile` 并另建隔离入口）。
+- 依据：`tauri-2.12.3/src/path/desktop.rs:151-154` 源码（Windows `home_dir()` 固定解析 `{FOLDERID_Profile}`）、`clients/native/src-tauri/src/main.rs:94-108` 调用路径，以及 GitHub Actions 联合试跑 run `48323493922` 的 `desktop-windows` `smoke_kill` 失败证据（artifact `16299306481` `smoke-kill.json`：`appHome: true`、`launch.url never appeared (app exit None)`、`fallbackKilled: [9528]`）。
+- 负责人：原生壳线。

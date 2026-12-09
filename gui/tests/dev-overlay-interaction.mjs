@@ -6,18 +6,27 @@
  *   (WP2 implementation hooks): the tools layer must live outside `#root`, stay
  *   collapsed by default, keep the ball inside the viewport and must not cover or
  *   move product controls; persistent dev chrome must be gone from the product tree.
- * - The interactive-control reachability sweep keeps the historical business
- *   coverage (all pages, account menu pages, combobox/field/click semantics and
- *   the Radix focus-restore behavior) on the development entry, entered with
- *   `mobeFirstRun=false` because the fixture-composition wizard conversation
- *   step is deliberately blocked (no mock send). Controls that sit entirely
- *   outside the viewport by design are keyboard-first (the skip link): the
- *   sweep checks pointer reachability only for in-viewport controls and the
- *   skip link gets an explicit Tab/Enter keyboard-flow assertion instead.
- * - The sweep enters with `j1=account-success;j2=m04;j5=m11`: a destination exists
- *   only when the composition has a source for it, and this scenario supplies an
- *   Agent seed, an org source and the Agent 设置 section ports, so every page of
- *   the sweep and the 管理 Agent entry of the chat page are present.
+ * - The interactive-control reachability sweep keeps the business coverage
+ *   (the pages the composition shows, account menu pages, combobox/field/click
+ *   semantics and the Radix focus-restore behavior) on the development entry.
+ *   Controls that sit entirely outside the viewport by design are keyboard-first
+ *   (the skip link): the sweep checks pointer reachability only for in-viewport
+ *   controls and the skip link gets an explicit Tab/Enter keyboard-flow
+ *   assertion instead.
+ * - The sweep enters with `j2=m04`: its Contract Mock directory provides the
+ *   通讯录 entry, a listed Agent and the shared create page.
+ * - Retired surfaces (GUI rework F-d1, 2026-12-08): the start page and the
+ *   Agent 设置 destination are deleted; the fixture composition no longer seeds
+ *   the organization and device pages, so the sweep covers chat, Agent and the
+ *   account menu's 用户设置 page.
+ * - Shell (GUI rework F, 2026-12-09): the pages are reached through the new shell.
+ *   The rail buttons are gone: the shell starts on the chat page, the Agent list
+ *   is the ＋ menu's 通讯录 entry and 用户设置 is a button of the account menu. At
+ *   or below 820px the shell is two screens and a page is left with 「返回」 before
+ *   the next page is opened. The way back is one of the controls the sweep walks,
+ *   so it is checked for pointer reachability like every other control.
+ * - The desktop Agent management entry opens the object panel from the row
+ *   in 通讯录. Its close control and edit action remain reachable with the tools ball.
  */
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
@@ -40,7 +49,8 @@ process.env.MOBE_DEV_MODULE_LABELS = '1';
 
 const CHROME_PATH = browserExecutable();
 const VIEWPORT_WIDTHS = [375, 760, 800, 900, 1440];
-const ACCOUNT_TRIGGER = '我的账号与 Agent 设置菜单';
+const ACCOUNT_TRIGGER = '我的账号';
+const PHONE_WIDTH = 820;
 const INTERACTIVE_SELECTOR = [
   'button:not(:disabled)',
   'a[href]',
@@ -68,37 +78,40 @@ after(async () => {
   await server?.close();
 });
 
+async function goHome(page) {
+  if (page.viewportSize().width > PHONE_WIDTH) return;
+  if (await page.locator('.app-frame--home').count()) return;
+  await page.getByRole('button', { name: '返回', exact: true }).first().click({ timeout: 2_000 });
+  await page.locator('.app-frame--home').waitFor({ timeout: 2_000 });
+}
+
 async function openAccountPage(page, name) {
+  await goHome(page);
   await page
     .getByRole('button', { name: ACCOUNT_TRIGGER, exact: true })
     .click({ timeout: 2_000 });
-  await page.getByRole('menuitem', { name, exact: true }).click({ timeout: 2_000 });
+  await page.getByRole('menu', { name: '账号' }).getByRole('button', { name, exact: true }).click({ timeout: 2_000 });
+}
+
+function directoryAgent(page) {
+  return page.locator('[data-contacts-group="agents"]').getByRole('button', { name: /^worker(?:\s|$)/ });
+}
+
+async function openContacts(page) {
+  await goHome(page);
+  await page.getByRole('button', { name: '新建', exact: true }).click({ timeout: 2_000 });
+  await page.getByRole('menu', { name: '新建' }).getByRole('menuitem', { name: /^通讯录/ }).click({ timeout: 2_000 });
+  await directoryAgent(page).waitFor({ timeout: 5_000 });
 }
 
 const PAGES = [
   {
-    name: '开始',
+    name: '聊天',
     open: async () => undefined,
   },
   {
-    name: '聊天',
-    open: (page) => page.getByRole('button', { name: '聊天', exact: true }).click({ timeout: 2_000 }),
-  },
-  {
-    name: 'Agent',
-    open: (page) => page.getByRole('button', { name: 'Agent', exact: true }).click({ timeout: 2_000 }),
-  },
-  {
-    name: '组织',
-    open: (page) => page.getByRole('button', { name: '组织', exact: true }).click({ timeout: 2_000 }),
-  },
-  {
-    name: '设备',
-    open: (page) => page.getByRole('button', { name: '设备', exact: true }).click({ timeout: 2_000 }),
-  },
-  {
-    name: 'Agent 设置',
-    open: (page) => openAccountPage(page, 'Agent 设置'),
+    name: '通讯录',
+    open: openContacts,
   },
   {
     name: '用户设置',
@@ -125,7 +138,7 @@ async function probeControl(control) {
     const overlays = [...document.querySelectorAll('*')]
       .filter((node) => {
         if (!(node instanceof HTMLElement)) return false;
-        if (node.matches('nav.nav') || node.contains(element) || element.contains(node)) return false;
+        if (node.matches('nav.nav, .dev-tools-layer') || node.contains(element) || element.contains(node)) return false;
         const rect = node.getBoundingClientRect();
         if (rect.width === 0 || rect.height === 0) return false;
         const intersects =
@@ -167,7 +180,7 @@ async function probeControl(control) {
 
 async function assertControlOperable(page, control, width, pageName, index) {
   if (await control.evaluate((element) => element.classList.contains('skip-link'))) {
-    await page.getByRole('button', { name: '开始', exact: true }).focus();
+    await page.getByRole('button', { name: /切换到(深色|浅色)/ }).first().focus();
     await page.keyboard.press('Shift+Tab');
   }
   const probe = await probeControl(control);
@@ -364,36 +377,23 @@ for (const width of VIEWPORT_WIDTHS) {
         viewport: { width, height: 900 },
         deviceScaleFactor: 1,
       });
-      await page.goto(parityUrl(server.url, { scenario: 'j1=account-success;j2=m04;j5=m11', firstRun: false }), { waitUntil: 'networkidle' });
-      await page.locator('.nav-item[data-nav="start"]').waitFor({ timeout: 15_000 });
+      await page.goto(parityUrl(server.url, { scenario: 'j2=m04' }), { waitUntil: 'networkidle' });
+      await page.locator('.app-frame[data-shell-page="chat"]').waitFor({ timeout: 15_000 });
 
       for (const entry of PAGES) {
         await entry.open(page);
         await assertFloatingBallContract(page, width, entry.name);
-        if (entry.name === '开始') {
+        if (entry.name === '聊天') {
           await assertSkipLinkKeyboardFlow(page, width, entry.name);
         }
         await assertEveryControlReachable(page, width, entry.name);
 
-        if (entry.name === '聊天') {
-          const manage = page.getByRole('button', { name: '管理 Agent' });
-          await manage.scrollIntoViewIfNeeded();
-          assert.equal(
-            await manage.isVisible(),
-            true,
-            `管理 Agent should be visible at ${width}px`,
-          );
-          await manage.evaluate((element) => {
-            element.addEventListener(
-              'click',
-              (event) => {
-                event.preventDefault();
-                event.stopImmediatePropagation();
-              },
-              { capture: true, once: true },
-            );
-          });
-          await manage.click({ timeout: 2_000 });
+        if (entry.name === '通讯录' && width > PHONE_WIDTH) {
+          await directoryAgent(page).click({ timeout: 2_000 });
+          const panel = page.getByRole('complementary', { name: 'worker', exact: true });
+          await panel.getByRole('button', { name: '编辑', exact: true }).click({ trial: true, timeout: 5_000 });
+          await panel.getByRole('button', { name: '关闭面板', exact: true }).click({ timeout: 2_000 });
+          await panel.waitFor({ state: 'hidden', timeout: 2_000 });
         }
       }
 

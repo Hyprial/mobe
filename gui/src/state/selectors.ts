@@ -1,8 +1,4 @@
-import type {
-  ConversationMessage,
-  SessionAgent,
-} from './gui-view-model';
-import { mergeMessagesById } from './messages';
+import { mergeMessagesById, type ConversationMessage, type SessionAgent } from './gui-view-model';
 import type { AgentFilter, AppState, ChatFocusIntent } from './types';
 import { isChatTarget } from './types';
 

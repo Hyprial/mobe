@@ -2,17 +2,22 @@
  * Decision record (unavailable copy to notifications, PR 1f/F0, 2026-11-14):
  * behaviour contract of the notification port. Operating an unavailable
  * function raises one warning toast `${subject}暂不可用。` in the polite live
- * region that leaves after the usual delay while the center keeps the entry; the technical code is only the entry source in the notification
- * center; a toast must be layered above an open dialog; a missing provider
- * fails loudly.
+ * region that leaves after the usual delay; the technical code never enters the
+ * toast text, it travels as the notice `source`; a toast must be layered above an
+ * open dialog; a missing provider fails loudly.
+ * Decision record (GUI rework F, 2026-12-09): the local notification centre is deleted, so the
+ * two cases that read the entry and its source from its list are replaced by one that checks the
+ * toast text alone. A notice keeps its `source` as data for de-duplication only: no surface shows it,
+ * and P5's notifications do not read the local notices (coordinator decision B, 2026-12-09).
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useReducer, useState } from 'react';
+import { useReducer, useState, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../../src/app/AppShell';
+import { GuiCapabilitiesProvider } from '../../src/app/capabilities';
 import { Dialog } from '../../src/components/primitives';
 import {
   unavailableNotice,
@@ -20,12 +25,12 @@ import {
   useNotify,
   useNotifyUnavailable,
 } from '../../src/components/notifications';
-import { Rail } from '../../src/components/Rail';
 import { ToastHost } from '../../src/components/ToastHost';
 import { createFixtureState } from '../../src/dev/fixtures/fixture-state';
 import { appReducer } from '../../src/state/appReducer';
 import { DEMO_BASELINE } from '../support/demo-baseline';
 import { expectUnavailableToast, renderWithNotifications } from '../support/notify-harness';
+
 
 function UnavailableButton() {
   const notifyUnavailable = useNotifyUnavailable();
@@ -115,7 +120,7 @@ describe('useNotifyUnavailable', () => {
     expect(document.querySelectorAll('.toast')).toHaveLength(1);
   });
 
-  it('records the entry source in the notification center', async () => {
+  it('keeps the reason out of the toast text and shows no source line anywhere', async () => {
     const user = userEvent.setup();
     function Shell() {
       const [state, dispatch] = useReducer(appReducer, undefined, () => createFixtureState(DEMO_BASELINE));
@@ -124,56 +129,19 @@ describe('useNotifyUnavailable', () => {
           <button type="button" onClick={() => dispatch({ type: 'push-notice', ...unavailableNotice('创建 Agent', { code: 'METHOD_NOT_FOUND', source: 'agent.create' }) })}>
             触发
           </button>
-          <Rail
-            page="start"
-            accountMenuOpen={false}
-            dispatch={dispatch}
-            notifications={{ open: state.notificationCenterOpen, unread: state.centerUnread, items: state.centerNotices }}
-          />
-        </>
-      );
-    }
-    render(<Shell />);
-
-    await user.click(screen.getByRole('button', { name: '触发' }));
-    await user.click(screen.getByRole('button', { name: /通知中心/ }));
-
-    const panel = screen.getByRole('dialog', { name: '通知中心' });
-    expect(within(panel).getByText('创建 Agent暂不可用。')).toBeInTheDocument();
-    expect(within(panel).getByText('来源 · agent.create · METHOD_NOT_FOUND')).toBeInTheDocument();
-  });
-
-  it('keeps the entry in the notification center after its toast left', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    function Shell() {
-      const [state, dispatch] = useReducer(appReducer, undefined, () => createFixtureState(DEMO_BASELINE));
-      return (
-        <>
-          <button type="button" onClick={() => dispatch({ type: 'push-notice', ...unavailableNotice('创建 Agent') })}>
-            触发
-          </button>
           <ToastHost notices={state.notices} dispatch={dispatch} />
-          <Rail
-            page="start"
-            accountMenuOpen={false}
-            dispatch={dispatch}
-            notifications={{ open: state.notificationCenterOpen, unread: state.centerUnread, items: state.centerNotices }}
-          />
         </>
       );
     }
     render(<Shell />);
 
     await user.click(screen.getByRole('button', { name: '触发' }));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4100);
-    });
-    expect(document.querySelector('.toast')).toBeNull();
-    await user.click(screen.getByRole('button', { name: /通知中心/ }));
 
-    const panel = screen.getByRole('dialog', { name: '通知中心' });
-    expect(within(panel).getByText('创建 Agent暂不可用。')).toBeInTheDocument();
+    expectUnavailableToast('创建 Agent暂不可用。');
+    const text = document.body.textContent ?? '';
+    expect(text).not.toMatch(/METHOD_NOT_FOUND|agent\.create|来源/);
+    expect(appReducer(createFixtureState(DEMO_BASELINE), { type: 'push-notice', ...unavailableNotice('创建 Agent', { code: 'METHOD_NOT_FOUND', source: 'agent.create' }) }).notices)
+      .toMatchObject([{ text: '创建 Agent暂不可用。', source: 'agent.create · METHOD_NOT_FOUND' }]);
   });
 
   it('fails loudly without a provider', async () => {
@@ -206,63 +174,41 @@ describe('useNotifyUnavailable', () => {
   });
 });
 
+function SignedOutCapabilities({ children }: { readonly children: ReactNode }) {
+  return (
+    <GuiCapabilitiesProvider value={{
+      account: {
+        getAccountState: async () => ({ account: { status: 'unauthenticated' as const }, device: { status: 'ready' as const } }),
+      },
+    }}>
+      {children}
+    </GuiCapabilitiesProvider>
+  );
+}
+
 describe('AppShell notifications', () => {
-  it('mounts the toast host in the first-run frame', async () => {
-    function FirstRun() {
-      const [state, dispatch] = useReducer(appReducer, undefined, () => ({
-        ...createFixtureState(DEMO_BASELINE),
-        page: 'first-run' as const,
-      }));
+  it('mounts one toast host and the provider in a signed-out frame of the regular shell', async () => {
+    function SignedOut() {
+      const [state, dispatch] = useReducer(appReducer, undefined, () => appReducer(createFixtureState(DEMO_BASELINE), { type: 'navigate', page: 'chat' }));
       return (
         <>
           <button type="button" onClick={() => dispatch({ type: 'push-notice', ...unavailableNotice('导出报告') })}>
             触发
           </button>
-          <AppShell state={state} dispatch={dispatch} firstRunWizardEnabled />
+          <SignedOutCapabilities>
+            <AppShell state={state} dispatch={dispatch} />
+          </SignedOutCapabilities>
         </>
       );
     }
     const user = userEvent.setup();
-    render(<FirstRun />);
-    expect(document.querySelector('.app-first-run')).not.toBeNull();
+    render(<SignedOut />);
+    await screen.findByRole('button', { name: '去登录' });
 
     await user.click(screen.getByRole('button', { name: '触发' }));
 
-    const host = document.querySelector('.app-first-run .toast-host');
-    expect(host).not.toBeNull();
-    expect(host).toHaveTextContent('导出报告暂不可用。');
     expect(document.querySelectorAll('.toast-host')).toHaveLength(1);
-  });
-
-  it('mounts one toast host and the provider in the signed-out frames of the regular shell', async () => {
-    function SignedOut({ page }: { readonly page: 'start' | 'chat' }) {
-      const [state, dispatch] = useReducer(appReducer, undefined, () => ({
-        ...createFixtureState(DEMO_BASELINE),
-        page,
-      }));
-      return (
-        <>
-          <button type="button" onClick={() => dispatch({ type: 'push-notice', ...unavailableNotice('导出报告') })}>
-            触发
-          </button>
-          <AppShell state={state} dispatch={dispatch} firstRunWizardEnabled={false} />
-        </>
-      );
-    }
-    const user = userEvent.setup();
-    for (const page of ['chat', 'start'] as const) {
-      const view = render(<SignedOut page={page} />);
-      expect(document.querySelector('.app-first-run')).toBeNull();
-      if (page === 'chat') {
-        expect(screen.getByRole('button', { name: '去登录' })).toBeInTheDocument();
-      }
-
-      await user.click(screen.getByRole('button', { name: '触发' }));
-
-      expect(document.querySelectorAll('.toast-host')).toHaveLength(1);
-      expect(document.querySelector('.app > .toast-host')).toHaveTextContent('导出报告暂不可用。');
-      view.unmount();
-    }
+    expect(document.querySelector('.toast-host')).toHaveTextContent('导出报告暂不可用。');
   });
 });
 
@@ -303,5 +249,97 @@ describe('toast layering', () => {
 
     expect(screen.getByRole('dialog', { name: '新建组织' })).toBeInTheDocument();
     expectUnavailableToast('新建组织暂不可用。');
+  });
+});
+
+describe('a toast with an action', () => {
+  function ActionToast({ autoDismiss = false, onSelect }: { readonly autoDismiss?: boolean; readonly onSelect?: () => void }) {
+    const [state, dispatch] = useReducer(appReducer, undefined, () => createFixtureState(DEMO_BASELINE));
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() =>
+            dispatch({ type: 'push-notice', tone: 'success', text: '已分享到动态。', autoDismiss, action: { label: '立即查看', onSelect: onSelect ?? vi.fn() } })
+          }
+        >
+          触发
+        </button>
+        <ToastHost notices={state.notices} dispatch={dispatch} />
+      </>
+    );
+  }
+
+  it('lets page clicks through the toast layer while its controls still receive clicks', async () => {
+    const style = document.createElement('style');
+    style.textContent = readFileSync(resolve(process.cwd(), 'src/components/notification.css'), 'utf8');
+    document.head.append(style);
+    try {
+      render(<ActionToast />);
+      await userEvent.click(screen.getByRole('button', { name: '触发' }));
+
+      expect(getComputedStyle(screen.getByRole('status')).pointerEvents).toBe('none');
+      expect(getComputedStyle(screen.getByText('已分享到动态。')).pointerEvents).toBe('none');
+      expect(getComputedStyle(screen.getByRole('button', { name: '立即查看' })).pointerEvents).toBe('auto');
+      expect(getComputedStyle(screen.getByRole('button', { name: '关闭提示' })).pointerEvents).toBe('auto');
+    } finally {
+      style.remove();
+    }
+  });
+
+  it('keeps the action in the queue', () => {
+    const state = appReducer(createFixtureState(DEMO_BASELINE), {
+      type: 'push-notice',
+      tone: 'success',
+      text: '已分享到动态。',
+      action: { label: '立即查看', onSelect: vi.fn() },
+    });
+    expect(state.notices[0]).toMatchObject({ text: '已分享到动态。', action: { label: '立即查看' } });
+    expect(typeof state.notices[0]!.action?.onSelect).toBe('function');
+  });
+
+  it('renders the action as a button that runs the caller’s function', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(<ActionToast onSelect={onSelect} />);
+    await user.click(screen.getByRole('button', { name: '触发' }));
+    const action = screen.getByRole('button', { name: '立即查看' });
+    expect(action.closest('.toast')).toHaveTextContent('已分享到动态。');
+    await user.click(action);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: '立即查看' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '关闭提示' }));
+    expect(document.querySelector('.toast')).toBeNull();
+  });
+
+  it('does not leave on its own while the action is offered', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<ActionToast autoDismiss />);
+    await user.click(screen.getByRole('button', { name: '触发' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000);
+    });
+    expect(screen.getByRole('button', { name: '立即查看' })).toBeInTheDocument();
+  });
+
+  it('leaves on its own as before when it carries no action', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    function Plain() {
+      const [state, dispatch] = useReducer(appReducer, undefined, () => createFixtureState(DEMO_BASELINE));
+      return (
+        <>
+          <button type="button" onClick={() => dispatch({ type: 'push-notice', tone: 'success', text: '已保存。' })}>触发</button>
+          <ToastHost notices={state.notices} dispatch={dispatch} />
+        </>
+      );
+    }
+    render(<Plain />);
+    await user.click(screen.getByRole('button', { name: '触发' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4100);
+    });
+    expect(document.querySelector('.toast')).toBeNull();
   });
 });

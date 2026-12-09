@@ -40,7 +40,3 @@ export function validateOrgName(raw: string): string | null {
 export function validateInviteLink(raw: string): string | null {
   return raw.trim() ? null : '请粘贴邀请链接';
 }
-
-export function validateOrgAddress(raw: string): string | null {
-  return raw.trim() ? null : '请粘贴组织地址';
-}

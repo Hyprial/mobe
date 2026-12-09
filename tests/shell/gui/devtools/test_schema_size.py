@@ -5,6 +5,9 @@
 #   size is measured here on the bytes a real RequestHttpServer serves with
 #   every HTTP-exposed method of the local catalog available, not on the
 #   repository snapshot (which is a different, smaller document).
+# - Declared-only methods (GUI rework, 2026-12-08) are reported unsupported by
+#   the real catalog and get no route, so they are not in the served document;
+#   the simulated catalog says the same. Implementing them adds them here.
 # - The assertion keeps a quarter of the limit free. When it fails the docs
 #   page still works; the failure is the notice to decide, before the limit is
 #   reached, between a larger schema limit for that one route and a smaller
@@ -20,6 +23,10 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from mobe import __version__
+from mobe.core.edge.api.request_catalog.daemon.declared import (
+    DECLARED_ONLY_REASON,
+    declared_only_names,
+)
 from mobe.daemon import daemon_catalog
 from mobe.gui.host.envelope import MAX_RESPONSE_BYTES
 from mobe.gui.host.web.devtools import SCHEMA_PATH, DevTools
@@ -42,8 +49,20 @@ def _request_once(method: str, params: dict[str, Any], **_ignored: Any) -> dict[
             "phase": "serving",
             "restorePending": False,
         }
+    declared_only = declared_only_names()
     entries = []
     for entry in daemon_catalog()["methods"]:
+        if entry["name"] in declared_only:
+            entries.append(
+                {
+                    **entry,
+                    "declared": True,
+                    "state": "unsupported",
+                    "callable": False,
+                    "reason": DECLARED_ONLY_REASON,
+                }
+            )
+            continue
         available = bool(entry["httpExposed"])
         entries.append(
             {
@@ -96,9 +115,16 @@ def _served_schema(tmp_path: Path) -> bytes:
 def test_the_real_request_schema_leaves_a_quarter_of_the_host_limit_free(tmp_path: Path) -> None:
     body = _served_schema(tmp_path)
     document = json.loads(body)
-    exposed = [entry["name"] for entry in daemon_catalog()["methods"] if entry["httpExposed"]]
+    declared_only = declared_only_names()
+    exposed = [
+        entry["name"]
+        for entry in daemon_catalog()["methods"]
+        if entry["httpExposed"] and entry["name"] not in declared_only
+    ]
     assert len(exposed) > 100
     assert all(f"/daemon/request/{name}" in document["paths"] for name in exposed)
+    assert declared_only
+    assert not [name for name in declared_only if f"/daemon/request/{name}" in document["paths"]]
     allowed = int(MAX_RESPONSE_BYTES * (1 - HEADROOM))
     assert len(body) <= allowed, (
         f"the served request schema is {len(body)} bytes; the session host refuses more than "

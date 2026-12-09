@@ -13,7 +13,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   captureChatLayout,
+  chatPage,
   launchBrowser,
+  openChatPage,
+  recentConversation,
 } from '../support/browser.mjs';
 import {
   startActualGui,
@@ -56,13 +59,14 @@ async function runChatMockBrowser(handoffPath, launchUrl, origin) {
     await page.goto(launchUrl, { waitUntil: 'networkidle' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
-    await page.getByRole('button', { name: /^聊天/ }).click();
+    await openChatPage(page);
     await captureChatLayout(page, 'contract-mock-success');
     const selectedAt = Date.now();
-    await page.getByRole('button', { name: /worker/ }).click();
-    await page.getByText('hello', { exact: true }).waitFor();
+    await recentConversation(page, 'c.defaultconversationaaaaaaa').click();
+    const chat = chatPage(page);
+    await chat.getByText('hello', { exact: true }).waitFor();
     await captureChatLayout(page, 'contract-mock-selected');
-    const composer = page.getByLabel('给 worker 的消息');
+    const composer = chat.getByRole('textbox', { name: '发消息', exact: true });
     await composer.focus();
     const focused = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? null);
     await composer.fill('browser hello');
@@ -80,7 +84,7 @@ async function runChatMockBrowser(handoffPath, launchUrl, origin) {
     ).idempotencyKey;
     assert.equal(typeof sentOperationKey, 'string');
     const sendAccepted = sendBody.result?.operationId === sentOperationKey;
-    const recoveryRow = page.locator('.live-status-row.chat-page-status[role="status"]');
+    const recoveryRow = chat.getByRole('status').filter({ has: chat.getByRole('button', { name: '查询原消息结果' }) });
     const lookupButton = recoveryRow.getByRole('button', { name: '查询原消息结果' });
     const abandonButton = recoveryRow.getByRole('button', { name: '放弃该操作键' });
     let keyAfterSend = null;
@@ -151,6 +155,11 @@ async function runChatMockBrowser(handoffPath, launchUrl, origin) {
     assert.equal(history[0].body.result.conversationId, 'c.defaultconversationaaaaaaa');
     assert.equal(history[0].body.result.legacyConversationId, 'dc.example-default-conversation');
     assert.deepEqual(history[0].body.result.entries.map((row) => row.messageId), ['message-1']);
+
+    await recentConversation(page, 'g.5nwm5tv7i6fkxiryphjufinzvu').click();
+    const reply = chat.locator('[data-message-id="177b169b-10bc-5b64-b466-385489614053"]');
+    await reply.getByText('please tag the release', { exact: true }).waitFor();
+    await reply.getByText('@worker', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
     return {
       focused, sendOutcome: sendAccepted ? 'accepted' : 'unknown', lookupOutcome,
@@ -176,7 +185,7 @@ test('actual CLI Contract Mock chat workspace reads, sends and recovers without 
       await prepareRoot(root);
       gui = await startActualGui({ root, driver: 'contract-mock', scenario: 'success', ttlMs: 180_000 });
       const result = await runChatMockBrowser(gui.handoffPath, gui.launchUrl, gui.origin);
-      assert.equal(result.focused, '给 worker 的消息');
+      assert.equal(result.focused, '发消息');
       assert.equal(result.sendOutcome, 'accepted');
       assert.equal(result.lookupOutcome, 'not-needed');
       assert.equal(result.keysRetained, false);

@@ -12,6 +12,7 @@ from __future__ import annotations
 from mobe.daemon import daemon_catalog
 from mobe.kernel.impl.ipc import gui_host
 from mobe.core.app.application.onboarding.bootstrap.dispatcher import ACCOUNT_REQUIRED
+from mobe.core.edge.api.request_catalog.daemon.declared import DECLARED_ONLY_REASON, declared_only_names
 from mobe.kernel import DaemonRequestError
 from mobe.core.edge.api.request_http import catalog as request_catalog
 from mobe.core.edge.api.request_http.catalog import build_view
@@ -56,6 +57,10 @@ def test_the_route_set_and_both_digests_do_not_depend_on_the_phase(tmp_path, mon
     assert len(bootstrap.routes) > len(BOOTSTRAP_CALLABLE)
     assert bootstrap.http_contract_digest == serving.http_contract_digest
     assert bootstrap.declaration_digest == serving.declaration_digest
+    declared = {name: DECLARED_ONLY_REASON for name in declared_only_names()}
+    for view in (bootstrap, serving):
+        assert declared.keys().isdisjoint(view.routes)
+        assert {name: view.skipped.get(name) for name in declared} == declared
 
     for name, route in bootstrap.routes.items():
         if name in BOOTSTRAP_CALLABLE:

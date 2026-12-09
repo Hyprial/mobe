@@ -65,15 +65,16 @@ function scanSource(fileName: string, text: string): Finding[] {
         };
         const ROLE_ALLOW = new Set(['menuitem', 'menuitemradio', 'menuitemcheckbox', 'tab', 'option', 'switch', 'checkbox', 'radio']);
         const STRUCTURAL = new Set([
-          'nav-item', 'filter-chip', 'chat-list-item', 'contact-card', 'agent-row', 'org-row__main',
+          'filter-chip', 'chat-list-item', 'contact-card', 'agent-row', 'org-row__main',
           'org-count-card', 'org-side-panel__back',
-          'notice-close', 'notif-bell', 'toast-close', 'ui-dialog__close', 'ui-notice__dismiss',
-          'account-trigger', 'dev-session-button', 'dev-tools-fab', 'dev-tools-scenario-preset', 'disclosure-trigger',
+          'notice-close', 'toast-close', 'ui-dialog__close', 'ui-notice__dismiss',
+          'ui-icon-button', 'ui-chip__label', 'ui-chip__remove', 'ui-list-row',
+          'dev-session-button', 'dev-tools-fab', 'disclosure-trigger',
           'icon-button', 'ui-infotip__button',
           // 精确到独立控件 token（禁止子串匹配）
           'secret-field-inline__reveal', 'chat-workspace__info-toggle', 'chat-workspace__target',
           'chat-list-avatar', 'topology-edge', 'topology-node', 'org-switcher__button',
-          'org-live__dismiss', 'file-row', 'org-view-switch', 'topology-view-tab',
+          'org-live__dismiss', 'file-row', 'org-view-switch',
           'org-tree__folder', 'org-tree__file', 'org-graph__node', 'org-graph__edge', 'task-tab',
         ]);
         const role = staticString(attrByName('role'));
@@ -88,7 +89,7 @@ function scanSource(fileName: string, text: string): Finding[] {
         const stateAllowed = (!!pressed || !!selected) && (hasStructuralToken || roleAllowed);
         // aria-expanded 需 aria-controls + 精确 trigger/disclosure 结构 token
         const expandedAllowed = !!expanded && !!controls && tokens !== null &&
-          tokens.some((t) => ['disclosure-trigger', 'menu-item', 'nav-item', 'tab', 'list-row'].includes(t));
+          tokens.some((t) => ['disclosure-trigger', 'menu-item', 'tab', 'list-row'].includes(t));
         const allowed = roleAllowed || hasStructuralToken || stateAllowed || expandedAllowed;
         if (!allowed) {
           findings.push({ file: fileName, line: lineOf(node), reason: 'raw <button> lacks static structural semantics' });
@@ -139,7 +140,7 @@ describe('button AST contract', () => {
       export const A = () => <button type="button" role="menuitem">item</button>;
       export const B = () => <button type="button" role="tab" aria-pressed="true">tab</button>;
       export const C = () => <button type="button" className="filter-chip filter-clear">chip</button>;
-      export const D = () => <button type="button" className="nav-item">nav</button>;
+      export const D = () => <button type="button" className="filter-chip">chip</button>;
       export const E = () => <button type="button" aria-expanded="false" aria-controls="p" className="disclosure-trigger">more</button>;
     `;
     expect(scanSource('allowed.tsx', source)).toEqual([]);

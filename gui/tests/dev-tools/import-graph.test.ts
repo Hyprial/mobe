@@ -27,7 +27,6 @@ const TOOL_LAYER_GRAPH = [
   'dev/tools/impl/context.ts',
   'dev/tools/impl/mount.tsx',
   'dev/tools/index.ts',
-  'state/gui-view-model.ts',
 ];
 
 const FORBIDDEN_PATH = /(^|\/)(mock|fixtures?|fixture-tools|session|org)(\/|$)|scenario|parity-composition|DevPreviewApp|SessionToolbar/i;

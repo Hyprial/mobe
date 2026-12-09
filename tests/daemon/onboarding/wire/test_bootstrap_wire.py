@@ -32,6 +32,7 @@ from mobe.daemon import (
 )
 from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
 from mobe.core.app.application.onboarding.bootstrap import wire as wire_module
+from mobe.core.edge.api.request_catalog.daemon.declared import DECLARED_ONLY_REASON, declared_only_names
 from mobe.kernel import (
     DaemonLaunchResult,
     DaemonRequestError,
@@ -147,8 +148,14 @@ def test_catalog_shares_the_ping_epoch_and_lists_the_eight_callable_methods(open
         for entry in catalog["methods"]
         if entry["httpExposed"] and not entry["callable"]
     }
-    assert stable
-    assert set(stable.values()) == {("not-ready", "ACCOUNT_REQUIRED")}
+    declared_only = declared_only_names()
+    assert declared_only <= stable.keys()
+    assert stable.keys() - declared_only
+    for name, state in stable.items():
+        if name in declared_only:
+            assert state == ("unsupported", DECLARED_ONLY_REASON)
+        else:
+            assert state == ("not-ready", "ACCOUNT_REQUIRED")
 
 
 def test_status_login_and_operation_methods_are_reachable(open_wire):

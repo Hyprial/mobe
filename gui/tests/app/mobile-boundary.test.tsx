@@ -21,7 +21,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../../src/App';
 import {
   MobileShellRoot,
@@ -166,12 +166,16 @@ describe('mobile GUI runtime boundary guard', () => {
       expect(invokedMethods).toContain('conversations.list');
     });
 
-    const nav = screen.getByRole('navigation');
-    const navButtons = Array.from(nav.querySelectorAll('button'));
+    const sidebar = screen.getByRole('navigation', { name: '侧栏' });
+    const navButtons = Array.from(sidebar.querySelectorAll('button'));
     const navLabels = navButtons.map(btn => btn.textContent?.trim() ?? '');
 
     expect(navLabels.join('|')).not.toMatch(/Agent|凭据|接入|组织|首次设置/);
     expect(screen.queryByRole('heading', { name: /首次设置|创建 Agent/ })).toBeNull();
+
+    const recents = within(sidebar).getByRole('navigation', { name: '最近对话' });
+    fireEvent.click(within(recents).getByRole('button', { name: /a\.assistant/ }));
+    await waitFor(() => expect(invokedMethods).toContain('conversations.history'));
 
     for (const button of navButtons) {
       fireEvent.click(button);

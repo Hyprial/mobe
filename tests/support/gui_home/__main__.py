@@ -62,6 +62,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Synthetic device name (default: {DEFAULT_DEVICE_NAME}).",
     )
     prepare_parser.add_argument(
+        "--bind-account",
+        action="store_true",
+        help="Pin the synthetic account for canonical user inbox delivery.",
+    )
+    prepare_parser.add_argument(
         "--json",
         action="store_true",
         dest="emit_json",
@@ -82,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
             state_dir=args.state_dir,
             issuer=args.issuer,
             device_name=args.device_name,
+            bind_account=args.bind_account,
         )
     except ReadyHomeError as error:
         if args.emit_json:

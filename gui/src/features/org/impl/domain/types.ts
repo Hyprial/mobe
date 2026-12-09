@@ -28,6 +28,10 @@ export interface OrgSummary {
   readonly authorityDevice: boolean | null;
   /** org.list 的 devices；未连接来源时为 null。 */
   readonly deviceCount: number | null;
+  /** org.list 的 parent：子组织的上级组织 id；根组织为 null。 */
+  readonly parentId: string | null;
+  /** org.list 的 tailnetId；子组织与根组织相同，来源未提供时为 null。 */
+  readonly tailnetId: string | null;
 }
 
 export type SyncState = 'synced' | 'syncing' | 'unknown';
@@ -100,6 +104,15 @@ export interface OrgNetworkView {
   } | null;
   readonly warnings: readonly string[];
   readonly selfDeviceId: string | null;
+}
+
+export interface ReceivedInvite {
+  readonly id: string;
+  readonly orgName: string;
+  readonly inviterLabel: string;
+  readonly acceptedAt: string;
+  /** 数据源判定不再加入时的原因（本机已在该组织，或曾主动离开）；界面只显示，不自行推断。 */
+  readonly skipReason?: string;
 }
 
 export type MigrationStatus =
@@ -284,6 +297,7 @@ export interface ChatRefusal {
   readonly orgName?: string;
   /** 观察期：消息照常发送，只提示按新规则将被拒绝。 */
   readonly observation: boolean;
+  readonly inviteAccount?: string;
 }
 
 /** org.delete 预览（OC7）：确认时必须原样带回 operationId；phase 非 pending-confirmation 表示续删。 */
@@ -318,8 +332,6 @@ export interface OrgDetail {
   readonly agents: readonly OrgAgentRecord[] | null;
   readonly machines: readonly OrgMachineRecord[] | null;
   readonly network?: OrgNetworkView | null;
-  /** 来自 org.network 的 acceptRequests[org]；键缺失或未读到时为 null（状态未知）。 */
-  readonly acceptRequests?: boolean | null;
   readonly spaces: readonly OrgSpace[] | null;
   readonly files: Readonly<Record<string, readonly OrgFileEntry[]>>;
   readonly trash: Readonly<Record<string, readonly TrashEntry[]>>;
@@ -378,6 +390,7 @@ export interface OrgDomainSnapshot {
   /** 本节点 owner 才能采信配置，与组织角色无关。 */
   readonly nodeOwner: boolean;
   readonly details: Readonly<Record<string, OrgDetail>>;
+  readonly receivedInvites: readonly ReceivedInvite[] | null;
   readonly inboundMigrations: readonly MigrationTicket[] | null;
   readonly outboundMigrations: Readonly<Record<string, MigrationTicket>>;
   readonly thisComputer: ThisComputer | null;
@@ -403,10 +416,6 @@ export type OrgResult<T = undefined> =
       readonly unknown?: boolean;
       /** 版本冲突时由后端给出对方版本，界面让用户选择后重新保存。 */
       readonly conflict?: FileSaveConflict;
-      /** REQUEST_PENDING 返回的申请标识。 */
-      readonly requestId?: string;
-      /** REQUEST_PENDING / RATE_LIMITED 返回的等待毫秒数。 */
-      readonly retryAfterMs?: number;
     }
   | { readonly kind: 'skipped'; readonly message: string }
   | { readonly kind: 'submitted'; readonly message?: string }
@@ -415,21 +424,8 @@ export type OrgResult<T = undefined> =
 export interface InviteResult {
   readonly link: string;
   readonly joinCommand: string;
-  /** 失效时间，本地时间 HH:MM（跨日为“次日 HH:MM”或“MM-DD HH:MM”）。 */
+  /** 本地失效时间，界面显示为「hh:mm 到期」。 */
   readonly expiresAt: string;
-}
-
-export interface OrgAddressView {
-  readonly org: string;
-  readonly issuer: string;
-  readonly mailboxId: string;
-  readonly authorityServerPublic: string;
-  readonly address: string;
-}
-
-export interface OrgRequestPolicyView {
-  readonly org: string;
-  readonly accept: boolean;
 }
 
 export type JoinStep = 'connect' | 'join' | 'register' | 'peers';
@@ -467,64 +463,25 @@ export interface OrgRepairApplied {
  * 动作返回 `unavailable`（可带 refusal），由 useOrgDomain 的网关统一发出通知。
  */
 export interface OrgGateway {
-  setCurrentOrg?(orgId: string): Promise<OrgResult>;
-  createOrg(name: string): Promise<OrgResult<OrgSummary>>;
+  /** `parent` 为上级组织 id 时新建子组织（org.create 的 parent）。 */
+  createOrg(name: string, parent?: string): Promise<OrgResult<OrgSummary>>;
   previewDelete(orgId: string): Promise<OrgResult<OrgDeletePreview>>;
   deleteOrg(orgId: string, operationId: string): Promise<OrgResult>;
-  previewRepair(orgId: string): Promise<OrgResult<readonly OrgRepairCandidate[]>>;
-  /** 返回本次实际执行的修复；空数组表示没有执行任何修复。 */
-  repairOrg(orgId: string): Promise<OrgResult<readonly OrgRepairApplied[]>>;
   createInvite(orgId: string): Promise<OrgResult<InviteResult>>;
-  getOrgAddress?(orgId: string): Promise<OrgResult<OrgAddressView>>;
   joinByLink(
     link: string,
     onStep: (step: JoinStep) => void,
   ): Promise<OrgResult<OrgSummary>>;
-  requestJoin?(
-    address: string,
-    onStep: (step: JoinStep) => void,
-  ): Promise<OrgResult<OrgSummary>>;
-  setRequestPolicy?(orgId: string, accept: boolean): Promise<OrgResult<OrgRequestPolicyView>>;
   refresh(orgId: string | null): Promise<OrgResult>;
   /**
    * 只读取指定组织的明细并合并缓存；不改变当前组织或列表。
    * 切换查看对象时由页面显式调用，绝不自动调用 org.fetch。
    */
   loadOrgDetail(orgId: string): Promise<OrgResult>;
-  /** 显式动作：调用 org.fetch 暂存候选，页面加载时不自动调用。 */
-  syncContext(): Promise<OrgResult<OrgContextSyncResult>>;
   previewRemoveMember(orgId: string, personId: string): Promise<OrgResult<RemovalPreview>>;
   removeMember(orgId: string, personId: string, revision: number): Promise<OrgResult>;
   previewLeave(orgId: string): Promise<OrgResult<LeavePreview>>;
   leaveOrg(orgId: string, operationId: string): Promise<OrgResult>;
-  renameOrg?(orgId: string, name: string): Promise<OrgResult>;
-  listTemplates?(): Promise<OrgResult<readonly OrgTemplate[]>>;
-  previewImport?(
-    orgId: string,
-    source: { readonly templateId: string } | { readonly fileName: string; readonly text: string },
-  ): Promise<OrgResult<ImportPreview>>;
-  validateConfig?(orgId: string, config: OrgConfig): Promise<OrgResult<ConfigValidation>>;
-  publishCandidate?(orgId: string, config: OrgConfig): Promise<OrgResult>;
-  adoptCandidate?(orgId: string, version: number): Promise<OrgResult>;
-  saveFile(
-    orgId: string,
-    spaceId: string,
-    path: string,
-    content: string,
-    baseVersion: number,
-    versionKey?: string,
-  ): Promise<OrgResult<OrgSaveResult>>;
-  createEntry(
-    orgId: string,
-    spaceId: string,
-    path: string,
-    kind: 'file' | 'folder',
-  ): Promise<OrgResult>;
-  moveEntry(orgId: string, spaceId: string, from: string, to: string): Promise<OrgResult>;
-  deleteEntry(orgId: string, spaceId: string, path: string): Promise<OrgResult>;
-  restoreEntry(orgId: string, spaceId: string, trashId: string): Promise<OrgResult>;
-  retryMachine(orgId: string, machineId: string): Promise<OrgResult>;
-  decideMigration?(ticketId: string, decision: MigrationDecision): Promise<OrgResult>;
   joinAgentOrg?(agentId: string, orgId: string): Promise<OrgResult>;
   leaveAgentOrg?(agentId: string, orgId: string): Promise<OrgResult>;
   checkMigration?(
@@ -554,6 +511,7 @@ export interface OrgViewIntent {
   readonly tab: OrgTab;
   readonly segment?: string;
   readonly panel?: 'this-computer';
+  readonly prefillAccount?: string;
   readonly orgId?: string;
 }
 

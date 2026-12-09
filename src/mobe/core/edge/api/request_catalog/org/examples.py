@@ -19,6 +19,21 @@ Decision record (org lifecycle batch 2, 2026-11-02)
   holder (``no-holder-online`` with the space it could not reach).
 - Error messages are the ones the handlers really produce; no example invents
   a success for reject/rename/update, which have no daemon method.
+Decision record (multi-org preview, 2026-12-09)
+- One story spans ``org.list``, ``org.create``, ``org.network``,
+  ``orgfs.members`` and ``targets``: alice owns the root ``group-mobe-dev``
+  and its sub-org ``group-mobe-design`` and is a member of carol's root
+  ``group-acme-lab``.  Only examples are added; no schema or method shape
+  changes.
+- The sub-org row and the parented create carry ``parent`` and a
+  ``tailnetId`` equal to the root's space id, and the sub-org shares the
+  root's ``authorityDevice``, as ``list_orgs_payload`` and
+  ``OrgNetworkService.create`` produce them.  Rows are sorted by org name.
+- The sub-org's directory space id is UUID-shaped and shared with the
+  ``orgfs.members`` example, so a preview that reads the members of the
+  listed sub-org reaches that example by its ``spaceId``.
+- ``org.list`` takes no params, so the multi-org list is reachable by case
+  name only; the parented create is reachable by its ``parent`` param.
 """
 
 from __future__ import annotations
@@ -37,6 +52,11 @@ __all__ = ["ORG_REQUEST_EXAMPLES"]
 
 _SYNTHETIC_PENDING_PATH = "/tmp/mobe-example/org-context/pending.json"
 _SYNTHETIC_RECEIVED_AT = "2026-11-02T09:30:00Z"
+_SYNTHETIC_SPACE_ID = "space-mobe-dev"
+_SUB_ORG = "group-mobe-design"
+_SUB_ORG_SPACE_ID = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
+_SUB_ORG_ACL_SPACE_ID = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c"
+_SUB_ORG_CREATED_AT = "2026-11-03T09:05:00Z"
 
 _ORG_LIST = MethodExampleSet(
     method="org.list",
@@ -60,6 +80,54 @@ _ORG_LIST = MethodExampleSet(
                         "kind": "work",
                         "current": False,
                     }
+                ],
+                "leftOrgs": [],
+            },
+        ),
+        MethodExample(
+            name="multi-org-with-sub-org",
+            kind="success",
+            description=(
+                "two root organizations, a member row, and a sub-org that "
+                "inherits its parent's tailnet"
+            ),
+            params={},
+            result={
+                "ok": True,
+                "notices": [],
+                "orgs": [
+                    {
+                        "org": "group-acme-lab",
+                        "spaceId": "space-acme-lab",
+                        "role": "member",
+                        "devices": 2,
+                        "state": "active",
+                        "authorityDevice": False,
+                        "kind": "work",
+                        "current": False,
+                    },
+                    {
+                        "org": _SUB_ORG,
+                        "spaceId": _SUB_ORG_SPACE_ID,
+                        "role": "owner",
+                        "devices": 2,
+                        "state": "active",
+                        "authorityDevice": True,
+                        "parent": "group-mobe-dev",
+                        "tailnetId": _SYNTHETIC_SPACE_ID,
+                        "kind": "work",
+                        "current": False,
+                    },
+                    {
+                        "org": "group-mobe-dev",
+                        "spaceId": _SYNTHETIC_SPACE_ID,
+                        "role": "owner",
+                        "devices": 2,
+                        "state": "active",
+                        "authorityDevice": True,
+                        "kind": "work",
+                        "current": True,
+                    },
                 ],
                 "leftOrgs": [],
             },
@@ -215,7 +283,6 @@ _ORG_FETCH = MethodExampleSet(
     ),
 )
 
-_SYNTHETIC_SPACE_ID = "space-mobe-dev"
 _SYNTHETIC_ACL_SPACE_ID = "space-mobe-dev-acl"
 _SYNTHETIC_CREATED_AT = "2026-11-02T09:30:00Z"
 _SYNTHETIC_EXPIRES_AT = "2026-11-02T10:30:00Z"
@@ -281,6 +348,40 @@ _ORG_CREATE = MethodExampleSet(
                 "tailnetInitialized": True,
                 "published": True,
                 "devicePublished": True,
+            },
+        ),
+        MethodExample(
+            name="sub-org-created",
+            kind="success",
+            description=(
+                "a sub-org created under a parent: its own directory and ACL "
+                "spaces, and the parent's tailnet"
+            ),
+            params={"org": _SUB_ORG, "parent": "group-mobe-dev"},
+            result={
+                "org": _SUB_ORG,
+                "spaceId": _SUB_ORG_SPACE_ID,
+                "aclSpaceId": _SUB_ORG_ACL_SPACE_ID,
+                "space": {
+                    "spaceId": _SUB_ORG_SPACE_ID,
+                    "name": _SUB_ORG,
+                    "owner": "user:alice",
+                    "createdAt": _SUB_ORG_CREATED_AT,
+                },
+                "aclSpace": {
+                    "spaceId": _SUB_ORG_ACL_SPACE_ID,
+                    "name": f"{_SUB_ORG}-acl",
+                    "owner": "user:alice",
+                    "createdAt": _SUB_ORG_CREATED_AT,
+                },
+                "existed": False,
+                "aclExisted": False,
+                "tailnetInitialized": True,
+                "published": True,
+                "devicePublished": True,
+                "parent": "group-mobe-dev",
+                "parentSpaceId": _SYNTHETIC_SPACE_ID,
+                "tailnetId": _SYNTHETIC_SPACE_ID,
             },
         ),
         MethodExample(

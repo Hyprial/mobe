@@ -17,6 +17,12 @@
  *   status and a missing header; an oracle that states the selection rule in
  *   the plainest terms must accept the real selection and reject a deliberately
  *   wrong rule (last match wins) on the real table.
+ * - Decision update (2026-12-08): the oracle states the best-match rule (among
+ *   the agreeing cases, the one matching most supplied keys, ties in declared
+ *   order). The replays add one single-key request per declared param, the
+ *   shape a GUI filter sends, and the former first-match rule must be caught
+ *   on them. `feed.list` filters and the `avatar.list` batch read (any subject
+ *   list, `subjects` is no selector) are pinned by name.
  * - The probes are the ones the one-time Python parity run used: empty
  *   params, every case's params, one probe per selector, a type probe and a
  *   removal probe for the first keys of a valid base, an unknown key and an
@@ -466,12 +472,24 @@ describe('the comparator and the selection rule can fail', () => {
     return Object.entries(example.params as Obj).every(([key, value]) => !Object.hasOwn(params, key) || deepEqual(params[key], value));
   }
 
+  function matched(example: ExampleCase, params: Obj): number {
+    return Object.entries(example.params as Obj).filter(([key, value]) => Object.hasOwn(params, key) && deepEqual(params[key], value)).length;
+  }
+
   function oracle(entry: MethodEntry, scenario: Scenario, params: Obj): string | null {
-    return casesFor(entry, scenario).find((example) => agrees(example, params))?.name ?? null;
+    let best: ExampleCase | null = null;
+    for (const example of casesFor(entry, scenario)) {
+      if (agrees(example, params) && (best === null || matched(example, params) > matched(best, params))) best = example;
+    }
+    return best?.name ?? null;
   }
 
   function lastWins(entry: MethodEntry, scenario: Scenario, params: Obj): string | null {
     return [...casesFor(entry, scenario)].reverse().find((example) => agrees(example, params))?.name ?? null;
+  }
+
+  function firstWins(entry: MethodEntry, scenario: Scenario, params: Obj): string | null {
+    return casesFor(entry, scenario).find((example) => agrees(example, params))?.name ?? null;
   }
 
   function replays(): Array<[MethodEntry, Scenario, Obj]> {
@@ -481,13 +499,38 @@ describe('the comparator and the selection rule can fail', () => {
       for (const scenario of SCENARIOS) {
         for (const example of casesFor(entry, scenario)) {
           if (typeof example.params === 'object' && example.params !== null && !Array.isArray(example.params)) {
-            rows.push([entry, scenario, example.params as Obj]);
+            const params = example.params as Obj;
+            rows.push([entry, scenario, params]);
+            for (const [key, value] of Object.entries(params)) rows.push([entry, scenario, { [key]: value }]);
           }
         }
       }
     }
     return rows;
   }
+
+  function exampleParams(method: string, name: string): Obj {
+    return table.methods[method].examples.find((example) => example.name === name)!.params as Obj;
+  }
+
+  it('selects the example that names the one key a request supplies', () => {
+    const feed = table.methods['feed.list'];
+    const tag = exampleParams('feed.list', 'by-tag').tag;
+    const conversationId = exampleParams('feed.list', 'by-conversation').conversationId;
+    expect(selectCase(feed, 'success', undefined, { tag })?.name).toBe('by-tag');
+    expect(selectCase(feed, 'success', undefined, { conversationId })?.name).toBe('by-conversation');
+    expect(selectCase(feed, 'success', undefined, { list: 'liked' })?.name).toBe('liked');
+    expect(selectCase(feed, 'success', undefined, {})?.name).toBe('all-posts');
+  });
+
+  it('answers a batch read with any subject list from its fixed example', () => {
+    const avatars = table.methods['avatar.list'];
+    expect(avatars.selectors).not.toContain('subjects');
+    for (const subjects of [['user:someone-else'], ['g.bbbbbbbbbbbbbbbbbbbbbbbbbb', 'user:alice'], exampleParams('avatar.list', 'three-subjects').subjects]) {
+      expect(selectCase(avatars, 'success', undefined, { subjects })?.name).toBe('three-subjects');
+      expect(selectCase(avatars, 'empty', undefined, { subjects })?.name).toBe('never-set');
+    }
+  });
 
   it('selects like the plain statement of the rule on every replayed case', () => {
     const rows = replays();
@@ -502,6 +545,11 @@ describe('the comparator and the selection rule can fail', () => {
 
   it('is caught when the rule is last match wins', () => {
     const off = replays().filter(([entry, scenario, params]) => oracle(entry, scenario, params) !== lastWins(entry, scenario, params));
+    expect(off.length).toBeGreaterThan(0);
+  });
+
+  it('is caught when the rule is first match wins', () => {
+    const off = replays().filter(([entry, scenario, params]) => oracle(entry, scenario, params) !== firstWins(entry, scenario, params));
     expect(off.length).toBeGreaterThan(0);
   });
 });

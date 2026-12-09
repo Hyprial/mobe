@@ -11,8 +11,12 @@
  * - The scenario vocabulary is success, empty, unconfigured and error. The
  *   error scenario serves a declared domain error or a schema-valid semantic
  *   parameter error; the example kind says which boundary produced it.
- * - Selection prefers the first case whose declared params agree with the
- *   request (omitted keys are not conflicts). Failing that, a case that only
+ * - Selection prefers a case whose declared params agree with the
+ *   request (omitted keys are not conflicts). Decision update (2026-12-08):
+ *   among the agreeing cases the one that matches the most keys the request
+ *   supplies wins, ties in declared order, so a GUI filter that sends a single
+ *   key (a feed list filtered only by tag) gets the case naming that key
+ *   rather than an earlier case that omits it. Failing that, a case that only
  *   disagrees on fields no published result speaks about may still answer, so
  *   caller-typed content keeps the fixed example. A field the result also
  *   speaks about is a selector: a request that contradicts it is refused as
@@ -410,9 +414,23 @@ export function selectCase(
   const candidates = casesFor(method, scenario);
   if (candidates.length === 0) return null;
   if (params === undefined) return candidates[0];
-  return (
-    candidates.find((example) => agrees(example, params, null)) ??
-    candidates.find((example) => agrees(example, params, method.selectors)) ??
-    null
-  );
+  return bestAgreeing(candidates, params, null) ?? bestAgreeing(candidates, params, method.selectors);
+}
+
+function matchedKeys(example: ExampleCase, params: Obj): number {
+  return Object.entries(example.params as Obj).filter(([key, value]) => Object.hasOwn(params, key) && deepEqual(params[key], value)).length;
+}
+
+function bestAgreeing(candidates: ExampleCase[], params: Obj, selectors: readonly string[] | null): ExampleCase | null {
+  let best: ExampleCase | null = null;
+  let bestScore = -1;
+  for (const example of candidates) {
+    if (!agrees(example, params, selectors)) continue;
+    const score = matchedKeys(example, params);
+    if (score > bestScore) {
+      best = example;
+      bestScore = score;
+    }
+  }
+  return best;
 }

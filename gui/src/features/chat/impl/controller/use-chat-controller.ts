@@ -1,0 +1,498 @@
+/**
+ * Decision record (GUI rework P1, 2026-12-09; P1-plan §2.3, §2.6, §2.7, layer A):
+ * - One hook feeds the one chat view for direct chats and groups. A direct chat wraps the connection's shared
+ *   `ConnectedChatController` (the recent list reads the same one); a group wraps `GroupChatController` and
+ *   `GroupSendController`. Controllers keep their lifecycle, receipts, history paging and recovery unchanged; the
+ *   hook only selects, projects the snapshots into `ChatViewModel` and maps actions back.
+ * - The route names the conversation. The route is applied to the controllers once per change; a target route
+ *   moves to the conversation's document id once one is known, and the route it leaves is not re-applied while
+ *   that navigation is on its way. A route the directory does not list yet shows loading; a failed directory read
+ *   shows its error. The landing route closes the open conversation.
+ * - The subject shown is the controller's active conversation only when it matches the route, so a stale
+ *   selection never flashes under a new route.
+ * - Actions exist only when their port does: no send without the send port and a trusted identity, no older page
+ *   without a cursor, no lookup without a recovery key. A group the reader is not in has no send.
+ * - Direct-chat recovery stays the controller's: look up by the original key or drop the key; never resend. A
+ *   group post with an unknown result keeps its notice until dismissed.
+ * - Without the chat ports there is no controller; the view then shows the landing with a notice, never data.
+ * - (layer B, P1-plan §1.7, §1.8) A group the reader can post to has mentions and quotes; a direct chat has
+ *   neither until the contract records a direct reply. Members come from `GroupAdminController`, read once when
+ *   the list first opens; without the admin port there is no list. A member update prunes mentions to current
+ *   members. Editing the draft keeps only the mentions whose `@Name` is still in it. Candidate names, the inserted
+ *   `@Name` and the names a sent message shows all come from `resolveMemberName`, so they agree.
+ * - Quoting an agent's message pre-selects the agent (the send controller's rule) and puts `@Name ` in front of
+ *   the draft, so the draft shows every mention that will be sent.
+ * - The route's `focusMessageId` passes to the view unchanged; finding the message is the stream's.
+ */
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import type { GuiCapabilities } from '../../../../app/capabilities';
+import type { AvatarSubject } from '../../../../components/avatar';
+import { useNotifyUnavailable } from '../../../../components/notifications';
+import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
+import type { NoticeAction } from '../../../../state/types';
+import { avatarKey, useAvatar, type AvatarKey, type AvatarPorts } from '../../../avatar';
+import {
+  CONNECTED_CHAT_RECOVERY_PENDING_NOTICE,
+  EMPTY_GROUP_CHAT_SNAPSHOT,
+  EMPTY_GROUP_SEND_SNAPSHOT,
+  GROUP_POST_UNKNOWN_NOTICE,
+  GroupSendController,
+  historyNotice,
+  mergeGroupDisplayedMessages,
+  useGroupChat,
+  type ConnectedChatController,
+  type ConnectedChatPort,
+  type ConnectedChatSnapshot,
+  type GroupChatPort,
+  type GroupSendPort,
+} from '../../../chat-channels';
+import { mentionCandidates, mentionsStillInDraft, type MentionCandidatesModel } from '../composer/mention-model';
+import {
+  chatViewModel,
+  type ChatActions,
+  type ChatHistoryInput,
+  type ChatMembership,
+  type ChatModelInput,
+  type ChatSubjectModel,
+  type ChatViewModel,
+} from '../chat-view-model';
+import { chatRouteKey, routeForTarget, selectionForRoute, type ChatRouteRef, type ChatSelection } from './route-bridge';
+import type { RecapShareTarget } from '../message/recap-model';
+import type { ConversationPorts, RecapPorts } from '../ports';
+import { useSharedConnectedChat } from './shared-connected-chat';
+import { useSharedGroupAdmin } from './shared-group-admin';
+import { useRecapController } from './use-recap-controller';
+import { useReadMarker } from './use-read-marker';
+import { useTargetConversation } from './use-target-conversation';
+
+type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
+
+interface GroupSender {
+  readonly controller: GroupSendController;
+  port: GroupSendPort;
+}
+
+const GROUP_SENDERS = new WeakMap<GuiCapabilities, GroupSender>();
+
+function groupSender(capabilities: GuiCapabilities, port: GroupSendPort | undefined): GroupSendController | null {
+  if (!port) return null;
+  const cached = GROUP_SENDERS.get(capabilities);
+  if (cached) {
+    cached.port = port;
+    return cached.controller;
+  }
+  const entry: GroupSender = {
+    port,
+    controller: new GroupSendController({
+      ...port,
+      reportUnavailable: (subject, detail) => entry.port.reportUnavailable?.(subject, detail),
+      resolveMemberName: (groupId, memberId) => entry.port.resolveMemberName?.(groupId, memberId) ?? memberId,
+    }),
+  };
+  GROUP_SENDERS.set(capabilities, entry);
+  return entry.controller;
+}
+
+export interface ChatControllerInput {
+  readonly capabilities: GuiCapabilities;
+  readonly route: ChatRouteRef & { readonly focusMessageId?: string };
+  readonly navigate: (route: GuiRoute) => void;
+  readonly openPanel?: (subject: ObjectPanelSubject) => void;
+  readonly avatar?: AvatarPorts;
+  readonly recap?: RecapPorts;
+  readonly readPorts?: Pick<ConversationPorts, 'markRead' | 'unread'>;
+  readonly findConversation?: ConversationPorts['find'];
+  readonly shareTarget?: RecapShareTarget;
+  readonly toast?: (message: string, action?: NoticeAction) => void;
+}
+
+interface ProjectionInput extends ChatControllerInput {
+  readonly controller: ConnectedChatController | null;
+  readonly reportUnavailable: Reporter;
+}
+
+export interface ChatController {
+  readonly model: ChatViewModel;
+  readonly actions: ChatActions;
+}
+
+const NO_CHAT: ConnectedChatSnapshot = {
+  status: 'ready', targets: [], sessions: [], groups: [], groupsUnknown: false, conversationTargetIds: [],
+  activeTargetId: null, recoveryPending: false, conversationsUnknown: false, drafts: {}, entries: {},
+};
+
+const noSubscription = () => () => {};
+
+interface SubjectSeed {
+  readonly subject: Omit<ChatSubjectModel, 'avatar'>;
+  readonly key: AvatarKey;
+  readonly avatarKind: 'agent' | 'person' | 'group';
+}
+
+function userKey(id: string): AvatarKey {
+  return avatarKey({ kind: 'user', owner: id.startsWith('user:') ? id.slice('user:'.length) : id });
+}
+
+function directSeed(snapshot: ConnectedChatSnapshot, targetId: string): SubjectSeed {
+  const target = snapshot.targets.find(row => row.id === targetId);
+  const title = target?.displayName ?? targetId;
+  const document = snapshot.entries[targetId]?.documentId
+    ?? snapshot.sessions.find(head => head.peer === targetId)?.documentId ?? targetId;
+  const agentId = target?.agentId ?? null;
+  if (target?.kind === 'agent' || (!target && targetId.startsWith('agent:'))) {
+    return {
+      subject: { kind: 'direct', id: document, title, panel: agentId ? { kind: 'agent', agentId } : null },
+      key: avatarKey({ kind: 'agent', agentId: agentId ?? targetId }),
+      avatarKind: 'agent',
+    };
+  }
+  return { subject: { kind: 'direct', id: document, title, panel: null }, key: userKey(targetId), avatarKind: 'person' };
+}
+
+function avatarOf(seed: SubjectSeed | null, resolved: ReturnType<typeof useAvatar>): AvatarSubject {
+  const name = seed?.subject.title ?? '';
+  if (seed?.avatarKind === 'group') return { kind: 'group', name, image: resolved.image, members: [] };
+  return { kind: seed?.avatarKind ?? 'agent', name, image: resolved.image, look: resolved.look };
+}
+
+function membershipOf(status: 'not-member' | 'not-found' | undefined): ChatMembership {
+  if (status === 'not-member') return 'not-member';
+  if (status === 'not-found') return 'removed';
+  return 'member';
+}
+
+/** The chat view's model and actions for the conversation the route names, on the connection's shared controller. */
+export function useChatController(input: ChatControllerInput): ChatController {
+  const notifyUnavailable = useNotifyUnavailable();
+  const reporter = useRef(notifyUnavailable);
+  reporter.current = notifyUnavailable;
+  const reportUnavailable = useCallback<Reporter>((subject, detail) => reporter.current(subject, detail), []);
+  const controller = useSharedConnectedChat(input.capabilities, reportUnavailable);
+  return useChatProjection({ ...input, controller, reportUnavailable });
+}
+
+function useChatProjection({
+  capabilities, controller, route, navigate, openPanel, avatar, recap, readPorts, findConversation, shareTarget, toast,
+  reportUnavailable,
+}: ProjectionInput): ChatController {
+  const state = useSyncExternalStore(controller?.subscribe ?? noSubscription, controller?.getSnapshot ?? (() => NO_CHAT));
+  const identity = capabilities.chatSession?.actor;
+  const trusted = typeof identity === 'string' && identity.length > 0;
+  const refreshDirectory = useCallback(async () => { await controller?.refreshDirectory(); }, [controller]);
+
+  const groupPort = useMemo<GroupChatPort | undefined>(() => (
+    capabilities.groupChatRead && controller
+      ? { read: capabilities.groupChatRead, refreshDirectory, reportUnavailable, identity }
+      : undefined
+  ), [capabilities.groupChatRead, controller, refreshDirectory, reportUnavailable, identity]);
+  const groupController = useGroupChat(groupPort, state.groups, state.targets);
+  const groupState = useSyncExternalStore(
+    groupController?.subscribe ?? noSubscription,
+    groupController?.getSnapshot ?? (() => EMPTY_GROUP_CHAT_SNAPSHOT),
+  );
+  const groupChat = useRef(groupController);
+  groupChat.current = groupController;
+  const groupSendPort = useMemo<GroupSendPort | undefined>(() => (
+    capabilities.groupPost ? {
+      post: capabilities.groupPost,
+      reportUnavailable,
+      identity,
+      resolveMemberName: (groupId, memberId) => groupChat.current?.resolveMemberName(groupId, memberId) ?? memberId,
+    } : undefined
+  ), [capabilities.groupPost, reportUnavailable, identity]);
+  const groupSend = groupSender(capabilities, groupSendPort);
+  const groupSendState = useSyncExternalStore(
+    groupSend?.subscribe ?? noSubscription,
+    groupSend?.getSnapshot ?? (() => EMPTY_GROUP_SEND_SNAPSHOT),
+  );
+  const { controller: groupAdmin, snapshot: groupAdminState } = useSharedGroupAdmin(capabilities.groupAdmin, reportUnavailable);
+
+  const target = route.conversationId ? undefined : route.targetUri;
+  const { resolution, retry: retryFind } = useTargetConversation(findConversation, target, reportUnavailable);
+  const foundId = resolution.kind === 'found' ? resolution.id : undefined;
+  const startNew = resolution.kind === 'new';
+  const recipient = startNew ? state.targets.find(row => row.id === target || row.agentId === target)?.id : undefined;
+  const ref = useMemo<ChatRouteRef>(() => ({ conversationId: route.conversationId ?? foundId,
+    targetUri: foundId ? undefined : recipient ?? route.targetUri }),
+    [route.conversationId, foundId, route.targetUri, recipient]);
+  const groupIds = useMemo(() => state.groups.map(group => group.conversationId), [state.groups]);
+  const targetIds = useMemo(() => state.targets.map(row => row.id), [state.targets]);
+  const selection: ChatSelection = useMemo(() => (
+    resolution.kind === 'loading' || resolution.kind === 'error' || (startNew && !recipient)
+      ? { kind: 'unresolved' }
+      : selectionForRoute(ref, { targetIds, sessions: state.sessions, groupIds })
+  ), [resolution.kind, startNew, recipient, ref, targetIds, state.sessions, groupIds]);
+  const activeGroupId = groupState.activeGroupId;
+  const activeTargetId = state.activeTargetId;
+  const activeEntry = activeTargetId ? state.entries[activeTargetId] : undefined;
+  const appliedRoute = useRef<string | null>(null);
+  const leavingRoute = useRef<string | null>(null);
+
+  useEffect(() => {
+    appliedRoute.current = null;
+    leavingRoute.current = null;
+  }, [controller]);
+
+  useEffect(() => {
+    if (!controller || state.status !== 'ready') return;
+    const key = chatRouteKey(ref);
+    if (appliedRoute.current === key) {
+      leavingRoute.current = null;
+      return;
+    }
+    if (leavingRoute.current === key) return;
+    leavingRoute.current = null;
+    if (selection.kind === 'unresolved') return;
+    appliedRoute.current = key;
+    if (selection.kind === 'none') {
+      controller.deselect();
+      groupController?.deselect();
+    } else if (selection.kind === 'group') {
+      if (activeGroupId !== selection.groupId) {
+        controller.deselect();
+        void groupController?.select(selection.groupId);
+      }
+    } else if (selection.kind === 'session') {
+      groupController?.deselect();
+      if (activeTargetId !== selection.peer || activeEntry?.conversationId !== selection.legacyId) {
+        controller.selectConversation(selection.peer, selection.legacyId);
+      }
+    } else {
+      groupController?.deselect();
+      if (startNew || activeTargetId !== selection.targetId) controller.select(selection.targetId, startNew ? 'new' : undefined);
+    }
+  }, [controller, groupController, state.status, ref, selection, activeGroupId, activeTargetId, activeEntry?.conversationId, startNew]);
+
+  const redirected = useRef<string | null>(null);
+  useEffect(() => {
+    if (!foundId || !target) {
+      redirected.current = null;
+      return;
+    }
+    if (state.status !== 'ready' || selection.kind !== 'session') return;
+    if (redirected.current === foundId) return;
+    redirected.current = foundId;
+    navigate({ page: 'chat', conversationId: foundId, ...(route.focusMessageId ? { focusMessageId: route.focusMessageId } : {}) });
+  }, [foundId, navigate, route.focusMessageId, selection.kind, state.status, target]);
+
+  useEffect(() => {
+    if (state.status !== 'ready' || !activeTargetId || activeGroupId) return;
+    if (selection.kind !== 'target' || selection.targetId !== activeTargetId) return;
+    const entryForRoute = controller?.getSnapshot().entries[activeTargetId];
+    const next = routeForTarget(activeTargetId, entryForRoute, state.sessions);
+    if (!next.conversationId || appliedRoute.current === chatRouteKey(next)) return;
+    leavingRoute.current = chatRouteKey(ref);
+    appliedRoute.current = chatRouteKey(next);
+    navigate(next);
+  }, [controller, state.status, state.sessions, selection, ref, activeTargetId, activeGroupId, activeEntry, navigate]);
+
+  const groupSelected = selection.kind === 'group' && activeGroupId === selection.groupId ? selection.groupId : null;
+  const directSelected = !groupSelected && activeTargetId && !activeGroupId
+    && ((selection.kind === 'session' && selection.peer === activeTargetId && selection.legacyId === activeEntry?.conversationId)
+      || (selection.kind === 'target' && selection.targetId === activeTargetId
+        && (!startNew || appliedRoute.current === chatRouteKey(ref))))
+    ? activeTargetId : null;
+  const groupHead = groupSelected ? state.groups.find(group => group.conversationId === groupSelected) : undefined;
+  const seed: SubjectSeed | null = groupSelected
+    ? {
+      subject: { kind: 'group', id: groupSelected, title: groupHead?.title ?? groupSelected,
+        panel: { kind: 'group', conversationId: groupSelected } },
+      key: avatarKey({ kind: 'group', conversationId: groupSelected }),
+      avatarKind: 'group',
+    }
+    : directSelected ? directSeed(state, directSelected) : null;
+  const resolvedAvatar = useAvatar(avatar, seed?.key ?? 'org:none');
+  const subject: ChatSubjectModel | null = seed ? { ...seed.subject, avatar: avatarOf(seed, resolvedAvatar) } : null;
+
+  const groupEntry = groupSelected ? groupState.entries[groupSelected] : undefined;
+  const groupMembers = groupSelected ? groupAdminState.groups[groupSelected]?.detail?.members : undefined;
+  useEffect(() => {
+    if (!groupSelected || !groupMembers) return;
+    groupController?.setMembers(groupSelected, groupMembers);
+    groupSend?.pruneMentions(groupSelected, new Set(groupMembers.filter(member => member.memberId !== identity)
+      .map(member => member.memberId)));
+  }, [groupController, groupMembers, groupSelected, groupSend, identity]);
+  useEffect(() => {
+    if (!groupSend || !groupSelected || groupEntry?.historyStatus !== 'ready') return;
+    groupSend.reconcileMessages(groupSelected, groupEntry.messages);
+  }, [groupSend, groupSelected, groupEntry?.historyStatus, groupEntry?.messages]);
+
+  const sendable = capabilities.chatTargets !== undefined && capabilities.chatSend !== undefined && trusted;
+  const groupSendable = capabilities.groupPost !== undefined && trusted && groupSend !== null;
+  const directEntry = directSelected ? state.entries[directSelected] : undefined;
+  const confirmed = typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
+  const groupOperation = groupSelected ? groupSendState.operations[groupSelected] : undefined;
+  const conversationId = groupEntry?.membershipStatus ? null : groupSelected ?? (confirmed ? subject?.id ?? null : null);
+  const entry = groupEntry ?? directEntry;
+  const recaps = useRecapController({ ports: recap, conversationId, identity, toast, report: reportUnavailable,
+    messages: entry?.messages, viewPost: (postId) => navigate({ page: 'feed', postId }) });
+  const latest = entry?.historyStatus === 'ready' && !groupEntry?.stale
+    ? entry.messages.filter(row => row.author !== 'system' && !row.membershipEvent
+      && (row.delivery === undefined || row.delivery === 'sent')).at(-1)?.id : undefined;
+  const onLatestVisible = useReadMarker(readPorts, conversationId, latest, reportUnavailable);
+
+  let history: ChatHistoryInput | undefined;
+  let input: Omit<ChatModelInput, 'subject' | 'now'> = {};
+  const groupMessages = groupSelected
+    ? mergeGroupDisplayedMessages(groupEntry?.messages ?? [], groupSendState.sentMessages[groupSelected])
+    : [];
+  const selectedMentions = groupSelected
+    ? (groupSendState.mentions[groupSelected] ?? []).map(id => ({
+      id, label: groupController?.resolveMemberName(groupSelected, id) ?? id,
+    }))
+    : [];
+  if (groupSelected) {
+    const membership = membershipOf(groupEntry?.membershipStatus);
+    const members = groupAdminState.groups[groupSelected];
+    const candidates: MentionCandidatesModel | null = groupAdmin
+      ? {
+        status: members?.status ?? 'loading',
+        items: members?.detail
+          ? mentionCandidates(members.detail.members, members.detail.self ?? identity)
+            .map(candidate => ({ ...candidate, name: groupController?.resolveMemberName(groupSelected, candidate.id) ?? candidate.name }))
+          : [],
+        ...(members?.status === 'error' ? { error: members.message } : {}),
+      }
+      : null;
+    const replyTarget = groupSendState.replyTargets[groupSelected];
+    const repliesToRecap = replyTarget && [...recaps.cards.values()]
+      .some(card => card.record.anchorMessageId === replyTarget.messageId);
+    history = {
+      status: groupEntry?.historyStatus ?? 'loading',
+      error: groupEntry?.historyError,
+      stale: groupEntry?.stale,
+      messages: groupMessages,
+      canLoadOlder: Boolean(groupEntry?.nextCursor),
+      loadingOlder: groupEntry?.loadingMore === true,
+      notice: groupEntry ? historyNotice(groupEntry) : undefined,
+    };
+    input = {
+      history,
+      membership,
+      composer: groupSendable ? 'ready' : 'readonly',
+      draft: groupSendState.drafts[groupSelected] ?? '',
+      operation: groupOperation
+        ? { status: groupOperation.status, error: groupOperation.status === 'unknown'
+          ? GROUP_POST_UNKNOWN_NOTICE : groupOperation.error }
+        : undefined,
+      mentions: selectedMentions,
+      mentionCandidates: candidates,
+      quote: replyTarget ? { ...replyTarget, ...(repliesToRecap ? { authorName: `${subject?.title} · Recap` } : {}) } : null,
+    };
+  } else if (directSelected) {
+    history = !confirmed || !directEntry
+      ? { status: !startNew && state.conversationsUnknown ? 'unread' : sendable ? 'new' : 'unconfirmed', messages: [] }
+      : {
+        status: directEntry.historyStatus,
+        error: directEntry.historyError,
+        stale: directEntry.historyStatus === 'ready' && directEntry.historyError !== undefined,
+        messages: directEntry.messages,
+        canLoadOlder: Boolean(directEntry.nextCursor),
+        loadingOlder: directEntry.loadingMore === true,
+        notice: historyNotice(directEntry),
+      };
+    input = {
+      history,
+      composer: sendable ? 'ready' : 'readonly',
+      draft: state.drafts[directSelected] ?? '',
+      operation: state.recoveryPending ? undefined : directEntry?.operation,
+    };
+  }
+
+  const opening = !subject && selection.kind !== 'none';
+  const directoryFailed = state.status === 'error';
+  const model = chatViewModel({
+    ...input,
+    subject,
+    now: Date.now(),
+    opening,
+    openError: !opening ? null
+      : directoryFailed ? state.error ?? '对话目录暂时读不到。'
+      : resolution.kind === 'error' ? '对话查找失败。'
+      : state.status === 'ready' && selection.kind === 'unresolved' && foundId ? '这个对话尚未出现在目录中。'
+      : state.status === 'ready' && startNew && !recipient ? '没有找到可对话的对象。' : null,
+    notice: !controller
+      ? '当前连接不能读取对话。'
+      : state.recoveryPending ? null : (directEntry?.notice ?? state.notice ?? null),
+    recovery: state.recoveryPending
+      ? { notice: activeEntry?.operation?.error ?? state.notice ?? CONNECTED_CHAT_RECOVERY_PENDING_NOTICE }
+      : null,
+    focusMessageId: route.focusMessageId ?? null,
+    recaps: recaps.cards,
+    summarize: recaps.summarize,
+    shareTarget,
+  });
+  const groupComposing = groupSelected !== null && groupSend !== null && model.composer.capability === 'ready';
+
+  const panel = subject?.panel ?? null;
+  const actions: ChatActions = {
+    ...recaps.actions,
+    onLatestVisible,
+    onDraftChange: (draft) => {
+      if (groupSelected) {
+        groupSend?.setDraft(groupSelected, draft);
+        const kept = new Set(mentionsStillInDraft(draft, selectedMentions));
+        selectedMentions.filter(mention => !kept.has(mention.id))
+          .forEach(mention => groupSend?.removeMention(groupSelected, mention.id));
+      } else if (directSelected) {
+        controller?.setDraft(directSelected, draft);
+      }
+    },
+    onSend: groupSelected
+      ? (groupSendable && model.composer.capability === 'ready' ? (text) => { void groupSend?.send(groupSelected, text); } : undefined)
+      : directSelected && sendable && controller
+        ? (text) => { void controller.send(directSelected, text); }
+        : undefined,
+    onLoadOlder: model.history.canLoadOlder
+      ? () => {
+        if (groupSelected) void groupController?.loadMore(groupSelected);
+        else if (directSelected) void controller?.loadMore(directSelected);
+      }
+      : undefined,
+    onRetryRead: controller
+      ? () => {
+        if (groupSelected) void groupController?.refresh(true);
+        else if (state.status === 'error') void controller.retry();
+        else if (resolution.kind === 'error') retryFind();
+        else if (foundId && selection.kind === 'unresolved') void controller.refreshDirectory();
+        else if (startNew && !recipient) void controller.retry();
+        else void controller.refresh(true);
+      }
+      : undefined,
+    onLookupUnknown: state.recoveryPending && controller ? () => { void controller.recover(); } : undefined,
+    onAbandonUnknown: state.recoveryPending && controller ? () => controller.abandon() : undefined,
+    onQuote: groupComposing && groupSelected
+      ? (messageId) => {
+        const message = groupMessages.find(row => row.id === messageId);
+        if (!message || !groupSend) return;
+        const before = groupSend.getSnapshot().mentions[groupSelected] ?? [];
+        const row = model.items.find(item => item.kind === 'message' && item.id === messageId);
+        const summary = row?.kind === 'message' ? row.recap?.record.summary : undefined;
+        groupSend.setReplyTarget(groupSelected, summary === undefined ? message : { ...message, text: summary, bodyNotRecorded: false });
+        const added = (groupSend.getSnapshot().mentions[groupSelected] ?? []).filter(id => !before.includes(id));
+        const draft = groupSend.getSnapshot().drafts[groupSelected] ?? '';
+        const prefix = added
+          .map(id => `@${groupController?.resolveMemberName(groupSelected, id) ?? id}`)
+          .filter(token => !draft.includes(token));
+        if (prefix.length > 0) groupSend.setDraft(groupSelected, `${prefix.join(' ')} ${draft}`);
+      }
+      : undefined,
+    onCancelQuote: groupComposing && groupSelected ? () => groupSend?.clearReplyTarget(groupSelected) : undefined,
+    onMentionsNeeded: groupComposing && groupSelected && groupAdmin
+      ? () => { void groupAdmin.ensureMembersLoaded(groupSelected); }
+      : undefined,
+    onMention: groupComposing && groupSelected
+      ? (memberId) => {
+        if (!(groupSend?.getSnapshot().mentions[groupSelected] ?? []).includes(memberId)) {
+          groupSend?.toggleMention(groupSelected, memberId);
+        }
+      }
+      : undefined,
+    onDismissUnknown: groupSelected && groupOperation?.status === 'unknown'
+      ? () => groupSend?.dismissUnknown(groupSelected)
+      : undefined,
+    onOpenPanel: panel && openPanel ? () => openPanel(panel) : undefined,
+    onOpenReference: (ref) => navigate({ page: 'feed', shareLink: ref }),
+  };
+  return { model, actions };
+}

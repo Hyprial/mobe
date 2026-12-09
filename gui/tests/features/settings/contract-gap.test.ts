@@ -24,7 +24,7 @@ describe('daemon request HTTP projection gap', () => {
   // The count pin forces every new HTTP exposure through review: bump it only
   // together with the approved-method list below.
   it('pins the integrated HTTP-exposed method count', () => {
-    expect(operations).toHaveLength(126);
+    expect(operations).toHaveLength(160);
     expect([...ids].sort()).toEqual([...httpExposed].sort());
     expect(ids.has('management.adapter.remove.preview')).toBe(true);
     expect(ids.has('management.adapter.remove')).toBe(true);
@@ -104,6 +104,65 @@ describe('daemon request HTTP projection gap', () => {
     }
   });
 
+  it('names every HTTP exposure and IPC-only declaration added since the 126/174 pin', () => {
+    for (const method of [
+      'agent.library.list',
+      'autoupdate.history',
+      'avatar.image.read',
+      'avatar.image.upload.append',
+      'avatar.image.upload.begin',
+      'avatar.image.upload.commit',
+      'avatar.list',
+      'avatar.set',
+      'conversations.find',
+      'conversations.read.mark',
+      'conversations.recap.request',
+      'conversations.recap.status',
+      'conversations.recap.tags.add',
+      'conversations.recaps.list',
+      'conversations.title.set',
+      'conversations.unread.list',
+      'daemon.restart',
+      'doctor.model-catalog',
+      'feed.get',
+      'feed.like.set',
+      'feed.list',
+      'feed.publish',
+      'feed.read',
+      'feed.ref.resolve',
+      'feed.related.list',
+      'feed.replies.list',
+      'feed.save.set',
+      'feed.status',
+      'notifications.list',
+      'notifications.seen',
+      'notifications.status',
+      'user.device.list',
+      'user.profile.get',
+      'user.profile.set',
+    ]) {
+      expect(ids.has(method), method).toBe(true);
+    }
+    for (const method of [
+      'message.member_delivery.retry',
+      'mobile.pair.confirm',
+      'mobile.pair.create',
+      'mobile.pair.revoke',
+      'mobile.pair.status',
+      'user.device.approve',
+      'user.device.pairing.confirm',
+      'user.device.pairing.join',
+      'user.device.pairing.propose',
+      'user.device.receiver.select',
+      'user.device.receiver.vote',
+      'user.device.registerLocal',
+      'user.device.status',
+    ]) {
+      expect(declared.has(method), method).toBe(true);
+      expect(ids.has(method), method).toBe(false);
+    }
+  });
+
   it('exposes the cell-model conversation reads, keeping attach IPC-only and retiring link/threads', () => {
     for (const method of ['conversations.list', 'conversations.history']) {
       expect(ids.has(method), method).toBe(true);
@@ -146,8 +205,9 @@ describe('daemon request HTTP projection gap', () => {
     ]) {
       expect(ids.has(method), method).toBe(false);
     }
-    expect(document['x-mobe-methods']).toHaveLength(174);
+    expect(document['x-mobe-methods']).toHaveLength(220);
     expect(declared.size).toBe(document['x-mobe-methods'].length);
+    expect(declared.has('session.turn.refresh')).toBe(false);
     expect(declared.has('org.personal.ensure')).toBe(false);
     expect(declared.has('agent.rename')).toBe(true);
     expect(declared.has('teleport.run')).toBe(true);
