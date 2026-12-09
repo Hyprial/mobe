@@ -50,7 +50,10 @@ on its own terms is refused before the model-binding admission. The Pi
 approval checks, the adapter and unknown-harness refusals and the explicit
 cwd validation therefore run before ``pin``; state refusals (running
 member, missing binary, interactive key) stay after it and need a bound
-member to be reached.
+member to be reached.  The external-custody and foreign-owner refusals also
+run before ``pin``, as they already do in ``lifecycle.start``: both refuse a
+harness binding as well as a launch, so the missing-binding refusal would
+name a remedy that cannot succeed.
 
 2026-12-03 S4 (hc-intg): the create and lifecycle authorities run under one
 request through ``orchestrator.start_member``.  The A8 wrapper for the
@@ -199,6 +202,13 @@ class _AgentStartMixin:
                 )
             except HarnessCwdMissingError as error:
                 raise DaemonRequestError(error.code, str(error)) from error
+        from mobe.core.domain.cells.interface import (
+            refuse_external_launch,
+            refuse_foreign_owner_launch,
+        )
+
+        refuse_external_launch(agent)
+        refuse_foreign_owner_launch(agent, self.owner)
         selected = pin(self, HarnessLaunchSpec(harness, name, headless, member=requested_member,
                        model=requested_model, model_provider=requested_provider))
         from mobe.core.runtime.agent.interface import LogicalConfiguration

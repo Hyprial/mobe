@@ -58,7 +58,7 @@ def test_default_routine_renderer_preserves_name_substitution():
     assert spec.actor == URI
 
 
-@pytest.mark.parametrize("method", ["lifecycle.start", "agent.start.preflight"])
+@pytest.mark.parametrize("method", ["lifecycle.start", "agent.start.preflight", "agent.start"])
 def test_foreign_owner_legacy_hosted_agent_cannot_start(
     tmp_path: Path, method: str
 ) -> None:
