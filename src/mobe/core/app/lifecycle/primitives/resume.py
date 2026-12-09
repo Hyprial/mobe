@@ -10,6 +10,11 @@
 #   from "ready on another ref" without parsing text.
 # - ``require_resumable_session`` reads no process environment and no real
 #   home: the daemon passes ``Path.home()`` and ``PI_CODING_AGENT_DIR``.
+# - Coordinator ruling (2026-12-09): a member bound to a logical model keeps
+#   its pi sessions flat in the binding root's ``sessions`` directory (the pi
+#   SDK session dir, the same place teleport export reads).  The caller
+#   passes that directory as ``pi_session_dir`` and the transcript must be
+#   found there, so an unknown id is refused instead of cold-starting.
 # - Session-file helpers are imported inside the function: importing the
 #   ``transfer`` package at module load pulls the whole transfer stack, which
 #   the activation module (same package) must stay free of.
@@ -130,6 +135,7 @@ def require_resumable_session(
     pi_agent_dir: str | Path | None = None,
     runtime_context: AgentRuntimeContext | None = None,
     config_home: Path | None = None,
+    pi_session_dir: Path | None = None,
 ) -> Path:
     """Return the transcript of ``session_ref`` or refuse before anything starts.
 
@@ -143,11 +149,14 @@ def require_resumable_session(
         SessionFileNotFound,
         locate_session_file,
         pi_session_file,
+        pi_session_file_in_dir,
     )
 
     require_resumable_harness(harness, headless)
     try:
-        if runtime_context is None and harness == "pi" and pi_agent_dir:
+        if harness == "pi" and pi_session_dir is not None:
+            located = pi_session_file_in_dir(pi_session_dir, session_ref)
+        elif runtime_context is None and harness == "pi" and pi_agent_dir:
             located = pi_session_file(Path(pi_agent_dir).expanduser(), cwd, session_ref)
         else:
             located = locate_session_file(

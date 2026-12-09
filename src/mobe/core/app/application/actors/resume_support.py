@@ -52,12 +52,12 @@ class _ResumeSupportMixin:
                 root = binding_directory(spec, self._agent_registry.home_receipt(spec.name).path)
                 if not root.is_dir():
                     raise DaemonRequestError(ipc_errors.RESUME_SESSION_NOT_FOUND, 'Private model session is missing.')
-                if spec.harness in {"claude", "codex"}:
-                    require_resumable_session(
-                        harness=spec.harness, name=spec.name, headless=spec.headless,
-                        cwd=spec.cwd or "", session_ref=session_ref, home=root,
-                        config_home=root / "claude" if spec.harness == "claude" else root,
-                    )
+                require_resumable_session(
+                    harness=spec.harness, name=spec.name, headless=spec.headless,
+                    cwd=spec.cwd or "", session_ref=session_ref, home=root,
+                    config_home=root / "claude" if spec.harness == "claude" else root,
+                    pi_session_dir=root / "sessions" if spec.harness == "pi" else None,
+                )
                 return
         require_resumable_harness(spec.harness, spec.headless)
         if spec.cwd is not None:
