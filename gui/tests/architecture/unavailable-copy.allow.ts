@@ -107,16 +107,6 @@ export const STATE: CopyMap = {
   "features/org/impl/workspace/OrgWorkspace.tsx": [
     "暂不设置",
   ],
-  "features/settings/impl/logs/LogsSection.tsx": [
-    "日志目录不可用",
-  ],
-  "features/settings/impl/UpgradeStatusSection.tsx": [
-    "升级状态暂未就绪",
-  ],
-  "features/settings/impl/useLocalManagement.ts": [
-    "服务正在恢复，暂未执行状态查询。请稍后手动刷新；尚未确认服务就绪。",
-    "服务状态查询暂未就绪，本次查询未执行。请稍后手动刷新。",
-  ],
 };
 
 export const NOTIFICATION: CopyMap = {

@@ -1,0 +1,300 @@
+/**
+ * Decision record (GUI rework P4 layer D, 2026-12-09; P4-plan §1.2, §1.3):
+ * - The account comes from the shared account session (useAccountSettings); this page reads it, it does not own
+ *   it. The theme is passed in by the route, because the theme is shell state and a feature does not import app/.
+ * - 显示名称 is a target-value write sent once. On a revision conflict the field takes the daemon's current value
+ *   and says so. On an unknown outcome the profile is read again and compared with the target; nothing is resent.
+ *   A catalog refusal goes through useNotifyUnavailable and keeps the control (§4.7).
+ * - The draft follows the daemon value until the user edits it, so a late read never overwrites typing.
+ * - 退出本机登录 is one confirmation used by the account menu and the 账号与登录 page alike. Its outcome is read
+ *   from the session after the call settles: logged out closes it, unknown closes it with a toast and is not
+ *   retried, failed stays open with the reason, a refusal closes it (the session already reported it).
+ * - useDisplayName is the sidebar's read of the same profile; it reads once per port set and does not follow
+ *   a save made on the settings page until the next mount.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ClientError, methodRefusal } from '../../../../client';
+import type { MobeLook } from '../../../../components/avatar';
+import { useNotify, useNotifyUnavailable } from '../../../../components/notifications';
+import type { AccountActions } from '../account-types';
+import { useAccountSettings } from '../useAccountSettings';
+import { ProfileConflict, type UserProfile, type UserProfileApis } from './profile-apis';
+import {
+  type SignInModel,
+  toUserSettingsViewModel,
+  validateDisplayName,
+  type AccountState,
+  type NameForm,
+  type ProfileState,
+  type ThemeChoice,
+  type UserSettingsActions,
+  type UserSettingsSection,
+  type UserSettingsViewModel,
+} from './user-settings-view-model';
+
+export const PROFILE_COPY = {
+  subject: '保存显示名称',
+  saved: (name: string) => `显示名称已改为 ${name}`,
+  conflict: '名字已在别处修改，已更新为最新值',
+  unknownSettled: '保存结果未知；重新读取后名字没有变化，没有再次保存。',
+  unknownUnread: '保存结果未知，请稍后刷新核对；不会再次保存。',
+  failed: (code: string) => `保存没有完成（${code}）。`,
+} as const;
+
+export const LOGOUT_COPY = {
+  unknown: '退出结果未知，请刷新账号状态核对',
+  failed: (code: string) => `退出没有完成（${code}）。`,
+  inspect: '上次退出的结果还需要核对，请先刷新账号状态。',
+} as const;
+
+type AccountSession = ReturnType<typeof useAccountSettings>;
+
+export function accountStateOf(session: AccountSession, connected: boolean): AccountState {
+  const account = session.snapshot.account;
+  if (!session.statusLoaded && session.busy === 'read') return { kind: 'loading' };
+  if (account.status === 'authenticated') return { kind: 'signed-in', name: account.username ?? account.owner ?? '本机账号' };
+  if (account.status === 'unauthenticated' || !connected) return { kind: 'signed-out' };
+  return { kind: 'unconfirmed', message: account.message ?? null };
+}
+
+export function signInOf(session: AccountSession, canRead: boolean): SignInModel | null {
+  const account = session.snapshot.account;
+  if (account.status === 'authenticated' || (!session.hasLogin && !canRead)) return null;
+  const loading = !session.statusLoaded && session.busy === 'read';
+  const status: SignInModel['status'] = loading ? null
+    : account.status === 'unauthenticated' ? { tone: 'status', text: '未登录' }
+      : account.status === 'failed' ? { tone: 'error', text: account.message }
+        : account.status === 'unavailable' ? (account.message ? { tone: 'error', text: account.message } : null)
+          : { tone: 'status', text: account.message ?? '暂时无法读取账号信息，请刷新重试。' };
+  return {
+    loading,
+    status,
+    canLogin: session.hasLogin,
+    signingIn: session.busy === 'login',
+    busy: session.busy !== null,
+    loginBlocked: session.busy !== null || !session.canLogout,
+    cancellable: session.busy === 'device',
+    progress: session.progress,
+    active: session.busy === 'login' || session.busy === 'read',
+  };
+}
+
+function outcomeUnknown(error: unknown): boolean {
+  return error instanceof ClientError && (error.dispatch === 'unknown' || error.code === 'SUBMIT_OUTCOME_UNKNOWN');
+}
+
+function codeOf(error: unknown): string {
+  return error instanceof ClientError ? error.code : 'UNKNOWN';
+}
+
+const EMPTY_FORM: NameForm = { draft: '', saving: false, error: null, notice: null };
+
+function useProfile(apis: UserProfileApis | undefined) {
+  const notify = useNotify();
+  const notifyUnavailable = useNotifyUnavailable();
+  const [profile, setProfile] = useState<ProfileState | null>(apis?.get ? { kind: 'loading' } : null);
+  const [form, setForm] = useState<NameForm>(EMPTY_FORM);
+  const edited = useRef(false);
+  const generation = useRef(0);
+
+  const adopt = useCallback((value: UserProfile, notice: string | null) => {
+    edited.current = false;
+    setProfile({ kind: 'ready', displayName: value.displayName, revision: value.revision });
+    setForm({ draft: value.displayName ?? '', saving: false, error: null, notice });
+  }, []);
+
+  const read = useCallback(async () => {
+    const get = apis?.get;
+    if (!get) return;
+    const current = ++generation.current;
+    setProfile({ kind: 'loading' });
+    try {
+      const value = await get();
+      if (current !== generation.current) return;
+      setProfile({ kind: 'ready', displayName: value.displayName, revision: value.revision });
+      if (!edited.current) setForm((prev) => ({ ...prev, draft: value.displayName ?? '' }));
+    } catch {
+      if (current === generation.current) setProfile({ kind: 'failed' });
+    }
+  }, [apis]);
+
+  useEffect(() => {
+    void read();
+    return () => { ++generation.current; };
+  }, [read]);
+
+  const save = useCallback(async () => {
+    const set = apis?.set;
+    if (!set || profile?.kind !== 'ready' || form.saving) return;
+    const invalid = validateDisplayName(form.draft);
+    if (invalid) {
+      setForm((prev) => ({ ...prev, error: invalid, notice: null }));
+      return;
+    }
+    const target = form.draft.trim();
+    ++generation.current;
+    setForm((prev) => ({ ...prev, saving: true, error: null, notice: null }));
+    try {
+      const saved = await set(target, profile.revision);
+      adopt(saved, null);
+      notify({ tone: 'success', text: PROFILE_COPY.saved(saved.displayName ?? target) });
+    } catch (error) {
+      if (error instanceof ProfileConflict) {
+        adopt(error.current, PROFILE_COPY.conflict);
+        return;
+      }
+      const refusal = methodRefusal(error);
+      if (refusal) {
+        setForm((prev) => ({ ...prev, saving: false }));
+        notifyUnavailable(PROFILE_COPY.subject, refusal);
+        return;
+      }
+      if (!outcomeUnknown(error)) {
+        setForm((prev) => ({ ...prev, saving: false, error: PROFILE_COPY.failed(codeOf(error)) }));
+        return;
+      }
+      try {
+        const current = await apis!.get!();
+        if (current.displayName === target) {
+          adopt(current, null);
+          notify({ tone: 'success', text: PROFILE_COPY.saved(target) });
+        } else {
+          adopt(current, PROFILE_COPY.unknownSettled);
+        }
+      } catch {
+        setForm((prev) => ({ ...prev, saving: false, error: PROFILE_COPY.unknownUnread }));
+      }
+    }
+  }, [apis, profile, form, adopt, notify, notifyUnavailable]);
+
+  const change = useCallback((value: string) => {
+    edited.current = true;
+    setForm((prev) => ({ ...prev, draft: value, error: null, notice: null }));
+  }, []);
+
+  return { profile, form, read, save, change };
+}
+
+export interface UserSettingsControllerInput {
+  readonly section: UserSettingsSection | 'language' | undefined;
+  readonly accountActions: AccountActions;
+  readonly connected: boolean;
+  readonly profile: UserProfileApis | undefined;
+  readonly theme: ThemeChoice;
+  readonly onChooseTheme: (theme: ThemeChoice) => void;
+  readonly deviceName: string | null;
+  readonly onOpenSection: (section: UserSettingsSection) => void;
+  readonly onOpenAvatar?: () => void;
+  readonly avatar?: { readonly look: MobeLook | null; readonly image: string | null } | null;
+  readonly onAskLogout?: () => void;
+}
+
+export function useUserSettingsController(
+  input: UserSettingsControllerInput,
+): { readonly model: UserSettingsViewModel; readonly actions: UserSettingsActions } {
+  const session = useAccountSettings(input.accountActions);
+  const profile = useProfile(input.profile);
+  const canEditName = Boolean(input.profile?.get && input.profile?.set);
+  const canLogout = Boolean(input.onAskLogout) && session.hasLogout;
+  const model = toUserSettingsViewModel({
+    section: input.section,
+    account: accountStateOf(session, input.connected),
+    canChangeAvatar: Boolean(input.onOpenAvatar),
+    avatar: input.avatar ?? null,
+    profile: profile.profile,
+    canEditName,
+    form: profile.form,
+    theme: input.theme,
+    deviceName: input.deviceName,
+    canLogout,
+    logoutBusy: session.busy === 'logout',
+    accountBusy: session.busy !== null,
+    signIn: signInOf(session, typeof input.accountActions.getAccountState === 'function'),
+  });
+  const actions: UserSettingsActions = {
+    onOpenSection: input.onOpenSection,
+    ...(input.onOpenAvatar ? { onOpenAvatar: input.onOpenAvatar } : {}),
+    onChangeName: profile.change,
+    onSaveName: () => void profile.save(),
+    onRetryProfile: () => void profile.read(),
+    onChooseTheme: input.onChooseTheme,
+    onRefreshAccount: () => void session.run('read', '刷新账号状态'),
+    ...(canLogout && input.onAskLogout ? { onAskLogout: input.onAskLogout } : {}),
+    onSignIn: () => void session.retry(),
+    onCancelSignIn: () => void session.cancel(),
+    ...(input.accountActions.openAuthorization ? { onOpenAuthorization: input.accountActions.openAuthorization } : {}),
+  };
+  return { model, actions };
+}
+
+export interface LogoutConfirmModel {
+  readonly busy: boolean;
+  readonly error: string | null;
+  readonly blocked: string | null;
+}
+
+export interface LogoutConfirmActions {
+  readonly onConfirm: () => void;
+  readonly onCancel: () => void;
+}
+
+export function useLogoutConfirm(
+  accountActions: AccountActions,
+  close: () => void,
+): { readonly available: boolean; readonly model: LogoutConfirmModel; readonly actions: LogoutConfirmActions } {
+  const session = useAccountSettings(accountActions);
+  const notify = useNotify();
+  const [error, setError] = useState<string | null>(null);
+  const [settled, setSettled] = useState(0);
+  const handled = useRef(0);
+  const busy = session.busy === 'logout';
+  const outcome = session.logoutState;
+
+  useEffect(() => {
+    if (settled === handled.current) return;
+    handled.current = settled;
+    if (outcome?.status === 'failed') {
+      setError(outcome.code ? LOGOUT_COPY.failed(outcome.code) : outcome.message ?? LOGOUT_COPY.failed('UNKNOWN'));
+      return;
+    }
+    if (outcome?.status === 'unknown') notify({ tone: 'warning', text: LOGOUT_COPY.unknown });
+    close();
+  }, [settled, outcome, close, notify]);
+
+  return {
+    available: session.hasLogout,
+    model: { busy, error, blocked: session.canLogout ? null : LOGOUT_COPY.inspect },
+    actions: {
+      onConfirm: () => {
+        if (busy || !session.canLogout) return;
+        setError(null);
+        void session.logout().finally(() => setSettled((count) => count + 1));
+      },
+      onCancel: () => {
+        if (!busy) close();
+      },
+    },
+  };
+}
+
+export function useDisplayName(apis: UserProfileApis | undefined): string | null {
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    const get = apis?.get;
+    if (!get) {
+      setName(null);
+      return undefined;
+    }
+    let live = true;
+    const controller = new AbortController();
+    get(controller.signal).then(
+      (value) => { if (live) setName(value.displayName); },
+      () => { if (live) setName(null); },
+    );
+    return () => {
+      live = false;
+      controller.abort();
+    };
+  }, [apis]);
+  return name;
+}

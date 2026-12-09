@@ -1,4 +1,10 @@
-import { render, screen } from '@testing-library/react';
+/*
+ * Decision record (GUI rework P4 layer D, 2026-12-09): the settings page is framed by the shell page, so the
+ * test reads the frame's data-shell-page. The device page is reached from the sidebar's devices popover, not a
+ * main tab; the devices trigger carries no aria-current. The sign-in block exists only for a signed-out account
+ * whose composition can read or log in, so the account stub provides a signed-out read.
+ */
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from '../src/App';
 import { AppShell } from '../src/app/AppShell';
@@ -9,16 +15,18 @@ import { stubAccountActions } from './support/account-actions';
 import { signedInDeviceCapabilities } from './support/demo-baseline';
 
 describe('settings user/org convergence', () => {
-  it('keeps only account access on the settings page', () => {
+  it('keeps only account access on the settings page', async () => {
     const dispatch = vi.fn();
     const state = appReducer(createEmptyState(), { type: 'navigate', ...pageRoute('settings') });
-    const { container } = render(<GuiCapabilitiesProvider value={{ account: stubAccountActions() }}>
+    const { container } = render(<GuiCapabilitiesProvider value={{ account: stubAccountActions({
+      getAccountState: async () => ({ account: { status: 'unauthenticated' as const }, device: { status: 'not-ready' as const } }),
+    }) }}>
       <AppShell state={state} dispatch={dispatch} />
     </GuiCapabilitiesProvider>);
 
-    expect(container.querySelector('[data-page="settings"]')).not.toBeNull();
+    expect(container.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('settings');
     expect(screen.getByRole('heading', { name: '用户设置' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: '账号登录' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: '账号登录' })).toHaveTextContent('未登录');
     expect(screen.queryByRole('button', { name: '打开设备' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '打开组织' })).not.toBeInTheDocument();
 
@@ -44,14 +52,14 @@ describe('settings user/org convergence', () => {
     expect(screen.queryByLabelText('DeepSeek API Key')).not.toBeInTheDocument();
   });
 
-  it('exposes device as an external main tab', async () => {
+  it('reaches the device page from the devices popover, outside the settings list', async () => {
     const user = userEvent.setup();
     render(<App capabilities={signedInDeviceCapabilities()} />);
 
     await user.click(screen.getByRole('button', { name: '设备' }));
+    await user.click(await screen.findByRole('button', { name: '这台设备 的设置' }));
 
-    expect(screen.getByRole('button', { name: '设备' })).toHaveAttribute('aria-current', 'page');
-    expect(document.querySelector('[data-page="device"]')).not.toBeNull();
-    expect(screen.getByRole('heading', { level: 1, name: '设备' })).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('device'));
+    expect(screen.getByRole('heading', { level: 1, name: '这台设备' })).toBeInTheDocument();
   });
 });

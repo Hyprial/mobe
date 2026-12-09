@@ -7,6 +7,12 @@ import type { GuiCapabilities } from '../src/app/capabilities';
 import { OrgDomainProvider, UNWIRED_SOURCE, createUnwiredGateway, useOrgDomain, type OrgDomainSource } from '../src/features/org';
 import { stubAccountActions } from './support/account-actions';
 
+/*
+ * Decision record (GUI rework P4 layer D, 2026-12-09): signed out, 用户设置 opens with the sign-in block
+ * (登录 mobe); signed in, the list offers 账号与登录 and logout asks through the shared confirmation (退出登录).
+ * The device page needs the device ports, so without a connection its route is not entered and nothing is read.
+ */
+
 function accountCapabilities() {
   let authenticated = false;
   const snapshot = (): AccountSnapshot => ({
@@ -41,12 +47,11 @@ it.each(['contacts', 'chat', 'org', 'feed'] as const)('keeps %s empty without mo
   expect(await screen.findByRole('button', { name: '登录 mobe' })).toBeInTheDocument();
 });
 
-it.each([['device', '初始化当前设备']] as const)(
-  'retains the requested %s entry with a login prompt', async (page, action) => {
+it('does not enter the device route without a connection and reads nothing before login', async () => {
   const { capabilities, read, initializeDevice } = accountCapabilities();
-  render(<App initialPage={page} capabilities={capabilities} />);
-  await userEvent.setup().click(await screen.findByRole('button', { name: action }));
+  render(<App initialPage="device" capabilities={capabilities} />);
   expect(await screen.findByText('请先登录')).toBeInTheDocument();
+  expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).not.toBe('device');
   expect(read).not.toHaveBeenCalled();
   expect(initializeDevice).not.toHaveBeenCalled();
 });
@@ -60,14 +65,13 @@ it('shares login and logout receipts with navigation without retaining protected
   expect(screen.queryByRole('menuitem', { name: '退出本机登录' })).not.toBeInTheDocument();
   await user.keyboard('{Escape}');
   await user.click(await screen.findByRole('button', { name: '登录 mobe' }));
-  await screen.findByText('test@example.invalid');
-  await user.click(screen.getByRole('button', { name: '设备' }));
-  expect(await screen.findByRole('button', { name: '初始化当前设备' })).toBeEnabled();
+  await screen.findByRole('button', { name: '账号与登录' });
   await user.click(screen.getByRole('button', { name: '我的账号' }));
   expect(screen.getByRole('menuitem', { name: '退出本机登录' })).toBeInTheDocument();
   await user.click(screen.getByRole('menuitem', { name: '退出本机登录' }));
   await user.click(await screen.findByRole('button', { name: '退出登录' }));
-  await waitFor(() => expect(screen.queryByText('test@example.invalid')).not.toBeInTheDocument());
+  expect(await screen.findByRole('button', { name: '登录 mobe' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '账号与登录' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '我的账号' }));
   expect(screen.queryByRole('menuitem', { name: '退出本机登录' })).not.toBeInTheDocument();
   await user.keyboard('{Escape}');
@@ -95,10 +99,11 @@ it('refreshes organization reads after each confirmed login', async () => {
   render(<App initialPage="settings" capabilities={{ ...capabilities, orgSource }} />);
   await user.click(await screen.findByRole('button', { name: '登录 mobe' }));
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-  await user.click(screen.getByRole('button', { name: '退出本机登录' }));
-  await user.click(screen.getByRole('button', { name: '确认退出' }));
+  await user.click(await screen.findByRole('button', { name: '账号与登录' }));
+  await user.click(await screen.findByRole('button', { name: '退出本机登录' }));
+  await user.click(await screen.findByRole('button', { name: '退出登录' }));
   await user.click(await screen.findByRole('button', { name: '登录 mobe' }));
-  await screen.findByText('test@example.invalid');
+  await screen.findByText('test@example.invalid（本机账号）');
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
 });
 
