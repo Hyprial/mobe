@@ -107,6 +107,14 @@ describe('device page for this machine', () => {
     expect(screen.queryByText('到该设备上管理')).toBeNull();
   });
 
+  it('puts every block heading in the block header row', async () => {
+    const { container } = renderWithNotifications(<Page apis={localApis()} />);
+    await screen.findByRole('list', { name: 'Agent 列表' });
+    const headings = [...container.querySelectorAll('.device-block h2')];
+    expect(headings.map((heading) => heading.textContent)).toEqual(['状态', 'Agent']);
+    expect(headings.filter((heading) => !heading.parentElement?.classList.contains('device-block__header'))).toEqual([]);
+  });
+
   it('lists only the sections whose ports exist', async () => {
     const sections = { 'provider-keys': false, platforms: true, diagnostics: false, updates: true };
     renderWithNotifications(<Page apis={localApis()} sections={sections} />);

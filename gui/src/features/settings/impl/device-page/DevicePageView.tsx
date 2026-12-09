@@ -54,7 +54,9 @@ function AgentsBlock({ model, actions }: DevicePageViewProps) {
   if (!agents) return null;
   return (
     <section className="device-block" aria-label="Agent">
-      <h2>Agent</h2>
+      <div className="device-block__header">
+        <h2>Agent</h2>
+      </div>
       {agents.kind === 'loading' ? <p role="status">正在读取 Agent…</p> : null}
       {agents.kind === 'failed' ? <p>Agent 列表读取失败，可点「刷新」重试。</p> : null}
       {agents.kind === 'count' ? <p>{`${agents.count} 个 Agent`}</p> : null}
