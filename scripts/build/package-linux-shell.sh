@@ -13,8 +13,16 @@
 # - Accepts `--wheel <path>` to reuse the pre-built `manylinux_2_17_x86_64` wheel produced
 #   by the `wheels` job in `.github/workflows/package-clients.yml` without rebuilding it.
 #   When `--wheel` is omitted, builds a wheel locally via `scripts/build/build-wheel.sh`.
-# - Sets `NO_STRIP=true` and `APPIMAGE_EXTRACT_AND_RUN=1` during `cargo tauri build` so
-#   Ubuntu 24.04 AppImage bundling works cleanly without host FUSE or binutils strip issues.
+# - Sets `NO_STRIP=true`, `APPIMAGE_EXTRACT_AND_RUN=1`, and a `PATCHELF` wrapper during
+#   `cargo tauri build`: `tauri-bundler 2.10.2` (`linuxdeploy.rs`) copies `bundle.resources`
+#   (`runtime/`) into `AppDir/usr/lib/mobe/runtime/` before running `linuxdeploy-07333c6`,
+#   whose `AppDir::listSharedLibraries()` recursively scans `AppDir/usr/lib/` and queues
+#   `patchelf --set-rpath` on every ELF binary under `usr/lib/mobe/runtime/` even when
+#   `NO_STRIP=true` skips stripping (`src/core/appdir.cpp:814,846-861`). The `PATCHELF`
+#   env hook (`src/core/elf_file.cpp:40-46`) lets our wrapper pass `--print-rpath` and all
+#   non-runtime paths (including `mobe-desktop` and GTK/WebKitGTK libs) straight through to
+#   system `patchelf`, while skipping mutating `patchelf` calls on `*/usr/lib/mobe/runtime/*`
+#   so the self-contained PBS runtime stays byte-identical to `runtime-manifest.json`.
 # - `verify_bundle` unpacks both the `.deb` (`dpkg-deb -x`) and the `.AppImage`
 #   (`--appimage-extract`) and runs `packaging/clients/verify_runtime.py` on both embedded
 #   runtimes, proving the bundler kept every runtime file, mode, and digest intact.
@@ -243,7 +251,7 @@ version_word_is() {
 
 stage_toolchain() {
     local tool uv_out cargo_out python_out
-    for tool in git uv cargo dpkg-deb sha256sum file; do
+    for tool in git uv cargo dpkg-deb patchelf sha256sum file; do
         command -v "${tool}" || { echo "missing ${tool}"; exit 1; }
     done
     if [ "${SKIP_SMOKE}" -eq 0 ]; then
@@ -316,10 +324,39 @@ stage_verify_staged() {
         --evidence "${OUT}/verify-staged.json"
 }
 
+write_patchelf_wrapper() {
+    local real_patchelf="$1" wrapper="$2"
+    printf '%s\nset -euo pipefail\nreal_patchelf=%q\n' '#!/usr/bin/env bash' "${real_patchelf}" > "${wrapper}"
+    cat >> "${wrapper}" <<'EOF'
+modifying=0
+for arg in "$@"; do
+    case "${arg}" in
+        --set-rpath|--force-rpath|--remove-rpath|--shrink-rpath|--add-rpath|--set-interpreter|--replace-needed|--add-needed|--remove-needed)
+            modifying=1
+            ;;
+    esac
+done
+if [ "${modifying}" -eq 1 ] && [ "$#" -gt 0 ]; then
+    target="${!#}"
+    case "${target}" in
+        */usr/lib/mobe/runtime/*)
+            exit 0
+            ;;
+    esac
+fi
+exec "${real_patchelf}" "$@"
+EOF
+    chmod 0755 "${wrapper}"
+}
+
 stage_build_app() {
+    local real_patchelf patchelf_wrapper
+    real_patchelf="$(command -v patchelf)"
+    patchelf_wrapper="${WORK}/patchelf-skip-runtime.sh"
+    write_patchelf_wrapper "${real_patchelf}" "${patchelf_wrapper}"
     rm -rf "${BUNDLE}/appimage" "${BUNDLE}/deb"
     cd "${ROOT}/clients/native/src-tauri"
-    CI=true NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 \
+    CI=true NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 PATCHELF="${patchelf_wrapper}" \
         cargo tauri build --bundles appimage,deb --config ../../../packaging/clients/tauri.bundle.json -- --locked
 }
 
@@ -349,7 +386,7 @@ stage_verify_bundle() {
     deb="$(find_single_file "${BUNDLE}/deb" '*.deb')"
     appimage="$(find_single_file "${BUNDLE}/appimage" '*.AppImage')"
 
-    rm -rf "${UNPACK_DEB}" "${UNPACK_APPIMAGE}"
+    rm -rf "${UNPACK_DEB}" "${UNPACK_APPIMAGE}" "${WORK}/patchelf-skip-runtime.sh"
     mkdir -p "${UNPACK_DEB}" "${UNPACK_APPIMAGE}"
 
     dpkg-deb -I "${deb}" > "${OUT}/deb-info.txt"
@@ -471,7 +508,7 @@ stage_collect() {
     if [ -f "${OUT}/SHA256SUMS" ]; then
         cat "${OUT}/SHA256SUMS"
     fi
-    rm -rf "${UNPACK_DEB}" "${UNPACK_APPIMAGE}"
+    rm -rf "${UNPACK_DEB}" "${UNPACK_APPIMAGE}" "${WORK}/patchelf-skip-runtime.sh"
     ls -l "${OUT}"
 }
 
