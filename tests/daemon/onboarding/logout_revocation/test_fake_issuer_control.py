@@ -30,8 +30,9 @@ from .support import (
     FIRST_REFRESH,
     ForeignLockHolder,
     RevokingIssuer,
+    mint,
+    org_errors,
     seed_home,
-    short_link_refresh,
 )
 
 
@@ -66,13 +67,14 @@ def test_second_revocation_is_refused_and_revokes_the_family() -> None:
 def test_refresh_with_a_revoked_token_is_invalid_grant_and_revokes_the_family(
     tmp_path: Path,
 ) -> None:
+    org = org_errors()
     with RevokingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
         assert _post(issuer.revocation_endpoint, _revoke_form(FIRST_REFRESH))[0] == 200
 
-        refused = short_link_refresh(issuer, home)
+        with pytest.raises(org.NotLoggedIn):
+            mint(home, issuer=issuer.issuer)
 
-        assert refused.reason == "SHORT_LINK_RELOGIN_REQUIRED"
         assert issuer.refresh_requests == [FIRST_REFRESH]
         assert issuer.family_revoked is True
 

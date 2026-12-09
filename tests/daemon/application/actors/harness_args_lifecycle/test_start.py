@@ -90,21 +90,6 @@ def test_one_shot_ignore_does_not_mutate_stored_args(
     app.agents.create(
         "foo", harness_args={"claude": invalid}, preferred_harness="claude"
     )
-    with pytest.raises(DaemonRequestError) as preflight:
-        app.handle(
-            "agent.start.preflight",
-            {"name": "foo", "harness": "claude", "runtime": "interactive"},
-        )
-    assert preflight.value.code == ipc_errors.HARNESS_ARGS_INVALID
-    ignored_preflight = app.handle(
-        "agent.start.preflight",
-        {
-            "name": "foo", "harness": "claude", "runtime": "interactive",
-            "ignoreStoredHarnessArgs": True,
-        },
-    )
-    assert ignored_preflight["ok"] is True
-
     started = app.handle(
         "agent.start",
         {"name": "foo", "ignoreStoredHarnessArgs": True},
@@ -131,7 +116,7 @@ def test_explicit_options_override_stored_and_session_updates_preserve_map(
         "start",
         lambda spec: captured.append(spec) or original_start(spec),
     )
-    result = app.handle(
+    result = app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
         {
             "provider": "pi", "name": "foo", "headless": True,

@@ -26,6 +26,10 @@ Rules worth their history:
   hours by gating every poll on the refresh); it is retried with backoff.
 * ``SESSION_SUPERSEDED`` from any request makes both lanes quiet for good.
   ``STALE_SESSION`` re-registers -- for every client (Allen, 2026-10-05).
+  A register that is itself refused with ``STALE_SESSION`` is a failed
+  register and backs off like one (2026-12-09, KP-309): resetting the
+  register time there re-registered with no delay, tens of thousands of
+  times a minute against a member carrier whose launch had ended.
 * The wait only decides *when* the next list runs; it is skipped while a
   refresh is owed or after a failed list, a refused/failed wait falls back to
   the ordinary interval, and ``METHOD_NOT_FOUND`` disables it until the
@@ -306,7 +310,12 @@ class InboxWatch:
             and outcome.code == ipc_errors.STALE_SESSION
             and self._refresh_owed
         )
-        if not refreshing_stale_read and self._terminal(outcome):
+        stale_register = (
+            isinstance(action, Register)
+            and isinstance(outcome, Rejected)
+            and outcome.code == ipc_errors.STALE_SESSION
+        )
+        if not (refreshing_stale_read or stale_register) and self._terminal(outcome):
             return None
         if isinstance(action, Register):
             self._register_done(outcome, now_ms)

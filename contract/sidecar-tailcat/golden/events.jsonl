@@ -32,4 +32,5 @@
 {"v":7,"event":"membership-changed","tailnetId":"org-space","revision":1,"code":null}
 {"v":7,"event":"membership-changed","tailnetId":"org-space","revision":1,"code":"MEMBERSHIP_LEASE_EXPIRED"}
 {"v":7,"event":"readiness","readiness":{"sidecar":true,"control":true,"member":false}}
+{"v":7,"event":"org-member-admit","requestId":"admit-1","data":{"tailnetId":"org-space","spaceId":"org-space","inviteId":"invite-1","owner":"bob","deviceId":"laptop","peer":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}
 {"v":7,"event":"exited"}

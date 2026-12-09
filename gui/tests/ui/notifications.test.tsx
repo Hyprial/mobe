@@ -270,6 +270,23 @@ describe('a toast with an action', () => {
     );
   }
 
+  it('lets page clicks through the toast layer while its controls still receive clicks', async () => {
+    const style = document.createElement('style');
+    style.textContent = readFileSync(resolve(process.cwd(), 'src/components/notification.css'), 'utf8');
+    document.head.append(style);
+    try {
+      render(<ActionToast />);
+      await userEvent.click(screen.getByRole('button', { name: '触发' }));
+
+      expect(getComputedStyle(screen.getByRole('status')).pointerEvents).toBe('none');
+      expect(getComputedStyle(screen.getByText('已分享到动态。')).pointerEvents).toBe('none');
+      expect(getComputedStyle(screen.getByRole('button', { name: '立即查看' })).pointerEvents).toBe('auto');
+      expect(getComputedStyle(screen.getByRole('button', { name: '关闭提示' })).pointerEvents).toBe('auto');
+    } finally {
+      style.remove();
+    }
+  });
+
   it('keeps the action in the queue', () => {
     const state = appReducer(createFixtureState(DEMO_BASELINE), {
       type: 'push-notice',

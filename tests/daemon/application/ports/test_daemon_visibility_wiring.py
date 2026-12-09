@@ -13,6 +13,11 @@ Card 358 asks the two delivery-facing methods to apply ``see-actors`` and
   this wiring adopts for card 358's "host 本地操作兼容" clause;
 * an identity presented with a made-up ``sessionRef`` is refused: a claim is
   not a credential.
+
+Decisions:
+- S9-A: every caller comes online as a member; a stale or superseded binding
+  is a member relaunched under a new session ref, which replaces the ref its
+  session fence accepts.
 """
 
 from __future__ import annotations
@@ -78,41 +83,21 @@ def _application(request: pytest.FixtureRequest, tmp_path: Path) -> DaemonApplic
     return app
 
 
-def _register_session(app: DaemonApplication, actor: str, session_ref: str) -> None:
-    app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": session_ref,
-            "cwd": "/work",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
-
-
 def _hosted_visitor(
     app: DaemonApplication,
     *,
     session_ref: str = "visitor-session",
-    legacy: bool = False,
 ) -> tuple[str, str]:
     """One hosted visitor online as a member under its pinned owner, plus a peer.
 
     Answers the official (id-form) addresses of the native peer and the
     visitor; ``NATIVE_URI`` and ``VISITOR_URI`` are their retired name URIs.
-    ``legacy`` binds the visitor through ``session.register`` instead, for the
-    tests that pin a superseded interactive-session binding.
     """
 
     native = app.handle("agent.create", {"name": "native"})["agent"]["uri"]
     visitor = app.agents.create_transfer_hosted("visitor", pinned_owner="guest").uri
     assert native != NATIVE_URI and visitor != VISITOR_URI
-    if legacy:
-        _register_session(app, visitor, session_ref)
-    else:
-        assert _native_member(app, "visitor", session_ref, pinned_owner="guest") == visitor
+    assert _native_member(app, "visitor", session_ref, pinned_owner="guest") == visitor
     return native, visitor
 
 
@@ -324,9 +309,9 @@ def test_a_native_caller_whose_binding_went_stale_still_sees_the_list(
     """The reviewer's (b) case: no new refusal for a native agent's targets."""
 
     app = _application(request, tmp_path)
-    native, visitor = _hosted_visitor(app, legacy=True)
-    _register_session(app, native, "native-session")
-    _register_session(app, native, "native-session-2")
+    native, visitor = _hosted_visitor(app)
+    _native_member(app, "native", "native-session")
+    _native_member(app, "native", "native-session-2")
 
     assert _targets(app, {"actor": native, "sessionRef": "native-session"}) == sorted(
         [native, visitor]
@@ -342,9 +327,9 @@ def test_a_superseded_binding_cannot_borrow_the_ledger(
     """The visitor's grant must not answer for a stale binding."""
 
     app = _application(request, tmp_path)
-    native, visitor = _hosted_visitor(app, legacy=True)
+    native, visitor = _hosted_visitor(app)
     _grant(app, actor=visitor, capability="see-actors", scope=[native])
-    _register_session(app, visitor, "visitor-session-2")
+    _native_member(app, "visitor", "visitor-session-2", pinned_owner="guest")
 
     with pytest.raises(DaemonRequestError) as failure:
         _targets(app, {"actor": visitor, "sessionRef": "visitor-session"})

@@ -2,35 +2,33 @@
 
 Decisions recorded here instead of inline:
 
-* Step 5 L2 (plan ``step5-shortlink-plan.md`` §4.2): the T12 cases drove the
-  CLI refresh wrapper, which is gone; they now drive the credential port's
-  invite short link (``IdentityCredentialService().mint_invite_short_link``)
-  against the same fake issuer and keep their assertions on the credential
-  file.  The access token is the Bearer the ``/j`` service received.  The
-  CLI's error codes become the short link's fixed codes: ``REFRESH_FAILED``
-  (an OAuth refusal) is ``SHORT_LINK_RELOGIN_REQUIRED``, ``NOT_LOGGED_IN`` is
-  ``SHORT_LINK_NOT_LOGGED_IN``, ``CREDENTIAL_ISSUER_MISMATCH`` is
-  ``SHORT_LINK_ISSUER_MISMATCH`` and ``CREDENTIAL_WRITE_CONFLICT`` is
-  ``SHORT_LINK_IDENTITY_CHANGED``; the "re-run mobe login" wording is the
-  fixed code itself.  A failed replace is the relogin code with the intent
-  kept, not an ``OSError``.  The port takes no clock, so the rotation checks
-  that ``obtainedAt`` is the time of the refresh instead of an injected one.
+* The hosted invite short link was retired (2026-12-09), so the T12 refresh
+  persistence cases drive ``credentials.mint._refresh`` under
+  ``IdentityTransactionLock`` directly against the same fake issuer while
+  keeping every assertion on the credential file, atomic replace rollback,
+  refresh-intent cleanup, issuer check, and generation compare-and-swap.
 """
 
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from mobe.identity import identity_credential_path, read_identity_credential
-from tests.daemon.identity.invite_short_link.support import (
-    SHORT,
-    JServer,
-    assert_reason,
-    short_link,
+from mobe.core.domain.cells.kinds.user.onboarding.credentials import mint as mint_module
+from mobe.core.domain.cells.kinds.user.onboarding.credentials.refresh import (
+    RefreshError,
+    TokenSet,
+)
+from mobe.identity import (
+    HttpTransport,
+    IdentityError,
+    IdentityTransactionLock,
+    identity_credential_path,
+    read_identity_credential,
 )
 from tests.fixtures.network.fake_oidc import FakeOidcConfig, fake_oidc  # noqa: E402
 
@@ -39,17 +37,25 @@ from .support import (
     _seed_credential,
 )
 
+
 def _env(home: Path) -> dict[str, str]:
     return {"MOBE_HOME": str(home)}
 
 
-def _shorten(server, home: Path, j: JServer, *, issuer: str | None = None):
-    return short_link(
-        home,
-        issuer=server.issuer if issuer is None else issuer,
-        endpoint=j.endpoint,
-        client_id="fake-client-id",
-    )
+def _refresh(server, home: Path, *, issuer: str | None = None) -> TokenSet:
+    deadline = time.monotonic() + 10.0
+
+    def remaining() -> float:
+        return max(0.0, deadline - time.monotonic())
+
+    with IdentityTransactionLock.acquire(home, timeout=10.0):
+        return mint_module._refresh(
+            home,
+            issuer=server.issuer if issuer is None else issuer,
+            transport=HttpTransport(),
+            remaining=remaining,
+            client_id="fake-client-id",
+        )
 
 
 def test_t10_log_redaction_still_scrubs_login_shaped_payloads() -> None:
@@ -74,23 +80,16 @@ def test_t10_log_redaction_still_scrubs_login_shaped_payloads() -> None:
     assert scrubbed["refreshToken"] == "[REDACTED]"
 
 
-# -- T12: refresh — rotation replaces atomically; failure keeps the file ----------------
-
-
 def test_t12_refresh_rotation_replaces_credential_atomically(tmp_path: Path) -> None:
     home = _home(tmp_path)
-    with fake_oidc() as server, JServer() as j:
+    with fake_oidc() as server:
         _seed_credential(home, server.issuer)
         first = read_identity_credential(_env(home), mobe_home=home)
         before = datetime.now(UTC)
-        outcome = _shorten(server, home, j)
+        tokens = _refresh(server, home)
         after = datetime.now(UTC)
         second = read_identity_credential(_env(home), mobe_home=home)
-        posted = j.posted()
-    assert_reason(outcome, None, short=SHORT)
-    assert [headers["authorization"] for _p, _b, headers in posted] == [
-        "Bearer fake-access-token-1"
-    ]
+    assert tokens.access_token == "fake-access-token-1"
     assert first.refresh_token == "fake-refresh-token-1"
     assert second.refresh_token == "fake-refresh-token-2"
     assert before.replace(microsecond=0) <= datetime.fromisoformat(second.obtained_at) <= after
@@ -105,7 +104,7 @@ def test_t12_rotation_replace_failure_leaves_file_intact(tmp_path: Path) -> None
     import os as _os
 
     home = _home(tmp_path)
-    with fake_oidc() as server, JServer() as j:
+    with fake_oidc() as server:
         _seed_credential(home, server.issuer)
         target = identity_credential_path(_env(home), mobe_home=home)
         before = target.read_bytes()
@@ -118,11 +117,10 @@ def test_t12_rotation_replace_failure_leaves_file_intact(tmp_path: Path) -> None
 
         _os.replace = failing_replace
         try:
-            outcome = _shorten(server, home, j)
+            with pytest.raises(OSError, match="replace failed"):
+                _refresh(server, home)
         finally:
             _os.replace = real_replace
-        assert_reason(outcome, "SHORT_LINK_RELOGIN_REQUIRED")
-        assert j.posted() == []
         assert target.read_bytes() == before
         assert sorted(p.name for p in target.parent.iterdir()) == [
             "login.json",
@@ -132,31 +130,35 @@ def test_t12_rotation_replace_failure_leaves_file_intact(tmp_path: Path) -> None
 
 def test_t12_refresh_failure_reports_rerun_and_keeps_file(tmp_path: Path) -> None:
     home = _home(tmp_path)
-    with fake_oidc(FakeOidcConfig(refresh_error=True)) as server, JServer() as j:
+    with fake_oidc(FakeOidcConfig(refresh_error=True)) as server:
         _seed_credential(home, server.issuer)
         target = identity_credential_path(_env(home), mobe_home=home)
         before = target.read_bytes()
-        outcome = _shorten(server, home, j)
-    assert_reason(outcome, "SHORT_LINK_RELOGIN_REQUIRED")
+        with pytest.raises(RefreshError) as caught:
+            _refresh(server, home)
+    assert caught.value.code == "REFRESH_FAILED"
+    assert "mobe login" in str(caught.value)
     assert target.read_bytes() == before
     assert not (target.parent / "refresh-intent.json").exists()
 
 
 def test_t12_refresh_without_credential_is_loud(tmp_path: Path) -> None:
     home = _home(tmp_path)
-    with fake_oidc() as server, JServer() as j:
-        outcome = _shorten(server, home, j)
+    with fake_oidc() as server:
+        with pytest.raises(IdentityError) as caught:
+            _refresh(server, home)
         records = server.records
-    assert_reason(outcome, "SHORT_LINK_NOT_LOGGED_IN")
+    assert caught.value.code == "NOT_LOGGED_IN"
     assert records == []
 
 
 def test_t12_credential_from_another_issuer_refused(tmp_path: Path) -> None:
     home = _home(tmp_path)
-    with fake_oidc() as server, JServer() as j:
+    with fake_oidc() as server:
         _seed_credential(home, server.issuer)
-        outcome = _shorten(server, home, j, issuer="https://auth.other.example")
-    assert_reason(outcome, "SHORT_LINK_ISSUER_MISMATCH")
+        with pytest.raises(RefreshError) as caught:
+            _refresh(server, home, issuer="https://auth.other.example")
+    assert caught.value.code == "CREDENTIAL_ISSUER_MISMATCH"
 
 
 def test_t12_refresh_interleaved_with_a_login_never_rolls_the_generation_back(
@@ -169,7 +171,7 @@ def test_t12_refresh_interleaved_with_a_login_never_rolls_the_generation_back(
 
     home = _home(tmp_path)
     path = identity_credential_path(_env(home), mobe_home=home)
-    with fake_oidc() as server, JServer() as j:
+    with fake_oidc() as server:
         _seed_credential(home, server.issuer)
         first = read_identity_credential(_env(home), mobe_home=home)
         real_request = OidcClient.request_json
@@ -185,8 +187,9 @@ def test_t12_refresh_interleaved_with_a_login_never_rolls_the_generation_back(
             return answer
 
         monkeypatch.setattr(OidcClient, "request_json", request_while_a_login_commits)
-        outcome = _shorten(server, home, j)
-    assert_reason(outcome, "SHORT_LINK_IDENTITY_CHANGED")
+        with pytest.raises(RefreshError) as caught:
+            _refresh(server, home)
+    assert caught.value.code == "CREDENTIAL_WRITE_CONFLICT"
     after = read_identity_credential(_env(home), mobe_home=home)
     assert after.refresh_token == "the-newer-login"
     assert after.identity_generation == first.identity_generation + 1

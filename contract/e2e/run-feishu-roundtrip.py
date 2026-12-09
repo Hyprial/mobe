@@ -22,6 +22,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,7 @@ import lark_oapi as lark
 # lives next to this file.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from _daemon_runner import paired_user_id
 from mobe.core.edge.adapters.platform.lark import (
     ActorTarget,
 )
@@ -117,8 +119,8 @@ from feishu.identity import (
 #: production ~/.mobe config or secret files; a wrong injected id is a loud
 #: preflight refusal, not a silent run against a production App.
 CHANNELS_PATH = Path.home() / ".mobe" / "channels.json"
-SECRET_PATH = Path.home() / ".mobe" / "secrets" / "lark-allenwoods-mobe-e2e.json"
-LARK_CLI = Path("/opt/homebrew/bin/lark-cli")
+SECRET_PATH = Path.home() / ".mobe" / "secrets" / "lark-mobe-e2e.json"
+LARK_CLI = Path(os.environ.get("MOBE_E2E_LARK_CLI", "").strip() or "/opt/homebrew/bin/lark-cli")
 # Registered sender persona for the outbound CLI legs (Allen b).
 
 
@@ -443,12 +445,15 @@ def outbound_daemon_environment(home: Path, state: Path) -> dict[str, str]:
     `mobe init` refuses to start ("user identity is not set" -- E2E-004 A16 on
     controlled #4971, the first run to reach A16 after #399).  A host shell's
     MOBE_OWNER must not leak onto a throwaway node either, so the value is
-    fixed here, not inherited (card 88fa866a).
+    fixed here, not inherited (card 88fa866a). The Cell Runtime also
+    needs the matching synthetic UID, never the caller's UID.
     """
     environment = dict(os.environ)
+    owner = "e2e"
     environment.update(
         {
-            "MOBE_OWNER": "e2e",
+            "MOBE_OWNER": owner,
+            "MOBE_USER_ID": paired_user_id(owner),
             "MOBE_HOME": str(home),
             "HARNESS_STATE_DIR": str(state),
             "MOBE_NODE_ID": "e2e004-outbound-file",
@@ -476,10 +481,10 @@ def stop_outbound_daemon(
 
 
 def prepare_outbound_daemon(
-    root: Path, *, chat_id: str
+    root: Path, *, chat_id: str, cleanup: ExitStack
 ) -> tuple[Path, dict[str, str], dict[str, Any]]:
     return _transports_outbound.prepare_outbound_daemon(
-        root, chat_id=chat_id, _ports=_transports_outbound_ports()
+        root, chat_id=chat_id, cleanup=cleanup, _ports=_transports_outbound_ports()
     )
 
 

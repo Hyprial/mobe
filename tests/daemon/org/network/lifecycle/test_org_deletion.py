@@ -351,7 +351,7 @@ def test_invite_and_remove_on_a_deleted_org_are_refused(
     _confirm_delete(service, "group-acme")
 
     with pytest.raises(OrgNetworkError) as invited:
-        service.invite("group-acme", f"user:{BOB}")
+        service.invite("group-acme")
     assert invited.value.code == "ORG_ALREADY_DELETED"
     with pytest.raises(OrgNetworkError) as removed:
         service.remove("group-acme", f"user:{BOB}", confirmed=True, operation_id="x", device_ids=["node-b"])

@@ -272,13 +272,6 @@ AGENT_CELL_GET_SPEC = MethodSpec(
             ipc_errors.AGENT_NOT_FOUND,
             description="No agent with that name is registered on this machine.",
         ),
-        MethodError(
-            ipc_errors.USER_AGENT_IMMUTABLE,
-            description=(
-                "The named agent is the owner's user agent and the caller is not the "
-                "host local operator, who alone reads its cell."
-            ),
-        ),
         _AGENT_ERROR,
         MethodError(
             ipc_errors.DAEMON_ERROR,
@@ -310,10 +303,6 @@ AGENT_CELL_UPDATE_SPEC = MethodSpec(
                 "their adapter and user connections, "
                 "or expectedRevision conflicts with current revision (data carries expected/current)."
             ),
-        ),
-        MethodError(
-            ipc_errors.CALLER_NOT_AUTHORIZED,
-            description="Only the host local operator may update an agent cell.",
         ),
         MethodError(
             ipc_errors.AGENT_NOT_FOUND,

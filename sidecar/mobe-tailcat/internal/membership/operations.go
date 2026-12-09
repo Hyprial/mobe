@@ -23,7 +23,7 @@ func paramsIdentity(r Request) (id, operation string) {
 	var p struct {
 		TailnetID   string   `json:"tailnetId"`
 		OperationID string   `json:"operationId"`
-		Invite      InviteV2 `json:"invite"`
+		Invite      InviteV3 `json:"invite"`
 	}
 	json.Unmarshal(r.Params, &p)
 	id = p.TailnetID
@@ -156,7 +156,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 			m.mu.Unlock()
 			return nil, fail("AUTHORITY_PIN_MISMATCH")
 		}
-		if p.Invite.Version != 2 {
+		if p.Invite.Version != 3 {
 			m.mu.Unlock()
 			return nil, fail("INVITE_VERSION_UNSUPPORTED")
 		}
@@ -326,14 +326,13 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			}
 		}
 	}
-	if r.Op == "invite-redeem" && tn != nil {
+	if r.Op == "invite-redeem" {
 		var p RedeemParams
 		json.Unmarshal(r.Params, &p)
-		if invite, ok := tn.Invites[p.Invite.InviteID]; ok && invite.State == "redeemed" && invite.DeviceID == s.DeviceID {
-			if row, ok := tn.Members[s.DeviceID]; ok && row.State == "tombstone" {
-				return nil, fail("MEMBER_REVOKED")
-			}
+		if p.Invite.Version != 3 {
+			return nil, fail("INVITE_VERSION_UNSUPPORTED")
 		}
+		return nil, fail("MEMBER_CONFLICT")
 	}
 	normal := normalized(r, s)
 	if operation != "" {
@@ -475,88 +474,14 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		var p CreateParams
 		json.Unmarshal(r.Params, &p)
 		now := time.Now().UnixMilli()
-		if !ID(p.Owner, 1024) || p.ExpiresAtMs <= now || p.ExpiresAtMs > now+3600000 {
+		if !ID(p.SpaceID, 1024) || p.ExpiresAtMs <= now || p.ExpiresAtMs > now+3600000 {
 			return nil, fail("BAD_REQUEST")
 		}
-		invite := Invite{InviteID: randomToken(), Token: randomToken(), Owner: p.Owner, ExpiresAtMs: p.ExpiresAtMs, State: "issued", DeviceID: ""}
+		invite := Invite{InviteID: randomToken(), Token: randomToken(), SpaceID: p.SpaceID, ExpiresAtMs: p.ExpiresAtMs, State: "issued"}
 		current.Invites[invite.InviteID] = invite
-		result = map[string]any{"invite": InviteV2{2, id, current.Authority, invite.InviteID, invite.Token, invite.Owner, invite.ExpiresAtMs}}
+		result = map[string]any{"invite": InviteV3{3, id, current.Authority, invite.InviteID, invite.Token, invite.ExpiresAtMs}}
 	case "invite-redeem":
-		var p RedeemParams
-		json.Unmarshal(r.Params, &p)
-		if current == nil {
-			return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
-		}
-		if p.Invite.Version != 2 {
-			return nil, fail("INVITE_VERSION_UNSUPPORTED")
-		}
-		invite, ok := current.Invites[p.Invite.InviteID]
-		if !ok || p.Invite.Authority != current.Authority || p.Invite.Token != invite.Token || p.Invite.Owner != invite.Owner || p.Invite.ExpiresAtMs != invite.ExpiresAtMs || s.Owner != invite.Owner || invite.State == "revoked" {
-			return nil, fail("INVITE_INVALID")
-		}
-		if invite.State == "redeemed" {
-			if invite.DeviceID != s.DeviceID {
-				return nil, fail("INVITE_CONSUMED")
-			}
-			row := current.Members[s.DeviceID]
-			if row.State != "active" {
-				return nil, fail("MEMBER_REVOKED")
-			}
-			if !sameIdentity(row, s) {
-				return nil, fail("MEMBER_CONFLICT")
-			}
-			rr := roster(current)
-			rr.DeviceID = s.DeviceID
-			result = rr
-			for _, receipt := range next.Operations {
-				if receipt.Op != "invite-redeem" {
-					continue
-				}
-				var prior struct {
-					Params RedeemParams `json:"params"`
-					Sender Sender       `json:"sender"`
-				}
-				json.Unmarshal(receipt.Request, &prior)
-				if prior.Params.Invite.InviteID == invite.InviteID && prior.Sender.DeviceID == s.DeviceID {
-					var original Roster
-					json.Unmarshal(receipt.Result, &original)
-					result = original
-					break
-				}
-			}
-			break
-		}
-		if time.Now().UnixMilli() >= invite.ExpiresAtMs {
-			return nil, fail("INVITE_EXPIRED")
-		}
-		if !validSender(s) || !address(s.Address, s.ServerPublic, false) || p.ClientPublicByServer[m.self.ServerPublic] != peer || peer == "" {
-			return nil, fail("MEMBER_CONFLICT")
-		}
-		if old, ok := current.Members[s.DeviceID]; ok && !sameIdentity(old, s) {
-			return nil, fail("MEMBER_CONFLICT")
-		}
-		// Include our announcement for the new server in the same roster.
-		// Otherwise an authority that wins dial ordering cannot reach the
-		// joiner until both sides' next 60-second refresh, after join timeout.
-		if m.derive == nil {
-			return nil, fail("BAD_REQUEST")
-		}
-		derived, err := m.derive(s.ServerPublic)
-		if err != nil {
-			return nil, err
-		}
-		current.Revision++
-		local := current.Members[m.self.DeviceID]
-		local.ClientPublicByServer[s.ServerPublic] = derived
-		local.Revision = current.Revision
-		current.Members[m.self.DeviceID] = local
-		current.Members[s.DeviceID] = Member{s.Owner, s.DeviceID, s.MasterPublic, s.ServerPublic, p.ClientPublicByServer, s.Address, "active", current.Revision}
-		invite.State = "redeemed"
-		invite.DeviceID = s.DeviceID
-		current.Invites[invite.InviteID] = invite
-		rr := roster(current)
-		rr.DeviceID = s.DeviceID
-		result = rr
+		return nil, fail("MEMBER_CONFLICT")
 	case "authority-repin":
 		var p RepinParams
 		json.Unmarshal(r.Params, &p)

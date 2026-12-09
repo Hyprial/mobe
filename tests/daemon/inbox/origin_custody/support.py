@@ -1,4 +1,11 @@
-"""Shared real-actor fixtures for I5-3 inbox origin custody tests."""
+"""Shared real-actor fixtures for I5-3 inbox origin custody tests.
+
+Decision (S9-A, the legacy ``session.*`` IPC methods are deleted):
+``register_session`` and ``unregister_session`` are gone with
+``session.register`` and ``session.unregister``.  Decision (S9 layer F,
+2026-12-09): the stored interactive session rows are deleted too, so no
+helper seeds one.
+"""
 
 from __future__ import annotations
 
@@ -174,31 +181,6 @@ def close_app(app: DaemonApplication, facade: DeliveryCustodyFacade) -> None:
     finally:
         app._close()
         app._close_home_lease()
-
-
-def register_session(app: DaemonApplication, actor: str, session_ref: str) -> str:
-    result = app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": session_ref,
-            "cwd": f"/work/{actor}",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
-    return str(result["actor"])
-
-
-def unregister_session(app: DaemonApplication, actor: str, session_ref: str) -> None:
-    app.handle(
-        "session.unregister",
-        {
-            "actor": actor,
-            "sessionRef": session_ref,
-        },
-    )
 
 
 def register_managed_worker(

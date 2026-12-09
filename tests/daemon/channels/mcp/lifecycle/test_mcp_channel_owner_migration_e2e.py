@@ -14,6 +14,8 @@ from tests.support.runtime.environment import assert_root_local_environment, iso
 
 import inspect
 import json
+import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -21,7 +23,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -108,6 +110,27 @@ class IsolatedHarness:
         (self.home / "settings.json").write_text(
             json.dumps({"owner": owner}), encoding="utf-8"
         )
+
+    def pin_harness(self, harness: str, argv: Sequence[str]) -> Path:
+        """Install ``argv`` as the ``harness`` binary on the daemon's PATH.
+
+        ``agent.start`` pins ``shutil.which(harness)`` from the daemon's own
+        environment, so a test double must be on that PATH before the daemon
+        starts.  The wrapper passes the harness arguments through unchanged.
+        """
+
+        assert self.daemon is None, "pin the harness before start_daemon"
+        directory = self.root / "harness-bin"
+        directory.mkdir(mode=0o700, exist_ok=True)
+        binary = directory / harness
+        command = " ".join(shlex.quote(str(part)) for part in argv)
+        binary.write_text(f'#!/bin/sh\nexec {command} "$@"\n', encoding="utf-8")
+        binary.chmod(0o700)
+        inherited = self.environment.get("PATH", "")
+        self.environment["PATH"] = os.pathsep.join(
+            part for part in (str(directory), inherited) if part
+        )
+        return binary
 
     def start_daemon(self, *, command: list[str] | None = None, pass_fds: tuple[int, ...] = ()) -> None:
         assert self.daemon is None

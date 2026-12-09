@@ -10,6 +10,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -26,6 +27,24 @@ OPERATIONS = frozenset({
 })
 CAPABILITIES = frozenset({"tailnet-membership-v1", "tailnet-control-v1", "unix-inbound-v1"})
 CONTROL_FRAME_MAX_BYTES = 1 << 20
+_ADMIT_DATA_KEYS = frozenset({"tailnetId", "spaceId", "inviteId", "owner", "deviceId", "peer"})
+_ADMIT_REPLY_CODES = frozenset({
+    "AUTHORITY_REQUIRED",
+    "AUTHORITY_UNREACHABLE",
+    "BAD_REQUEST",
+    "INVITE_CONSUMED",
+    "INVITE_EXPIRED",
+    "INVITE_INVALID",
+    "MEMBER_CONFLICT",
+    "MEMBER_REVOKED",
+    "MEMBERSHIP_LIMIT_EXCEEDED",
+    "MEMBERSHIP_NOT_INITIALIZED",
+    "NO_WRITE_AUTHORITY_REQUIRED",
+    "NO_WRITE_INVITE_INVALID",
+    "NO_WRITE_MEMBER_CONFLICT",
+    "NO_WRITE_ORG_ACTION_NOT_AUTHORIZED",
+    "ORG_ACTION_NOT_AUTHORIZED",
+})
 
 
 def _diagnostic_node(value: object) -> bool:
@@ -116,6 +135,96 @@ class MembershipWireMixin:
         self, source: Callable[[str, str, str], dict[str, object] | None],
     ) -> None:
         self._admission_source = source
+
+    def set_org_member_admitter(
+        self, admitter: Callable[[str, str, str, str, str, str], str] | None,
+    ) -> None:
+        self._org_member_admitter = admitter
+
+    def _send_org_member_admitted(self, request_id: str, code: str) -> None:
+        response = {
+            "v": FORWARD_PROTOCOL_VERSION,
+            "op": "org-member-admitted",
+            "requestId": request_id,
+            "code": code,
+        }
+        try:
+            with self._write_lock:
+                self._send(response)
+        except ForwardingSidecarError:
+            pass
+
+    def _reply_to_org_member_admit(self, raw: bytes) -> bool:
+        if b'"org-member-admit"' not in raw or len(raw) > CONTROL_FRAME_MAX_BYTES:
+            return False
+        try:
+            event = json.loads(raw, object_pairs_hook=unique_object)
+        except (UnicodeDecodeError, ValueError):
+            return False
+        if not isinstance(event, dict) or event.get("event") != "org-member-admit":
+            return False
+        request_id, data = event.get("requestId"), event.get("data")
+        if (
+            type(event.get("v")) is not int
+            or event["v"] != FORWARD_PROTOCOL_VERSION
+            or not isinstance(request_id, str)
+            or not request_id
+            or len(request_id) > 128
+        ):
+            return True
+        if (
+            set(event) != {"v", "event", "requestId", "data"}
+            or not isinstance(data, dict)
+            or set(data) != _ADMIT_DATA_KEYS
+            or any(
+                not isinstance(value, str)
+                or not value
+                or value.strip() != value
+                or len(value) > 1024
+                for value in data.values()
+            )
+        ):
+            self._send_org_member_admitted(request_id, "BAD_REQUEST")
+            return True
+        slots = getattr(self, "_member_admit_slots", None)
+        if slots is None:
+            slots = threading.BoundedSemaphore(16)
+            self._member_admit_slots = slots
+        if not slots.acquire(blocking=False):
+            self._send_org_member_admitted(request_id, "MEMBERSHIP_LIMIT_EXCEEDED")
+            return True
+
+        admitter = getattr(self, "_org_member_admitter", None)
+
+        def _run() -> None:
+            code = "AUTHORITY_UNREACHABLE"
+            try:
+                if admitter is not None:
+                    result = admitter(
+                        data["tailnetId"],
+                        data["spaceId"],
+                        data["inviteId"],
+                        data["owner"],
+                        data["deviceId"],
+                        data["peer"],
+                    )
+                    if result == "" or (isinstance(result, str) and result in _ADMIT_REPLY_CODES):
+                        code = result
+            except Exception:
+                code = "AUTHORITY_UNREACHABLE"
+            finally:
+                try:
+                    self._send_org_member_admitted(request_id, code)
+                finally:
+                    slots.release()
+
+        worker = threading.Thread(
+            target=_run,
+            daemon=True,
+            name="forward-sidecar-member-admit",
+        )
+        worker.start()
+        return True
 
     def _reply_to_admission_read(self, raw: bytes) -> bool:
         if b'"org-admission-read"' not in raw or len(raw) > 1024 * 1024:

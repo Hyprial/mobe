@@ -12,7 +12,7 @@ Decision record (org lifecycle batch 2, 2026-11-02)
   a first create that published this device, and a resumed create whose
   device row was already current. Both publish flags confirm the requested
   state, including the idempotent case without another write.
-- ``org.invite`` covers the three link forms plus the ACL modes; the link
+- ``org.invite`` covers the recipient-free invitation and join command; the link
   strings here are synthetic and are not redeemable credentials.
 - ``org.join`` shows the four bootstrap steps in execution order and the
   primary domain failures: a malformed link, an expired link, and an offline
@@ -433,50 +433,25 @@ _ORG_INVITE = MethodExampleSet(
         MethodExample(
             name="invite-created",
             kind="success",
-            description="one invite with the https, deep-link and token forms",
-            params={"org": "group-mobe-dev", "user": "user:bob@example"},
+            description="one recipient-free invitation with its join command",
+            params={"org": "group-mobe-dev"},
             result={
                 "org": "group-mobe-dev",
                 "spaceId": _SYNTHETIC_SPACE_ID,
                 "aclSpaceId": _SYNTHETIC_ACL_SPACE_ID,
-                "user": "user:bob@example",
-                "link": "mobe://join#v2.example-payload",
-                "deepLink": "mobe://join#v2.example-payload",
-                "command": "mobe org join 'mobe://join#v2.example-payload'",
-                "invite": "mobe-invite:v2:example-payload",
+                "link": "mobe://join#v3.example-payload",
+                "deepLink": "mobe://join#v3.example-payload",
+                "command": "mobe org join 'mobe://join#v3.example-payload'",
+                "invite": "mobe-invite:v3:example-payload",
                 "expiresAt": _SYNTHETIC_EXPIRES_AT,
-                "member": {
-                    "spaceId": _SYNTHETIC_SPACE_ID,
-                    "user": "user:bob@example",
-                    "mode": "rw",
-                },
-                "aclMember": {
-                    "spaceId": _SYNTHETIC_ACL_SPACE_ID,
-                    "user": "user:bob@example",
-                    "mode": "ro",
-                },
-                "short": None,
-                "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN",
             },
         ),
         MethodExample(
-            name="user-missing",
+            name="recipient-field-rejected",
             kind="invalid-params",
-            description="user is required alongside org",
-            params={"org": "group-mobe-dev"},
-            error=MethodExampleError(
-                ipc_errors.INVALID_ARGUMENT, "user must be a non-empty string"
-            ),
-        ),
-        MethodExample(
-            name="user-not-a-user-uri",
-            kind="semantic-param-error",
-            description="a user:<owner> URI may not carry another colon",
-            params={"org": "group-mobe-dev", "user": "a:b"},
-            error=MethodExampleError(
-                ipc_errors.INVALID_ARGUMENT,
-                "user identity owner must not contain ':'",
-            ),
+            description="only the organization is accepted when issuing a link",
+            params={"org": "group-mobe-dev", "user": "user:bob@example"},
+            error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "unexpected parameter: user"),
         ),
         MethodExample(
             name="policy-denies-missing-org",
@@ -485,7 +460,7 @@ _ORG_INVITE = MethodExampleSet(
                 "a missing org fails closed in the ACL policy before any space "
                 "lookup, so the code is authorization, not unknown-space"
             ),
-            params={"org": "group-missing", "user": "user:bob@example"},
+            params={"org": "group-missing"},
             error=MethodExampleError(
                 "ORG_ACTION_NOT_AUTHORIZED",
                 "'invite' on 'org:members' in org 'group-missing' is not allowed",
@@ -495,7 +470,7 @@ _ORG_INVITE = MethodExampleSet(
             name="address-not-written",
             kind="domain-error",
             description="the forwarding sidecar has not written this device's address",
-            params={"org": "group-mobe-dev", "user": "user:bob@example"},
+            params={"org": "group-mobe-dev"},
             error=MethodExampleError(
                 "DEVICE_ADDRESS_UNAVAILABLE",
                 "the forwarding sidecar has not written this device's Tailcat "
@@ -513,7 +488,7 @@ _ORG_JOIN = MethodExampleSet(
             name="all-steps-executed",
             kind="success",
             description="the standard four-step bootstrap ran in order",
-            params={"link": "mobe://join#v2.example-payload"},
+            params={"link": "mobe://join#v3.example-payload"},
             result={
                 "org": "group-mobe-dev",
                 "spaceId": _SYNTHETIC_SPACE_ID,
@@ -554,7 +529,7 @@ _ORG_JOIN = MethodExampleSet(
             name="malformed-link",
             kind="domain-error",
             description="an https URL without the /join path is not an invite",
-            params={"link": "https://invite.example.org/wrong#v2.abc"},
+            params={"link": "https://invite.example.org/wrong#v3.abc"},
             error=MethodExampleError(
                 "INVITE_MALFORMED",
                 "invite https URL path must end with '/join', got "
@@ -565,7 +540,7 @@ _ORG_JOIN = MethodExampleSet(
             name="expired-link",
             kind="domain-error",
             description="an otherwise valid link whose expiry passed",
-            params={"link": "mobe://join#v2.expired-payload"},
+            params={"link": "mobe://join#v3.expired-payload"},
             error=MethodExampleError(
                 "INVITE_EXPIRED", "invite expired at 2026-11-02T09:00:00Z"
             ),
@@ -574,7 +549,7 @@ _ORG_JOIN = MethodExampleSet(
             name="holder-offline",
             kind="domain-error",
             description="no other holder of the space answered within the join budget",
-            params={"link": "mobe://join#v2.example-payload"},
+            params={"link": "mobe://join#v3.example-payload"},
             error=MethodExampleError(
                 "no-holder-online",
                 "no-holder-online: sync timed out waiting for a holder",

@@ -349,6 +349,7 @@ _ARTIFACT_CALLER_LAYOUTS = {
     "run-cc-tui-worker.py": {("sender",), ("worker",)},
     "run-cli-restart.py": {()},
     "run-daemon-restart-survival.py": {()},
+    "run-org-invite-v2-removal.py": {("a",)},
     "run-orgfs-forwarding-redial.py": {("a",), ("b",)},
     "run-peer-restart-relearn.py": {
         (f"case-{case}", node)

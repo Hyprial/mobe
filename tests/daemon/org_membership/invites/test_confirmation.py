@@ -27,7 +27,7 @@ def test_join_is_declared_and_preserves_invalid_invite_error(monkeypatch):
     monkeypatch.setattr(ipc, "_join_and_settle", lambda app, link: decode_invite(link))
     assert "org.join" in METHOD_REGISTRY.names
     with pytest.raises(DaemonRequestError) as error:
-        METHOD_REGISTRY.invoke(SimpleNamespace(), "org.join", {"link": "v2.invalid"})
+        METHOD_REGISTRY.invoke(SimpleNamespace(), "org.join", {"link": "v3.invalid"})
     assert error.value.code == "INVITE_MALFORMED"
 
 

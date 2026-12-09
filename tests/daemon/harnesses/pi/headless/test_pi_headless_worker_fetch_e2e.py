@@ -1,4 +1,4 @@
-"E2E: the F3 fetch fence does not reject the headless pi worker path.\n\nReview point for fix/mcp-actor-by-name: F3 rejects an explicit inbox fetch\n(``fetched=true``) that signs no sessionRef. This file proves, against a REAL\nisolated daemon, that the daemon-managed pi headless worker path is unaffected:\n\n* the daemon launches the worker (``lifecycle.start``, harness ``pi``,\n  ``--mode rpc``) with the provisioned worker-channel identity\n  (``MOBE_WORKER_ACTOR`` / ``MOBE_WORKER_SESSION_REF`` — exactly what\n  ``build_worker_channel`` injects and ``pi_mobe.ts`` signs with);\n* a fetch signed with that identity — the same ``python -m mobe.core.edge.api.mcp.entry agent-channel``\n  command the daemon composes for the worker — succeeds (the fence's\n  worker-session exemption, not a rejection);\n* the SAME actor's unfenced explicit fetch is rejected with STALE_SESSION\n  (that is the hole F3 closes, and the rejection is what the signed path is\n  exempt from);\n* one real dispatched request reaches the worker process (the in-tree\n  ``tests/fixtures/harnesses/fake_pi_rpc.py`` pi-RPC double records the prompt) and is\n  consumed by the harness path.\n"
+"E2E: the F3 fetch fence does not reject the headless pi worker path.\n\nReview point for fix/mcp-actor-by-name: F3 rejects an explicit inbox fetch\n(``fetched=true``) that signs no sessionRef. This file proves, against a REAL\nisolated daemon, that the daemon-managed pi headless worker path is unaffected:\n\n* the daemon launches the worker (``agent.start``, harness ``pi``,\n  ``--mode rpc``) with the provisioned worker-channel identity\n  (``MOBE_WORKER_ACTOR`` / ``MOBE_WORKER_SESSION_REF`` — exactly what\n  ``build_worker_channel`` injects and ``pi_mobe.ts`` signs with);\n* a fetch signed with that identity — the same ``python -m mobe.core.edge.api.mcp.entry agent-channel``\n  command the daemon composes for the worker — succeeds (the fence's\n  worker-session exemption, not a rejection);\n* the SAME actor's unfenced explicit fetch is rejected with STALE_SESSION\n  (that is the hole F3 closes, and the rejection is what the signed path is\n  exempt from);\n* one real dispatched request reaches the worker process (the in-tree\n  ``tests/fixtures/harnesses/fake_pi_rpc.py`` pi-RPC double records the prompt) and is\n  consumed by the harness path.\n\nThe worker is seeded in the registry first, without a config C, so ``agent.start`` takes\nthe same legacy pi-RPC launch the deleted ``lifecycle.start`` took and the\nin-tree double stands in for pi.\n"
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from tests.support.runtime._tmp import mobe_test_tmp_root
 
 import json
 import shutil
+import sqlite3
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -20,6 +21,50 @@ pytestmark = pytest.mark.anyio
 OWNER = "owner-a"
 NODE = "node-e2e"
 WORKER = "pi-worker"
+
+
+def _env_wrapper(root: Path) -> Path:
+    """Env-dump wrapper around the in-tree pi-RPC double, run as the ``pi`` worker.
+
+    The provisioned worker-channel identity (what the real pi extension would
+    read) becomes observable to the test.
+    """
+
+    fake_pi = Path(__file__).resolve().parents[5] / 'tests/fixtures/harnesses/fake_pi_rpc.py'
+    wrapper = root / "fake_pi_env_wrapper.py"
+    wrapper.write_text(
+        "import json, os, sys\n"
+        f"log = {str(root / 'pi-env.json')!r}\n"
+        "with open(log, 'w') as handle:\n"
+        "    json.dump(\n"
+        "        {k: v for k, v in os.environ.items() if k.startswith('MOBE_')},\n"
+        "        handle,\n"
+        "    )\n"
+        f"os.execv(sys.executable, [sys.executable, {str(fake_pi)!r}, *sys.argv[1:]])\n"
+    )
+    return wrapper
+
+
+def _seed_legacy_worker(harness: IsolatedHarness) -> None:
+    """Register the worker with no config C before the daemon opens the registry.
+
+    Without a config C the worker takes the legacy pi-RPC launch, which the
+    in-tree double can serve; ``agent.create`` would assign one.
+    """
+
+    from mobe.core.domain.cells.kinds.agent import AgentRegistry
+
+    registry = AgentRegistry(
+        harness.state / "agents.sqlite3",
+        owner=OWNER,
+        machine=NODE,
+        mobe_home=harness.home.resolve(),
+    )
+    try:
+        registry.create(WORKER)
+        registry.ensure_home(WORKER)
+    finally:
+        registry.close()
 
 
 @pytest.fixture()
@@ -38,6 +83,8 @@ def harness() -> Iterator[IsolatedHarness]:
         }
     )
     value.write_owner(OWNER)
+    _seed_legacy_worker(value)
+    value.pin_harness("pi", [sys.executable, str(_env_wrapper(root))])
     try:
         value.start_daemon()
         # The real link gate needs an org directory. The explicit membership
@@ -60,33 +107,11 @@ async def test_pi_headless_worker_fetch_path_is_not_rejected(
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    fake_pi = Path(__file__).resolve().parents[5] / 'tests/fixtures/harnesses/fake_pi_rpc.py'
-    # Env-dump wrapper around the in-tree pi-RPC double: the daemon spawns this
-    # as the worker process, so the provisioned worker-channel identity (what
-    # the real pi extension would read) becomes observable to the test.
-    wrapper = harness.root / "fake_pi_env_wrapper.py"
-    wrapper.write_text(
-        "import json, os, sys\n"
-        f"log = {str(harness.root / 'pi-env.json')!r}\n"
-        "with open(log, 'w') as handle:\n"
-        "    json.dump(\n"
-        "        {k: v for k, v in os.environ.items() if k.startswith('MOBE_')},\n"
-        "        handle,\n"
-        "    )\n"
-        f"os.execv(sys.executable, [sys.executable, {str(fake_pi)!r}, *sys.argv[1:]])\n"
-    )
     harness.ipc("agent.create", {"name": "sender"})
 
     started = harness.ipc(
-        "lifecycle.start",
-        {
-            "provider": "pi",
-            "name": WORKER,
-            "headless": True,
-            "command": [sys.executable, str(wrapper)],
-            "cwd": str(harness.root),
-            "args": [],
-        },
+        "agent.start",
+        {"name": WORKER, "harness": "pi", "cwd": str(harness.root)},
     )
     assert started["ok"] is True
 
@@ -110,7 +135,11 @@ async def test_pi_headless_worker_fetch_path_is_not_rejected(
     assert identity is not None
     worker_uri = identity["MOBE_WORKER_ACTOR"]
     worker_ref = identity["MOBE_WORKER_SESSION_REF"]
-    assert worker_uri == started["actor"]
+    database = harness.state / "agents.sqlite3"
+    with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as conn:
+        registered = conn.execute("SELECT uri FROM agents WHERE actor = ?", (WORKER,)).fetchone()
+    assert registered is not None
+    assert worker_uri == registered[0]
     assert worker_uri.startswith(f"agent:{OWNER}:{NODE}:a.")
 
     # 1. The worker-channel fetch, signed exactly as the daemon provisioned

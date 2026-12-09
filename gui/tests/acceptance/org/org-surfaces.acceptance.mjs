@@ -3,10 +3,10 @@
  * 2026-12-09)
  * - Under `MOBE_NETWORK_ISOLATED=1` (`4cd766296`), the seeded organisation is local-only and the network-backed
  *   writes (`org.remove`) fail typed with 组织网络尚未就绪.
- * - Seeds, before the GUI starts: an organisation, `notes.txt` in its space (`orgfs.write`), an invited account
- *   (`orgfs.invite`) and a sub-organisation (`org.create {org, parent}`). The new page then shows them read-only:
- *   概览 with its tabs, 成员 with the owner and the account, 子组织 with the sub-organisation led by me, 机器
- *   empty, and 文件 as a list with no 新建 (owner #23).
+ * - Seed an organisation, notes.txt and a sub-organisation through the real daemon. Confirm orgfs.invite is
+ *   refused on its directory, then stop the daemon and seed an existing directory member offline. The restarted
+ *   daemon serves the browser without a network or any fixture request handlers. The new page reads back 概览,
+ *   成员 with the owner and member, 子组织 with the sub-organisation led by me, 机器 empty, and 文件 without 新建.
  * - The manage page's roster opens the member sheet; 移出组织 sends one `org.remove` preview, shows its typed
  *   failure, keeps 确认移除 disabled and never sends a confirm.
  * - Join from the switcher with a link that is not an invitation sends one `org.join`, says the invitation is
@@ -21,8 +21,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { openOrganisation } from '../support/browser.mjs';
-import { ipcCall } from '../support/daemon.mjs';
-import { OWNER, delay, driverEnabled, recordNotRun, waitFor } from '../support/home.mjs';
+import { stopChild } from '../support/cli.mjs';
+import { ipcCall, startRealDaemon } from '../support/daemon.mjs';
+import { OWNER, PYTHON, REPO_ROOT, cleanEnvironment, delay, driverEnabled, recordNotRun, run, waitFor } from '../support/home.mjs';
 import { assertNoCredentialLeak, mainArea, manageTabs, openOrgDialog, orgTabNames, orgTabs, withOrgApp } from './org-page.mjs';
 
 async function tabPanel(page, id) {
@@ -41,14 +42,30 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
   const org = `group-${unique}`;
   const sub = `${unique}-team`;
   const account = `${unique}@example.invalid`;
-  const seed = async (daemon) => {
-    const created = await ipcCall(daemon.socketPath, 'org.create', { org });
-    assert.equal(created.tailnetInitialized, false, 'the isolated daemon starts without a tailnet');
-    await ipcCall(daemon.socketPath, 'orgfs.write', { spaceId: created.spaceId, path: 'notes.txt', text: 'notes' });
-    await ipcCall(daemon.socketPath, 'orgfs.invite', { spaceId: created.spaceId, user: `user:${account}`, mode: 'rw' });
-    await ipcCall(daemon.socketPath, 'org.create', { org: `group-${sub}`, parent: org });
+  const prepare = async (root) => {
+    const daemon = await startRealDaemon(root);
+    let spaceId;
+    try {
+      const created = await ipcCall(daemon.socketPath, 'org.create', { org });
+      assert.equal(created.tailnetInitialized, false, 'the isolated daemon starts without a tailnet');
+      ({ spaceId } = created);
+      await ipcCall(daemon.socketPath, 'orgfs.write', { spaceId, path: 'notes.txt', text: 'notes' });
+      await assert.rejects(
+        ipcCall(daemon.socketPath, 'orgfs.invite', { spaceId, user: `user:${account}`, mode: 'rw' }),
+        /"code":"ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG"/,
+      );
+      await ipcCall(daemon.socketPath, 'org.create', { org: `group-${sub}`, parent: org });
+    } finally {
+      await stopChild(daemon.child);
+    }
+    await run(PYTHON, ['-m', 'tests.support.gui_home.org_roster', root, spaceId, account], {
+      cwd: REPO_ROOT,
+      env: cleanEnvironment(root),
+    });
   };
-  await withOrgApp({ prefix: 'mobe-gui-org-surfaces-', mode: 'normal', seed }, async ({ daemon, gui, app }) => {
+  await withOrgApp({
+    prefix: 'mobe-gui-org-surfaces-', mode: 'normal', prepare, daemonOptions: { prepareHome: false },
+  }, async ({ daemon, gui, app }) => {
     const orgsBefore = (await ipcCall(daemon.socketPath, 'org.list', {})).orgs.map((row) => row.org).sort();
     const { page } = app;
     const main = mainArea(page);
@@ -56,7 +73,7 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
     await openOrganisation(page, 'overview');
     await main.getByRole('heading', { level: 1, name: unique, exact: true }).waitFor();
     await main.getByText(`OrgFS 空间 · /group-${unique}`).waitFor();
-    assert.deepEqual(await orgTabNames(page), ['概览', '成员', '子组织', '机器', '文件', '邀请']);
+    assert.deepEqual(await orgTabNames(page), ['概览', '成员', '子组织', '机器', '文件']);
 
     const members = await tabPanel(page, 'members');
     await members.getByText(account).waitFor();

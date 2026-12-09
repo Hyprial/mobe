@@ -14,12 +14,7 @@ Decisions recorded here instead of inline:
 * The RSA keys are generated once per process; ``keys_provider`` is the
   ``KeysProvider`` a caller passes as ``keys`` (``issuer -> {kid: public key}``).
 * ``seed_home`` writes ``<home>/secrets/login.json`` through the public
-  ``write_identity_credential``; the invite short link and the mint must
-  read the same file.
-* ``short_link_access`` refreshes through the invite short link (step 5 L2:
-  the CLI refresh wrapper is gone) and returns the access token the ``/j``
-  service received as Bearer; ``invite_short_link/support.py`` imports this
-  module, so the import is local to the function.
+  ``write_identity_credential``.
 * ``mint`` builds a fresh ``IdentityCredentialService`` for every call and
   looks the method up at call time, so a missing implementation fails each
   test on its own instead of breaking collection.
@@ -347,19 +342,6 @@ def mint(home: Path, *, issuer: str, keys, uid: str = UID, timeout: float = 10.0
         transport=HttpTransport(),
         timeout=timeout,
     )
-
-
-def short_link_access(issuer: MintingIssuer, home: Path, *, timeout: float = 10.0) -> str | None:
-    """Refresh through the invite short link; the Bearer ``/j`` received, if any."""
-
-    from tests.daemon.identity.invite_short_link.support import JServer, short_link
-
-    with JServer() as j:
-        short_link(home, issuer=issuer.issuer, endpoint=j.endpoint, refresh_timeout=timeout)
-        posted = j.posted()
-    if not posted:
-        return None
-    return posted[0][2]["authorization"].removeprefix("Bearer ")
 
 
 def org_errors():

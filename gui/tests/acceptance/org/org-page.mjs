@@ -26,7 +26,7 @@ function methodOf(url, origin) {
   return /^(org|orgfs)\./.test(method) ? method : null;
 }
 
-export async function withOrgApp({ prefix, mode = 'dev', daemonOptions, seed, scenario }, body) {
+export async function withOrgApp({ prefix, mode = 'dev', daemonOptions, prepare, seed, scenario }, body) {
   await withRoot(prefix, async (root) => {
     let daemon;
     let gui;
@@ -34,6 +34,7 @@ export async function withOrgApp({ prefix, mode = 'dev', daemonOptions, seed, sc
     try {
       await prepareRoot(root);
       if (scenario === undefined) {
+        await prepare?.(root);
         daemon = await startRealDaemon(root, daemonOptions);
         await seed?.(daemon);
         gui = await startActualGui({ root, driver: 'daemon', mode });

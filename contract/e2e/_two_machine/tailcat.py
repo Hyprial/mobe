@@ -91,7 +91,7 @@ def join_diagnostic(value, invite: str) -> dict:
             if isinstance(secret, str) and secret:
                 raw = raw.replace(secret, "[redacted-invite]")
         raw = re.sub(r'''(?:https?|mobe)://[^\s<>'"\\]+''', "[redacted-link]", raw, flags=re.IGNORECASE)
-        raw = re.sub(r"\b(?:v[12]\.[A-Za-z0-9_.=-]+|Bearer\s+[A-Za-z0-9._~+/-]+=*)", "[redacted-token]", raw, flags=re.IGNORECASE)
+        raw = re.sub(r"\b(?:(?:v[123]\.|mobe-invite:v3:)[A-Za-z0-9_.=-]+|Bearer\s+[A-Za-z0-9._~+/-]+=*)", "[redacted-token]", raw, flags=re.IGNORECASE)
         raw = re.sub(r'''(?i)\b((?:access[_-]?)?token|secret|password|credential|private[_-]?key|authorization)\b["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}\]]+)''', r"\1=[redacted]", raw)
         raw = re.sub(r"\b[A-Za-z0-9_-]{40,}\b", "[redacted-opaque]", raw)
         return raw[:limit]
@@ -167,9 +167,9 @@ def assert_endpoints(ports, node: str, value: dict[str, object]) -> None:
 
 def invite_owner(ports, node: str, space_id: str, owner: str) -> None:
     org = ports._ORG_NAMES[space_id]
-    value = ports.exec_json(node, "org", "invite", org, "--user", owner)
+    value = ports.exec_json(node, "org", "invite", org)
     link = value.get("link")
-    if not isinstance(link, str) or not link.startswith("mobe://join#v2."):
+    if not isinstance(link, str) or not link.startswith("mobe://join#v3."):
         raise AssertionError(f"{node} org invite returned no usable link")
     ports._INVITES[(space_id, owner)] = link
 

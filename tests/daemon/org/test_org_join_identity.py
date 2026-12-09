@@ -31,9 +31,10 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
-from mobe.identity import DeviceRecord, read_device_record, write_device_record
+from mobe.identity import DeviceRecord, HomeBinding, read_device_record, write_device_record, write_settings_identity
 from mobe.kernel import ActorCell, ActorState, AdmissionResult, DaemonRequestError, secure_private_directory
 from mobe.core.app.daemon_wiring import daemon_dependencies
+from tests.daemon.cells.runtime.cell_runtime_support import uid_for
 from tests.support.tailnet_membership import FakeMembershipSidecar, key
 from tests.support.tailnet_daemon import bind_runtime
 
@@ -109,7 +110,8 @@ class _Org:
         created = self.service.create(ORG)
         self.space_id = created["spaceId"]
         self.acl_space_id = created["aclSpaceId"]
-        self.link = self.service.invite(ORG, INVITEE)["link"]
+        self.membership.grant_spaces_on_redeem(self.runtime.facade)
+        self.link = self.service.invite(ORG)["link"]
         for mesh in self.runtime._meshes.values():
             mesh.announce()
 
@@ -151,24 +153,22 @@ def _joiner(tmp_path: Path, org: _Org, author: str, node_id: str) -> tuple[Any, 
     return (runtime, service), puts
 
 
-def test_another_identity_holding_the_invitees_link_is_refused(tmp_path: Path) -> None:
+def test_second_device_cannot_join_after_first_device_redeems(tmp_path: Path) -> None:
     org = _Org(tmp_path)
-    (runtime, service), puts = _joiner(tmp_path, org, OTHER, "node-y")
+    (first_runtime, first), _ = _joiner(tmp_path, org, INVITEE, "node-x")
+    (other_runtime, other), puts = _joiner(tmp_path, org, OTHER, "node-y")
     try:
+        assert first.execute(org.link)["org"] == ORG
         before = org.member_users()
-
         with pytest.raises(OrgNetworkError) as refused:
-            service.execute(org.link)
-
-        assert refused.value.code == "INVITE_INVALID"
-        held = {space.space_id for space in runtime.facade.spaces()}
-        assert held.isdisjoint({org.space_id, org.acl_space_id})
+            other.execute(org.link)
+        assert refused.value.code == "INVITE_CONSUMED"
         assert org.member_users() == before
-        assert all(f"user:{OTHER}" not in users for users in before.values())
         assert OTHER not in org.device_owners()
         assert [key for key in puts if "/log/" in key] == []
     finally:
-        runtime.close()
+        other_runtime.close()
+        first_runtime.close()
         org.runtime.close()
 
 
@@ -207,6 +207,8 @@ def _assert_first_join(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_daemon_application,
     *, reconcile_during_replay: bool = False,
 ) -> None:
+    monkeypatch.delenv("MOBE_OWNER", raising=False)
+    monkeypatch.delenv("MOBE_USER_ID", raising=False)
     bus = _Bus()
     authority = FakeMembershipSidecar(owner=OWNER, device_id="node-owner", now_ms=None)
     member = authority.for_device(INVITEE, "node-x")
@@ -215,10 +217,16 @@ def _assert_first_join(
     def assemble(sidecar: FakeMembershipSidecar) -> DaemonApplication:
         node_id, owner = sidecar.local["deviceId"], sidecar.local["owner"]
         home = _home(tmp_path / node_id, owner, node_id)
+        user_id = uid_for(f"user:{owner}")
+        issuer = "https://issuer.invalid"
+        write_settings_identity(owner, mode="oidc", issuer=issuer, user_id=user_id,
+                                home_account=HomeBinding(issuer, user_id, owner), environ={}, mobe_home=home)
         ipc.address_path(home).write_text(sidecar.local["address"], encoding="utf-8")
         app = own_daemon_application(DaemonApplication(
             state_dir=home / "state", socket_path=home / "daemon.sock",
-            mobe_home=home, node_id=node_id, owner=owner, **daemon_dependencies(),
+            mobe_home=home, node_id=node_id,
+            owner=owner if reconcile_during_replay and sidecar is member else None,
+            **daemon_dependencies(),
         ))
         monkeypatch.setattr(app, "_forwarding_supervisor", SimpleNamespace(
             membership_request=sidecar.membership_request, endpoints=lambda: None,
@@ -233,18 +241,21 @@ def _assert_first_join(
         return app
 
     inviter, invitee = assemble(authority), assemble(member)
+    authority.set_member_admission_source(lambda data: inviter._admit_org_member(
+        data["tailnetId"], data["spaceId"], data["inviteId"], data["owner"], data["deviceId"], data["peer"],
+    ))
     inviter_runtime = inviter._require_orgfs_runtime()
     invitee_fs = invitee._require_orgfs_runtime().facade
     assert not invitee_fs.spaces()
     created = METHOD_REGISTRY.invoke(inviter, "org.create", {"org": ORG})
-    link = METHOD_REGISTRY.invoke(inviter, "org.invite", {"org": ORG, "user": INVITEE})["link"]
+    link = METHOD_REGISTRY.invoke(inviter, "org.invite", {"org": ORG})["link"]
     for mesh in inviter_runtime._meshes.values():
         mesh.announce()
 
     params = {"link": link}
-    with pytest.raises(DaemonRequestError) as wrong_recipient:
+    with pytest.raises(DaemonRequestError) as existing_member:
         METHOD_REGISTRY.invoke(inviter, "org.join", params)
-    assert (wrong_recipient.value.code, wrong_recipient.value.data) == ("INVITE_INVALID", None)
+    assert (existing_member.value.code, existing_member.value.data) == ("MEMBER_CONFLICT", None)
 
     device = read_device_record(invitee.mobe_home)
     assert device is not None

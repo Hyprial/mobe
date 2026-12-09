@@ -195,17 +195,3 @@ def test_daemon_worker_uses_route_and_granted_key_over_deployment_default(store)
     assert environment["MOBE_OPENAI_BASE_URL"] == "https://model.example/v1"
     assert environment["DEEPSEEK_API_KEY"] == "synthetic-new"
     assert launch.grants == (("model", 1),)
-
-
-@pytest.mark.parametrize("grant_first", [False, True])
-def test_interactive_consumer_refuses_configured_user_grant(store, grant_first):
-    from mobe.core.app.application.actors.agents_admin.provider_credential import materialize_agent_secret_environment
-
-    registry, resolver = store
-    if grant_first:
-        grant(registry)
-    configure(resolver, value="synthetic-new")
-    if not grant_first:
-        grant(registry)
-    with pytest.raises(SecretResolutionError, match="route-unsupported"):
-        materialize_agent_secret_environment(registry=registry, actor="worker")

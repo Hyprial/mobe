@@ -1,4 +1,10 @@
-"""Status IPC reads are inert projections, even when network owners stall."""
+"""Status IPC reads are inert projections, even when network owners stall.
+
+S9 layer F (2026-12-09) deleted both cleanup paths the removed
+``test_status_reads_do_not_cleanup_or_mutate_routes`` guarded
+(``_clean_dead_interactive_sessions`` and ``_expire_stale_channel_routes``);
+with no such method left, the guard could only pass vacuously.
+"""
 
 from __future__ import annotations
 
@@ -123,24 +129,6 @@ def test_stalled_presence_evidence_ages_from_online_to_stale_then_unknown(
     assert removed["remote-node"]["observedAtMs"] == 12_002
     assert removed["remote-node"]["ageMs"] == 0
     assert removed["remote-node"]["stale"] is False
-
-
-def test_status_reads_do_not_cleanup_or_mutate_routes(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    app = application(tmp_path)
-
-    def unexpected(*_args, **_kwargs):  # type: ignore[no-untyped-def]
-        raise AssertionError("an observational status read attempted cleanup")
-
-    monkeypatch.setattr(
-        app, "_clean_dead_interactive_sessions", unexpected, raising=False
-    )
-    monkeypatch.setattr(app, "_expire_stale_channel_routes", unexpected)
-
-    app.handle("ps", {})
-    app.handle("targets", {})
-    app.handle("hosts", {})
 
 
 def test_refresh_settlement_publishes_new_endpoint_evidence(tmp_path) -> None:

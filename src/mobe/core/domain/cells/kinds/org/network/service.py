@@ -31,7 +31,6 @@ from typing import Any
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
 from mobe.core.domain.cells.kinds.org.network.binding import (
-    INVITE_SPACE_MODES,
     await_org_join_bodies,
     find_org_space,
     require_org_acl_space,
@@ -362,13 +361,12 @@ class OrgNetworkService(TailnetLifecycle):
                     repaired.append(self.create(str(candidate["org"])))
         return {"apply": apply, "candidates": candidates, "repaired": repaired}
 
-    def invite(self, org: str, user: str) -> dict[str, Any]:
-        """Invite one user and return the encoded one-time link (§2.4)."""
+    def invite(self, org: str) -> dict[str, Any]:
+        """Issue a one-time organization link valid for at most one hour."""
         if self._network_isolated:
             raise OrgNetworkError(
                 "MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable."
             )
-        member_uri = _canonical_member_uri(user)
         self._require_allows(
             org=org, action=ACTION_INVITE, resource=RESOURCE_ORG_MEMBERS
         )
@@ -386,26 +384,21 @@ class OrgNetworkService(TailnetLifecycle):
         sub_parent, _ = sub_org_binding(self._fs, self._home, org, space_id=space.space_id)
         if sub_parent is not None:
             sub_ctx = walk_parent_chain(
-                self, child_org=org, parent_org=sub_parent, member_uri=member_uri
+                self, child_org=org, parent_org=sub_parent
             )
             tailnet_id = sub_ctx.tailnet_id
         else:
             tailnet_id = space.space_id
+        issued_at = self._now()
+        expiry = issued_at + timedelta(seconds=min(3600, self._invite_ttl_seconds))
         tailnet_invite = self._tailnet_call('invite-create', {
             'operationId': uuid.uuid4().hex, 'tailnetId': tailnet_id,
-            'owner': member_uri.removeprefix('user:'),
-            'expiresAtMs': int((self._now().timestamp() + min(3600, self._invite_ttl_seconds)) * 1000),
+            'spaceId': space.space_id, 'expiresAtMs': int(expiry.timestamp() * 1000),
         })['invite']
-        member = self._fs.invite(space.space_id, member_uri, INVITE_SPACE_MODES["directory"])
-        acl_member = self._fs.invite(acl_space.space_id, member_uri, INVITE_SPACE_MODES["acl"])
         steps = default_bootstrap()
         workflow_yaml = bootstrap_yaml(steps)
         token = self._new_token()
-        expires_at = (
-            (self._now() + timedelta(seconds=self._invite_ttl_seconds))
-            .isoformat()
-            .replace("+00:00", "Z")
-        )
+        expires_at = expiry.isoformat().replace("+00:00", "Z")
         link = InviteLink(
             org=org,
             space_id=space.space_id,
@@ -427,39 +420,28 @@ class OrgNetworkService(TailnetLifecycle):
             token_id,
             {
                 "org": org,
-                "user": user,
+                "inviteId": tailnet_invite["inviteId"],
                 "inviter": record.owner,
                 "inviterDevice": record.device_id,
                 "tokenDigest": token_id,
                 "workflowSha256": link.workflow_sha256,
-                "createdAt": self._now().isoformat(),
+                "createdAt": issued_at.isoformat(),
                 "expiresAt": expires_at,
             },
         )
         deep_link = invite_deep_link(link)
         self._log(
-            "info", "org", "org.invite", org=org, user=user, spaceId=space.space_id
+            "info", "org", "org.invite", org=org, spaceId=space.space_id
         )
         return {
             "org": org,
             "spaceId": space.space_id,
             "aclSpaceId": acl_space.space_id,
-            "user": user,
             "link": deep_link,
             "deepLink": deep_link,
             "command": f"mobe org join '{deep_link}'",
             "invite": encode_invite(link),
             "expiresAt": expires_at,
-            "member": {
-                "spaceId": member.space_id,
-                "user": member.user,
-                "mode": member.mode,
-            },
-            "aclMember": {
-                "spaceId": acl_member.space_id,
-                "user": acl_member.user,
-                "mode": acl_member.mode,
-            },
         }
 
     def execute(self, link: str) -> dict[str, Any]:
@@ -482,8 +464,6 @@ class OrgNetworkService(TailnetLifecycle):
             raise OrgNetworkError(
                 ipc_errors.IDENTITY_CONFLICT, "local device does not match the signed-in identity"
             )
-        if not parsed.tailnet or parsed.tailnet["owner"] != self._owner:
-            raise OrgNetworkError("INVITE_INVALID", "invitation is addressed to another user")
         verify_sub_org_join_link(self, parsed)
         try:
             steps = parse_bootstrap_yaml(parsed.workflow_yaml)

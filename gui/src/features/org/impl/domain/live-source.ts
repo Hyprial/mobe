@@ -25,7 +25,8 @@
  *   记录没有发布，界面不得显示“创建成功”。dispatch=unknown 只报结果未知，不自动重试。
  *   2026-11-08：显式 tailnetInitialized=false 且两个发布标志为 null 时，只确认本地
  *   组织创建；发布未尝试，不改写标志，也不将它误报为响应格式未知或引导重复创建。
- * - createInvite 直接返回链接/命令/本地过期时间；链接是凭据，只存在调用方与对话框
+ * - createInvite 直接返回链接/命令/本地过期时间；链接是凭据，只存在调用方与对话框。
+ * - dev 同步期间隐藏旧账号邀请入口；旧表单传入账号时拒绝发出无绑定邀请。
  *   的临时状态里，不写 URL、localStorage、sessionStorage、日志或遥测。
  * - joinByLink 只在 org.join 成功返回后，按真实 steps 顺序回调 onStep，然后 refresh()
  *   让新成员身份进入列表；失败不回调任何步骤，也不把未知结果改写成成功。写操作从不
@@ -347,10 +348,11 @@ function detailFor(
 }
 
 export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAccess): OrgDomainSource {
+  const retiredInviteForm = { code: 'GUI_CAPABILITY_UNAVAILABLE', source: 'org.invite' };
   return {
     initial: { ...UNWIRED_SNAPSHOT, status: 'loading' },
     autoload: true,
-    refusal: (method) => orgMethodRefusal(access, method),
+    refusal: (method) => orgMethodRefusal(access, method) ?? (method === 'createInvite' ? retiredInviteForm : null),
     tabRefusal: (tab) => orgTabRefusal(access, tab),
     provides: orgTabProvided,
     createGateway(store: OrgStore): OrgGateway {
@@ -585,8 +587,9 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           return { kind: 'ok', value: undefined };
         },
         async createInvite(orgId, account) {
+          if (account !== undefined) return { kind: 'unavailable', refusal: retiredInviteForm };
           try {
-            return { kind: 'ok', value: await api.invite(orgId, account) };
+            return { kind: 'ok', value: await api.invite(orgId) };
           } catch (error) {
             if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.inviteUnknown);
             return failed(error);

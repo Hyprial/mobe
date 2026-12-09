@@ -27,7 +27,7 @@ mobe 目前有三个**互相独立、版本空间互不重叠**的协议面。�
 |---|---|---|---|
 | Zenoh 线协议 | Zenoh key-value/pub-sub/queryable | 每个 schema 各自的 `/v1` 后缀(5 个独立家族,互不联动;第 6 个 `mobe-resource-manifest/v1` 已随 IRC codec 于 2026-08-25 整体删除,见 §6) | 跨机器的消息投递、进度事件、状态查询、用户投递 |
 | daemon IPC | 本机 Unix domain socket | 请求信封里的整数字面量 `"version": 1` | CLI/MCP ↔ daemon 的本机控制面(56 个 method) |
-| channel protocol | daemon IPC 之上的 `session.register`/`session.heartbeat` 等 method | `CHANNEL_PROTOCOL_VERSION`(当前 `2`) | 交互式 Claude Code 会话的握手/心跳/租约 |
+| channel protocol | daemon IPC 之上、只经成员 relay 的 `agent.member.carrier.hello` 与 `agent.member.turn.*` | `CHANNEL_PROTOCOL_VERSION`(当前 `2`)与 `channelBuildVersion` | 交互成员载体(Claude Channel、Pi 扩展、交互 Codex 载体)的握手与 turn 上报 |
 
 **MUST**:三者的版本字段永远不共用同一个名字或同一段比较代码。历史上把"channel"一词用在四个不相关的层上已经制造过一次真实的命名事故(PR #264 §1);版本号如果重演同样的模式(比如某天把 daemon IPC 的 `version` 和 channel protocol 的 `channelProtocolVersion` 合并成一个字段),会让"发现协议不兼容"这件事从"读一个整数就知道"退化成"读代码才知道"。
 
@@ -292,11 +292,11 @@ frame as opaque bytes. The full encoded request remains capped at 256 KiB.
 
 `handle(self, method: str, params: JsonObject) -> Any` 是唯一的分发入口,由显式 method 分支和 `agent.*` 二级分发组成。具体数量由代码与静态门禁给出,本文不复制一个会随业务增删而漂移的计数。核心/数据面(挑重点列出,不逐一给参数表——那超出本文档当前这一轮的范围):
 
-- **投递/会话核心**:`message.send`、`message.reply`、`message.status`、`message.ack`、`message.pending.list`、`message.pending.wait`、`outbox.list`、`outbox.prune`、`session.register`、`session.refresh`、`session.heartbeat`、`session.unregister`(后四个即 §4 channel protocol 的载体)。
+- **投递/会话核心**:`message.send`、`message.reply`、`message.status`、`message.ack`、`message.pending.list`、`message.pending.wait`、`outbox.list`、`outbox.prune`。§4 channel protocol 的载体是成员私有的 `agent.member.carrier.hello` 与 `agent.member.turn.*`(`audience` 为 `bound-agent`,不经 HTTP);旧的 `session.register`、`session.register_guarded`、`session.refresh`、`session.heartbeat`、`session.unregister`、`session.turn.*` 已于 S9(2026-12-09)删除,调用得到 `METHOD_NOT_FOUND`,见 `docs/guides/migration-interactive-sessions-retired.md`。
 - **发现/状态**:`ping`、`ps`、`targets`、`hosts`、`top.snapshot`、`identity.whoami`。`ping` 是阶段①的轻量就绪探测(只回进程内已有字段,不碰 desired state/actor/lark);restore 完成前它是唯一随时放行的读方法——重型方法在闸门未开时立即收到 `DAEMON_RESTORING`,不在 listen backlog 里排队(`shutdown` 同属放行集,保证恢复卡死时仍可停)。
-- **外围管理**:`org.publish`/`org.fetch`、`routine.*`、`workflow.*`、`progress.list`、`lifecycle.start`、`down`、`transfer.*`、`adapter.*`、`agent.*`(二级分发)、`upgrade.steps.status`/`upgrade.steps.run`(daemon upgrade/doctor --fix 的共享步骤面)、`shutdown`。已确认无状态且无调用方的 IRC `channel.list/join/part` 空壳随 codec 一并删除。
+- **外围管理**:`org.publish`/`org.fetch`、`routine.*`、`workflow.*`、`progress.list`、`down`、`transfer.*`、`adapter.*`、`agent.*`(二级分发)、`upgrade.steps.status`/`upgrade.steps.run`(daemon upgrade/doctor --fix 的共享步骤面)、`shutdown`。已确认无状态且无调用方的 IRC `channel.list/join/part` 空壳随 codec 一并删除。
 
-**一处值得记录的显式兼容性决策**:`lifecycle.start` 的注释(`application.py:3013-3014`)说明其参数键在 wire 上刻意保留 `"provider"` 这个名字,为的是让新旧 CLI/daemon 组合在双向都能兼容——**这是当前代码里唯一一处显式为"跨版本兼容"写注释的地方**,应该被当成正例:字段名一旦上线,即使内部换了叫法(比如从 provider 改叫 harness),wire 上的 key 名不跟着动,除非走 §5 的破坏性变更流程。
+**一处值得记录的显式兼容性决策(历史)**:已删除的 wire 方法 `lifecycle.start`(受管启动现只经 `agent.start`)曾在注释里说明其参数键在 wire 上刻意保留 `"provider"` 这个名字,为的是让新旧 CLI/daemon 组合在双向都能兼容,应该被当成正例:字段名一旦上线,即使内部换了叫法(比如从 provider 改叫 harness),wire 上的 key 名不跟着动,除非走 §5 的破坏性变更流程。
 
 ### 3.6 版本协商
 
@@ -483,53 +483,29 @@ rollback。未决 submission 存在时须继续使用支持此契约的 worker �
 
 ### 3.8 Agent runtime launch custody（全 actor 改造）
 
-`agent.runtime-launch.acquire` 由 daemon 解析 Agent home。交互式 Codex 调用可带
-`credentialPreflight: true` 与可选 `modelProvider`；原生 OpenAI 路径会在
-runtime-home 物化与 Codex preparer 之前检查有效凭据，并以
-`CODEX_CREDENTIAL_MISSING` 及结构化 `reason/path/remediation` 拒绝。
-新增投影字段 `authorityPrepared: true` 表示目录、配置与工具投影已经由 Agent authority
-准备；原生启动消费者 MUST 只校验这些文件，不得再次在 authority 外改写。
-`launchToken` 是不透明的上下文引用，不暴露 entity/resource token，也不代表
-进程已经启动。`notices` 是非秘密的类型化操作员通知数组；例如
-`CODEX_CUSTOM_PROVIDER_AUTH_BACKUP` 必须携带 Agent、说明和 Agent 私有 state 下的
-备份绝对路径，不得携带凭据内容。旧的 legacy 投影不带此授权边界，沿用原有启动路径。
+启动租约是 daemon 内部机制，没有外部 IPC method。`agent.runtime-launch.acquire`、
+`.custody` 与 `.release` 及其响应里的明文 `secretEnvironment` 已随 CLI 前台启动一起删除
+（hc 终端后端计划 S9 D 项，2026-12-09 负责人裁定）：`mobe agent start` 只发 `agent.start`，
+交互成员由 daemon 在受管终端里启动，headless worker 与终端连接器在 daemon 进程内取得并释放租约。
+旧客户端调用这三个 method 得到 `METHOD_NOT_FOUND`。
 
-| method | params | 成功响应（除 `ok` 外） |
-|---|---|---|
-| `agent.runtime-launch.acquire` 准备前台启动 | `launch`（`name`、`harness`、可选 `cwd`、`modelProvider`、`credentialPreflight`） | `projection`。daemon 按身份代次准备 home，为 P2 生成启动令牌，为 legacy 提供 receipt 路径。此时没有活动租约，准备阶段丢失回执可以重新准备。 |
-| `agent.runtime-launch.acquire` 取得启动租约 | 必选 `launchToken`；可选 `operationId`（调用方 SHOULD 预先生成并保留） | `operationId`, `actor`, `leaseToken`, `expiresAtMs: null`, `secretEnvironment`, `secretGrants` |
-| `agent.runtime-launch.custody` | 可选 `operationId` 过滤条件 | `custody`: `{operationId, actor, leaseToken}` 数组 |
-| `agent.runtime-launch.release` | 必选原 acquire 的 `operationId` 和 `leaseToken` | `actor`, `leaseToken`, `released` |
+daemon 内部的语义不变。daemon 解析 Agent home；投影字段 `authorityPrepared: true`
+表示目录、配置与工具投影已经由 Agent authority 准备，原生启动消费者 MUST 只校验这些文件，
+不得再次在 authority 外改写。`launchToken` 是不透明的上下文引用，不暴露 entity/resource
+token，也不代表进程已经启动。
 
-`secretEnvironment` 是唯一允许凭据值跨越 Agent runtime IPC 的响应字段：daemon
-在 incarnation 与 grant revision 都通过 acquire fence 后解析完整 grant inventory，CLI
-仅将该映射合入该 lease 下启动的 child environment。该值不进入
-准备阶段 projection、custody/recovery 视图、argv、CLI 自身环境、日志或持久化状态；
-`secretGrants` 仅包含 `[grantId, revision]` 非秘密元数据。旧 daemon 缺少字段时 CLI
-按空映射处理。
-
-启动方 MUST 在原生 spawn 前 acquire，并在受保护调用结束后释放精确的
+启动方 MUST 在原生 spawn 前取得租约，并在受保护调用结束后释放精确的
 operation/lease 对。Agent 在提交 lease 前重新确认 entity 与 home resource
 身份；旧上下文以 `AGENT_RUNTIME_CONTEXT_STALE` 拒绝，不能用于重建已撤销的
-目录。活动 lease 阻止 destroy/cleanup，报 `AGENT_LAUNCH_IN_PROGRESS`。
-原生调用可能超过 IPC 等待时间；等待超时 MUST NOT 被当作取消或再次 acquire
-的依据。上下文保护范围由消费者决定：spawn 保护围绕实际 spawn；认证 helper
-保护覆盖完整 helper 调用及其写盘、回调和进程清理。
+目录；租约未取得以 `AGENT_RUNTIME_LAUNCH_NOT_ACQUIRED` 拒绝。活动 lease 阻止
+destroy/cleanup，报 `AGENT_LAUNCH_IN_PROGRESS`。上下文保护范围由消费者决定：
+spawn 保护围绕实际 spawn；认证 helper 保护覆盖完整 helper 调用及其写盘、回调和进程清理。
 
-release 的 operation/lease 不匹配时以 `AGENT_RUNTIME_LAUNCH_MISMATCH`
-拒绝，并保留两者的活动归属。已释放的 lease 可重复释放。acquire 响应丢失时，
-调用方可用原 `operationId` 查询 custody，确认原生工作已结束或没有开始后，
-显式释放查询得到的精确对；查询本身不取消或重新派发任何工作。
-
-活动 lease 不按时间过期，`expiresAtMs: null` MUST NOT 被解释成默认 TTL。
-实现保留至显式释放，最多 64 个活动 lease；上下文表最多 1024 项，仅未消费
-的 offer 可按 LRU 淘汰。已消费上下文为 reconnect 保留，容量耗尽时明确拒绝
-新准备，不撤销正在使用的上下文。关闭必须保留未完成的 lease、相关事件与
-registry，返回未完成并允许重试。
-
-custody 是 daemon 当前进程内的归属投影，不是持久化的原生进程终止证明。
-daemon 意外丢失后，查询为空也不能证明此前的原生工作已经取消；需要独立的
-进程身份/孤儿进程恢复证据。上述新增 method 不改变 IPC 信封版本。
+活动 lease 不按时间过期。实现保留至显式释放，最多 64 个活动 lease；上下文表最多
+1024 项，仅未消费的 offer 可按 LRU 淘汰。已消费上下文为 reconnect 保留，容量耗尽时
+明确拒绝新准备，不撤销正在使用的上下文。关闭必须保留未完成的 lease、相关事件与
+registry，返回未完成并允许重试。custody 是 daemon 当前进程内的归属投影，不是持久化的
+原生进程终止证明；daemon 意外丢失后需要独立的进程身份/孤儿进程恢复证据。
 
 ### 3.9 IPC CPU 归因（全 actor 改造）
 
@@ -604,94 +580,54 @@ owner：`runtime` 块加上原六组计量各自归到其 owner 名下（`sessio
 清理必须等同一操作的结算，不能用新请求失败推断旧请求未执行。该错误码由
 `mobe.error.codes` 注册并冻结。
 
-## 4. Channel protocol(交互式会话)
+## 4. Channel protocol(交互成员载体)
+
+S9(2026-12-09)起交互 agent 只由 daemon 以成员终端启动,载体只经成员 relay 上报。旧的自登记协议(`session.register` 握手、`session.refresh` 重连、`session.heartbeat` 租约心跳、`channelLeaseToken`/`channel_lease_digest`、`InteractiveSession` 记录)整体删除;本节只写现行协议。旧协议的字段级描述见本文 git 历史与 `docs/guides/migration-interactive-sessions-retired.md`。
 
 ### 4.1 版本常量
 
-`CHANNEL_PROTOCOL_VERSION`,定义于 `src/mobe/contracts/channel.py:9`,当前值 `2`(纯 `int`,非字符串非 semver;显式排除 `bool`,见 `channel.py:34-35` 与 `application.py:5416-5423`)。历史:`1`(2026-08-11,`de5846a`)→`2`(2026-08-13,`929a8fe`,"fix(mcp): expire dead channel registrations")。docstring 原文(`channel.py:7-8`):*"Increment only when the registration/status telemetry contract changes in a way that operators must distinguish from an already-running stdio child."*——即这是一个"运维需要区分新旧运行实例"时才递增的粗粒度世代标记,不是逐字段协商的 wire 版本号。
+`CHANNEL_PROTOCOL_VERSION` 定义于 `src/mobe/kernel/impl/contracts/channels/channel.py`,当前值 `2`(纯 `int`,显式排除 `bool`)。它是"运维需要区分新旧运行实例"时才递增的粗粒度世代标记,不是逐字段协商的 wire 版本号。与它并列的 `channelBuildVersion` 是载体进程自身的包版本(`safe_channel_build_version` 限定为短版本 token)。
 
 ### 4.2 握手序列
 
-没有独立的"版本协商" RPC——协议版本是塞在 `session.register` 请求参数里的一个字段,注册一次,定终身(见 §4.3)。完整时序:
+没有独立的版本协商 RPC。载体每次握手都发 `agent.member.carrier.hello`(参数:成员身份 `actor`/`member`/`sessionRef`、`producerEpoch`、`channelBuildVersion`、`channelProtocolVersion`、`capabilities`),应答 `{daemonEpoch, ready, refreshRequired}`。
 
-1. MCP 传输层握手(与本节协议版本无关,见 §4.6):`_install_legacy_discover_handler`(`mcp/channel.py:204-230`)固定应答 `HANDSHAKE_PROTOCOL_VERSIONS`,让 Claude Code 继续走 stdio 主动通知路径(注释指明这是 CC ≥2.1.227 的 E2E-008/#94 修复)。
-2. `notifications/initialized` 触发后(`:1131-1136`),`adapter.start()` 被调用恰好一次(`:573-577`)。
-3. `ClaudeChannelAdapter.start()`(`:293-318`)发出注册 RPC:
+1. 载体启动时(Claude Channel 在 MCP `notifications/initialized` 之后)发第一次 hello;Claude Channel 与交互 Codex 载体此后按 `CHANNEL_HEARTBEAT_INTERVAL_SECONDS` 的节奏重复 hello,失联重连也只是再发 hello。
+2. `ready` 为真时载体按 `refreshRequired` 补一次 turn 刷新(`agent.member.turn.refresh`,见 `contract/daemon-lifecycle/interactive-turn-refresh.md`)。
+3. 收件仍走 `message.pending.list` 与门铃 `message.pending.wait`:参数 `knownMessageIds` 为上一次列表看到的消息 id;daemon 在出现未见过的待处理消息或系统通知时立即返回 `changed: true`,否则最多保持 5 秒(`MESSAGE_WAIT_HOLD_SECONDS`)后返回 `changed: false`。它只读,不消费通知、不提交 custody;`held: false`、任何错误或 `METHOD_NOT_FOUND` 都回退到固定间隔轮询。
 
-   ```python
-   method="session.register",
-   params={
-       "cwd": self.cwd, "command": list(self.command),
-       "source": "claude-channel", "runtime": RuntimeKind.CLAUDE_INTERACTIVE,
-       "channelConfirmed": True,
-       "channelBuildVersion": __version__,
-       "channelProtocolVersion": CHANNEL_PROTOCOL_VERSION,
-       "ownerFence": self.owner_fence,
-       "channelLeaseToken": self._lease_token,
-       ...
-   }
-   ```
-   (`mcp/channel.py:294-315`)——`channelProtocolVersion` 就是发起方进程当前内存里的常量值,**握手内容仅此一次,后续 `session.refresh`/`session.heartbeat` 都不再携带它**(只带 `channelLeaseToken`,`:392-398,416-421`)。
-4. 服务端 `session.register`(`application.py:2155-2278`)构造 `InteractiveSession`,计算 `channel_lease_digest`(见 §4.3),做 last-writer-wins 的 actor 绑定(`_bind_agent`,`:2205-2218`),持久化,返回 `daemonEpoch`(`:2267`)。
-5. `adapter.start()` 立即做一次 `poll_once()`(`message.pending.list`,`:318`)。
-6. 两条常驻循环随后并行启动(`:659-674`):`_run_channel_poll_loop`(消息轮询,失联时用 `session.refresh` 重连)与 `_run_channel_heartbeat_loop`(心跳,见 §4.4)。
-7. 轮询循环每轮干净结束后调用 `message.pending.wait`(门铃,2026-10-05):参数 `knownMessageIds` 为上一次 `message.pending.list` 看到的消息 id;daemon 在出现未见过的待处理消息或系统通知时立即返回 `changed: true`,否则最多保持 5 秒(`MESSAGE_WAIT_HOLD_SECONDS`)后返回 `changed: false`。它只读,不消费通知、不提交 custody。`held: true` 表示 daemon 确实等了,循环据此立即进入下一轮 `message.pending.list`;`held: false`(等待名额满)、任何错误或旧 daemon 的 `METHOD_NOT_FOUND`(只探测一次)都回退到原来的固定间隔轮询,门铃只决定下一次轮询**何时**发生,不决定**是否**发生。
+### 4.3 版本判定
 
-### 4.3 "握手时代钉版本"的确切机制
+判定在每次 hello 时现算,不冻结:`ready` 当且仅当 `channelBuildVersion` 等于 daemon 的包版本且 `channelProtocolVersion` 等于 daemon 的 `CHANNEL_PROTOCOL_VERSION`。daemon 升级后同一载体的下一次 hello 就会得到新结论。
 
-**不是**"每次心跳都比对版本"。它是注册时的一次性闸门,结果被冻结进 desired-state,整个会话生命周期内不再重算。
+另有一个**展示用途**的读取:`channel_generation()` 把一对版本值分类为 `"current"`/`"legacy_or_unknown"`,只供 `doctor` 的 `mcp-channel-generation` 检查读取 `ps.interactiveSessions[]`;该数组按负责人 F 裁定保留且恒为 `[]`,所以这一检查现在不再报告任何内容。**MUST**(文档纪律):提到"版本匹配"时说清楚是 hello 的 `ready` 判定还是展示标签。
 
-核心函数 `_channel_lease_digest_for_registration`(`application.py:5443-5458`):
+### 4.4 节奏常量
 
-```python
-def _channel_lease_digest_for_registration(
-    *, source: str, protocol_version: int | None, token: object
-) -> str | None:
-    if source != "claude-channel":
-        return None
-    if protocol_version != CHANNEL_PROTOCOL_VERSION:
-        # Protocol-v1 and older registrations remain readable and routable, but
-        # cannot claim lease-backed operational liveness.
-        return None
-    lease = _channel_lease_token(token)
-    return hashlib.sha256(lease.encode()).hexdigest()
-```
+全部定义于 `src/mobe/kernel/impl/contracts/channels/channel.py`:
 
-- `protocol_version` 是**客户端注册时**发来的值;`CHANNEL_PROTOCOL_VERSION` 是**服务端此刻正在跑的**常量值——两者在注册这一瞬间比较一次。
-- 匹配 → 计算租约 token 的 SHA-256 摘要,存进 `InteractiveSession.channel_lease_digest`(`desired_state.py:146`),解锁"租约支持的存活证明"。
-- 不匹配 → `channel_lease_digest` 终生为 `None`——会话依然注册成功、依然可路由,但后续每个依赖 `channel_lease_digest is not None` 的判定(心跳续约 `:2344-2345`、refresh 续约 `:2306-2307`、`_channel_alive`、`_expire_stale_channel_routes`、`_interactive_session_status`)都会把它当作"活性未经证实",而不是"存活"。
-- **这个判定不会被重新评估**:`session.heartbeat`/`session.refresh` 只做租约 token 的 HMAC 比对(`_verify_channel_lease`,`:5461-5473`),**不重读 `CHANNEL_PROTOCOL_VERSION`,不重比 `protocol_version`**。也就是说这个"代钉"结果连 daemon 重启都能扛过去——重连走的是 `session.refresh`(明确不是 `session.register`,`mcp/channel.py:544-548` docstring 原文:"child uses `session.refresh` ... rather than invoking last-writer-wins registration")。
-- 另有一个**语义完全不同、容易与上面混淆**的读取路径:`channel_generation()`(`contracts/channel.py:27-39`)——每次查状态(`mobe daemon status`)时**现算**,拿存的 `channel_protocol_version` 和服务端**此刻**的 `CHANNEL_PROTOCOL_VERSION` 比,得到 `"current"`/`"legacy_or_unknown"` 标签,纯展示用途,不影响任何实际行为。**MUST**(文档纪律,非代码变更):后续任何人读代码/写文档提到"版本匹配"时,必须说清楚是在说"注册时冻结的 lease 判定"还是"每次查询现算的展示标签"——这两者当前容易被混为一谈,已经是一个潜在的措辞漂移点。
-
-### 4.4 心跳/存活常量
-
-全部定义于 `contracts/channel.py:13-17`:
-
-| 常量 | 值 | 含义 |
+| 常量 | 值 | 现行用途 |
 |---|---|---|
-| `CHANNEL_HEARTBEAT_INTERVAL_SECONDS` | `1.0` | 客户端 `session.heartbeat` 循环周期 |
-| `CHANNEL_HEARTBEAT_MISS_BUDGET` | `6` | 容忍的连续丢失心跳数 |
-| `CHANNEL_LIVENESS_TTL_SECONDS` | `6.0`(= 上两者相乘) | daemon 侧判定"最近观测到过"的最大时间窗 |
+| `CHANNEL_HEARTBEAT_INTERVAL_SECONDS` | `1.0` | 载体重复 hello 的节奏(Claude Channel 与交互 Codex 载体) |
+| `CHANNEL_HEARTBEAT_MISS_BUDGET` | `6` | 只参与下一行的乘积 |
+| `CHANNEL_LIVENESS_TTL_SECONDS` | `6.0`(= 上两者相乘) | 作为已退役 session ref 保留期的单位(`RETIRED_SESSION_REF_RETENTION_MS`) |
 
-注释原文(`channel.py:10-12`):*"Heartbeat cadence is deliberately independent from message polling and stdio notification delivery. The same-OS-user boundary is trusted: this lease is an operational misuse fence, not a hostile-local authentication mechanism."*——**这条边界假设(同 OS 用户即信任)与 §3.1 daemon IPC 的 `0o600` socket 权限是同一个信任模型,两处应该保持一致,不要有一处收紧却没有同步另一处**。
+同 OS 用户即信任的边界假设与 §3.1 daemon IPC 的 `0o600` socket 权限是同一个信任模型;成员 relay 另在 daemon 侧核对对端进程属于该成员。
 
 ### 4.5 失败模式
 
-- **注册时版本不匹配**:不拒绝注册,只是 `channel_lease_digest=None`(见 §4.3)——`channelLiveness: "unverified"`。**没有硬错误**。
-- **心跳超时/过期**:`_channel_alive` 判 `False`;`_expire_stale_channel_routes`(`ps` method 触发,`:1808`)主动拆除该 actor 的路由;persisted `InteractiveSession` 记录不删除,后续 refresh/heartbeat 可复活。
-- **被顶替(superseded)**:同一 actor 的更新会话注册后,旧会话的轮询/心跳循环永久静默退出(`mcp/channel.py:593-605,636-640`),**不重新注册**——docstring 明说这是刻意的"防抢跑"设计。这是唯一的终态、不可重试判定。
-- **daemon 世代不匹配**:心跳先于 refresh 证明当前 epoch → `DaemonRequestError("STALE_DAEMON_GENERATION", ...)`(`:2346-2351`),要求先 `session.refresh`。
-- **租约 token 无效/缺失**:`_verify_channel_lease` 报 `INVALID_CHANNEL_LEASE`(HMAC 不匹配)或 `CHANNEL_LIVENESS_UNAVAILABLE`(会话本无 digest)。
-
-**总结一句**:`channelProtocolVersion` 不匹配从来不是硬拒绝,只会降级活性证明能力——这一点在写迁移/升级预案时必须准确引用,不能简单说成"版本不对就连不上"。
+- **版本不符**:hello 应答 `ready: false`,不报错;此后该 producer 的 turn 上报与 turn 刷新被拒为 `STALE_SESSION`("Carrier handshake required")。Claude Channel 以 `MCP_CHANNEL_STALE` 拒绝自身工具调用(见 `contract/wire/mcp-channel-stale.md`);Pi 扩展与交互 Codex 载体把它当作握手失败、停止上报。
+- **被顶替**:同一成员 launch 的新 producer 握手后,旧 producer 得到 `SESSION_SUPERSEDED`;成员重新启动(`member-relaunched`)或 agent 被销毁后,旧 session ref 同样得到 `SESSION_SUPERSEDED`。这是终态,载体静默退出、不重试。
+- **sessionRef 不是成员当前服务的 ref**:`STALE_SESSION`。
+- **daemon 世代不符**:turn 边界上报带的 `daemonEpoch` 不是当前代次 → `STALE_SESSION`("Confirm current daemon generation"),载体先重新 hello;turn 刷新带旧代次 → 不报错,应答 `applied: false`、原因 `stale_daemon_epoch`。
 
 ### 4.6 与另外两个协议面的关系
 
-已核实**没有任何代码同时读取/比较 channel protocol 版本、daemon IPC `version`、zenoh schema 版本中的两个以上**——三者是完全独立的版本空间(见 §1 的总表)。`session.register` 等 method 本身是**装在** daemon IPC 信封里的 `method`/`params`,但信封的 `version:1` 和载荷里的 `channelProtocolVersion` 从未互相引用。
+没有任何代码同时读取/比较 channel protocol 版本、daemon IPC `version`、zenoh schema 版本中的两个以上——三者是完全独立的版本空间(见 §1 的总表)。`agent.member.carrier.hello` 本身是装在 daemon IPC 信封里的 `method`/`params`,但信封的 `version:1` 与载荷里的 `channelProtocolVersion` 从未互相引用。
 
 ### 4.7 稳定性
 
-`contracts/channel.py` 最后改动 2026-08-13(`929a8fe`),写作本文档时(2026-08-24)**11 天未变**,相对已经沉淀。`mcp/channel.py` 本身仍在活跃变动(最近一次 2026-08-20,`a645710`,tmux 分离会话的 owner-fence 特性),但改动集中在 owner-fence/进程身份识别逻辑,**没有触碰 `CHANNEL_PROTOCOL_VERSION` 本身或 §4.3 的代钉逻辑**。**标签:MODERATELY STABLE**(版本常量和代钉机制稳定;宿主模块仍在演进,但演进没有波及本节描述的握手/代钉契约)。
+本节于 2026-12-09 随 S9 重写。`CHANNEL_PROTOCOL_VERSION` 自 2026-08-13 起未变;成员握手方法的 schema 由 `src/mobe/core/edge/api/request_catalog/agent/member/` 声明。**标签:MODERATELY STABLE**(版本常量稳定;成员协议为 S5–S9 新建,仍可能随 turn 上报能力扩展)。
 
 ---
 

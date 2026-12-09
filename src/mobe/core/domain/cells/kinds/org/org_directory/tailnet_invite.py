@@ -1,4 +1,4 @@
-"""Closed InviteV2 payload validation; no transport or OrgFS dependencies."""
+"""Closed InviteV3 payload validation; no transport or OrgFS dependencies."""
 from __future__ import annotations
 
 import re
@@ -6,7 +6,7 @@ from collections.abc import Mapping
 
 KEY = re.compile(r'nodekey:[0-9a-f]{64}\Z')
 AUTHORITY_FIELDS = {'owner', 'deviceId', 'masterPublic', 'serverPublic', 'address', 'controlPort'}
-INVITE_FIELDS = {'version', 'tailnetId', 'authority', 'inviteId', 'token', 'owner', 'expiresAtMs'}
+INVITE_FIELDS = {'version', 'tailnetId', 'authority', 'inviteId', 'token', 'expiresAtMs'}
 
 
 def validate_tailnet_invite(
@@ -14,9 +14,9 @@ def validate_tailnet_invite(
 ) -> dict:
     if not isinstance(value, Mapping) or set(value) != INVITE_FIELDS:
         raise ValueError('tailnet invitation fields are invalid')
-    if type(value['version']) is not int or value['version'] != 2:
-        raise ValueError('tailnet invitation version must be 2')
-    for field in ('tailnetId', 'inviteId', 'owner'):
+    if type(value['version']) is not int or value['version'] != 3:
+        raise ValueError('tailnet invitation version must be 3')
+    for field in ('tailnetId', 'inviteId'):
         text = value[field]
         if not isinstance(text, str) or not text or len(text.encode()) > 1024:
             raise ValueError('tailnet invitation identity is invalid')

@@ -1,16 +1,21 @@
+"""One typed route owner: no parallel route maps or effect constructors.
+
+Decision (S9-A, 2026-12-08): the session-owner lease case drove
+``session.register``/``heartbeat``/``unregister`` and was deleted with them.
+
+Decision (S9 layer F, 2026-12-09): interactive-session routes are deleted.
+The protected helper set keeps only the persona route helpers that still
+exist, and with no interactive route replay left the startup case pins only
+that the production start creates one session route owner.
+"""
+
 from __future__ import annotations
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 import ast
 from pathlib import Path
-from types import SimpleNamespace
 
-import pytest
-
-from mobe.kernel import DaemonRequestError
 from mobe.core.app.application import DaemonApplication
-from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTransport
-from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.daemon.startup.test_startup_event_reconciliation import _native_application_source
 
 
@@ -53,13 +58,7 @@ def test_agent_and_session_helpers_only_call_typed_route_client() -> None:
     protected = {
         "_declare_persona_route",
         "_drop_persona_route",
-        "_ensure_interactive_route",
-        "_ensure_interactive_route_effect",
-        "_close_interactive_route",
-        "_close_interactive_route_effect",
         "_restore_persona_routes",
-        "_restore_interactive_routes",
-        "_expire_stale_channel_routes",
     }
     forbidden_calls = {"declare_liveliness", "ZenohInboxEndpoint", "subscribe"}
     bypasses: list[str] = []
@@ -83,7 +82,7 @@ def test_agent_and_session_helpers_only_call_typed_route_client() -> None:
     assert bypasses == []
 
 
-def test_production_restore_starts_session_route_owner_before_route_replay() -> None:
+def test_production_start_creates_one_session_route_owner() -> None:
     tree = _native_route_tree()
     start_runtime = next(
         node
@@ -95,15 +94,9 @@ def test_production_restore_starts_session_route_owner_before_route_replay() -> 
         for node in ast.walk(start_runtime)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
-        and node.func.attr in {
-            "_ensure_session_route_coordinator",
-            "_restore_interactive_routes",
-        }
+        and node.func.attr == "_ensure_session_route_coordinator"
     ]
-    assert calls.count("_ensure_session_route_coordinator") == 1
-    assert calls.index("_ensure_session_route_coordinator") < calls.index(
-        "_restore_interactive_routes"
-    )
+    assert calls == ["_ensure_session_route_coordinator"]
 
 
 def test_only_composition_factory_constructs_actor_route_effects() -> None:
@@ -140,93 +133,3 @@ def test_only_composition_factory_constructs_actor_route_effects() -> None:
         ("register_route", "ZenohInboxEndpoint"),
         ("register_route", "declare_liveliness"),
     ]
-
-
-def test_session_owner_lease_is_acquired_released_and_stale_fenced(
-    tmp_path: Path,
-) -> None:
-    class Routes:
-        def __init__(self) -> None:
-            self.operations: list[tuple[str, str, str]] = []
-            self._owners: dict[str, set[str]] = {}
-
-        def ensure(self, spec, *, owner_lease=None):  # type: ignore[no-untyped-def]
-            assert owner_lease is not None
-            self.operations.append(("ensure", spec.route_id, owner_lease))
-            owners = self._owners.setdefault(spec.route_id, set())
-            changed = owner_lease not in owners
-            owners.add(owner_lease)
-            return SimpleNamespace(changed=changed)
-
-        def drop(self, route_id, *, owner_lease=None):  # type: ignore[no-untyped-def]
-            assert owner_lease is not None
-            self.operations.append(("drop", route_id, owner_lease))
-            owners = self._owners.setdefault(route_id, set())
-            changed = owner_lease in owners
-            owners.discard(owner_lease)
-            return SimpleNamespace(changed=changed)
-
-        def owners(self, route_id: str) -> tuple[str, ...]:
-            return tuple(sorted(self._owners.get(route_id, set())))
-
-    class Harnesses:
-        def status(self) -> tuple[()]:
-            return ()
-
-    class Presence:
-        def actor_online(self, _actor: str) -> bool:
-            return False
-
-        def online_actors(self) -> tuple[str, ...]:
-            return ()
-
-        def online_mailboxes(self) -> tuple[str, ...]:
-            return ()
-
-    app = DaemonApplication(
-        state_dir=tmp_path / "state",
-        socket_path=tmp_path / "state" / "daemon.sock",
-        node_id="node",
-        owner="owner",
-        **_deep_module_daemon_dependencies(),
-    )
-    inbox = InboxService(tmp_path / "inbox.sqlite3", MemoryDeliveryTransport())
-    routes = Routes()
-    app._inbox = inbox
-    app._routes = routes  # type: ignore[assignment]
-    app._harnesses = Harnesses()  # type: ignore[assignment]
-    app._presence = Presence()  # type: ignore[assignment]
-    base = {
-        "actor": "alice",
-        "cwd": str(tmp_path),
-        "command": ["claude"],
-        "source": "claude-channel",
-        "channelConfirmed": True,
-    }
-    try:
-        app.handle("session.register", {**base, "sessionRef": "old"})
-        app.handle("session.register", {**base, "sessionRef": "new"})
-        alice = app.agents.require("alice")
-        actor = alice.uri
-        assert actor == f"agent:owner:node:{alice.agent_id}"
-
-        assert ("ensure", actor, "session:old") in routes.operations
-        assert ("ensure", actor, "session:new") in routes.operations
-        assert ("drop", actor, "session:old") in routes.operations
-        assert routes.owners(actor) == (f"persona:{actor}", "session:new")
-
-        before = tuple(routes.operations)
-        with pytest.raises(DaemonRequestError):
-            app.handle(
-                "session.heartbeat",
-                {"actor": "alice", "sessionRef": "old"},
-            )
-        assert tuple(routes.operations) == before
-
-        app.handle(
-            "session.unregister", {"actor": "alice", "sessionRef": "new"}
-        )
-        assert routes.owners(actor) == (f"persona:{actor}",)
-    finally:
-        assert app._agent_session_domains.close(shutdown_hosts=False)
-        inbox.close()

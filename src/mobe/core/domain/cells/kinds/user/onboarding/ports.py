@@ -315,27 +315,6 @@ class IdentityCredentialPort(Protocol):
         """
         ...
 
-    def mint_invite_short_link(
-        self,
-        home: Path,
-        link: str,
-        *,
-        issuer: str,
-        client_id: str,
-        transport: HttpTransport,
-        endpoint: str,
-        display_timeout: float = 3.0,
-        refresh_timeout: float = 30.0,
-    ) -> Any:
-        """The invite short link for ``link`` (an outcome with ``short`` and ``reason``).
-
-        The service takes the identity lock itself, spends the stored refresh
-        token once and posts ``link`` to ``endpoint``; the caller waits at
-        most ``display_timeout``.  ``reason`` is one fixed code or ``None``;
-        no token ever leaves the service.  Never raises.
-        """
-        ...
-
 
 __all__ = [
     "AuthProfile",

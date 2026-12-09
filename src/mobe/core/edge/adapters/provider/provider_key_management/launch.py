@@ -22,8 +22,8 @@
 #   the legacy start surface only ever sees AGENT_SECRET_RESOLUTION_FAILED; the
 #   original code is kept as the category and no value, message, cause or context
 #   is carried: the refusal is raised after the except block ends.
-# - Interactive acquire (agent.runtime-launch.acquire) is unchanged: the legacy path
-#   never injected user-provider grants there either, so parity means no injection.
+# - Interactive members get no owner-key injection here: the retired interactive
+#   acquire never injected user-provider grants either (S9 item D removed it).
 """Launch-time owner-key injection for managed workers (G2a)."""
 from __future__ import annotations
 

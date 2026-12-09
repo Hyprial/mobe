@@ -359,13 +359,14 @@ def ipc_org_repair(app: Any, params: JsonObject) -> dict:
 
 
 def ipc_org_invite(app: Any, params: JsonObject) -> dict:
+    if params.keys() - {"org"}:
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "org.invite accepts only org")
     org = _required_string(params.get("org"), "org")
-    user = _required_string(params.get("user"), "user")
     actors = _org_actors(app)
     try:
         with actors.use_org(org) as actor:
-            result = actor.org_invite(user)
-        return _access_changed(app, "org-invite", result, org=org, user=user)
+            result = actor.org_invite()
+        return _access_changed(app, "org-invite", result, org=org)
     except OrgFsError as error:
         raise _translate(error) from error
     except (InviteError, OrgNetworkError, ValueError) as error:

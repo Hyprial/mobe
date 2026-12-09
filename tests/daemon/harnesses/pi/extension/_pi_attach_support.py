@@ -1,8 +1,22 @@
-"""Shared rig for the pi interactive attach carrier extension tests.
+"""Shared member-mode rig for the pi interactive attach carrier extension tests.
 
-FakeDaemon speaks the real version-1 IPC over a unix socket. Carrier drives the
-shipped ``pi_harness_attach.ts`` under plain node with a stubbed ExtensionAPI.
-See the per-module test docstrings for what each side pins.
+Decisions (S9, docs/design/hc-terminal-backend-plan-2026-11-27.md):
+- The extension runs in member mode only, so every ``Carrier`` loads a member
+  launch configuration (``MOBE_PI_MEMBER_CONFIG``) unless a test asks for a
+  refused launch with ``member=False``.
+- ``FakeDaemon`` serves both endpoints a member carrier talks to: the private
+  member relay (``relay.sock``: ``agent.member.carrier.hello`` and
+  ``agent.member.turn.*``) and the daemon socket, where every business call
+  arrives as ``worker.channel.request`` and is checked against the
+  ``WorkerBinding`` of the current epoch.  Both endpoints share one frame log
+  in arrival order, so tests compare turn reports with inbox calls.
+- A worker frame is logged under its inner method with the inner params; the
+  wire frames of each endpoint stay in ``wire`` for routing assertions.
+- Error injection, delays and lost responses are keyed by the logged method.
+- Changing ``epoch`` is a daemon replacement: the worker refuses the old
+  envelope with ``STALE_SESSION`` and the relay refuses old-epoch turn reports.
+- The runtime is node with the pi SDK's bundled typebox; with
+  ``MOBE_REQUIRE_PI_SDK`` set (CI) a missing SDK is an error, not a skip.
 """
 from __future__ import annotations
 
@@ -18,7 +32,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from mobe import __version__
 from mobe.core.edge.adapters.harness.pi.rpc_client import PI_MOBE_EXTENSION
+from mobe.kernel import CHANNEL_PROTOCOL_VERSION, WorkerBinding, bound_request
 
 NODE = shutil.which("node")
 ATTACH_EXTENSION = PI_MOBE_EXTENSION.with_name("pi_harness_attach.ts")
@@ -49,61 +65,61 @@ PI_ROOT = _pi_package_root()
 TYPEBOX = PI_ROOT / "node_modules" / "typebox" if PI_ROOT else None
 
 if os.environ.get("MOBE_REQUIRE_PI_SDK") and (NODE is None or TYPEBOX is None or not TYPEBOX.is_dir()):
-    # CI installs the pinned SDK; without it every test here skipped in every
-    # run, so a missing one there is a broken guard, not a skip.
     raise RuntimeError("MOBE_REQUIRE_PI_SDK is set but node or the pi SDK is missing")
 
 SDK_AVAILABLE = NODE is not None and TYPEBOX is not None and TYPEBOX.is_dir()
 
 ACTOR = "agent:op:node-1:attach-pi"
 SESSION_REF = "attach-session-1"
+MEMBER = "editor"
+REPORT_TOKEN = "ab" * 32
 POLL_MS = 40
 
+HELLO = "agent.member.carrier.hello"
+TURN_STARTED = "agent.member.turn.started"
+TURN_ENDED = "agent.member.turn.ended"
+TURN_REFRESH = "agent.member.turn.refresh"
+WORKER_REQUEST = "worker.channel.request"
 
-# --------------------------------------------------------------------------- #
-# Programmable fake daemon (real version-1 IPC over a unix socket)
-# --------------------------------------------------------------------------- #
+
+def _error(request_id: Any, code: str) -> dict[str, Any]:
+    return {"version": 1, "id": request_id, "error": {"code": code, "message": f"injected {code}"}}
+
+
 class FakeDaemon:
+    """The member relay and the worker channel of one daemon generation."""
+
     def __init__(self, state_dir: Path) -> None:
         state_dir.mkdir(parents=True, exist_ok=True)
         self.socket_path = state_dir / "daemon.sock"
+        self.relay_path = state_dir / "relay.sock"
         self.frames: list[dict[str, Any]] = []
+        self.wire: list[tuple[str, dict[str, Any]]] = []
         self.pending: list[dict[str, Any]] = []
         self.batch_text: str | None = None
         self._batch_counter = 0
         self._batch_members: dict[str, tuple[str, ...]] = {}
         self._batch_parents: dict[str, str | None] = {}
         self.epoch = "epoch-1"
-        self.confirm_guard = True
-        # Off: message.pending.wait answers "not held" at once.  On: hold like
-        # the real daemon until an unseen id is pending or holdMs elapses.
-        self.hold_waits = False
-        # Seconds every fetched=true read is delayed (race windows).
-        self.fetched_delay = 0.0
-        # Seconds every message.reply answer is delayed (race windows).
-        self.reply_delay = 0.0
-        # method -> ([error codes to raise, one per call], then persist last)
+        self.ready = True
+        self.refresh_required = False
         self._errors: dict[str, list[str]] = {}
-        # Send-links contract (wp5c): settle_hint answers per id (default ack),
-        # turn reports are deduplicated by (method, reportId) like the daemon.
         self.hints: dict[str, str] = {}
         self.received_at: list[float] = []
         self.turn_delay: dict[str, float] = {}
-        # method -> number of upcoming calls that are ACCEPTED but whose
-        # response is lost (connection closed without an answer).
         self.drop_response: dict[str, int] = {}
         self.accepted_turns: list[tuple[str, str, str | None]] = []
-        # E1 current-run refresh frames, in arrival order (params only).
         self.accepted_refreshes: list[dict[str, Any]] = []
         self._lock = threading.Lock()
-        # A rebound path (daemon-restart scenarios) must not trip EADDRINUSE.
-        self.socket_path.unlink(missing_ok=True)
-        self._server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._server.bind(str(self.socket_path))
-        self._server.listen(8)
         self._closed = False
-        self._thread = threading.Thread(target=self._serve, daemon=True)
-        self._thread.start()
+        self._servers = []
+        for path, role in ((self.socket_path, "worker"), (self.relay_path, "relay")):
+            path.unlink(missing_ok=True)
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(str(path))
+            server.listen(8)
+            self._servers.append(server)
+            threading.Thread(target=self._serve, args=(server, role), daemon=True).start()
 
     def fail_next(self, method: str, code: str, times: int = 1) -> None:
         with self._lock:
@@ -113,17 +129,15 @@ class FakeDaemon:
         with self._lock:
             self._errors.pop(method, None)
 
-    def _serve(self) -> None:
+    def _serve(self, server: socket.socket, role: str) -> None:
         while not self._closed:
             try:
-                connection, _ = self._server.accept()
+                connection, _ = server.accept()
             except OSError:
                 return
-            threading.Thread(
-                target=self._handle, args=(connection,), daemon=True
-            ).start()
+            threading.Thread(target=self._handle, args=(connection, role), daemon=True).start()
 
-    def _handle(self, connection: socket.socket) -> None:
+    def _handle(self, connection: socket.socket, role: str) -> None:
         with connection:
             line = b""
             while b"\n" not in line:
@@ -131,63 +145,91 @@ class FakeDaemon:
                 if not chunk:
                     return
                 line += chunk
-            frame = json.loads(line.partition(b"\n")[0])
+            wire = json.loads(line.partition(b"\n")[0])
+            frame = self._logical(wire, role)
             with self._lock:
+                self.wire.append((role, wire))
                 self.frames.append(frame)
                 self.received_at.append(time.monotonic())
-            answer = self._respond(frame)
+            answer = self._respond(frame, wire, role)
+            answer["id"] = wire.get("id")
             with self._lock:
                 method = str(frame.get("method"))
                 drop = self.drop_response.get(method, 0)
                 if drop and "error" not in answer:
                     self.drop_response[method] = drop - 1
                     return
-            connection.sendall(
-                json.dumps(answer, separators=(",", ":")).encode() + b"\n"
-            )
+            connection.sendall(json.dumps(answer, separators=(",", ":")).encode() + b"\n")
 
-    def _respond(self, frame: dict[str, Any]) -> dict[str, Any]:
+    @staticmethod
+    def _logical(wire: dict[str, Any], role: str) -> dict[str, Any]:
+        params = wire.get("params") or {}
+        if role == "worker" and wire.get("method") == WORKER_REQUEST and isinstance(params.get("request"), dict):
+            inner = params["request"]
+            return {"version": wire.get("version"), "id": inner.get("id"), "method": inner.get("method"),
+                    "params": dict(inner.get("params") or {}), "daemonEpoch": params.get("daemonEpoch")}
+        return dict(wire)
+
+    def _respond(self, frame: dict[str, Any], wire: dict[str, Any], role: str) -> dict[str, Any]:
         request_id = frame.get("id")
         method = frame.get("method")
         params = frame.get("params") or {}
-        if method == "message.reply" and self.reply_delay:
-            time.sleep(self.reply_delay)
         if method in self.turn_delay:
             time.sleep(self.turn_delay[method])
         with self._lock:
             errors = self._errors.get(method)
             code = errors.pop(0) if errors else None
         if code is not None:
-            return {
-                "version": 1,
-                "id": request_id,
-                "error": {"code": code, "message": f"injected {code}"},
-            }
+            return _error(request_id, code)
+        if role == "relay":
+            return self._relay(request_id, method, params)
+        if wire.get("method") != WORKER_REQUEST:
+            return _error(request_id, "METHOD_NOT_FOUND")
+        binding = WorkerBinding(ACTOR, SESSION_REF, self.epoch)
+        inner = wire["params"].get("request")
+        if wire["params"] != binding.envelope(inner):
+            return _error(request_id, "STALE_SESSION")
+        try:
+            bound_request(inner, binding)
+        except ValueError as error:
+            return _error(request_id, str(getattr(error, "code", "INVALID_REQUEST")))
+        return self._business(request_id, method, params)
+
+    def _relay(self, request_id: Any, method: Any, params: dict[str, Any]) -> dict[str, Any]:
+        signer = (params.get("actor"), params.get("sessionRef"), params.get("member"), params.get("reportToken"))
+        if signer != (ACTOR, SESSION_REF, MEMBER, REPORT_TOKEN):
+            return _error(request_id, "CALLER_NOT_AUTHORIZED")
+        if method == HELLO:
+            ready = self.ready and (params.get("channelBuildVersion"), params.get("channelProtocolVersion")) == (
+                __version__, CHANNEL_PROTOCOL_VERSION,
+            )
+            return {"version": 1, "id": request_id, "result": {
+                "ok": True, "ready": ready, "daemonEpoch": self.epoch, "refreshRequired": self.refresh_required,
+            }}
+        if params.get("daemonEpoch") != self.epoch:
+            return _error(request_id, "STALE_SESSION")
+        if method in {TURN_STARTED, TURN_ENDED}:
+            phase = "started" if method == TURN_STARTED else "ended"
+            ids = [params.get("reportId")] if phase == "started" else list(params.get("reportIds") or ())
+            with self._lock:
+                for report_id in ids:
+                    key = (phase, str(report_id), params.get("status"))
+                    if not any(k[:2] == key[:2] for k in self.accepted_turns):
+                        self.accepted_turns.append(key)
+            return {"version": 1, "id": request_id, "result": {"ok": True}}
+        if method == TURN_REFRESH:
+            with self._lock:
+                self.accepted_refreshes.append(dict(params))
+            return {"version": 1, "id": request_id, "result": {
+                "ok": True, "schemaVersion": 1, "applied": True, "rejectionReason": None,
+            }}
+        return _error(request_id, "METHOD_NOT_FOUND")
+
+    def _business(self, request_id: Any, method: Any, params: dict[str, Any]) -> dict[str, Any]:
         result: dict[str, Any]
-        if method in {"session.register", "session.register_guarded"}:
-            result = {
-                "ok": True,
-                "registered": True,
-                "actor": params.get("actor"),
-                "sessionRef": params.get("sessionRef"),
-                "daemonEpoch": self.epoch,
-                **(
-                    {"liveIncumbentGuardApplied": True}
-                    if method == "session.register_guarded" and self.confirm_guard
-                    else {}
-                ),
-            }
-        elif method in {"session.refresh", "session.heartbeat"}:
-            result = {"ok": True, "daemonEpoch": self.epoch}
-        elif method == "session.unregister":
-            result = {"ok": True, "unregistered": True, "actor": params.get("actor")}
-        elif method == "message.pending.list":
+        if method == "message.pending.list":
             with self._lock:
                 messages = list(self.pending)
-            if params.get("fetched") and self.fetched_delay:
-                # The snapshot is taken first, then the answer is slow: a
-                # message arriving meanwhile is absent from this read.
-                time.sleep(self.fetched_delay)
             result = {"ok": True, "messages": messages, "daemonEpoch": self.epoch}
         elif method == "message.pending.batch":
             requested_cursor = params.get("cursor")
@@ -207,12 +249,8 @@ class FakeDaemon:
                     messages = [m for m in pending if m["messageId"] not in excluded]
                     self._batch_counter += 1
                     cursor = f"cursor-pi-attach-{self._batch_counter}"
-                    self._batch_members[cursor] = tuple(
-                        str(m["messageId"]) for m in messages
-                    )
-                    self._batch_parents[cursor] = (
-                        after_cursor if isinstance(after_cursor, str) else None
-                    )
+                    self._batch_members[cursor] = tuple(str(m["messageId"]) for m in messages)
+                    self._batch_parents[cursor] = after_cursor if isinstance(after_cursor, str) else None
             delivery_text = self.batch_text or (
                 f"[Fake daemon inbox batch cursor={cursor}]\n"
                 + "\n".join(str(m["messageId"]) for m in messages)
@@ -236,25 +274,6 @@ class FakeDaemon:
                     "spillSha256": None,
                 },
             }
-        elif method == "message.pending.wait":
-            held = False
-            changed = False
-            if self.hold_waits:
-                known = set(params.get("knownMessageIds") or ())
-                deadline = time.monotonic() + min(5.0, (params.get("holdMs") or 5000) / 1000)
-                while True:
-                    with self._lock:
-                        changed = any(m["messageId"] not in known for m in self.pending)
-                    if changed or time.monotonic() >= deadline or self._closed:
-                        break
-                    held = True
-                    time.sleep(0.01)
-            result = {
-                "ok": True,
-                "changed": changed,
-                "held": held,
-                "daemonEpoch": self.epoch,
-            }
         elif method == "message.settle_hint":
             message_id = str(params.get("messageId"))
             result = {
@@ -263,40 +282,10 @@ class FakeDaemon:
                 "hint": self.hints.get(message_id, "ack"),
                 "pending": True,
             }
-        elif method in {"session.turn.started", "session.turn.ended"}:
-            phase = "started" if method.endswith("started") else "ended"
-            ids = (
-                [params.get("reportId")]
-                if phase == "started"
-                else list(params.get("reportIds") or ())
-            )
-            with self._lock:
-                for report_id in ids:
-                    key = (phase, str(report_id), params.get("status"))
-                    if not any(k[:2] == key[:2] for k in self.accepted_turns):
-                        self.accepted_turns.append(key)
-            result = {"ok": True}
-        elif method == "session.turn.refresh":
-            with self._lock:
-                self.accepted_refreshes.append(dict(params))
-            result = {
-                "ok": True,
-                "schemaVersion": 1,
-                "applied": True,
-                "resyncCleared": False,
-            }
         elif method in {"message.reply", "message.ack"}:
-            result = {
-                "ok": True,
-                "messageId": params.get("messageId"),
-                "acknowledged": True,
-            }
+            result = {"ok": True, "messageId": params.get("messageId"), "acknowledged": True}
         else:
-            return {
-                "version": 1,
-                "id": request_id,
-                "error": {"code": "METHOD_NOT_FOUND", "message": str(method)},
-            }
+            return _error(request_id, "METHOD_NOT_FOUND")
         return {"version": 1, "id": request_id, "result": result}
 
     def methods(self) -> list[str]:
@@ -307,14 +296,26 @@ class FakeDaemon:
         with self._lock:
             return [f for f in self.frames if f.get("method") == method]
 
+    def refreshes_at(self, epoch: str) -> list[dict[str, Any]]:
+        """Accepted current-run refreshes signed with ``epoch``, in order."""
+
+        with self._lock:
+            return [r for r in self.accepted_refreshes if r.get("daemonEpoch") == epoch]
+
+    def wire_methods(self, role: str) -> list[str]:
+        with self._lock:
+            return [str(wire.get("method")) for name, wire in self.wire if name == role]
+
     def close(self) -> None:
         self._closed = True
-        try:
-            self._server.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-        self._server.close()
+        for server in self._servers:
+            try:
+                server.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            server.close()
         self.socket_path.unlink(missing_ok=True)
+        self.relay_path.unlink(missing_ok=True)
 
 
 BODY_SENTINEL = "BODY-SENTINEL"
@@ -440,17 +441,22 @@ for await (const line of rl) {
 
 
 class Carrier:
-    """One running extension process plus its fake daemon."""
+    """One running extension process plus its fake daemon.
+
+    ``member=False`` launches without ``MOBE_PI_MEMBER_CONFIG`` and
+    ``managed=False`` without the worker identity; either is a refused launch.
+    A second process (restart scenarios) shares the daemon and its relay.
+    """
 
     def __init__(
         self,
         tmp_path: Path,
         *,
         managed: bool = True,
+        member: bool = True,
         extra_env: dict[str, str] | None = None,
         daemon: FakeDaemon | None = None,
     ) -> None:
-        # A second extension process (restart scenarios) shares the daemon.
         self._owns_daemon = daemon is None
         if daemon is None:
             self.state_dir = Path(tempfile.mkdtemp(prefix="mobe-pi-attach-"))
@@ -481,6 +487,14 @@ class Carrier:
         if managed:
             env["MOBE_WORKER_ACTOR"] = ACTOR
             env["MOBE_WORKER_SESSION_REF"] = SESSION_REF
+        if member:
+            config = tmp_path / "member.json"
+            config.write_text(json.dumps({
+                "member": MEMBER, "relay": str(self.daemon.relay_path), "reportToken": REPORT_TOKEN,
+                "channelBuildVersion": __version__, "channelProtocolVersion": CHANNEL_PROTOCOL_VERSION,
+            }), encoding="utf-8")
+            config.chmod(0o600)
+            env["MOBE_PI_MEMBER_CONFIG"] = str(config)
         env.update(extra_env or {})
         self.process = subprocess.Popen(
             [NODE, "driver.ts"],
@@ -550,5 +564,3 @@ def carrier_for(tmp_path: Path):
         yield rig
     finally:
         rig.stop()
-
-

@@ -35,9 +35,6 @@ def confirmation_caller(app, params, trusted_message_origin):
         field in params for field in ("actor", "sessionRef", "from", "onBehalfOf")
     ):
         raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "deletion requires the local administrative socket")
-    operator, _ = app._identity_binding_operator(params, trusted_message_origin=trusted_message_origin)
-    if not operator:
-        raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "bound agent deletion is not admitted")
     context = current_onboarding_context()
     if context is not None:
         if context.phase != "serving" or context.caller != "local-gui":

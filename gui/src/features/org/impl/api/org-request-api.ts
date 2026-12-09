@@ -14,9 +14,8 @@
  *   `tailnetInitialized` / `published` / `devicePublished` / `existed`。隔离创建的
  *   两个发布标志为 null，表示未尝试发布，不能补成 true 或丢失。create 不返回 role/state/机器数：它们留 null/unknown，
  *   由随后的 org.list 刷新补齐，不按 “刚创建” 猜成 owner/active。
- * - `org.invite` 映射为现有 `InviteResult`：`command` → `joinCommand`，
- *   `expiresAt`（UTC ISO）→ 本地 hh:mm；`shortLink` 的取法见下方 2026-12-09 决策。
- *   `deepLink` / `invite` 只做形状校验，不进入视图模型。
+ * - `org.invite` 只传 `{ org }`。`command` 映射为 `joinCommand`，`expiresAt` 映射为本地 hh:mm。
+ *   `deepLink` / `invite` 只做形状校验，已退场的短链接在过渡视图类型中保持 null。
  * - `org.join` 映射为 `OrgJoinOutcome`：`connect-inviter`/`join-org`/
  *   `register-device`/`connect-members` 依次映射到现有 `JoinStep`；未声明的 kind
  *   直接报格式错误，不静默丢弃。
@@ -43,8 +42,6 @@
  *   暴露两个动作。
  *
  * 决策（组织与通讯录重做，2026-12-09）
- * - `org.invite` 的 `short` 非空时映射为 `shortLink`，为 null 时保持 null；
- *   `shortLinkReason` 是失败原因码，不进入视图模型、不显示。
  * - `org.create` 接受可选 `parent`，新建子组织；根组织不发送该字段。返回的摘要以
  *   `parent` 为 `parentId`，`tailnetId` 留 null，由随后的 org.list 刷新补齐。
  */
@@ -158,7 +155,7 @@ export interface OrgRequestApi {
   listOrgs(): Promise<OrgListResult>;
   fetchContext(options?: OrgFetchOptions): Promise<OrgContextSyncResult>;
   createOrg(org: string, parent?: string): Promise<OrgCreateOutcome>;
-  invite(org: string, account: string): Promise<InviteResult>;
+  invite(org: string): Promise<InviteResult>;
   join(link: string): Promise<OrgJoinOutcome>;
   network(org: string): Promise<OrgNetworkResult>;
   hosts(): Promise<HostsResult>;
@@ -363,19 +360,6 @@ function checkCreate(result: OrgCreateResult, parent: string | null): OrgCreateO
   };
 }
 
-function checkMember(value: unknown, shape: string): void {
-  if (
-    !isRecord(value) ||
-    typeof value.spaceId !== 'string' ||
-    value.spaceId.length === 0 ||
-    typeof value.user !== 'string' ||
-    value.user.length === 0 ||
-    (value.mode !== 'ro' && value.mode !== 'rw')
-  ) {
-    throw bad(shape);
-  }
-}
-
 function localClock(expiresAt: string): string {
   const when = new Date(expiresAt);
   if (Number.isNaN(when.getTime())) throw bad('expiresAt');
@@ -389,7 +373,6 @@ function checkInvite(result: OrgInviteResult): InviteResult {
     'org',
     'spaceId',
     'aclSpaceId',
-    'user',
     'link',
     'deepLink',
     'command',
@@ -398,13 +381,11 @@ function checkInvite(result: OrgInviteResult): InviteResult {
   ] as const) {
     if (typeof result[field] !== 'string' || result[field].length === 0) throw bad(field);
   }
-  checkMember(result.member, 'member');
-  checkMember(result.aclMember, 'aclMember');
   return {
     link: result.link,
     joinCommand: result.command,
     expiresAt: localClock(result.expiresAt),
-    shortLink: typeof result.short === 'string' && result.short.length > 0 ? result.short : null,
+    shortLink: null,
   };
 }
 
@@ -649,8 +630,8 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
       const params = parent === undefined ? { org } : { org, parent };
       return checkCreate(await client.org.create(params), parent ?? null);
     },
-    async invite(org, account) {
-      return checkInvite(await client.org.invite({ org, user: account }));
+    async invite(org) {
+      return checkInvite(await client.org.invite({ org }));
     },
     async join(link) {
       return checkJoin(await client.org.join({ link }));

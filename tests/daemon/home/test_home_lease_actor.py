@@ -5,40 +5,9 @@ import time
 import pytest
 
 from mobe.core.engine import ActorState
-from mobe.core.engine.scheduler import GenerationScheduler
 from mobe.core.app.configuration.home_lease_actor import HomeLeaseAuthority, LeaseExpired
 from mobe.core.app.configuration.home_guard import ActiveDaemonHeartbeat, MOBEHomeInUse
 from mobe.core.edge.api.mcp.channel.ownership import _OwnerProcessStatus
-
-
-class _ManualTimer:
-    def __init__(self, delay, callback, args):
-        self.delay, self.callback, self.args = delay, callback, args
-        self.daemon = False
-
-    def start(self):
-        pass
-
-    def cancel(self):
-        pass
-
-    def fire(self):
-        # A cancelled callback may already have been queued.
-        self.callback(*self.args)
-
-
-@pytest.fixture
-def manual_schedulers():
-    made = []
-
-    def make():
-        scheduler = GenerationScheduler(timer_factory=_ManualTimer)
-        made.append(scheduler)
-        return scheduler
-
-    yield make
-    for scheduler in made:
-        assert scheduler.shutdown(5.0)
 
 
 def _wait_for(predicate):
@@ -334,12 +303,12 @@ def test_opt_in_late_claim_still_fences_at_original_deadline(
         assert owner.close(2)
 
 
-def test_close_after_the_host_stopped_the_actor_still_releases(tmp_path):
+def test_close_after_the_host_stopped_the_actor_still_releases(tmp_path, manual_schedulers):
     """The final close step is idempotent even when its host shut down first."""
 
     from mobe.kernel import create_actor_host
 
-    scheduler = GenerationScheduler(timer_factory=_ManualTimer)
+    scheduler = manual_schedulers()
     host = create_actor_host()
     actor = HomeLeaseAuthority(
         tmp_path,

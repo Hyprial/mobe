@@ -15,7 +15,9 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -75,7 +77,7 @@ def mobe_cli(
 
 
 def prepare_outbound_daemon(
-    root: Path, *, chat_id: str, _ports: TransportsOutboundPorts
+    root: Path, *, chat_id: str, cleanup: ExitStack, _ports: TransportsOutboundPorts
 ) -> tuple[Path, dict[str, str], dict[str, Any]]:
     """Create a secret-safe isolated home for the outbound public CLI seam.
 
@@ -83,7 +85,8 @@ def prepare_outbound_daemon(
     In the default (developer) mode the disposable home contains only a
     symlink to the read-only source file; in env-injected mode (CI) the
     injected secret is written fresh at mode 0600 and the production file
-    is never opened.
+    is never opened. The caller's cleanup stack stops even a partially
+    initialized daemon before the caller removes the temporary root.
     """
 
     executable = Path(
@@ -144,6 +147,7 @@ def prepare_outbound_daemon(
         raise ContractFailure("outbound E2E home resolved to the real ~/.mobe")
     personality = install_fake_codex(daemon_root, environment)
     version = _ports.mobe_cli(executable, environment, "version", "--json")
+    cleanup.callback(_try_stop_outbound_daemon, executable, environment.copy(), _ports=_ports)
     _ports.mobe_cli(executable, environment, "init", "--json", timeout=150.0)
     # resolve-or-reject (Allen b): the outbound send's sender must be a
     # registered identity on this daemon.  Disposable home, so no teardown
@@ -207,6 +211,18 @@ def _bind_sender_cell(
     )
     if not isinstance(applied, dict) or applied.get("ok") is not True:
         raise ContractFailure("outbound sender cell apply did not bind the App")
+
+
+def _try_stop_outbound_daemon(
+    executable: Path, environment: Mapping[str, str], *, _ports: TransportsOutboundPorts
+) -> None:
+    try:
+        stop_outbound_daemon(executable, environment, _ports=_ports)
+    except (ContractFailure, OSError, subprocess.TimeoutExpired) as error:
+        print(
+            f"CLEANUP WARN E2E-004 outbound-daemon error_type={type(error).__name__}",
+            file=sys.stderr,
+        )
 
 
 def stop_outbound_daemon(

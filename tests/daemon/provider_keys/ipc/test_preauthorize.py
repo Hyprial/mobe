@@ -72,18 +72,16 @@ def test_interactive_session_peer_is_refused(app, service, method, monkeypatch):
     assert len(service.calls) == 1
 
 
-def test_interactive_peer_detection_uses_the_real_router_check(app, service):
-    """A registered interactive session whose pid and birth identity match the peer is refused."""
+def test_a_stored_interactive_row_no_longer_marks_the_peer(app, service):
+    """S9 layer F (2026-12-09): the router no longer reads interactive session
+    rows, so a row whose pid and birth match the peer no longer refuses it."""
     from mobe.core.edge.api.mcp.channel import ownership
 
     identity = ownership._read_process_identity(os.getpid())
-    if identity is None:
-        pytest.skip("process identity is unreadable on this platform")
+    assert identity is not None
     session = SimpleNamespace(process_pid=os.getpid(), process_identity=identity)
     app.desired_state = SimpleNamespace(load=lambda: SimpleNamespace(interactive_sessions=[session]))
     app._ipc_peer.pid = os.getpid()
-    _refused(app, api.USER_PROVIDER_LIST, {}, "ipc")
-    app.desired_state = SimpleNamespace(load=lambda: SimpleNamespace(interactive_sessions=[]))
     METHOD_REGISTRY.invoke(app, api.USER_PROVIDER_LIST, {}, trusted_message_origin="ipc")
     assert [name for name, _ in service.calls] == ["list_accounts"]
 

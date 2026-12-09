@@ -271,6 +271,8 @@ export const START_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
   ...CREATE_ONLY_ERROR_TEXT,
   ...STOP_ONLY_ERROR_TEXT,
   ...START_ONLY_ERROR_TEXT,
+  SERVICE_UNAVAILABLE: '启动未执行：模型网关暂不能接收启动请求。请检查网关状态后重试。',
+  TARGET_NOT_FOUND: '启动未执行：模型网关未找到所选模型。请重新选择模型。',
 };
 
 const CELL_UPDATE_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {

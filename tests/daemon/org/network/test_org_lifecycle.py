@@ -673,7 +673,7 @@ def test_invite_requires_the_invite_permission(runtime: OrgFsRuntime, home: Path
     runtime.facade.invite(_space_id(runtime, "group-acme"), f"user:{BOB}", "rw")
     as_bob = _service(runtime, home, owner=BOB, node_id="node-b")
     with pytest.raises(OrgNetworkError) as raised:
-        as_bob.invite("group-acme", "user:carol@example")
+        as_bob.invite("group-acme")
     assert raised.value.code == "ORG_ACTION_NOT_AUTHORIZED"
 
 
