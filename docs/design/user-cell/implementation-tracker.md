@@ -4,7 +4,19 @@
 
 按负责人确认的边界，User Cell 管理用户自己的文件和服务授权，处理底层拒绝。Org Cell 负责加入组织与默认权限，OrgFS 维护并执行空间权限。组织邀请、并发建空间和退组由对应业务线验收。跨线联调可另行记录。
 
-UC12 #328、UC13 #485、UC14 #494 已合入 dev，三项的托管 gate 和架构检查均通过。UC15 #495 的提交 `faa123a38` 修复租约诊断测试的时序，本机 home 测试 51 项通过。该提交仍待托管检查和独审确认。#495 合入后，按实际合并记录完成本台账的最终审核。后续签发和消费接线按 BetterAuth #354 推进。
+UC12 #328、UC13 #485、UC14 #494 已合入 dev，三项的托管 gate 和架构检查均通过。UC15 #495 的租约诊断和多节点测试修复已独审通过。当前提交 `56504f6ba` 修复第 1 分片的 SQLite 回滚读回测试，本机 full_writer 测试 64 项通过，已送增量独审。托管检查进行中。#495 合入后，按实际合并记录完成本台账的最终审核。后续签发和消费接线按 BetterAuth #354 推进。
+
+### 契约文档的 E2E 声明
+
+E2E-Impact: E2E-001 unchanged: reason=仅补充用户消息版本说明，运行路径沿用 dev; validation=检查本 PR 相对 dev 的文件清单与消息契约
+
+E2E-Impact: E2E-004 unchanged: reason=文档描述已合入的收件行为; validation=核对版本说明与 dev 公开 UID 收件入口
+
+E2E-Impact: E2E-009 updated: 首启契约区分旧安装与 UC11 切换后的零隐藏 Agent 要求
+
+E2E-Impact: E2E-017 unchanged: reason=仅补充契约文档，outbox 实现沿用 dev; validation=核对本 PR 相对 dev 的变更清单
+
+E2E-Unknown: contract/identity/user-cell.md: 记录已发布的绑定 UID、设备交接和原回执语义; requires-review
 
 ## 历史计划
 
