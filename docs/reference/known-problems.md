@@ -215,7 +215,7 @@
 | KP-284 | cli-blackbox 的 live doctor 检查只认三态与退出码 0/1，产品 doctor 有第四态 `unknown` 与退出码 10 | 已修复（契约写入四态与 exit 10，runner 同步） |
 | KP-285 | `mobe doctor` 有 14 处非 ok 行构造时不带 `action`，违反 sealed schema“每个非 ok 行都带可执行 action” | 待修（产品逐项补 action，文案由各检查所在模块产出；排在 live5 runner PR 之后） |
 | KP-300 | Pi 成员在 daemon epoch 变更后不重新注入 kept 消息 | 已修复（re-wake 释放 kept 时丢弃后继 cursor，下一次捕获不带 cursor；P7 补回跨 epoch 一半） |
-| KP-301 | Codex 成员：被拒的 turn report 无限重试，unavailable ack 直接记为 STATUS_UNKNOWN，日志 stage 名过时 | 已修复（被拒 report 按已声明错误码丢弃并记录，未确认的至多重试 8 次；unavailable ack 行为不变，日志改为 `message.ack`） |
+| KP-301 | Codex 成员：被拒的 turn report 无限重试，unavailable ack 直接记为 STATUS_UNKNOWN，日志 stage 名过时 | 已修复（被拒 report 按已声明错误码丢弃并记录，未确认的至多重试 8 次；第 2 处核实后不是缺陷；日志改为 `message.ack`） |
 | KP-302 | 空闲 Codex 成员没有 doorbell，每 0.5 秒列一次待收消息（约每分钟 120 次） | 只登记，发版后排（需要成员侧 doorbell 设计） |
 | KP-303 | `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败 | 只登记，不修、不阻塞 |
 | KP-304 | `test_the_import_smoke_leaves_no_bytecode_under_src` 在 CI 分片里偶发红：数整个 `src` 下 `.pyc`，同分片其他 xdist worker 并发写入（`assert 1876 == 1874`） | 只登记，发版后修（倾向：子进程前后对比文件集并排除外层 worker 写入）；遇到先重跑失败作业 |
@@ -2725,7 +2725,9 @@
 - 负责人：hc-terminal-backend 线（S9 之后的回归层）。登记人：hc-next（2026-12-08，t1rd 裁定）。
 - 状态变化（2026-12-09，回归层）：已修复，代码在 intg/hc-terminal-backend。逐处：
   1. 已修复。`TurnReportRelay.flush` 遇到 `agent.member.turn.started` / `ended` 已声明的拒绝码（`INVALID_ARGUMENT`、`CALLER_NOT_AUTHORIZED`、`STALE_SESSION`、`SESSION_SUPERSEDED`，即 `REFUSED_REPORT_CODES`；测试核对它与 `REPORT_REGISTRY` 的声明一致）时丢弃该 report，写一行 `worker.carrier.error`（`stage="turn-report"`、`daemonCode`、`attempts`），接着送下一条。其他失败（daemon 未确认、连接错误）照旧退避重试，连续 8 次（`REPORT_ATTEMPT_LIMIT`）仍失败则丢弃并记录；送达一次即清零。不新增错误码。
-  2. 不改行为，登记时的前提不成立。daemon 对已结算的行再次 ack 答 `acknowledged: true`（`MESSAGE_ALREADY_SETTLED`），只有该行已不存在（已消费、已清理或从未存在）才答 `MESSAGE_ACK_UNAVAILABLE`。只有这个码进 STATUS_UNKNOWN（`codex_carrier_support.py` 的 `HintPort`）；连接错误和其他失败进 `_defer_settlement` 退避重试。共用的 `IpcCarrierPort.ack`、Pi 扩展与 Claude Channel 同样把该码当作已结算。
+  2. 核实后不是缺陷，不改行为（协调者 2026-12-09 确认）。登记时的前提“瞬时的 ack 不可用”不成立。依据：
+     - 返回码：daemon 对已结算的行再次 ack 答 `acknowledged: true`（`MESSAGE_ALREADY_SETTLED`）；只有该行不存在、已由失败路径终结结算，或在查询与更新之间被别处消费时，才答 `MESSAGE_ACK_UNAVAILABLE`（`src/mobe/core/domain/messaging/inbox/service/delivery/retry.py` 的 `ack`）。这几种情况再 ack 都不能结算该行。Codex 载体只有这个码进 STATUS_UNKNOWN（`codex_carrier_support.py` 的 `HintPort`）；连接错误和其他失败进 `_defer_settlement` 退避重试。
+     - 三处载体处理一致：共用的 `IpcCarrierPort.ack`（`runtime/harness/carrier/contract.py`）、Pi 扩展（`pi_harness_attach.ts` 的 `CODE_ACK_UNAVAILABLE`）与 Claude Channel（`edge/api/mcp/channel/adapter.py`）都把该码当作不再重试的终态。
   3. 已修复。`_settle_status_unknown` 的日志改为 `stage="message.ack"`，删去 `limit` 与 `DEFAULT_STATUS_QUERY_LIMIT` 残留。
   验证（Linux 本机，umask 0022）：新文件 `tests/daemon/harnesses/carrier/test_codex_turn_report_relay.py` 与 `test_codex_carrier_settlement.py` 的新断言，在修复前的源码上 7 failed, 11 passed（6 条在新文件，含常量尚不存在的 ImportError；1 条是 stage 断言），修复后通过。焦点集 `tests/daemon/harnesses/codex`、`tests/daemon/harnesses/carrier`、`tests/daemon/harnesses/interactive`：588 passed。真实 Codex 成员被接替后的端到端未实测（UNKNOWN）。
 
