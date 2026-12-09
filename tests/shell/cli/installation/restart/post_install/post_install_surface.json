@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 474,
+  "primedModuleCount": 475,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -492,6 +492,7 @@
     "mobe.core.engine",
     "mobe.core.engine.contracts",
     "mobe.core.engine.effects",
+    "mobe.core.engine.off_turn_release",
     "mobe.core.runtime",
     "mobe.core.runtime.agent",
     "mobe.core.runtime.agent.desired_state",

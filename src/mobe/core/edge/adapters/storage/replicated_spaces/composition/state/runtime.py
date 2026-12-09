@@ -40,7 +40,7 @@ from threading import Lock, RLock
 import time
 from typing import TYPE_CHECKING, Any
 
-from mobe.kernel import ActorCell, EffectRequest, ipc_errors
+from mobe.kernel import ActorCell, EffectRequest, ipc_errors, release_off_turn
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot
@@ -363,7 +363,7 @@ class OrgFsRuntime(
 
     def __del__(self) -> None:
         try:
-            self.close()
+            release_off_turn(self.close)
         except Exception:
             pass
 

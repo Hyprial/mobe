@@ -55,6 +55,7 @@ _LAZY_EXPORTS_BY_MODULE = {
         "DrainReport",
         "ExpectedActorError",
         "STATE_AUTHORITY",
+        "release_off_turn",
     ),
     "mobe.core.engine.contracts": ("ActorSpec", "AdmissionResult"),
     "mobe.core.engine.effects": ("EffectCompleted", "EffectLane", "EffectRequest"),

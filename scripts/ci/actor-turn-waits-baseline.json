@@ -315,17 +315,6 @@
     },
     {
       "source": "runtime",
-      "actor": "dispatch-offers",
-      "path": "src/mobe/core/engine/effects.py",
-      "function": "EffectLane.close",
-      "primitive": "Thread.join",
-      "bounded": true,
-      "count": null,
-      "reason": "已观测、环分析待做（KP-214）；关停路径，上限 1 s",
-      "override": null
-    },
-    {
-      "source": "runtime",
       "actor": "forwarding-sidecar-io",
       "path": "src/mobe/core/edge/services/forwarding/controller.py",
       "function": "ForwardingSidecarController._next",

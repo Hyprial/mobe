@@ -48,6 +48,7 @@ from mobe.core.edge.adapters.platform.lark.runtime.runtime import (
 )
 from mobe.kernel import DaemonRequestError as DaemonRequestError
 from mobe.kernel import ReadinessReport
+from mobe.kernel import release_off_turn
 from mobe.kernel import resolve_node_id
 from mobe.core.domain.messaging.inbox import (
     DeliveryCustodyCoordinator,
@@ -679,10 +680,10 @@ class DaemonApplication(
             )
         )
         self._restore_policy_finalizer = weakref.finalize(
-            self, self._restore_policy.close
+            self, release_off_turn, self._restore_policy.close
         )
         self._blocking_failures_finalizer = weakref.finalize(
-            self, self._blocking_failures.close
+            self, release_off_turn, self._blocking_failures.close
         )
         # Preserve the authority constructed above; the legacy standalone store
         # must not overwrite the object whose close finalizer is registered.
@@ -690,7 +691,7 @@ class DaemonApplication(
         self._restore_activity_unknown: set[str] = set()
         self._agent_activity_queue: queue.SimpleQueue[str] = queue.SimpleQueue()
         self._agent_domains_finalizer = weakref.finalize(
-            self, self._agent_session_domains.close
+            self, release_off_turn, self._agent_session_domains.close
         )
         self._server: _IpcListener | None = None
         self._mobile_admission_server: Any | None = None
