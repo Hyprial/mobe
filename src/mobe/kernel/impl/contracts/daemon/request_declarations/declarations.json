@@ -27581,102 +27581,6 @@
      "description": "Native credential preparation on this platform refused the forward launch; the start did not take effect. Data may name the harness's published refusal."
     },
     {
-     "code": "WORKER_PROXY_SETTINGS_INVALID",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "lastError": {
-        "minLength": 1,
-        "type": "string"
-       },
-       "restoreError": {
-        "additionalProperties": false,
-        "properties": {
-         "code": {
-          "const": "RESUME_AGENT_RESTORE_FAILED"
-         },
-         "message": {
-          "minLength": 1,
-          "type": "string"
-         }
-        },
-        "required": [
-         "code",
-         "message"
-        ],
-        "type": "object"
-       }
-      },
-      "required": [],
-      "type": "object"
-     },
-     "description": "The per-launch worker-proxy read refused the forward launch; the start did not take effect. Data may name the harness's published refusal."
-    },
-    {
-     "code": "WORKER_PROXY_URL_INVALID",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "lastError": {
-        "minLength": 1,
-        "type": "string"
-       },
-       "restoreError": {
-        "additionalProperties": false,
-        "properties": {
-         "code": {
-          "const": "RESUME_AGENT_RESTORE_FAILED"
-         },
-         "message": {
-          "minLength": 1,
-          "type": "string"
-         }
-        },
-        "required": [
-         "code",
-         "message"
-        ],
-        "type": "object"
-       }
-      },
-      "required": [],
-      "type": "object"
-     },
-     "description": "The per-launch worker-proxy read refused the forward launch; the start did not take effect. Data may name the harness's published refusal."
-    },
-    {
-     "code": "WORKER_PROXY_VENDORS_INVALID",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "lastError": {
-        "minLength": 1,
-        "type": "string"
-       },
-       "restoreError": {
-        "additionalProperties": false,
-        "properties": {
-         "code": {
-          "const": "RESUME_AGENT_RESTORE_FAILED"
-         },
-         "message": {
-          "minLength": 1,
-          "type": "string"
-         }
-        },
-        "required": [
-         "code",
-         "message"
-        ],
-        "type": "object"
-       }
-      },
-      "required": [],
-      "type": "object"
-     },
-     "description": "The per-launch worker-proxy read refused the forward launch; the start did not take effect. Data may name the harness's published refusal."
-    },
-    {
      "code": "MODEL_CONFIGURATION_INCOMPLETE",
      "dataSchema": {
       "additionalProperties": false,
@@ -67008,6 +66912,13 @@
      "operationId": {
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
       "type": "string"
+     },
+     "waitSeconds": {
+      "description": "Local IPC only. Park the read for up to this many seconds. It answers at a terminal state, when verificationUrl or userCode differs from the start of this wait, or when the wait runs out; a client that disconnects ends it. Omitted or 0 reads once.",
+      "maximum": 900,
+      "minimum": 0,
+      "type": "number",
+      "x-mobe-http-forbidden": true
      }
     },
     "required": [
