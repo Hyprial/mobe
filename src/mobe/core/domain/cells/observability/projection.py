@@ -11,7 +11,7 @@ class RunLedger:
     """Validated receipt projection; eviction permanently loses completeness.
 
     Owned under the existing session-turn lock. A new fence starts unknown.
-    An authenticated current-state refresh (``session.turn.refresh``) restores
+    An authenticated current-state refresh (``agent.member.turn.refresh``) restores
     completeness and replaces the open set; heartbeats and progress events
     cannot. The refresh is observation only: it publishes no turn event and
     never writes, acks, replies to or reads an inbox row.

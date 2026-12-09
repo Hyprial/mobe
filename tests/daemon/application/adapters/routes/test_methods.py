@@ -128,10 +128,17 @@ def test_saved_route_survives_failed_reload(app, monkeypatch):
     ('adapter.routes.add', {'route': 'main', 'chatId': 'oc_group', 'makeDefault': False, 'expectedRevision': '0'*64}),
     ('adapter.routes.remove', {'route': 'main', 'clearDefault': False, 'expectedRevision': '0'*64}),
 ])
-def test_worker_cannot_read_or_write_routes(app, method, extra):
-    with pytest.raises(DaemonRequestError) as error:
-        app.handle(method, {'name': 'demo', **extra}, _trusted_message_origin='worker')
-    assert error.value.code == 'CALLER_NOT_AUTHORIZED'
+def test_routes_do_not_classify_a_worker_origin(app, method, extra):
+    def outcome(origin):
+        try:
+            return 'ok', app.handle(method, {'name': 'demo', **extra}, _trusted_message_origin=origin)
+        except DaemonRequestError as error:
+            return 'refused', error.code
+
+    worker = outcome('worker')
+    assert worker != ('refused', 'CALLER_NOT_AUTHORIZED')
+    if method in ('adapter.routes.list', 'adapter.routes.candidates'):
+        assert worker == outcome(None)
 
 
 def test_missing_candidates_do_not_create_database(app):

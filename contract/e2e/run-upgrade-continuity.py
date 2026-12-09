@@ -20,8 +20,12 @@ package and lets ``mobe upgrade`` gracefully restart the running daemon, then
 asserts the deployment came back automatically on a *different* version with
 
   * connectors recovered online (fresh worker PIDs),
-  * the session agent started again on the new daemon under a fresh
-    daemon-minted session with the same id address,
+  * the held-open old Channel explicitly refused (METHOD_NOT_FOUND for its
+    retired session calls), never re-registered, with no interactive row,
+  * the session agent, left registered and unfinished across the upgrade,
+    quiescent for ``agent config rebind`` (KP-238) and then started again on
+    the new daemon under a fresh daemon-minted session with the same id
+    address,
   * pending messages preserved (stable messageId, fresh deliveryId, FIFO) and
     not replayed after acknowledgement.
 
@@ -471,6 +475,20 @@ def wait_for_new_tool_call(
     return _channel_probe_impl.wait_for_new_tool_call({'_channel_diagnostic': _channel_diagnostic, 'json': json, 'time': time}, path, previous, daemon_epoch=daemon_epoch, process=process, error_log=error_log, stage=stage, timeout=timeout)
 
 
+def wait_for_channel_rejected(
+    path: Path,
+    error_log: Path,
+    *,
+    log_offset: int,
+    daemon_epoch: str,
+    process: subprocess.Popen[bytes],
+    stage: str,
+    timeout: float = 45.0,
+) -> dict[str, object]:
+    """Prove the upgraded daemon refuses the held-open old Channel."""
+    return _channel_probe_impl.wait_for_channel_rejected({'_channel_diagnostic': _channel_diagnostic, 'json': json, 're': re, 'time': time}, path, error_log, log_offset=log_offset, daemon_epoch=daemon_epoch, process=process, stage=stage, timeout=timeout)
+
+
 def init_daemon_identity(init: dict[str, object]) -> dict[str, object]:
     """init's daemon identity, across the readiness-split shape change.
 
@@ -542,6 +560,7 @@ def main() -> int:
         'wait_for_adapters': wait_for_adapters,
         'wait_for_channel_child_alive': wait_for_channel_child_alive,
         'wait_for_channel_current': wait_for_channel_current,
+        'wait_for_channel_rejected': wait_for_channel_rejected,
         'wait_for_new_tool_call': wait_for_new_tool_call,
         'write_channels': write_channels,
     })

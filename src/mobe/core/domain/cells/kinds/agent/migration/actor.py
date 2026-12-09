@@ -177,7 +177,12 @@ def config_rebind_quiescence(
     liveness: Any,
     runtime_launches: Any,
 ) -> dict[str, object]:
-    """Read all identity-owned desired/runtime evidence and fail closed."""
+    """Read all identity-owned desired/runtime evidence and fail closed.
+
+    Desired evidence is the agent's managed harness rows. S9 layer F3
+    (2026-12-09) deleted interactive session rows and pending session-agent
+    effects, so neither can hold an agent non-quiescent (KP-238).
+    """
 
     state = desired_state.load() if desired_state is not None else None
     desired_rows: list[dict[str, object]] = [
@@ -185,16 +190,6 @@ def config_rebind_quiescence(
         for spec in getattr(state, "harnesses", ())
         if spec.harness in DECLARED_HARNESSES and spec.name in {agent.actor, agent.uri}
     ]
-    desired_rows.extend(
-        {"kind": "interactive", "actor": session.actor}
-        for session in getattr(state, "interactive_sessions", ())
-        if session.actor in {agent.actor, agent.uri}
-    )
-    desired_rows.extend(
-        {"kind": "pending-session-effect", "actor": effect.actor}
-        for effect in getattr(state, "pending_session_agent_effects", ())
-        if effect.actor in {agent.actor, agent.uri}
-    )
     supervisor_running = liveness.verdict(agent.uri, state)
     binding = liveness.binding(agent.uri)
     active_launch = runtime_launches.active_for(agent.actor)

@@ -7,6 +7,7 @@ if TYPE_CHECKING:
     from .terminal.carrier import MemberCarrierBinding as MemberCarrierBinding
     from .terminal.carrier import MemberCarrierReports as MemberCarrierReports
     from .capabilities import launch_model_selection_error as launch_model_selection_error
+    from .capabilities import running_interactive_members as running_interactive_members
     from .runtime.interactive_env import safe_gateway_setting as safe_gateway_setting
     from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess as ClaudeAgentSdkProcess
     from mobe.core.edge.adapters.harness.codex.client import CodexAppServerClient as CodexAppServerClient
@@ -33,6 +34,7 @@ _EXPORTS = {
     "MemberCarrierBinding": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierBinding"),
     "MemberCarrierReports": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierReports"),
     "launch_model_selection_error": ("mobe.core.runtime.harness.capabilities", "launch_model_selection_error"),
+    "running_interactive_members": ("mobe.core.runtime.harness.capabilities", "running_interactive_members"),
     "safe_gateway_setting": ("mobe.core.runtime.harness.runtime.interactive_env", "safe_gateway_setting"),
     'ClaudeAgentSdkProcess': ('mobe.core.edge.adapters.harness.agent_sdk', 'ClaudeAgentSdkProcess'),
     'CodexAppServerClient': ('mobe.core.edge.adapters.harness.codex.client', 'CodexAppServerClient'),
@@ -79,6 +81,7 @@ __all__ = [
     "is_streaming_spec",
     "launch_model_selection_error",
     "reconcile_snapshot",
+    "running_interactive_members",
     "safe_gateway_setting",
 ]
 

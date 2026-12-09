@@ -38,6 +38,10 @@ unicode, a NULL-vs-value three-state column, non-canonical receipt order).
 The sha is pinned ON PURPOSE: fixtures added to the spike branch later do
 NOT automatically extend this test -- extending coverage is a deliberate
 act against that pinned audit, not a moving target.
+
+S9 layer F3 (2026-12-09) deleted the interactive session and pending
+session-effect tables, so the two session rows and the two effect rows of
+that ``populate()`` are gone; the rest is unchanged.
 """
 
 from __future__ import annotations
@@ -50,8 +54,6 @@ from typing import Any
 from mobe.core.runtime.agent.desired_state import (
     DesiredState,
     DesiredStateStore,
-    InteractiveSession,
-    PendingSessionAgentEffect,
 )
 
 from mobe.kernel import HarnessLaunchSpec
@@ -107,51 +109,6 @@ def populate(store: DesiredStateStore) -> None:
             container_image="mobe-worker:latest",
             model_provider="openai",
             model="gpt-5.2",
-        )
-    )
-    store.register_interactive(
-        InteractiveSession(
-            actor="actor-1",
-            cwd="/tmp/actor-1",
-            command=("pi", "--repl"),
-            source="repl",
-            session_ref="sess-abc",
-            runtime="pi_repl",
-            channel_confirmed=True,
-            channel_build_version="0.4.4",
-            channel_protocol_version=3,
-            owner_fence=True,
-            channel_lease_digest="a" * 64,
-            tmux_session="actor-1",
-        )
-    )
-    # Minimal session: exercises NULL columns (session_ref/runtime/lease
-    # digest/tmux NULL, owner_fence stays the None third state).
-    store.register_interactive(
-        InteractiveSession(
-            actor="actor-2",
-            cwd="/tmp/actor-2",
-            command=("pi",),
-            source="repl",
-        )
-    )
-    store.record_session_agent_effects(
-        (
-            PendingSessionAgentEffect(
-                effect_id="effect-1",
-                correlation_id="corr-e1",
-                operation="bind",
-                actor="actor-1",
-                harness="codex",
-                runtime="pi_worker",
-                session_id="worker-1",
-            ),
-            PendingSessionAgentEffect(
-                effect_id="effect-2",
-                correlation_id="corr-e2",
-                operation="release",
-                actor="actor-2",
-            ),
         )
     )
     # Receipt m: create, fail once, complete, then roll back (receipt leaves

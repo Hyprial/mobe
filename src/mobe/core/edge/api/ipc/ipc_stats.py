@@ -163,10 +163,7 @@ def _cpu_ms(block: dict[str, dict[str, Any]], *, suffix: str = "") -> float:
 def ipc_stats_payload(
     *,
     methods: CallCostCounters,
-    session_actor: CallCostCounters,
     agent_actor: CallCostCounters,
-    effect_admission: CallCostCounters,
-    session_persistence_io: CallCostCounters,
     state_persistence: CallCostCounters,
     runtime: RuntimeCpuCounters = runtime_cpu_counters,
 ) -> dict[str, Any]:
@@ -181,14 +178,18 @@ def ipc_stats_payload(
     work + effect admission + IPC-origin persistence work; numerator of the
     IPC-path fraction). ``coverageCpuMs`` adds the disjoint generic runtime
     side and is the numerator for whole-daemon attribution coverage.
+
+    The SessionActor is deleted (S9 layer F, 2026-12-09): ``sessionActor``,
+    ``effectAdmission`` and ``sessionPersistenceIo`` keep their keys and are
+    always empty, so every total they fed adds zero.
     """
 
     process_cpu = time.process_time()
     method_rows = methods.snapshot()
-    session_rows = session_actor.snapshot()
+    session_rows: dict[str, dict[str, Any]] = {}
     agent_rows = agent_actor.snapshot()
-    admission_rows = effect_admission.snapshot()
-    session_io_rows = session_persistence_io.snapshot()
+    admission_rows: dict[str, dict[str, Any]] = {}
+    session_io_rows: dict[str, dict[str, Any]] = {}
     state_rows = state_persistence.snapshot()
     runtime_rows = runtime.snapshot()
     common = _cpu_ms(method_rows) + _cpu_ms(session_rows) + _cpu_ms(admission_rows)

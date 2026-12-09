@@ -160,7 +160,9 @@ def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, change, refusal
 @pytest.mark.parametrize('ended', ['tui', 'app-server'])
 def test_confirm_native_thread_adopt_pair_and_retain_on_either_exit(rig, adopted_pair, ended):
     adopted, replacement, durable = adopted_pair
-    rig.host.rows = tuple(replace(r, evidence=TerminalEvidence.PROGRAM_ENDED) if r.key.role == ended else r
+    launch = next(options for _, options in rig.host.launches if options['role'] == ended)
+    evidence = TerminalEvidence.LIVE if launch.get('keep', False) else TerminalEvidence.PROGRAM_ENDED
+    rig.host.rows = tuple(replace(r, evidence=evidence, process_pid=None) if r.key.role == ended else r
                           for r in rig.host.rows)
     assert not adopted.running and not replacement.automatic_restore_allowed(durable)
     assert len(rig.host.removed) == 2 and not rig.host.rows

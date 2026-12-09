@@ -374,15 +374,6 @@ class CodexCarrierStore:
 
         return self._ids(actor, "state = 'KEPT'")
 
-    def has_staged_fetch(self, actor: str, session_ref: str) -> bool:
-        """Whether this session has a fetched prompt eligible for actor admission."""
-        with self._lock:
-            return self._db.execute(
-                "SELECT 1 FROM codex_interactive_delivery WHERE actor = ? AND session_ref = ? "
-                "AND state = 'FETCHED' AND injection_format IS NOT NULL AND message != '' LIMIT 1",
-                (actor, session_ref),
-            ).fetchone() is not None
-
     def legacy_fetched_ids(self, actor: str) -> frozenset[str]:
         """FETCHED rows from before summary-only injection (body in ``message``)."""
 

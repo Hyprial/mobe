@@ -10,14 +10,25 @@ The daemon shapes stubbed here are the real ones, read off dev 6dc3fa53:
   ``keep`` is remembered (wp5c.md section 3.3).
 - Transport failures reach the carrier as ``TransientDaemonError``
   subclasses (contracts/ipc_errors.py), never as bare codes.
-- ``message.status`` with a messageId answers ``state`` as one of
-  ``fetched`` / ``expired`` / ``pending`` / ``unknown``.
+
+Decisions (S9): the carrier runs in member mode only. An unavailable ack goes
+straight to STATUS_UNKNOWN (the scoped worker cannot verify it), so the
+``message.status`` evidence, budget and persistence tests and the upgraded
+1024-attempt rows test were removed with that legacy path; the ambiguous-ack
+test now pins the member verdict instead. The correlated-row staging test was
+removed with the legacy staging loop: a member start is ledger-gated
+(``whole_terminal/test_member_carrier.py``). Hint retry, transient backoff and
+per-row isolation are shared and build the carrier with ``member_carrier``.
+
+KP-301 (2026-12-09): an unavailable ack is the daemon's answer for a row that
+is gone, not a transient miss, so it stays terminal.  Its status_unknown line
+now names the stage that produced it, ``message.ack``, and no longer carries
+the removed status query budget as ``limit``.
 """
 
 from __future__ import annotations
 
 import sqlite3
-import threading
 import time
 from contextlib import closing
 from pathlib import Path
@@ -29,6 +40,7 @@ from mobe.kernel.impl.contracts.daemon import ipc_errors
 from mobe.core.app.api import HarnessDelivery
 from mobe.core.edge.adapters.harness import codex
 from mobe.core.runtime.harness.carrier.codex_carrier_store import CodexCarrierStore
+from tests.daemon.harnesses.codex.whole_terminal.support import member_carrier
 
 THREAD_ID = "thread-11111111-2222-3333-4444-555555555555"
 ACTOR = "agent:op:node-1:codex-tui"
@@ -63,7 +75,7 @@ class TurnServer:
     def __init__(self) -> None:
         self.prompts: list[str] = []
 
-    def start_turn(self, prompt: str) -> str:
+    def start_turn(self, prompt: str, **_: object) -> str:
         self.prompts.append(prompt)
         return f"turn-{len(self.prompts)}"
 
@@ -114,12 +126,10 @@ def _batch_response(rows: list[dict[str, object]]) -> dict[str, object]:
 
 
 def _hint(method: str, params: dict[str, object]) -> dict[str, object] | None:
-    """The turn-report and settle-hint answers every fake daemon shares."""
+    """The settle-hint answer every fake daemon shares."""
 
     if method == "message.settle_hint":
         return {"ok": True, "hint": "ack", "pending": True}
-    if method in {"session.turn.started", "session.turn.ended"}:
-        return {"ok": True}
     return None
 
 
@@ -139,12 +149,10 @@ def _carrier(
     state_path: Path,
     logger: RecordingLogger,
 ) -> codex.CodexInteractiveCarrier:
-    return codex.CodexInteractiveCarrier(
+    return member_carrier(
         server,
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=Path("/tmp/codex-settlement"),
-        command=["codex", "--remote"],
         daemon_request=daemon_request,
         logger=logger,
         state_path=state_path,
@@ -285,74 +293,10 @@ def test_store_observer_closes_connection_even_with_a_pinned_query_error(tmp_pat
             db.close()
 
 
-def test_ack_target_already_settled_elsewhere_is_terminal(tmp_path: Path, run_carrier: Any) -> None:
-    """A reply-intent final whose row the model already acked settles once.
-
-    The daemon answers acknowledged=False + MESSAGE_ACK_UNAVAILABLE (the row
-    is consumed or gone); the carrier must go terminal with a superseded
-    event instead of retrying forever.
-    """
-
-    message = _message("m-acked", intent="reply")
-    logger = RecordingLogger()
-    acks: list[dict[str, object]] = []
-    status_queries: list[dict[str, object]] = []
-    staged = threading.Event()
-
-    def daemon_request(method: str, params: dict[str, object]) -> dict[str, object]:
-        if method == "session.turn.started":
-            staged.set()
-        hinted = _hint(method, params)
-        if hinted is not None:
-            return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
-        if method == "message.pending.list":
-            # The model acked the row inside its turn: once fetched, the
-            # observation listing no longer shows it.
-            return {"messages": [] if staged.is_set() else [message]}
-        if method == "message.pending.batch":
-            rows = [] if staged.is_set() else [message]
-            return _batch_response(rows)
-        if method == "message.ack":
-            acks.append(params)
-            return {
-                "ok": False,
-                "messageId": params["messageId"],
-                "acknowledged": False,
-                "code": ipc_errors.MESSAGE_ACK_UNAVAILABLE,
-            }
-        if method == "message.status":
-            status_queries.append(params)
-            return {"ok": True, "messageId": params["messageId"], "state": "fetched"}
-        raise AssertionError(method)
-
-    state_path = tmp_path / "carrier.sqlite3"
-    carrier = _carrier(TurnServer(), daemon_request, state_path, logger)
-    run_carrier(carrier)
-    assert _wait(lambda: logger.events("worker.carrier.settlement.superseded")), logger.entries
-    assert _wait(lambda: not _store_rows(state_path, carrier)), logger.entries
-    time.sleep(0.1)
-    carrier.stop()
-
-    assert _store_rows(state_path) == []
-    assert len(acks) == 1, acks
-    assert status_queries == [{"actor": ACTOR, "sessionRef": THREAD_ID, "messageId": "m-acked"}]
-    superseded = logger.events("worker.carrier.settlement.superseded")
-    assert len(superseded) == 1
-    level, fields = superseded[0]
-    assert level == "warn"
-    assert fields["messageId"] == "m-acked"
-    assert fields["stage"] == "message.ack"
-    assert fields["daemonCode"] == ipc_errors.MESSAGE_ACK_UNAVAILABLE
-    assert fields["deliveryStatus"] == "fetched"
-    assert not logger.events("worker.carrier.settlement.pending")
-
-
-def test_ack_code_without_delivery_evidence_keeps_retrying(
+def test_unavailable_ack_is_status_unknown_without_retrying(
     tmp_path: Path, run_carrier: Any
 ) -> None:
-    """MESSAGE_ACK_UNAVAILABLE alone is ambiguous and never terminal."""
+    """A member cannot verify MESSAGE_ACK_UNAVAILABLE: it fences, never retries."""
 
     message = _message("m-ack-ambiguous", intent="reply")
     logger = RecordingLogger()
@@ -363,8 +307,6 @@ def test_ack_code_without_delivery_evidence_keeps_retrying(
         hinted = _hint(method, params)
         if hinted is not None:
             return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
         if method == "message.pending.list":
             return {"messages": [message]}
         if method == "message.pending.batch":
@@ -377,21 +319,23 @@ def test_ack_code_without_delivery_evidence_keeps_retrying(
                 "acknowledged": False,
                 "code": ipc_errors.MESSAGE_ACK_UNAVAILABLE,
             }
-        if method == "message.status":
-            return {"ok": True, "messageId": params["messageId"], "state": "unknown"}
         raise AssertionError(method)
 
     state_path = tmp_path / "carrier.sqlite3"
     carrier = _carrier(TurnServer(), daemon_request, state_path, logger)
     run_carrier(carrier)
-    assert _wait(lambda: ack_calls >= 2)
+    assert _wait(lambda: logger.events("worker.carrier.settlement.status_unknown"))
+    time.sleep(0.2)
     carrier.stop()
 
+    assert ack_calls == 1
     assert not logger.events("worker.carrier.settlement.superseded")
-    pending = logger.events("worker.carrier.settlement.pending")
-    assert pending
     rows = _store_rows(state_path)
-    assert rows and rows[0][0:2] == ("m-ack-ambiguous", "FINAL_OBSERVED")
+    assert rows and rows[0][0:2] == ("m-ack-ambiguous", "STATUS_UNKNOWN")
+    [(_level, fields)] = logger.events("worker.carrier.settlement.status_unknown")
+    assert fields["stage"] == "message.ack"
+    assert fields["daemonCode"] == ipc_errors.MESSAGE_ACK_UNAVAILABLE
+    assert "limit" not in fields
 
 
 def test_settle_hint_failure_keeps_retrying_without_replying(
@@ -406,8 +350,6 @@ def test_settle_hint_failure_keeps_retrying_without_replying(
 
     def daemon_request(method: str, params: dict[str, object]) -> dict[str, object]:
         nonlocal hints
-        if method in {"session.refresh", "session.heartbeat", "session.turn.started", "session.turn.ended"}:
-            return {"ok": True}
         if method == "message.pending.list":
             return {"messages": [message]}
         if method == "message.pending.batch":
@@ -443,8 +385,6 @@ def test_transient_daemon_errors_never_settle_terminally(tmp_path: Path, run_car
         hinted = _hint(method, params)
         if hinted is not None:
             return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
         if method == "message.pending.list":
             return {"messages": [message]}
         if method == "message.pending.batch":
@@ -502,8 +442,6 @@ def test_one_poisoned_settlement_row_does_not_block_others(
         hinted = _hint(method, params)
         if hinted is not None:
             return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
         if method == "message.pending.list":
             remaining = [
                 item
@@ -551,298 +489,6 @@ def test_one_poisoned_settlement_row_does_not_block_others(
     assert "m-clean" in replied
     rows = _store_rows(state_path)
     assert all(row[0] != "m-clean" for row in rows)
-
-
-def test_already_correlated_row_does_not_freeze_the_poll(tmp_path: Path, run_carrier: Any) -> None:
-    """A mid-turn delivery reappearing in the fetched listing is skipped.
-
-    The incident shape: one delivery is durably TURN_STARTED, a new message
-    arrives, and the staging loop used to re-stage the correlated row --
-    the store's already-correlated guard then aborted the whole poll every
-    1-5s.  The new message must reach its turn and settle instead.
-    """
-
-    state_path = tmp_path / "carrier.sqlite3"
-    stuck = HarnessDelivery(
-        delivery_id="m-stuck",
-        conversation_id="c-m-stuck",
-        sender="requester",
-        recipient=ACTOR,
-        message="prompt-m-stuck",
-    )
-    seed = CodexCarrierStore(state_path)
-    seed.record_fetched(ACTOR, THREAD_ID, stuck, "request")
-    seed.record_turn_started(ACTOR, "m-stuck", "turn-stuck")
-    seed.close()
-
-    class StuckAwareServer(TurnServer):
-        def start_turn(self, prompt: str) -> str:
-            assert prompt != "prompt-m-stuck", "correlated row must not restart"
-            return super().start_turn(prompt)
-
-        def read_turn(self, turn_id: str) -> dict[str, object]:
-            if turn_id == "turn-stuck":
-                return {"id": turn_id, "status": "inProgress", "items": []}
-            return super().read_turn(turn_id)
-
-    fresh = _message("m-new")
-    logger = RecordingLogger()
-    replied: list[str] = []
-
-    def daemon_request(method: str, params: dict[str, object]) -> dict[str, object]:
-        hinted = _hint(method, params)
-        if hinted is not None:
-            return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
-        if method == "message.pending.list":
-            listing = [_message("m-stuck")]
-            if "m-new" not in replied:
-                listing.append(fresh)
-            return {"messages": listing}
-        if method == "message.pending.batch":
-            listing = [_message("m-stuck")]
-            if "m-new" not in replied:
-                listing.append(fresh)
-            return _batch_response(listing)
-        if method == "message.ack":
-            replied.append(str(params["messageId"]))
-            return {"ok": True, "acknowledged": True}
-        raise AssertionError(method)
-
-    carrier = _carrier(StuckAwareServer(), daemon_request, state_path, logger)
-    run_carrier(carrier)
-    assert _wait(lambda: "m-new" in replied)
-    carrier.stop()
-
-    poll_errors = [
-        fields
-        for _, fields in logger.events("worker.carrier.error")
-        if "already has durable turn/final correlation" in str(fields.get("error"))
-    ]
-    assert poll_errors == []
-    # The batch includes every pending daemon row and settles each on its own
-    # hint, so an already-correlated row may be acked; what must never happen
-    # is restarting it as a native turn (StuckAwareServer above enforces that).
-    assert "m-new" in replied
-
-
-def test_poisoned_attempts_1024_rows_converge_and_new_work_runs(tmp_path: Path, run_carrier: Any) -> None:
-    """The recovery acceptance: existing poison rows self-heal on upgrade.
-
-    Start from the observed field state -- FINAL_OBSERVED rows with
-    settlement_attempts=1024 whose targets were acked long ago -- and show
-    the fixed carrier settles them terminally without manual database
-    surgery while a newly FETCHED request still reaches its turn.
-    """
-
-    state_path = tmp_path / "carrier.sqlite3"
-    seed = CodexCarrierStore(state_path)
-    for index in range(3):
-        message_id = f"m-poison-{index}"
-        delivery = HarnessDelivery(
-            delivery_id=message_id,
-            conversation_id=f"c-{message_id}",
-            sender="requester",
-            recipient=ACTOR,
-            message=f"prompt-{message_id}",
-        )
-        seed.record_fetched(ACTOR, THREAD_ID, delivery, "reply")
-        seed.record_turn_started(ACTOR, message_id, f"turn-{message_id}")
-        seed.record_final(ACTOR, message_id, f"final-{message_id}")
-        seed.record_settlement_attempts(ACTOR, message_id, 1024)
-    seed.close()
-
-    fresh = _message("m-fresh")
-    logger = RecordingLogger()
-    replied: list[str] = []
-
-    class SeededServer(TurnServer):
-        def read_turn(self, turn_id: str) -> dict[str, object]:
-            if turn_id.startswith("turn-m-poison"):
-                return {"id": turn_id, "status": "inProgress", "items": []}
-            return super().read_turn(turn_id)
-
-    def daemon_request(method: str, params: dict[str, object]) -> dict[str, object]:
-        hinted = _hint(method, params)
-        if hinted is not None:
-            return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
-        if method == "message.pending.list":
-            return {"messages": [] if "m-fresh" in replied else [fresh]}
-        if method == "message.pending.batch":
-            return _batch_response([] if "m-fresh" in replied else [fresh])
-        if method == "message.ack":
-            if str(params["messageId"]).startswith("m-poison"):
-                return {
-                    "ok": False,
-                    "messageId": params["messageId"],
-                    "acknowledged": False,
-                    "code": ipc_errors.MESSAGE_ACK_UNAVAILABLE,
-                }
-            replied.append(str(params["messageId"]))
-            return {"ok": True, "acknowledged": True}
-        if method == "message.status":
-            return {"ok": True, "messageId": params["messageId"], "state": "fetched"}
-        raise AssertionError(method)
-
-    carrier = _carrier(SeededServer(), daemon_request, state_path, logger)
-    run_carrier(carrier)
-    assert _wait(lambda: "m-fresh" in replied)
-    assert _wait(
-        lambda: {
-            row[0] for row in _store_rows(state_path, carrier)
-            if row[1] == "STATUS_UNKNOWN"
-        }
-        == {"m-poison-0", "m-poison-1", "m-poison-2"}
-    ), logger.entries
-    time.sleep(0.1)
-    carrier.stop()
-
-    rows = _store_rows(state_path)
-    assert [(row[0], row[1]) for row in rows] == [
-        ("m-poison-0", "STATUS_UNKNOWN"),
-        ("m-poison-1", "STATUS_UNKNOWN"),
-        ("m-poison-2", "STATUS_UNKNOWN"),
-    ]
-    assert not logger.events("worker.carrier.settlement.superseded")
-    terminal = logger.events("worker.carrier.settlement.status_unknown")
-    assert {fields["messageId"] for _, fields in terminal} == {
-        "m-poison-0",
-        "m-poison-1",
-        "m-poison-2",
-    }
-    assert replied == ["m-fresh"]
-
-
-def test_status_query_budget_terminalises_without_further_queries(
-    tmp_path: Path, run_carrier: Any
-) -> None:
-    """A status endpoint that never produces records must not be polled forever."""
-
-    message = _message("m-status-storm", intent="reply")
-    logger = RecordingLogger()
-    status_queries: list[dict[str, object]] = []
-    served = {"value": False}
-
-    def daemon_request(method: str, params: dict[str, object]) -> dict[str, object]:
-        if method == "session.turn.started":
-            served["value"] = True
-        hinted = _hint(method, params)
-        if hinted is not None:
-            return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
-        if method == "message.pending.list":
-            return {"messages": [] if served["value"] else [message]}
-        if method == "message.pending.batch":
-            rows = [] if served["value"] else [message]
-            return _batch_response(rows)
-        if method == "message.ack":
-            return {
-                "ok": False,
-                "messageId": params["messageId"],
-                "acknowledged": False,
-                "code": ipc_errors.MESSAGE_ACK_UNAVAILABLE,
-            }
-        if method == "message.status":
-            status_queries.append(params)
-            return {"ok": True, "messageId": params["messageId"], "state": "unknown"}
-        raise AssertionError(method)
-
-    state_path = tmp_path / "carrier.sqlite3"
-    server = TurnServer()
-    carrier = _carrier(server, daemon_request, state_path, logger)
-    carrier.status_query_limit = 3
-    run_carrier(carrier)
-    assert _wait(lambda: logger.events("worker.carrier.settlement.status_unknown"))
-    assert _wait(
-        lambda: any(
-            row[0] == "m-status-storm" and row[1] == "STATUS_UNKNOWN"
-            for row in _store_rows(state_path, carrier)
-        )
-    )
-    time.sleep(0.1)
-    carrier.stop()
-
-    assert len(status_queries) == 3
-    terminal = logger.events("worker.carrier.settlement.status_unknown")
-    assert len(terminal) == 1
-    _level, fields = terminal[0]
-    assert fields["messageId"] == "m-status-storm"
-    assert fields["stage"] == "message.status"
-    assert fields["attempts"] == 3
-    assert fields["limit"] == 3
-    rows = _store_rows(state_path)
-    assert rows == [("m-status-storm", "STATUS_UNKNOWN", 3)]
-
-    served["value"] = False
-    time.sleep(0.2)
-    assert len(server.prompts) == 1
-
-
-def test_status_attempt_is_persisted_before_the_query(
-    tmp_path: Path, run_carrier: Any
-) -> None:
-    """A crash after the query must still leave a durable attempt."""
-
-    state_path = tmp_path / "carrier.sqlite3"
-    seed = CodexCarrierStore(state_path)
-    message_id = "m-write-ahead"
-    delivery = HarnessDelivery(
-        delivery_id=message_id,
-        conversation_id=f"c-{message_id}",
-        sender="requester",
-        recipient=ACTOR,
-        message=f"prompt-{message_id}",
-    )
-    seed.record_fetched(ACTOR, THREAD_ID, delivery, "reply")
-    seed.record_turn_started(ACTOR, message_id, f"turn-{message_id}")
-    seed.record_final(ACTOR, message_id, f"final-{message_id}")
-    seed.record_settlement_attempts(ACTOR, message_id, 7)
-    seed.close()
-
-    logger = RecordingLogger()
-    seen_attempts: list[int] = []
-
-    def daemon_request(method: str, params: dict[str, object]) -> dict[str, object]:
-        hinted = _hint(method, params)
-        if hinted is not None:
-            return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
-        if method in {"message.pending.list", "message.pending.batch"}:
-            return {"messages": []} if method.endswith("list") else _batch_response([])
-        if method == "message.ack":
-            return {
-                "ok": False,
-                "messageId": params["messageId"],
-                "acknowledged": False,
-                "code": ipc_errors.MESSAGE_ACK_UNAVAILABLE,
-            }
-        if method == "message.status":
-            with closing(sqlite3.connect(state_path)) as db:
-                seen_attempts.append(
-                    int(
-                        db.execute(
-                            "SELECT settlement_attempts "
-                            "FROM codex_interactive_delivery WHERE message_id = ?",
-                            (message_id,),
-                        ).fetchone()[0]
-                    )
-                )
-            return {"ok": True, "messageId": params["messageId"], "state": "unknown"}
-        raise AssertionError(method)
-
-    carrier = _carrier(TurnServer(), daemon_request, state_path, logger)
-    carrier.status_query_limit = 8
-    run_carrier(carrier)
-    assert _wait(lambda: logger.events("worker.carrier.settlement.status_unknown"))
-    carrier.stop()
-
-    assert seen_attempts
-    assert all(attempts >= 8 for attempts in seen_attempts)
 
 
 def test_status_unknown_fence_emits_once() -> None:
@@ -896,11 +542,7 @@ def test_status_unknown_tombstone_loads_for_a_new_session(tmp_path: Path) -> Non
         message="prompt-old",
     )
     store.record_fetched(ACTOR, "old-session", delivery, "reply")
-    assert store.has_staged_fetch(ACTOR, "old-session")
-    assert not store.has_staged_fetch(ACTOR, "new-session")
-    assert not store.has_staged_fetch("another-actor", "old-session")
     store.record_status_unknown(ACTOR, "m-old", 8)
-    assert not store.has_staged_fetch(ACTOR, "old-session")
     loaded = store.load(ACTOR, "new-session")
     store.close()
 

@@ -4,6 +4,11 @@ G1 and G7 pin the import surface of the two new daemon modules.  G2 proves
 the message authority never imports the carrier package.  G3 proves the only
 places that build an ``intent="reply"`` inbox message are the two mechanism
 answer functions (ruling 58/59); the ordinary model path never replies.
+
+Decision record (S9 regression layer, 2026-12-09): layer B deleted
+``actors/sessions/turns.py`` with ``session.turn.refresh``.  The application
+sample for G2 and the harness-name scan is now ``actors/sessions/registry.py``,
+the member session-ref fences that member turn reports pass through.
 """
 
 from __future__ import annotations
@@ -23,7 +28,7 @@ CARRIER = CORE / "runtime/harness/carrier"
 
 CONTRACT = CARRIER / "contract.py"
 SETTLEMENT = CORE / INBOX / "contracts/settlement.py"
-TURNS = CORE / APPLICATION / "actors/sessions/turns.py"
+FENCES = CORE / APPLICATION / "actors/sessions/registry.py"
 
 _CONTRACT_ALLOWED = {
     "mobe.kernel",
@@ -80,10 +85,10 @@ def test_inbox_application_never_import_carriers() -> None:
     _assert_no_carrier_imports(CORE)
 
 
-@pytest.mark.parametrize("source", (SETTLEMENT, TURNS), ids=("inbox", "application"))
+@pytest.mark.parametrize("source", (SETTLEMENT, FENCES), ids=("inbox", "application"))
 def test_inbox_application_guard_rejects_carrier_import(tmp_path: Path, source: Path) -> None:
     core = tmp_path / "src/mobe/core"
-    for original in (SETTLEMENT, TURNS):
+    for original in (SETTLEMENT, FENCES):
         path = core / original.relative_to(CORE)
         path.parent.mkdir(parents=True)
         path.write_text(original.read_text(encoding="utf-8"), encoding="utf-8")
@@ -163,7 +168,7 @@ def test_contract_names_no_harness() -> None:
         "claude-channel",
         "CARRIER_RUNTIMES",
     )
-    for path in (CONTRACT, SETTLEMENT, TURNS):
+    for path in (CONTRACT, SETTLEMENT, FENCES):
         text = path.read_text(encoding="utf-8")
         for name in forbidden:
             assert name not in text, f"{path.name} contains {name}"

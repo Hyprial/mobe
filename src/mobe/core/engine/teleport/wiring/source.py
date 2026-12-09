@@ -15,8 +15,9 @@
 #   cannot re-resolve it.
 # - ``describe`` force-syncs the harness session refs before it reads the
 #   launch spec, so the ref sent in ``receive`` is the freshest one; a stopped
-#   agent (no managed harness) and a TUI session are described as such and
-#   refused by the preflight, not by this adapter.
+#   agent (no managed harness) is described as such and refused by the
+#   preflight, not by this adapter.  TUI sessions are no longer resolved:
+#   S9 layer F (2026-12-09) deleted the interactive_sessions table.
 # - Heavy modules (identity errors excepted) are imported inside methods so the
 #   request catalog can import this module without loading the composition.
 # - Never exercised against real harness binaries (none on the dev machine):
@@ -86,7 +87,6 @@ class AppSourceHost:
             target = source_ops.resolve_source_target(
                 app.desired_state.load(),
                 name=record.actor,
-                local_name=app.agents.local_actor,
             )
         except source_ops.AdmissionRefusal as error:
             raise _unsupported(

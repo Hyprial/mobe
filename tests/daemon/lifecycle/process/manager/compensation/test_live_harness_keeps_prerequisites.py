@@ -48,7 +48,7 @@ def _coordinator(tmp_path: Path, ports: _CompletionPorts, router, actor_host):  
     # lifecycle_resources, which the daemon wires in production.
     return LifecycleCoordinator(
         tmp_path / "coordinator.sqlite3",
-        LifecyclePorts(ports, ports, ports, ports),
+        LifecyclePorts(ports, ports, ports),
         router,
         completion_timeout=0.05,
         live_resource=lambda key, token: ports.current_tokens.get(key) == token,

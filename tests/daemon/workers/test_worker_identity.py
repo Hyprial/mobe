@@ -10,6 +10,14 @@ returns the WORKER actor and its fenced calls pass.
 
 None of this can be verified live without a coordinator restart; see the PR.
 
+Decision (S9-A, 2026-12-08): the coordinator comes online as a member
+(``bring_member_online``) instead of through the deleted ``session.register``.
+Its ``stale`` ref is a real earlier member launch superseded by ``coord-1``;
+each simulated launch runs the step a member launch ends with
+(``_supersede_earlier_member_refs``).  A member answers STALE_SESSION for a
+ref it never issued; the old SESSION_SUPERSEDED for any unknown ref came from
+the legacy session row owning the actor.
+
 The reduced options-probe environment preserves an ambient SYSTEMROOT when
 present. Exact MCP child-environment contracts remain deliberately unchanged.
 """
@@ -475,17 +483,9 @@ def test_worker_sessions_do_not_change_interactive_fencing(tmp_path: Path) -> No
     """Regression guard for the LIVE coordinator: interactive fencing intact."""
 
     app = _daemon(tmp_path)
-    app.handle(
-        "session.register",
-        {
-            "actor": "hq-adjutant",
-            "sessionRef": "coord-1",
-            "cwd": "/work",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
+    for launch in ("stale", "coord-1"):
+        coordinator = bring_member_online(app, "hq-adjutant", launch, cwd="/work")
+        app._supersede_earlier_member_refs(coordinator)
 
     # The coordinator's own session still passes.
     assert app.handle(

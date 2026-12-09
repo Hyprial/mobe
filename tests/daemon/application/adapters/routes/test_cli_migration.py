@@ -43,21 +43,6 @@ def test_offline_cli_refuses_without_changing_configuration(tmp_path):
     assert _channels(home) == before
 
 
-def test_interactive_peer_refused_before_writer(app, monkeypatch):
-    from mobe.core.runtime.agent.desired_state import InteractiveSession
-    from mobe.core.edge.api.mcp.channel import ownership
-
-    app.desired_state.register_interactive(InteractiveSession(
-        actor="agent:owner:node:interactive", cwd=str(app.mobe_home), command=("codex",),
-        source="codex-tui", session_ref="session-interactive", process_pid=4242,
-        process_identity="birth:interactive"))
-    app._ipc_peer.pid = 4242
-    monkeypatch.setattr(ownership, "_read_process_identity", lambda pid: "birth:interactive" if pid == 4242 else None)
-    with pytest.raises(DaemonRequestError) as error:
-        app.handle("adapter.routes.list", {"name": "demo"})
-    assert error.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
-
-
 def test_actual_cli_routes_over_isolated_daemon():
     from tests.shell.cli.adapters.test_cli_adapter_online import _cli, _online_daemon
 

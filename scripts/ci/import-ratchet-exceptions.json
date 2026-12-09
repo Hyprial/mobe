@@ -11,22 +11,6 @@
       "condition": "adapter downgrade-state; offline direct state rollback while the daemon ownership fence is held; result boundary maps the public refusal (no preview/commit)"
     },
     {
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "module": "mobe.daemon",
-      "symbol": "validate_legacy_claude_auth",
-      "count": 1,
-      "category": "bootstrap",
-      "condition": "legacy PTY launch admits only the auth sources this launch already has; no new secret transport is opened"
-    },
-    {
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "module": "mobe.kernel",
-      "symbol": "Logger",
-      "count": 1,
-      "category": "bootstrap",
-      "condition": "single launch-path credential-source telemetry helper shared by both runtime modes; never a transport"
-    },
-    {
       "path": "src/mobe/cli/commands/common/support.py",
       "module": "mobe.identity",
       "symbol": "PAC_PRINCIPAL_UNVERIFIED",

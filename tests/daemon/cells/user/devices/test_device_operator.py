@@ -8,6 +8,7 @@ import pytest
 
 from mobe.core.app.application.wiring.services import _WiringServicesMixin
 from mobe.core.app.onboarding.lifecycle.user_cell import ensure_login_cell
+from mobe.core.app.terminals import private_core_hosts_peer
 from mobe.core.domain.cells.kinds.user.interface import DeviceEvent
 from mobe.core.domain.cells.kinds.user.user_key import crypto
 from mobe.core.domain.cells.ports import CellIdentity
@@ -21,6 +22,8 @@ PHONE = "d." + "1" * 32
 
 
 class Application(_IpcDispatchMixin, _WiringServicesMixin):
+    _private_core_hosts_peer = private_core_hosts_peer
+
     def __init__(self, home, fs):
         self.mobe_home = home
         self.state_dir = home / "state"
@@ -30,7 +33,6 @@ class Application(_IpcDispatchMixin, _WiringServicesMixin):
         self._restore_done.set()
         self._inbox = self._harnesses = self._presence = object()
         self._ipc_peer = SimpleNamespace(pid=1003)
-        self.desired_state = SimpleNamespace(load=lambda: SimpleNamespace(interactive_sessions=[]))
 
     def _require_orgfs_runtime(self):
         return SimpleNamespace(facade=self.fs)
@@ -87,15 +89,6 @@ def test_owner_approves_exact_operation_reloads_and_refuses_stale_generation(own
 def test_signed_event_cannot_authorize_a_relay_or_claimed_operator(owner_app, origin, extra):
     with pytest.raises(DaemonRequestError) as refused:
         approve(owner_app, signed(owner_app, "active"), origin=origin, **extra)
-    assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
-    assert owner_app.fs.spaces() == ()
-
-
-def test_registered_agent_shell_cannot_approve_even_via_ipc(owner_app, monkeypatch):
-    owner_app.desired_state.load = lambda: SimpleNamespace(interactive_sessions=[SimpleNamespace(process_pid=1002)])
-    monkeypatch.setattr(owner_app, "_interactive_identity_binding_peer", lambda pid: pid == 1002)
-    with pytest.raises(DaemonRequestError) as refused:
-        approve(owner_app, signed(owner_app, "active"))
     assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
     assert owner_app.fs.spaces() == ()
 

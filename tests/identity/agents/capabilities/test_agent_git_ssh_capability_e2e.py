@@ -3,7 +3,7 @@
 T17 (design §8, spec-agent-home-p1b-b3-production §2): against a REAL isolated
 daemon (IsolatedHarness: own MOBE_HOME/HARNESS_STATE_DIR, peer discovery
 off), a REAL headless pi worker — spawned through the production composition
-path (lifecycle.start → HarnessLauncher → compose_worker_child_launch →
+path (agent.start → HarnessLauncher → compose_worker_child_launch →
 PiRpcProcess) — really runs git:
 
 * the Git one-shot insteadOf triple, carried by the daemon's own environment,
@@ -281,21 +281,14 @@ class _GitCapabilityHarness:
             harness.environment.pop("GIT_CONFIG_VALUE_0", None)
         harness.write_owner(OWNER)
         _seed_grant(harness)
+        harness.pin_harness("pi", [sys.executable, str(_write_wrapper(root))])
         harness.start_daemon()
         self.harness = harness
 
     def launch_worker(self) -> None:
-        wrapper = _write_wrapper(self.root)
         started = self.harness.ipc(
-            "lifecycle.start",
-            {
-                "provider": "pi",
-                "name": WORKER,
-                "headless": True,
-                "command": [sys.executable, str(wrapper)],
-                "cwd": str(self.root),
-                "args": [],
-            },
+            "agent.start",
+            {"name": WORKER, "harness": "pi", "cwd": str(self.root)},
         )
         assert started["ok"] is True
 

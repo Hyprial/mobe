@@ -720,39 +720,26 @@ RUN STATE. These are fixture/CLI checks only. Codex whole-TUI
 foreground coverage is E2, and each real permission adapter needs E3
 evidence; no D test may close those gates or native ractor acceptance.
 
-Slice E1 adds the interactive current-run refresh (`session.turn.refresh`, see
-`contract/daemon-lifecycle/interactive-turn-refresh.md`). Run
+Slice E1 adds the interactive current-run refresh. Since S9 layer B
+(2026-12-09) it travels only on the private member relay as
+`agent.member.turn.refresh` (see
+`contract/daemon-lifecycle/interactive-turn-refresh.md`); the published
+`session.turn.refresh` returns `METHOD_NOT_FOUND`. Run
 `NO_PROXY=127.0.0.1,localhost,::1 uv run pytest tests/daemon/harnesses/carrier/turns
-tests/daemon/channels/adapters tests/daemon/harnesses/pi/extension` plus the
-isolated lifecycle contract. Required properties: a turn lost during a
-disconnect is replaced by the reconnect refresh without new inbox traffic or an
-extra model turn; initial idle, failed start, queued preparation, duplicate and
-stale producer sequences, daemon restart, old channel lease and an old daemon
-without the method are covered; a refresh publishes no `turn.*` event and reads,
-settles or acks nothing. Two recovery properties are mandatory and were
-regressions in the first E1 review: an accepted refresh acknowledges a contact
-gap recorded after a missed lease TTL (heartbeat alone must not), and a
-transient refresh failure leaves a bounded retry obligation that ordinary
-polling services while a deterministic `METHOD_NOT_FOUND` is cached instead of
-retried. Also require: a rejected/duplicate producer sequence cannot clear a
-new gap; boot-A → boot-B → late boot-A is rejected with `retired_producer`
-even when its sequence is higher, both before and after a TTL gap; bounded
-producer-history exhaustion stays unknown until a new mount fence rather than
-evicting retired identities; identical registration, counter reset and unregister
-must not erase observation fences. Include `test_fence_resets.py` for both Pi and
-Claude. Do not persist the run ledger across daemon restart: refreshes must carry
-the confirmed `daemonEpoch`; missing/old epochs or unconfirmed sessions return
-`stale_daemon_epoch` without clearing either gap. A typed stale-epoch rejection
-keeps the carrier's bounded retry obligation. Legacy start/end receipts cannot
-clear either gap. A gap created during snapshot admission survives the older statement;
-a successful session refresh to a new daemon epoch invalidates an unsupported
-cache without registering again; and same-epoch TTL recovery closes the gap
-through ordinary heartbeats, once per recovery, without a new turn or consuming
-read. Hold a heartbeat snapshot in flight while the poll lane runs: there must
-be no second snapshot or diagnostic wait in the poll lane. Change the confirmed
-epoch during that flight; the old success/refusal must not settle or disable the
-new epoch's obligation. The additive heartbeat `observationGap` hint requests the
-snapshot; the heartbeat itself never clears the gap. Coverage is negotiated: a carrier without
+tests/daemon/channels/adapters tests/daemon/harnesses/pi/extension
+tests/daemon/ipc/retired_launch` plus the isolated lifecycle contract
+(`contract/daemon-lifecycle/run.py`). Required properties: the refresh replaces
+the open set after a disconnect, a lost end pulse or a daemon restart without
+new inbox traffic or an extra model turn, and never reopens a report id the
+inbox already ended; actor, member or sessionRef outside the launch binding and
+a superseded producer return `SESSION_SUPERSEDED`; a carrier without a ready
+hello returns `STALE_SESSION`; an old `daemonEpoch` returns `applied:false` with
+`stale_daemon_epoch`; duplicate or older sequences return `stale_sequence`;
+boot-A → boot-B → late boot-A is rejected with `retired_producer` even when its
+sequence is higher; bounded producer-history exhaustion stays unknown until a
+new mount fence rather than evicting retired identities. A refresh publishes no
+`turn.*` event and settles or acks nothing. Do not persist the run ledger across
+daemon restart. Coverage is negotiated: a carrier without
 `capabilities.wholeSessionTurns=true` stays `carrier-deliveries`
 (unknown/partial), never whole-session idle. The shipped Pi extension runs
 against a fake daemon socket here — that is protocol evidence only. An attended
@@ -926,7 +913,7 @@ chmod them or erase drift as an automatic repair. An authorized operator uses
 ### Stored harness arguments across starts
 
 For stored launch-argument changes, run
-`uv run pytest tests/identity/agents/registry/entity/test_lifecycle.py tests/shell/cli/agents/claude/test_launch.py tests/identity/agents/registry/test_agent_read_port.py tests/shell/cli/agents/test_cli_headless_resume.py tests/daemon/application/transport/channel/sessions/test_guarded_resume.py`.
+`uv run pytest tests/identity/agents/registry/entity/test_lifecycle.py tests/daemon/harnesses/interactive/claude_connector/test_launch.py tests/kernel/contracts/test_harness_args_policy.py tests/identity/agents/registry/test_agent_read_port.py tests/shell/cli/agents/test_cli_headless_resume.py tests/daemon/application/transport/channel/sessions/test_guarded_resume.py`.
 Include out-of-band writes in both directions, a projection-refresh control,
 runtime session bookkeeping, resume preflight/rollback snapshots, explicit-option precedence and invalid permission
 modes. Runtime metadata updates preserve current stored arguments; launch reads

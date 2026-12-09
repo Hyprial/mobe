@@ -117,7 +117,7 @@
 | KP-127 | `agent.cell.get` 的受众包含 `bound-agent`，可读其他 agent 的 cell 文档 | 延后（I6-4 critic P2-5，待 owner 确认受众；cm 线） |
 | KP-128 | Lark 入站在 daemon 不可用超过 120 秒重试预算后记为 `forward-retry-exhausted` 死信，需要手工恢复 | 延后（I6-4 critic；cm 线） |
 | KP-129 | cell 运行时组合失败期间，本机每个 agent 发给 `user:<owner>` 的消息都以 `USER_DELIVERY_UNAVAILABLE` 被拒绝、不入队；`cache-identity-mismatch` 等原因下一直持续到人工修复 | 接受（I3 契约 §3.2 第 6 行：读不到 cell 不选聊天；按 cell authority 迁移说明手工修复 cache 恢复） |
-| KP-130 | 「本机运维者」不是硬边界：agent 自己的 shell 运行 CLI 时也算未验证的运维者，可读写 user agent cell，改变 owner 副本推往哪些聊天 | 接受（I7a critic P2-4；与 I7a 之前普通 agent cell 的 `agent.cell.update` 同等强度；cm 线） |
+| KP-130 | 「本机运维者」不是硬边界：agent 自己的 shell 运行 CLI 时也算未验证的运维者，可读写 user agent cell，改变 owner 副本推往哪些聊天 | 接受（I7a critic P2-4；与 I7a 之前普通 agent cell 的 `agent.cell.update` 同等强度；cm 线）；R29 拆两边删除本机 IPC 调用方分类：hc-terminal-backend 线删 10 个文件，3 个 provider-key 文件随 magpie 退役 PR 删；两边都进 dev 后由后合入的一方关闭 |
 | KP-131 | 成员 reconcile 重启时新旧配置都起不来，agent 停到下次启动或 `mobe agent start` | 接受（I6-5 critic V3 P1-1 裁定；cm 线） |
 | KP-134 | Windows 上 Pi agent 起不来：npm 全局布局下找不到 Pi SDK 包根；绕过探测后 SDK worker 在 Node `Crypto.getRandomValues` 生成 session ID 时退出 | 第 1 点已修复（包根探测，#3139；GitHub 托管 Windows runner 验证；真机未测）；第 2 点待 owner 裁定（worker 退出，runner 上实测缺 `SYSTEMROOT` 时 Node 22/24 无法启动，代码未改）；负责人 Windows 可移植性线 |
 | KP-135 | Windows 源码开发构建：PowerShell 中 `MOBE_BUILD_NATIVE=1 uv sync` 直接执行 `.sh` 报 WinError 193；editable 安装跳过 `_stage_tailcat()`，没有 `mobe-tailcat.exe` | 第 1 点已修复（native 构建不再执行 `.sh`，#3139；GitHub 托管 Windows runner 验证；真机未测）；第 2 点 editable 缺 sidecar 待 owner 裁定；负责人 Windows 可移植性线 |
@@ -200,7 +200,8 @@
 | KP-235 | 在线成员越多 `agent start` 结算越慢，约 50 个成员时并发启动触发 `PORT_OVERLOADED` / `SUBMIT_OUTCOME_UNKNOWN` | 已修复（agent 变更只 reconcile 被变更的 agent；E2E-021 恢复 8 路并发与 240 秒） |
 | KP-236 | 负载下向 daemon 高频发送 SIGUSR1 取栈，daemon 段错误退出 | 已修复（信号处理器只唤醒专用转储线程；部署前生产 daemon 仍不发 SIGUSR1） |
 | KP-237 | 隔离 `HOME` 下无法验证升级后的自动重启：旧 CLI 经 supervisor 重启，按契约报 `service-account-home-mismatch` | 不修（不改产品、不新增无监管重启路径；E2E-010 该项记 BLOCKED，真实账号 home 留给真机发布验收） |
-| KP-238 | 从 v0.5.5.5 升级时已登记的交互会话在新 daemon 上留下无载体、永不静默的 interactive 行，`agent config rebind` 被拒 | 不修（随 S9 删除 `interactive_sessions` 存储消失；S9 须在发版前合入，其验收包含此升级场景） |
+| KP-238 | 从 v0.5.5.5 升级时已登记的交互会话在新 daemon 上留下无载体、永不静默的 interactive 行，`agent config rebind` 被拒 | 已修复（S9 F 层 F3，2026-12-09：删除 `interactive_sessions` 存储，store 打开时丢弃旧表；E2E-010 层全链复测 2026-12-09：14 PASS、0 FAIL、1 BLOCKED，BLOCKED 项为 KP-237；去掉 `session.unregister` 规避后 rebind 不再被拒） |
+| KP-239 | 授权读取 agent 自有 `secrets.sqlite` 时不核对写入事件与指纹（S9 D 删除了唯一带核对、已无产品调用者的旧函数） | 不在 S9 修（t1rd 2026-12-09 裁定；是否补核对由 owner 另行排期） |
 | KP-240 | 无限重试预算测试在固定时间窗内可能只观察到两次重启 | 已修复（只改测试：每轮等到新进程启动再标记退出；原因是退出靠异步的 facts poll 观测） |
 | KP-241 | CLI group help 用例主体通过后，isolated-mobe-home teardown 偶发 ENOTEMPTY | 待修（core-restructure 线；#233 与 #221 各观察到一次） |
 | KP-250 | 发布清单恢复依赖本地候选 wheel | 待修（首次发布后增加独立恢复入口） |
@@ -238,15 +239,23 @@
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
 | KP-291 | dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s） | 待查（读代码的推断，未实测；倾向改为断言顺序） |
+| KP-300 | Pi 成员在 daemon epoch 变更后不重新注入 kept 消息 | 已修复（re-wake 释放 kept 时丢弃后继 cursor，下一次捕获不带 cursor；P7 补回跨 epoch 一半） |
+| KP-301 | Codex 成员：被拒的 turn report 无限重试，unavailable ack 直接记为 STATUS_UNKNOWN，日志 stage 名过时 | 已修复（被拒 report 按已声明错误码丢弃并记录，未确认的至多重试 8 次；第 2 处核实后不是缺陷；日志改为 `message.ack`） |
+| KP-302 | 空闲 Codex 成员没有 doorbell，每 0.5 秒列一次待收消息（约每分钟 120 次） | 只登记，发版后排（需要成员侧 doorbell 设计） |
 | KP-303 | `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败 | 只登记，不修、不阻塞 |
+| KP-304 | `test_the_import_smoke_leaves_no_bytecode_under_src` 在 CI 分片里偶发红：数整个 `src` 下 `.pyc`，同分片其他 xdist worker 并发写入（`assert 1876 == 1874`） | 只登记，发版后修（倾向：子进程前后对比文件集并排除外层 worker 写入）；遇到先重跑失败作业 |
+| KP-305 | Codex carrier 合约测试 `test_a_delayed_turn_start_cannot_reorder_the_failed_ended_reports` 在 CI 分片负载下 2 秒 `wait_for` 超时 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：2 秒等待改用本文件的 `WATCHDOG`，断言含义不变）；遇到先重跑失败作业 |
+| KP-306 | headless carrier 测试 `test_settled_batch_result_does_not_revive_a_late_offer_claim` 在 CI 分片负载下 `IndexError`：30 毫秒 offer 超时内假 harness 还没被调用，`dispatched` 为空 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：读 `dispatched[0]` 前有界等待假 harness 被调用，30 毫秒超时不变；未实测）；遇到先重跑失败作业 |
+| KP-307 | 成员载体与 daemon 版本不一致只有载体自己知道（`hello` 应答 `ready: false`、工具调用得到 `MCP_CHANNEL_STALE`）；成员视图与 `mobe doctor` 没有信号 | 发版后排期（方向：在成员视图 `agent.member` 状态里给出 channel 失配原因，不恢复 `interactiveSessions`）；规避：按迁移指南重启该成员 |
+| KP-308 | 成员终端 attach、成员投递重试与 owner 设备审批的进程拓扑检查（peer 是本 home 受管进程或其后代）拒绝时返回授权类码 `CALLER_NOT_AUTHORIZED`，但它不是授权判定 | 发版后改为如实的错误码（契约同步）；本层只在 docstring 写明是拓扑保护 |
 | KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（0.5.5.5 发版前；产品先取 grant source 再起 scheduler，测试只看本用例自己的线程） |
 | KP-342 | `test_confirming_a_member_whose_exit_was_handled_is_answered_at_once` 偶发 `record.process` 仍为 `ProcessOwner`：用例只做 50 次无间隔 reconcile，负载下退出还没被观察到就停了 | 已修复（0.5.5.5 发版前，只改测试：带 5 s 期限和短暂 sleep 等到退出处理完成） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 待修（0.5.5.5 发版后开 PR；bad-port 表与 Contract Mock 同一来源） |
-| KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | 修复中：重复 register（a+b）开 fix/ PR；卡死（c）另查根因 |
+| KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | a、b 已随 #518 合入 dev；c 已定位到 `keep` 保留的终端，修复覆盖新启动的 Codex 成员 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
 | KP-311 | 成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径时抛 `InvalidAgentNameError`，回执永不确认，`hooks.member_turn_retry` 持续刷屏（实测 6 分 23 秒 63,197 行） | 已修复（#515，2026-12-09 合入 dev） |
-| KP-400 | Codex 载体有待处理投递时，未在测试的 2 秒窗口内开始回合 | 已确定性复现产品错误：持久 FETCHED 投递尚未投影到 actor 时，载体误入 2 秒 inbox hold |
+| KP-400 | Codex 载体有待处理投递时，未在测试的 2 秒窗口内开始回合 | 旧载体的误等待已随 #511 退役；成员路径保留延迟投影回归（#526） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -1559,8 +1568,12 @@
 - 影响：这样的进程可以读 user agent cell，并改写其 adapter 成员与 `user` 连接，从而改变 owner 副本推往哪些聊天（只能是本机已配置的 adapter）。与 I7a 之前对任何普通 agent cell 执行 `agent.cell.update` 的强度相同；同一进程本来也能直接读磁盘上的 `channels.json`。
 - 规避：无；不要把「只有本机运维者」读成硬边界。
 - 决定：接受（继承的限制，I7a 只扩大了它的作用面）。
+- 状态变化（2026-12-09，R29）：负责人决定删除本机 IPC 上全部 agent/operator 调用方分类与依赖它的本地拒绝（`docs/design/hc-terminal-backend-2026-11-27.md` 的 R29 决定）。同一 OS 用户下，peer pid 区分不了 agent 自己的 shell 与运维者，AI 的行为由 harness 工具权限约束。daemon worker 仍只能经 `worker.channel.request` 信封调用其 15 个方法的允许清单，`local-bootstrap` / `local-gui` 面隔离不变。本条不再描述一个缺陷，而是这一决定的现行表述；按协调者裁定拆两边执行：
+  1. hc-terminal-backend 线的 R29 层删除 10 个文件里的分类与拒绝：`agent.cell.get` 对 user agent cell 的读者拒绝与 `agent.cell.update` 的运维者检查（两者在契约里声明的 `USER_AGENT_IMMUTABLE` / `CALLER_NOT_AUTHORIZED` 一并删除，openapi 与 GUI 生成客户端已重生成），adapter 注册/路由/授权/onboard/身份、`agent.harness-args.set|clear`、成员终端 attach、删除预览、`userKey` 的交互 peer 判定与投递重试里的辅助调用。
+  2. `provider_key_management/{ipc,legacy}.py` 与 `agents_admin/provider_credential.py` 三个文件里的本地非运维者拒绝随 magpie 退役 PR 随删随清；`router.py` 的 `_identity_binding_operator` 与 `_interactive_identity_binding_peer` 在 R29 层保留，只剩这三处调用。
+  3. 两边都合入 dev 之后，由后合入的一方删除这两个函数并关闭本条。
 - 依据：I7a critic（cm-coord3，P2-4）。
-- 负责人：cell model（cm）线。
+- 负责人：cell model（cm）线；R29 拆分由 hc-terminal-backend 线与 magpie 退役线分担。
 
 ## KP-131 成员 reconcile 重启时新旧配置都起不来，agent 停到下次启动或 `mobe agent start`
 
@@ -2580,6 +2593,22 @@
 - 决定：不修（t1rd 2026-12-07 裁定）。S9 删除 `interactive_sessions` 存储后这一行不复存在。S9 必须在发版前合入，且 S9 的验收包含此升级场景不再出现该行（`docs/design/hc-terminal-backend-plan-2026-11-27.md` S9 验收条件）。
 - 依据：`config_rebind_quiescence`（`src/mobe/core/domain/cells/kinds/agent/migration/actor.py`）把任何 interactive desired 行、运行中的 supervisor 或残留 binding 都判为不静默；`_ipc_down`（`src/mobe/core/app/application/actors/lifecycle_ops.py`）的按名分支只匹配 headless spec，未匹配时只释放 binding。相关条目：KP-237（同一升级场景在隔离 HOME 下的自动重启）。
 - 负责人：S9（hc-terminal-backend 线）。登记人：S8b（2026-12-07，t1rd 裁定）。
+- 修复（S9 F 层 F3，2026-12-09）：`interactive_sessions` 与 `pending_session_agent_effects` 两张表、`InteractiveSession` 与会话 effect 写入口一并删除，不写迁移代码。store 打开时对升级前 home 执行 `DROP TABLE IF EXISTS` 丢弃这两张表；`config_rebind_quiescence` 不再产出 `interactive` 与 `pending-session-effect` 两类 `desiredRows`。desired state 文档仍保留 `interactiveSessions` 键（读时须为数组、条目忽略，写出为空数组）。回归测试：`tests/daemon/desired_state/state/process/test_retired_interactive_tables.py`（以旧 DDL 预置一条 interactive 行与一条待办会话 effect，改动前红、改动后绿）。升级场景的 E2E-010 全链复测随其后的 E2E-010 层进行，结果回写本条。
+- E2E-010 复测（E2E-010 层，2026-12-09，Linux 测试主机，umask 0022，剔除 CLAUDE*/ANTHROPIC* 环境变量）：
+  1. 候选为 E2E-010 层提交 `c1328b8a7a`，产品代码与 intg `96738ced00` 相同。从 v0.5.5.5（`5a4a15dd50`）升级，升级时 session agent 有一个已登记且未结束的交互会话。场景已去掉 `session.unregister` 规避。结果：`pass=14 fail=0 blocked=1`。唯一的 BLOCKED 是 `upgrade-auto-restart`（KP-237，隔离 HOME 下旧 CLI 的 supervisor 拒绝接管，由 runner 代为重启）。
+  2. 新增的 `session-agent-quiescent` 一项 PASS：升级后的 desired state 与 `ps` 都没有 interactive 行；`agent config rebind <session agent> --dry-run` 的静默证明通过（`quiescent: true`、`desiredRows: []`），不再返回 `AGENT_CONFIG_REBIND_NOT_QUIESCENT`。之后 `session-reregistered` 由新 daemon 以新签发的会话起来，PASS。
+  3. 旧 Channel 按 t1rd 裁定 3 被明确拒绝，`old-channel-rejected` PASS：`heartbeat` 与 `register` 被拒，返回 `METHOD_NOT_FOUND`；whoami 返回 `sessionRegistered=false`，所报 epoch 为新 daemon 的 epoch；没有 interactive 行；新 epoch 下没有 current-generation 调用。
+  4. 对照：同一产品代码上运行旧场景（基线 `44453a1701`，仍带规避）为 `pass=7 fail=1 blocked=1`，红在 `old-channel-tool-on-new-daemon`：旧场景仍期待旧 Channel 在新 daemon 上接续，而 S9 已退役这条路径。
+  5. 本地跑需要：非浅克隆；旧版 wheel 的 tailcat 用离线 go1.27.4（`MOBE_GO`，`GOTOOLCHAIN=local`，`GOPROXY=off`，模块缓存为私有，从本机已有缓存播种并由 go.sum 校验）；`MOBE_BUILD_ALLOW_GLIBC_RAISE=1`（本地 wheel，不发布）。
+
+## KP-239 授权读取 agent 自有 `secrets.sqlite` 时不核对写入事件与指纹
+
+- 现象：成员启动经 `agent-private` 授权读取 agent 自有 `secrets.sqlite` 时，`SecretResolver._read_agent_value`（`src/mobe/core/domain/cells/kinds/agent/runtime/secrets.py`）用 `AgentSecretStore.get` 直接取当前表行，不对照该行的写入事件（`set`/`rotate`/`remove`）与指纹。S9 D 层之前，`materialize_agent_secret_environment`（`agents_admin/provider_credential.py`，唯一调用者是已退役的 `agent.runtime-launch.acquire`）逐行核对：没有对应写入事件或指纹不符的行判 `rejected:no-write-event`，指纹无法计算判 `rejected:fingerprint-unavailable`，保留名判 `rejected:reserved-name`，均记一条 `rejected` 事件且不注入。授权路径仍校验授权里的环境变量名（保留名在授权时就被拒），缺的是写入事件与指纹两项。
+- 影响：绕过正式写入入口（`mobe agent secret set` 等）直接改写某 agent `secrets.sqlite` 表行的本机进程，可让改写后的值随授权进入成员启动环境，且不留 `rejected` 事件。该文件在私有 agent home 下，前提是已能以属主身份写它。自 S5–S8 交互成员改走 daemon 成员终端起，现行启动路径即是如此；S9 D 删除的是最后一处带核对的代码，不改变现行路径的行为。`docs/guides/agent-secrets.md` 验收清单的 4、5 两项因此没有可运行节点，6、8、8b 只留存储与命令面一侧的节点。
+- 规避：保持 agent home 与 `secrets.sqlite` 的私有权限；只经 `mobe agent secret set` 等正式入口写值；怀疑被改写时删除该值，经正式入口重写并重新授权。
+- 决定：不在 S9 修（t1rd 2026-12-09 裁定 A）。S9 D 随 `agent.runtime-launch.acquire` 删除 `materialize_agent_secret_environment` 与只经该方法观察的 18 条测试（`tests/identity/agents/home/migration/test_sqlite_secret_launch.py` 12 条、`test_interactive_secret_launch.py` 5 条、`tests/identity/agents/secret_storage/provider_routes/test_records.py::test_interactive_consumer_refuses_configured_user_grant`）。是否在授权读取上补写入事件与指纹核对，由 owner 另行排期（t1rd 转报）。
+- 依据：基线 `6de5ae1654` 上 `materialize_agent_secret_environment` 只由 `registry_ops.py` 的 acquire 处理调用；CLI 前置启动器在 `src` 内无调用者，`mobe agent start` 交互模式只发 `agent.start`；`SecretResolver.resolve` 对 `AgentSecretStore.get` 的读取不经 `history()` 与 `fingerprint_matches()`。裁定原文见 `docs/design/hc-terminal-backend-plan-2026-11-27.md` S9 节。
+- 负责人：待 owner 排期（t1rd 转报）。登记人：S9 D（hc-terminal-backend 线，2026-12-09）。
 
 ## KP-240 无限重试预算测试在固定时间窗内可能只观察到两次重启
 
@@ -3106,6 +3135,50 @@
 - 决定：先登记（t1rd 2026-12-08）。倾向改为确定性写法：断言 `on_timer` 返回时 reconcile 与 prune 还没有返回（各加一个 returned 事件），另给一个远小于 2 s 的宽松上限防挂死；先用受控时序实测（在一个同步阶段睡 0.5 s，旧测试应红、新测试应绿；把 reconcile 改成在 `on_timer` 内同步调用，新旧测试都应红），先红后绿。
 - 依据：`bridge.py` 的 `on_timer`；本条测试第 126–200 行；上面 job 日志。
 - 负责人：调度运行时线 / CI 稳定性线。登记人：t26d（2026-12-08，t1rd 指派）。
+- 负责人：doctor 各检查所在模块的负责线；本线（t26d）出 PR。登记人：t26d（2026-12-07，t1rd 裁定）。
+
+## KP-300 Pi 成员在 daemon epoch 变更后不重新注入 kept 消息
+
+- 现象：Pi 扩展对一条消息得到 settle hint `keep` 后不再注入它（`pi_harness_attach.ts` 的 `kept` 集合）。按设计，daemon epoch 变更允许把 kept 的消息再注入一次（`applyChangeRows` 在 `rewakeReason` 非空时清空 `kept`）。成员模式下这一次不会发生。探针（2026-12-08，基于 `tests/daemon/harnesses/pi/extension/_pi_attach_support.py` 的成员模式 rig）：在 `epoch-1` 让 `m-1` 得到 `keep`，确认只注入过 1 次，然后把 daemon epoch 改为 `epoch-2`。10 秒内仍只注入 1 次（`sent_after_epoch=1`），而扩展已在新 epoch 发出 private turn refresh。S9 之前的源码上同样失败，所以这是既有缺口；S9 把成员模式定为唯一模式后，它就是生产行为。
+- 影响：一条被 harness 判为 `keep` 的消息，在 daemon 重启或 epoch 变更后不再交给 Pi 处理，而只停留在 pending 里，直到别的消息引起一次新的注入，或者成员重启。这是投递正确性问题。
+- 规避：重启该 Pi 成员（`mobe agent stop` 后 `mobe agent start`）。新扩展进程会重新捕获该消息。
+- 决定：待修（t1rd 2026-12-08 裁定）。进 S9 之后的回归层，不排到发版后。先红后绿：上述探针作为失败用例，修复后转绿。`test_pi_carrier_contract.py` 的 P7 现在只钉同 epoch 这一半，文件头写明了这一点；修复时把跨 epoch 那一半补回 P7。
+- 依据：探针用例 `test_probe_kept_message_reinjected_after_epoch_change` 在成员模式下给出 `assert 1 == 2`。成员 re-wake 不重放 cursor，后继捕获也排除了 kept 批次（`pi_inbox_watch.ts` 的 `rewakeReason` 与 `pi_harness_attach.ts` 的 `applyChangeRows`）。
+- 负责人：hc-terminal-backend 线（S9 之后的回归层）。登记人：hc-next（2026-12-08，t1rd 裁定）。
+- 状态变化（2026-12-09，回归层）：已修复，代码在 intg/hc-terminal-backend。re-wake 清空 `kept` 时，若此前确有 kept 消息，同时丢弃后继 cursor（`pi_harness_attach.ts` 的 `applyChangeRows` 把 `chainHead` 置空），下一次 `message.pending.batch` 不带 cursor，daemon 返回全部未消费消息，kept 消息因而再注入一次，并由新的 settle hint 重新决定。daemon 侧语义不变：不带 cursor 的捕获取全部未消费消息，`afterCursor` 的后继从不重复前驱成员（`inbox/service/projection.py`）。修复前还有一个附带现象：re-wake 把 kept 消息放回待注入队列，而后继捕获又排除它，扩展因此每次轮询都开一个空 turn 再结束（`agent.member.turn.started` / `ended` 成对重复）；修复后不再出现。验证（Linux 本机，umask 0022）：P7 补回跨 epoch 一半 `test_kept_message_is_reinjected_once_after_a_daemon_epoch_change`（`tests/daemon/harnesses/pi/extension/test_pi_carrier_contract.py`，断言新 epoch 下恰好再注入一次、仍不 ack 不 reply、turn.started 共 2 次），修复前以 `TimeoutError: no injection` 失败，修复后通过；变异“只丢 cursor、不清 kept”被该用例杀死。焦点集 `tests/daemon/harnesses/pi`、`tests/daemon/harnesses/interactive` 与 `test_harness_capabilities.py`：672 passed, 2 skipped（两处均要求 Windows 文件系统）。真实 Pi TUI 与真实 daemon 重启下的端到端未实测（UNKNOWN）。
+
+## KP-301 Codex 成员：被拒的 turn report 无限重试，unavailable ack 直接记为 STATUS_UNKNOWN，日志 stage 名过时
+
+- 现象：S9 起交互 Codex 载体只剩成员模式（`src/mobe/core/edge/adapters/harness/codex/carrier.py`），随之有三处行为：
+  1. `TurnReportRelay.flush`（`src/mobe/core/runtime/harness/carrier/codex_carrier_support.py`）发送 turn report 时，任何异常都保留该 report，并按指数退避重试（上限 5 秒）。daemon 以已发布错误码明确拒绝的 report 也一样，所以会无限重试，并且挡住后面的 report。
+  2. 成员模式下，`message.ack` 答 unavailable 的单条消息由 `_settle_ack_unavailable`（`src/mobe/core/edge/adapters/harness/codex/settlement.py`）直接记为 STATUS_UNKNOWN。旧模式的 `message.status` 查询预算与 settled-elsewhere 判定已随 S9 删除。
+  3. `_settle_status_unknown` 的日志仍写 `stage="message.status"` 和 `limit`（status 查询预算），但成员模式已不发 `message.status`。
+- 影响：
+  1. 第 1 处：一条永远会被拒的 report（例如成员已被接替）让 relay 每 5 秒重试一次并写一行 warn，直到成员结束，之后的 turn report 也送不出去。
+  2. 第 2 处：一次瞬时的 ack 不可用就把消息终结为 STATUS_UNKNOWN，不再确认它实际是否已被结算。
+  3. 第 3 处：日志的 stage 与 limit 会误导排障。
+- 规避：重启该 Codex 成员。排障时按 `daemonCode` 判断，不看 `stage`。
+- 决定：待修（t1rd 2026-12-08 裁定）。进 S9 之后的回归层，先红后绿：
+  - turn report 重试设上限，遇到已发布错误码的拒绝时终止并记录，不新增错误码；
+  - unavailable ack 的处理与日志字段同层修正。
+- 依据：上述三处源码，交互 Codex 载体 S9 层 `3ceea0c525`（intg/hc-terminal-backend）。
+- 负责人：hc-terminal-backend 线（S9 之后的回归层）。登记人：hc-next（2026-12-08，t1rd 裁定）。
+- 状态变化（2026-12-09，回归层）：已修复，代码在 intg/hc-terminal-backend。逐处：
+  1. 已修复。`TurnReportRelay.flush` 遇到 `agent.member.turn.started` / `ended` 已声明的拒绝码（`INVALID_ARGUMENT`、`CALLER_NOT_AUTHORIZED`、`STALE_SESSION`、`SESSION_SUPERSEDED`，即 `REFUSED_REPORT_CODES`；测试核对它与 `REPORT_REGISTRY` 的声明一致）时丢弃该 report，写一行 `worker.carrier.error`（`stage="turn-report"`、`daemonCode`、`attempts`），接着送下一条。其他失败（daemon 未确认、连接错误）照旧退避重试，连续 8 次（`REPORT_ATTEMPT_LIMIT`）仍失败则丢弃并记录；送达一次即清零。不新增错误码。
+  2. 核实后不是缺陷，不改行为（协调者 2026-12-09 确认）。登记时的前提“瞬时的 ack 不可用”不成立。依据：
+     - 返回码：daemon 对已结算的行再次 ack 答 `acknowledged: true`（`MESSAGE_ALREADY_SETTLED`）；只有该行不存在、已由失败路径终结结算，或在查询与更新之间被别处消费时，才答 `MESSAGE_ACK_UNAVAILABLE`（`src/mobe/core/domain/messaging/inbox/service/delivery/retry.py` 的 `ack`）。这几种情况再 ack 都不能结算该行。Codex 载体只有这个码进 STATUS_UNKNOWN（`codex_carrier_support.py` 的 `HintPort`）；连接错误和其他失败进 `_defer_settlement` 退避重试。
+     - 三处载体处理一致：共用的 `IpcCarrierPort.ack`（`runtime/harness/carrier/contract.py`）、Pi 扩展（`pi_harness_attach.ts` 的 `CODE_ACK_UNAVAILABLE`）与 Claude Channel（`edge/api/mcp/channel/adapter.py`）都把该码当作不再重试的终态。
+  3. 已修复。`_settle_status_unknown` 的日志改为 `stage="message.ack"`，删去 `limit` 与 `DEFAULT_STATUS_QUERY_LIMIT` 残留。
+  验证（Linux 本机，umask 0022）：新文件 `tests/daemon/harnesses/carrier/test_codex_turn_report_relay.py` 与 `test_codex_carrier_settlement.py` 的新断言，在修复前的源码上 7 failed, 11 passed（6 条在新文件，含常量尚不存在的 ImportError；1 条是 stage 断言），修复后通过。焦点集 `tests/daemon/harnesses/codex`、`tests/daemon/harnesses/carrier`、`tests/daemon/harnesses/interactive`：588 passed。真实 Codex 成员被接替后的端到端未实测（UNKNOWN）。
+
+## KP-302 空闲 Codex 成员没有 doorbell，每 0.5 秒列一次待收消息
+
+- 现象：交互 Codex 成员载体不持有 `message.pending.wait`。S9 删除了旧模式，成员侧又没有等价的 doorbell，所以载体的轮询线程（`carrier.py` 的 `_poll_main`，`poll_seconds` 默认 0.5）在空闲时每 0.5 秒向成员通道列一次待收消息，约每分钟 120 次。
+- 影响：每个在线 Codex 成员给 daemon 带来固定的空闲 IPC 负载，与成员数成正比。没有观察到功能错误。
+- 规避：无需操作。
+- 决定：只登记，发版后排（t1rd 2026-12-08 裁定）。需要先做成员侧 doorbell 设计，由 daemon 在有新消息时唤醒成员，然后才能去掉固定轮询。
+- 依据：`carrier.py` 中 `poll_seconds=0.5` 与 `_poll_main`。S9 Codex 载体层删除了 `message.pending.wait` 的持有（`3ceea0c525`）。
+- 负责人：hc-terminal-backend 线（发版后排期）。登记人：hc-next（2026-12-08，t1rd 裁定）。
 
 ## KP-303 `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败
 
@@ -3118,6 +3191,66 @@
   2. 用例只替换了 `_cli_support._daemon_request`，没有安装 CLI services。生产中 `src/mobe/cli/runtime/entry.py` 在模块导入时调用 `install_services(runtime)`，所以只有同一 worker 进程里此前有测试导入过该模块，用例才转绿。
   3. 复现（intg/hc-terminal-backend `9984d2201e`，umask 0022，剔除 CLAUDE*/ANTHROPIC* 环境变量）：`-k` 单跑 1 failed；整文件 `-n 4` 为 1 failed, 28 passed；整文件 `-n 0` 也是 1 failed, 28 passed。随 S9-A 第 1 层的 19 项焦点集运行时为绿（539 passed, 1 xfailed）。
 - 负责人：hc-terminal-backend 线（只登记）。登记人：hc-next（2026-12-08，t1rd 裁定）。
+
+## KP-304 `test_the_import_smoke_leaves_no_bytecode_under_src` 在 CI 分片里偶发红：数整个 `src` 下 `.pyc`，同分片其他 xdist worker 并发写入
+
+- 现象：`tests/tooling/architecture/platform/test_windows_import_smoke.py::test_the_import_smoke_leaves_no_bytecode_under_src` 在 CI pytest 分片里失败，`assert 1876 == 1874`（`where 1876 = _pyc_under_src()`）。同一提交的其余分片、static 与 actor-turn-audit 均绿。
+- 影响：只影响 CI 读数。gate 汇总 `pytest=failure`，合并被挡到重跑为止。产品行为不受影响。
+- 规避：只重跑失败的分片作业。
+- 决定：只登记，发版后随 hc-terminal-backend 乙组进 dev 并修（t1rd 2026-12-08）。倾向修法：在子进程 import 前后各取一次 `src` 下 `.pyc` 的文件集，比较两者的差，并排除外层 pytest worker 在同一窗口里写入的文件（例如只计子进程 import 所涉模块对应的 `.pyc`，或在子进程内记录自己写出的文件）。不改为放宽计数。修复按先红后绿：用一个在窗口内往 `src` 写 `.pyc` 的并发写者注入，旧测试应红、新测试应绿；把子进程的 `-B` 去掉，新旧测试都应红。
+- 依据：
+  1. 测试在调用前后各数一次整个 `src` 下的 `.pyc`（`_pyc_under_src()`），断言两数相等。子进程以 `sys.executable -I -B` 运行，不写字节码（KP-293 的修复）。
+  2. CI 外层 pytest 不带 `PYTHONDONTWRITEBYTECODE`，本身会写字节码：失败时 before 已是 1874。分片以 `-n 4 --dist=loadfile --max-worker-restart=0` 运行，同分片其他 worker 首次 import 某模块时会在这个窗口内往 `src` 写 `.pyc`，计数因而多出。KP-293 的修复验证只在串行条件下检查过外层写入（见 KP-293「修复验证」）。
+  3. 实测：#477 合并头 `017e89dc80`，run 48088483356 的 pytest (1) 作业 `1 failed, 8597 passed, 22 skipped, 3 xfailed, 1 xpassed`，唯一失败即本条。同一 PR 合并前的头 `c66e6e4a4b` 上分片 1 为绿；该分支只改 `src/mobe/core/runtime/harness/capabilities.py`，与本测试无关。t1rd 只重跑失败作业后，pytest (1)（job 147569657013）通过，gate 转绿（2026-12-08）。
+- 负责人：hc-terminal-backend 线（发版后修）。登记人：hc-next（2026-12-08，t1rd 裁定）。
+
+## KP-305 Codex carrier 合约测试 `test_a_delayed_turn_start_cannot_reorder_the_failed_ended_reports` 在 CI 分片负载下 2 秒 `wait_for` 超时
+
+- 现象：`tests/daemon/harnesses/codex/test_codex_carrier_contract.py::test_a_delayed_turn_start_cannot_reorder_the_failed_ended_reports` 在 CI pytest 分片里失败：`assert wait_for(lambda: len(server.prompts) >= 2, timeout=2.0)` 为假（#480 头上该文件第 565 行）。turn-1 失败、被扣住的 turn-start 事实放出之后，2 秒内没有等到第二次 prompt。单独运行 10 次全部通过。
+- 影响：只影响 CI 读数。gate 汇总 `pytest=failure`，合并被挡到重跑为止。这次失败只说明第二次 prompt 没在 2 秒内到达；没有证据表明 turn-2 丢失或 ended 报告顺序错乱。
+- 规避：只重跑失败的分片作业。
+- 决定：只登记，随 hc-terminal-backend 乙组进 dev 并修（2026-12-08）。倾向修法：这条测试断言的是两条 ended 报告的顺序（`ended[:2] == ["turn-1", "turn-2"]`），不是延迟。把它和同组 `test_a_turn_that_loses_its_delivery_still_reports_ended` 里放出被扣事实之后的 `timeout=2.0` 改用本文件的 `WATCHDOG`（12 秒），只等真实条件，断言含义不变。这与本文件 2026-11-02 决策记录（X7 末条断言改用 `wait_for` 加 WATCHDOG）是同一做法。intg/hc-terminal-backend 上的成员模式版本仍是 2 秒（第 584、587、589、613 行），修在该版本上。不改产品重试节奏。修复按先红后绿：给假 `Server.start_turn` 的第二次调用注入 2.5 秒延迟，旧测试应在第二次 prompt 的等待处红，新测试应绿；注入超过 WATCHDOG 的延迟时新测试仍应红。
+- 依据：
+  1. 实测：#480（intg/magpie-c）头 `a145f2c9d3`，gate run 48178633059 的 pytest (4) 作业（job 147875302182）`1 failed, 8642 passed, 17 skipped, 4 xfailed, 10 warnings in 815.99s (0:13:35)`，唯一失败即本条，`tests/daemon/harnesses/codex/test_codex_carrier_contract.py:565: AssertionError`。同一 run 的 pytest (3) 另有一条失败（`tests/daemon/home/test_home_lease_renewal_diagnostics.py::test_stalled_file_renewal_reports_io_stage_at_original_fence`，`TimeoutError: home lease expired before claim settled`），与本条无关，不在本条范围。
+  2. 测试结构：`hold_first_turn_started` 扣住第一个 `CarrierTurnStarted`，测试先以 WATCHDOG 等 turn-result 错误日志，再放出被扣的事实，之后才是 2 秒等待。turn-2 要经过 settlement 重试排期（夹具 `settlement_retry_seconds=0.01`，按 `capped_exponential` 增长，上限 5 秒）和 carrier 的待收消息轮询才会发出。分片以 `-n 4` 运行，调度饥饿时这段可以超过 2 秒。本条没有测量过这段在 CI 上的实际延迟。
+  3. 单独运行 10/10 通过（2026-12-08）。
+- 负责人：hc-terminal-backend 线（乙组随修）。登记：2026-12-08。
+
+## KP-306 headless carrier 测试 `test_settled_batch_result_does_not_revive_a_late_offer_claim` 在 CI 分片负载下 `IndexError`：30 毫秒超时内假 harness 还没被调用
+
+- 现象：`tests/daemon/harnesses/carrier/headless/test_headless_carrier.py::test_settled_batch_result_does_not_revive_a_late_offer_claim` 在 CI pytest 分片里失败。`bridge._dispatch_harness_deliveries() == 0` 通过，紧接着 `assert harnesses.dispatched[0].message_ids == ("r1", "r2")` 报 `IndexError: list index out of range`：`dispatched` 还是空表。
+- 影响：只影响 CI 读数。gate 汇总 `pytest=failure`，合并被挡到重跑为止。没有证据表明产品丢失或重复投递。
+- 规避：只重跑失败的分片作业。
+- 决定：只登记，随 hc-terminal-backend 乙组进 dev 并修（协调者 2026-12-09）。倾向修法（读代码推断，未实测）：测试的假 `Harnesses.dispatch` 在追加 `dispatched` 后置一个 `threading.Event`，测试在读 `dispatched[0]` 前先有界等待这个事件（例如 5 秒；本文件没有 `WATCHDOG` 常量，需要新增）。30 毫秒的 `_dispatch_agent_timeout_ms` 保持不变，因为“offer 超时之后才完成”正是这条测试的被测前提。同文件第 548 行与第 710 行的两条同构测试有相同写法，一并修。不改产品代码。修复按先红后绿：让 dispatch actor 处理第一个 `DispatchOffer` 前先睡 100 毫秒，旧测试应在第 598 行报 `IndexError`，新测试应绿。
+- 依据：
+  1. 实测：#489（`fix/ci-scripts-sigpipe` → dev）头 `9688bc1a7f`，run 48194000449 第 3 次尝试的 pytest (2) 作业（job 147950348815）`1 failed, 9264 passed, 12 skipped, 1 xfailed, 11 warnings in 644.21s (0:10:44)`，唯一失败即本条，`tests/daemon/harnesses/carrier/headless/test_headless_carrier.py:598: IndexError`。该 PR 只改 CI 脚本，与本测试无关。
+  2. 读代码（`src/mobe/core/domain/messaging/dispatch/runtime/offers.py` 的 `offer_sync` 与 `_submit`）：测试把 `_dispatch_agent_timeout_ms` 设为 30。`_submit` 把 offer 交给 dispatch actor 后最多等 30 毫秒的接收应答，等不到就返回 `None`，`offer_sync` 随即以 `DispatchAgentTimeout` 结束，`_dispatch_harness_deliveries()` 返回 0。按源码注释，被接收的命令之后仍会执行。所以在正常调度下，假 harness 在这 30 毫秒内已被调用并阻塞在 `release.wait(2)`，`dispatched` 有一项；分片以 `-n 4` 运行，若 actor 或 harness 调用线程 30 毫秒内没被调度到，返回 0 时 `dispatched` 仍为空，测试在第 598 行读空表。测试只断言返回值为 0，没有等待 harness 真被调用。
+  3. 这一推断没有在本机复现，也没有测过 CI 上的调度延迟：UNKNOWN。intg/hc-terminal-backend `96738ced00` 上该测试与 `offers.py` 与 #489 头一致（`git diff` 为空），失败行同为第 598 行。
+- 负责人：hc-terminal-backend 线（乙组随修）。登记：2026-12-09。
+
+## KP-307 成员载体与 daemon 版本不一致只有载体自己知道：成员视图与 `mobe doctor` 没有信号
+
+- 现象：升级后仍在运行的成员载体（例如 Claude 成员）与 daemon 的构建版本或 channel 协议版本不一致时，`agent.member.carrier.hello` 应答 `ready: false`（`src/mobe/core/runtime/harness/terminal/carrier.py` 的 `hello` 比较 `channelBuildVersion` 与 `channelProtocolVersion`），Claude Channel 的工具调用随后得到 `MCP_CHANNEL_STALE`（`src/mobe/core/edge/api/mcp/channel/adapter.py` 第 245 行）。这些只在载体一侧可见：成员视图（`src/mobe/core/app/composition/cell_observation/member_runtime.py`）投影终端事实（如 `statusKind`），不投影载体的 `ready`；`mobe doctor` 的 `mcp-channel-generation` 检查读 `interactiveSessions`（`src/mobe/cli/commands/doctor/commands.py` 第 579 行），该字段按 S9 裁定恒为 `[]`，检查因而不出行。
+- 影响：用户看到工具调用失败，但成员列表与 doctor 都看不出原因是载体版本过旧。
+- 规避：按 `docs/guides/migration-interactive-sessions-retired.md` §3 重启该成员。
+- 决定：发版后排期（协调者 2026-12-09）。方向：在成员视图（`agent.member` 状态）给出 channel 失配原因；不恢复 `interactiveSessions`，该字段按 F 裁定保留恒为 `[]`。修复按先红后绿：让假载体以旧 `channelBuildVersion` 完成 hello，成员视图应给出失配原因。
+- 依据：读代码（上列三处，intg/hc-terminal-backend `b310f04ebd`）；S9 H 层把 `contract/wire/mcp-channel-stale.md` 改写为 member hello 的 ready 标志后发现。未在真实成员上复现：UNKNOWN。
+- 负责人：hc-terminal-backend 线（发版后）。登记：2026-12-09。
+
+## KP-308 成员终端 attach、投递重试与设备审批的进程拓扑检查以 `CALLER_NOT_AUTHORIZED` 拒绝
+
+- 现象：R29 删除本机 IPC 的调用方分类后，保留了按进程拓扑的检查，拒绝时都返回 `CALLER_NOT_AUTHORIZED`，这个码与文案都表示授权失败，但判定的其实是进程拓扑：
+  - `src/mobe/core/app/terminals/members.py` 的 `_check_operator_peer`：peer 是 daemon 受管的成员终端进程时拒绝 attach，防止受管终端 attach 自身形成自环（「Terminal viewer requires a local operator.」）。
+  - `src/mobe/core/edge/api/ipc/router.py` 的 `_is_local_operator`：投递恢复（不投影 `memberDeliveries`、拒绝投递重试，「Delivery retry requires local operator IPC.」）与 owner 设备审批（`_admit_owner_device`，「Device membership requires local operator IPC.」）共用这一处。合并 dev 时 dev 的这处按 identity binding 判定，`recovery.py` 另有自己的 `_operator`；按协调者 2026-12-09 裁定，保留 dev 的共用结构、内容换成拓扑判定，删去 `recovery.py` 的 `_operator`。
+  - 拓扑判定的规则：origin 须为 `ipc` 且不带 `actor`/`sessionRef`/`onBehalfOf`；peer 父链经过 connector 持有的成员终端进程、或经过本 home 私有 hc core 报告的 server 或 holder 进程（`server.status` 的 `pid`、`holders[].pid`，带 birth identity 校验，`terminals.private_core_hosts_peer`），或经过 daemon 自身，即判为受管、拒绝。第二条不依赖收养，所以 connector 为空、没有 connector、私有 core 里有未被收养的终端这三种情形同样拒绝。私有 core 的 socket 存在但状态读不到、或认不出 core server 时按拒绝处理。只认本 home 的私有 core，运维者自己的 hc core 不参与判定。
+- 影响：调用方看到授权失败，会以为是身份或权限问题；文案里的 local operator 与 R29 之后「本机 IPC 不区分 agent 与运维者」的决定不一致。设备审批的判定从 identity binding 改为本 home 受管进程拓扑，影响 user-cell 线的设备审批（dev `ad530e4ab`）：hc 托管的成员即使未被收养也不能批准设备；在 hc 托管成员之外运行的 agent（例如运维者自己在 hc 里起的 agent）与运维者不可区分，按 R29 的原则放行。私有 core socket 残留而 core 已不在时，设备审批与投递重试被拒，直到 daemon 重新起私有 core 或 socket 被清理。
+- 规避：无需规避；从受管成员终端内部执行 attach、投递重试或设备审批本来就不受支持，请在成员终端之外的 shell 里执行。
+- 决定：发版后改为如实的错误码与文案，并同步契约（协调者 2026-12-09）。R29 层不改契约，只在 docstring 写明它们是进程拓扑保护、不是授权。修改按先红后绿：用受管 peer 调 attach、重试与设备审批，断言新码。私有 core 规则（协调者 2026-12-09 裁定，不接受「维持现状加登记」）随 #511 合入。
+- 依据：
+  - 协调者 2026-12-09 对 R29 回执的裁定（两处保留，条件是写明拓扑保护并核对错误码），以及对 #511 语义冲突 1 的两次裁定（选 A；加私有 core 规则并 fail closed）。
+  - 只靠 connector 的拓扑判定在真实私有 core 下的实测（Linux 测试主机，hc 0.1.22，隔离 home）：成员终端程序的父链是 holder → systemd --user，不经过 daemon；终端已登记时拒绝，connector 为空、无 connector、未收养终端三种情形放行。加私有 core 规则后同一实测 A–E、E2（运维者自己的 hc core）与私有 core 停止后的运维者全部符合预期。
+  - 用例 `tests/daemon/cells/user/devices/test_operator_topology.py`（真实进程树，core 状态由 fake hc server 回答）：去掉私有 core 规则时 4 failed、3 passed（connector 为空、无 connector、未收养、fail closed 四例红），加上后 7 passed。
+- 负责人：hc-terminal-backend 线（发版后）。登记：2026-12-09；2026-12-09 合并 dev 时扩到设备审批并加私有 core 规则。
 
 ## KP-341 service-connect 并发首调用例红「仍有 `service-connect-scheduler` 存活线程」：前序启动失败用例漏线程
 
@@ -3194,14 +3327,16 @@
 
 - 现象：Codex 交互成员完成一轮后，第二轮在途时成员终端进程被杀。之后旧载体（`src/mobe/core/edge/adapters/harness/codex/carrier.py`）的 `inbox-watch` 以零间隔重复 register：在 dev ad04d3df4 的隔离 home E2E 中，36 s 内 37,593 行 `inbox-watch-register` 错误日志。随后 `mobe agent start` 报 `AGENT_ALREADY_RUNNING`，`mobe agent stop` 报 `HARNESS_IO_FAILED`「Cannot verify member terminal before stop」，再 start 报 `TERMINAL_STILL_FINISHING`「The previous member terminal is still live.」。
 - 根因（重复 register，读码，dev 与 intg/hc-terminal-backend 两侧 `inbox_watch.py`、`core/app/terminals/connector/codex.py` 一致）：成员代数变化后 `_DaemonCarrier._verify` 回 `STALE_SESSION`；`inbox_watch.poll_done` 先进 `_terminal`，后者对 `STALE_SESSION` 置 `_registered=False`、`_register_at=0` 并返回，跳过 `_register_done` 中的退避；载体 `_poll_once` 返回 0.0，于是立即再注册。
-- 卡死（stop 证据 UNKNOWN → `TERMINAL_STILL_FINISHING`）是独立的另一部分：`core/app/terminals/connector/process.py` 在终端证据为 UNKNOWN 时 `stop()` 拒绝、`liveness()` 报 UNKNOWN（含 PROGRAM_ENDED 后 `_settle_end` 失败的分支），`agent_start/preflight.py` 据此拒绝启动。根因未查明。
+- c 的根因已在未修改的 dev `01cbc4c00` 上复现。Codex 启动双终端时传 `keep=True`。在第二轮请求挂起时杀掉隔离成员的 TUI，hc 仍报告该终端为 `live`，先记录 `signaled`、信号 9 和空 PID，之后出现新的 PID 与进程出生标识。四次采样中 core、终端地址与 launch ID 均相同，app-server 身份也未变化。`_read_pair()` 无法用新进程证明原 TUI 存活，返回 `UNKNOWN`；stop 返回 `HARNESS_IO_FAILED`，再 start 返回 `TERMINAL_STILL_FINISHING`。
 - 影响：日志与 CPU 被重复 register 占满；该成员在 daemon 内无法 stop 后重启。
 - 规避：未验证。重启 daemon 能否解除卡死：UNKNOWN。
 - 拆分与决定（协调者 2026-12-09）：
   - a. `inbox_watch` 中 register 被 `STALE_SESSION` 拒绝时按注册失败走退避（上限 5 s），不再清零 `_register_at`。这是跨实现契约：`contract/inbox-watch/README.md` 加规则与新 golden case，Python 与 TS 移植（`pi_inbox_watch.ts`）同改，PR 写 Contract-Impact。
   - b. 成员代数变化时 `_DaemonCarrier._verify` 回 `SESSION_SUPERSEDED`，旧载体双 lane 静默退出。
-  - a 与 b 同一个 fix/ PR 进 dev，目标 2026-12-10 06:00Z 前，赶不上则发版后。
-  - c. 卡死部分单独查根因，方案报协调者后再动手。
+  - a、b 已在 #518 合入 dev（`17ad7fddd`）。空枚举或暂时无法读取证据时仍按 `STALE_SESSION` 重试；绑定已被取代时返回 `SESSION_SUPERSEDED`。
+  - #518 合入后在 `17ad7fddd` 用真实 Codex 成员复跑：旧会话先收到 11 次 `STALE_SESSION` 注册拒绝，相邻间隔约为 0.5、1、2、4 秒，随后稳定在约 5 秒。旧 launch 改变后，同一会话的下一次注册收到 `SESSION_SUPERSEDED`；直到观测窗口结束的 14.9 秒内，没有后续 register 或 heartbeat 日志。daemon 停机清理另有一次 `turn-report-retry`，不属于 inbox-watch 注册或心跳。该基线未包含 c，仍不能 stop 后重启。
+  - c. 新启动的 Codex app-server 和 TUI 均传 `keep=False`，使程序退出后可以按已有双终端清理流程结束该代成员。进程身份核对仍然生效。已用 `keep=True` 创建的终端沿用原设置。回归测试分别覆盖两种角色退出，修复前两例均失败。在 `17ad7fddd` 上应用修复后，Codex 连接器、交互恢复与终端焦点集 174 项全部通过。
+  - c 的隔离实测（`88fb64e61` 加相同启动选项修复；真实 Codex 成员，本地模型应答）：第二轮请求挂起时终止 TUI，首个退出样本为 `finished` / `PROGRAM_ENDED`，app-server 此时仍为 `live`。随后私有 core 关闭，stop、重新 start 均返回 `ok:true`；重启后发送的新消息在 `member_turn_completions` 中有对应消息 ID 的 `completed` 记录。真实 app-server 退出未单独复跑。
 - 依据：隔离 home E2E（dev ad04d3df4，Codex 成员脚本：一轮完成、第二轮挂起、杀终端、释放、重启）；intg/hc-terminal-backend 上同一场景 deactivate 547 ms 后 `HARNESS_IO_FAILED`。
 - 负责人：hc 终端后端线（hc-terminal-backend）。
 
@@ -3229,5 +3364,6 @@
 - 影响：该测试在开始检查 settlement 之前就失败；仅凭 CI 断言不能判定产品是否发出了 `message.pending.wait`。
 - 规避：无已验证的用户侧规避；不以加长超时代替诊断。
 - 确定性对照：原用例在未改产品上单跑通过。仅把 actor 处理已接收 `CarrierFetched` 的时刻延后至第三次 list 或第一次 wait：未改产品在第二次 list 后发出 `message.pending.wait(holdMs=2000)`，此时才放行 actor；同一行 `server.started.wait(2.0)` 失败。在此交错下，载体已将 prompt 写成 `FETCHED`，去重逻辑因此把消息当作已知；决定是否等待时却只看 actor 快照和 pump 是否空闲。该机制足以产生 CI 的症状，但 CI 当时的线程交错没有记录。
-- 修复（2026-12-09）：选择 inbox hold 时也检查当前 actor、当前 session 可交给 actor 的持久 `FETCHED` 记录；不改变原测试超时、投递去重或结算规则。同一调度探针在第三次 list 放行 actor，原断言通过。另用假时钟覆盖“已持久化、actor 尚无快照”的窗口，直接断言未发出 wait，放行后只启动一个回合。
+- 处理（2026-12-09）：#526 曾在旧载体上查询持久 `FETCHED` 记录以禁止误等待，同一探针通过。随后 #511 合入 dev（`e7711f4d0`），旧载体及其 hold 判定退役，现行 Codex 成员载体固定 `use_wait=False`。不恢复旧分支，也不保留无调用者的存储查询。
+- 回归：在现行成员路径延后 actor 投影，确认 `FETCHED` 已落盘；观察轮询实际选择的动作，至少两次 list、没有 wait。放行投影后只启动一个回合。临时将 `use_wait=False` 改为 `True` 时，“没有 wait”断言失败。原在途结算用例的 2 秒启动时限保持不变。
 - 负责人：hc 终端后端线。

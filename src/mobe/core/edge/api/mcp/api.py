@@ -12,14 +12,6 @@ class DaemonDisconnected(ConnectionError):
     """The daemon connection ended before a request produced a response."""
 
 
-# Error-envelope code the daemon returns when a *different* interactive session
-# has taken over an actor (last-writer-wins ``session.register``). It is a
-# terminal ownership verdict for the losing stdio Channel child: it must stop
-# re-registering (which would steal the actor back and cause delivery flap) --
-# distinct from ``STALE_SESSION`` (no session registered at all), which stays a
-# transient "re-register me" signal so daemon-restart resilience is preserved.
-# The value lives in the shared IPC error-code registry; this name is the
-# original import surface and is kept for its existing importers.
 SESSION_SUPERSEDED_CODE = ipc_errors.SESSION_SUPERSEDED
 
 

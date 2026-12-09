@@ -297,7 +297,7 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
                 def run(role):
                     argv = prepared.server_argv if role == 'app-server' else prepared.tui_argv
                     return supervisor.ensure_running_and_run_terminal(argv, agent_id=key.agent_id, member=key.member,
-                        role=role, spec_digest=digest, launch_id=generation, cwd=str(cwd), env=prepared.environment, keep=True)
+                        role=role, spec_digest=digest, launch_id=generation, cwd=str(cwd), env=prepared.environment, keep=False)
 
                 pair = launch_pair(supervisor, key, generation, run, client.connect)
         native = _thread(client, session)

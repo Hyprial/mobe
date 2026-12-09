@@ -1,3 +1,11 @@
+"""Actor port modules keep frozen, correlated, fenced command and event contracts.
+
+S9 layer F, 2026-12-09: the SessionActor is deleted, so
+``mobe.core.app.operations.session_ports`` is no longer an actor port module.
+It keeps only the four session command dataclasses the route coordinator
+reads, with no ``SessionCommand``/``SessionEvent`` union, and leaves this table.
+"""
+
 from __future__ import annotations
 
 import ast
@@ -15,7 +23,6 @@ from mobe.core.edge.adapters.platform.lark.ports.ports import AdapterProjection,
 from mobe.core.domain.cells.kinds.agent.actor.ports import AgentProjection, AgentsProjection
 from mobe.kernel.impl.contracts.ports import PortAdmission, PortCommandRejected
 from mobe.core.runtime.harness.runtime.ports import HarnessLaunchProjection, HarnessStatusProjection
-from mobe.core.app.operations.session_ports import SessionMutationProjection
 from mobe.core.runtime.harness.turn_delivery.turn.turn_ports import TurnResultProjection
 from mobe.core.domain.messaging.inbox.contracts.api import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.contracts.ports import SubmissionProjection, SubmitMessageCommand
@@ -31,7 +38,6 @@ PORT_MODULE_NAMES = (
     'mobe.core.runtime.harness.runtime.ports',
     'mobe.core.runtime.harness.turn_delivery.turn.turn_ports',
     "mobe.core.edge.adapters.platform.lark.ports.ports",
-    'mobe.core.app.operations.session_ports',
     'mobe.core.domain.cells.kinds.agent.actor.ports',
 )
 EVENT_ALIAS_NAMES = (
@@ -40,7 +46,6 @@ EVENT_ALIAS_NAMES = (
     "HarnessEvent",
     "TurnEvent",
     "LarkEvent",
-    "SessionEvent",
     "AgentEvent",
 )
 COMMAND_ALIAS_NAMES = (
@@ -49,7 +54,6 @@ COMMAND_ALIAS_NAMES = (
     "HarnessCommand",
     "TurnCommand",
     "LarkCommand",
-    "SessionCommand",
     "AgentCommand",
 )
 
@@ -246,17 +250,6 @@ def test_existing_adapter_agent_session_and_harness_payload_shapes_are_preserved
         created_at_ms=9,
     )
     assert AgentsProjection((agent,)).to_payload()["agents"] == [agent.to_payload()]
-
-    assert SessionMutationProjection(
-        actor="agent:o:m:a",
-        session_ref=None,
-        daemon_epoch=None,
-        unregistered=True,
-    ).to_payload() == {
-        "ok": True,
-        "unregistered": True,
-        "actor": "agent:o:m:a",
-    }
 
     launch = HarnessLaunchProjection("codex", "a", True, args=("--x",))
     assert launch.to_payload()["provider"] == "codex"

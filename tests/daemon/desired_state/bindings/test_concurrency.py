@@ -153,27 +153,41 @@ def test_purge_failure_retains_all_rows_and_agent_marker(tmp_path):
 def test_incremental_writer_cannot_publish_an_old_binding_snapshot(
     tmp_path, monkeypatch
 ):
-    from mobe.core.runtime.agent.desired_state.documents import PendingSessionAgentEffect
+    """An interleaved binding write must not be hidden by an incremental publish.
+
+    S9 layer F3 (2026-12-09) deleted the session effect writer this case used;
+    the harness lifecycle row writer is the remaining incremental writer.
+    """
+    from mobe.core.runtime.harness.runtime.ports import (
+        EnsureHarnessCommand,
+        HarnessLaunchProjection,
+    )
+    from mobe.kernel import LifecycleMutationRequest
 
     store = DesiredStateStore(tmp_path / "desired-state.json")
     store.save(store.load())
     other = DesiredStateStore(store.legacy_path)
-    original = store._sqlite_shadow.insert_session_agent_effects
+    original = store._sqlite_shadow.upsert_lifecycle_rows
+    calls = 0
 
-    def interleaved(rows):
+    def interleaved(*args):
+        nonlocal calls
+        calls += 1
         prepare(other)
-        return original(rows)
+        return original(*args)
 
     monkeypatch.setattr(
-        store._sqlite_shadow, "insert_session_agent_effects", interleaved
+        store._sqlite_shadow, "upsert_lifecycle_rows", interleaved
     )
-    store.record_session_agent_effects(
-        (
-            PendingSessionAgentEffect(
-                "effect", "correlation", "bind", "actor", "pi", "managed", "session"
+    store.apply_harness_lifecycle(
+        LifecycleMutationRequest(
+            "correlation", "attempt", "operation", None,
+            EnsureHarnessCommand(
+                "correlation", HarnessLaunchProjection("pi", "worker", True)
             ),
         )
     )
+    assert calls == 1
     assert store.published_state() == store.load()
 
 

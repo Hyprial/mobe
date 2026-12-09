@@ -21,11 +21,6 @@ from .registry import (
     daemon_catalog,
     daemon_openapi,
 )
-from .session import (
-    SESSION_BINDINGS,
-    SESSION_TURN_REFRESH_SPEC,
-    session_turn_refresh,
-)
 from .message import MESSAGE_STATUS_SPEC, PENDING_BATCH_BINDING, PENDING_BATCH_SPEC, message_status, pending_batch
 from .org import ORG_BINDINGS, ORG_FETCH_SPEC, ORG_LIST_SPEC, org_fetch, org_list
 
@@ -33,9 +28,6 @@ __all__ = [
     "BoundMethod",
     "CATALOG_BINDINGS",
     "DAEMON_CATALOG_SPEC",
-    "SESSION_BINDINGS",
-    "SESSION_TURN_REFRESH_SPEC",
-    "session_turn_refresh",
     "PENDING_BATCH_BINDING",
     "PENDING_BATCH_SPEC",
     "METHOD_REGISTRY",

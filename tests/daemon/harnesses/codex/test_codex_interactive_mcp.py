@@ -9,7 +9,6 @@ the mount, the tool routing and the session fence with test doubles.
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,9 +22,6 @@ from mobe.core.runtime.harness.capabilities import support
 from mobe.core.edge.api.mcp import StatelessDaemonProxy, create_mcp_server
 from mobe.core.edge.api.mcp.api import DaemonRequestRejected
 from mobe.kernel import Capability, SupportLevel, ipc_errors
-from mobe.cli.commands.common import support as _cli_support
-from mobe.cli.commands.common.services import get_services as _cli_get_services
-import subprocess as _cli_subprocess
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
 pytestmark = pytest.mark.anyio
@@ -98,85 +94,6 @@ async def _thread_tools(
 def _registered(daemon: FakeDaemon, ref_file: Path) -> None:
     daemon.current = THREAD_ID
     ref_file.write_text(THREAD_ID, encoding="utf-8")
-
-
-def test_interactive_session_mounts_mobe(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    seen: dict[str, Any] = {"calls": []}
-
-    def daemon_request(method: str, params: dict[str, object] | None = None, **_k: object):
-        if method == "ps":
-            return {"daemon": {"owner": "op", "nodeId": "node-1"}}
-        if method == "agent.runtime-launch.acquire" and params and "launch" in params:
-            return {
-                "projection": {"mode": "legacy", "environment": {}},
-            }
-        if method == "session.register":
-            seen["file_at_register"] = Path(seen["ref_file"]).exists()
-        if method == "message.pending.list":
-            seen.setdefault("file_after", Path(seen["ref_file"]).read_text())
-        seen["calls"].append(method)
-        return {"ok": True}
-
-    class FakeServer:
-        pid = 4321
-
-        def __init__(self, socket_path: Path, **kwargs: Any) -> None:
-            seen["server_env"] = kwargs.get("env")
-            seen["config_args"] = tuple(kwargs.get("config_args", ()))
-            args = [v for v in seen["config_args"] if v.startswith("mcp_servers.mobe.args=")]
-            decoded = json.loads(args[0].split("=", 1)[1]) if args else []
-            if "--session-ref-file" in decoded:
-                seen["ref_file"] = decoded[decoded.index("--session-ref-file") + 1]
-            seen["decoded_args"] = decoded
-
-        def start(self) -> None: ...
-        def discover_thread(self) -> tuple[str, str]:
-            return THREAD_ID, "thread/list"
-        def stop(self) -> None: ...
-
-    class FakeProcess:
-        def __init__(self, argv: list[str], **_k: object) -> None:
-            seen["tui_argv"] = argv
-            self.returncode: int | None = None
-        def poll(self) -> int | None:
-            return self.returncode
-        def wait(self, timeout: float | None = None) -> int:
-            self.returncode = 0
-            return 0
-        def terminate(self) -> None: ...
-        def kill(self) -> None: ...
-
-    monkeypatch.setenv("HARNESS_CODEX_BIN", "/test/bin/codex")
-    monkeypatch.setattr(_cli_get_services(), "_runtime_context_environment", lambda **_k: None)
-    monkeypatch.setattr(_cli_support, "_daemon_request", daemon_request)
-    monkeypatch.setattr("mobe.daemon.CodexInteractiveAppServer", FakeServer)
-    monkeypatch.setattr(_cli_subprocess, "Popen", FakeProcess)
-    from mobe.core.edge.api.mcp.channel import ownership as mcp_channel
-
-    monkeypatch.setattr(mcp_channel, "_read_process_identity", lambda _pid: "proc:1")
-
-    result = _cli_get_services()._start_interactive_codex(
-        name="codex-tui", nickname=None, cwd=tmp_path, runtime_args=(), model_provider=None, model=None, json_output=True,
-    )
-
-    assert result["ok"] is True
-    config = seen["config_args"]
-    assert any(v.startswith("mcp_servers.mobe.command=") for v in config)
-    decoded = seen["decoded_args"]
-    assert decoded[decoded.index("--actor") + 1] == ACTOR
-    assert "agent-channel" in decoded
-    # Unknown until the TUI thread is discovered, then published for the server.
-    assert seen["file_at_register"] is False
-    assert seen["file_after"] == THREAD_ID
-    environment = seen["server_env"]
-    assert environment["MOBE_AGENT_SESSION"] == "1"
-    assert environment["MOBE_WORKER_ACTOR"] == ACTOR
-    assert environment["MOBE_WORKER_SESSION_REF_FILE"] == seen["ref_file"]
-    assert "MOBE_WORKER_SESSION_REF" not in environment
-    # The mount is app-server level: nothing MCP rides the remote TUI argv.
-    assert not any("mcp_servers" in part for part in seen["tui_argv"])
 
 
 async def test_interactive_thread_can_reply(tmp_path: Path) -> None:
@@ -299,123 +216,3 @@ async def test_native_capabilities_are_backed_by_a_tool_call(tmp_path: Path) -> 
 # Ruling 77: under ``-a never`` codex refuses every MCP tool call, so an
 # interactive launch asks for ``on-request`` and refuses the policies that
 # would silently disable the mobe tools.
-
-
-def _launch(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    *,
-    runtime_args: tuple[str, ...] = (),
-    resume: str | None = None,
-) -> dict[str, Any]:
-    seen: dict[str, Any] = {"resume_args": None}
-
-    def daemon_request(method: str, params: dict[str, object] | None = None, **_k: object):
-        if method == "ps":
-            return {"daemon": {"owner": "op", "nodeId": "node-1"}}
-        if method == "agent.runtime-launch.acquire" and params and "launch" in params:
-            return {
-                "projection": {"mode": "legacy", "environment": {}},
-            }
-        if method == "agent.start.preflight":
-            return {"ok": True, "resumeCommitGuardVersion": 1}
-        if method == "session.register_guarded":
-            return {"ok": True, "liveIncumbentGuardApplied": True}
-        return {"ok": True}
-
-    class FakeServer:
-        pid = 4321
-
-        def __init__(self, socket_path: Path, **kwargs: Any) -> None: ...
-        def start(self) -> None: ...
-        def stop(self) -> None: ...
-        def discover_thread(self) -> tuple[str, str]:
-            return THREAD_ID, "thread/list"
-        def confirm_resumed_thread(self, thread_id: str) -> tuple[str, str]:
-            return thread_id, "thread/resume"
-        def resume_thread(self, thread_id: str, *, runtime_args: tuple[str, ...] = (), model: str | None = None):
-            seen["resume_args"] = runtime_args
-            return thread_id, "thread/resume"
-
-    class FakeProcess:
-        def __init__(self, argv: list[str], **_k: object) -> None:
-            seen["tui_argv"] = argv
-            self.returncode: int | None = None
-        def poll(self) -> int | None:
-            return self.returncode
-        def wait(self, timeout: float | None = None) -> int:
-            self.returncode = 0
-            return 0
-        def terminate(self) -> None: ...
-        def kill(self) -> None: ...
-
-    monkeypatch.setenv("HARNESS_CODEX_BIN", "/test/bin/codex")
-    monkeypatch.setattr(_cli_get_services(), "_runtime_context_environment", lambda **_k: None)
-    monkeypatch.setattr(_cli_support, "_daemon_request", daemon_request)
-    monkeypatch.setattr("mobe.daemon.CodexInteractiveAppServer", FakeServer)
-    monkeypatch.setattr(_cli_subprocess, "Popen", FakeProcess)
-    from mobe.core.edge.api.mcp.channel import ownership as mcp_channel
-
-    monkeypatch.setattr(mcp_channel, "_read_process_identity", lambda _pid: "proc:1")
-    _cli_get_services()._start_interactive_codex(
-        name="codex-tui",
-        nickname=None,
-        cwd=tmp_path,
-        resume=resume,
-        runtime_args=runtime_args,
-        model_provider=None,
-        model=None,
-        json_output=True,
-    )
-    return seen
-
-
-def _approval(argv: list[str] | tuple[str, ...]) -> list[str]:
-    return [argv[i + 1] for i, a in enumerate(argv[:-1]) if a in {"-a", "--ask-for-approval"}]
-
-
-def test_interactive_start_requests_on_request_approval(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    seen = _launch(monkeypatch, tmp_path)
-    assert _approval(seen["tui_argv"]) == ["on-request"]
-
-
-def test_interactive_resume_omits_tui_approval_and_keeps_rpc_policy(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    seen = _launch(monkeypatch, tmp_path, resume=THREAD_ID)
-    assert _approval(seen["tui_argv"]) == []
-    assert _approval(seen["resume_args"]) == ["on-request"]
-
-
-def test_interactive_keeps_an_explicit_asking_policy(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    seen = _launch(monkeypatch, tmp_path, runtime_args=("-a", "untrusted"))
-    assert _approval(seen["tui_argv"]) == ["untrusted"]
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        ("-a", "never"),
-        ("--ask-for-approval", "never"),
-        ("--ask-for-approval=never",),
-        ("-a=never",),
-        ("--dangerously-bypass-approvals-and-sandbox",),
-        ("--yolo",),
-        ("-anever",),
-    ],
-)
-@pytest.mark.parametrize("resume", [None, THREAD_ID])
-def test_interactive_rejects_policies_that_disable_harness_tools(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    args: tuple[str, ...],
-    resume: str | None,
-) -> None:
-    with pytest.raises(_cli_get_services().CliError) as raised:
-        _launch(monkeypatch, tmp_path, runtime_args=args, resume=resume)
-    assert raised.value.code == ipc_errors.INVALID_ARGUMENT
-    assert "on-request" in str(raised.value)
