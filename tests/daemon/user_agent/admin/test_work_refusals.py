@@ -175,6 +175,7 @@ def test_a_produces_address_with_the_reserved_name_is_refused(tmp_path: Path) ->
     app, _agent = _ensured(tmp_path)
     document = yaml.safe_load(_scheduled_routine("coordinator", "unused"))
     document.pop("actor")
+    document["launch"] = {"harness": "pi", "model": "group/test"}
     document["produces"] = f"agent:{OWNER}:{NODE}:mobe-user"
 
     with pytest.raises(DaemonRequestError) as raised:

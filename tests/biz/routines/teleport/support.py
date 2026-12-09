@@ -152,6 +152,7 @@ def produced_source_yaml(
             "name": name,
             "schedule": {"interval": "15m"},
             "produces": produces,
+            "launch": {"harness": "pi", "model": "group/test"},
             "source": {"kind": "taskwarrior", "filter": "+selfdrive"},
             "policy": {
                 "routes": [

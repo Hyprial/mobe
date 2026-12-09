@@ -60,9 +60,12 @@ def registration(monkeypatch, tmp_path):
         service.close()
 
 
-def add_args(*extra):
+MODEL_ARGS = ("--harness", "pi", "--model", "group/test")
+
+
+def add_args(*extra, model=MODEL_ARGS):
     return ["routine", "add", "--template", "selfdrive", "--for", OWNER,
-            "--escalate-to", "user:test", "--json", *extra]
+            "--escalate-to", "user:test", "--json", *model, *extra]
 
 
 @pytest.mark.parametrize("source", ["pac-journal", "taskwarrior"])
@@ -100,6 +103,7 @@ limits:
   circuit_breaker: {window_runs: 5, escalate_ratio: 1.0, action: "pause+alarm"}
 on_task_timeout: {action: escalate, escalate_to: "user:test"}
 produces: agent:test:isolated:coordinator
+launch: {harness: pi, model: group/test}
 '''.replace("SOURCE", source_yaml)
     assert load_routine_text(text, tier_launches=TIER_LAUNCHES) == load_routine_text(expected, tier_launches=TIER_LAUNCHES)
     plans = []
@@ -139,7 +143,8 @@ def test_same_name_refused_without_overwriting_paused_state(registration):
 
 def test_concurrent_same_name_admission_has_one_winner(registration):
     service, _ = registration
-    text = render_template("selfdrive", owner=OWNER, escalate_to="user:test", tier_launches=TIER_LAUNCHES)
+    text = render_template("selfdrive", owner=OWNER, escalate_to="user:test", tier_launches=TIER_LAUNCHES,
+                           harness="pi", model="group/test")
 
     def register(_):
         try:
@@ -154,7 +159,8 @@ def test_concurrent_same_name_admission_has_one_winner(registration):
 
 
 def test_same_name_refused_after_registry_restart(tmp_path):
-    text = render_template("selfdrive", owner=OWNER, escalate_to="user:test", tier_launches=TIER_LAUNCHES)
+    text = render_template("selfdrive", owner=OWNER, escalate_to="user:test", tier_launches=TIER_LAUNCHES,
+                           harness="pi", model="group/test")
     first = RoutineService(pac=object(), alarm=object(), state_dir=tmp_path, load_authored=load_authored_routine)
     try:
         first.add(yaml_text=text, owner=OWNER)
@@ -195,7 +201,8 @@ def test_invalid_template_options_never_call_daemon(registration, args):
 
 def test_template_declares_and_projects_coordinator_ownership(registration, tmp_path):
     service, _ = registration
-    text = render_template("selfdrive", owner=OWNER, escalate_to="user:test", tier_launches=TIER_LAUNCHES)
+    text = render_template("selfdrive", owner=OWNER, escalate_to="user:test", tier_launches=TIER_LAUNCHES,
+                           harness="pi", model="group/test")
     spec = load_routine_text(text, tier_launches=TIER_LAUNCHES)
     assert spec.produces == OWNER
     service.add(yaml_text=text, owner=OWNER)
@@ -208,8 +215,47 @@ def test_template_declares_and_projects_coordinator_ownership(registration, tmp_
         store.close()
 
 
+def test_template_without_a_model_is_refused_with_next_steps(registration):
+    _, calls = registration
+    result = CliRunner().invoke(_cli_root_app, add_args(model=()))
+    assert result.exit_code == 1, result.output
+    body = json.loads(result.stdout)
+    assert body["code"] == "ROUTINE_SCHEMA_ERROR"
+    assert "launch.model" in body["error"]
+    assert any("--model" in step for step in body["data"]["nextSteps"])
+    assert calls == []
+
+
+def test_template_model_becomes_the_coordinator_launch(registration):
+    service, calls = registration
+    result = CliRunner().invoke(_cli_root_app, add_args())
+    assert result.exit_code == 0, result.output
+    spec = load_routine_text(calls[0][1]["yaml"], tier_launches=TIER_LAUNCHES)
+    assert spec.launch == {"harness": "pi", "model": "group/test", "args": []}
+
+
+def test_daemon_add_refusal_carries_next_steps():
+    from types import SimpleNamespace
+
+    from mobe.core.app.application.actors.routines import _RoutinesMixin
+    from mobe.core.app.daemon_wiring.routines import routine_text_loader
+    from mobe.kernel import DaemonRequestError
+
+    text = (
+        "version: 2\nmode: scheduled\nname: nightly\nschedule: {interval: 15m}\ntask: do it\n"
+        'on_task_timeout: {action: escalate, escalate_to: "user:test"}\n'
+        f"produces: {OWNER}\n"
+    )
+    app = SimpleNamespace(_routine_service=object(), _routine_text_loader=routine_text_loader)
+    with pytest.raises(DaemonRequestError) as refused:
+        _RoutinesMixin._ipc_routine_add(app, {"yaml": text})
+    assert refused.value.code == "ROUTINE_SCHEMA_ERROR"
+    assert refused.value.data["nextSteps"]
+
+
 @pytest.mark.parametrize("value", ["user:test", "short-name", "null", "[]"])
 def test_produces_requires_actor_uri(value):
-    text = render_template("selfdrive", owner=OWNER, escalate_to="user:test", tier_launches=TIER_LAUNCHES)
+    text = render_template("selfdrive", owner=OWNER, escalate_to="user:test", tier_launches=TIER_LAUNCHES,
+                           harness="pi", model="group/test")
     with pytest.raises(RoutineSchemaError, match="produces"):
         load_routine_text(text + f"produces: {value}\n", tier_launches=TIER_LAUNCHES)

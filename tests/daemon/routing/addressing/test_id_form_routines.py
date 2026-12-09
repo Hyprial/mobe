@@ -251,7 +251,7 @@ def _real_routine_service(app, state_dir: Path, produces: str) -> None:
     app._routine_service = RoutineServiceAdapter(service)
     service.add(
         yaml_text=render_template(
-            "selfdrive", owner=produces, escalate_to=f"user:{OWNER}",
+            "selfdrive", harness="pi", model="group/test", owner=produces, escalate_to=f"user:{OWNER}",
             tier_launches=TIER_LAUNCHES,
         ),
         owner=f"user:{OWNER}", enabled=False,
@@ -267,7 +267,7 @@ def test_routine_set_through_the_real_service_resolves_either_spelling(
     app, id_uri = coordinator
     _real_routine_service(app, tmp_path / "routines", _produces(stored, id_uri))
     yaml_text = render_template(
-        "selfdrive", owner=_produces(requested, id_uri), escalate_to=f"user:{OWNER}",
+        "selfdrive", harness="pi", model="group/test", owner=_produces(requested, id_uri), escalate_to=f"user:{OWNER}",
         tier_launches=TIER_LAUNCHES,
     )
 
@@ -474,6 +474,7 @@ def publishing_routine(composed):
         "version": 2, "mode": "scheduled", "name": "coordinate",
         "schedule": {"interval": "1m"}, "task": "one scheduled task",
         "produces": logical, "role": "dispatch",
+        "launch": {"harness": "pi", "model": "group/test"},
         "on_task_timeout": {"action": "escalate", "escalate_to": f"user:{app.owner}"},
     })
     service.add(yaml_text=raw, owner=f"user:{app.owner}", enabled=False)
@@ -560,6 +561,7 @@ def test_owned_publication_requires_current_registration_and_process(publishing_
         service.remove(name="coordinate")
         document = yaml.safe_load(raw)
         document["actor"] = document.pop("produces")
+        document.pop("launch")
         service.add(yaml_text=yaml.safe_dump(document), owner=f"user:{app.owner}", enabled=False)
         expected = "AGENT_ADDRESS_RETIRED"
     else:

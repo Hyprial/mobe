@@ -3,10 +3,8 @@
 Decision: the routine names its coordinator's logical model in ``launch.model``.
 The daemon creates the coordinator agent in-process, binds it through the model
 configure service (not the transport method and its caller admission) and only
-then starts it.  A routine without a logical model is refused with
-``ROUTINE_COORDINATOR_UNAVAILABLE`` and the daemon no longer resolves the
-``fast`` tier.  A tier launch is refused the same way until the tier to logical
-model mapping lands (KP-391).
+then starts it. Registration requires an explicit logical model (KP-391).
+The runtime also rejects an invalid coordinator projection before creation.
 """
 
 from __future__ import annotations
@@ -60,7 +58,7 @@ def test_a_routine_without_a_launch_is_refused_without_resolving_a_tier(
     assert launcher.launches == []
 
 
-def test_a_tier_launch_is_refused_until_tiers_map_to_logical_models(rig: Any) -> None:
+def test_a_tier_launch_in_a_coordinator_projection_is_refused(rig: Any) -> None:
     app, launcher = rig
     install_gateway(app, "gpt-test-luna")
 

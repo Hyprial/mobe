@@ -24,7 +24,8 @@ policy:
   default: escalate
   task_template: "【{{nonce}}】{{task.description}}"
 limits: {max_in_flight: 3, circuit_breaker: {window_runs: 5, escalate_ratio: 1.0, action: "pause+alarm"}}
-on_task_timeout: {action: escalate, escalate_to: "user:allen"}
+on_task_timeout: {action: escalate, escalate_to: "user:owner"}
+launch: {harness: pi, model: "group/test"}
 """
 
 
@@ -178,7 +179,7 @@ def test_plan_delegates_validation_to_daemon(monkeypatch, routine_file: Path) ->
         "routes": [{"tag": "route:self", "kind": "self", "value": "self"}],
         "defaultRoute": "escalate", "limits": {"maxInFlight": 3, "circuitBreaker": {
             "windowRuns": 5, "escalateRatio": 1.0, "action": "pause+alarm"}},
-        "escalateTo": "user:allen",
+        "escalateTo": "user:owner",
     }
 
     def request(method, params=None, **kwargs):

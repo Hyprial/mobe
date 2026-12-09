@@ -512,7 +512,7 @@ class _RoutinesMixin:
         try:
             spec = self._routine_text_loader(yaml_text)
         except RoutineSchemaPortError as error:
-            raise DaemonRequestError(ipc_errors.ROUTINE_SCHEMA_ERROR, str(error)) from error
+            raise DaemonRequestError(ipc_errors.ROUTINE_SCHEMA_ERROR, str(error), error.data) from error
         source = self._workflow_caller(params)
         if spec.actor is None and spec.produces is None:
             document = yaml.safe_load(yaml_text)
@@ -727,7 +727,7 @@ class _RoutinesMixin:
         try:
             spec = self._routine_text_loader(yaml_text)
         except RoutineSchemaPortError as error:
-            raise DaemonRequestError(ipc_errors.ROUTINE_SCHEMA_ERROR, str(error)) from error
+            raise DaemonRequestError(ipc_errors.ROUTINE_SCHEMA_ERROR, str(error), error.data) from error
         current = self._routine_service.status(name=name)
         if spec.name != name:
             raise DaemonRequestError(

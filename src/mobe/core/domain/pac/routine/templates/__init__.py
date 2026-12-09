@@ -28,11 +28,17 @@ def render_template(
     source: str | None = None,
     filter_expr: str | None = None,
     idle_threshold: str | None = None,
+    harness: str | None = None,
+    model: str | None = None,
 ) -> str:
     """Render registration parameters structurally, preserving PAC placeholders.
 
     ``owner`` names the routine-owned coordinator. Registration ownership
-    remains with the authenticated caller.
+    remains with the authenticated caller.  ``harness`` and ``model`` become
+    the coordinator's ``launch``; templates carry none (owner 2026-12-09: the
+    agent registering the routine names the model), so a coordinator template
+    rendered without them is refused by the schema.  A borrowed-actor template
+    takes no launch.
     """
     if parse_agent_uri(owner) is None:
         raise ValueError("--for must be a canonical agent:<owner>:<machine>:<actor> URI")
@@ -40,9 +46,14 @@ def render_template(
         raise ValueError("--escalate-to must be user:<owner>")
     document = yaml.safe_load(template_text(template))
     if template == "agent-home-setup":
+        if harness is not None or model is not None:
+            raise ValueError("--harness and --model are not valid for a borrowed-actor template")
         document["actor"] = owner
     else:
         document["produces"] = owner
+        launch = {key: value for key, value in (("harness", harness), ("model", model)) if value is not None}
+        if launch:
+            document["launch"] = launch
     document["on_task_timeout"]["escalate_to"] = escalate_to
     for route in document.get("policy", {}).get("routes", []):
         if route.get("escalate_to") == "{{escalate_to}}":

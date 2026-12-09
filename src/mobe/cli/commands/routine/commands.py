@@ -136,6 +136,10 @@ def routine_add(
     source: str | None = typer.Option(None, "--source", help="Template source: pac-journal or taskwarrior."),
     filter_expr: str | None = typer.Option(None, "--filter", help="Taskwarrior source filter."),
     idle_threshold: str | None = typer.Option(None, "--idle-threshold", help="PAC assignment idle threshold."),
+    harness: str | None = typer.Option(None, "--harness", help="Template coordinator harness: claude, codex or pi."),
+    model: str | None = typer.Option(
+        None, "--model", help="Template coordinator logical model id; required for a coordinator template."
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """Register a YAML file or render and register one built-in template."""
@@ -158,17 +162,24 @@ def routine_add(
                 text = render_template(
                     template, owner=coordinator, escalate_to=escalate_to,
                     name=name, interval=interval, source=source, filter_expr=filter_expr,
-                    idle_threshold=idle_threshold,
+                    idle_threshold=idle_threshold, harness=harness, model=model,
                     tier_launches=services.runtime.workflow_tier_launches(),
                 )
             except RoutineSchemaError as error:
-                raise services.CliError(codes.ROUTINE_SCHEMA_ERROR, str(error)) from None
+                next_steps = [
+                    f"mobe routine add --template {template} --for {coordinator} --escalate-to {escalate_to} "
+                    "--harness <claude|codex|pi> --model <logical model id>"
+                ] if error.next_steps else None
+                raise services.CliError(
+                    codes.ROUTINE_SCHEMA_ERROR, str(error), {"nextSteps": next_steps} if next_steps else None,
+                ) from None
             except ValueError as error:
                 raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from None
         else:
             if any(
                 value is not None
-                for value in (coordinator, escalate_to, name, interval, source, filter_expr, idle_threshold)
+                for value in (coordinator, escalate_to, name, interval, source, filter_expr, idle_threshold,
+                              harness, model)
             ):
                 raise services.CliError(
                     codes.INVALID_ARGUMENT,

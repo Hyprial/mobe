@@ -234,6 +234,7 @@ limits:
   max_in_flight: 1
   circuit_breaker: {window_runs: 2, escalate_ratio: 1.0, action: "pause+alarm"}
 on_task_timeout: {action: escalate, escalate_to: "user:allen"}
+launch: {harness: pi, model: "group/test"}
 """
 
 

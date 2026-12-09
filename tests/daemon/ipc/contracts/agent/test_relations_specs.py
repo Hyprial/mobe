@@ -77,7 +77,7 @@ AGENT_URI = f"agent:{OWNER}:{NODE}:{AGENT}"
 OTHER = "other-worker"
 OTHER_URI = f"agent:{OWNER}:{NODE}:{OTHER}"
 
-ROUTINE_YAML = """\
+_SCHEDULED_ROUTINE = """\
 version: 2
 name: heartbeat
 mode: scheduled
@@ -89,7 +89,9 @@ on_task_timeout:
   escalate_to: user:spec-owner
 """
 
-AGENT_ROUTINE_YAML = ROUTINE_YAML.replace(
+ROUTINE_YAML = _SCHEDULED_ROUTINE + "launch: {harness: pi, model: group/test}\n"
+
+AGENT_ROUTINE_YAML = _SCHEDULED_ROUTINE.replace(
     "name: heartbeat", f"name: delegated\nactor: {AGENT_URI}"
 )
 
@@ -660,51 +662,31 @@ def test_launch_rows_match_the_producer_declaration(
         "routines"
     ]["items"]["properties"]["launch"]
 
-    tiered = ROUTINE_YAML.replace("name: heartbeat", "name: tiered").replace(
-        "schedule:\n  interval: 60s",
-        "schedule:\n  interval: 60s\n"
+    explicit = _SCHEDULED_ROUTINE + (
         "launch:\n"
-        "  tier: strong\n"
+        "  harness: pi\n"
+        "  model: group/test\n"
         "  cwd: /\n"
         "  cwdPolicy: create\n"
-        '  args: ["--verbose"]',
+        '  args: ["--verbose"]\n'
     )
-    explicit = ROUTINE_YAML.replace("name: heartbeat", "name: explicit").replace(
-        "schedule:\n  interval: 60s",
-        "schedule:\n  interval: 60s\n"
-        "launch:\n"
-        "  harness: claude\n"
-        "  provider: anthropic\n"
-        "  model: cl-jr\n"
-        '  args: ["--verbose"]',
-    )
-    borrowed = ROUTINE_YAML.replace(
-        "name: heartbeat", f"name: borrowed\nactor: {AGENT_URI}"
-    )
-    for yaml_text in (tiered, explicit, borrowed):
+    for yaml_text in (explicit, AGENT_ROUTINE_YAML):
         _register_routine(app, yaml_text, USER)
 
     rows = {
         row["name"]: row
         for row in _routed(app, "routine.list", {"actor": USER})["routines"]
     }
-    tier_row = rows["tiered"]["launch"]
-    assert set(tier_row) == {
-        "tier", "harness", "provider", "model", "cwd", "cwdPolicy", "args"
+    assert rows["heartbeat"]["launch"] == {
+        "harness": "pi", "model": "group/test", "cwd": "/",
+        "cwdPolicy": "create", "args": ["--verbose"],
     }
-    assert tier_row["tier"] == "strong"
-    assert tier_row["cwdPolicy"] == "create"
-    assert tier_row["args"] == ["--verbose"]
-    explicit_row = rows["explicit"]["launch"]
-    assert "tier" not in explicit_row
-    assert explicit_row["harness"] == "claude"
-    assert explicit_row["provider"] == "anthropic"
-    assert rows["borrowed"]["launch"] is None
+    assert rows["delegated"]["launch"] is None
     for row in rows.values():
         assert not list(Draft202012Validator(launch_schema).iter_errors(row["launch"]))
 
-    status_row = _routed(app, "routine.status", {"name": "tiered", "actor": USER})
-    assert status_row["launch"] == tier_row
+    status_row = _routed(app, "routine.status", {"name": "heartbeat", "actor": USER})
+    assert status_row["launch"] == rows["heartbeat"]["launch"]
 
 
 def test_bad_params_surface_the_declared_invalid_argument(

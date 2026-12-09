@@ -111,7 +111,7 @@ def test_invalid_stored_routine_is_visible_removable_and_does_not_hide_siblings(
 ) -> None:
     service = RoutineService(pac=object(), alarm=object(), state_dir=tmp_path, load_authored=load_authored_routine)
     text = render_template(
-        "selfdrive",
+        "selfdrive", harness="pi", model="group/test",
         owner="agent:test:isolated:coordinator",
         escalate_to="user:test",
         tier_launches=TIER_LAUNCHES,

@@ -16,7 +16,7 @@ on_task_timeout: {action: escalate, escalate_to: "user:owner"}
 '''
 _TASKWARRIOR = _SOURCE_YAML.replace("SOURCE", '{kind: taskwarrior, filter: "+ready"}')
 _JOURNAL = _SOURCE_YAML.replace("SOURCE", "{kind: pac-journal, idle_threshold: 120}")
-_OWNED = _TASKWARRIOR.replace("actor: agent:owner:node:worker", "launch: {harness: codex}")
+_OWNED = _TASKWARRIOR.replace("actor: agent:owner:node:worker", "launch: {harness: codex, model: group/test}")
 _SCHEDULED = '''version: 2
 mode: scheduled
 name: daily
@@ -32,7 +32,7 @@ def _plan(source, *, scheduled=False, owned=False):
         "name": "daily", "mode": "scheduled" if scheduled else "source", "role": "dispatch",
         "actor": None if owned else "agent:owner:node:worker",
         "actorOwnership": "routine" if owned else "borrowed",
-        "launch": {"harness": "codex", "args": []} if owned else None,
+        "launch": {"harness": "codex", "model": "group/test", "args": []} if owned else None,
         "overlap": "skip" if scheduled else None, "missedPeriods": "skip" if scheduled else None,
         "intervalSeconds": 60.0, "source": source,
         "routes": [{"tag": "route:self", "kind": "self", "value": "self"}],

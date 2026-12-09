@@ -66,7 +66,7 @@ def test_plan_real_socket_cli_matches_old_output(plan_socket, monkeypatch, tmp_p
     assert text.stdout == (
         "routine: cli-routine — every 900s, source taskwarrior filter '+selfdrive -blocked'\n"
         "  route: tag 'route:self' -> self self\n"
-        "  default: escalate; escalate_to: user:allen\n"
+        "  default: escalate; escalate_to: user:owner\n"
         "  limits: max_in_flight 3, circuit_breaker 5 runs @ ratio 1.0 -> pause+alarm\n"
     )
 

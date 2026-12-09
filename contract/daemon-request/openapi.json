@@ -151837,7 +151837,7 @@
           "name": "routine-owned",
           "params": {
             "label": "routine.yaml",
-            "yaml": "version: 1\nname: daily\nlaunch: {harness: codex}\nschedule: {interval: 60}\nsource: {kind: taskwarrior, filter: \"+ready\"}\npolicy:\n  routes: [{tag: \"route:self\", target: self}]\n  default: self\n  task_template: \"{{task.description}}\"\non_task_timeout: {action: escalate, escalate_to: \"user:owner\"}\n"
+            "yaml": "version: 1\nname: daily\nlaunch: {harness: codex, model: group/test}\nschedule: {interval: 60}\nsource: {kind: taskwarrior, filter: \"+ready\"}\npolicy:\n  routes: [{tag: \"route:self\", target: self}]\n  default: self\n  task_template: \"{{task.description}}\"\non_task_timeout: {action: escalate, escalate_to: \"user:owner\"}\n"
           },
           "result": {
             "plan": {
@@ -151848,7 +151848,8 @@
               "intervalSeconds": 60.0,
               "launch": {
                 "args": [],
-                "harness": "codex"
+                "harness": "codex",
+                "model": "group/test"
               },
               "limits": {
                 "circuitBreaker": {

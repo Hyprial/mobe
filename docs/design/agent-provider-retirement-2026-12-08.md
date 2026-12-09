@@ -171,11 +171,9 @@ Contract-Impact。事实以 `intg/magpie-c` `a0f7941c04`（`dev` `6b502332fa` �
 
 C2（`workerProxy`、teleport 凭据迁移、doctor 旧检查）不依赖本方案，可以先行。
 
-合入 dev 的前置条件（协调者裁定，2026-12-09）：KP-391 必须先解决。routine 协调者只按 `launch.model` 的逻辑模型建 agent、绑定后启动，daemon 不再调用 `resolve("fast")`。所以 routine 默认的 `launch: {tier: fast}` 在档位到逻辑模型的映射落地前会被拒绝，这是用户可见的回归。合入前二选一：
-- 映射落地；
-- routine 默认改为逻辑模型。
+负责人于 2026-12-09 决定，routine 是 PAC 的一种，创建它的 agent 指定执行模型。自带协调者的 routine 在创建或更新时必须给出 `launch.harness` 和 `launch.model`，缺少模型会返回 `ROUTINE_SCHEMA_ERROR` 及填写说明。借用现有 agent 的 routine 只填 `actor`。存量配置的修复见 KP-391。档位映射已从合入 dev 的前置条件中移除。
 
-协调者在合入时检查。协调者经 configure 服务在进程内绑定，不经 `agent.model.configure` 方法：方法准入只为传输层调用方而设，不接受进程内来源。
+协调者经进程内的 configure 服务绑定模型。`agent.model.configure` 的方法准入仍只接受传输层调用方。
 
 ## 5. owner 决定的问题（2026-12-08 全部已定）
 

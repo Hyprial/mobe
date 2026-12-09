@@ -9,7 +9,7 @@
    "label": "success",
    "origin": "ipc",
    "params": {
-    "yaml": "\nversion: 1\nname: cli-routine\nschedule: {interval: 15m}\nsource: {kind: taskwarrior, filter: \"+selfdrive -blocked\"}\npolicy:\n  routes: [{tag: \"route:self\", target: \"self\"}]\n  default: escalate\n  task_template: \"【{{nonce}}】{{task.description}}\"\nlimits: {max_in_flight: 3, circuit_breaker: {window_runs: 5, escalate_ratio: 1.0, action: \"pause+alarm\"}}\non_task_timeout: {action: escalate, escalate_to: \"user:allen\"}\n",
+    "yaml": "\nversion: 1\nname: cli-routine\nschedule: {interval: 15m}\nsource: {kind: taskwarrior, filter: \"+selfdrive -blocked\"}\npolicy:\n  routes: [{tag: \"route:self\", target: \"self\"}]\n  default: escalate\n  task_template: \"【{{nonce}}】{{task.description}}\"\nlimits: {max_in_flight: 3, circuit_breaker: {window_runs: 5, escalate_ratio: 1.0, action: \"pause+alarm\"}}\non_task_timeout: {action: escalate, escalate_to: \"user:owner\"}\nlaunch: {harness: pi, model: \"group/test\"}\n",
     "label": "routine.yaml"
    },
    "result": {
@@ -20,10 +20,8 @@
      "actor": null,
      "actorOwnership": "routine",
      "launch": {
-      "tier": "fast",
-      "harness": "codex",
-      "provider": null,
-      "model": "gpt-5.6-luna",
+      "harness": "pi",
+      "model": "group/test",
       "args": []
      },
      "overlap": null,
@@ -49,7 +47,7 @@
        "action": "pause+alarm"
       }
      },
-     "escalateTo": "user:allen"
+     "escalateTo": "user:owner"
     }
    }
   },

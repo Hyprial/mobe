@@ -43,7 +43,44 @@ _TEMPLATE_VARS = frozenset(
 
 
 class RoutineSchemaError(ValueError):
-    """One routine schema violation, labelled with the field path."""
+    """One routine schema violation, labelled with the field path.
+
+    ``next_steps`` holds operator instructions for a refusal the author can
+    fix in the document; it is empty for ordinary field errors.
+    """
+
+    def __init__(self, message: str, *, next_steps: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.next_steps = next_steps
+
+
+COORDINATOR_LAUNCH_NEXT_STEPS = (
+    "add launch: {harness: <claude|codex|pi>, model: <logical model id>} so the "
+    "routine's coordinator starts bound to that model",
+    "or set actor: <agent URI> to run the routine on an existing agent; a borrowed "
+    "actor takes no launch",
+)
+
+
+def _coordinator_launch(value: object, label: str) -> object:
+    """Require the logical model of a routine that brings its own coordinator.
+
+    The agent that creates the routine selects its coordinator's harness and
+    logical model. Borrowed actors use their existing configuration.
+    """
+    if (
+        not isinstance(value, dict)
+        or "tier" in value
+        or "provider" in value
+        or not isinstance(value.get("harness"), str)
+        or not isinstance(value.get("model"), str)
+    ):
+        raise RoutineSchemaError(
+            f"{label}.launch.model is required: a routine with its own coordinator "
+            "specifies its harness and logical model directly",
+            next_steps=COORDINATOR_LAUNCH_NEXT_STEPS,
+        )
+    return value
 
 
 def _duration(value: object, label: str) -> float:
@@ -161,14 +198,6 @@ def load_routine_text(
     elif "task" in root:
         raise RoutineSchemaError(f"{label}: source mode uses policy.task_template, not task")
     name = _string(root, "name", label)
-    from mobe.daemon import name as validate_name, launch as validate_launch, WorkflowSchemaError
-    try:
-        validate_name(name, f"{label}.name")
-        launch = validate_launch(
-            root.get("launch", {"tier": "fast"}), f"{label}.launch", tier_launches=tier_launches,
-        )
-    except WorkflowSchemaError as error:
-        raise RoutineSchemaError(str(error)) from error
     actor = root.get("actor")
     if actor is not None and (not isinstance(actor, str) or parse_agent_uri(actor) is None):
         raise RoutineSchemaError(f"{label}.actor must be a full agent URI")
@@ -179,6 +208,14 @@ def load_routine_text(
         produces = _string(root, "produces", label)
         if parse_agent_uri(produces) is None:
             raise RoutineSchemaError(f"{label}.produces must be a canonical agent URI")
+    from mobe.daemon import name as validate_name, launch as validate_launch, WorkflowSchemaError
+    try:
+        validate_name(name, f"{label}.name")
+        launch = None if actor is not None else validate_launch(
+            _coordinator_launch(root.get("launch"), label), f"{label}.launch", tier_launches=tier_launches,
+        )
+    except WorkflowSchemaError as error:
+        raise RoutineSchemaError(str(error)) from error
 
     schedule = _mapping(root.get("schedule"), f"{label}.schedule")
     _reject_unknown(schedule, _SCHEDULE_KEYS, f"{label}.schedule")

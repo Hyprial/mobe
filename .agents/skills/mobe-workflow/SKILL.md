@@ -165,7 +165,7 @@ source defaults to PAC's own journal; taskwarrior remains an optional source.
 Register a derived routine with an explicit coordinator and escalation owner:
 
 ```bash
-mobe routine add --template selfdrive --for agent:<owner>:<machine>:<actor> --escalate-to user:<owner> --json
+mobe routine add --template selfdrive --for agent:<owner>:<machine>:<actor> --escalate-to user:<owner> --harness <claude|codex|pi> --model <logical-model-id> --json
 # Optional: --name <name> --interval 15m --idle-threshold 30m
 # Optional taskwarrior source: --source taskwarrior --filter "+selfdrive -blocked"
 ```

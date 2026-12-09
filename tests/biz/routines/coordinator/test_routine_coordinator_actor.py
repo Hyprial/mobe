@@ -26,7 +26,7 @@ from tests.support.pac import TIER_LAUNCHES, load_authored_routine
 
 def _yaml(name: str) -> str:
     return render_template(
-        "selfdrive", owner="agent:test:node:coordinator", escalate_to="user:test",
+        "selfdrive", harness="pi", model="group/test", owner="agent:test:node:coordinator", escalate_to="user:test",
         tier_launches=TIER_LAUNCHES,
     ).replace("name: selfdrive", f"name: {name}")
 
@@ -195,7 +195,7 @@ def test_coordinator_uses_real_routine_writer_registration_receipt(
         load_authored=load_authored_routine,
     )
     yaml_text = render_template(
-        "selfdrive", owner="agent:test:isolated:coordinator",
+        "selfdrive", harness="pi", model="group/test", owner="agent:test:isolated:coordinator",
         escalate_to="user:test",
         tier_launches=TIER_LAUNCHES,
     )

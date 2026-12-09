@@ -48,6 +48,7 @@ limits:
   max_in_flight: 3
   circuit_breaker: {window_runs: 5, escalate_ratio: 1.0, action: "pause+alarm"}
 on_task_timeout: {action: escalate, escalate_to: "user:allen"}
+launch: {harness: pi, model: "group/test"}
 """
 
 
@@ -86,6 +87,44 @@ def re_escape(text: str) -> str:
     import re
 
     return re.escape(text).replace(r"\ ", " ")
+
+
+LOGICAL_LAUNCH = 'launch: {harness: pi, model: "group/test"}\n'
+BORROWED_ACTOR = "actor: agent:test:isolated:helper\n"
+
+
+def _without_launch(text: str) -> str:
+    return "\n".join(line for line in text.splitlines() if not line.startswith("launch:")) + "\n"
+
+
+@pytest.mark.parametrize(
+    "launch",
+    [
+        "",
+        "launch: {tier: fast}\n",
+        'launch: {harness: pi, provider: kimi-coding, model: "k3"}\n',
+        "launch: {harness: pi}\n",
+        'launch: {model: "group/test"}\n',
+    ],
+    ids=["missing", "tier", "provider", "no-model", "no-harness"],
+)
+def test_a_routine_with_its_own_coordinator_must_name_a_logical_model(launch: str) -> None:
+    """Owner 2026-12-09: no default launch; the routine's author names the model."""
+
+    with pytest.raises(RoutineSchemaError, match=re_escape("launch.model")) as refused:
+        load_routine_text(_without_launch(VALID) + launch, tier_launches=TIER_LAUNCHES)
+    assert refused.value.next_steps
+    assert all("launch" in step for step in refused.value.next_steps)
+
+
+def test_a_borrowed_actor_routine_needs_no_launch() -> None:
+    spec = load_routine_text(_without_launch(VALID) + BORROWED_ACTOR, tier_launches=TIER_LAUNCHES)
+    assert (spec.actor, spec.launch) == ("agent:test:isolated:helper", None)
+
+
+def test_a_logical_launch_names_the_coordinator_model() -> None:
+    spec = load_routine_text(_without_launch(VALID) + LOGICAL_LAUNCH, tier_launches=TIER_LAUNCHES)
+    assert spec.launch == {"harness": "pi", "model": "group/test", "args": []}
 
 
 # ── source retry discipline ────────────────────────────────────────────────
@@ -335,6 +374,8 @@ class RoutineServiceTests(unittest.TestCase):
             escalate_to="user:allen",
             source="taskwarrior",
             tier_launches=TIER_LAUNCHES,
+            harness="pi",
+            model="group/test",
         )
         service.add(yaml_text=text, owner="agent:o:n:duty")
         clock.now_ms = 1_000_000

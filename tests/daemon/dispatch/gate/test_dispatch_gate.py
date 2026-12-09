@@ -135,7 +135,7 @@ def test_routine_add_rejects_execute_targeting_known_interactive(
         )
     else:
         document = yaml.safe_load(
-            render_template("selfdrive", owner=interactive_address, escalate_to="user:allen", tier_launches=TIER_LAUNCHES)
+            render_template("selfdrive", harness="pi", model="group/test", owner=interactive_address, escalate_to=f"user:{app.owner}", tier_launches=TIER_LAUNCHES)
         )
         document["role"] = "execute"
         raw = yaml.safe_dump(document)
@@ -152,7 +152,7 @@ def test_routine_admission_warns_but_allows_unknown_capabilities(harness):
     app, events, *_ = harness
     unknown = "agent:allen:gate-node:not-created-yet"
     document = yaml.safe_load(
-        render_template("selfdrive", owner=unknown, escalate_to="user:allen", tier_launches=TIER_LAUNCHES)
+        render_template("selfdrive", harness="pi", model="group/test", owner=unknown, escalate_to=f"user:{app.owner}", tier_launches=TIER_LAUNCHES)
     )
     document["role"] = "execute"
 

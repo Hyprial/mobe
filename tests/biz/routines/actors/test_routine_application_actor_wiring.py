@@ -51,7 +51,7 @@ def test_composed_routine_mutations_use_durable_coordinator(tmp_path: Path) -> N
 
     app._routine_legacy_lock = LegacyLockForbidden()  # type: ignore[assignment]
     text = render_template(
-        "selfdrive", owner="agent:owner:node:coordinator",
+        "selfdrive", harness="pi", model="group/test", owner="agent:owner:node:coordinator",
         escalate_to="user:owner",
         tier_launches=TIER_LAUNCHES,
     )

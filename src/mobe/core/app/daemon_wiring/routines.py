@@ -24,7 +24,8 @@ def routine_text_loader(text, *, label="routine"):
     try:
         return load_routine_text(text, label=label, tier_launches=_exact_tier_launches())
     except RoutineSchemaError as error:
-        raise RoutineSchemaPortError(ipc_errors.ROUTINE_SCHEMA_ERROR, str(error)) from error
+        data = {"nextSteps": list(error.next_steps)} if error.next_steps else None
+        raise RoutineSchemaPortError(ipc_errors.ROUTINE_SCHEMA_ERROR, str(error), data) from error
 
 
 def migrate_stored_routine_agent_uris(deps: RoutineRuntimeDeps) -> int | None:
