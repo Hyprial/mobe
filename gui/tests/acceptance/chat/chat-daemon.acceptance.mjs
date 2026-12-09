@@ -26,6 +26,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -350,6 +351,24 @@ test('real-daemon 1:1 chat recovers dropped message.send response and handles le
       await waitFor(() => net.receipts.some(entry => entry.method === 'message.send'
         && entry.body?.result?.conversationId === legacyId), 'accepted legacy-thread send', 20_000);
       assert.equal(legacySendPost?.params?.conversationId, legacyId);
+
+      const unsettledKey = randomBytes(32).toString('base64url');
+      const sendsBeforeAbandon = net.posts.filter((entry) => entry.method === 'message.send').length;
+      const lookupsBeforeReload = net.receipts.filter((entry) => entry.method === 'message.send.key_lookup').length;
+      await page.evaluate(key => sessionStorage.setItem('mobe.gui.chat.send.operationKey', key), unsettledKey);
+      await page.reload({ waitUntil: 'networkidle' });
+      await openChatPage(page);
+      await recentConversation(page, legacyDocument).click();
+      await waitFor(() => net.receipts.filter((entry) => entry.method === 'message.send.key_lookup')
+        .slice(lookupsBeforeReload).some(entry => entry.body?.result?.status === 'unknown'), 'unknown key lookup after reload', 20_000);
+      const composer = chatPage(page).getByRole('textbox', { name: '发消息', exact: true });
+      await composer.waitFor();
+      const abandon = chatPage(page).getByRole('button', { name: '放弃该操作键', exact: true });
+      await abandon.press('Enter');
+      await abandon.waitFor({ state: 'detached' });
+      assert.equal(await composer.evaluate(element => document.activeElement === element), true);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('mobe.gui.chat.send.operationKey')), null);
+      assert.equal(net.posts.filter((entry) => entry.method === 'message.send').length, sendsBeforeAbandon);
 
       assert.deepEqual(net.pageErrors, []);
       await browser.close();

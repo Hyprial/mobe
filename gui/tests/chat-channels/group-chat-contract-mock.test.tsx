@@ -4,7 +4,6 @@
  *   client, `createConnectedGuiCapabilities`, `ConnectedRecents`, `useChatController`, and `ChatView` without
  *   any hand-written responses.
  * - Empirically verifies every row of the Plan §4 Contract Mock example-selection table.
- * - Tracks rendering of out-of-band `mentions` from the Contract Mock `group-page` example as an `it.todo` gap.
  * - jsdom evidence through Contract Mock only; it proves neither a real daemon nor a browser.
  */
 import { readFileSync } from 'node:fs';
@@ -94,7 +93,17 @@ describe('group chat through Contract Mock', () => {
     expect(screen.queryByText(/发送结果未知/)).not.toBeInTheDocument();
   });
 
-  it.todo('renders out-of-band mentions from the Contract Mock group-page example when message text has no @Name');
+  it('renders the structured worker mention in the Contract Mock group-page example', async () => {
+    const user = userEvent.setup();
+    const bootstrap = await connectContractMock({ scenario: 'success' });
+    render(<ContractChatShell capabilities={createConnectedGuiCapabilities(bootstrap.connection)} />);
+    const nav = await screen.findByRole('navigation', { name: '最近对话' });
+    await user.click(within(nav).getByRole('button', { name: /release/ }));
+    const list = await screen.findByRole('list', { name: '消息' });
+    const reply = list.querySelector<HTMLLIElement>('[data-message-id="177b169b-10bc-5b64-b466-385489614053"]')!;
+    expect(within(reply).getByText('please tag the release')).toBeVisible();
+    expect(within(reply).getByText('@worker')).toBeVisible();
+  });
 
   it('verifies every row of the Plan §4 Contract Mock example-selection table', async () => {
     const table = withDigest(projectContract(contractFile('openapi.json'), contractFile('http-envelope.schema.json')));

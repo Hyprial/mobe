@@ -183,6 +183,13 @@
   white-space: nowrap;
 }
 
+.chat-message__mentions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1);
+  margin-top: var(--ui-space-1);
+}
+
 .chat-message__mention {
   border-radius: var(--ui-radius-xs);
   padding: 0 2px;

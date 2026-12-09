@@ -44,6 +44,8 @@ export interface MessageRowProps {
 
 export function MessageRow({ item, onOpenReference, onQuote, onLocate, highlighted, recapActions, shareTarget }: MessageRowProps) {
   const mine = item.author === 'me';
+  const inlineMentions = new Set(item.segments.flatMap(segment => segment.kind === 'mention' ? [segment.name] : []));
+  const additionalMentions = [...new Set(item.mentions)].filter(name => name && !inlineMentions.has(name));
   const className = `chat-message chat-message--${item.author}${highlighted ? ' chat-message--highlight' : ''}`;
   return (
     <li className={className} data-message-id={item.id} data-author={item.author}>
@@ -72,6 +74,9 @@ export function MessageRow({ item, onOpenReference, onQuote, onLocate, highlight
             {item.bodyNotRecorded
               ? <span className="chat-message__missing">这条消息没有保存正文。</span>
               : renderText(item.segments, onOpenReference)}
+            {additionalMentions.length > 0 && <div className="chat-message__mentions">
+              {additionalMentions.map(name => <span key={name} className="chat-message__mention">@{name}</span>)}
+            </div>}
           </div>
         )}
         {(item.delivery || onQuote) && (
