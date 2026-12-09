@@ -37,7 +37,7 @@ steps:
     acceptance:
       - 保存组织、群及两个账号的标识。接受组织邀请与加入设计评审群有各自的成功结果。
       - 用群成员表核对 Research 的标识与 Alice 设备上试用的 Agent 相同。Code 此时不在群里。
-    coverage: 有单项入口。两个账号连续完成整段仍待验，当前普通群聊会拒绝另一账号的成员地址。
+    coverage: 第 7 支从 Alice 已创建 Acme 开始，拍到建群、接受组织邀请和单独加群。创建组织由浏览器用例覆盖。真实跨账号群成员仍待联测。
   - id: J02
     stage: 首次交付
     actor: 小周、Research
@@ -46,7 +46,7 @@ steps:
     acceptance:
       - 两端看到同一个问题和同一份回答。记录本次问题 M0、对应结果 M1 及实际回答的 Agent 标识。
       - 从空白对话记录开始，换一个问题再跑。回复必须针对新输入，预置群历史和定时出现的示例消息不能作为产品验收证据。
-    coverage: 第 1 支是 Alice 提问。小周本人发出请求并收到 Alice 的 Research 的结果，待验。
+    coverage: 本机原型已验证小周提问后，群里出现 Alice 的 Research 对该问题的模拟回答。
   - id: J03
     stage: 带入另一位成员的 Agent
     actor: 小周
@@ -55,7 +55,7 @@ steps:
     acceptance:
       - Code 加入前已经有 M1。加入后仍使用小周设备上的 Agent 标识。Research 仍归 Alice。
       - 同一成员反复打开群后，成员表仍只有一个 Code。Code 可读取的入群前内容按 Q1 验证。
-    coverage: 两个 Agent 各自回答 Alice 的镜头未覆盖这个动作。
+    coverage: 本机原型已验证小周申请、Alice 批准及两侧群成员名单中的 Code 归属。
   - id: J04
     stage: 跨成员接力
     actor: 小周、Code
@@ -65,7 +65,7 @@ steps:
       - 核对 Code 本次收到的授权输入与 M1 的关联，并核对 M2 的作者是小周的 Code。界面上能从这次请求找回 M1。
       - 对照跑一次新的 M1，增加“只允许内存存储”约束。保持给 Code 的问题不变，估算须响应新约束并给理由。单次命中示例台词不能证明接力。
       - 用群里另一条无关历史作对照，按 Q1 确认允许读取的范围。验收材料只保留演示消息标识和必要片段。
-    coverage: 待原型补出可辨认的引用与归属。产品验收另需跨账号群成员和真实 Agent 输入、输出证据。
+    coverage: 本机浏览器已验证回复引用、Code 署名及更换方案后的估算差异。真实跨账号与设备联测另行验收。
   - id: J05
     stage: 发布
     actor: 小周、Alice、Research
@@ -107,10 +107,19 @@ permission_cases:
 film:
   number: 7
   title: 小周带自己的 Code 接过 Alice 的 Research
-  status: 原型待体验。确认后录制。
+  status: 本机双角色原型已完成录制并通过成片验收。
   preview: recording/member-agent-handoff/preview.html
   browser_test: recording/member-agent-handoff/handoff.test.cjs
   preview_rules: 小周显式引用 Research 的回答，Alice 批准 Code 入群。两项均为演示提案。
+  script: recording/member-agent-handoff/SCRIPT.md
+  render_project: recording/member-agent-handoff/remotion.ts
+  timeline: recording/member-agent-handoff/timeline.json
+  recording: recording/member-agent-handoff/public/member-agent-handoff.webm
+  export:
+    seconds: 98.0
+    frames: 2450
+    audio_streams: 0
+    sha256: a108fe219829c4d680d65dee0fe359147a9790803fe838c15693fd7c7308584f
   chapters:
     - title: 第一次拿到同事 Agent 的交付
       shots: [J01, J02]
@@ -119,5 +128,5 @@ film:
       shots: [J03, J04]
       end_on: Code 的估算和引用来源 M1 同屏可辨。第 2 次变更条件留作验收对照。
   recording_gate: 先走通两章。模拟画面标“原型演示”。对外表述实机已跑通前，须保存两个账号、两个 Agent 及变更输入的联测证据。
-  existing_films: 第 1、2、4 支接续讲发布与回群。第 3 支继续讲分享与找回。第 5、6 支保留撤回、失败重试的原计划。
+  existing_films: 第 1、2、4 支接续讲发布与回群。第 3 支继续讲分享与找回。第 5 支讲删除动态，第 6 支讲断线后确认发送结果。
   outside_group: G01、G02 先作为验收用例。Q2 确认后再判断是否单独成片。

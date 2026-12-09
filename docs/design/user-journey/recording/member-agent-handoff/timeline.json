@@ -1,0 +1,626 @@
+{
+  "fps": 25,
+  "width": 1920,
+  "height": 1080,
+  "durationInFrames": 2450,
+  "cues": [
+    {
+      "id": "alice",
+      "startFrame": 10,
+      "endFrame": 224,
+      "text": "原型演示：\nAlice 建群带 Agent。"
+    },
+    {
+      "id": "zhou",
+      "startFrame": 396,
+      "endFrame": 574,
+      "text": "切到小周：\n先接受组织邀请。"
+    },
+    {
+      "id": "add-zhou",
+      "startFrame": 669,
+      "endFrame": 774,
+      "text": "Alice 再把小周\n加入评审群。"
+    },
+    {
+      "id": "ask-research",
+      "startFrame": 844,
+      "endFrame": 1000,
+      "text": "小周直接向\nResearch 提问。"
+    },
+    {
+      "id": "research-result",
+      "startFrame": 1000,
+      "endFrame": 1125,
+      "text": "Research 建议：\n各自记忆，共享结果。"
+    },
+    {
+      "id": "code-owner",
+      "startFrame": 1337,
+      "endFrame": 1437,
+      "text": "Code 属于小周，\n入群需要 Alice 批准。"
+    },
+    {
+      "id": "approve",
+      "startFrame": 1560,
+      "endFrame": 1699,
+      "text": "切到 Alice：\n批准 Code 入群。"
+    },
+    {
+      "id": "quote",
+      "startFrame": 1824,
+      "endFrame": 2086,
+      "text": "小周用自己的 Code，\n接着原回答估算。"
+    },
+    {
+      "id": "estimate",
+      "startFrame": 2086,
+      "endFrame": 2211,
+      "text": "小周的 Code 估算：\nPostgres 单表，\n模拟约 2 天。"
+    }
+  ],
+  "events": [
+    {
+      "event": "alice.ready",
+      "actor": "Alice",
+      "t": 0.0219271183013916,
+      "frame": 1,
+      "box": null
+    },
+    {
+      "event": "group.menu.open",
+      "actor": "Alice",
+      "t": 3.355026960372925,
+      "frame": 84,
+      "box": {
+        "x": 156,
+        "y": 16,
+        "width": 40,
+        "height": 40
+      },
+      "endFrame": 85
+    },
+    {
+      "event": "group.create.open",
+      "actor": "Alice",
+      "t": 3.72102689743042,
+      "frame": 94,
+      "box": {
+        "x": 104,
+        "y": 114,
+        "width": 264,
+        "height": 44
+      },
+      "endFrame": 95
+    },
+    {
+      "event": "group.research.select",
+      "actor": "Alice",
+      "t": 4.103927135467529,
+      "frame": 103,
+      "box": {
+        "x": 1124.75,
+        "y": 324.890625,
+        "width": 18,
+        "height": 18
+      },
+      "endFrame": 104
+    },
+    {
+      "event": "group.create",
+      "actor": "Alice",
+      "t": 8.337927103042603,
+      "frame": 209,
+      "box": {
+        "x": 1370,
+        "y": 545.390625,
+        "width": 100,
+        "height": 46.390625
+      },
+      "endFrame": 210
+    },
+    {
+      "event": "organization.menu.open",
+      "actor": "Alice",
+      "t": 11.354126930236816,
+      "frame": 284,
+      "box": {
+        "x": 156,
+        "y": 16,
+        "width": 40,
+        "height": 40
+      },
+      "endFrame": 285
+    },
+    {
+      "event": "organization.invite",
+      "actor": "Alice",
+      "t": 11.7204270362854,
+      "frame": 294,
+      "box": {
+        "x": 104,
+        "y": 259,
+        "width": 264,
+        "height": 44
+      },
+      "endFrame": 294
+    },
+    {
+      "event": "organization.invite.open",
+      "actor": "Alice",
+      "t": 15.35392713546753,
+      "frame": 384,
+      "box": {
+        "x": 750,
+        "y": 181.796875,
+        "width": 124,
+        "height": 44
+      },
+      "endFrame": 386
+    },
+    {
+      "event": "zhou.invite.visible",
+      "actor": "小周",
+      "t": 15.454126834869385,
+      "frame": 387,
+      "box": null
+    },
+    {
+      "event": "organization.join.open",
+      "actor": "小周",
+      "t": 15.791626691818237,
+      "frame": 395,
+      "box": {
+        "x": 86.796875,
+        "y": 182,
+        "width": 126.40625,
+        "height": 30
+      },
+      "endFrame": 396
+    },
+    {
+      "event": "organization.join.tab",
+      "actor": "小周",
+      "t": 16.15822696685791,
+      "frame": 404,
+      "box": {
+        "x": 812,
+        "y": 258.78125,
+        "width": 56,
+        "height": 34
+      },
+      "endFrame": 405
+    },
+    {
+      "event": "organization.invite.input.complete",
+      "actor": "小周",
+      "t": 16.203126668930054,
+      "frame": 406,
+      "box": {
+        "x": 752,
+        "y": 335.578125,
+        "width": 416,
+        "height": 44
+      },
+      "source": "Alice real invitation"
+    },
+    {
+      "event": "organization.join",
+      "actor": "小周",
+      "t": 22.341226816177368,
+      "frame": 559,
+      "box": {
+        "x": 752,
+        "y": 395.578125,
+        "width": 416,
+        "height": 44
+      },
+      "endFrame": 560
+    },
+    {
+      "event": "detail.close",
+      "actor": "Alice",
+      "t": 26.337126970291138,
+      "frame": 659,
+      "box": {
+        "x": 750,
+        "y": 12,
+        "width": 40,
+        "height": 40
+      },
+      "endFrame": 660
+    },
+    {
+      "event": "alice.group.return",
+      "actor": "Alice",
+      "t": 26.377126932144165,
+      "frame": 660,
+      "box": null
+    },
+    {
+      "event": "members.panel.open",
+      "actor": "Alice",
+      "t": 26.703826904296875,
+      "frame": 668,
+      "box": {
+        "x": 1041.5,
+        "y": 12,
+        "width": 137,
+        "height": 44
+      },
+      "endFrame": 670
+    },
+    {
+      "event": "members.open",
+      "actor": "Alice",
+      "t": 27.12062692642212,
+      "frame": 679,
+      "box": {
+        "x": 1579,
+        "y": 460.796875,
+        "width": 323,
+        "height": 40
+      },
+      "endFrame": 679
+    },
+    {
+      "event": "group.member.add",
+      "actor": "Alice",
+      "t": 30.353726863861084,
+      "frame": 759,
+      "box": {
+        "x": 750,
+        "y": 408.171875,
+        "width": 124,
+        "height": 44
+      },
+      "endFrame": 760
+    },
+    {
+      "event": "detail.close",
+      "actor": "Alice",
+      "t": 33.35362696647644,
+      "frame": 834,
+      "box": {
+        "x": 750,
+        "y": 12,
+        "width": 40,
+        "height": 40
+      },
+      "endFrame": 835
+    },
+    {
+      "event": "zhou.group.visible",
+      "actor": "小周",
+      "t": 33.393226861953735,
+      "frame": 835,
+      "box": null
+    },
+    {
+      "event": "research.request.input.begin",
+      "actor": "小周",
+      "t": 37.012826919555664,
+      "frame": 926,
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "text": "@Research 小团队该怎么设计 memory 架构？"
+    },
+    {
+      "event": "research.request.input.complete",
+      "actor": "小周",
+      "t": 39.57142686843872,
+      "frame": 990,
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "text": "@Research 小团队该怎么设计 memory 架构？"
+    },
+    {
+      "event": "research.request.send",
+      "actor": "小周",
+      "t": 39.907426834106445,
+      "frame": 998,
+      "box": {
+        "x": 1442,
+        "y": 1014,
+        "width": 40,
+        "height": 40
+      },
+      "endFrame": 999
+    },
+    {
+      "event": "research.answer.visible",
+      "actor": "小周",
+      "t": 39.94922685623169,
+      "frame": 999,
+      "box": {
+        "x": 750,
+        "y": 172,
+        "width": 720,
+        "height": 99.1875
+      },
+      "messageId": "msg-dee5d2f3-2712-4d1c-8e79-a413bdcee34c",
+      "text": "方案：各 Agent 保留自己的 memory，通过共享 blackboard 交换结果。小团队先用 Postgres 一张表，记录来源、版本和更新时间。"
+    },
+    {
+      "event": "members.panel.open",
+      "actor": "小周",
+      "t": 52.32362675666809,
+      "frame": 1309,
+      "box": {
+        "x": 1041.5,
+        "y": 12,
+        "width": 137,
+        "height": 44
+      },
+      "endFrame": 1310
+    },
+    {
+      "event": "members.open",
+      "actor": "小周",
+      "t": 52.69012689590454,
+      "frame": 1318,
+      "box": {
+        "x": 1579,
+        "y": 506.796875,
+        "width": 323,
+        "height": 40
+      },
+      "endFrame": 1319
+    },
+    {
+      "event": "code.request.open",
+      "actor": "小周",
+      "t": 53.05652689933777,
+      "frame": 1327,
+      "box": {
+        "x": 750,
+        "y": 500.171875,
+        "width": 134.078125,
+        "height": 44
+      },
+      "endFrame": 1328
+    },
+    {
+      "event": "code.ownership.visible",
+      "actor": "小周",
+      "t": 53.09322690963745,
+      "frame": 1328,
+      "box": null
+    },
+    {
+      "event": "code.request.submit",
+      "actor": "小周",
+      "t": 58.33992671966553,
+      "frame": 1459,
+      "box": {
+        "x": 750,
+        "y": 411.796875,
+        "width": 96,
+        "height": 44
+      },
+      "endFrame": 1460
+    },
+    {
+      "event": "alice.approval.begin",
+      "actor": "Alice",
+      "t": 62.0152268409729,
+      "frame": 1551,
+      "box": null
+    },
+    {
+      "event": "members.panel.open",
+      "actor": "Alice",
+      "t": 62.351927042007446,
+      "frame": 1559,
+      "box": {
+        "x": 1041.5,
+        "y": 12,
+        "width": 137,
+        "height": 44
+      },
+      "endFrame": 1560
+    },
+    {
+      "event": "members.open",
+      "actor": "Alice",
+      "t": 62.71892714500427,
+      "frame": 1568,
+      "box": {
+        "x": 1579,
+        "y": 506.796875,
+        "width": 323,
+        "height": 40
+      },
+      "endFrame": 1569
+    },
+    {
+      "event": "code.request.approve",
+      "actor": "Alice",
+      "t": 67.33592700958252,
+      "frame": 1684,
+      "box": {
+        "x": 750,
+        "y": 500.171875,
+        "width": 137.875,
+        "height": 44
+      },
+      "endFrame": 1685
+    },
+    {
+      "event": "detail.close",
+      "actor": "Alice",
+      "t": 70.3523268699646,
+      "frame": 1759,
+      "box": {
+        "x": 750,
+        "y": 12,
+        "width": 40,
+        "height": 40
+      },
+      "endFrame": 1760
+    },
+    {
+      "event": "research.answer.quote",
+      "actor": "小周",
+      "t": 73.33952689170837,
+      "frame": 1834,
+      "box": {
+        "x": 1430,
+        "y": 243.1875,
+        "width": 40,
+        "height": 28
+      },
+      "endFrame": 1835
+    },
+    {
+      "event": "quote.selected",
+      "actor": "小周",
+      "t": 73.37732696533203,
+      "frame": 1835,
+      "box": null,
+      "messageId": "msg-dee5d2f3-2712-4d1c-8e79-a413bdcee34c"
+    },
+    {
+      "event": "code.request.input.begin",
+      "actor": "小周",
+      "t": 78.01472687721252,
+      "frame": 1951,
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "text": "@Code 基于这个方案估算实现成本"
+    },
+    {
+      "event": "code.request.input.complete",
+      "actor": "小周",
+      "t": 79.63422679901123,
+      "frame": 1991,
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "text": "@Code 基于这个方案估算实现成本"
+    },
+    {
+      "event": "code.request.send",
+      "actor": "小周",
+      "t": 83.32352685928345,
+      "frame": 2084,
+      "box": {
+        "x": 1442,
+        "y": 1014,
+        "width": 40,
+        "height": 40
+      },
+      "endFrame": 2085
+    },
+    {
+      "event": "code.estimate.visible",
+      "actor": "小周",
+      "t": 83.3682267665863,
+      "frame": 2085,
+      "box": {
+        "x": 750,
+        "y": 439.5625,
+        "width": 720,
+        "height": 127.5625
+      },
+      "messageId": "msg-30ada6ac-b5ea-4ec6-a44b-316e6a4096e0",
+      "text": "共享 blackboard 用 Postgres 一张表，模拟估算 2 天。包含表结构、来源版本字段与并发更新测试。",
+      "sourceId": "msg-dee5d2f3-2712-4d1c-8e79-a413bdcee34c"
+    },
+    {
+      "event": "handoff.complete",
+      "actor": "小周",
+      "t": 96.01402688026428,
+      "frame": 2401,
+      "box": null
+    }
+  ],
+  "observedIds": {
+    "groupId": "group-ce48dc82-2f3c-4281-829f-b12216ac7461",
+    "requestId": "msg-e85b50ce-6e30-45ab-a732-660b15c61567",
+    "researchId": "msg-dee5d2f3-2712-4d1c-8e79-a413bdcee34c",
+    "researchText": "方案：各 Agent 保留自己的 memory，通过共享 blackboard 交换结果。小团队先用 Postgres 一张表，记录来源、版本和更新时间。",
+    "codeId": "msg-30ada6ac-b5ea-4ec6-a44b-316e6a4096e0",
+    "codeText": "共享 blackboard 用 Postgres 一张表，模拟估算 2 天。包含表结构、来源版本字段与并发更新测试。",
+    "delivery": {
+      "id": "dfc4bafb-8eca-43cf-8e1f-6fecfc85895a",
+      "agentId": "code-zhou",
+      "ownerId": "zhou",
+      "deviceId": "zhou-mini",
+      "context": [
+        {
+          "id": "msg-dee5d2f3-2712-4d1c-8e79-a413bdcee34c",
+          "text": "方案：各 Agent 保留自己的 memory，通过共享 blackboard 交换结果。小团队先用 Postgres 一张表，记录来源、版本和更新时间。"
+        }
+      ],
+      "request": {
+        "id": "msg-aab16233-3ea7-4074-b2e1-6839eb68d361",
+        "text": "@Code 基于这个方案估算实现成本"
+      },
+      "resultId": "msg-30ada6ac-b5ea-4ec6-a44b-316e6a4096e0"
+    }
+  },
+  "source": {
+    "prototype": "preview.html",
+    "prototypeSha256": "a7706734ec2ab8176c912947053ac550a7f359bfeec6ecd7611221250e27abbd",
+    "planSha256": {
+      "SCRIPT.md": "c1d051f0189023995038cc0eb2c46f41be3ff5b875634ece20f17b9548d98dea"
+    },
+    "recordingScriptSha256": "92c7a50deecaa0f6dcdacf84ab9c0aa997033cb37aadd6a9dd9452f9ba98bb7a",
+    "mode": "real CDP capture",
+    "camera": "fixed full viewport",
+    "fault": "local deterministic Agent simulation; no real backend or device connection",
+    "captureScriptSha256": "92c7a50deecaa0f6dcdacf84ab9c0aa997033cb37aadd6a9dd9452f9ba98bb7a",
+    "replayScriptSha256": "b40d282bcf80232d7905d1089e6597feb930483f994cf0f4d1fd016c8647a0e7",
+    "currentScriptPlanSha256": "5bf799b64f22b861b758c82e19993b1a3145a4a185846630fbf6fbc0ce4e4743",
+    "edit": {
+      "startFrame": 0,
+      "endFrame": 2450,
+      "sourceFrames": 2577,
+      "reason": "Keep 14.6 seconds after the visible estimate; preserve every real operation."
+    },
+    "assetSha256": "34b1ddc525e0b3f31ddbbd1de73f4f779d642980940420389c1191971571f227"
+  },
+  "pageErrors": [],
+  "scenes": [
+    {
+      "id": "J01",
+      "startFrame": 0,
+      "endFrame": 759,
+      "title": "Alice 建群并邀请小周加入组织"
+    },
+    {
+      "id": "J02",
+      "startFrame": 759,
+      "endFrame": 1327,
+      "title": "小周入群并向 Research 提问"
+    },
+    {
+      "id": "J03",
+      "startFrame": 1327,
+      "endFrame": 1834,
+      "title": "小周申请自己的 Code，Alice 批准"
+    },
+    {
+      "id": "J04",
+      "startFrame": 1834,
+      "endFrame": 2450,
+      "title": "引用 Research 原回答，由 Code 估算"
+    }
+  ]
+}
