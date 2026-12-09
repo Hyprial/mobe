@@ -8,6 +8,8 @@
  *   compositions import them directly until phase C moves mocks into dev/.
  * - GUI rework P2 layer 4 (2026-12-09): the edit page's view, controller and the module's ports are public here;
  *   the composition in app/routes/agents.tsx is their only consumer.
+ * - GUI rework P2 layer 5 (2026-12-09): the Agent object panel's view and controller, and the delete dialog the edit
+ *   page shares with it, are public here for the same composition.
  */
 
 import './impl/agents.css';
@@ -59,6 +61,16 @@ export {
   type AgentEditShell,
 } from './impl/edit/use-agent-edit-controller';
 export { createAgentPorts, type AgentPortInput, type AgentPorts } from './impl/ports/agent-ports';
+export { AgentPanelView, type AgentPanelViewProps } from './impl/panel/AgentPanelView';
+export type { AgentPanelActions, AgentPanelViewModel } from './impl/panel/agent-panel-view-model';
+export {
+  useAgentPanelController,
+  type AgentPanelController,
+  type AgentPanelControllerInput,
+  type AgentPanelPorts,
+  type AgentPanelShell,
+} from './impl/panel/use-agent-panel-controller';
+export { DeleteAgentDialog, type DeleteAgentDialogProps } from './impl/panel/DeleteAgentDialog';
 export {
   getAgentExtension,
   type AgentExtensionSeed,

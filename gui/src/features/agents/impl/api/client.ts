@@ -18,7 +18,7 @@ export type AgentsClient = Pick<GeneratedClient, 'agent' | 'org' | 'routine' | '
 export const AGENTS_CLIENT_METHODS = [
   'agent.destroy', 'agent.destroy.preview',
   'agent.list', 'agent.create', 'agent.start', 'agent.stop', 'agent.rename',
-  'agent.cell.get', 'agent.cell.update',
+  'agent.cell.get', 'agent.cell.update', 'agent.library.list',
   'agent.secret.list', 'agent.provider.default',
   'agent.secret.grant', 'agent.secret.revoke',
   'agent.provider.login', 'agent.provider.logout', 'agent.home-census',

@@ -16,14 +16,26 @@
  *   the draft is cleared either way and a failure is reported through the controller's decision #9 path.
  * - 网关账号 opens the device page's provider-key section only while the device page is available; 去通讯录查看 after an
  *   unknown create outcome only while the contacts page is.
+ * Decision record (GUI rework P2 layer 5, 2026-12-09; P2-plan §1.7, §1.8, F §8.3, §8.7-1):
+ * - `panels.agent` renders the Agent object panel for its subject's `agentId`, keyed by it so another agent starts
+ *   fresh. It needs no availability of its own: without the `agent.list` port the panel says it cannot read the list.
+ * - Every way out of the panel closes it first: 编辑 and the members row open `agent-edit` (the members tab) only while
+ *   that page is available, 网关账号 the device page's provider keys only while the device page is, and the recap link
+ *   the feed filtered to the open conversation only on a chat route with a conversation while the feed is available.
+ * - After a deletion from the panel, an open edit page of that agent goes back to chat. The edit page offers
+ *   「删除 Agent」 with the same dialog when both destroy ports exist; deleting there goes to chat and toasts.
  */
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AgentEditView,
+  AgentPanelView,
+  DeleteAgentDialog,
   createAgentPorts,
   useAgentEditController,
+  useAgentPanelController,
   type AgentEditControllerInput,
   type AgentEditShell,
+  type AgentPanelShell,
   type AgentPorts,
 } from '../../features/agents';
 import { useAccountSettings } from '../../features/account';
@@ -82,6 +94,10 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
   const avatarShown = usePageAvailable('avatar');
   const avatar = useAvatar(ctx.ports?.avatar, avatarKey({ kind: 'agent', agentId: route.agentId }));
   const agentId = route.agentId;
+  const [deleting, setDeleting] = useState(false);
+  const previewDestroy = ctx.ports?.agents.panel.previewDestroy;
+  const destroy = ctx.ports?.agents.panel.destroy;
+  const loadPreview = useMemo(() => (previewDestroy ? () => previewDestroy(agentId) : null), [previewDestroy, agentId]);
   const { model, actions } = useAgentEditController({
     ...shared,
     mode: { kind: 'edit', agentId, ...(route.tab ? { tab: route.tab } : {}) },
@@ -90,8 +106,66 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
     ...(avatarShown ? {
       onChangeAvatar: () => ref.current.navigate({ page: 'avatar', subject: { kind: 'agent', agentId } }),
     } : {}),
+    ...(loadPreview && destroy ? { onDelete: () => setDeleting(true) } : {}),
   });
-  return <AgentEditView model={model} actions={actions} />;
+  const name = model.basics.displayName || agentId;
+  return (
+    <>
+      <AgentEditView model={model} actions={actions} />
+      {deleting && loadPreview && destroy ? (
+        <DeleteAgentDialog
+          name={name}
+          load={loadPreview}
+          confirm={destroy}
+          onCancel={() => setDeleting(false)}
+          onDeleted={() => {
+            setDeleting(false);
+            ref.current.navigate({ page: 'chat' });
+            ref.current.toast(`已删除 ${name}`);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: string }) {
+  const ref = useRef(ctx.shell);
+  ref.current = ctx.shell;
+  const shell = useMemo<AgentPanelShell>(() => ({
+    toast: (message) => ref.current.toast(message),
+    notify: (input) => ref.current.notify(input),
+    close: () => ref.current.openPanel(null),
+  }), []);
+  const avatar = useAvatar(ctx.ports?.avatar, avatarKey({ kind: 'agent', agentId }));
+  const editShown = usePageAvailable('agent-edit');
+  const deviceShown = usePageAvailable('device');
+  const feedShown = usePageAvailable('feed');
+  const leave = (next: GuiRoute) => () => {
+    ref.current.openPanel(null);
+    ref.current.navigate(next);
+  };
+  const route = ctx.shell.route;
+  const conversationId = route.page === 'chat' ? route.conversationId : undefined;
+  const { model, actions, deleteDialog } = useAgentPanelController({
+    agentId,
+    ports: ctx.ports?.agents.panel,
+    shell,
+    avatar: { look: avatar.look, image: avatar.image },
+    ...(editShown ? {
+      onEdit: leave({ page: 'agent-edit', agentId }),
+      onOpenMembers: leave({ page: 'agent-edit', agentId, tab: 'members' }),
+    } : {}),
+    ...(deviceShown ? { onOpenCredential: leave({ page: 'device', section: 'provider-keys' }) } : {}),
+    ...(conversationId && feedShown ? {
+      onOpenRecap: leave({ page: 'feed', filter: { kind: 'conversation', conversationId } }),
+    } : {}),
+    onDeleted: () => {
+      const current = ref.current.route;
+      if (current.page === 'agent-edit' && current.agentId === agentId) ref.current.navigate({ page: 'chat' });
+    },
+  });
+  return <AgentPanelView agentId={agentId} model={model} actions={actions} deleteDialog={deleteDialog} />;
 }
 
 function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
@@ -138,6 +212,11 @@ export const agentsModule = defineRouteModule<AgentsModulePorts>({
     'agent-create': (ctx) => <AgentCreatePage ctx={ctx} />,
     'agent-edit': (ctx) => <AgentEditPage key={ctx.route.agentId} ctx={ctx} route={ctx.route} />,
     avatar: () => <PlaceholderPage title="更换头像" />,
+  },
+  panels: {
+    agent: (ctx) => (ctx.subject.kind === 'agent'
+      ? <AgentPanel key={ctx.subject.agentId} ctx={ctx} agentId={ctx.subject.agentId} />
+      : null),
   },
   available: {
     'agent-create': () => false,

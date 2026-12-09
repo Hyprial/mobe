@@ -11,13 +11,20 @@
  *   takes), so an adapter's id on the page is its `adapter.list` name.
  * - The same client and method access give the same ports object, so effects keyed on the ports run once per
  *   connection; the draft store is the client's (`draftStoreFor`).
+ * Decision record (GUI rework P2 layer 5, 2026-12-09; P2-plan §1.7, §1.8, §3.1):
+ * - The panel's ports come from the same `createAgentsApi`: 启用 is `createRuntimeActionHandler`, present only when both
+ *   `agent.start` and `agent.stop` are; delete needs both `agent.destroy.preview` and `agent.destroy`; the library port
+ *   is `createLibraryPort`.
  */
 import { accessRefusal, type MethodAccess } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
-import { createAgentsApi } from '../api';
+import { createAgentsApi, type AgentsApi } from '../api';
+import { createRuntimeActionHandler } from '../api/contract-gateway';
 import { createAgentAdapterBindingsFromClient } from '../api/agent-adapter-bindings';
 import { draftStoreFor, type AgentDraftStore } from '../edit/draft-store';
 import type { AgentEditPorts } from '../edit/use-agent-edit-controller';
+import { createLibraryPort } from '../panel/library-api';
+import type { AgentPanelPorts } from '../panel/use-agent-panel-controller';
 import { createAdapterRoutesApi } from '../routes/api';
 
 export interface AgentPortInput {
@@ -27,6 +34,7 @@ export interface AgentPortInput {
 
 export interface AgentPorts {
   readonly edit: AgentEditPorts;
+  readonly panel: AgentPanelPorts;
   readonly drafts: AgentDraftStore;
 }
 
@@ -68,6 +76,27 @@ function buildEditPorts(client: GeneratedClient, access: MethodAccess): AgentEdi
   return ports;
 }
 
+function buildPanelPorts(client: GeneratedClient, access: MethodAccess, edit: AgentEditPorts): AgentPanelPorts {
+  const api: AgentsApi = createAgentsApi(client, access);
+  const can = (method: string) => accessRefusal(access, method) === null;
+  const ports: { -readonly [K in keyof AgentPanelPorts]: AgentPanelPorts[K] } = {};
+  if (edit.list) ports.list = edit.list;
+  if (edit.cellGet) ports.cellGet = edit.cellGet;
+  if (edit.rename) ports.rename = edit.rename;
+  if (can('agent.start') && can('agent.stop')) {
+    const runtime = createRuntimeActionHandler(api);
+    if (runtime) ports.runtime = runtime;
+  }
+  const { previewDestroy, destroy } = api;
+  if (previewDestroy && destroy && can('agent.destroy.preview') && can('agent.destroy')) {
+    ports.previewDestroy = (name) => previewDestroy(name);
+    ports.destroy = (operationId) => destroy(operationId);
+  }
+  const library = createLibraryPort(client, access);
+  if (library) ports.library = library;
+  return ports;
+}
+
 /** The agents module's ports for one connection; the same client and access always give the same object. */
 export function createAgentPorts(input: AgentPortInput): AgentPorts {
   let byAccess = portsByClient.get(input.client);
@@ -77,7 +106,8 @@ export function createAgentPorts(input: AgentPortInput): AgentPorts {
   }
   let ports = byAccess.get(input.methodAccess);
   if (!ports) {
-    ports = { edit: buildEditPorts(input.client, input.methodAccess), drafts: draftStoreFor(input.client) };
+    const edit = buildEditPorts(input.client, input.methodAccess);
+    ports = { edit, panel: buildPanelPorts(input.client, input.methodAccess, edit), drafts: draftStoreFor(input.client) };
     byAccess.set(input.methodAccess, ports);
   }
   return ports;
