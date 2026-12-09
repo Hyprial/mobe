@@ -25,7 +25,7 @@ from mobe.core.domain.cells.kinds.org.network.ipc import (
     ipc_org_remove,
 )
 from mobe.core.domain.cells.kinds.org.network.state import add_org_acl_grant
-from mobe.identity import ORG_META_DOC
+from mobe.identity import ORG_META_DOC, decode_invite
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, address_path, write_device_record
 from tests.support.members import bring_member_online
 from tests.support.tailnet_membership import FakeMembershipSidecar, confirm_ipc_removal, key
@@ -448,7 +448,14 @@ def _member_users(application, space_id: str) -> set[str]:
 def test_org_layer_still_changes_org_directory_members(application) -> None:
     space_id = _org_directory_space_id(application, "group-acme")
     bob = "user:bob@example.com"
-    ipc_org_invite(application, {"org": "group-acme", "user": bob, **OPERATOR})
+    authority = application._forwarding_supervisor
+    authority.grant_spaces_on_redeem(application._require_orgfs_runtime().facade)
+    issued = ipc_org_invite(application, {"org": "group-acme"})
+    assert bob not in _member_users(application, space_id)
+    peer = authority.for_device(bob.removeprefix("user:"), "node-b")
+    peer.membership_request("invite-redeem", {
+        "operationId": "bob-redeem", "invite": decode_invite(issued["link"]).tailnet,
+    })
     assert bob in _member_users(application, space_id)
     with pytest.raises(DaemonRequestError) as raised:
         application._handle_orgfs(

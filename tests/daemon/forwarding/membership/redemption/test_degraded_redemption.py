@@ -163,6 +163,7 @@ def test_retry_completes_redemption_once_authority_is_reachable(node):
         'operationId': 'create-1', 'tailnetId': 'space', 'spaceId': 'space',
         'expiresAtMs': node.sidecar.now_ms + 60000})
     invite = created['invite']
+    node.sidecar = node.sidecar.for_device('joining@example', 'joining-device')
     seed_pending_redemption(node, 'space', invite)
     node.sidecar.failures['invite-redeem'] = 'AUTHORITY_UNREACHABLE'
     migrate_for_app(node.app())
