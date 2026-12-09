@@ -19,6 +19,11 @@ test now pins the member verdict instead. The correlated-row staging test was
 removed with the legacy staging loop: a member start is ledger-gated
 (``whole_terminal/test_member_carrier.py``). Hint retry, transient backoff and
 per-row isolation are shared and build the carrier with ``member_carrier``.
+
+KP-301 (2026-12-09): an unavailable ack is the daemon's answer for a row that
+is gone, not a transient miss, so it stays terminal.  Its status_unknown line
+now names the stage that produced it, ``message.ack``, and no longer carries
+the removed status query budget as ``limit``.
 """
 
 from __future__ import annotations
@@ -327,6 +332,10 @@ def test_unavailable_ack_is_status_unknown_without_retrying(
     assert not logger.events("worker.carrier.settlement.superseded")
     rows = _store_rows(state_path)
     assert rows and rows[0][0:2] == ("m-ack-ambiguous", "STATUS_UNKNOWN")
+    [(_level, fields)] = logger.events("worker.carrier.settlement.status_unknown")
+    assert fields["stage"] == "message.ack"
+    assert fields["daemonCode"] == ipc_errors.MESSAGE_ACK_UNAVAILABLE
+    assert "limit" not in fields
 
 
 def test_settle_hint_failure_keeps_retrying_without_replying(

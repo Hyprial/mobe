@@ -4,6 +4,12 @@ Decisions (S9): the carrier is a member carrier only. An unavailable
 acknowledgement goes straight to STATUS_UNKNOWN (a scoped worker cannot
 verify it through message.status), a partial batch that the daemon did not
 confirm defers or terminalises the whole batch, and a kept outcome is kept.
+
+KP-301 (2026-12-09): MESSAGE_ACK_UNAVAILABLE is the daemon's answer for a row
+that is gone (consumed, pruned or never there; a second ack of a settled row
+answers acknowledged), so STATUS_UNKNOWN stays terminal.  The status_unknown
+line names its real stage, message.ack, and drops the removed status query
+budget (``limit``).
 """
 from __future__ import annotations
 
@@ -46,9 +52,6 @@ from mobe.core.edge.adapters.harness.codex.native_env import (
 from mobe.core.edge.adapters.harness.codex.process import (
     CodexAppServerRpcError,
 )
-
-
-DEFAULT_STATUS_QUERY_LIMIT = 8
 
 
 class CarrierFactOutcome(StrEnum):
@@ -361,7 +364,7 @@ class _CarrierSettlementMixin(CarrierRecoveryMixin):
         def _settle_status_unknown(
             self, state: CarrierDeliverySnapshot, *, detail: str
         ) -> None:
-            """Terminalise an ack miss whose status budget is exhausted."""
+            """Terminalise an acknowledgement the daemon answered as unavailable."""
 
             message_id = state.delivery.delivery_id
             if message_id in self._carrier_settled_pending:
@@ -370,17 +373,11 @@ class _CarrierSettlementMixin(CarrierRecoveryMixin):
                 "warn",
                 "worker.carrier.settlement.status_unknown",
                 state=state,
-                stage="message.status",
+                stage="message.ack",
                 daemonCode=ipc_errors.MESSAGE_ACK_UNAVAILABLE,
                 attempts=state.settlement_attempts,
-                limit=int(
-                    getattr(self, "status_query_limit", DEFAULT_STATUS_QUERY_LIMIT)
-                ),
                 detail=detail,
             )
-            counts = getattr(self, "_status_query_counts", None)
-            if counts is not None:
-                counts.pop(state.delivery.delivery_id, None)
             outcome = self._submit_carrier_fact(
                 CarrierStatusUnknown(
                     generation=state.generation,

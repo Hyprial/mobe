@@ -701,6 +701,7 @@ All notable changes to mobe are documented here.
   改为按 id 的哈希命名（`docs/h-<hash>.loro`，replica 下为 `h-<hash>/`），id 本身写在文件头
   或 `.docid` 里。id 编码与线上协议不变。
 - Pi 成员：一条被 harness 判为 keep 的消息，在 daemon 重启（epoch 变更）后会再注入一次。此前扩展的后继捕获排除了已捕获过的批次，这条消息不再交给 Pi，扩展还在每次轮询时开一个空 turn（KP-300）。
+- Codex 成员：daemon 以已声明的错误码拒绝的 turn report（例如成员已被接替）不再无限重试并挡住后面的 report，而是记录后丢弃；daemon 未确认的 report 连续重试 8 次后丢弃。unavailable ack 的日志 stage 由过时的 `message.status` 改为 `message.ack`（KP-301）。
 
 ### Upgrade notes
 - **升级前先让会话 agent 空闲/停止，否则未完成 effect 丢失。** 新 daemon 打开 store 时删除两张旧会话表并丢弃未完成的会话 agent effect。步骤见[迁移说明](docs/guides/migration-interactive-sessions-retired.md#1-升级前必须做的事)。
