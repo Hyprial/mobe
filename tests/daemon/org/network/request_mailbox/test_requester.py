@@ -106,6 +106,31 @@ def test_lost_request_id_can_be_resubmitted(tmp_path, monkeypatch):
     assert len(mailbox.posts) == 2
 
 
+@pytest.mark.parametrize(('wire_error', 'expected'), [
+    ('request_expired', 'REQUEST_EXPIRED'),
+    ('mailbox_closed', 'ORG_REQUESTS_CLOSED'),
+])
+def test_gone_read_maps_through_the_http_mapping_and_clears_resume_state(tmp_path, wire_error, expected):
+    from mobe.core.domain.cells.kinds.user.onboarding.credentials.mailbox.errors import map_http_status_error
+
+    mailbox = Mailbox()
+    original = mailbox.read_request
+
+    def gone(*args, **kwargs):
+        raise map_http_status_error(410, {'error': wire_error}, auth_plane='user')
+
+    mailbox.read_request = gone
+    with pytest.raises(DaemonRequestError) as caught:
+        rig(tmp_path, mailbox).request(ADDRESS)
+    assert caught.value.code == expected
+    assert not list(tmp_path.rglob('outgoing/*.json'))
+    mailbox.read_request = original
+    with pytest.raises(DaemonRequestError) as again:
+        rig(tmp_path, mailbox).request(ADDRESS)
+    assert again.value.code == 'REQUEST_PENDING'
+    assert len(mailbox.posts) == 2
+
+
 def test_inner_invite_expiry_stops_before_join(tmp_path, monkeypatch):
     mailbox = Mailbox()
     mailbox.view.update(status='replied', decision='approved', reply_ciphertext='sealed-example')
