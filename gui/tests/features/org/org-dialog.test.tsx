@@ -198,10 +198,11 @@ describe('the organisation dialog: join', () => {
   });
 
   it.each([
-    ['INVITE_INVALID', '邀请无效或与当前账号不匹配'],
-    ['INVITE_CONSUMED', '邀请已被使用'],
-    ['INVITE_EXPIRED', '邀请已过期（1 小时）'],
-  ])('%s shows its reason and next step and keeps the draft', async (code, reason) => {
+    ['INVITE_INVALID', '邀请无效或与当前账号不匹配', '请邀请人重新生成邀请链接'],
+    ['INVITE_CONSUMED', '一次性邀请已被使用', '请邀请人重新生成邀请链接'],
+    ['INVITE_EXPIRED', '邀请已过期（1 小时）', '请邀请人重新生成邀请链接'],
+    ['MEMBER_CONFLICT', '当前账号已经是该组织的成员', '请刷新组织列表核对成员状态'],
+  ])('%s shows its reason and next step and keeps the draft', async (code, reason, next) => {
     const double = port(() => {
       throw domainError(code, 'org.join', 'dispatched');
     });
@@ -210,9 +211,10 @@ describe('the organisation dialog: join', () => {
     joinIn(dialog, LINK);
 
     expect(await within(dialog).findByText(reason, { exact: false })).toBeInTheDocument();
-    expect(within(dialog).getByText('请邀请人重新生成邀请链接', { exact: false })).toBeInTheDocument();
+    expect(within(dialog).getByText(next, { exact: false })).toBeInTheDocument();
     expect(within(dialog).getByLabelText('邀请码或邀请链接')).toHaveValue(LINK);
     expect(screen.queryByText(/已加入组织/)).toBeNull();
+    expect(writes(double, 'org.join')).toHaveLength(1);
   });
 
   it('a timeout is an unknown result: no failed step, no retry', async () => {

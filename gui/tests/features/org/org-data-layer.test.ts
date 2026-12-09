@@ -150,7 +150,7 @@ describe('one-time invitation contract', () => {
     const port = fakePort(() => INVITE_RESULT);
     const result = await createOrgRequestApiForPort(port).invite('group-acme');
     expect(port.calls).toEqual([{ method: 'org.invite', params: { org: 'group-acme' } }]);
-    expect(result).toMatchObject({ link: INVITE_RESULT.link, shortLink: null });
+    expect(result).toMatchObject({ link: INVITE_RESULT.link, joinCommand: INVITE_RESULT.command });
   });
 });
 

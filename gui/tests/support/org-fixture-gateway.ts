@@ -166,11 +166,8 @@ export function createFixtureGateway(
       return { kind: 'ok', value: undefined };
     },
 
-    async createInvite(orgId, account) {
+    async createInvite(orgId) {
       await wait(2);
-      if (account?.includes('fail')) {
-        return { kind: 'failed', message: '邀请服务没有响应，请稍后重试' };
-      }
       seq += 1;
       const link = `https://invite.example.invalid/j/sim-${orgId.replace('org-', '')}-${seq}`;
       const expires = new Date(Date.now() + 3600_000);
@@ -180,7 +177,6 @@ export function createFixtureGateway(
           link,
           joinCommand: `mobe org join '${link}'`,
           expiresAt: `${pad(expires.getHours())}:${pad(expires.getMinutes())}`,
-          shortLink: seq % 2 === 1 ? `https://s.example.invalid/${seq}x7` : null,
         },
       };
     },

@@ -1,22 +1,13 @@
 /*
- * Decision record (GUI rework P3 layer B, 2026-12-09; P3-plan §1.3 邀请, owner #22):
- * - Until the org-cell line's UID invitations land, `org.invite` needs `user`, so the dialog asks for the other
- *   person's account first and passes it trimmed, as the old invite form did. The field goes when `user` becomes
- *   optional.
- * - An invitation link is a credential: it lives only in this dialog's state and the clipboard the user asks for.
- *   It is never put in a URL, storage or a log, and it is gone when the dialog closes.
- * - The short link is shown first when the daemon gives one; 复制链接 copies it, or the full link otherwise. The
- *   expiry reads 1 小时内有效（hh:mm 前）. A failed or unknown result keeps the account so the user can retry; an
- *   unknown result says the request may have gone out and does not retry by itself.
- * - Used by the overview invites tab and, in layer C, by the manage roster; one dialog, no copies.
- * - The write goes through the gateway labelled 生成邀请链接, so an unavailable result is one toast naming it.
+ * Decision record (GUI organisation invitations, 2026-12-09):
+ * - Overview and manage share this account-free confirmation and receipt.
+ * - The link is a credential. Keep it in the mounted dialog and copy it only on request.
  */
-import { useEffect, useId, useRef, useState } from 'react';
-import { Dialog, Field, Notice } from '../../../../components/primitives';
+import { useEffect, useRef, useState } from 'react';
+import { Dialog, Notice } from '../../../../components/primitives';
 import { useOrgDomain } from '../domain/context';
 import { ORG_COPY } from '../domain/copy';
 import type { InviteResult } from '../domain/types';
-import { validateAccount } from '../domain/validation';
 
 async function writeClipboard(text: string): Promise<boolean> {
   const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
@@ -42,9 +33,6 @@ export interface InviteDialogProps {
 
 export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
   const domain = useOrgDomain();
-  const fieldId = useId();
-  const [account, setAccount] = useState('');
-  const [fieldError, setFieldError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<InviteOutcome | null>(null);
   const [result, setResult] = useState<InviteResult | null>(null);
@@ -59,20 +47,17 @@ export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
   }, []);
 
   const submit = async () => {
-    if (inFlight.current) return;
-    const invalid = validateAccount(account);
-    setFieldError(invalid);
-    if (invalid) return;
+    if (inFlight.current || outcome?.tone === 'warning') return;
     inFlight.current = true;
     setBusy(true);
     setOutcome(null);
     try {
-      const reply = await domain.labelled('生成邀请链接').createInvite(orgId, account.trim());
+      const reply = await domain.labelled('生成邀请链接').createInvite(orgId);
       if (!alive.current) return;
       if (reply.kind === 'ok') setResult(reply.value);
       else if (reply.kind === 'failed') {
         setOutcome(reply.unknown
-          ? { tone: 'warning', text: reply.message }
+          ? { tone: 'warning', text: ORG_COPY.inviteUnknown }
           : { tone: 'danger', text: ORG_COPY.inviteFailed(reply.message) });
       }
     } catch {
@@ -84,12 +69,10 @@ export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
   };
 
   if (result !== null) {
-    const preferred = result.shortLink ?? result.link;
     return (
       <Dialog
         open
         title="邀请链接已生成"
-        description={ORG_COPY.inviteGenerated}
         onClose={onClose}
         closeLabel="关闭"
         className="org-invite-dialog"
@@ -99,7 +82,7 @@ export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
             label: '复制链接',
             variant: 'primary',
             onClick: () => {
-              void writeClipboard(preferred).then((ok) => {
+              void writeClipboard(result.link).then((ok) => {
                 if (alive.current) setCopied(ok ? `${ORG_COPY.copied}邀请链接` : ORG_COPY.copyFailed);
               });
             },
@@ -108,19 +91,13 @@ export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
       >
         <Notice tone="warning">{ORG_COPY.inviteSecretHint}</Notice>
         <dl className="org-invite-dialog__facts">
-          {result.shortLink ? (
-            <div>
-              <dt>短链接</dt>
-              <dd><code>{result.shortLink}</code></dd>
-            </div>
-          ) : null}
           <div>
             <dt>邀请链接</dt>
             <dd><code>{result.link}</code></dd>
           </div>
           <div>
             <dt>有效期</dt>
-            <dd>{`1 小时内有效（${result.expiresAt} 前）`}</dd>
+            <dd>{`${result.expiresAt} 到期`}</dd>
           </div>
         </dl>
         <p className="org-invite-dialog__copied" role="status" aria-live="polite">{copied}</p>
@@ -128,38 +105,22 @@ export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
     );
   }
 
+  const close = () => {
+    if (!inFlight.current) onClose();
+  };
   return (
     <Dialog
       open
       title={`邀请成员加入 ${orgName}`}
-      description="生成一次性邀请链接，私发给对方。"
-      onClose={onClose}
+      description={ORG_COPY.inviteSecretHint}
+      onClose={close}
       closeLabel="关闭"
       className="org-invite-dialog"
-      actions={[
-        { label: '取消', onClick: onClose },
+      actions={outcome?.tone === 'warning' ? [{ label: '关闭', onClick: close }] : [
+        { label: '取消', disabled: busy, onClick: close },
         { label: '生成邀请链接', variant: 'primary', loading: busy, disabled: busy, onClick: () => void submit() },
       ]}
     >
-      <Field label="对方账号" htmlFor={fieldId} hint="对方的 mobe 账号，例如 user:alice" error={fieldError ?? undefined} required>
-        <input
-          id={fieldId}
-          className="org-invite-dialog__input"
-          value={account}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => {
-            setAccount(event.target.value);
-            setFieldError(null);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              void submit();
-            }
-          }}
-        />
-      </Field>
       {outcome ? <Notice tone={outcome.tone} role="alert">{outcome.text}</Notice> : null}
     </Dialog>
   );
