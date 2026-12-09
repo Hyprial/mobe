@@ -10,9 +10,10 @@ method that is not callable is refused with the dedicated ``ACCOUNT_REQUIRED``
 code (owner decision OD-Z5, 2026-11-15) and ``data.reason`` of the same name, and
 so is a name the serving router answers from its own branches without a
 declaration (``ROUTER_ONLY_METHODS``); a name no serving daemon answers gets
-``METHOD_NOT_FOUND`` exactly as the serving daemon does, an HTTP-exposed method
-that is not callable is projected ``not-ready``
-with that reason so the method set does not depend on the phase, and ``ping``
+``METHOD_NOT_FOUND`` exactly as the serving daemon does, an implemented HTTP-exposed method
+that is not callable is projected ``not-ready`` with that reason so the route
+set does not depend on the phase. Declared-only methods are ``unsupported``
+in both phases. ``ping``
 additionally carries the fields existing clients read (``running``, ``pid``,
 ``socket``, ``restorePending``).  Methods with no HTTP exposure stay
 ``disabled`` in every phase.
@@ -316,8 +317,12 @@ class BootstrapDispatcher:
 
         callable_now = self.callable_methods()
         methods: list[dict[str, Any]] = []
-        for entry in daemon_catalog()["methods"]:
-            if entry["name"] in callable_now:
+        for entry in daemon_catalog(include_declared_only_state=True)["methods"]:
+            name = entry["name"]
+            if entry.get("state") == "unsupported":
+                methods.append({**entry, "declared": True})
+                continue
+            if name in callable_now:
                 state, reason = "available", None
             elif entry["httpExposed"]:
                 state = self._policy.exposed_state
@@ -329,7 +334,7 @@ class BootstrapDispatcher:
                     **entry,
                     "declared": True,
                     "state": state,
-                    "callable": entry["name"] in callable_now,
+                    "callable": name in callable_now,
                     "reason": reason,
                 }
             )
