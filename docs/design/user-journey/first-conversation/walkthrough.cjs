@@ -129,7 +129,7 @@ const assert = require("node:assert/strict");
         await guide.getByRole("button", {name: "加入或创建组织", exact:true}).click();
         await page.getByPlaceholder("例如 Acme").fill("周末协作");
         await click("创建组织");
-        await guide.getByRole("button", {name: "邀请同事", exact:true}).waitFor();
+        await guide.getByRole("button", {name: "邀请成员", exact:true}).waitFor();
         const firstCard = await guide.innerText();
         const inactiveDot = guide.locator(".first-guide-dot[aria-pressed=false]");
         const action = guide.locator(".first-guide-action");
