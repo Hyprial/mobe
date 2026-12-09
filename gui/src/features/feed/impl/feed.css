@@ -294,6 +294,13 @@
     color var(--ui-motion-fast) var(--ui-ease-standard);
 }
 
+.feed-card__action .ui-button__label,
+.feed-reply__trigger .ui-button__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+}
+
 .feed-card__action:hover:enabled {
   background: var(--ui-neutral-fill);
   color: var(--ui-ink-1);
