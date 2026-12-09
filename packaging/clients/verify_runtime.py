@@ -73,6 +73,14 @@
 #   runtime hangs), not BLOCKED.
 # - `kill_carriers` stays a fallback only; what it had to stop is recorded in
 #   the evidence (`fallbackKilled`).
+# - Windows support (S3, 2026-12-09): Windows PBS runtimes use `python.exe`
+#   instead of `bin/python3.12` and named-pipe IPC (no AF_UNIX 103/107-byte
+#   path cap). On `win32`, essential OS variables are preserved while every
+#   MOBE_*/HARNESS_*/PYTHON* caller var is still dropped and USERPROFILE /
+#   APPDATA / LOCALAPPDATA / TEMP / TMP are redirected under the isolated root;
+#   process liveness uses Win32 OpenProcess/GetExitCodeProcess, process/carrier
+#   discovery uses CIM (`Win32_Process`), and termination uses `taskkill /F`.
+#   POSIX behaviour and manifest/SHA-256 verification remain completely unchanged.
 """Verify a staged mobe runtime by running its interpreter in isolation.
 
 Exit status 0 PASS, 1 FAIL, 2 BLOCKED; one verdict line on stdout.
@@ -81,6 +89,7 @@ Exit status 0 PASS, 1 FAIL, 2 BLOCKED; one verdict line on stdout.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 import ipaddress
 import json
@@ -103,17 +112,40 @@ from urllib.parse import urlsplit
 PASS, FAIL, BLOCKED = 0, 1, 2
 MANIFEST_NAME = "runtime-manifest.json"
 INTERPRETER = "bin/python3.12"
+WINDOWS_INTERPRETER = "python.exe"
 PREFIX = ("-I", "-m", "mobe.cli")
 GUI_ARGS = ("gui", "--no-open", "--json", "--port", "0", "--stdin-stop")
 APP_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 LOOPBACK = "127.0.0.1,localhost,::1"
 PASSTHROUGH = ("LANG", "LC_ALL", "LC_CTYPE", "USER", "LOGNAME", "SHELL")
+WINDOWS_PASSTHROUGH = (
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "OS",
+    "PROCESSOR_ARCHITECTURE",
+    "NUMBER_OF_PROCESSORS",
+    "SYSTEMDRIVE",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "COMMONPROGRAMFILES",
+    "PATH",
+)
 SOCKET_LIMIT = 103 if sys.platform == "darwin" else 107
 RECORD_NAMES = ("daemon.json", "bootstrap.json")
 DAEMON_COMMAND = " daemon run"
 LSOF = "/usr/sbin/lsof"
 PS_TIMEOUT = 10.0
 LSOF_TIMEOUT = 30.0
+
+
+def interpreter_relpath(manifest: dict[str, Any] | None = None) -> str:
+    target = str((manifest or {}).get("target") or "")
+    if "windows" in target or (not target and sys.platform == "win32"):
+        return WINDOWS_INTERPRETER
+    return INTERPRETER
 
 
 @dataclass(frozen=True)
@@ -168,8 +200,42 @@ def isolated_environment(root: Path) -> dict[str, str]:
     """The scrubbed environment of every interpreter run under ``root``."""
 
     for name in ("u", "h", "s", "t", "xc", "xs", "xd", "xk", "xr"):
-        (root / name).mkdir(mode=0o700, exist_ok=True)
-        (root / name).chmod(0o700)
+        if sys.platform == "win32":
+            (root / name).mkdir(exist_ok=True)
+        else:
+            (root / name).mkdir(mode=0o700, exist_ok=True)
+            (root / name).chmod(0o700)
+    if sys.platform == "win32":
+        env = {key: os.environ[key] for key in (*PASSTHROUGH, *WINDOWS_PASSTHROUGH) if key in os.environ}
+        app_data = root / "ad"
+        local_app_data = root / "lad"
+        app_data.mkdir(exist_ok=True)
+        local_app_data.mkdir(exist_ok=True)
+        env.update({
+            "HOME": str(root / "u"),
+            "USERPROFILE": str(root / "u"),
+            "APPDATA": str(app_data),
+            "LOCALAPPDATA": str(local_app_data),
+            "MOBE_HOME": str(root / "h"),
+            "HARNESS_STATE_DIR": str(root / "s"),
+            "TMPDIR": str(root / "t"),
+            "TEMP": str(root / "t"),
+            "TMP": str(root / "t"),
+            "XDG_CONFIG_HOME": str(root / "xc"),
+            "XDG_STATE_HOME": str(root / "xs"),
+            "XDG_DATA_HOME": str(root / "xd"),
+            "XDG_CACHE_HOME": str(root / "xk"),
+            "XDG_RUNTIME_DIR": str(root / "xr"),
+            "MOBE_NETWORK_ISOLATED": "1",
+            "MOBE_USAGE_DISABLE": "1",
+            "MOBE_PEER_DISCOVERY": "0",
+            "MOBE_ZENOH_LISTEN": "",
+            "MOBE_ZENOH_CONNECT": "",
+            "MOBE_NODE_ID": f"verify-runtime-{uuid.uuid4().hex[:12]}",
+            "NO_PROXY": LOOPBACK,
+            "no_proxy": LOOPBACK,
+        })
+        return env
     env = {key: os.environ[key] for key in PASSTHROUGH if key in os.environ}
     env.update({
         "PATH": APP_PATH, "HOME": str(root / "u"), "MOBE_HOME": str(root / "h"),
@@ -218,10 +284,11 @@ def validate_handoff(path: Path, origin: str) -> list[str]:
     problems = []
     if not stat.S_ISREG(info.st_mode):
         problems.append("handoff is not a regular file")
-    if stat.S_IMODE(info.st_mode) != 0o600:
-        problems.append(f"handoff mode {stat.S_IMODE(info.st_mode):04o} != 0600")
-    if info.st_uid != os.getuid():
-        problems.append("handoff is not owned by the caller")
+    if sys.platform != "win32":
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            problems.append(f"handoff mode {stat.S_IMODE(info.st_mode):04o} != 0600")
+        if info.st_uid != os.getuid():
+            problems.append("handoff is not owned by the caller")
     if info.st_size > 4096:
         problems.append("handoff larger than 4 KiB")
     if problems:
@@ -241,7 +308,49 @@ def _first_line(process: subprocess.Popen[str], timeout: float) -> str | None:
         return None
 
 
+def _windows_shell() -> str:
+    return shutil.which("pwsh") or shutil.which("powershell") or "powershell"
+
+
+def _windows_processes() -> list[dict[str, Any]]:
+    script = (
+        "Get-CimInstance Win32_Process | "
+        "Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine | "
+        "ConvertTo-Json -Compress"
+    )
+    probe = subprocess.run(
+        [_windows_shell(), "-NoProfile", "-Command", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=PS_TIMEOUT,
+    )
+    if probe.returncode != 0 or not probe.stdout.strip():
+        return []
+    try:
+        parsed = json.loads(probe.stdout)
+    except json.JSONDecodeError:
+        return []
+    if isinstance(parsed, dict):
+        return [parsed]
+    return [item for item in parsed if isinstance(item, dict)]
+
+
 def _alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        if pid <= 0:
+            return False
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, int(pid))
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong(0)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -257,6 +366,17 @@ def carriers(root: Path, command: str | None = None) -> list[int]:
 
     root = Path(root)
     found: set[int] = set()
+    if sys.platform == "win32":
+        root_marker = str(root).lower()
+        cmd_marker = command.lower() if command else None
+        for row in _windows_processes():
+            pid = row.get("ProcessId")
+            if not isinstance(pid, int) or pid == os.getpid():
+                continue
+            haystack = f"{row.get('ExecutablePath') or ''} {row.get('CommandLine') or ''}".lower()
+            if root_marker in haystack or (cmd_marker is not None and cmd_marker in haystack):
+                found.add(pid)
+        return sorted(pid for pid in found if _alive(pid))
     if command:
         listing = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, check=False, timeout=PS_TIMEOUT)
         for line in listing.stdout.splitlines():
@@ -316,6 +436,13 @@ def record_pids(state_dir: Path) -> dict[int, str]:
 
 
 def _commands() -> dict[int, str]:
+    if sys.platform == "win32":
+        found: dict[int, str] = {}
+        for row in _windows_processes():
+            pid = row.get("ProcessId")
+            if isinstance(pid, int):
+                found[pid] = str(row.get("CommandLine") or row.get("ExecutablePath") or "")
+        return found
     listing = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, check=False, timeout=PS_TIMEOUT)
     found = {}
     for line in listing.stdout.splitlines():
@@ -378,6 +505,13 @@ def daemon_stop_step(outcome: dict[str, Any], wait: float) -> Step:
 def _stop_group(process: subprocess.Popen[str] | None) -> None:
     if process is None or process.poll() is not None:
         return
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False, timeout=PS_TIMEOUT)
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+        return
     for sig, wait in ((signal.SIGTERM, 10), (signal.SIGKILL, 10)):
         try:
             os.killpg(process.pid, sig)
@@ -393,6 +527,15 @@ def _stop_group(process: subprocess.Popen[str] | None) -> None:
 def kill_carriers(root: Path, command: str | None = None, *, wait: float = 10.0) -> None:
     """SIGTERM, then SIGKILL, every process :func:`carriers` finds, in whatever session it runs."""
 
+    if sys.platform == "win32":
+        for pid in carriers(root, command=command):
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, check=False, timeout=PS_TIMEOUT)
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            if not carriers(root, command=command):
+                return
+            time.sleep(0.05)
+        return
     for sig in (signal.SIGTERM, signal.SIGKILL):
         for pid in carriers(root, command=command):
             try:
@@ -433,14 +576,17 @@ def run(runtime: Path, *, root_parent: Path, startup_timeout: float, stop_timeou
         return finish()
     root = Path(tempfile.mkdtemp(prefix="vr-", dir=root_parent))
     gui: subprocess.Popen[str] | None = None
+    interpreter = str(runtime / interpreter_relpath(manifest))
     try:
-        socket_path = root / "s" / "daemon.sock"
-        fits = len(os.fsencode(socket_path)) <= SOCKET_LIMIT
-        steps.append(Step("isolation", "PASS" if fits else "BLOCKED", f"daemon socket path {len(os.fsencode(socket_path))} bytes, limit {SOCKET_LIMIT}"))
-        if not fits:
-            return finish()
+        if sys.platform == "win32":
+            steps.append(Step("isolation", "PASS", "Windows named pipe IPC (no AF_UNIX path limit)"))
+        else:
+            socket_path = root / "s" / "daemon.sock"
+            fits = len(os.fsencode(socket_path)) <= SOCKET_LIMIT
+            steps.append(Step("isolation", "PASS" if fits else "BLOCKED", f"daemon socket path {len(os.fsencode(socket_path))} bytes, limit {SOCKET_LIMIT}"))
+            if not fits:
+                return finish()
         env = isolated_environment(root)
-        interpreter = str(runtime / INTERPRETER)
         outside = root / "u"
         try:
             version = subprocess.run([interpreter, *PREFIX, "version", "--json"], cwd=outside, env=env, capture_output=True, text=True, timeout=version_timeout, check=False)
@@ -458,8 +604,13 @@ def run(runtime: Path, *, root_parent: Path, startup_timeout: float, stop_timeou
         if not version_ok:
             return finish()
         stderr_path = root / "gui.stderr"
+        popen_kwargs: dict[str, Any] = (
+            {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+            if sys.platform == "win32"
+            else {"start_new_session": True}
+        )
         with stderr_path.open("wb") as stderr:
-            gui = subprocess.Popen([interpreter, *PREFIX, *GUI_ARGS], cwd=outside, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True, start_new_session=True)
+            gui = subprocess.Popen([interpreter, *PREFIX, *GUI_ARGS], cwd=outside, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True, **popen_kwargs)
         started = time.monotonic()
         line = _first_line(gui, startup_timeout)
         evidence["startup_seconds"] = round(time.monotonic() - started, 2)
@@ -522,9 +673,9 @@ def run(runtime: Path, *, root_parent: Path, startup_timeout: float, stop_timeou
         return finish()
     finally:
         _stop_group(gui)
-        evidence["fallbackKilled"] = carriers(root, command=str(runtime / INTERPRETER))
-        kill_carriers(root, command=str(runtime / INTERPRETER))
-        evidence["leftAtExit"] = carriers(root, command=str(runtime / INTERPRETER))
+        evidence["fallbackKilled"] = carriers(root, command=interpreter)
+        kill_carriers(root, command=interpreter)
+        evidence["leftAtExit"] = carriers(root, command=interpreter)
         if keep:
             evidence["kept"] = str(root)
         else:

@@ -1,6 +1,6 @@
 # 五端打包 workflow
 
-日期：2026-12-09。状态：设计定稿（owner 2026-12-09 已裁定），S1/S2 已提交，S4a（macOS 正式签名）已接入（待合入 dev 后首次审批试跑）。
+日期：2026-12-09。状态：设计定稿（owner 2026-12-09 已裁定），S1/S2/S3（五端全部启用）与 S4a（macOS 正式签名）已接入。
 范围：macOS arm64、Windows x86-64、Linux x86-64、Android arm64、iOS arm64 五端安装包，由一个 GitHub Actions workflow 按同一源提交构建。
 起点：owner 2026-12-09「准备建立完整的5端打包workflow」，同日裁定五端范围、包格式、候选包发布方式与签名阶段划分。
 
@@ -15,7 +15,7 @@
 | 端 | 壳 | 打包脚本 | 产物 | 签名 | CI |
 | --- | --- | --- | --- | --- | --- |
 | macOS arm64 | `clients/native/src-tauri`（Tauri 桌面壳，内置 PBS Python 运行时，`mobe gui` 子进程） | `scripts/build/package-macos-shell.sh` | `mobe.app` + `.dmg`（正式版为 `*_aarch64-signed.dmg`） | 默认 ad hoc；`--developer-id` 走 `packaging/clients/sign_bundle.py` 签名、公证、staple | S1 接入候选 ad hoc（`desktop-macos`）；S4a 接入正式签名与公证（`desktop-macos-signed`，`runs-on: [macos-signing]` + `environment: release-signing`） |
-| Windows x86-64 | 同一桌面壳，`launcher/src/platform/windows.rs` 已有 | 计划 `scripts/build/package-windows-shell.ps1`（S3） | NSIS 安装包（S3） | S3 候选未正式签名；S4 正式签名 | S1 占位（`if: false`），S3 启用 |
+| Windows x86-64 | 同一桌面壳，`launcher/src/platform/windows.rs` 已有（`command.rs` 指向 `runtime/python.exe`，`icons/icon.ico` 已就绪） | `scripts/build/package-windows-shell.ps1`（内置 `runtime-lock.json` 的 `x86_64-pc-windows-msvc` PBS 运行时） | NSIS 安装包（`*-setup.exe`） | S3 候选未正式签名；S4 正式签名 | S3 接入 `package-clients.yml`（复用 `wheels` `windows/amd64` 产物 + 静默安装校验 + `windows-2025` 启动冒烟） |
 | Linux x86-64 | 同一桌面壳 | `scripts/build/package-linux-shell.sh`（内置 `runtime-lock.json` 的 `x86_64-unknown-linux-gnu` PBS 运行时） | AppImage + deb | 候选未签名；无平台代码签名要求 | S2 接入 `package-clients.yml`（复用 `wheels` `linux/amd64` 产物 + `xvfb` 启动冒烟） |
 | Android arm64 | 同一 Tauri 2.12.3 源，`tauri.android.conf.json`，移动端不跑 daemon，经 Tailcat 连 PC | `scripts/build/package-android-apk.sh` | 签名 APK + `manifest.json` | `MOBE_ANDROID_KEYSTORE` 指定时用它（不存在即失败）；未指定时在输出目录生成本地 PKCS12 keystore 签名 | S1 接入 `package-clients.yml`（候选本地 keystore） |
 | iOS arm64 | 同上，`tauri.ios.conf.json` | `scripts/build/package-ios-app.sh`（simulator / device） | `Mobe.app`（zip 归档）+ `manifest.json`，无 `.ipa` | 只 ad hoc（KP-100 签名隔离，拒绝其它身份） | S1 接入 `package-clients.yml`（候选 ad hoc） |
@@ -43,10 +43,10 @@
   - `formal`（S4a 起支持 macOS 正式签名）：macOS 切换到 `desktop-macos-signed`（不跑 ad hoc `desktop-macos`），在专用 `[macos-signing]` runner（不含 `self-hosted`）与受审批保护的 `environment: release-signing` 中解锁 `/Users/mobe-release-ci/signing.keychain-db`（secret `MACOS_SIGNING_KEYCHAIN_PASSWORD` 仅限解锁步骤 `env`），调用 `package-macos-shell.sh --developer-id --discover-identity --notary-profile mobe-notary --source-sha "$SOURCE_SHA"`，核对 Team ID `X477ZWLC8H`，退出时（`if: always()`）上锁并恢复用户 keychain 搜索列表；其它平台（Linux / Android / iOS）仍构建候选包并在总清单与 Release 说明中按平台逐项标明签名状态。
 - 作业：
   1. `admit`：`ubuntu-24.04`，校验 `workflow_dispatch` 且 ref 为 `refs/heads/dev`、源提交 40 位 SHA（须为当前 `dev` 祖先）、`platforms` 子集与 `signing`（`candidate` / `formal`），解析版本号与各端开关（含 `run_macos_signed`；`signing=formal` 且仅选 macOS 时跳过 `wheels`）。
-  2. `wheels`：复用 `wheel-release.yml` 的原生构建与安装冒烟方式（不改 `wheel-release.yml`，避免触碰其 `workflow_dispatch`-only 权限门禁）。S1–S2 构建 `darwin/arm64`（`macos-15`）与 `linux/amd64`（`ubuntu-24.04` + `manylinux2014`）；S3 加入 `windows/amd64`（`windows-2025`）。
+  2. `wheels`：复用 `wheel-release.yml` 的原生构建与安装冒烟方式（不改 `wheel-release.yml`，避免触碰其 `workflow_dispatch`-only 权限门禁）。现已覆盖全部三个桌面端原生 wheel：`darwin/arm64`（`macos-15`）、`windows/amd64`（`windows-2025`）与 `linux/amd64`（`ubuntu-24.04` + `manylinux2014`）。
   3. `desktop-macos`：`macos-15`（`signing == 'candidate'`），调用 `scripts/build/package-macos-shell.sh --source-sha "$SOURCE_SHA" --out "$RUNNER_TEMP/macos-out"`（ad hoc，含 `verify_staged`、`verify_bundle`、`smoke_sigterm`、`smoke_kill9` 与 `collect`），补发标准化 `manifest.json`（`--mode candidate`）并上传候选产物。
   4. `desktop-macos-signed`：`[macos-signing]` + `environment: release-signing`（`workflow_dispatch` + `refs/heads/dev` + `signing == 'formal'`），无 `persist-credentials`、无缓存、不上传钥匙串/证书。记录原用户 keychain 搜索列表 → 用 `MACOS_SIGNING_KEYCHAIN_PASSWORD` 解锁 `/Users/mobe-release-ci/signing.keychain-db` 并加入搜索列表 → 调用 `package-macos-shell.sh --developer-id --discover-identity --notary-profile mobe-notary --source-sha "$SOURCE_SHA" --out "$RUNNER_TEMP/macos-out"` → 校验签名 `.dmg` 的 `TeamIdentifier == X477ZWLC8H` → 运行 `emit-macos --mode formal` 写入 `distributable: "yes"` 与公证 submission id → 上传 `client-macos-arm64` → `if: always()` 上锁 keychain 并恢复原搜索列表。
-  5. `desktop-windows`：`windows-2025`，占位作业（`if: false`），属 S3（`scripts/build/package-windows-shell.ps1`，NSIS 安装包 + 内置 Windows PBS 运行时 + 托管 runner 启动冒烟）。
+  5. `desktop-windows`：`windows-2025`（`pwsh`，原生命令逐条检查 `$LASTEXITCODE`），下载 `wheels` 的 `client-wheel-windows-amd64`，调用 `scripts/build/package-windows-shell.ps1 -SourceSha $env:SOURCE_SHA -Wheel <whl> -Out <out>`（Tauri `nsis`，内置 `x86_64-pc-windows-msvc` PBS 运行时，`/S /D=<dir>` 静默安装后 `verify_runtime.py` 核对字节一致 + `smoke_windows_bundle.py` 启动/单实例/强杀与重启冒烟），补发标准化 `manifest.json`（`emit-windows`）并上传候选产物。
   6. `desktop-linux`：`ubuntu-24.04`，下载 `wheels` 的 `client-wheel-linux-amd64`，调用 `scripts/build/package-linux-shell.sh --source-sha "$SOURCE_SHA" --wheel <whl> --out "$RUNNER_TEMP/linux-out"`（Tauri `appimage,deb`，内置 `x86_64-unknown-linux-gnu` PBS 运行时，双格式 `verify_runtime.py` 校验 + `dbus-run-session -- xvfb-run -a` 启动冒烟），补发标准化 `manifest.json` 并上传候选产物。
   7. `mobile-android`：`ubuntu-24.04` + runner 预装 SDK/NDK/JDK（缺 `android-34` / `build-tools;34.0.0` 时经 `sdkmanager` 补齐），调用 `scripts/build/package-android-apk.sh arm64`，不传 `MOBE_ANDROID_KEYSTORE`（本地临时 keystore 仅留工作目录，绝不上传 `.p12`），输出 APK、标准化 `manifest.json`、验签/DEX 日志与 `SHA256SUMS`。
   8. `mobile-ios`：`macos-15`，调用 `scripts/build/package-ios-app.sh simulator` 与 `device`（仅 ad hoc），用 `ditto` 分别打包为 `.app.zip` 单文件，输出标准化 `manifest.json`、`codesign`/`otool` 日志与 `SHA256SUMS`（`.ipa` 留待 S4 正式签名）。
@@ -61,7 +61,7 @@
 | S0 | 本文定稿；owner 确认第 3 节与第 6 节（已完成，2026-12-09） | — |
 | S1 | workflow 骨架 + macOS、Android、iOS 三个已有脚本接入 CI（候选签名）、Windows/Linux 占位（`if: false`）、汇总清单、候选包自动发 GitHub Release（prerelease） | S0 |
 | S2 | Linux 桌面包（AppImage + deb）：运行时锁补 Linux 目标的正式用途、`package-linux-shell.sh`、启动冒烟、启用 `desktop-linux` | S1 |
-| S3 | Windows 桌面包（NSIS）：Windows PBS 运行时锁、`package-windows-shell.ps1`、启动冒烟（托管 runner 证据，非真机）、启用 `desktop-windows` | S1 |
+| S3 | Windows 桌面包（NSIS，**已接入**，2026-12-09）：`runtime-lock.json` 补 `x86_64-pc-windows-msvc`（PBS 20261110）、`stage_runtime.py` / `verify_runtime.py` / `launcher/src/command.rs` 支持 Windows PBS 布局与 `icon.ico`、`package-windows-shell.ps1` + `smoke_windows_bundle.py`、`wheels` 加 `windows-2025`、启用 `desktop-windows` 与 `emit-windows` | S1 |
 | S4a | macOS 正式签名与公证（**已接入**，2026-12-09）：打开 `inputs.signing=formal` 分支，新增 `desktop-macos-signed`（`runs-on: [macos-signing]`、`environment: release-signing`、独立 keychain `/Users/mobe-release-ci/signing.keychain-db`、公证 profile `mobe-notary`、Team ID `X477ZWLC8H`），`emit-macos --mode formal` 记录 `distributable: yes` 与公证 submission id，Release 说明逐平台标注签名状态；待合入 `dev` 后首次审批试跑 | owner 批准、communicator runner 就绪（已完成） |
 | S4b–d | 其余三端正式签名（**待证书**）：Windows 代码签名（Authenticode / EV）、Android 发布 keystore、iOS 发布证书与 `.ipa`；凭据到位后各自进受保护 environment 接入 | Windows / Android / iOS 正式证书到位 |
 | S5 | 候选包自动发 GitHub Release（prerelease，已随 S1 落地）；正式签名版发布接 R2 / 正式 Release，与 wheel 发布同一 track | S1（候选 prerelease）/ S4（正式版） |

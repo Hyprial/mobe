@@ -5,15 +5,15 @@ This directory turns the native shell in `clients/native/` into a macOS arm64
 user's machine. Plan: `docs/design/gui-single-launch-plans-2026-11-15/shell-6.md`
 §D.4 (6c), §E.2, §E.3, §F; hand-over: `macos-handoff.md` stage 3.
 
-Currently macOS arm64 and Linux x86-64 (AppImage + deb via
-`scripts/build/package-linux-shell.sh` and `packaging/clients/smoke_linux_bundle.py`)
-are packaged locally and in CI (candidate mode via
-`.github/workflows/package-clients.yml`, owner decision 2026-12-09; design:
-`docs/design/five-platform-packaging-workflow-2026-12-09.md`). Windows x86-64
-(NSIS, S3; the 2026-11-15 "no Windows target" ruling was lifted on 2026-11-21)
-remains scheduled in that workflow; `runtime-lock.json` pins both
-`aarch64-apple-darwin` and `x86_64-unknown-linux-gnu` for production staging
-and packaging.
+Currently macOS arm64, Linux x86-64 (AppImage + deb via
+`scripts/build/package-linux-shell.sh` and `packaging/clients/smoke_linux_bundle.py`),
+and Windows x86-64 (NSIS via `scripts/build/package-windows-shell.ps1` and
+`packaging/clients/smoke_windows_bundle.py`; the 2026-11-15 "no Windows target"
+ruling was lifted on 2026-11-21) are packaged locally and in CI via
+`.github/workflows/package-clients.yml` (owner decision 2026-12-09; design:
+`docs/design/five-platform-packaging-workflow-2026-12-09.md`).
+`runtime-lock.json` pins `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`,
+and `x86_64-pc-windows-msvc` for production staging and packaging.
 
 | File | Role |
 | --- | --- |

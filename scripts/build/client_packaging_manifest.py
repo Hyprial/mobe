@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 KNOWN_PLATFORMS = ("macos", "windows", "linux", "android", "ios")
-ENABLED_PLATFORMS = frozenset({"macos", "linux", "android", "ios"})
+ENABLED_PLATFORMS = frozenset(KNOWN_PLATFORMS)
 TRACKS = frozenset({"internal", "nightly", "stable"})
 SIGNING_MODES = frozenset({"candidate", "formal"})
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -106,10 +106,7 @@ def cmd_admit(_args: argparse.Namespace) -> int:
 
     active = [p for p in selected if p in ENABLED_PLATFORMS]
     if not active:
-        sys.exit(
-            f"no enabled platforms in selection {selected}; "
-            "windows is scheduled for S3"
-        )
+        sys.exit(f"no enabled platforms in selection {selected}")
 
     base_version = _git("show", f"{source_sha}:VERSION")
     if not VERSION_RE.fullmatch(base_version):
@@ -128,7 +125,7 @@ def cmd_admit(_args: argparse.Namespace) -> int:
         "track": track,
         "signing": signing,
         "platforms": ",".join(selected),
-        "run_wheels": "true" if (run_macos_candidate or "linux" in selected_set) else "false",
+        "run_wheels": "true" if (run_macos_candidate or "windows" in selected_set or "linux" in selected_set) else "false",
         "run_macos": "true" if "macos" in selected_set else "false",
         "run_macos_signed": "true" if run_macos_signed else "false",
         "run_windows": "true" if "windows" in selected_set else "false",
@@ -139,7 +136,7 @@ def cmd_admit(_args: argparse.Namespace) -> int:
     _append_file("GITHUB_OUTPUT", "".join(f"{k}={v}\n" for k, v in outputs.items()))
 
     signing_note = (
-        "formal for macOS (Developer ID + notarized); candidate for Linux/Android/iOS"
+        "formal for macOS (Developer ID + notarized); candidate for Windows/Linux/Android/iOS"
         if signing == "formal"
         else "candidate only (ad-hoc / unsigned / local keystore)"
     )
@@ -151,7 +148,7 @@ def cmd_admit(_args: argparse.Namespace) -> int:
             f"- Track / version: `{track}` / `{version}`",
             f"- Signing mode: `{signing}` ({signing_note})",
             f"- Requested platforms: `{','.join(selected)}`",
-            f"- Active platforms: `{','.join(active)}` (Windows = S3)",
+            f"- Active platforms: `{','.join(active)}`",
             "",
         ]
     )
@@ -320,6 +317,57 @@ def cmd_emit_macos(args: argparse.Namespace) -> int:
         },
         "evidenceFiles": evidence_files,
         **extra_fields,
+    }
+    _write_json(out_dir / "manifest.json", manifest)
+    return 0
+
+
+def cmd_emit_windows(args: argparse.Namespace) -> int:
+    """Emit normalized manifest.json for candidate Windows x86-64 NSIS output."""
+
+    out_dir = Path(args.out_dir)
+    _assert_no_key_material(out_dir)
+    if (out_dir / "NOT-BUILT.txt").exists():
+        sys.exit(f"refusing to manifest failed Windows build: {out_dir / 'NOT-BUILT.txt'}")
+    installers = sorted(out_dir.glob("*-setup.exe"))
+    if len(installers) != 1:
+        sys.exit(f"expected exactly one *-setup.exe in {out_dir}, found {[p.name for p in installers]}")
+    installer = installers[0]
+    runtime_manifest = out_dir / "runtime-manifest.json"
+    if not runtime_manifest.is_file():
+        sys.exit(f"missing {runtime_manifest}")
+
+    evidence_files = sorted(
+        p.name for p in out_dir.glob("*.json")
+        if p.name not in {"manifest.json", "runtime-manifest.json"}
+    )
+    manifest = {
+        "platform": "windows",
+        "arch": "x86_64",
+        "format": "nsis",
+        "sourceCommit": os.environ["SOURCE_SHA"],
+        "track": os.environ["MOBE_RELEASE_TRACK"],
+        "version": os.environ["EXPECTED_VERSION"],
+        "runnerScope": "github-hosted-windows-2025",
+        "signing": {
+            "mode": "candidate",
+            "method": "none",
+            "distributable": False,
+        },
+        "artifacts": [
+            {
+                "filename": installer.name,
+                "kind": "nsis-installer",
+                "bytes": installer.stat().st_size,
+                "sha256": _sha256_file(installer),
+            }
+        ],
+        "runtimeManifest": {
+            "filename": runtime_manifest.name,
+            "bytes": runtime_manifest.stat().st_size,
+            "sha256": _sha256_file(runtime_manifest),
+        },
+        "evidenceFiles": evidence_files,
     }
     _write_json(out_dir / "manifest.json", manifest)
     return 0
@@ -498,6 +546,8 @@ def cmd_combine(args: argparse.Namespace) -> int:
     expected_platforms: list[tuple[str, str]] = []
     if os.environ.get("RUN_MACOS") == "true":
         expected_platforms.append(("macos", "client-macos-arm64"))
+    if os.environ.get("RUN_WINDOWS") == "true":
+        expected_platforms.append(("windows", "client-windows-x86_64"))
     if os.environ.get("RUN_LINUX") == "true":
         expected_platforms.append(("linux", "client-linux-x86_64"))
     if os.environ.get("RUN_ANDROID") == "true":
@@ -607,9 +657,7 @@ def cmd_combine(args: argparse.Namespace) -> int:
         },
         "requestedPlatforms": [p for p in os.environ.get("REQUESTED_PLATFORMS", "").split(",") if p],
         "builtPlatforms": list(platform_records.keys()),
-        "deferredPlatforms": {
-            "windows": "S3 (NSIS)",
-        },
+        "deferredPlatforms": {},
         "wheels": wheels_records,
         "platforms": platform_records,
         "files": release_files,
@@ -677,6 +725,7 @@ def cmd_render_release_notes(args: argparse.Namespace) -> int:
             "**Not formally signed — candidate build for testing only.**"
         )
 
+    deferred = manifest.get("deferredPlatforms") or {}
     lines = [
         banner,
         "",
@@ -684,13 +733,19 @@ def cmd_render_release_notes(args: argparse.Namespace) -> int:
         f"- Track: `{manifest['track']}`",
         f"- Version: `{manifest['version']}`",
         f"- Requested signing mode: `{signing.get('mode', 'candidate')}`",
-        "- Deferred platforms: Windows x86-64 NSIS (S3)",
-        "",
-        "### Per-Platform Signing Status",
-        "",
-        "| Platform | Signing Status | Distributable | Artifacts |",
-        "| --- | --- | --- | --- |",
     ]
+    if deferred:
+        deferred_text = ", ".join(f"{k}: {v}" for k, v in deferred.items())
+        lines.append(f"- Deferred platforms: {deferred_text}")
+    lines.extend(
+        [
+            "",
+            "### Per-Platform Signing Status",
+            "",
+            "| Platform | Signing Status | Distributable | Artifacts |",
+            "| --- | --- | --- | --- |",
+        ]
+    )
     for platform_key, info in (manifest.get("platforms") or {}).items():
         s = info.get("signing") or {}
         files_text = ", ".join(f"`{a['filename']}`" for a in info.get("artifacts") or [])
@@ -739,6 +794,10 @@ def build_parser() -> argparse.ArgumentParser:
     macos_p.add_argument("out_dir")
     macos_p.add_argument("--mode", choices=("candidate", "formal"), default=None)
     macos_p.set_defaults(func=cmd_emit_macos)
+
+    windows_p = sub.add_parser("emit-windows")
+    windows_p.add_argument("out_dir")
+    windows_p.set_defaults(func=cmd_emit_windows)
 
     linux_p = sub.add_parser("emit-linux")
     linux_p.add_argument("out_dir")

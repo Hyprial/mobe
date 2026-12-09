@@ -1,9 +1,9 @@
-# Five-platform client packaging workflow (S4a: macOS formal signing + Linux/Android/iOS candidates).
+# Five-platform client packaging workflow (macOS arm64 + Windows x86-64 NSIS + Linux x86-64 AppImage/deb + Android arm64 + iOS arm64; S4a macOS formal signing).
 #
 # Decision record (file header; no inline comments below per repository rule):
 # - Owner ruling 2026-12-09 (design: docs/design/five-platform-packaging-workflow-2026-12-09.md):
-#   * Five target platforms: macOS arm64, Windows x86-64 (NSIS, S3), Linux x86-64 (AppImage + deb, S2),
-#     Android arm64, and iOS arm64. No additional architectures are added.
+#   * Five target platforms: macOS arm64 (S1/S4a), Windows x86-64 NSIS (S3), Linux x86-64
+#     AppImage + deb (S2), Android arm64 (S1), and iOS arm64 (S1). No additional architectures.
 #   * Candidate packages are published automatically to GitHub Releases marked prerelease with a clear
 #     "not formally signed / for testing only" notice.
 #   * S4a (macOS formal signing, communicator runner constraints 2026-12-09):
@@ -120,6 +120,9 @@ jobs:
           - runner: macos-15
             target: darwin/arm64
             slug: darwin-arm64
+          - runner: windows-2025
+            target: windows/amd64
+            slug: windows-amd64
           - runner: ubuntu-24.04
             target: linux/amd64
             slug: linux-amd64
@@ -133,6 +136,8 @@ jobs:
       MOBE_TAILCAT_TARGET: ${{ matrix.target }}
       UV_PYTHON: "3.12"
     steps:
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.admit.outputs.source_sha }}
@@ -410,12 +415,89 @@ jobs:
 
   desktop-windows:
     needs: [admit, wheels]
-    if: false
+    if: needs.admit.outputs.run_windows == 'true'
     runs-on: windows-2025
     timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+      MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
+      SIGNING_MODE: ${{ needs.admit.outputs.signing }}
+      EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
+      UV_PYTHON: "3.12"
     steps:
-      - name: S3 placeholder (Windows x86-64 NSIS)
-        run: Write-Output "Windows x86-64 NSIS packaging is scheduled for S3 (scripts/build/package-windows-shell.ps1)"
+      - name: Configure git line endings
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.source_sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: client-wheel-windows-amd64
+          path: ${{ runner.temp }}/wheel-in
+      - name: Select pinned Rust and Python toolchains
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $head = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($head -ne $env:SOURCE_SHA) { throw "HEAD $head does not match $env:SOURCE_SHA" }
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default $env:RUSTUP_TOOLCHAIN
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv python install 3.12
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc -vV
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package Windows x86-64 desktop shell (NSIS candidate)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:SIGNING_MODE -eq 'formal') {
+            Write-Output 'note: Windows stays candidate (unsigned); formal Windows signing is pending credentials'
+          }
+          $wheels = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'wheel-in') -Filter '*win_amd64*.whl' -File)
+          if ($wheels.Count -ne 1) { throw "expected 1 win_amd64 wheel, found $($wheels.Count)" }
+          $outDir = Join-Path $env:RUNNER_TEMP 'windows-out'
+          pwsh -NoProfile -File scripts/build/package-windows-shell.ps1 `
+            -SourceSha $env:SOURCE_SHA `
+            -Wheel $wheels[0].FullName `
+            -Out $outDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Emit normalized Windows manifest
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = Join-Path $env:RUNNER_TEMP 'windows-out'
+          uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-windows $outDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload Windows candidate package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: client-windows-x86_64
+          path: ${{ runner.temp }}/windows-out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Upload Windows failure evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        timeout-minutes: 5
+        with:
+          name: client-windows-x86_64-failure-evidence
+          path: ${{ runner.temp }}/windows-out/
+          if-no-files-found: ignore
+          retention-days: 7
 
   desktop-linux:
     needs: [admit, wheels]
@@ -682,6 +764,7 @@ jobs:
       REQUESTED_PLATFORMS: ${{ needs.admit.outputs.platforms }}
       RUN_WHEELS: ${{ needs.admit.outputs.run_wheels }}
       RUN_MACOS: ${{ needs.admit.outputs.run_macos }}
+      RUN_WINDOWS: ${{ needs.admit.outputs.run_windows }}
       RUN_LINUX: ${{ needs.admit.outputs.run_linux }}
       RUN_ANDROID: ${{ needs.admit.outputs.run_android }}
       RUN_IOS: ${{ needs.admit.outputs.run_ios }}
