@@ -132,13 +132,16 @@ describe('agent edit view model', () => {
     expect(buildAgentEditViewModel(source({ responsibilitySupported: false })).basics.responsibility).toBeNull();
   });
 
-  it('opens a harness editor with rule counts and the model options it was given', () => {
+  it('opens a harness editor with rule counts, the draft selection and the active binding', () => {
+    const active = { harness: 'claude', mode: 'headless', model: 'opus' } as const;
     const model = buildAgentEditViewModel(source({
       editor: { kind: 'member', ref: 'lead' },
-      models: [{ id: 'opus', label: 'Opus' }],
+      modelEditor: { active, selection: { harness: 'pi', mode: 'interactive', model: 'group/work' }, saveBlocked: null },
     }));
-    expect(model.editor).toMatchObject({ kind: 'harness', ref: 'lead', harness: 'claude', model: 'opus', allow: 2, deny: 1, models: [{ id: 'opus', label: 'Opus' }] });
-    expect(buildAgentEditViewModel(source({ editor: { kind: 'member', ref: 'helper' } })).editor).toMatchObject({ allow: 0, deny: 0, models: null });
+    expect(model.editor).toMatchObject({
+      kind: 'harness', ref: 'lead', harness: 'pi', mode: 'interactive', model: 'group/work', allow: 2, deny: 1, activeModel: active,
+    });
+    expect(buildAgentEditViewModel(source({ editor: { kind: 'member', ref: 'helper' } })).editor).toMatchObject({ allow: 0, deny: 0, activeModel: null });
   });
 
   it('offers free adapters plus the member’s own and names who holds the rest', () => {

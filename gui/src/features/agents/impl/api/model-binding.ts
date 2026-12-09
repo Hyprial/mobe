@@ -1,45 +1,29 @@
 /**
- * Decision record (GUI rework P2 layer 6, 2026-12-09; P2-plan §3.4 adjusted by v2.12):
- * - Setting a member's model follows the agent-provider-retirement contract direction: read `agent.model.status`,
- *   then call `agent.model.configure` with `expectedBindingRevision`, `expectedCellRevision`, `operationId` and
- *   `configuration {harness, mode, model}`. That contract is not in intg yet (intg still carries the older
- *   `authKind`/`connectionRef` shape), so this file declares the port and state types only and
- *   `createModelBindingPorts` returns `{}`. Every port is absent, the model picker and 「＋ 添加 harness 成员」 are not
- *   rendered, and nothing here calls the daemon.
- * - The types are declared here, not copied from the contract or the generated client; wiring replaces the factory
- *   with projections of the generated types once the contract lands, keeping these shapes.
- * - §3.4's receipt with a `state` field becomes the status snapshot both methods return; the page state comes from
- *   `modelBindingStateOf`: an operation still `prepared` is configuring, no binding is unbound, a binding whose cell
- *   intent no longer matches is a revision conflict, otherwise configured.
- * - A refused configure maps through `modelBindingFailureOf`: `MODEL_CONFIGURATION_CONFLICT` is a revision conflict,
- *   any other code is failed with its text and the optional numeric `gatewayStatus` (100–599) from the error data,
- *   shown after the text. An unknown outcome keeps `sameOperation` so the retry reuses the operationId.
- * - `agent.list` rows' `modelConfiguration.state` (configured / pending / unbound) maps through `modelListStateOf`.
- * - Ports hand back what the daemon says: pending is not success, and ports do not retry or poll. No provider, key or
- *   credential is passed, and `agent.provider.*` / `agent.secret.*` are never used.
+ * P2 model binding (2026-12-09, #546): the daemon's status supplies both revisions for a configure request.
+ * The 0.5.6 editor takes a model ID and sends the logical selection only when the user publishes. Prepared and
+ * uncertain outcomes stay attached to the original operation ID for explicit status readback. Both logical
+ * schema version 2 and older connection bindings can be read.
  */
+import { accessRefusal, type MethodAccess } from '../../../../client';
 import { methodFailureMessage, toAgentRequestError } from './agent-writes';
+import { callAgentMethod } from './client';
 
 export type AgentModelHarness = 'claude' | 'codex' | 'pi' | 'jev';
 export type AgentModelMode = 'headless' | 'interactive';
 
-export interface AgentModelOption {
-  readonly id: string;
-  readonly label: string;
-  readonly harnesses: readonly AgentModelHarness[];
-  readonly modes: readonly AgentModelMode[];
-}
-
-export interface AgentModelConfiguration {
-  readonly harness: AgentModelHarness;
-  readonly mode: AgentModelMode;
-  readonly model: string;
-}
+export type AgentModelConfiguration = { readonly model: string } & (
+  | { readonly harness: 'jev'; readonly mode: 'headless' }
+  | { readonly harness: Exclude<AgentModelHarness, 'jev'>; readonly mode: AgentModelMode }
+);
 
 export interface AgentModelBinding {
   readonly bindingRef: string;
   readonly bindingRevision: number;
-  readonly configuration: AgentModelConfiguration & { readonly intentDigest: string };
+  readonly configuration: AgentModelConfiguration & {
+    readonly intentDigest: string;
+    readonly schemaVersion?: 2;
+    readonly authKind?: 'connection';
+  };
 }
 
 export interface AgentModelOperation {
@@ -73,10 +57,20 @@ export interface AgentModelListEntry {
   readonly binding: AgentModelBinding | null;
 }
 
+export interface AgentModelStatusRequest {
+  readonly name: string;
+  readonly member: string;
+  readonly operationId?: string;
+}
+
 export interface HarnessModelPorts {
-  readonly listModels?: (signal?: AbortSignal) => Promise<readonly AgentModelOption[]>;
-  readonly readMember?: (request: { readonly name: string; readonly member: string }) => Promise<AgentModelStatus>;
+  readonly readMember?: (request: AgentModelStatusRequest) => Promise<AgentModelStatus>;
   readonly configureMember?: (request: AgentModelConfigureRequest) => Promise<AgentModelStatus>;
+}
+
+interface ModelBindingMethods {
+  readonly status?: (request: AgentModelStatusRequest) => Promise<AgentModelStatus>;
+  readonly configure?: (request: AgentModelConfigureRequest) => Promise<AgentModelStatus>;
 }
 
 export type AgentModelBindingState =
@@ -98,7 +92,7 @@ export const MODEL_INTENT_CHANGED_TEXT = '成员设置在绑定后已变，请�
 export const MODEL_CONFLICT_TEXT = '模型配置已被其他操作改动，未执行。请刷新后重新选择模型。';
 
 const MODEL_CONFIGURE_ERROR_TEXT: Readonly<Record<string, string>> = {
-  INVALID_ARGUMENT: '模型设置未通过校验，未执行。',
+  INVALID_ARGUMENT: '请填写 harness、运行方式和模型 ID。',
   AGENT_NOT_FOUND: '这个 Agent 已不存在，模型设置未执行。',
   TARGET_NOT_FOUND: '这个成员已不存在，模型设置未执行。请刷新成员列表。',
   USER_AGENT_IMMUTABLE: '用户 Agent 不允许修改模型，未执行。',
@@ -111,6 +105,21 @@ const MODEL_CONFIGURE_ERROR_TEXT: Readonly<Record<string, string>> = {
   MODEL_COMBINATION_UNSUPPORTED: '所选模型或运行方式与这个 harness 不兼容，未执行。',
   MODEL_OPERATION_CAPACITY_EXCEEDED: '进行中的模型设置过多，未执行。请稍后重试。',
 };
+
+const MODEL_STATUS_ERROR_TEXT: Readonly<Record<string, string>> = {
+  AGENT_NOT_FOUND: '这个 Agent 已不存在。',
+  TARGET_NOT_FOUND: '未找到该成员，请刷新成员列表。',
+  USER_AGENT_IMMUTABLE: '此操作不适用于用户 Agent。',
+  MODEL_CONFIGURATION_INVALID: '无法读取模型状态：绑定记录无效。',
+  MODEL_CONFIGURATION_CONFLICT: '无法读取模型状态：绑定记录已变化。',
+  MODEL_CONFIGURATION_INCOMPLETE: '模型状态尚未完整，请刷新后再核对。',
+};
+
+export function modelReadFailureText(error: unknown): string {
+  const request = toAgentRequestError(error);
+  const text = Object.hasOwn(MODEL_STATUS_ERROR_TEXT, request.code) ? MODEL_STATUS_ERROR_TEXT[request.code] : undefined;
+  return request.dispatch !== 'unknown' && text ? text : '无法读取模型状态，请刷新后重试。';
+}
 
 const OPERATION_ID_BYTES = 16;
 
@@ -137,8 +146,7 @@ export function modelBindingStateOf(status: AgentModelStatus): AgentModelBinding
   }
   if (status.binding === null) return { kind: 'unbound' };
   if (status.cell.intentMatches === false) return { kind: 'conflict', text: MODEL_INTENT_CHANGED_TEXT };
-  const { harness, mode, model } = status.binding.configuration;
-  return { kind: 'configured', configuration: { harness, mode, model }, bindingRevision: status.binding.bindingRevision };
+  return { kind: 'configured', configuration: selectionOf(status.binding.configuration), bindingRevision: status.binding.bindingRevision };
 }
 
 /** The page state of an `agent.list` row's model configuration; no entry shows no state. */
@@ -146,8 +154,7 @@ export function modelListStateOf(entry: AgentModelListEntry | null | undefined):
   if (!entry) return null;
   if (entry.state === 'pending') return { kind: 'configuring', operationId: null };
   if (entry.state === 'unbound' || entry.binding === null) return { kind: 'unbound' };
-  const { harness, mode, model } = entry.binding.configuration;
-  return { kind: 'configured', configuration: { harness, mode, model }, bindingRevision: entry.binding.bindingRevision };
+  return { kind: 'configured', configuration: selectionOf(entry.binding.configuration), bindingRevision: entry.binding.bindingRevision };
 }
 
 /** The page state after a configure or status call failed. */
@@ -157,12 +164,19 @@ export function modelBindingFailureOf(error: unknown): AgentModelBindingState {
     return { kind: 'conflict', text: MODEL_CONFLICT_TEXT };
   }
   const message = methodFailureMessage(MODEL_CONFIGURE_ERROR_TEXT, failure, '模型设置');
+  const reason = (failure.data as { reason?: unknown } | null)?.reason;
+  const requiresReadback = message.dispatch === 'unknown' || failure.code === 'DAEMON_ERROR'
+    || (failure.code === 'MODEL_CONFIGURATION_INCOMPLETE'
+      && ['cell-outcome-unknown', 'operation-in-progress', 'coordination-unavailable', 'state-unreadable'].includes(String(reason)));
+  const validation = requiresReadback ? null : modelValidationText(failure.code, reason);
+  const cleanup = failure.code === 'MODEL_CONFIGURATION_INCOMPLETE' && reason === 'destroy-cleanup-pending';
   return {
     kind: 'failed',
     code: failure.code,
-    text: message.text,
-    gatewayStatus: gatewayStatusOf(failure.data),
-    sameOperation: message.dispatch === 'unknown',
+    text: requiresReadback ? '模型设置结果未确认，请刷新核对。'
+      : cleanup ? 'Agent 正在清理模型绑定，未执行这次设置。' : validation ?? message.text,
+    gatewayStatus: validation === null || reason === 'gateway-refused' ? gatewayStatusOf(failure.data) : null,
+    sameOperation: requiresReadback,
   };
 }
 
@@ -182,12 +196,46 @@ export function modelBindingStatusText(state: AgentModelBindingState): string {
   }
 }
 
-/** The model picker and 「＋ 添加 harness 成员」 render only when both the catalog and configure ports exist. */
-export function modelControlsAvailable(ports: HarnessModelPorts): boolean {
-  return ports.listModels !== undefined && ports.configureMember !== undefined;
+function modelValidationText(code: string, reason: unknown): string | null {
+  if (code === 'TARGET_NOT_FOUND' && reason === 'model-not-found') return '目录里没有这个模型 ID。';
+  if (code === 'SERVICE_UNAVAILABLE' && reason === 'gateway-unavailable') return '暂时无法读取模型目录，请稍后重试。';
+  if (code === 'SERVICE_UNAVAILABLE' && reason === 'gateway-refused') return '网关拒绝了模型设置。';
+  if (code === 'MODEL_CONFIGURATION_INVALID' && reason === 'invalid-selection') return '模型 ID 无效。Jev 请使用实例限定 ID，例如 typesafe/jev-latest。';
+  if (code === 'INVALID_ARGUMENT') return MODEL_CONFIGURE_ERROR_TEXT.INVALID_ARGUMENT!;
+  return null;
 }
 
-/** Model binding ports for one connection; empty until the binding contract reaches intg. */
-export function createModelBindingPorts(): HarnessModelPorts {
-  return {};
+export function selectionOf({ harness, mode, model }: AgentModelConfiguration): AgentModelConfiguration {
+  return harness === 'jev' ? { harness, mode: 'headless', model } : { harness, mode, model };
+}
+
+export function usableModelCellRevision(revision: number | null): revision is number {
+  return revision !== null && Number.isInteger(revision) && revision > 0;
+}
+
+export function modelConfigureRequest(
+  name: string, member: string, operationId: string, status: AgentModelStatus, selection: AgentModelConfiguration,
+): AgentModelConfigureRequest | null {
+  const model = selection.model.trim();
+  if (!model || !usableModelCellRevision(status.cell.revision) || status.operation?.phase === 'prepared' || status.cleanupPending) return null;
+  return {
+    name, member, operationId, expectedBindingRevision: status.binding?.bindingRevision ?? 0,
+    expectedCellRevision: status.cell.revision, configuration: selectionOf({ ...selection, model }),
+  };
+}
+
+export function modelControlsAvailable(ports: HarnessModelPorts | undefined): boolean {
+  return ports?.readMember !== undefined && ports.configureMember !== undefined;
+}
+
+export function createModelBindingPorts(methods: ModelBindingMethods = {}, access?: MethodAccess): HarnessModelPorts {
+  const { status, configure } = methods;
+  return {
+    ...(status && accessRefusal(access, 'agent.model.status') === null ? {
+      readMember: (request: AgentModelStatusRequest) => callAgentMethod('agent.model.status', status, request, access),
+    } : {}),
+    ...(configure && accessRefusal(access, 'agent.model.configure') === null ? {
+      configureMember: (request: AgentModelConfigureRequest) => callAgentMethod('agent.model.configure', configure, request, access),
+    } : {}),
+  };
 }

@@ -16,7 +16,7 @@
  *   `agent.start` and `agent.stop` are; delete needs both `agent.destroy.preview` and `agent.destroy`; the library port
  *   is `createLibraryPort`.
  * Decision record (GUI rework P2 layer 6, 2026-12-09; P2-plan §3.4, v2.12):
- * - `model` is `createModelBindingPorts()`, empty until the binding contract reaches intg, so no model control renders.
+ * - Model status and configure use the generated handlers and the same method access as the other Agent ports.
  */
 import { accessRefusal, type MethodAccess } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
@@ -114,7 +114,7 @@ export function createAgentPorts(input: AgentPortInput): AgentPorts {
     ports = {
       edit,
       panel: buildPanelPorts(input.client, input.methodAccess, edit),
-      model: createModelBindingPorts(),
+      model: createModelBindingPorts(input.client.agent?.model, input.methodAccess),
       drafts: draftStoreFor(input.client),
     };
     byAccess.set(input.methodAccess, ports);

@@ -4,7 +4,8 @@
  *   when publishing would change nothing.
  * - The way back is 「返回修改」 in both cases, never 「返回」: on phones the shell's own back control is named 「返回」 and
  *   a page button with the same name would be found in its place.
- * - A revision conflict and an unknown outcome both offer 「刷新」 only; nothing is resent automatically.
+ * - After readback confirms an absent or prepared model operation, recovery offers explicit same-request retry and
+ *   a way back to editing. Other unknown outcomes still offer readback only; nothing is resent automatically.
  */
 import { Button, Notice } from '../../../../../components/primitives';
 import type { AgentEditActions, AgentEditPublish, AgentEditReview } from '../agent-edit-view-model';
@@ -12,7 +13,8 @@ import type { AgentEditActions, AgentEditPublish, AgentEditReview } from '../age
 export interface ReviewSheetProps {
   readonly review: NonNullable<AgentEditReview>;
   readonly publish: AgentEditPublish;
-  readonly actions: Pick<AgentEditActions, 'onPublish' | 'onBackToEdit' | 'onRefresh'>;
+  readonly modelSaveBlocked: string | null;
+  readonly actions: Pick<AgentEditActions, 'onPublish' | 'onBackToEdit' | 'onRefresh' | 'onRetryModel' | 'onAbandonModel'>;
 }
 
 function PublishState({ publish, onRefresh }: { readonly publish: AgentEditPublish; readonly onRefresh: () => void }) {
@@ -30,7 +32,14 @@ function PublishState({ publish, onRefresh }: { readonly publish: AgentEditPubli
   return null;
 }
 
-export function ReviewSheet({ review, publish, actions }: ReviewSheetProps) {
+function ModelRecoveryActions({ onRetryModel, onAbandonModel }: ReviewSheetProps['actions']) {
+  return <>
+    {onRetryModel ? <Button variant="primary" onClick={onRetryModel}>用同一请求重试</Button> : null}
+    {onAbandonModel ? <Button variant="secondary" onClick={onAbandonModel}>放弃并返回修改</Button> : null}
+  </>;
+}
+
+export function ReviewSheet({ review, publish, modelSaveBlocked, actions }: ReviewSheetProps) {
   if (review.kind === 'no-change') {
     return (
       <div className="agent-edit__review">
@@ -39,11 +48,10 @@ export function ReviewSheet({ review, publish, actions }: ReviewSheetProps) {
           {review.revision === null ? '草稿是空的，不需要发布。' : `草稿和 cell 当前版本 r${review.revision} 一样，不需要发布。`}
         </p>
         <PublishState publish={publish} onRefresh={actions.onRefresh} />
-        {publish.state !== 'unknown' ? (
-          <div className="agent-edit__footer">
-            <Button variant="secondary" onClick={actions.onBackToEdit}>返回修改</Button>
-          </div>
-        ) : null}
+        <div className="agent-edit__footer">
+          {publish.state !== 'unknown' ? <Button variant="secondary" onClick={actions.onBackToEdit}>返回修改</Button>
+            : <ModelRecoveryActions {...actions} />}
+        </div>
       </div>
     );
   }
@@ -76,13 +84,14 @@ export function ReviewSheet({ review, publish, actions }: ReviewSheetProps) {
         </p>
       ) : null}
       <PublishState publish={publish} onRefresh={actions.onRefresh} />
+      {modelSaveBlocked && !blocked ? <Notice tone="warning" role="status">{modelSaveBlocked}</Notice> : null}
       <div className="agent-edit__footer">
         {actions.onPublish && !blocked ? (
-          <Button variant="primary" loading={busy} onClick={actions.onPublish}>发布</Button>
+          <Button variant="primary" loading={busy} disabled={modelSaveBlocked !== null} onClick={actions.onPublish}>发布</Button>
         ) : null}
         {publish.state !== 'unknown' ? (
           <Button variant="secondary" disabled={busy} onClick={actions.onBackToEdit}>返回修改</Button>
-        ) : null}
+        ) : <ModelRecoveryActions {...actions} />}
       </div>
     </div>
   );

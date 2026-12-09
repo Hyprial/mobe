@@ -6,7 +6,7 @@
  */
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ShellLayoutContext } from '../../../../src/components/shell';
 import { AgentEditView } from '../../../../src/features/agents/impl/edit/AgentEditView';
@@ -99,6 +99,10 @@ function pageButtonNames(): string[] {
 }
 
 describe('AgentEditView', () => {
+  beforeAll(() => {
+    window.HTMLElement.prototype.scrollIntoView ??= () => {};
+  });
+
   it('shows the entry chooser with no selection when several harnesses have no valid entry', () => {
     const base = cell();
     inShell(<AgentEditView model={model({ tab: 'members', draft: { ...draftFromCell(base), entry: 'missing' } })} actions={actions()} />);
@@ -189,6 +193,41 @@ describe('AgentEditView', () => {
     expect(screen.getByRole('button', { name: '返回修改' })).toBeInTheDocument();
   });
 
+  it('uses a text model ID field and shows the current binding while editing Jev', () => {
+    const onSetModel = vi.fn();
+    const onSetModelMode = vi.fn();
+    inShell(<AgentEditView model={model({
+      tab: 'members',
+      editor: { kind: 'member', ref: 'lead' },
+      modelEditor: {
+        selection: { harness: 'jev', mode: 'headless', model: '' },
+        active: { harness: 'pi', mode: 'interactive', model: 'group/previous' },
+        saveBlocked: null,
+      },
+    })} actions={actions({ onSetHarnessKind: vi.fn(), onSetModel, onSetModelMode })} />);
+    const dialog = within(screen.getByRole('dialog', { name: 'harness 成员 lead' }));
+    fireEvent.change(dialog.getByRole('textbox', { name: '模型 ID' }), { target: { value: '  typesafe/jev-latest  ' } });
+    expect(onSetModel).toHaveBeenCalledWith('lead', '  typesafe/jev-latest  ');
+    expect(dialog.getByText('当前绑定 · Pi · interactive · group/previous')).toBeInTheDocument();
+    fireEvent.keyDown(dialog.getByRole('combobox', { name: '运行方式' }), { key: 'Enter' });
+    expect(screen.getByRole('option', { name: 'headless' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'interactive' })).toBeNull();
+  });
+
+  it('disables the publish button and explains an unavailable Cell', () => {
+    const onPublish = vi.fn();
+    inShell(<AgentEditView model={model({
+      review: true,
+      modelEdits: { lead: { harness: 'pi', mode: 'headless', model: 'group/work' } },
+      modelSaveBlocked: 'Cell 尚未就绪',
+    })} actions={actions({ onPublish })} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Cell 尚未就绪');
+    const button = screen.getByRole('button', { name: '发布' });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onPublish).not.toHaveBeenCalled();
+  });
+
   it('says there is nothing to publish without a button named 返回', () => {
     inShell(<AgentEditView model={model({ review: true })} actions={actions({ onPublish: vi.fn() })} />);
     expect(screen.getByRole('heading', { name: '没有改动' })).toBeInTheDocument();
@@ -208,6 +247,35 @@ describe('AgentEditView', () => {
     expect(screen.queryByRole('button', { name: '发布' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '刷新' }));
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows both recovery exits for a verified retryable model request, not ordinary publish', () => {
+    const onRetryModel = vi.fn();
+    const onAbandonModel = vi.fn();
+    inShell(<AgentEditView model={model({
+      review: true, publish: { state: 'unknown', message: '未查到原请求，可以用同一请求重试。', modelRetry: true },
+      modelEdits: { lead: { harness: 'pi', mode: 'headless', model: 'group/work' } },
+    })} actions={actions({ onRetryModel, onAbandonModel, onPublish: vi.fn() })} />);
+    expect(screen.getByRole('alert').textContent).toContain('未查到原请求');
+    expect(screen.queryByRole('button', { name: '发布' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '用同一请求重试' }));
+    fireEvent.click(screen.getByRole('button', { name: '放弃并返回修改' }));
+    expect(onRetryModel).toHaveBeenCalledTimes(1);
+    expect(onAbandonModel).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists the draft model selection before publish without altering the current binding', () => {
+    inShell(<AgentEditView model={model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      modelEdits: { lead: { harness: 'pi', mode: 'headless', model: 'group/work' } },
+      modelEditor: {
+        selection: { harness: 'pi', mode: 'headless', model: 'group/work' },
+        active: { harness: 'claude', mode: 'headless', model: 'opus' },
+        saveBlocked: null,
+      },
+    })} actions={actions({ onSetModel: vi.fn(), onSetModelMode: vi.fn() })} />);
+    expect(screen.getByText('Pi · group/work')).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog')).getByText('当前绑定 · Claude Code · headless · opus')).toBeInTheDocument();
   });
 
   it('waits for a name before 创建 and shows create-only run fields', () => {

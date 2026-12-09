@@ -7,7 +7,9 @@
  * - One store per daemon client: a new client (another account or home) never sees the previous client's drafts.
  */
 import type { AgentEditTab } from '../../../../state/routes';
+import type { AgentModelConfigureRequest } from '../api/model-binding';
 import type { CellDocument, CellDraft } from './cell-draft';
+import type { ModelEdits } from './model/publication';
 
 export type DraftKey = 'create' | `agent:${string}`;
 
@@ -16,6 +18,8 @@ export interface AgentEditDraft {
   readonly draft: CellDraft;
   readonly displayName: string;
   readonly pendingRename?: string;
+  readonly modelEdits?: ModelEdits;
+  readonly pendingModel?: AgentModelConfigureRequest;
   readonly overlaps?: readonly string[];
   readonly cwd: string;
   readonly startAfterCreate: boolean;
@@ -45,6 +49,13 @@ export function createAgentDraftStore(): AgentDraftStore {
       drafts.delete(key);
     },
   };
+}
+
+export function clearPendingModel(store: AgentDraftStore | undefined, key: DraftKey, request: AgentModelConfigureRequest): void {
+  const saved = store?.get(key);
+  if (!store || !saved || saved.pendingModel?.operationId !== request.operationId) return;
+  const { pendingModel: _, ...remaining } = saved;
+  store.set(key, remaining);
 }
 
 const stores = new WeakMap<object, AgentDraftStore>();
