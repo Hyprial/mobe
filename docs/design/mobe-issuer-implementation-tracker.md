@@ -43,6 +43,9 @@ BetterAuth 为设备的业务签名公钥出具绑定与撤销声明。接收端
 1. **选择空间。** 候选必须满足空间名 `mobe-home`、元数据 kind 为 `mobe-owner-home`、空间 owner 等于 writer、唯一有效成员为该 owner。在本机可见的合格候选中，写入按 spaceId 字典序选择最小者。首次写入由本机 writer 复用中断创建后尚未打标的合格 home，或创建 home 并打标；查询不建空间。两个离线设备可以暂时选到不同 UUID，看到同一组候选后按同一规则收敛。[空间解析实现](https://github.com/Hyprial/mobe/blob/321c554d/src/mobe/core/app/composition/cells/spaces.py#L135-L187)
 2. **发布与重试。** OrgFS 条件 PR 经专用授权端口写入。写前用配置的 issuer/JWKS 验 JWT，匹配当前主体、绑定的 owner 名、本机 deviceUid 及本机公钥/keyId，再检查新鲜撤销状态。写入时重新核对当前登录主体和空间写权；普通文件写入、重命名和远端合并均不得绕过受保护段。相同声明重复发布幂等；同 key 续签在原路径更新，旧回包不能覆盖较新的签发；换 key 则写新路径。离线或发布失败时保留待重试状态并重新校验登录代次。
 3. **接收方取证。** 本人设备可在可读的合格 owner-home 查同一路径；其他用户的设备经 OrgFS/Org 的权限路径读取，不由 issuer 提供跨主体查询。PR 1 的 `lookup` 只允许本人（caller subject = requested subject），不建跨主体授权表。撤销事实仍以 issuer 的 D1 账本为准；这条发布路径只存绑定 JWT。读取方逐次检查签名、预期主体、keyId、时效和撤销状态，业务操作另行检查该对象的授权。
+
+**不同 owner 的撤销声明传递。** issuer 的 `lookup` 只允许本人，owner-home 只发布 binding JWT；撤销声明仍以 issuer D1 为准。PR 2 先验收同一主体、两台设备。若首个业务用途涉及不同 owner，后续联调必须明确 binding 与 24 小时 revocations 两份签名材料的传递/刷新路径；声明过期或取不到时返回 `unavailable`。不给 BetterAuth 增加跨主体查询。
+
 4. **交付判据（OrgFS 条件 PR）。** 两台同 owner 设备和一台不同 owner 设备验证首次建 home、双 home 的读写选择、轮换产生新文件、续签与重试命中同一文件、主体切换拒写、远端越权写被拒及撤销后旧文件不再受信。不同 owner 的设备通过 OrgFS/Org 授权路径完成验签，同时无法读取 owner-home；issuer 只提供本人查询。现有发布函数仍拒绝所有生产写入；若现有 OrgFS 端口不能同时保证上述约束，先合下述条件 PR。[当前发布入口](https://github.com/Hyprial/mobe/blob/321c554d/src/mobe/core/app/user_key/publication/directory.py#L9-L10)
 
 ## 仓库、PR 与合入次序

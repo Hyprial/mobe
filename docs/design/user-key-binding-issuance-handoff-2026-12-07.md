@@ -93,6 +93,7 @@ Owner 已确认 BetterAuth 为配置的 issuer 下的主体签发绑定和撤销
 
 - 本人可从另一台设备重新认证后撤销丢失设备的 key。服务端按主体原子保存序号和已撤销集合。绑定最多 30 天，最后 7 天由 daemon 续订；接收端要求 24 小时以内有效的撤销声明。
 - 账号删除、单次令牌或会话撤销、持久停用分别验收。持久停用属于登录/账号生命周期，不是 Org Cell/User Cell；BetterAuth 当前 runbook 仅覆盖前两类。PR 1 需说明持久停用状态从何处读取，或在发布前由 owner 明确调整这项交付。已经签发的离线证明按原期限失效。
+- 不同 owner 的接收端必须取得 issuer 的 24 小时撤销声明。issuer 的 `lookup` 只允许本人，owner-home 只发布 binding JWT；PR 2 先验收同一主体、两台设备。若首个业务用途涉及不同 owner，由后续联调约定 binding 与 revocations 两份签名材料的传递/刷新路径；声明过期或取不到时返回 `unavailable`，不给 BetterAuth 增加跨主体查询。
 - PR 2 只确定首个获准业务用途和消费端验签路径。OrgFS 的空间解析、受保护写入和跨 owner 读取权限由 OrgFS 条件 PR 负责，不在 PR 2。已预留的 purpose 仍须逐项获准并通过业务验收。
 
 ## 纪律
