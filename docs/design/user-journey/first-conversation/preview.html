@@ -30,10 +30,20 @@ html.setup-open .app{visibility:hidden}
 #setup-layer .adapter-form input[type=file]{font-size:12px}
 #setup-layer .adapter-form small{display:block;font-size:12px;color:#687064;margin-top:6px}
 #setup-layer .adapter-form .sample{background:none;color:#395431;width:auto;font-size:12px;text-decoration:underline;padding:4px 0}
+#setup-layer .setup-steps{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:5px;margin:12px 0 16px;padding:0;color:#737970}
+#setup-layer .setup-steps li{display:flex;align-items:center;gap:5px;margin:0;font-size:12px}
+#setup-layer .step-mark{border:1px solid #b7bcb0;border-radius:50%;width:18px;height:18px;display:grid;place-items:center;line-height:1;font-size:11px}
+#setup-layer .current,#setup-layer .done{color:#344e38}
+#setup-layer .current .step-mark{background:#344e38;border-color:#344e38;color:white}
+#setup-layer .done .step-mark{background:#e5efe1;border-color:#d1ddcc}
+#setup-layer button.setup-back{display:inline-flex;align-items:center;gap:6px;width:auto;background:transparent;padding:6px 0;margin:0;font-size:13px;color:#4b5948}
+.setup-back::before{content:'';width:6px;height:6px;transform:rotate(45deg);border:solid currentColor;border-width:0 0 1.5px 1.5px}
+#setup-layer .adapter-form .file-native{position:absolute;width:1px;height:1px;min-height:0;overflow:hidden;clip-path:inset(50%);padding:0;border:0}
+#setup-layer .adapter-form button.file-picker{text-align:left;border-radius:12px;background:#f3f5ef;border:1px solid #ced7c9;margin:0;font-size:14px}
 </style>
 <script>
 (()=> {
-const key='mobe-first-conversation-v2:'+location.pathname;
+const key='mobe-first-conversation-v3:'+location.pathname;
 let state;try{state=JSON.parse(localStorage.getItem(key))}catch{}
 state=state||{step:'welcome',messages:[]};
 const legacy={install:'welcome',installed:'welcome',device:'initializing',connect:'method',ready:'chat'};
@@ -115,6 +125,31 @@ function mascot() {
   }
   panel.append(media);
 }
+function setupStage(step){
+  if(step==='welcome')return -1;
+  if(['auth','register','waiting'].includes(step))return 0;
+  if(['initializing','deviceError'].includes(step))return 1;
+  return 2;
+}
+function setupNavigation(step){
+  const stage=setupStage(step);
+  const list=element('ol');list.className='setup-steps';list.setAttribute('aria-label','首次设置进度');
+  ['账号登录','设备准备','连接工具'].forEach((text,i)=>{
+    const item=element('li');const done=i<stage;
+    item.className=done?'done':i===stage?'current':'pending';
+    if(i===stage)item.setAttribute('aria-current','step');
+    const mark=element('span',done?'✓':String(i+1));mark.className='step-mark';mark.setAttribute('aria-hidden','true');
+    item.append(mark,element('span',text));
+    item.setAttribute('aria-label',text+'，'+(done?'已完成':i===stage?'当前步骤':'待完成'));list.append(item);
+  });
+  panel.append(list);
+  const back={auth:'welcome',register:'auth',waiting:'auth',initializing:'auth',deviceError:'auth',tool:'auth',guide:'tool',piGuide:'guide',checking:'tool'};
+  if(back[step]){
+    const title=step==='tool'?'返回账号登录':'返回上一步';
+    const b=button(title,()=>go(back[step]),'setup-back');
+    b.setAttribute('aria-label',title);
+  }
+}
 function adapterForm() {
   heading('连接一个 AI 工具','选择工具和授权方式，连接后即可和 mobe 聊天。');
   const form=element('form');form.className='adapter-form';panel.append(form);
@@ -148,14 +183,18 @@ function adapterForm() {
     }else{
       const required=loginFiles[vendor.value];const description='所需文件：'+required.join('、');
       input.type='file';input.multiple=required.length>1;
-      field(credentials,'登录文件',input);hint.textContent=description;
+      field(credentials,'登录文件',input);input.className='file-native';
+      const picker=element('button','选择登录文件');picker.type='button';picker.className='file-picker';
+      picker.onclick=()=>input.click();input.tabIndex=-1;credentials.append(picker);
+      hint.textContent=description;hint.setAttribute('aria-live','polite');
       input.onchange=()=>{
         const names=Array.from(input.files,file=>file.name);
         submit.disabled=names.length!==required.length||!required.every(name=>names.includes(name));
-        hint.textContent=submit.disabled?description:'已选择：'+names.join('、');
+        picker.textContent=names.length?'重新选择文件':'选择登录文件';
+        hint.textContent=submit.disabled?(names.length?'文件不匹配。':'')+description:'已选择：'+names.join('、');
       };
       sample.textContent='使用示例文件';
-      sample.onclick=()=>{input.value='';hint.textContent='已选示例：'+required.join('、');submit.disabled=false};
+      sample.onclick=()=>{input.value='';picker.textContent='重新选择文件';hint.textContent='已选示例：'+required.join('、');submit.disabled=false};
     }
     credentials.append(hint,sample);
   }
@@ -181,11 +220,12 @@ function draw(){
   layer.append(panel);
   if(step==='welcome'){
     mascot();panel.className='welcome';
-    panel.append(element('small','首次使用'));
+    panel.append(element('small','首次使用'));setupNavigation(step);
     heading('你好，我是 mobe','欢迎加入新世纪的agent网络。');
     button('登录或注册',()=>go('auth'),'primary');
   }else{
     panel.append(element('small',['auth','register'].includes(step)?'浏览器授权 · 模拟':'首次使用 · 本机模拟'));
+    setupNavigation(step);
     switch(step){
       case 'auth':
         heading('登录 mobe 账号','在浏览器中完成授权后，将自动返回 mobe。');
@@ -193,7 +233,7 @@ function draw(){
         button('注册示例账号',()=>go('register'));button('先回到 mobe',()=>go('waiting'),'link');break;
       case 'register':
         heading('创建 mobe 账号','使用示例账号体验注册和授权。');
-        button('注册并授权',()=>go('initializing'),'primary');button('返回登录',()=>go('auth'),'link');break;
+        button('注册并授权',()=>go('initializing'),'primary');break;
       case 'waiting':
         heading('等待登录完成','请回到授权页完成登录。');button('返回授权页',()=>go('auth'),'primary');break;
       case 'initializing':
@@ -204,14 +244,15 @@ function draw(){
       case 'tool': adapterForm();break;
       case 'guide':
         heading('选择你的第一个工具','Pi 可以连接多种模型服务。准备好 Pi 后，回到这里继续。');
-        button('从 Pi 开始',()=>go('piGuide',{tool:'Pi'}),'primary');button('返回工具列表',()=>go('tool'),'link');break;
+        button('从 Pi 开始',()=>go('piGuide',{tool:'Pi'}),'primary');break;
       case 'piGuide': {
         heading('准备 Pi','按下面的顺序完成准备，mobe 会保留当前进度。');
         const list=element('ol');
         for(const line of ['打开 Pi 官方指南，在这台电脑上安装 Pi。','启动 Pi，输入 /login，选择已有订阅或 API 密钥对应的服务。','在 Pi 中发送一条消息。收到回复后，回到这里。'])list.append(element('li',line));
         panel.append(list);
-        const a=element('a','打开 Pi 官方入门指南 ↗');a.href='https://docs.pi.dev/latest/quickstart';a.target='_blank';a.rel='noopener noreferrer';panel.append(a);
-        button('已准备好，连接 Pi',()=>go('tool',{tool:'Pi'}),'primary');button('返回工具列表',()=>go('tool'),'link');break;
+        const site=element('a','Pi 官网 · pi.dev ↗');site.href='https://pi.dev/';site.target='_blank';site.rel='noopener noreferrer';panel.append(site);
+        const a=element('a','Pi 官方安装与入门指南 ↗');a.href='https://docs.pi.dev/latest/quickstart';a.target='_blank';a.rel='noopener noreferrer';panel.append(a);
+        button('已准备好，连接 Pi',()=>go('tool',{tool:'Pi'}),'primary');break;
       }
       case 'checking':
         heading('正在连接 '+name,'正在检查工具和授权。');

@@ -33,10 +33,23 @@ const assert = require("node:assert/strict");
         await click("使用示例账号登录");
       }
       await page.getByRole("heading", { name: "正在准备当前设备" }).waitFor();
+      await click("返回账号登录");
+      await page.getByRole("heading", { name: "登录 mobe 账号" }).waitFor();
+      await click("使用示例账号登录");
+      await page.getByRole("heading", { name: "连接一个 AI 工具" }).waitFor();
+      assert.equal(await page.locator(".setup-steps li.done").count(), 2);
       if (width === 390) {
         await click("我还没有这些工具");
         await click("从 Pi 开始");
         await page.reload({ waitUntil: "domcontentloaded" });
+        assert.equal(
+          await page
+            .getByRole("link", { name: /Pi 官网/ })
+            .getAttribute("href"),
+          "https://pi.dev/",
+        );
+        await click("返回上一步");
+        await click("从 Pi 开始");
         await click("已准备好，连接 Pi");
         assert.equal(
           await page
@@ -50,7 +63,15 @@ const assert = require("node:assert/strict");
           .fill("demo-walkthrough");
       } else {
         await page.getByLabel("授权方式").selectOption("login");
-        await click("使用示例文件");
+        const chooser = page.waitForEvent("filechooser");
+        await click("选择登录文件");
+        await (
+          await chooser
+        ).setFiles({
+          name: "auth.json",
+          mimeType: "application/json",
+          buffer: Buffer.from("{}"),
+        });
       }
       await click("连接");
       const samples = [
