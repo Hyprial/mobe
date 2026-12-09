@@ -12,6 +12,9 @@
  * - A missing slot means the shell renders no entry for it; nothing is faked.
  * - `available` functions may use hooks: the shell calls every registered one on every render, in registry
  *   order, inside the shell's providers (organisation domain, account session).
+ * - A popover is registered as its render function, or as `{ render, gatedBy }` when it belongs to a page of another
+ *   name (P5, 2026-12-09, for P4's `devices` → `device`). It is offered only while its gate page is not hidden by
+ *   `available`; without `gatedBy` the gate is the page of the same name, and a popover named like no page has none.
  * - `composition` carries what an entry injects for the old pages (legacy chat runtime, Agent seed and
  *   gateway). It shrinks as the slices replace those pages; new pages read capabilities and ports only.
  */
@@ -112,12 +115,26 @@ export interface SidebarSlots<Ports> {
 
 export type SidebarSlotName = keyof SidebarSlots<unknown>;
 
+export type PopoverRender<Ports> = (ctx: RouteContext<Ports>) => ReactNode;
+
+export interface PopoverRegistration<Ports> {
+  readonly render: PopoverRender<Ports>;
+  readonly gatedBy?: GuiPage;
+}
+
+export type PopoverSlot<Ports> = PopoverRender<Ports> | PopoverRegistration<Ports>;
+
+/** The render function of a popover slot, whichever form it was registered in. */
+export function popoverRender<Ports>(slot: PopoverSlot<Ports>): PopoverRender<Ports> {
+  return typeof slot === 'function' ? slot : slot.render;
+}
+
 export interface RouteModule<Ports = unknown> {
   readonly id: RouteModuleId;
   readonly createPorts?: (input: PortInput) => Ports;
   readonly pages: PageRenderers<Ports>;
   readonly available?: Partial<Record<GuiPage, (ctx: AvailabilityContext<Ports>) => boolean>>;
-  readonly popovers?: Partial<Record<ShellPopover, (ctx: RouteContext<Ports>) => ReactNode>>;
+  readonly popovers?: Partial<Record<ShellPopover, PopoverSlot<Ports>>>;
   readonly panels?: Partial<Record<ObjectPanelSubject['kind'], (ctx: RouteContext<Ports> & { readonly subject: ObjectPanelSubject }) => ReactNode>>;
   readonly objectOrgPill?: (ctx: RouteContext<Ports> & { readonly subject: ObjectPanelSubject }) => ReactNode;
   readonly sidebar?: SidebarSlots<Ports>;
