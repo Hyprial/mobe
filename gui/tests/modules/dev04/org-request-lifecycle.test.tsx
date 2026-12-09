@@ -168,7 +168,17 @@ const DETAIL_METHODS = [
 
 function localClock(iso: string): string {
   const when = new Date(iso);
-  return `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const time = `${pad(when.getHours())}:${pad(when.getMinutes())}`;
+  const now = new Date();
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  if (sameDay(when, now)) return time;
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (sameDay(when, tomorrow)) return `次日 ${time}`;
+  return `${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${time}`;
 }
 
 function renderLive(port: ReturnType<typeof fakePort>) {

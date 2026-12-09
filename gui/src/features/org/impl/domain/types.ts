@@ -284,7 +284,6 @@ export interface ChatRefusal {
   readonly orgName?: string;
   /** 观察期：消息照常发送，只提示按新规则将被拒绝。 */
   readonly observation: boolean;
-  readonly inviteAccount?: string;
 }
 
 /** org.delete 预览（OC7）：确认时必须原样带回 operationId；phase 非 pending-confirmation 表示续删。 */
@@ -410,7 +409,7 @@ export type OrgResult<T = undefined> =
 export interface InviteResult {
   readonly link: string;
   readonly joinCommand: string;
-  /** 失效时间，本地时间 hh:mm；界面显示为“1 小时内有效，只能使用一次（hh:mm 前）”。 */
+  /** 失效时间，本地时间 HH:MM（跨日为“次日 HH:MM”或“MM-DD HH:MM”）。 */
   readonly expiresAt: string;
 }
 

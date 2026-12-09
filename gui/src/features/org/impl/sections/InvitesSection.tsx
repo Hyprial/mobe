@@ -105,6 +105,7 @@ function SendInvite({ api }: { readonly api: WorkspaceApi }) {
   async function submit(): Promise<void> {
     if (!org || inFlight.current) return;
     if (!api.guard(ORG_COPY.generateInvite, 'createInvite')) return;
+    requestGen.current += 1;
     const gen = requestGen.current;
     inFlight.current = true;
     setBusy(true);
@@ -142,8 +143,10 @@ function SendInvite({ api }: { readonly api: WorkspaceApi }) {
 
   async function copy(kind: 'link' | 'command'): Promise<void> {
     if (state.kind !== 'ok') return;
+    const gen = requestGen.current;
     const text = kind === 'link' ? state.result.link : state.result.joinCommand;
     const ok = await writeClipboard(text);
+    if (gen !== requestGen.current) return;
     setCopyStatus(
       ok
         ? { kind: 'ok', message: `${ORG_COPY.copied}${kind === 'link' ? '邀请链接' : '加入命令'}` }

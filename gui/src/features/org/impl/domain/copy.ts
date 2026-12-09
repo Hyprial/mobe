@@ -90,7 +90,6 @@ export const ORG_COPY = {
   copyCommand: '复制加入命令',
   generateInvite: '生成邀请链接',
   generatingInvite: '正在生成邀请链接…',
-  inviteGenerated: '对方用邀请链接或加入命令加入组织。',
   inviteFailed: (reason: string) => `邀请链接未生成：${reason}`,
   createNotPublished: '组织已创建，但本机设备记录未发布，请刷新后重试。',
   createUnknown: '结果未知：创建请求可能已生效，未自动重试；请刷新组织列表确认。',
@@ -184,6 +183,9 @@ export const ORG_FAILURE_REASONS: Readonly<Record<string, string>> = {
   AUTHORITY_REQUIRED: '只有组织的管理设备能生成邀请。',
   AUTHORITY_UNREACHABLE: '组织网络地址尚未就绪。',
   BAD_REQUEST: '组织网络设置无效。',
+  ORG_CELL_UNBOUND: '该旧组织未绑定组织单元，请先完成迁移后再操作。',
+  ORG_ALREADY_DELETED: '该组织已在本机删除，无法继续操作。',
+  ORG_ACTOR_TIMEOUT: '组织操作处理超时，结果未知；请刷新后核对状态，勿自动重试。',
 };
 
 export const ORG_TAB_LABELS: Readonly<Record<OrgTab, string>> = {

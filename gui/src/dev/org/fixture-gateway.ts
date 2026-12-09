@@ -275,13 +275,19 @@ export function createFixtureGateway(
       await wait(2);
       seq += 1;
       const link = `mobe://join#v3.sim-${orgId.replace('org-', '')}-${seq}`;
-      const expires = new Date(Date.now() + 3600_000);
+      const now = new Date();
+      const expires = new Date(now.getTime() + 3600_000);
+      const clockText = `${pad(expires.getHours())}:${pad(expires.getMinutes())}`;
+      const sameDay =
+        expires.getFullYear() === now.getFullYear() &&
+        expires.getMonth() === now.getMonth() &&
+        expires.getDate() === now.getDate();
       return {
         kind: 'ok',
         value: {
           link,
           joinCommand: `mobe org join '${link}'`,
-          expiresAt: `${pad(expires.getHours())}:${pad(expires.getMinutes())}`,
+          expiresAt: sameDay ? clockText : `次日 ${clockText}`,
         },
       };
     },

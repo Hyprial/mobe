@@ -6,7 +6,7 @@
  *   and unmount, org.join MEMBER_CONFLICT handling, and removal of received
  *   invites / claimInvite.
  */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   DomainError,
@@ -21,6 +21,10 @@ import { ownerSnapshot } from '../../../src/dev/org/fixture-data';
 import { ORG_COPY } from '../../../src/features/org/impl/domain/copy';
 import { OrgDomainProvider } from '../../../src/features/org/impl/domain/context';
 import { createUnwiredGateway } from '../../../src/features/org/impl/domain/unwired';
+import {
+  ORG_RESULT_INVALID,
+  OrgResultShapeError,
+} from '../../../src/features/org/impl/api/org-request-api';
 import {
   createOrgLiveSourceForPort,
   createOrgRequestApiForPort,
@@ -96,7 +100,17 @@ const LIST_EMPTY = { orgs: [], leftOrgs: [] };
 
 function localClock(iso: string): string {
   const when = new Date(iso);
-  return `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const time = `${pad(when.getHours())}:${pad(when.getMinutes())}`;
+  const now = new Date();
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  if (sameDay(when, now)) return time;
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (sameDay(when, tomorrow)) return `次日 ${time}`;
+  return `${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${time}`;
 }
 
 function renderLive(port: ReturnType<typeof fakePort>) {
@@ -345,5 +359,125 @@ describe('recipient-free one-time invite link (v3 contract)', () => {
 
     await user.click(screen.getByRole('button', { name: /^组织切换器：/ }));
     expect(screen.queryByRole('menuitem', { name: /待处理邀请/ })).toBeNull();
+  });
+
+  it('ignores a stale clipboard copy resolution after regenerating a new invite link', async () => {
+    let inviteCount = 0;
+    const port = fakePort((method) => {
+      if (method === 'org.invite') {
+        inviteCount += 1;
+        const link = `mobe://join#v3.link-${inviteCount}`;
+        return {
+          ...V3_INVITE_RESULT,
+          link,
+          deepLink: link,
+          command: `mobe org join '${link}'`,
+        };
+      }
+      return LIST_TWO_OWNED_ORGS;
+    });
+    const { user } = renderLive(port);
+    let resolveFirstCopy!: () => void;
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockImplementationOnce(
+      () => new Promise<void>((resolve) => {
+        resolveFirstCopy = resolve;
+      }),
+    );
+    try {
+      await openRail(user, '组织');
+      expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeInTheDocument();
+      await openOrgTab(user, '邀请');
+
+      await user.click(screen.getByRole('button', { name: '生成邀请链接' }));
+      expect(await screen.findByText('mobe://join#v3.link-1')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: '复制' }));
+      expect(writeText).toHaveBeenCalledWith('mobe://join#v3.link-1');
+
+      await user.click(screen.getByRole('button', { name: '生成邀请链接' }));
+      expect(await screen.findByText('mobe://join#v3.link-2')).toBeInTheDocument();
+
+      await act(async () => {
+        resolveFirstCopy();
+        await Promise.resolve();
+      });
+      expect(screen.queryByText(/已复制/)).toBeNull();
+    } finally {
+      writeText.mockRestore();
+    }
+  });
+
+  it('formats same-day, next-day, and other-day local expiry and rejects non-RFC3339 expiresAt', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 9, 23, 30, 0));
+      const sameDayIso = new Date(2026, 11, 9, 23, 55, 0).toISOString();
+      const nextDayIso = new Date(2026, 11, 10, 0, 30, 0).toISOString();
+      const otherDayIso = new Date(2026, 11, 12, 9, 15, 0).toISOString();
+
+      const sameDay = await createOrgRequestApiForPort(
+        fakePort(() => ({ ...V3_INVITE_RESULT, expiresAt: sameDayIso })),
+      ).invite('group-mobe-dev');
+      expect(sameDay.expiresAt).toBe('23:55');
+
+      const nextDay = await createOrgRequestApiForPort(
+        fakePort(() => ({ ...V3_INVITE_RESULT, expiresAt: nextDayIso })),
+      ).invite('group-mobe-dev');
+      expect(nextDay.expiresAt).toBe('次日 00:30');
+
+      const otherDay = await createOrgRequestApiForPort(
+        fakePort(() => ({ ...V3_INVITE_RESULT, expiresAt: otherDayIso })),
+      ).invite('group-mobe-dev');
+      expect(otherDay.expiresAt).toBe('12-12 09:15');
+    } finally {
+      vi.useRealTimers();
+    }
+
+    for (const badExpiry of [
+      '2026-11-02',
+      '12345',
+      '2026-11-02T10:30:00',
+      '2026-11-02 10:30:00Z',
+      '2026-02-30T10:30:00Z',
+      'not-a-time',
+    ]) {
+      const err = await createOrgRequestApiForPort(
+        fakePort(() => ({ ...V3_INVITE_RESULT, expiresAt: badExpiry })),
+      )
+        .invite('group-mobe-dev')
+        .then(
+          () => null,
+          (caught: unknown) => caught,
+        );
+      expect(err, badExpiry).toBeInstanceOf(OrgResultShapeError);
+      expect(err, badExpiry).toMatchObject({ code: ORG_RESULT_INVALID, dispatch: 'unknown' });
+    }
+  });
+
+  it('maps ORG_CELL_UNBOUND, ORG_ALREADY_DELETED, and ORG_ACTOR_TIMEOUT invite errors to Chinese copy', async () => {
+    const cases = [
+      ['ORG_CELL_UNBOUND', 'legacy org without an org cell', /旧组织未绑定组织单元/],
+      ['ORG_ALREADY_DELETED', 'the org is already deleted on this home', /组织已在本机删除/],
+      ['ORG_ACTOR_TIMEOUT', 'The organization actor did not finish within the wait budget.', /超时/],
+    ] as const;
+    for (const [code, rawMessage, expectedPattern] of cases) {
+      const port = fakePort(() => {
+        throw new DomainError(code, rawMessage, null, diagnostics('dispatched', 'org.invite'));
+      });
+      const source = createOrgLiveSourceForPort(port);
+      let snap = source.initial;
+      const gateway = source.createGateway({
+        get: () => snap,
+        update: (next) => {
+          snap = next(snap);
+        },
+      });
+      const outcome = await gateway.createInvite('group-mobe-dev');
+      expect(outcome).toMatchObject({ kind: 'failed', code });
+      if (outcome.kind === 'failed') {
+        expect(outcome.message).toMatch(expectedPattern);
+        expect(outcome.message).not.toBe(rawMessage);
+      }
+    }
   });
 });

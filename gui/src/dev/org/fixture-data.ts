@@ -488,7 +488,6 @@ export function ownerSnapshot(): OrgDomainSnapshot {
         orgId: ORG_PARTNER,
         orgName: 'acme-lab',
         observation: false,
-        inviteAccount: 'xu@example.invalid',
       },
       'org-chat-squire-1': {
         code: 'ORG_POLICY_DENIED',

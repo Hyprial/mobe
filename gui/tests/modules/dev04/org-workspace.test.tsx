@@ -110,7 +110,7 @@ describe('组织页：所有者视角', () => {
     expect(within(panel).getByRole('button', { name: '复制加入命令' })).toBeInTheDocument();
     expect(within(panel).queryByText(/邀请码/)).not.toBeInTheDocument();
     expect(within(panel).getByText(/mobe org join/)).toBeInTheDocument();
-    expect(within(panel).getByText(/^1 小时内有效，只能使用一次（\d{2}:\d{2} 前）$/)).toBeInTheDocument();
+    expect(within(panel).getByText(/^1 小时内有效，只能使用一次（(?:次日 |\d{2}-\d{2} )?\d{2}:\d{2} 前）$/)).toBeInTheDocument();
     expect(within(panel).getAllByText(/只私发给被邀请人/)).toHaveLength(1);
   });
 

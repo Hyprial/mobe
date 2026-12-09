@@ -153,10 +153,10 @@ describe('组织开发数据网关（内存）', () => {
     expect(store.get().currentOrgId).toBe(ORG_TEAM);
   });
 
-  it('生成邀请：有效期只给本地时间 hh:mm，“前”由界面拼接', async () => {
+  it('生成邀请：有效期给本地时间（同日 hh:mm，跨日带次日），“前”由界面拼接', async () => {
     const { gateway } = fixture();
     const result = await gateway.createInvite(ORG_TEAM);
-    expect(result.kind === 'ok' && result.value.expiresAt).toMatch(/^\d{2}:\d{2}$/);
+    expect(result.kind === 'ok' && result.value.expiresAt).toMatch(/^(?:次日 )?\d{2}:\d{2}$/);
   });
 
   it('用邀请链接加入：按四步上报进度；过期在第一步失败', async () => {
