@@ -1,0 +1,954 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>mobe · 成员与 Agent 接力</title>
+    <style>
+      :root {
+        --ground: #fff;
+        --side: #f6f7f5;
+        --line: #e9eae7;
+        --fg: #29262f;
+        --muted: #87828e;
+        --accent: #52755c;
+        --bubble: #f4f5f2;
+        --selected: #e9eee8;
+        font-family:
+          Inter,
+          -apple-system,
+          BlinkMacSystemFont,
+          "PingFang SC",
+          "Microsoft YaHei",
+          sans-serif;
+        color: var(--fg);
+        font-size: 14px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--ground);
+      }
+      button,
+      input,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+        border: 0;
+        background: transparent;
+        border-radius: 20px;
+        min-height: 40px;
+        padding: 8px 14px;
+      }
+      button:hover {
+        background: var(--selected);
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 2px solid var(--accent);
+      }
+      button.primary {
+        background: var(--fg);
+        color: white;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      input,
+      textarea {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 12px;
+        background: white;
+        max-width: 100%;
+      }
+      input[type="checkbox"] {
+        width: 18px;
+        height: 18px;
+      }
+      a {
+        color: var(--accent);
+      }
+      .demo {
+        height: 42px;
+        display: flex;
+        gap: 16px;
+        justify-content: center;
+        align-items: center;
+        background: #f3f5f1;
+        font-size: 12px;
+        border-bottom: 1px solid var(--line);
+      }
+      .app {
+        height: calc(100dvh - 42px);
+        display: grid;
+        grid-template-columns: 248px 1fr;
+      }
+      .side {
+        background: var(--side);
+        padding: 28px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        min-width: 0;
+        border-right: 1px solid var(--line);
+      }
+      .brand {
+        font-size: 25px;
+        letter-spacing: -1px;
+        font-weight: 650;
+        margin: 0 12px 15px;
+      }
+      .account {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .avatar {
+        display: inline-flex;
+        width: 36px;
+        height: 36px;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        background: #e899b7;
+        color: white;
+        border-radius: 50%;
+        font-weight: 600;
+      }
+      .avatar.research {
+        background: #ae8de1;
+        border-radius: 13px;
+      }
+      .avatar.code {
+        background: #d7a36f;
+        border-radius: 13px;
+      }
+      .avatar.zhou {
+        background: #89a7d4;
+      }
+      .sub {
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.6;
+      }
+      .room {
+        background: var(--selected);
+        text-align: left;
+        border-radius: 12px;
+        width: 100%;
+        padding: 15px;
+      }
+      .side footer {
+        margin-top: auto;
+      }
+      .main {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        overflow: hidden;
+      }
+      .header {
+        height: 86px;
+        border-bottom: 1px solid var(--line);
+        padding: 18px 32px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .header h1 {
+        font-size: 18px;
+        margin: 0 0 4px;
+        font-weight: 600;
+      }
+      .header .actions {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .body {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 255px;
+        min-height: 0;
+        flex: 1;
+      }
+      .conversation {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+      }
+      .messages {
+        overflow: auto;
+        padding: 32px 40px;
+        flex: 1;
+      }
+      .message {
+        display: flex;
+        gap: 12px;
+        max-width: 850px;
+        margin: 0 auto 26px;
+        scroll-margin: 28px;
+      }
+      .message .content {
+        min-width: 0;
+        flex: 1;
+      }
+      .message .author {
+        font-size: 12px;
+        color: var(--muted);
+        margin: 0 0 7px;
+      }
+      .message p {
+        line-height: 1.85;
+        margin: 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .message.mine .bubble {
+        background: #eaf0e8;
+      }
+      .bubble {
+        background: var(--bubble);
+        border-radius: 4px 17px 17px 17px;
+        padding: 14px 18px;
+      }
+      .quote {
+        display: block;
+        text-align: left;
+        border-radius: 10px;
+        border-left: 3px solid #b4c6b4;
+        background: #ffffffa6;
+        margin-bottom: 12px;
+        max-width: 100%;
+        font-size: 12px;
+        line-height: 1.6;
+        white-space: pre-wrap;
+      }
+      .quote strong {
+        display: block;
+        color: var(--accent);
+      }
+      .quote-action {
+        font-size: 12px;
+        color: var(--muted);
+        padding-left: 0;
+      }
+      .evidence {
+        margin-top: 9px;
+      }
+      .composer-wrap {
+        padding: 15px 32px 24px;
+        border-top: 1px solid var(--line);
+      }
+      .composer {
+        display: flex;
+        align-items: flex-end;
+        border-radius: 22px;
+        background: var(--side);
+        padding: 6px 8px 6px 16px;
+        gap: 8px;
+        border: 1px solid var(--line);
+      }
+      .composer textarea {
+        border: 0;
+        background: transparent;
+        resize: none;
+        flex: 1;
+        min-width: 0;
+        height: 58px;
+        padding: 10px 0;
+      }
+      .members {
+        border-left: 1px solid var(--line);
+        padding: 24px 18px;
+        overflow: auto;
+      }
+      .members h2 {
+        font-size: 14px;
+        margin: 0 0 22px;
+      }
+      .member {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 19px;
+        align-items: center;
+      }
+      .empty {
+        max-width: 520px;
+        margin: auto;
+        padding: 36px;
+        text-align: center;
+        line-height: 1.8;
+      }
+      .empty h2 {
+        font-size: 23px;
+      }
+      .empty button {
+        margin: 8px;
+      }
+      .note {
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.7;
+      }
+      .record {
+        font-size: 12px;
+        line-height: 1.7;
+        color: var(--muted);
+        padding: 12px 0;
+        border-top: 1px solid var(--line);
+      }
+      .hint {
+        padding: 12px;
+        background: #f0f4ee;
+        border-radius: 10px;
+        margin-bottom: 14px;
+        font-size: 12px;
+        line-height: 1.7;
+      }
+      .selected-quote {
+        display: flex;
+        gap: 10px;
+        justify-content: space-between;
+        padding: 10px 14px;
+        background: var(--selected);
+        border-radius: 12px;
+        font-size: 12px;
+        line-height: 1.6;
+        margin-bottom: 10px;
+      }
+      .flash {
+        position: fixed;
+        bottom: 20px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: var(--fg);
+        color: white;
+        padding: 12px 20px;
+        border-radius: 18px;
+        z-index: 100;
+        max-width: 90vw;
+      }
+      .highlight {
+        outline: 2px solid #b2c9af;
+        outline-offset: 5px;
+        border-radius: 12px;
+      }
+      dialog {
+        border: 0;
+        border-radius: 22px;
+        padding: 26px;
+        width: min(520px, calc(100vw - 28px));
+        box-shadow: 0 18px 60px #0003;
+        color: var(--fg);
+      }
+      dialog::backdrop {
+        background: #20202033;
+      }
+      dialog h2 {
+        margin: 0 0 18px;
+        font-size: 20px;
+      }
+      dialog label {
+        display: block;
+        line-height: 1.6;
+        margin: 14px 0;
+      }
+      dialog input:not([type="checkbox"]) {
+        display: block;
+        width: 100%;
+        margin-top: 6px;
+      }
+      .dialog-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 20px;
+      }
+      .mobile-back {
+        display: none;
+      }
+      @media (max-width: 800px) {
+        .app {
+          grid-template-columns: 1fr;
+        }
+        .side {
+          display: none;
+        }
+        .header {
+          height: auto;
+          min-height: 90px;
+          padding: 16px;
+        }
+        .header .actions {
+          justify-content: flex-end;
+        }
+        .body {
+          grid-template-columns: 1fr;
+        }
+        .members {
+          display: none;
+        }
+        .members.mobile-open {
+          display: block;
+          position: fixed;
+          inset: 132px 0 0;
+          background: white;
+          z-index: 20;
+          border: 0;
+          padding: 24px;
+        }
+        .messages {
+          padding: 24px 16px;
+        }
+        .composer-wrap {
+          padding: 12px;
+        }
+        .demo {
+          gap: 8px;
+          font-size: 11px;
+        }
+        .message {
+          gap: 8px;
+        }
+        .bubble {
+          padding: 12px;
+        }
+        .mobile-back {
+          display: block;
+        }
+        .sub {
+          overflow-wrap: anywhere;
+        }
+        .header h1 {
+          font-size: 16px;
+        }
+        .header button {
+          padding: 7px 10px;
+        }
+        .empty {
+          padding: 20px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="demo">
+      <span>原型演示 · 本机模拟</span
+      ><span>Q1 最小上下文 · Q3 管理员批准（演示提案）</span>
+    </div>
+    <div data-handoff-app class="app"></div>
+    <dialog></dialog>
+    <script>
+      const KEY = "mobe-film7-member-agent:v1:" + location.pathname;
+      const viewer =
+        new URLSearchParams(location.search).get("viewer") === "zhou"
+          ? "zhou"
+          : "alice";
+      const people = {
+        alice: {
+          name: "Alice",
+          device: "Alice 的 MacBook",
+          role: "组织创建者",
+        },
+        zhou: { name: "小周", device: "小周的 Mac mini", role: "成员" },
+        research: {
+          name: "Research",
+          owner: "alice",
+          id: "research-alice",
+          device: "Alice 的 MacBook",
+        },
+        code: {
+          name: "Code",
+          owner: "zhou",
+          id: "code-zhou",
+          device: "小周的 Mac mini",
+        },
+      };
+      const empty = () => ({
+        version: 1,
+        org: null,
+        group: null,
+        orgMembers: [],
+        members: [],
+        invite: null,
+        request: null,
+        messages: [],
+        records: [],
+        deliveries: [],
+      });
+      let data = read(),
+        quoteId = null,
+        mobileMembers = false,
+        draft = "",
+        dialogKind = null,
+        busy = false;
+      function read() {
+        try {
+          const d = JSON.parse(localStorage.getItem(KEY));
+          return d?.version === 1 ? d : empty();
+        } catch {
+          return empty();
+        }
+      }
+      const esc = (s) =>
+        String(s ?? "").replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[c],
+        );
+      const uid = (p) => p + "-" + crypto.randomUUID();
+      const inGroup = () => data.members.includes(viewer);
+      const admin = () => viewer === "alice" && data.org?.owner === viewer;
+      function save(next) {
+        try {
+          localStorage.setItem(KEY, JSON.stringify(next));
+          data = next;
+          channel?.postMessage("changed");
+          render();
+          return true;
+        } catch {
+          flash("本机保存失败。请保留当前页面。");
+          return false;
+        }
+      }
+      let channel;
+      try {
+        channel = new BroadcastChannel("mobe-film7-" + location.pathname);
+        channel.onmessage = sync;
+      } catch {}
+      function sync() {
+        const next = read();
+        if (JSON.stringify(next) !== JSON.stringify(data)) {
+          data = next;
+          if (!inGroup()) quoteId = null;
+          render();
+        }
+      }
+      addEventListener("storage", sync);
+      setInterval(sync, 450);
+      function flash(text) {
+        document.querySelector(".flash")?.remove();
+        const n = document.createElement("div");
+        n.className = "flash";
+        n.textContent = text;
+        document.body.append(n);
+        setTimeout(() => n.remove(), 3000);
+      }
+      function avatar(id) {
+        const p = people[id];
+        return `<span class="avatar ${id}">${p?.name.slice(0, 1) || "群"}</span>`;
+      }
+      function member(id) {
+        let key =
+            id === "research-alice"
+              ? "research"
+              : id === "code-zhou"
+                ? "code"
+                : id,
+          p = people[key];
+        return `<div class="member" data-member-id="${esc(id)}">${avatar(key)}<div><div>${esc(p.name)}${p.owner ? " · " + esc(people[p.owner].name) + " 的 Agent" : ""}</div><div class="sub">${esc(p.device)}${p.owner ? ' · <button data-profile="' + key + '" style="padding:0;min-height:28px;color:var(--accent)">查看资料</button>' : ""}</div></div></div>`;
+      }
+      function render() {
+        const root = document.querySelector("[data-handoff-app]"),
+          previousScroll = root.querySelector(".messages"),
+          scrollTop = previousScroll?.scrollTop || 0,
+          atBottom =
+            !previousScroll ||
+            previousScroll.scrollHeight -
+              previousScroll.clientHeight -
+              scrollTop <
+              40;
+        const focused = document.activeElement?.matches("[data-composer]");
+        const pos = focused ? document.activeElement.selectionStart : null;
+        const orgMember = data.orgMembers.includes(viewer),
+          g = inGroup();
+        root.innerHTML = `<aside class="side"><div class="brand">mobe</div><div class="account">${avatar(viewer)}<div>${people[viewer].name}<div class="sub">${people[viewer].role} · 独立演示账号</div></div></div><div class="sub">${esc(data.org?.name || "还没有组织")}</div>${data.group && g ? '<button class="room">◌　' + esc(data.group.name) + '<div class="sub">群聊 · ' + data.members.length + " 位成员</div></button>" : ""}<div class="sub">个人 Agent</div>${member(viewer === "alice" ? "research-alice" : "code-zhou")}<footer><a href="?viewer=${viewer === "alice" ? "zhou" : "alice"}" target="_blank">打开${viewer === "alice" ? "小周" : "Alice"}账号</a><button data-action="reset">重置演示</button></footer></aside><main class="main"><header class="header"><div><h1>${esc(data.group && g ? data.group.name : "mobe")}</h1><div class="sub">${people[viewer].name} · ${esc(data.org?.name || "个人账号")}${g ? " · " + data.members.length + " 位群成员" : ""}</div></div><div class="actions"><button class="mobile-back" data-action="reset">重置演示</button>${admin() ? '<button data-action="invite">邀请组织成员</button>' : ""}${data.group && g ? '<button data-action="members">群成员</button>' : ""}</div></header>${!data.org ? `<div class="empty"><h2>从一个团队开始</h2><p>创建组织后，建群并带入自己的 Agent。</p>${viewer === "alice" ? '<button class="primary" data-action="create-org">创建组织</button>' : "<p>请 Alice 创建组织并发送组织邀请。</p>"}<p class="note">Alice 和小周各使用独立演示身份。</p></div>` : !orgMember ? `<div class="empty"><h2>${esc(data.org.name)} 的组织邀请</h2><p>Alice 邀请小周加入组织。</p>${data.invite && new URLSearchParams(location.search).get("invite") === data.invite ? '<button class="primary" data-action="join-org">加入组织</button>' : "<p>请用 Alice 发出的有效组织邀请链接打开。</p>"}<p class="note">加入组织不会自动加入群聊。</p></div>` : !data.group ? `<div class="empty"><h2>组织已创建</h2><p>${esc(data.org.name)} · ${data.orgMembers.map((k) => people[k].name).join("、")}</p>${admin() ? '<button class="primary" data-action="create-group">创建群聊</button>' : "<p>等待 Alice 创建群聊并添加成员。</p>"}</div>` : !g ? `<div class="empty"><h2>已加入 ${esc(data.org.name)}</h2><p>组织成员已保存。等待 Alice 添加到设计评审群。</p><p class="note">群历史在入群后才可查看。</p></div>` : `<div class="body"><section class="conversation"><div class="messages">${data.messages.length ? data.messages.map(message).join("") : '<div class="empty"><h2>设计评审，从这里开始</h2><p>在群内提及 Research，发来本次架构问题。</p><p class="note">Research · Alice 的 Agent<br>本机规则模拟，不是真实模型。</p></div>'}</div><div class="composer-wrap">${quoteId ? `<div class="selected-quote"><span>引用 ${esc(people[data.messages.find((m) => m.id === quoteId)?.author]?.name)} 的原回答<br>${esc(data.messages.find((m) => m.id === quoteId)?.text)}</span><button data-action="cancel-quote" aria-label="取消引用">×</button></div>` : ""}<form class="composer"><textarea data-composer aria-label="发消息" placeholder="发消息，@Research 或 @Code">${esc(draft)}</textarea><button type="submit" class="primary">发送</button></form><div class="note">本机模拟回答 · Q1 仅交付所选消息与本次请求。</div></div></section><aside class="members ${mobileMembers ? "mobile-open" : ""}"><button class="mobile-back" data-action="members">关闭成员面板</button><h2>群成员 · ${data.members.length}</h2>${data.members.map(member).join("")}${admin() && data.orgMembers.includes("zhou") && !data.members.includes("zhou") ? '<button class="primary" data-action="add-zhou">添加小周到群</button>' : ""}${viewer === "zhou" && !data.members.includes("code-zhou") ? '<button class="primary" data-action="request-code">申请带入 Code</button>' : ""}${admin() && data.request?.status === "pending" ? '<div class="hint">小周申请带入 Code · 小周的 Agent<br>Q3：由群管理员批准（演示提案）</div><button class="primary" data-action="approve-code">批准 Code 入群</button>' : ""}${data.request && viewer === "zhou" ? '<div class="note">Code 入群申请：' + (data.request.status === "approved" ? "Alice 已批准" : "等待 Alice 批准") + "</div>" : ""}<h2 style="margin-top:28px">组织成员</h2>${data.orgMembers.map(member).join("")}<h2 style="margin-top:28px">添加记录</h2>${data.records.map((r) => '<div class="record">' + esc(r) + "</div>").join("")}</aside></div>`}</main>`;
+        const scroll=root.querySelector(".messages");if(scroll)scroll.scrollTop=atBottom?scroll.scrollHeight:scrollTop;
+        root
+          .querySelectorAll("[data-action]")
+          .forEach((b) => (b.onclick = () => dispatch(b.dataset.action)));
+        root
+          .querySelectorAll("[data-profile]")
+          .forEach((b) => (b.onclick = () => profile(b.dataset.profile)));
+        root.querySelectorAll("[data-quote]").forEach(
+          (b) =>
+            (b.onclick = () => {
+              quoteId = b.dataset.quote;
+              render();
+              root.querySelector("[data-composer]")?.focus();
+            }),
+        );
+        root.querySelectorAll("[data-open-quote]").forEach(
+          (b) =>
+            (b.onclick = () => {
+              const node = root.querySelector(
+                '[data-message-id="' + CSS.escape(b.dataset.openQuote) + '"]',
+              );
+              node?.scrollIntoView({ block: "center" });
+              node?.classList.add("highlight");
+              setTimeout(() => node?.classList.remove("highlight"), 2200);
+            }),
+        );
+        const composer = root.querySelector("[data-composer]");
+        if (composer) {
+          composer.oninput = (e) => (draft = e.target.value);
+          root.querySelector("form").onsubmit = (e) => {
+            e.preventDefault();
+            send();
+          };
+          composer.onkeydown = (e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+              e.preventDefault();
+              send();
+            }
+          };
+          if (focused) {
+            composer.focus();
+            composer.setSelectionRange(pos, pos);
+          }
+        }
+      }
+      function message(m) {
+        const p = people[m.author];
+        const source =
+          m.quoteId && data.messages.find((x) => x.id === m.quoteId);
+        return `<article class="message ${m.author === viewer ? "mine" : ""}" data-message-id="${esc(m.id)}" data-author="${esc(m.author)}">${avatar(m.author)}<div class="content"><div class="author">${esc(p.name)}${p.owner ? " · " + esc(people[p.owner].name) + " 的 Agent" : ""}${p.device ? " · " + esc(p.device) : ""}</div><div class="bubble">${source ? `<button class="quote" data-quote-id="${esc(source.id)}" data-open-quote="${esc(source.id)}"><strong>${esc(people[source.author].name)} · 原回答</strong>${esc(source.text)}</button>` : ""}<p>${esc(m.text)}</p></div>${m.author === "research" ? '<button class="quote-action" data-quote="' + esc(m.id) + '">引用这条回答</button>' : ""}${m.author === "code" ? '<details class="evidence"><summary class="sub">本次授权上下文 · Q1 演示提案</summary><p class="note">只读取所选回答和本次请求。其他历史未传入。</p><div class="sub">来源消息：' + esc(m.quoteId) + "</div></details>" : ""}</div></article>`;
+      }
+      const dialog = document.querySelector("dialog");
+      function modal(title, body, action, label) {
+        dialogKind = action;
+        dialog.innerHTML =
+          "<h2>" +
+          esc(title) +
+          "</h2>" +
+          body +
+          '<div class="dialog-actions"><button data-close>关闭</button>' +
+          (action
+            ? '<button class="primary" data-confirm>' + esc(label) + "</button>"
+            : "") +
+          "</div>";
+        dialog.querySelector("[data-close]").onclick = () => dialog.close();
+        if (action)
+          dialog.querySelector("[data-confirm]").onclick = () =>
+            confirmAction(action);
+        dialog.showModal();
+      }
+      function profile(key) {
+        const p = people[key];
+        modal(
+          p.name + " · " + people[p.owner].name + " 的 Agent",
+          "<p>所有者：" +
+            people[p.owner].name +
+            "</p><p>运行设备：" +
+            p.device +
+            "</p><p>Agent 标识：" +
+            p.id +
+            '</p><p class="note">本机规则模拟，未连接实际设备。</p>',
+        );
+      }
+      function denied() {
+        flash("当前账号没有这项管理权限。");
+        return { ok: false };
+      }
+      function dispatch(action) {
+        sync();
+        if (action === "reset")
+          return modal(
+            "重置本机演示？",
+            "<p>组织、群、申请和模拟消息将清空。</p>",
+            "reset",
+            "确认重置",
+          );
+        if (action === "members") {
+          mobileMembers = !mobileMembers;
+          render();
+          return;
+        }
+        if (
+          [
+            "create-org",
+            "create-group",
+            "invite",
+            "add-zhou",
+            "approve-code",
+          ].includes(action) &&
+          viewer !== "alice"
+        )
+          return denied();
+        if (action === "create-org")
+          return modal(
+            "创建组织",
+            '<label>组织名称<input aria-label="组织名称" value="Acme" maxlength="60"></label>',
+            "create-org",
+            "确认创建",
+          );
+        if (action === "create-group" && admin() && !data.group)
+          return modal(
+            "创建群聊",
+            '<label>群聊名称<input aria-label="群聊名称" value="设计评审群" maxlength="60"></label><label><input type="checkbox" aria-label="Research · Alice 的 Agent" checked> Research · Alice 的 Agent</label><p class="note">运行设备：Alice 的 MacBook</p>',
+            "create-group",
+            "确认建群",
+          );
+        if (action === "invite" && admin()) {
+          if (!data.invite) {
+            const n = structuredClone(data);
+            n.invite = uid("org-invite");
+            save(n);
+          }
+          const url = new URL(location.href);
+          url.search = "?viewer=zhou&invite=" + encodeURIComponent(data.invite);
+          return modal(
+            "邀请小周加入组织",
+            '<label>组织邀请链接<input aria-label="组织邀请链接" readonly value="' +
+              esc(url.href) +
+              '"></label><a href="' +
+              esc(url.href) +
+              '" target="_blank">打开小周邀请</a><p class="note">只在本机同浏览器演示，不连接真实组织。</p>',
+          );
+        }
+        if (action === "join-org") {
+          if (
+            viewer !== "zhou" ||
+            !data.org ||
+            !data.invite ||
+            new URLSearchParams(location.search).get("invite") !== data.invite
+          )
+            return denied();
+          const n = structuredClone(data);
+          if (!n.orgMembers.includes("zhou")) {
+            n.orgMembers.push("zhou");
+            n.records.push("小周接受 Alice 的组织邀请，加入 " + n.org.name);
+          }
+          save(n);
+          return { ok: true };
+        }
+        if (action === "add-zhou") {
+          if (!admin() || !data.group || !data.orgMembers.includes("zhou"))
+            return denied();
+          const n = structuredClone(data);
+          if (!n.members.includes("zhou")) {
+            n.members.push("zhou");
+            n.records.push("Alice 把小周添加到 " + n.group.name);
+          }
+          save(n);
+          return { ok: true };
+        }
+        if (action === "request-code") {
+          if (
+            viewer !== "zhou" ||
+            !inGroup() ||
+            data.members.includes("code-zhou")
+          )
+            return denied();
+          return modal(
+            "申请带入自己的 Code",
+            member("code-zhou") +
+              '<p>申请人：小周<br>批准人：Alice</p><p class="note">Q3 管理员批准，为演示提案。入群不授予全部历史读取权。</p>',
+            "request-code",
+            "提交申请",
+          );
+        }
+        if (action === "approve-code") {
+          if (
+            !admin() ||
+            data.request?.status !== "pending" ||
+            !data.members.includes("zhou")
+          )
+            return denied();
+          const n = structuredClone(data);
+          n.request.status = "approved";
+          n.request.approvedBy = viewer;
+          if (!n.members.includes("code-zhou")) n.members.push("code-zhou");
+          n.records.push(
+            "小周申请，Alice 批准把 Code · 小周的 Agent 添加到 " + n.group.name,
+          );
+          save(n);
+          return { ok: true };
+        }
+        if (action === "cancel-quote") {
+          quoteId = null;
+          render();
+          return;
+        }
+        return { ok: false };
+      }
+      function confirmAction(action) {
+        sync();
+        if (action === "reset") {
+          try {
+            localStorage.removeItem(KEY);
+            data = empty();
+            draft = "";
+            quoteId = null;
+            dialog.close();
+            channel?.postMessage("changed");
+            render();
+          } catch {
+            flash("重置失败。请检查本机存储。");
+          }
+          return;
+        }
+        if (action === "create-org") {
+          if (viewer !== "alice" || data.org) return denied();
+          const name = dialog.querySelector("input").value.trim();
+          if (!name) return;
+          const n = empty();
+          n.org = { id: uid("org"), name, owner: viewer };
+          n.orgMembers = ["alice"];
+          if (save(n)) {
+            dialog.close();
+            flash("组织已创建。");
+          }
+          return;
+        }
+        if (action === "create-group") {
+          if (!admin() || data.group) return denied();
+          const name = dialog.querySelector("input").value.trim();
+          if (!name) return;
+          const n = structuredClone(data);
+          n.group = { id: uid("group"), name };
+          n.members = ["alice"];
+          if (dialog.querySelector("[type=checkbox]").checked) {
+            n.members.push("research-alice");
+            n.records.push("Alice 把 Research · Alice 的 Agent 添加到 " + name);
+          }
+          if (save(n)) {
+            dialog.close();
+            flash("群聊已创建。");
+          }
+          return;
+        }
+        if (action === "request-code") {
+          if (
+            viewer !== "zhou" ||
+            !inGroup() ||
+            data.members.includes("code-zhou")
+          )
+            return denied();
+          const n = structuredClone(data);
+          if (!n.request)
+            n.request = {
+              id: uid("request"),
+              agentId: "code-zhou",
+              owner: "zhou",
+              requestedBy: viewer,
+              status: "pending",
+            };
+          if (save(n)) {
+            dialog.close();
+            flash("申请已提交，等待 Alice 批准。");
+          }
+        }
+      }
+      function research(question) {
+        const memory = /内存|memory/i.test(question),
+          onlyMemory = /只允许内存|仅.*内存|不能.*持久|不要.*数据库/.test(
+            question,
+          ),
+          vector = /向量|检索|RAG/i.test(question);
+        return onlyMemory
+          ? "方案：只使用进程内 Map 保存各 Agent 的 memory；共享 blackboard 也放内存。重启后会丢失，不引入数据库。"
+          : vector
+            ? "方案：为本次检索需求保留各 Agent 的独立记忆，共享 blackboard 保存引用索引，并增加向量检索。先验证召回率，再扩展容量。"
+            : memory
+              ? "方案：各 Agent 保留自己的 memory，通过共享 blackboard 交换结果。小团队先用 Postgres 一张表，记录来源、版本和更新时间。"
+              : "针对“" +
+                question.replace(/@Research\s*/g, "") +
+                "”：先拆分目标、约束与验证标准；各 Agent 独立处理，共享 blackboard 记录交付结果。未指定存储条件，先比较持久化与内存方案。";
+      }
+      function estimate(source) {
+        if (/只使用进程内|只允许内存/.test(source.text))
+          return "只需进程内 Map 和内存 blackboard，模拟估算 1 天。无需数据库迁移，但要验证重启丢失和并发更新。";
+        if (/向量/.test(source.text))
+          return "该方案包含向量检索与召回验证，模拟估算 4 天。索引、检索测试和共享引用比单表方案多 2 天。";
+        if (/Postgres/.test(source.text))
+          return "共享 blackboard 用 Postgres 一张表，模拟估算 2 天。包含表结构、来源版本字段与并发更新测试。";
+        return "原回答没有明确存储条件，暂不能给工期。请在 Research 方案中确认持久化或内存约束。";
+      }
+      function send() {
+        sync();
+        if (busy || !inGroup()) return denied();
+        const text = draft.trim();
+        if (!text) return;
+        busy = true;
+        const n = structuredClone(data),
+          request = { id: uid("message"), author: viewer, text, quoteId };
+        const source = quoteId && data.messages.find((m) => m.id === quoteId);
+        if (
+          /@Code\b/.test(text) &&
+          (!data.members.includes("code-zhou") ||
+            !source ||
+            source.author !== "research")
+        ) {
+          busy = false;
+          flash("请先由 Alice 批准 Code 入群，再引用 Research 的原回答。");
+          return;
+        }
+        n.messages.push(request);
+        if (/@Research\b/.test(text) && data.members.includes("research-alice"))
+          n.messages.push({
+            id: uid("message"),
+            author: "research",
+            agentId: "research-alice",
+            text: research(text),
+            requestId: request.id,
+          });
+        if (/@Code\b/.test(text)) {
+          const result = {
+            id: uid("message"),
+            author: "code",
+            agentId: "code-zhou",
+            text: estimate(source),
+            quoteId: source.id,
+            requestId: request.id,
+          };
+          n.messages.push(result);
+          n.deliveries.push({
+            id: uid("delivery"),
+            agentId: "code-zhou",
+            ownerId: "zhou",
+            deviceId: "zhou-mini",
+            context: [{ id: source.id, text: source.text }],
+            request: { id: request.id, text },
+            resultId: result.id,
+          });
+        }
+        if (save(n)) {
+          draft = "";
+          quoteId = null;
+          render();
+          document.querySelector(".messages").scrollTop =
+            document.querySelector(".messages").scrollHeight;
+        }
+        busy = false;
+      }
+      window.HandoffDemo = Object.freeze({
+        snapshot: () => {
+          const value = structuredClone(data);
+          if (!inGroup()) {
+            value.messages = [];
+            value.deliveries = [];
+          }
+          return value;
+        },
+        attempt: (action) => dispatch(action),
+      });
+      render();
+    </script>
+  </body>
+</html>

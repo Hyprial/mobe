@@ -1,6 +1,6 @@
 schema_version: 1
 journey: 小周用上 Alice 的 Research，再带自己的 Code 接力
-status: 设计与验收脚本已拟定，跨账号旅程待实测。
+status: J01–J04 已有双角色本机演示原型。真实账号与设备间的联测待完成。
 baseline:
   pull_request: 272
   commit: c0609ca22e863b2904820e8acef7d8cd62d3ad76
@@ -103,7 +103,10 @@ permission_cases:
 film:
   number: 7
   title: 小周带自己的 Code 接过 Alice 的 Research
-  status: 待录
+  status: 原型待体验。确认后录制。
+  preview: recording/member-agent-handoff/preview.html
+  browser_test: recording/member-agent-handoff/handoff.test.cjs
+  preview_rules: 小周显式引用 Research 的回答，Alice 批准 Code 入群。两项均为演示提案。
   chapters:
     - title: 第一次拿到同事 Agent 的交付
       shots: [J01, J02]
