@@ -1,0 +1,172 @@
+/*
+ * Decision record (GUI rework P4 layer A, 2026-12-09): the provider Key page. Colours, spacing and type come
+ * only from `--ui-*` tokens.
+ */
+.model-providers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+  max-width: var(--ui-measure-wide);
+}
+
+.model-providers__intro {
+  margin: 0;
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-sm);
+  line-height: var(--ui-leading-relaxed);
+}
+
+.model-providers__toolbar {
+  display: flex;
+  gap: var(--ui-space-2);
+}
+
+.model-providers__list,
+.model-provider__credentials {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.model-providers__list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+  overflow: hidden;
+}
+
+.model-provider + .model-provider {
+  border-top: 1px solid var(--ui-border);
+}
+
+.model-provider__head {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--ui-space-3);
+  width: 100%;
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink-1);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.model-provider__head:hover {
+  background: var(--ui-surface-hover);
+}
+
+.model-provider__head:focus-visible {
+  outline: var(--ui-focus-width) solid var(--ui-focus);
+  outline-offset: calc(-1 * var(--ui-focus-width));
+}
+
+.model-provider__initial {
+  display: inline-grid;
+  place-items: center;
+  width: var(--ui-control-height-sm);
+  height: var(--ui-control-height-sm);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-accent-wash);
+  color: var(--ui-accent);
+  font-weight: var(--ui-weight-semibold);
+}
+
+.model-provider__name {
+  font-weight: var(--ui-weight-medium);
+}
+
+.model-provider__summary,
+.model-credential__kind,
+.model-credential__state {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-sm);
+}
+
+.model-provider__credentials {
+  padding: 0 var(--ui-space-4) var(--ui-space-3);
+}
+
+.model-credential {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-2) 0;
+}
+
+.model-credential__id {
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-sm);
+  overflow-wrap: anywhere;
+}
+
+.model-add,
+.model-login,
+.model-remove {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+.model-add__keep {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  font-size: var(--ui-text-sm);
+}
+
+.model-add__hint,
+.model-login__hint,
+.model-login__status {
+  margin: 0;
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-sm);
+}
+
+.model-dialog__error {
+  margin: 0;
+  color: var(--ui-danger-ink);
+  font-size: var(--ui-text-sm);
+}
+
+.model-remove__impact {
+  margin: 0;
+  color: var(--ui-ink-2);
+}
+
+.model-login__code {
+  margin: 0;
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-3xl);
+  letter-spacing: var(--ui-tracking-wide);
+  text-align: center;
+  color: var(--ui-ink-1);
+}
+
+.model-login__links {
+  display: flex;
+  justify-content: center;
+  gap: var(--ui-space-3);
+  align-items: center;
+}
+
+.model-login__open {
+  color: var(--ui-accent);
+}
+
+.model-login__callback summary {
+  cursor: pointer;
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-sm);
+}
+
+.model-login__callback[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
