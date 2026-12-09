@@ -5,8 +5,10 @@
  *   answer (an unknown write, a group a user left), a test wraps one adapter method and states which.
  * - The shell's effects are recorded, not performed: navigation, toasts and unavailable notices.
  * - Every model the hook renders is kept in `renders`, so a test can check a frame that a later effect replaced.
+ * - `holdBack` holds a wrapped adapter method until the test opens it, so a test can change the list, the
+ *   organisation or the route while a request is out and then let the old answer arrive.
  */
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { expect, vi } from 'vitest';
 import { createGroupPostApiFromClient } from '../../../../src/features/chat-channels';
 import { createFeedApiFromClient, type FeedApi } from '../../../../src/features/feed/impl/daemon-api/feed-api';
@@ -41,6 +43,20 @@ export function shellEffects() {
     toast: vi.fn(),
     notifyUnavailable: vi.fn(),
   };
+}
+
+/** A gate a wrapped adapter method waits on; `open` lets it through and lets the answer's effects run. */
+export function holdBack() {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const open = async () => {
+    await act(async () => {
+      release();
+      await gate;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+  };
+  return { gate, open };
 }
 
 export type HarnessProps = Partial<FeedControllerInput>;

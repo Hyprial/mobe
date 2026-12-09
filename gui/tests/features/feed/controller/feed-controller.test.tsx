@@ -6,7 +6,7 @@ import { act, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FEED_COPY } from '../../../../src/features/feed';
 import type { FeedApi } from '../../../../src/features/feed/impl/daemon-api/feed-api';
-import { DESIGN, DESIGN_NEXT, RELEASE, RELEASE_REF, renderFeed } from './feed-harness';
+import { DESIGN, DESIGN_NEXT, RELEASE, RELEASE_REF, holdBack, renderFeed } from './feed-harness';
 
 afterEach(() => vi.useRealTimers());
 
@@ -89,12 +89,83 @@ describe('like and save', () => {
     expect(view.current().model.cards.find((card) => card.postId === DESIGN)?.liked).toBe(false);
   });
 
-  it('removes only the unliked card from 我赞过的', async () => {
+  it('removes the unliked card from 我赞过的 and shows the filtered empty state once none is left', async () => {
     const view = await renderFeed({}, { route: { filter: { kind: 'liked' } } });
     await view.settled();
     expect(view.current().model.cards.map((card) => card.postId)).toEqual([RELEASE]);
     act(() => view.current().actions.onToggleLike?.(RELEASE));
-    await waitFor(() => expect(view.current().model.cards).toEqual([]));
+    await waitFor(() => expect(view.current().model.status).toBe('empty'));
+    expect(view.current().model).toMatchObject({ cards: [], header: { filtered: true } });
+  });
+
+  it('shows the filtered empty state when the last liked post turns out to be gone (no example answers an unlike with an unknown result, so setLiked is wrapped to unknown)', async () => {
+    const view = await renderFeed(
+      { selection: { scenario: 'success', cases: { 'feed.get': 'unknown-post' } }, wrap: (api): FeedApi => ({ ...api, setLiked: async () => ({ status: 'unknown' }) }) },
+      { route: { filter: { kind: 'liked' } } },
+    );
+    await view.settled();
+    act(() => view.current().actions.onToggleLike?.(RELEASE));
+    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.postUnavailable));
+    expect(view.current().model).toMatchObject({ status: 'empty', cards: [] });
+  });
+
+  it('keeps a post in 全部 when an unlike sent from 我赞过的 is answered after the switch (feed.like.set is held until then)', async () => {
+    const held = holdBack();
+    const view = await renderFeed(
+      { wrap: (api): FeedApi => ({ ...api, setLiked: async (postId, liked) => { await held.gate; return api.setLiked(postId, liked); } }) },
+      { route: { filter: { kind: 'liked' } } },
+    );
+    await view.settled();
+    act(() => view.current().actions.onToggleLike?.(RELEASE));
+    view.rerender({ route: {} });
+    await waitFor(() => expect(view.current().model.cards.map((card) => card.postId)).toEqual([DESIGN_NEXT, RELEASE, DESIGN]));
+    const header = view.current().model.header;
+    await held.open();
+    await waitFor(() => expect(view.current().model.cards.find((card) => card.postId === RELEASE)?.liked).toBe(false));
+    expect(view.current().model.cards.map((card) => card.postId)).toEqual([DESIGN_NEXT, RELEASE, DESIGN]);
+    expect(view.current().model).toMatchObject({ status: 'ready', header });
+  });
+});
+
+describe('加载更多 (no example has a second page, so feed.list is wrapped: the full list’s first page gets a cursor)', () => {
+  const paged = (nextPage: (api: FeedApi) => ReturnType<FeedApi['list']>) => (api: FeedApi): FeedApi => ({
+    ...api,
+    list: async (params) => {
+      if (params.cursor !== undefined) return nextPage(api);
+      const outcome = await api.list(params);
+      return outcome.status === 'ok' && params.list === 'all' && params.tag === undefined
+        ? { ...outcome, value: { ...outcome.value, nextCursor: 'c.next' } }
+        : outcome;
+    },
+  });
+
+  it('drops a page answered after another list was chosen', async () => {
+    const held = holdBack();
+    const view = await renderFeed({ wrap: paged(async (api) => { await held.gate; return api.list({ list: 'all', limit: 20 }); }) });
+    await view.settled();
+    expect(view.current().model.hasMore).toBe(true);
+    act(() => view.current().actions.onLoadMore?.());
+    view.rerender({ route: { filter: { kind: 'liked' } } });
+    await view.settled();
+    await held.open();
+    expect(view.current().model.cards.map((card) => card.postId)).toEqual([RELEASE]);
+    expect(view.current().model).toMatchObject({ status: 'ready', hasMore: false, loadingMore: false });
+  });
+
+  it('says loading failed when the next page fails (wrapped to DAEMON_UNAVAILABLE)', async () => {
+    const view = await renderFeed({ wrap: paged(async () => ({ status: 'error', code: 'DAEMON_UNAVAILABLE' })) });
+    await view.settled();
+    act(() => view.current().actions.onLoadMore?.());
+    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.loadFailed));
+    expect(view.current().model).toMatchObject({ status: 'ready', loadingMore: false, hasMore: true });
+  });
+
+  it('reports a refused next page through the unavailable notice (wrapped to METHOD_NOT_FOUND)', async () => {
+    const view = await renderFeed({ wrap: paged(async () => ({ status: 'method-refused', code: 'METHOD_NOT_FOUND', source: 'feed.list' })) });
+    await view.settled();
+    act(() => view.current().actions.onLoadMore?.());
+    await waitFor(() => expect(view.effects.notifyUnavailable).toHaveBeenCalledWith('动态', { source: 'feed.list', code: 'METHOD_NOT_FOUND' }));
+    expect(view.current().model.loadingMore).toBe(false);
   });
 });
 

@@ -8,16 +8,26 @@
  *   reported once through the unavailable notice; any other failure is an error with 「重试」.
  * - Like and save show the daemon's answer, never a guess: the button is pending until the answer arrives. A refused
  *   or unknown answer reads the post again (`feed.get`) and says so. Unliking in 「我赞过的」 or unsaving in
- *   「我的收藏」 removes only that card (B09).
+ *   「我的收藏」 removes only that card (B09); a post list left with no card and no further page is `empty`, so the
+ *   page shows the filtered empty state, not a blank list.
+ * - Every list load starts a new generation. An answer to a request sent for an earlier generation (加载更多, a
+ *   like or save that would remove a card, a reread, a focus read) changes nothing in the list on screen: the list,
+ *   the organisation or a retry replaced it while the request was out. A like or save answer still updates the
+ *   post's own flags where the new list shows it, since they are the daemon's answer.
+ * - 加载更多 that fails says 「动态加载失败」; a refused method goes through the unavailable notice.
  * - Unread clears only after the dwell rule (1200 ms fully visible, window focused, no popover open); opening the
  *   page alone clears nothing. A cleared post or related message refreshes the sidebar entry.
- * - Focus: `route.postId` targets one card once per navigation, highlighted for 1.5 s; a post not in the list is
- *   read with `feed.get` and shown first. A gone post says 「原动态已不存在或你无权查看。」.
+ * - Focus: `route.postId` targets one card once per navigation and list, highlighted for 1.5 s by its own timer; a
+ *   post not in the list is read with `feed.get` and shown first, unless the user has left that post by the time
+ *   it answers. Nothing is read while the page is unavailable. A gone post says 「原动态已不存在或你无权查看。」;
+ *   `ORG_SPACE_NOT_JOINED` makes the page unavailable with its sentence, as the list read does (plan §3).
  * - Share copies `post.ref` as is. Copied: 「链接已复制。」 beside the button for 2 s. The clipboard refused: the
  *   full-link dialog opens (B08).
  * - Landing: `route.shareLink` is resolved with `feed.ref.resolve { ref }` only, then the route becomes
  *   `{ page:'feed', postId }`. A result outside the viewed organisation (when one is viewed) stays on the full list
- *   with the mismatch toast; the feed never switches organisation.
+ *   with the mismatch toast; the feed never switches organisation. An answer that arrives after the route or the
+ *   organisation changed is dropped. Leaving the link route forgets it, so the same link opened again lands again.
+ *   Only a reference error says the link is wrong; a daemon or transport failure says 「动态加载失败」.
  * - Clicking a related row opens its post with the replies open and the reply aimed at that message; it clears
  *   nothing by itself.
  */
@@ -77,6 +87,21 @@ interface ListState {
 const LOADING: ListState = { status: 'loading', errorText: null, posts: [], related: [], total: null, nextCursor: null, loadingMore: false };
 const NO_PENDING = { like: false, save: false };
 
+function withoutPost(state: ListState, postId: string): ListState {
+  if (!state.posts.some((post) => post.postId === postId)) return state;
+  const posts = state.posts.filter((post) => post.postId !== postId);
+  const total = state.total === null ? null : Math.max(0, state.total - 1);
+  const status = posts.length === 0 && state.nextCursor === null && state.status === 'ready' ? 'empty' : state.status;
+  return { ...state, posts, total, status };
+}
+
+function refFailureCopy(code: string | null): string {
+  if (isPostGone(code)) return FEED_COPY.postUnavailable;
+  if (code === NOT_JOINED) return FEED_COPY.notJoined;
+  if (code === 'FEED_REF_INVALID' || code === 'INVALID_ARGUMENT') return FEED_COPY.refInvalid;
+  return FEED_COPY.loadFailed;
+}
+
 function defaultClipboard(): FeedClipboard | null {
   return typeof navigator !== 'undefined' && navigator.clipboard ? navigator.clipboard : null;
 }
@@ -111,6 +136,9 @@ export function useFeedController(input: FeedControllerInput): { readonly model:
   const [focused, setFocused] = useState(windowFocused);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const routedPostId = useRef(route.postId);
+  routedPostId.current = route.postId;
+  const generation = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -137,6 +165,7 @@ export function useFeedController(input: FeedControllerInput): { readonly model:
   useEffect(() => {
     if (!feed) return undefined;
     let live = true;
+    generation.current += 1;
     setState(LOADING);
     setLoadedKey(listKey);
     const params = feedListParams(route.filter, viewedOrg);
@@ -168,35 +197,44 @@ export function useFeedController(input: FeedControllerInput): { readonly model:
     const current = stateRef.current;
     if (!feed || current.nextCursor === null || current.loadingMore) return;
     const cursor = current.nextCursor;
+    const started = generation.current;
     setState((s) => ({ ...s, loadingMore: true }));
     const params = feedListParams(route.filter, viewedOrg, cursor);
-    const done = (change: Partial<ListState>) => {
-      if (mounted.current) setState((s) => ({ ...s, loadingMore: false, ...change }));
+    const done = (outcome: FeedReadOutcome<unknown>, change: (s: ListState) => Partial<ListState>) => {
+      if (!mounted.current || generation.current !== started) return;
+      setState((s) => ({ ...s, loadingMore: false, ...(outcome.status === 'ok' ? change(s) : {}) }));
+      if (outcome.status === 'method-refused') refused('动态', outcome);
+      else if (outcome.status === 'error') toast(FEED_COPY.loadFailed);
     };
     if (params === null) {
       void feed.related({ limit: 20, cursor, ...(viewedOrg === null ? {} : { org: viewedOrg }) }).then((outcome) => {
-        if (outcome.status !== 'ok') return done({});
-        const known = new Set(stateRef.current.related.map((item) => item.eventId));
-        done({ related: [...stateRef.current.related, ...outcome.value.items.filter((item) => !known.has(item.eventId))], nextCursor: outcome.value.nextCursor });
+        done(outcome, (s) => {
+          if (outcome.status !== 'ok') return {};
+          const known = new Set(s.related.map((item) => item.eventId));
+          return { related: [...s.related, ...outcome.value.items.filter((item) => !known.has(item.eventId))], nextCursor: outcome.value.nextCursor };
+        });
       });
       return;
     }
     void feed.list(params).then((outcome) => {
-      if (outcome.status !== 'ok') return done({});
-      const known = new Set(stateRef.current.posts.map((post) => post.postId));
-      done({ posts: [...stateRef.current.posts, ...outcome.value.posts.filter((post) => !known.has(post.postId))], nextCursor: outcome.value.nextCursor, total: outcome.value.total });
+      done(outcome, (s) => {
+        if (outcome.status !== 'ok') return {};
+        const known = new Set(s.posts.map((post) => post.postId));
+        return { posts: [...s.posts, ...outcome.value.posts.filter((post) => !known.has(post.postId))], nextCursor: outcome.value.nextCursor, total: outcome.value.total };
+      });
     });
-  }, [feed, route.filter, viewedOrg]);
+  }, [feed, refused, route.filter, toast, viewedOrg]);
 
   const reread = useCallback(async (postId: string) => {
     if (!feed) return;
+    const started = generation.current;
     const outcome = await feed.get(postId, viewedOrg);
-    if (!mounted.current) return;
+    if (!mounted.current || generation.current !== started) return;
     if (outcome.status === 'ok') {
       const fresh = outcome.value.post;
       setPosts((posts) => posts.map((post) => (post.postId === postId ? fresh : post)));
     } else if (outcome.status === 'error' && isPostGone(outcome.code)) {
-      setPosts((posts) => posts.filter((post) => post.postId !== postId));
+      setState((s) => withoutPost(s, postId));
       toast(FEED_COPY.postUnavailable);
     }
   }, [feed, setPosts, toast, viewedOrg]);
@@ -204,6 +242,7 @@ export function useFeedController(input: FeedControllerInput): { readonly model:
   const toggle = useCallback((postId: string, field: 'like' | 'save') => {
     const post = stateRef.current.posts.find((item) => item.postId === postId);
     if (!feed || !post || pending.get(postId)?.[field]) return;
+    const started = generation.current;
     const mark = (value: boolean) => setPending((current) => {
       const next = new Map(current);
       next.set(postId, { ...(current.get(postId) ?? NO_PENDING), [field]: value });
@@ -218,14 +257,16 @@ export function useFeedController(input: FeedControllerInput): { readonly model:
       mark(false);
       if (outcome.status === 'accepted') {
         const value = outcome.value;
-        const removed = (field === 'like' && list === 'liked' && value.liked === false)
-          || (field === 'save' && list === 'saved' && value.saved === false);
-        setPosts((posts) => (removed
-          ? posts.filter((item) => item.postId !== postId)
-          : posts.map((item) => (item.postId !== postId ? item : field === 'like'
-            ? { ...item, liked: value.liked ?? item.liked, likeCount: value.likeCount ?? item.likeCount }
-            : { ...item, saved: value.saved ?? item.saved }))));
-        if (removed) setState((s) => ({ ...s, total: s.total === null ? null : Math.max(0, s.total - 1) }));
+        const removed = generation.current === started && (
+          (field === 'like' && list === 'liked' && value.liked === false)
+          || (field === 'save' && list === 'saved' && value.saved === false));
+        if (removed) {
+          setState((s) => withoutPost(s, postId));
+          return;
+        }
+        setPosts((posts) => posts.map((item) => (item.postId !== postId ? item : field === 'like'
+          ? { ...item, liked: value.liked ?? item.liked, likeCount: value.likeCount ?? item.likeCount }
+          : { ...item, saved: value.saved ?? item.saved })));
         return;
       }
       if (outcome.status === 'method-refused') {
@@ -291,52 +332,62 @@ export function useFeedController(input: FeedControllerInput): { readonly model:
     };
   }, []);
 
-  const targetedRoute = useRef<object | null>(null);
+  const targeted = useRef<{ readonly route: object; readonly listKey: string } | null>(null);
   useEffect(() => {
     const postId = route.postId;
-    if (!feed || postId === undefined || state.status === 'loading' || targetedRoute.current === route) return;
-    targetedRoute.current = route;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const target = () => {
-      setTargetedPostId(postId);
-      timer = setTimeout(() => { if (mounted.current) setTargetedPostId(null); }, FEED_TARGET_MS);
-    };
+    if (!feed || postId === undefined || state.status === 'loading' || state.status === 'unavailable') return;
+    if (targeted.current?.route === route && targeted.current.listKey === listKey) return;
+    targeted.current = { route, listKey };
     if (stateRef.current.posts.some((post) => post.postId === postId)) {
-      target();
-    } else {
-      void feed.get(postId, viewedOrg).then((outcome) => {
-        if (!mounted.current) return;
-        if (outcome.status === 'ok') {
-          const post = outcome.value.post;
-          setState((s) => ({
-            ...s,
-            status: 'ready',
-            posts: s.posts.some((item) => item.postId === postId) ? s.posts : [post, ...s.posts],
-          }));
-          target();
-        } else if (outcome.status === 'method-refused') {
-          refused('动态', outcome);
-        } else {
-          toast(isPostGone(outcome.code) ? FEED_COPY.postUnavailable : FEED_COPY.loadFailed);
-        }
-      });
+      setTargetedPostId(postId);
+      return;
     }
-    return () => { if (timer !== undefined) clearTimeout(timer); };
-  }, [feed, refused, route, state.status, toast, viewedOrg]);
+    const started = generation.current;
+    void feed.get(postId, viewedOrg).then((outcome) => {
+      if (!mounted.current || generation.current !== started || routedPostId.current !== postId) return;
+      if (outcome.status === 'ok') {
+        const post = outcome.value.post;
+        setState((s) => ({
+          ...s,
+          status: 'ready',
+          posts: s.posts.some((item) => item.postId === postId) ? s.posts : [post, ...s.posts],
+        }));
+        setTargetedPostId(postId);
+      } else if (outcome.status === 'method-refused') {
+        refused('动态', outcome);
+      } else if (outcome.code === NOT_JOINED) {
+        setState({ ...LOADING, status: 'unavailable', errorText: FEED_COPY.notJoined });
+      } else {
+        toast(isPostGone(outcome.code) ? FEED_COPY.postUnavailable : FEED_COPY.loadFailed);
+      }
+    });
+  }, [feed, listKey, refused, route, state.status, toast, viewedOrg]);
+
+  useEffect(() => {
+    if (targetedPostId === null) return undefined;
+    const timer = setTimeout(() => { if (mounted.current) setTargetedPostId(null); }, FEED_TARGET_MS);
+    return () => clearTimeout(timer);
+  }, [targetedPostId]);
 
   const landed = useRef<string | null>(null);
   useEffect(() => {
     const ref = route.shareLink;
-    if (!feed || ref === undefined || landed.current === ref) return;
+    if (ref === undefined) {
+      landed.current = null;
+      return undefined;
+    }
+    if (!feed || landed.current === ref) return undefined;
     landed.current = ref;
     if (!isFeedRef(ref)) {
       toast(FEED_COPY.refInvalid);
       navigate(feedRoute());
-      return;
+      return undefined;
     }
+    let live = true;
+    let answered = false;
     void feed.resolveRef(ref).then((outcome) => {
-      if (!mounted.current) return;
-      landed.current = null;
+      answered = true;
+      if (!live || !mounted.current) return;
       if (outcome.status === 'ok') {
         if (viewedOrg !== null && outcome.value.org !== viewedOrg) {
           toast(FEED_COPY.orgMismatch);
@@ -347,9 +398,13 @@ export function useFeedController(input: FeedControllerInput): { readonly model:
         return;
       }
       if (outcome.status === 'method-refused') refused('动态', outcome);
-      else toast(outcome.code !== null && isPostGone(outcome.code) ? FEED_COPY.postUnavailable : FEED_COPY.refInvalid);
+      else toast(refFailureCopy(outcome.code));
       navigate(feedRoute());
     });
+    return () => {
+      live = false;
+      if (!answered && landed.current === ref) landed.current = null;
+    };
   }, [feed, navigate, refused, route.shareLink, toast, viewedOrg]);
 
   useEffect(() => {

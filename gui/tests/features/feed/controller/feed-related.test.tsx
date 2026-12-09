@@ -5,8 +5,11 @@
 import { act, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FEED_COPY } from '../../../../src/features/feed';
+import type { FeedApi } from '../../../../src/features/feed/impl/daemon-api/feed-api';
 import { FEED_TARGET_MS } from '../../../../src/features/feed/impl/use-feed-controller';
-import { RELEASE, RELEASE_REF, renderFeed } from './feed-harness';
+import { RELEASE, RELEASE_REF, holdBack, renderFeed } from './feed-harness';
+
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
 
 const ANSWER = 'related-answer';
 const ANSWER_MESSAGE = '2b4d6f8a-0c1e-5a3b-9d7f-4e6a8c0b2d1f';
@@ -74,6 +77,47 @@ describe('focus', () => {
     await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.loadFailed));
     expect(view.effects.toast).not.toHaveBeenCalledWith(FEED_COPY.postUnavailable);
   });
+
+  it('ends the highlight of a post read into an empty list', async () => {
+    const view = await renderFeed({ selection: { scenario: 'success', cases: { 'feed.list': 'no-posts' } } }, { route: { postId: RELEASE } });
+    await waitFor(() => expect(view.current().model.cards.find((card) => card.postId === RELEASE)?.targeted).toBe(true));
+    expect(view.current().model.status).toBe('ready');
+    await waitFor(() => expect(view.current().model.cards.find((card) => card.postId === RELEASE)?.targeted).toBe(false), { timeout: FEED_TARGET_MS + 1000 });
+  });
+
+  it('asks nothing and says nothing more while the organisation’s space is not joined', async () => {
+    const view = await renderFeed({ selection: { scenario: 'error' } }, { route: { postId: RELEASE } });
+    await view.settled();
+    await settle();
+    expect(view.current().model).toMatchObject({ status: 'unavailable', errorText: FEED_COPY.notJoined });
+    expect(view.calls.some((call) => call.method === 'feed.get')).toBe(false);
+    expect(view.effects.toast).not.toHaveBeenCalled();
+  });
+
+  it('shows the not-joined sentence, not a toast, when the focus read answers ORG_SPACE_NOT_JOINED (no feed.get example has it, so get is wrapped)', async () => {
+    const view = await renderFeed(
+      { wrap: (api): FeedApi => ({ ...api, get: async () => ({ status: 'error', code: 'ORG_SPACE_NOT_JOINED' }) }) },
+      { route: { postId: 'p.hiddenaaaaaaaaaaaaaaaaaaaa' } },
+    );
+    await waitFor(() => expect(view.current().model).toMatchObject({ status: 'unavailable', errorText: FEED_COPY.notJoined, cards: [] }));
+    expect(view.effects.toast).not.toHaveBeenCalled();
+  });
+
+  it('drops a focus read answered after the user left the post (feed.get is held until then)', async () => {
+    const held = holdBack();
+    const view = await renderFeed(
+      {
+        selection: { scenario: 'success', cases: { 'feed.list': 'no-posts' } },
+        wrap: (api): FeedApi => ({ ...api, get: async (postId, org) => { await held.gate; return api.get(postId, org); } }),
+      },
+      { route: { postId: RELEASE } },
+    );
+    await view.settled();
+    view.rerender({ route: { filter: { kind: 'tag', tag: 'design' } } });
+    await view.settled();
+    await held.open();
+    expect(view.current().model).toMatchObject({ status: 'empty', cards: [] });
+  });
 });
 
 describe('landing a shared reference', () => {
@@ -113,5 +157,39 @@ describe('landing a shared reference', () => {
   it('says a hidden post is unavailable', async () => {
     const view = await renderFeed({ selection: { scenario: 'error' } }, { route: { shareLink: HIDDEN_REF } });
     await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.postUnavailable));
+  });
+
+  it('refuses the same malformed reference again when it is opened a second time', async () => {
+    const view = await renderFeed({}, { route: { shareLink: 'https://example.com/post/1' } });
+    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledTimes(1));
+    view.rerender({ route: {} });
+    view.rerender({ route: { shareLink: 'https://example.com/post/1' } });
+    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledTimes(2));
+    expect(view.effects.toast).toHaveBeenLastCalledWith(FEED_COPY.refInvalid);
+    expect(view.effects.navigate).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves the route alone when the reference resolves after the user went elsewhere (resolveRef is held until then)', async () => {
+    const held = holdBack();
+    let asked = false;
+    const view = await renderFeed(
+      { wrap: (api): FeedApi => ({ ...api, resolveRef: async (ref) => { asked = true; await held.gate; return api.resolveRef(ref); } }) },
+      { route: { shareLink: RELEASE_REF } },
+    );
+    await waitFor(() => expect(asked).toBe(true));
+    view.rerender({ route: {} });
+    await held.open();
+    expect(view.effects.navigate).not.toHaveBeenCalled();
+    expect(view.effects.toast).not.toHaveBeenCalled();
+  });
+
+  it('says loading failed, not that the link is wrong, when the daemon cannot be reached (no example, so resolveRef is wrapped)', async () => {
+    const view = await renderFeed(
+      { wrap: (api): FeedApi => ({ ...api, resolveRef: async () => ({ status: 'error', code: 'DAEMON_UNAVAILABLE' }) }) },
+      { route: { shareLink: RELEASE_REF } },
+    );
+    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.loadFailed));
+    expect(view.effects.toast).not.toHaveBeenCalledWith(FEED_COPY.refInvalid);
+    expect(view.effects.navigate).toHaveBeenCalledWith({ page: 'feed' });
   });
 });
