@@ -20,6 +20,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 from mobe.kernel import ipc_errors
+from .binding import LAUNCH_ENV, WorkerBinding
 
 PROTOCOL_VERSION = 1
 MAX_LINE_BYTES = 8 * 1024 * 1024
@@ -27,14 +28,7 @@ MAX_ID_LEN = 256
 MAX_SEEN_IDS = 10_000
 MAX_LABEL_LEN = 128
 MAX_OUTPUT_BYTES = 262_144
-DEFAULT_MODEL = "jev-latest"
 CONCURRENCY = 10
-EFFECTIVE_CONFIG = {
-    "concurrency": CONCURRENCY,
-    "mode": "pool",
-    "model": DEFAULT_MODEL,
-    "protocolVersion": PROTOCOL_VERSION,
-}
 
 
 def canonical_startup_json(value: object) -> bytes:
@@ -73,112 +67,6 @@ class WorkerError(ValueError):
         self.code = code
         self.retryable = retryable
         super().__init__(message[:500])
-
-
-CREDENTIAL_ENVIRONMENT_NAME = "TYPESAFE_API_KEY"
-#: The one file the user-side ``jev`` CLI tells people to ``source``; relative
-#: to HOME.  Deliberately a constant: accepting a path from the environment
-#: would turn "read the credential" into "read any file".
-CREDENTIAL_FILE_RELATIVE = Path(".config") / "typesafe" / "env"
-CREDENTIAL_FILE_DISPLAY = "~/.config/typesafe/env"
-
-#: Where the credential came from, as reported in the ready frame.  Never the
-#: value, never the path.
-CREDENTIAL_SOURCES = ("environment", "file")
-
-
-class CredentialLookup:
-    """Closed set of the stable codes a credential lookup can stop at.
-
-    Environment first, then the file, then fail.  ``ENV_ABSENT`` is where the
-    lookup stops when there is no environment value AND no HOME to find the
-    file in; the file-side codes say which half of the file lookup failed; the
-    last is the TypeSafe service refusing a credential we did find.  Kept as an
-    explicit tuple, never a pattern over message text: a free-text classifier
-    silently changes meaning when someone rewords an error.
-    """
-
-    ENV_ABSENT = "TYPESAFE_CREDENTIAL_ENV_ABSENT"
-    FILE_ABSENT = "TYPESAFE_CREDENTIAL_FILE_ABSENT"
-    KEY_ABSENT = "TYPESAFE_CREDENTIAL_KEY_ABSENT"
-    PROVIDER_REJECTED = "PROVIDER_AUTHENTICATION_FAILED"
-    ALL = (ENV_ABSENT, FILE_ABSENT, KEY_ABSENT, PROVIDER_REJECTED)
-
-
-_CREDENTIAL_HINT = (
-    f"set {CREDENTIAL_ENVIRONMENT_NAME} for this agent (mobe agent secret), or put "
-    f"`export {CREDENTIAL_ENVIRONMENT_NAME}=...` in {CREDENTIAL_FILE_DISPLAY}"
-)
-
-
-def _unquote(raw: str) -> str:
-    value = raw.strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-        return value[1:-1]
-    return value
-
-
-def _file_credential(home: str) -> tuple[str | None, str | None]:
-    """Read only ``TYPESAFE_API_KEY`` from the credential file, never executing it.
-
-    Returns ``(value, None)`` or ``(None, lookup_code)``.  The file is parsed, not
-    sourced: optional ``export``, single/double quotes or bare, comments and blank
-    lines skipped, every other key ignored, the last assignment wins (as it would
-    under ``source``).  An empty value counts as absent.
-    """
-
-    path = Path(home) / CREDENTIAL_FILE_RELATIVE
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return None, CredentialLookup.FILE_ABSENT
-    found: str | None = None
-    prefix = f"{CREDENTIAL_ENVIRONMENT_NAME}="
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if stripped.startswith("export "):
-            stripped = stripped[len("export ") :].lstrip()
-        if stripped.startswith(prefix):
-            found = _unquote(stripped[len(prefix) :])
-    if not found:
-        return None, CredentialLookup.KEY_ABSENT
-    return found, None
-
-
-def resolve_credential(
-    environ: dict[str, str] | os._Environ[str] | None = None,
-) -> tuple[str | None, str | None, str | None]:
-    """Return ``(value, source, lookup_code)``; exactly one of value/lookup_code is set.
-
-    An explicitly injected environment value (``mobe agent secret``) always
-    wins over the file, so the two paths coexist without either changing the other.
-    """
-
-    env = os.environ if environ is None else environ
-    value = env.get(CREDENTIAL_ENVIRONMENT_NAME)
-    if value:
-        return value, "environment", None
-    home = env.get("HOME")
-    if not home:
-        return None, None, CredentialLookup.ENV_ABSENT
-    value, code = _file_credential(home)
-    if value:
-        return value, "file", None
-    return None, None, code
-
-
-def _credential_unavailable(code: str | None) -> WorkerError:
-    # The outer code stays PROVIDER_AUTHENTICATION_FAILED: the daemon lists it as
-    # a permanent failure (daemon/api.py), so the turn is not redelivered.  The
-    # lookup code leads the message as a fixed token so a reader knows WHICH half
-    # was missing -- it is for people deciding where to configure, not for a
-    # classifier.
-    return WorkerError(
-        CredentialLookup.PROVIDER_REJECTED,
-        f"{code}: TypeSafe credential is unavailable; {_CREDENTIAL_HINT}",
-    )
 
 
 def _json_content(value: object, *, allow_null: bool = True) -> bool:
@@ -243,16 +131,19 @@ def _parse_questions(raw: object) -> tuple[dict[str, object], dict[str, object]]
     return parsed, questions
 
 
-def parse_payload(value: object) -> tuple[object, dict[str, object], str]:
+def parse_payload(value: object, binding: WorkerBinding) -> tuple[object, dict[str, object], str]:
     payload = _require_object(value, "payload")
     _only_keys(payload, {"state", "questions", "model"}, "payload")
     state = payload.get("state")
     if not _json_content(state, allow_null=False) or not isinstance(state, (str, dict, list)):
         raise WorkerError("PROVIDER_INVALID_REQUEST", "state must be a string, object, or array")
     questions, original = _parse_questions(payload.get("questions"))
-    model = payload.get("model", DEFAULT_MODEL)
-    if not isinstance(model, str) or not model:
-        raise WorkerError("PROVIDER_INVALID_REQUEST", "model must be a non-empty string")
+    try:
+        if "model" in payload and not isinstance(payload["model"], str):
+            raise ValueError
+        model = binding.select(payload.get("model"))
+    except ValueError:
+        raise WorkerError("PROVIDER_INVALID_REQUEST", "model is outside the bound decision model set") from None
     return state, questions, model
 
 
@@ -317,7 +208,7 @@ def _vendor_error(error: BaseException) -> WorkerError:
     return WorkerError("PROVIDER_TRANSIENT_FAILURE", "TypeSafe call failed", retryable=True)
 
 
-def _startup_metadata(kind: str) -> dict[str, object]:
+def _startup_metadata(kind: str, binding: WorkerBinding) -> dict[str, object]:
     try:
         sdk_version = importlib.metadata.version("typesafe-sdk")
     except importlib.metadata.PackageNotFoundError as error:
@@ -327,7 +218,7 @@ def _startup_metadata(kind: str) -> dict[str, object]:
     script_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     values = {
         "kind": kind,
-        "effectiveConfig": EFFECTIVE_CONFIG,
+        "effectiveConfig": binding.effective_config(CONCURRENCY, PROTOCOL_VERSION),
         "typesafeSdkVersion": sdk_version,
         "scriptSha256": script_hash,
     }
@@ -335,7 +226,7 @@ def _startup_metadata(kind: str) -> dict[str, object]:
     return {
         **values,
         "startupHash": startup_hash,
-        "credentialSource": resolve_credential()[1],
+        "credentialSource": "gateway",
     }
 
 
@@ -457,18 +348,17 @@ def _run_call(
     state: object,
     questions: dict[str, object],
     model: str,
+    binding: WorkerBinding,
 ) -> None:
     with active_lock:
         active[0] += 1
         current = active[0]
     started = time.monotonic()
     try:
-        api_key, _source, lookup = resolve_credential()
-        if not api_key:
-            raise _credential_unavailable(lookup)
-        from typesafe_sdk import TypeSafeClient
+        from typesafe_sdk import RetryPolicy, TypeSafeClient
 
-        client = TypeSafeClient(api_key=api_key, model=model)
+        client = TypeSafeClient(api_key=binding.key, base_url=binding.url, model=model,
+                                retry=RetryPolicy(max_retries=0))
         try:
             response = client.system_one(state, _sdk_questions(questions), model=model)
         finally:
@@ -536,7 +426,8 @@ def run(kind: str) -> int:
     try:
         from typesafe_sdk import Choice, Noul, Score, TypeSafeClient  # noqa: F401
 
-        metadata = _startup_metadata(kind)
+        binding = WorkerBinding.decode(os.environ.pop(LAUNCH_ENV, None))
+        metadata = _startup_metadata(kind, binding)
     except WorkerError as error:
         print(str(error), file=sys.stderr)
         return 1
@@ -587,7 +478,7 @@ def run(kind: str) -> int:
                 seen_ids[request_id] = None
                 while len(seen_ids) > MAX_SEEN_IDS:
                     seen_ids.popitem(last=False)
-                state, questions, model = parse_payload(frame["payload"])
+                state, questions, model = parse_payload(frame["payload"], binding)
                 _emit(
                     lock,
                     {
@@ -623,7 +514,7 @@ def run(kind: str) -> int:
                     retryable=True,
                 )
                 return 1
-            future = executor.submit(_run_call, lock, active, active_lock, request_id, state, questions, model)
+            future = executor.submit(_run_call, lock, active, active_lock, request_id, state, questions, model, binding)
             futures.add(future)
             futures = {item for item in futures if not item.done()}
     finally:

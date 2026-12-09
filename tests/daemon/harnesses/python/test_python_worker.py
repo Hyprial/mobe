@@ -18,6 +18,10 @@ from mobe.core.edge.adapters.harness.python_worker import _python_worker as work
 from mobe.core.edge.adapters.harness.python_worker._python_worker import WorkerError, parse_payload
 
 
+from .support import BINDING, bound_spec, child_launch
+from mobe.core.edge.adapters.harness.python_worker.binding import LAUNCH_ENV
+
+
 def test_jev_payload_rejects_unknown_question_fields() -> None:
     with pytest.raises(WorkerError, match="unknown fields"):
         parse_payload(
@@ -26,16 +30,17 @@ def test_jev_payload_rejects_unknown_question_fields() -> None:
                 "questions": {
                     "urgent": {"type": "noul", "unexpected": "no"},
                 },
-            }
+            }, BINDING,
         )
 
 
-def test_jev_worker_emits_ready_and_decode_error_without_a_credential() -> None:
+def test_bound_worker_emits_ready_and_decode_error() -> None:
     environment = {
         name: value
         for name, value in os.environ.items()
         if name in {"PATH", "HOME", "LANG", "PYTHONPATH", "SYSTEMROOT"}
     }
+    environment[LAUNCH_ENV] = BINDING.encode()
     process = subprocess.Popen(
         [
             sys.executable,
@@ -104,7 +109,7 @@ def test_startup_hash_golden_is_utf8_sorted_and_finite() -> None:
 def test_startup_metadata_hashes_exactly_the_published_input() -> None:
     """The wire startupHash covers exactly the published input, nothing more."""
 
-    metadata = worker._startup_metadata("jev")
+    metadata = worker._startup_metadata("jev", BINDING)
     values = {
         key: metadata[key]
         for key in ("kind", "effectiveConfig", "typesafeSdkVersion", "scriptSha256")
@@ -126,6 +131,7 @@ def test_worker_starts_from_a_non_source_cwd_and_restarts(tmp_path: Path) -> Non
         for name, value in os.environ.items()
         if name in {"PATH", "HOME", "LANG", "PYTHONPATH", "SYSTEMROOT"}
     }
+    environment[LAUNCH_ENV] = BINDING.encode()
     hashes: list[str] = []
     for _ in range(2):
         process = subprocess.Popen(
@@ -226,12 +232,12 @@ def test_a_started_worker_logs_how_long_ready_took(tmp_path: Path) -> None:
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[4] / "src")
     events = _Events()
     process = PythonHarnessProcess(
-        _jev_spec(),
+        bound_spec(_jev_spec()),
         command=(
             sys.executable, "-m", "mobe.core.edge.adapters.harness.python_worker._python_worker",
             "--kind", "jev",
         ),
-        env=env,
+        complete_launch=child_launch(env),
         logger=events,  # type: ignore[arg-type]
     )
     try:

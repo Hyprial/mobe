@@ -125,11 +125,11 @@ def compose_daemon_worker_launch(
     from mobe.core.runtime.agent.interface import LogicalConfiguration
 
     if binding is not None and isinstance(binding.configuration, LogicalConfiguration):
-        from mobe.core.app.application.model_binding.configure.service import gateway_binding
+        from mobe.core.app.application.model_binding.configure.service import gateway_binding, launchable
 
         runtime, gateway = gateway_binding(
             app, {"name": spec.name, "member": binding.member_id},
-            supports=lambda harness, mode: harness in ("pi", "claude", "codex"),
+            supports=launchable,
         )
         from mobe.core.app.application.model_binding.admission import saved_session_model
         saved = saved_session_model(app.desired_state.load().harnesses, spec) if spec.session_ref else None
@@ -140,6 +140,8 @@ def compose_daemon_worker_launch(
                                              model_execution=execution)
         select(app, spec)
         return launch
+    if spec.harness == "jev":
+        raise DaemonRequestError(codes.INVALID_ARGUMENT, "Configure a Jev binding with agent.model.configure before starting.")
     resolved_binding = None
 
     def admit(secrets):
