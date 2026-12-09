@@ -11,7 +11,10 @@ from tests.daemon.conversations.user_target.user_target_support import (
     BOUND_TARGET, boot_with_bound_owner, bound_sender as bound_sender,
 )
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
-from tests.support.identity.cell_push import bind_user_agent, edit_gateway, fail_chats, install_cell, push_cell
+from tests.support.identity.cell_push import bind_user_agent, edit_gateway, fail_chats, install_cell, push_cell, user_agent_cell
+
+
+PUBLIC_RECIPIENT = BOUND_TARGET
 
 
 @pytest.fixture(params=["absent", "closed"])
@@ -26,8 +29,23 @@ def without_recorder(golden_daemon, monkeypatch, request):
     return daemon
 
 
-def test_unavailable_recorder_on_a_retained_installation(without_recorder):
+def _expect_refusal(submit, daemon):
+    with pytest.raises(DaemonRequestError) as refused:
+        submit()
+    assert refused.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert not daemon.app._inbox.pending_messages(BOUND_TARGET)
+    assert not daemon.app._inbox.pending_messages(OWNER_USER)
+    assert not daemon.gateway.calls and not daemon.user_delivery.requests
+
+
+@pytest.mark.parametrize("has_route", [True, False], ids=["named-adapter", "no-adapter"])
+def test_unavailable_recorder_on_a_retained_installation(without_recorder, has_route):
     daemon = without_recorder
+    if not has_route:
+        install_cell(daemon.app, user_agent_cell(daemon.app, {}))
+    if not has_route or PUBLIC_RECIPIENT != OWNER_USER:
+        _expect_refusal(lambda: send(daemon.app, ALPHA, OWNER_USER, "no-recorder"), daemon)
+        return
     answer = send(daemon.app, ALPHA, OWNER_USER, "no-recorder")
     delivery, = answer["deliveries"]
     assert (delivery["queued"], delivery["via"]) == (False, "user-agent")
@@ -43,7 +61,8 @@ def test_an_unreadable_cell_cannot_route_an_old_address(golden_daemon, monkeypat
     booted.app._cell_runtime_closed = True
     with pytest.raises(DaemonRequestError) as refused:
         send(booted.app, ALPHA, OWNER_USER, "gone-cells")
-    assert refused.value.code == ipc_errors.USER_DELIVERY_UNAVAILABLE
+    expected = ipc_errors.USER_DELIVERY_UNAVAILABLE if PUBLIC_RECIPIENT == OWNER_USER else ipc_errors.TARGET_UNRESOLVED
+    assert refused.value.code == expected
 
 
 @pytest.mark.parametrize(("target", "redacted", "reposts"), [(BOUND_TARGET, False, False), (BOUND_TARGET, True, False), (OWNER_USER, True, True)])
@@ -63,10 +82,17 @@ def test_recording_and_same_operation_replay(
             return bound_sender(app, params)["deliveries"][0]
         return app.handle("message.send", {**params, "to": [target]})["deliveries"][0]
 
+    retired = target == OWNER_USER and PUBLIC_RECIPIENT != OWNER_USER
     with monkeypatch.context() as sending:
         if lost_first_reply:
             fail_chats(booted.daemon.gateway, sending, {"oc_dm_chat": LarkSdkError("returned no message id")})
-        first = submit()
+        if retired:
+            _expect_refusal(submit, booted.daemon)
+        else:
+            first = submit()
+    if retired:
+        _expect_refusal(submit, booted.daemon)
+        return
     mid = first["messageId"]
     assert first["pushed"] is (not lost_first_reply)
     if lost_first_reply:

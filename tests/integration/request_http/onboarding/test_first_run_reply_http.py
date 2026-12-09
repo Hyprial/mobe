@@ -1,4 +1,4 @@
-"""First-run reply confirmation over real HTTP with the verified home and the serving daemon."""
+"""Confirm the original HTTP request and the operator reply through the serving daemon."""
 import time
 
 from mobe.identity import DeviceRecord, write_device_record
@@ -21,7 +21,7 @@ def test_first_run_http_attempt_requires_its_current_reply(isolation):
     isolation.env.pop("MOBE_OWNER")
     isolation.env.pop("MOBE_USER_ID")
     commit_test_account(isolation.home, owner=OWNER, issuer="https://issuer.example.test", user_id=UNIT_USER_ID)
-    target = f"user:{OWNER}"
+    target, advertised_status, reply_path = f"user:u.{UNIT_USER_ID}", "local-inbox", {}
     write_device_record(isolation.home, DeviceRecord(
         device_id="p3-device", owner=OWNER, server_public="nodekey:server",
         client_public="nodekey:client", key_generation=1,
@@ -70,6 +70,7 @@ def test_first_run_http_attempt_requires_its_current_reply(isolation):
             assert status == 200, response
             sent = response["result"]
             assert sent["actingPrincipal"] == target
+            assert sent["deliveries"][0]["target"] == uri
             status, _, looked_up = http.request("POST", "/daemon/request/message.send.key_lookup", body={
                 "operationKey": attempt["sendKey"],
             })
@@ -88,10 +89,10 @@ def test_first_run_http_attempt_requires_its_current_reply(isolation):
             status, _, premature = http.request("POST", "/daemon/request/onboarding.firstRun.confirm", body=params)
             assert status >= 400 and premature["code"] == "FIRST_RUN_REPLY_UNVERIFIED", premature
             _eventually(
-                "local user agent advertised for the verified owner",
+                "verified recipient advertised by the daemon",
                 lambda: ipc("targets", {"kind": "user"})["targets"],
                 lambda rows: any(
-                    row.get("targetUri") == target and row.get("status") == "user-agent"
+                    row.get("targetUri") == target and row.get("status") == advertised_status
                     for row in rows
                 ),
             )
@@ -99,7 +100,7 @@ def test_first_run_http_attempt_requires_its_current_reply(isolation):
                 "from": uri, "messageId": sent["messageId"],
                 "summary": "Controlled reply", "message": "Controlled reply",
             })
-            assert sent["replyPathUnavailable"] is True
+            assert {k: sent[k] for k in ("replyPathUnavailable",) if k in sent} == reply_path
             assert replied["replied"] is True
             assert replied["queued"] is False
             status, _, confirmed = http.request("POST", "/daemon/request/onboarding.firstRun.confirm", body=params)
@@ -112,7 +113,7 @@ def test_first_run_http_attempt_requires_its_current_reply(isolation):
             status, _, repeated = http.request("POST", "/daemon/request/onboarding.firstRun.confirm", body=params)
             assert status == 200 and repeated["result"] == result, repeated
             _eventually(
-                "reply to the verified owner acknowledged",
+                "original reply acknowledged",
                 lambda: ipc("message.pending.list", {"from": target})["messages"],
                 lambda pending: pending == [],
             )

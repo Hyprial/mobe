@@ -33,6 +33,7 @@ from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.domain.cells.service_grants import ServiceGrantService
 from mobe.identity import DeviceRecord, write_device_record
+from tests.daemon.service_grants.binding import bound_grantor, pin_account
 from tests.support.tailnet_membership import FakeMembershipSidecar, key
 
 ALICE = "alice"
@@ -110,6 +111,7 @@ class Harness:
         for member in MEMBERS:
             home = root / f"{member.owner}-home"
             home.mkdir(mode=0o700)
+            pin_account(home, member.owner)
             self.homes[member.owner] = home
             write_device_record(
                 home,
@@ -176,6 +178,7 @@ class Harness:
             store=self.store,
             home=self.homes[member.owner],
             owner=member.owner,
+            bound_grantor=bound_grantor(self.homes[member.owner], member.owner),
             local_device_id=member.device_id,
             lookup_exposure=lambda port: ExposureRef.find(self.exposures.list(), port),
             now_ms=lambda: self.clock[0],

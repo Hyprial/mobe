@@ -23,9 +23,6 @@ import pytest
 from mobe.core.app.application.onboarding.account_lifecycle import (
     ServingOnboardingGateway,
 )
-from mobe.core.app.application.onboarding.errors import (
-    OnboardingGatewayError,
-)
 from mobe.core.app.onboarding.operations import OperationService
 from mobe.core.app.onboarding.operations import journal
 from mobe.core.app.onboarding.operations.journal import (
@@ -44,7 +41,7 @@ from mobe.identity import (
     inspect_logout_artifacts,
     remove_logout_artifacts,
 )
-from mobe.kernel import ipc_errors
+from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 ISSUER = "https://issuer.example.test"
 OWNER = "alice@example.test"

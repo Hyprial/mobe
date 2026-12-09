@@ -29,6 +29,7 @@ from mobe.identity import (
     resolve_node_user_id,
 )
 from mobe.core.domain.cells.kinds.user.onboarding import identity_record
+from mobe.kernel.impl.configuration import home as kernel_home
 
 from .support import (
     OTHER_ISSUER,
@@ -197,7 +198,7 @@ def test_home_account_is_excluded_from_logout_and_node_identity_readers(
 
     for reader in (resolve_node_owner, node_owner_or_none, resolve_node_user_id):
         assert "homeAccount" not in inspect.getsource(reader)
-    assert "homeAccount" not in inspect.getsource(identity_record._settings_owner)
+    assert "homeAccount" not in inspect.getsource(kernel_home._settings_owner)
     assert "homeAccount" not in inspect.getsource(identity_record._settings_user_id)
     assert "homeAccount" not in inspect.getsource(identity_record._strict_snapshot)
 

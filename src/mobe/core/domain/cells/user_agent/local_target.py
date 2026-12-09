@@ -46,11 +46,11 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
 
-from mobe.kernel import TARGET_KIND_USER, canonical_user_uri, is_own_user_uri, parse_agent_uri
+from mobe.kernel import canonical_user_uri, is_own_user_uri, parse_agent_uri
 
 from .ensure import local_user_agent
 from .lookup import local_user_agent_address
@@ -63,7 +63,6 @@ __all__ = [
     "local_user_target",
     "hold_unpushed_placeholder",
     "note_user_pushed",
-    "own_user_target_rows",
     "recording_available",
     "user_target_capabilities",
 ]
@@ -216,23 +215,3 @@ def user_target_capabilities(app: Any) -> dict[str, Any]:
         agent = None
     facts = getattr(agent, "capabilities", None)
     return dict(facts) if hasattr(facts, "items") else dict(USER_TARGET_FACTS)
-
-
-def own_user_target_rows(app: Any, records: Iterable[Any]) -> dict[str, dict[str, Any]]:
-    """The ``targets`` row of ``user:<owner>`` while it is queued to this node.
-
-    Status ``user-agent``: a message to the owner is queued and recorded on
-    this node.  Empty otherwise.
-    """
-
-    owner = str(getattr(app, "owner", "") or "")
-    try:
-        own = canonical_user_uri(owner)
-    except ValueError:
-        return {}
-    if getattr(app, _DELIVERY, None) is None or not recording_available(app):
-        return {}
-    if local_user_agent(records, owner) is None:
-        return {}
-    return {own: {"targetKind": TARGET_KIND_USER, "targetUri": own, "actor": own,
-                  "status": "user-agent", "deliverable": True}}

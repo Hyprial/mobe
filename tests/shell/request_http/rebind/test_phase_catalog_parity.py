@@ -10,7 +10,7 @@ digests do not depend on the phase; a method the phase cannot call is
 from __future__ import annotations
 
 from mobe.daemon import daemon_catalog
-from mobe.core.app.application.onboarding import gui_host
+from mobe.kernel.impl.ipc import gui_host
 from mobe.core.app.application.onboarding.bootstrap.dispatcher import ACCOUNT_REQUIRED
 from mobe.kernel import DaemonRequestError
 from mobe.core.edge.api.request_http import catalog as request_catalog

@@ -1,40 +1,16 @@
-"""Internal common transport, resource ownership, and sealed-media contract."""
+"""Internal transport implementations; value types live in runtime.ports."""
 
-from .http import HttpEffectAttempt, classify_httpx_exception, execute_http_effect
+from .effects import HttpxTransportEffects
+from .http import classify_httpx_exception, execute_http_effect
 from .lifecycle import TransportResourceOwner
-from .media import NativeMediaDenied, SCHEMA_VERSION, SealedNativeMediaAuthority
-from .types import (
-    HttpAccepted,
-    HttpEffectObservation,
-    HttpEffectState,
-    HttpRequestPhase,
-    NativeMediaScope,
-    ResourceCloseOutcome,
-    ResourceCloseState,
-    SealedNativeMedia,
-    WebSocketCloseObservation,
-    WebSocketCloseOrigin,
-    WebSocketLocalClose,
-)
+from .media import SCHEMA_VERSION, SealedNativeMediaAuthority
 from .websocket import WebSocketOpenError, observe_connection_closed, open_websocket_once
 
 __all__ = [
-    "HttpAccepted",
-    "HttpEffectAttempt",
-    "HttpEffectObservation",
-    "HttpEffectState",
-    "HttpRequestPhase",
-    "NativeMediaDenied",
-    "NativeMediaScope",
-    "ResourceCloseOutcome",
-    "ResourceCloseState",
+    "HttpxTransportEffects",
     "SCHEMA_VERSION",
-    "SealedNativeMedia",
     "SealedNativeMediaAuthority",
     "TransportResourceOwner",
-    "WebSocketCloseObservation",
-    "WebSocketCloseOrigin",
-    "WebSocketLocalClose",
     "WebSocketOpenError",
     "classify_httpx_exception",
     "execute_http_effect",

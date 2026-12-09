@@ -72,6 +72,7 @@ _KNOWN_MECHANISMS = frozenset(
         "extension",
         "python_worker",
         "acp",
+        "launch_args",
     }
 )
 
@@ -114,9 +115,11 @@ _DECLARATIONS: dict[tuple[str, bool], dict[Capability, CapabilitySupport]] = {
         ),
         Capability.TURN_CONTROL: _native(),  # SDK interrupt on the managed path
         Capability.MODEL_SELECT: _native("channel"),
-        Capability.PERMISSION_SET: _unsupported(
-            "interactive claude policy is operator-owned; the authority apply "
-            "loop manages daemon-launched headless workers"
+        Capability.PERMISSION_SET: _degraded(
+            "launch_args",
+            "the member's cell policy reaches the TUI as launch settings; there is "
+            "no acknowledgement handshake, allow means the TUI stops asking rather "
+            "than a ceiling, and a policy change restarts the TUI",
         ),
     },
     ("claude", True): {

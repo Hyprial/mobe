@@ -171,9 +171,8 @@ from mobe.core.edge.api.request_catalog.onboarding.state import (
     Surface,
 )
 from mobe.core.app.user_key.login_key import ensure_login_user_key
-from mobe.kernel import ipc_errors
+from mobe.kernel import OnboardingGatewayError, ipc_errors
 
-from ..errors import OnboardingGatewayError
 
 _RETRY_SERVING_START = "serving-start"
 

@@ -8,7 +8,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from ..contracts import (
+from mobe.core.runtime.ports import (
     AdapterCloseOutcome,
     AdapterHealth,
     AdapterInstanceRef,

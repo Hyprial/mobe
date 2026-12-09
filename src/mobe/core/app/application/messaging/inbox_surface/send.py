@@ -2,6 +2,10 @@
 
 Decision notes:
 
+- The operation, recipient and recipient index determine the message ID across
+  reconnects. The user transport uses the operation and recipient as its
+  idempotency key. The inbox and optional chat copy share the message ID.
+
 - T1b (CM-PLAN「摘掉调用」, owner ruling 2026-11-19) removed the send-link
   gate from this boundary: no plan is asked, the submit carries no hold,
   and the result reports no ``holdReason``.  What survives lives in
@@ -12,7 +16,7 @@ Decision notes:
   ``message.reply`` in ``inbox_surface/reply``.
 - I4b (owner items Q0-a and Q0-d, 2026-11-23): the ``route:`` target branch
   is deleted.  Attachments (``resourcePaths``) are pushed with the owner's
-  copy of a send to this node's own ``user:<owner>``, to the same chats as
+  copy of a send to this node's local user recipient, to the same chats as
   the text; any other target with attachments is ``UNSUPPORTED_TARGET`` and
   attachments with ``replyTo`` are ``INVALID_ARGUMENT``, both before any
   side effect.  The two retired ``ROUTE_RESOURCE*`` codes are gone.
@@ -35,21 +39,9 @@ Decision notes:
   for a send without an id, namely always true: such a send is keyed by its
   operation, never by the default id, which would make only a pair's first
   send ever count as opening.
-- Conversation plan slice UA2 (2026-11-18): every target and the stored
-  ``origin.onBehalfOf`` that is a user agent address (any machine's name
-  form, or this machine's instance in any spelling by its registry marker;
-  UA4) become ``user:<owner>``; such an address as the sender is refused with
-  ``SENDER_NOT_AUTHENTICATED`` (UA2b item 7: it never has a session, the
-  operator form is ``user:<owner>``; another machine's instance stays
-  ``SENDER_UNRESOLVED``), so conversation ids derive from ``user:<owner>``
-  (``user_agent.local_target.canonical_user_end``).  ``user:<this owner>`` with the owner's user agent on this
-  node takes the ordinary queue block below: the same submit, message id
-  formula and conversation ids as an agent target, with ``user:<owner>``
-  kept as the envelope target.  Dispatch admission sees the user agent's
-  facts (a role is refused), and after an accepted submit, replays
-  included, the owner push runs; it never raises (I3 and I7a, owner item
-  A-7, ``send_targets.user``).  Every other
-  ``user:`` target keeps the push-only ``send_to_user_target``.
+- The bound UID receives through the local inbox. An optional sender Cell
+  copy has its own push receipt. Replaying that send reads its receipt and
+  never reposts the text or attachments.
 - UA2b item 4: a role on a send naming any ``user:`` target is refused for
   all of them before the loop, whether or not this node holds the user
   agent, so no earlier target of the call is submitted.  Agent targets keep
@@ -67,7 +59,7 @@ import time
 from functools import partial
 from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
-from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, is_group_id_segment, is_own_user_uri
+from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, is_group_id_segment
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
     InboxAuthorityTimeout,
@@ -102,20 +94,21 @@ from mobe.core.app.application.messaging.delivery.sends import (
 from mobe.core.app.application.messaging.inbox_surface.send_receipts import (
     _SendReceiptsMixin,
 )
+from mobe.core.app.application.messaging.inbox_surface.send_targets.uid import (
+    bound_inbox_target, inbox_route, uid_recipients,
+)
 from mobe.core.app.application.messaging.inbox_surface.send_targets.user import (
     accepts_owner_copy,
     original_owner_copy,
     push_owner_copy,
     push_recorded_uid_message,
-    push_recorded_display_name_message,
     send_to_user_target,
+    user_delivery_request,
 )
 from mobe.core.domain.cells.user_agent.naming import is_user_agent_target
 from mobe.core.domain.cells.user_agent.local_target import (
     USER_TARGET_FACTS,
     canonical_user_end,
-    local_user_target,
-    user_target_capabilities,
 )
 from mobe.core.app.application.messaging.inbox_surface.reply_reminders import (
     open_requests_by_sender,
@@ -124,7 +117,6 @@ from mobe.core.app.application.messaging.visibility import (
     _message_origin,
     report_unparsable_platform_created_at,
 )
-from .send_targets.uid import inbox_route
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
     _optional_string_param,
@@ -147,7 +139,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     def _push_owner_copy(self, request: Any) -> Any:
-        """Post another owner's message to this node's user agent cell (I7a)."""
+        """Submit a remote user request to its locally admitted receiver."""
 
         return push_owner_copy(self, request)
 
@@ -166,7 +158,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
     def _send_local_user_message(
         self, selection: str, params: JsonObject, *, recorded_message_id: str | None = None,
     ) -> JsonObject:
-        """Daemon-only selection for the local User Cell. Public send switches in UC11."""
+        """Resolve a local selection before issuing a canonical user send."""
         uid = self._bound_inbox_uid()
         if uid is None or self._local_delivery is None:
             raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "local user inbox is unavailable")
@@ -181,12 +173,12 @@ class _MessageSendMixin(_SendReceiptsMixin):
         target = canonical_user_uri(uid)
         return self._ipc_message_send(
             "message.send", {**params, "to": [target]}, "daemon",
-            local_uid=target, recorded_message_id=recorded_message_id,
+            expected_local_target=target, recorded_message_id=recorded_message_id,
         )
 
     def _ipc_message_send(
         self, method, params, _trusted_message_origin: str | None = None, *,
-        local_uid: str | None = None, recorded_message_id: str | None = None,
+        expected_local_target: str | None = None, recorded_message_id: str | None = None,
     ) -> Any:
         caller = self._authenticated_message_caller(
             params,
@@ -231,7 +223,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT, "to must be a non-empty array"
             )
-        requested_targets = (local_uid,) if local_uid else tuple(
+        requested_targets = (expected_local_target,) if expected_local_target is not None else tuple(
             canonical_user_end(
                 self._resolve_and_validate_input_alias(
                     normalize_agent_recipient(_required_string(target, "to item")),
@@ -243,6 +235,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
         )
         for target in requested_targets:
             _require_deliverable_send_target(target)
+        user_targets = uid_recipients(requested_targets)
         if caller.via == "session":
             # The authenticated caller carries session-fence evidence.
             # Authorize the same frozen canonical targets that delivery
@@ -251,10 +244,12 @@ class _MessageSendMixin(_SendReceiptsMixin):
             visibility_caller = self._visibility_identity(source)
             self._enforce_send_to(visibility_caller, requested_targets)
         if params.get("role") is not None:
-            for target in requested_targets:
-                if is_user_target(target):
-                    dispatch_gate(target=target, capabilities=USER_TARGET_FACTS,
-                                  role=params["role"], emit=self._log, source="message.send")
+            for target in user_targets:
+                dispatch_gate(target=target, capabilities=USER_TARGET_FACTS,
+                              role=params["role"], emit=self._log, source="message.send")
+        local_target = bound_inbox_target(self, user_targets)
+        if expected_local_target is not None and local_target != expected_local_target:
+            raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "local user binding changed")
         raw_resources = params.get("resourcePaths")
         if isinstance(raw_resources, list) and raw_resources:
             if params.get("replyTo") is not None:
@@ -263,15 +258,11 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     "attachments are not sent on a replyTo/harness_reply path; "
                     "no text or attachment was sent",
                 )
-            unsupported = [
-                target
-                for target in requested_targets
-                if target != local_uid and not (is_user_target(target) and is_own_user_uri(target, self.owner))
-            ]
+            unsupported = [target for target in requested_targets if target != local_target]
             if unsupported:
                 raise DaemonRequestError(
                     ipc_errors.UNSUPPORTED_TARGET,
-                    f"attachments are pushed only to user:<owner> of this node, "
+                    "attachments are pushed only to this node's bound user UID, "
                     f"not to {unsupported[0]!r}; no message was queued or sent",
                     {"target": unsupported[0]},
                 )
@@ -380,24 +371,20 @@ class _MessageSendMixin(_SendReceiptsMixin):
             _require_deliverable_send_target(target)
             conversation = conversations[index]
             spans.append((len(deliveries), conversation))
-            push_to_owner = local_uid is None and is_user_target(target) and local_user_target(self, target)
-            user_queued = local_uid is not None or push_to_owner
-            if is_user_target(target) and not user_queued:
-                send_to_user_target(
-                    self,
-                    deliveries,
-                    caller=caller,
-                    target=target,
-                    index=index,
-                    operation_id=operation_id,
-                    source=source,
-                    text=text,
-                    reply_to=reply_to,
-                    conversation=conversation,
-                    resources=resources,
+            target_key = f"{operation_id}:{target}"
+            agent_key = f"{target_key}:{index}"
+            message_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{agent_key}"))
+            request = None
+            if is_user_target(target):
+                request = user_delivery_request(
+                    target, message_id=message_id, target_key=target_key,
+                    source=source, text=text, conversation=conversation,
                 )
+            queued_user = target == local_target
+            if request is not None and not queued_user:
+                send_to_user_target(self, deliveries, request)
                 continue
-            if not user_queued and classify_target_identity(target) != TARGET_KIND_AGENT:
+            if not queued_user and classify_target_identity(target) != TARGET_KIND_AGENT:
                 # Unreachable: _require_deliverable_send_target has
                 # already rejected every non-deliverable shape.  Kept as
                 # a fail-closed guard in case a future address form is
@@ -409,36 +396,19 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     "agent:<owner>:<machine>:<agent> and user:<owner>",
                     {"target": target},
                 )
-            # Agent deliveries must survive the proxy's reconnect retry:
-            # StatelessDaemonProxy replays the same operation id after an
-            # "accepted, then the socket closed" ambiguity, expecting the
-            # daemon to deduplicate.  User and route targets already derive
-            # an idempotent id from the operation; agent targets minted a
-            # fresh uuid4 with no idempotency key, so a replayed send
-            # enqueued a second distinct probe; the pump then dispatched both
-            # and each probe drew its own reply — the observed "two replies to
-            # one probe".  Derive the id the same
-            # way so a replay dedups at the recipient instead.
-            agent_key = f"{operation_id}:{target}:{index}"
-            message_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{agent_key}"))
             replay = self._replay_delivery(message_id, target=target)
-            push_copy = (
-                partial(push_recorded_uid_message, replay=replay is not None)
-                if local_uid else push_recorded_display_name_message
-            )
+            if request is not None:
+                push_copy = partial(
+                    push_recorded_uid_message, self, request, caller=caller, resources=resources,
+                    replay=replay is not None,
+                )
             if replay is not None:
-                if user_queued and replay["accepted"]:
-                    replay.update(push_copy(
-                        self, caller=caller, target=target, operation_id=operation_id,
-                        message_id=message_id, source=source, text=text,
-                        conversation=conversation, resources=resources,
-                    ))
+                if request is not None and replay["accepted"]:
+                    replay.update(push_copy())
                 deliveries.append(replay)
                 continue
-            if local_uid:
+            if queued_user:
                 capabilities = USER_TARGET_FACTS
-            elif push_to_owner:
-                capabilities = user_target_capabilities(self)
             else:
                 entity = self.agents.get(target)
                 capabilities = entity.capabilities if entity is not None else {}
@@ -458,7 +428,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     source=source,
                     target=target,
                     reply_to=reply_to,
-                    user_queued=user_queued,
+                    user_queued=queued_user,
                 )
             message = InboxMessage(
                 message_id=message_id,
@@ -505,9 +475,9 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     else {}
                 ),
             )
-            with inbox_route(self, target, bound_target=local_uid):
+            with inbox_route(self, target, bound_target=local_target):
                 result = self._inbox.submit(message)
-            if result.accepted and not user_queued:
+            if result.accepted and not queued_user:
                 self._wake_dormant_agent(target, reason="pending-work")
             # A3 dispatch gate (design-dispatch-always-pac §三②,
             # narrowed by spec-dispatch-gate-classifier-2026-09-04):
@@ -565,13 +535,8 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     ),
                     **({"code": code} if code else {}),
                     **(
-                        push_copy(
-                            self, caller=caller, target=target,
-                            operation_id=operation_id, message_id=message.message_id,
-                            source=source, text=text, conversation=conversation,
-                            resources=resources,
-                        )
-                        if user_queued and result.accepted
+                        push_copy()
+                        if request is not None and result.accepted
                         else {}
                     ),
                     # queued=True means neither direct delivery nor a

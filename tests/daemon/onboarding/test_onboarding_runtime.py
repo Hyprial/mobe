@@ -5,10 +5,7 @@ import os
 
 import pytest
 
-from mobe.core.app.configuration.ownership import (
-    DaemonOwnershipBusy,
-    DaemonStateOwnershipFence,
-)
+from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
 from mobe.core.app.onboarding.records import BootstrapRecord
 from mobe.core.app.onboarding.runtime import (
     BOOTSTRAP_OPERATION_CONFLICT,
@@ -32,7 +29,7 @@ from mobe.identity import (
     IdentityTransactionLock,
     read_identity_snapshot,
 )
-from mobe.kernel import ipc_errors
+from mobe.kernel import DaemonOwnershipBusy, ipc_errors
 
 ISSUER = "https://issuer.example.test"
 OWNER = "alice@example.test"

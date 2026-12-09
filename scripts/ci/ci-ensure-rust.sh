@@ -13,6 +13,9 @@
 # from ci-retry.sh: at most 3 attempts, short backoff, same pinned version and
 # checksums, one CI_RETRY line per failed attempt, non-zero after the last.
 # Checksum and version checks are never inside a retry.
+# KP-258: a captured value is matched from a here-string, never piped into
+# grep -q. Under pipefail grep -q exits at the first match and printf takes
+# SIGPIPE when lines follow it, so a matching rustc host was refused.
 set -euo pipefail
 umask 077
 
@@ -92,7 +95,7 @@ verify_tools() {
   [[ -x "$directory/rustc" && -x "$directory/cargo" ]] || fail 'rustc/cargo toolchain executables are absent'
   compiler="$("$directory/rustc" -vV)" || fail 'rustc version probe failed'
   case "$compiler" in "rustc ${RUST_VERSION} ("*) ;; *) fail "expected rustc ${RUST_VERSION}" ;; esac
-  printf '%s\n' "$compiler" | grep -Fxq "host: $host" || fail "rustc host does not match $host"
+  grep -Fxq "host: $host" <<<"$compiler" || fail "rustc host does not match $host"
   cargo="$("$directory/cargo" --version)" || fail 'cargo version probe failed'
   case "$cargo" in "cargo ${RUST_VERSION} ("*) ;; *) fail "expected cargo ${RUST_VERSION}" ;; esac
 }

@@ -14,13 +14,13 @@ from tests.daemon.adapters.lark.lifecycle.test_lark_lifecycle_guards import _Lau
 
 
 @pytest.fixture
-def running():
+def running(actor_host):
     launcher = _Launcher()
     events = CorrelatedDomainEvents()
     channels = ChannelConfiguration(gateways=(_gateway("app"),))
     runtime = AdapterRuntime(
         launcher, channels, event_sink=events, configuration_source=lambda: channels,
-    )
+    actor_host=actor_host)
     client = LarkPortClient(runtime, events, timeout=3)
     client.start("app")
     try:

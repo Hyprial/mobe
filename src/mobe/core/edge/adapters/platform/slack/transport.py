@@ -12,15 +12,12 @@ from urllib.parse import urlsplit
 import httpx
 from websockets.exceptions import ConnectionClosed
 
-from ..common.transport import (
+from mobe.core.runtime.ports import (
     HttpAccepted,
     HttpEffectAttempt,
     HttpEffectObservation,
+    PlatformTransportEffects,
     ResourceCloseOutcome,
-    TransportResourceOwner,
-    execute_http_effect,
-    observe_connection_closed,
-    open_websocket_once,
 )
 from .errors import SlackHttpResult, SlackProtocolError
 from .types import SlackCredentials
@@ -122,6 +119,7 @@ class HttpxSlackTransport:
     def __init__(
         self,
         *,
+        effects: PlatformTransportEffects,
         client: httpx.AsyncClient | None = None,
         owns_client: bool | None = None,
         api_base_url: str = OFFICIAL_API_BASE_URL,
@@ -141,7 +139,8 @@ class HttpxSlackTransport:
         if open_timeout <= 0 or close_timeout <= 0:
             raise ValueError("Slack socket timeouts must be positive")
         self.client = client
-        self._resources = TransportResourceOwner(client, owns_client=owns)
+        self._effects = effects
+        self._resources = effects.resource_owner(client, owns_client=owns)
         self._api_base_url = api_base_url.rstrip("/")
         self._settlement = settle
         self._open_timeout = open_timeout
@@ -220,7 +219,7 @@ class HttpxSlackTransport:
         _socket_url(url, allow_insecure_loopback=self._allow_insecure_loopback)
         self._issued_socket_url = None
         generation = self._socket_generation + 1
-        socket = await open_websocket_once(
+        socket = await self._effects.open_websocket_once(
             url,
             generation=generation,
             open_timeout=self._open_timeout,
@@ -238,7 +237,7 @@ class HttpxSlackTransport:
         try:
             frame = await socket.recv()
         except ConnectionClosed as error:
-            observation = observe_connection_closed(
+            observation = self._effects.observe_connection_closed(
                 error, generation=self._socket_generation
             )
             raise SlackProtocolError(
@@ -333,7 +332,7 @@ class HttpxSlackTransport:
                 raise ValueError("Slack chat success response missing ts")
             return HttpAccepted(native_id)
 
-        observation = await execute_http_effect(
+        observation = await self._effects.execute_http_effect(
             send, effecting=True, parse_success=parse, settle=self._settle
         )
         response = response_holder[0] if response_holder else None

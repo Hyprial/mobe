@@ -1,24 +1,7 @@
-"""UA2: the first-run attempt confirms an Agent's reply that is delivered to the owner.
+"""FirstRun confirms the original reply after recorder acknowledgement and restart.
 
-In-process mirror of
-``tests/integration/request_http/onboarding/test_first_run_reply_http.py``:
-the real ``FirstRunAttemptService`` with the daemon's own send and reply
-authorities (``first_run.selection``) over the golden application, which
-holds the owner's user agent and runs the conversation recorder.  Agent
-selection and the login epoch are fixed fakes; the HTTP surface and the
-identity registry are not under test here.
-
-Before UA2 a reply to ``user:<owner>`` had no local recipient: it waited in
-the outbox (``queued`` true) and the owner had no pending row.  Now it is
-delivered to this node's ``user:<owner>`` actor (``queued`` false), pending
-until the recorder records it and acknowledges it.  Confirmation reads the
-retained durable row, so it holds both before and after that ack.
-
-R2 reviewed this pin deliberately, I7a keeps it: ``replyPathUnavailable`` on
-the owner's send means "no agent cell here names a chat" (a reply reaches
-GUI and CLI only), no longer "the squire profile or its open id is
-incomplete".  The golden node binds no adapter, so the pinned ``True``
-stands; with the user agent cell naming a chat the flag is absent.
+The golden daemon uses its real inbox, recorder, reply authority and attempt store.
+The fixture fixes the agent selection and login epoch.
 """
 
 from __future__ import annotations
@@ -30,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.application.onboarding.first_run.port import FirstRunAttemptPort
-from mobe.core.app.application.onboarding.errors import OnboardingGatewayError
+from mobe.kernel import OnboardingGatewayError
 from mobe.core.edge.api.request_catalog.onboarding.state import CallContext, Surface
 from mobe.core.app.application.onboarding.first_run.selection import (
     bound_request_sender,
@@ -105,18 +88,22 @@ def _pending(app, recipient) -> list[str]:
     return [str(item["messageId"]) for item in listed]
 
 
-@pytest.mark.parametrize("recipient", [OWNER_USER, BOUND_TARGET])
+@pytest.mark.parametrize(("operator", "recipient", "installed", "listed_status"), [
+    (OWNER_USER, BOUND_TARGET, True, "local-inbox"),
+    (BOUND_TARGET, BOUND_TARGET, False, "local-inbox"),
+    (BOUND_TARGET, BOUND_TARGET, True, "local-inbox"),
+])
 def test_first_run_confirms_the_reply_delivered_to_the_owner(
-    golden_daemon, monkeypatch, tmp_path, recipient
+    golden_daemon, monkeypatch, tmp_path, operator, recipient, installed, listed_status
 ) -> None:
-    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=recipient == OWNER_USER)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=installed)
     app = booted.app
     service = _service(app._inbox, tmp_path)
     attempt = service.begin(SUBJECT, operation_key="p3-http-probe-0123456789", agent_uri=ALPHA)
     assert attempt.state == "pending"
 
     sent = app.handle("message.send", {
-        "from": recipient, "to": [ALPHA],
+        "from": operator, "to": [ALPHA],
         "message": "P3 controlled request", "summary": "P3 controlled request",
         "idempotencyKey": attempt.send_key, "conversationId": "p3-probe-conversation",
     })
@@ -137,6 +124,9 @@ def test_first_run_confirms_the_reply_delivered_to_the_owner(
         confirm()
     assert premature.value.code == FIRST_RUN_REPLY_UNVERIFIED
 
+    advertised = [row["status"] for row in app.handle("targets", {"kind": "user"})["targets"]
+                  if row["targetUri"] == recipient]
+    assert advertised == ([listed_status] if listed_status is not None else [])
     replied = app.handle("message.reply", {
         **session(ALPHA), "messageId": sent["messageId"],
         "summary": "Controlled reply", "message": "Controlled reply",

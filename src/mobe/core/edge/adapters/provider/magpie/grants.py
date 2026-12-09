@@ -11,14 +11,31 @@
 #   /v1. Anything else under our id is a user edit or a foreign object: conflict,
 #   nothing written or deleted.
 # - Every provider action answers with the whole state; it is the read-back.
+# Decisions (D4 slice 5, 2026-12-08):
+# - The id cannot be turned back into an origin, so a private ledger lists the
+#   origins whose provider may exist. A row is written before the first save and
+#   dropped only after a withdrawal reads back absent, so a restart can still
+#   withdraw what a revoked grant left behind.
+# - A ledger that cannot be read changes nothing; one that cannot be written
+#   stops the save it was meant to record.
+# - A mapping that is not listening deactivates the provider; it comes back when
+#   the mapping does. A grant that is no longer wanted is withdrawn unless the
+#   caller says it is only unreadable now ("held").
+# - A failed withdrawal keeps its row and is retried ("withdrawing"); a conflict
+#   means the object is not provably ours, so the row is released and nothing is
+#   written or deleted.
 """Recipient Magpie provider for a model-gateway service grant."""
 
 import hashlib
 import json
 import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 from mobe.core.runtime.ports import ModelProviderError
+from mobe.kernel import PrivateAccessUnsupported, read_private_file, write_private_file_atomic
 
 from .accounts import _rows
 from .admin import MagpieManagement
@@ -97,3 +114,100 @@ class MagpieGrantProviders:
             if ident in _after(self._management.request("provider/delete", {"id": ident})):
                 raise ModelProviderError("outcome_unknown")
         return {"providerId": ident, "state": "removed"}
+
+
+LEDGER_VERSION = 1
+LEDGER_MAX_BYTES = 1 << 20
+
+
+@dataclass(frozen=True, slots=True)
+class OwnedOrigin:
+    org: str
+    grantor: str
+    grant_id: str
+
+
+def _key(origin: GrantOrigin) -> tuple[str, str, str]:
+    return (origin.org, origin.grantor, origin.grant_id)
+
+
+def _read_ledger(path: Path) -> set[tuple[str, str, str]] | None:
+    try:
+        data, _ = read_private_file(path, max_bytes=LEDGER_MAX_BYTES)
+        record = json.loads(data)
+    except FileNotFoundError:
+        return set()
+    except (OSError, PrivateAccessUnsupported, ValueError):
+        return None
+    rows = record.get("owned") if isinstance(record, dict) and record.get("version") == LEDGER_VERSION else None
+    if not isinstance(rows, list) or not all(
+        isinstance(row, list) and len(row) == 3 and all(isinstance(part, str) for part in row) for row in rows
+    ):
+        return None
+    return {tuple(row) for row in rows}
+
+
+def _write_ledger(path: Path, owned: set[tuple[str, str, str]]) -> bool:
+    data = json.dumps({"version": LEDGER_VERSION, "owned": sorted(map(list, owned))}).encode()
+    try:
+        write_private_file_atomic(path, data)
+    except (OSError, PrivateAccessUnsupported):
+        return False
+    return True
+
+
+class MagpieGrantGateways:
+    """Keep one owned provider per wanted grant, and only those, across restarts."""
+
+    def __init__(self, management: MagpieManagement, ledger: Path):
+        self._providers = MagpieGrantProviders(management)
+        self._ledger = Path(ledger)
+
+    def reconcile(
+        self, wanted: Mapping[GrantOrigin, dict | str], held: Callable[[OwnedOrigin], bool]
+    ) -> dict[tuple[str, str, str], str]:
+        owned = _read_ledger(self._ledger)
+        if owned is None:
+            return {_key(origin): "unavailable" for origin in wanted}
+        recorded = set(owned)
+        states = {}
+        for origin, mapping in wanted.items():
+            key = _key(origin)
+            if not isinstance(mapping, dict):
+                states[key] = self._withdraw(origin, owned, "pending") if key in owned else "pending"
+                continue
+            if key not in owned:
+                if not _write_ledger(self._ledger, owned | {key}):
+                    states[key] = "unavailable"
+                    continue
+                owned.add(key)
+                recorded = set(owned)
+            states[key] = self._apply(origin, mapping, owned)
+        for key in sorted(owned - set(map(_key, wanted))):
+            origin = OwnedOrigin(*key)
+            states[key] = "held" if held(origin) else self._withdraw(origin, owned, "removed")
+        if owned != recorded:
+            _write_ledger(self._ledger, owned)
+        return states
+
+    def _apply(self, origin: GrantOrigin, mapping: dict, owned: set[tuple[str, str, str]]) -> str:
+        try:
+            self._providers.apply_granted_provider(origin, mapping)
+        except ModelProviderError as error:
+            return self._failed(origin, owned, error, "unavailable")
+        return "ready"
+
+    def _withdraw(self, origin: GrantOrigin, owned: set[tuple[str, str, str]], done: str) -> str:
+        try:
+            self._providers.withdraw(origin)
+        except ModelProviderError as error:
+            return self._failed(origin, owned, error, "withdrawing")
+        owned.discard(_key(origin))
+        return done
+
+    @staticmethod
+    def _failed(origin: GrantOrigin, owned: set[tuple[str, str, str]], error: ModelProviderError, state: str) -> str:
+        if error.reason != "conflict":
+            return state
+        owned.discard(_key(origin))
+        return "conflict"

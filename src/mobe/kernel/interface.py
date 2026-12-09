@@ -7,6 +7,13 @@
 # - OrgFS admission section roots (2026-12-07): re-exports SERVICE_GRANTS_ROOT
 #   and DECLARABLE_SECTION_ROOTS from contracts/section_roots.py, their only
 #   definition.
+# - Daemon Request declarations (boundary-gui-host move-A, 2026-12-08):
+#   re-exports daemon_request_declarations and daemon_request_examples, the
+#   packaged projection of the Daemon Request contract that the HTTP request
+#   entry and GUI admission read instead of the daemon's method registry.
+#   They are lazy entries of _ENGINE_AND_HOOK_EXPORTS, not module-level
+#   imports: an eager import adds the projection reader to every kernel import
+#   and grows the committed post-install import surface (2026-12-08).
 """Explicit shared contracts and primitives for the five-domain architecture."""
 
 from typing import TYPE_CHECKING
@@ -23,6 +30,7 @@ from mobe.kernel.impl.configuration.home import (
     default_mobe_home,
     MOBEHomeNotInitialized,
     initialize_mobe_home,
+    node_owner_or_none,
     require_initialized_mobe_home,
 )
 from mobe.kernel.impl.configuration.persistent_config import (
@@ -88,8 +96,10 @@ from mobe.kernel.impl.contracts.daemon.daemon_teardown import (
     TURN_HOOK_CLOSE_TIMEOUT_SECONDS,
 )
 from mobe.kernel.impl.contracts.daemon.ipc_errors import (
+    DaemonOwnershipBusy,
     DaemonRequestError,
     ORGFS_CONTENT_PENDING,
+    OnboardingGatewayError,
 )
 from mobe.kernel.impl.contracts.daemon.legacy_error_codes import (
     LEGACY_KEBAB_CODES,
@@ -474,10 +484,13 @@ __all__ = [
     "DaemonLaunchResult",
     "SERVICE_MANAGED_ENV",
     "DAEMON_LAUNCH_ID_ENV",
+    "DaemonOwnershipBusy",
     "DaemonRequestError",
     "DaemonStartupPhase",
     "daemon_request",
     "daemon_request_once",
+    "daemon_request_declarations",
+    "daemon_request_examples",
     "RequestCancellation",
     "current_request_cancellation",
     "request_cancellation",
@@ -556,6 +569,7 @@ __all__ = [
     "InterceptDecision",
     "InterceptRequest",
     "GUEST_WORKER_STATE",
+    "GuiRuntimeHost",
     "IPC_MESSAGE_READ_BODY",
     "IPC_MESSAGE_SETTLE_HINT",
     "DECLARED_HARNESSES",
@@ -610,6 +624,7 @@ __all__ = [
     "mint_group_id",
     "mint_thread_id",
     "native_profile_environment",
+    "node_owner_or_none",
     "subject_cell_id",
     "LIFECYCLE_IPC_MARGIN_SECONDS",
     "LIFECYCLE_OPERATION_DEADLINE_SECONDS",
@@ -641,6 +656,7 @@ __all__ = [
     "OFFICIAL_GIT_URL",
     "ObserverHook",
     "ORGFS_CONTENT_PENDING",
+    "OnboardingGatewayError",
     "ORGFS_URI_PREFIX",
     "orgfs_web_url",
     "OrgfsWebNetwork",
@@ -828,6 +844,9 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.hooks import turn_event_payload as turn_event_payload
     from mobe.kernel.impl.hooks import usage_refreshed_payload as usage_refreshed_payload
     from mobe.kernel.impl.hooks import worker_cleanup_complete_event_payload as worker_cleanup_complete_event_payload
+    from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_declarations as daemon_request_declarations
+    from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_examples as daemon_request_examples
+    from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost as GuiRuntimeHost
 
 _ENGINE_AND_HOOK_EXPORTS = {
     'ActorEvent': ('mobe.core.engine', 'ActorEvent'),
@@ -881,6 +900,9 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'turn_event_payload': ('mobe.kernel.impl.hooks', 'turn_event_payload'),
     'usage_refreshed_payload': ('mobe.kernel.impl.hooks', 'usage_refreshed_payload'),
     'worker_cleanup_complete_event_payload': ('mobe.kernel.impl.hooks', 'worker_cleanup_complete_event_payload'),
+    'daemon_request_declarations': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_declarations'),
+    'daemon_request_examples': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_examples'),
+    'GuiRuntimeHost': ('mobe.kernel.impl.ipc.gui_host', 'GuiRuntimeHost'),
 }
 
 
