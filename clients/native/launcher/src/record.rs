@@ -3,6 +3,14 @@
 //! absolute on its own platform. The contract-example test therefore parses the
 //! examples whose handoff path has this platform's shape and expects the others
 //! to be refused with InvalidHandoff; no example is rewritten to fit.
+//!
+//! Decision record (Windows CRLF, S3 run 48334530769, 2026-12-09): on Windows,
+//! CPython's default text-mode `sys.stdout` translates `\n` to `\r\n`, so
+//! `mobe gui --json` writes `{...}\r\n` to the pipe. Rejecting `\r\n` caused
+//! `mobe-desktop.exe` to fail every real Windows startup with
+//! `RecordError::InvalidShape` and immediately stop `mobe.cli gui`. On Windows
+//! (`#[cfg(windows)]`), a single trailing `\r` before `\n` is stripped while
+//! bare or extra `\r` remains rejected; Unix keeps strict LF-only framing.
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -75,6 +83,12 @@ impl std::error::Error for RecordError {}
 
 pub fn parse_line(line: &str) -> Result<LaunchLine, RecordError> {
     let trimmed = line.strip_suffix('\n').unwrap_or(line);
+    #[cfg(windows)]
+    let trimmed = if line.ends_with('\n') {
+        trimmed.strip_suffix('\r').unwrap_or(trimmed)
+    } else {
+        trimmed
+    };
     if trimmed.ends_with('\r') {
         return Err(RecordError::InvalidShape);
     }
@@ -285,6 +299,7 @@ mod tests {
         ));
         assert_eq!(parse_line("not json"), Err(RecordError::InvalidJson));
         assert_eq!(parse_line("\n"), Err(RecordError::Empty));
+        #[cfg(not(windows))]
         assert_eq!(
             parse_line(&format!(
                 "{}\r\n",
@@ -292,6 +307,24 @@ mod tests {
             )),
             Err(RecordError::InvalidShape)
         );
+        #[cfg(windows)]
+        {
+            assert!(matches!(
+                parse_line(&format!(
+                    "{}\r\n",
+                    record("http://127.0.0.1:41234", "127.0.0.1", 41234)
+                )),
+                Ok(LaunchLine::Startup(_))
+            ));
+            assert_eq!(
+                parse_line(&format!(
+                    "{}\r\r\n",
+                    record("http://127.0.0.1:41234", "127.0.0.1", 41234)
+                )),
+                Err(RecordError::InvalidShape)
+            );
+            assert_eq!(parse_line("\r\n"), Err(RecordError::Empty));
+        }
         let long = format!("{{\"ok\":false,\"error\":\"{}\"}}", "x".repeat(64 * 1024));
         assert_eq!(parse_line(&long), Err(RecordError::TooLong));
         assert_eq!(

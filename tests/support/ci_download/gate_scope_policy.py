@@ -18,10 +18,20 @@ published by an architecture-review.yml run (KP-213 CI hard gate, owner
 Why actions: write is granted only to a manual dispatch (release_grant_allowed):
 a human starts the publication chain. A pull request, an automatic event or an
 automatic job whose dependencies were tampered with must not be able to trigger
-a publication, so the six registered job grants of the three release workflows
-require a workflow that only workflow_dispatch can start (020d635ac1 and
-54f01b15fa, 2026-12-05). The id-token and statuses grants above are registered
+a publication, so the registered job grants of the release workflows require a
+workflow that only workflow_dispatch can start (020d635ac1 and 54f01b15fa,
+2026-12-05; extended 2026-12-09 per owner ruling for package-clients.yml's
+release job, which publishes candidate/signed prereleases with contents: write
+only on refs/heads/dev). The id-token and statuses grants above are registered
 separately.
+
+S4a macOS formal signing (owner 2026-12-09 ruling; communicator runner
+constraints): only package-clients.yml::desktop-macos-signed may target the
+dedicated runner label `macos-signing` (without `self-hosted`) or the
+approval-gated environment `release-signing`. The workflow must stay
+workflow_dispatch-only with no `self-hosted` runner label on any job, and the
+signed job's `if` must guard on workflow_dispatch, refs/heads/dev, and
+signing == 'formal' (signing_runner_offenders).
 
 The one exception is the publish job of internal-publish.yml (owner 2026-12-07,
 KP-256 step 2): the internal wheels are published once a day from a schedule,
@@ -135,6 +145,9 @@ REQUIRED_CONCURRENCY_GROUPS = {
 }
 JOB_TOKEN_SCOPES = frozenset({"contents", "pull-requests"})
 OIDC_PUBLISH_JOBS = {("pypi-publish.yml", "publish"): "pypi"}
+SIGNING_RUNNER_JOB = ("package-clients.yml", "desktop-macos-signed")
+SIGNING_RUNNER_LABEL = "macos-signing"
+SIGNING_ENVIRONMENT = "release-signing"
 STRICT_PREAMBLE = "set -euo pipefail"
 RUN_TOKEN = "${{ github.token }}"
 LIVE_PULL_REQUEST_API = "repos/${GITHUB_REPOSITORY}/pulls/"
@@ -352,6 +365,7 @@ def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, jo
         ("wheel-release.yml", "admit"): {("actions", "read")},
         ("pypi-publish.yml", "candidate"): {("actions", "read")},
         ("wheel-release.yml", "publish"): {("actions", "read"), ("contents", "write")},
+        ("package-clients.yml", "release"): {("contents", "write")},
     }
     if (scope, level) not in grants.get((name, job_name), set()):
         return False
@@ -380,6 +394,42 @@ def scheduled_publication_grant_allowed(document: dict[str, Any], name: str, job
         and document.get("permissions") == {"contents": "read"}
         and not any(SECRET_CONTEXT.search(text) for text in strings_of(document))
     )
+
+
+def signing_runner_offenders(document: dict[str, Any], name: str) -> list[Finding]:
+    """Restrict the macos-signing runner and release-signing environment to one dispatch-only job."""
+
+    found: list[Finding] = []
+    for job_name, job in jobs_of(document).items():
+        raw_runs_on = job.get("runs-on")
+        labels = [str(item) for item in as_list(raw_runs_on)]
+        env_name = environment_name(job)
+        uses_signing_runner = SIGNING_RUNNER_LABEL in labels
+        uses_signing_env = env_name == SIGNING_ENVIRONMENT
+        if name == SIGNING_RUNNER_JOB[0] and "self-hosted" in labels:
+            found.append(Finding(name, 0, f"job {job_name} uses forbidden 'self-hosted' label"))
+        if not (uses_signing_runner or uses_signing_env):
+            continue
+        if (name, job_name) != SIGNING_RUNNER_JOB:
+            found.append(
+                Finding(
+                    name,
+                    0,
+                    f"job {job_name} uses {SIGNING_RUNNER_LABEL}/{SIGNING_ENVIRONMENT}; only {SIGNING_RUNNER_JOB[0]}::{SIGNING_RUNNER_JOB[1]} may use them",
+                )
+            )
+            continue
+        if trigger_names(document) != {"workflow_dispatch"}:
+            found.append(Finding(name, 0, f"signing workflow triggers {sorted(trigger_names(document))}, must be only workflow_dispatch"))
+        if raw_runs_on != [SIGNING_RUNNER_LABEL]:
+            found.append(Finding(name, 0, f"job {job_name} runs-on is {raw_runs_on!r}, must be [{SIGNING_RUNNER_LABEL!r}]"))
+        if env_name != SIGNING_ENVIRONMENT:
+            found.append(Finding(name, 0, f"job {job_name} environment is {env_name!r}, must be {SIGNING_ENVIRONMENT!r}"))
+        cond = _condition(job.get("if"))
+        for required in ("github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/dev'", "'formal'"):
+            if required not in cond:
+                found.append(Finding(name, 0, f"job {job_name} if must include {required!r}"))
+    return found
 
 
 def job_permission_offenders(document: dict[str, Any], name: str) -> list[Finding]:
@@ -612,6 +662,7 @@ def gate_scope_offenders(documents: dict[str, dict[str, Any]]) -> list[Finding]:
         found.extend(owned_job_offenders(document, file_name))
         found.extend(concurrency_offenders(document, file_name))
         found.extend(job_permission_offenders(document, file_name))
+        found.extend(signing_runner_offenders(document, file_name))
         found.extend(event_body_offenders(document, file_name))
     found.extend(required_trigger_offenders(documents))
     found.extend(cancel_policy_offenders(documents))
