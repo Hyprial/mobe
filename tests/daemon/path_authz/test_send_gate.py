@@ -15,7 +15,7 @@ import pytest
 from mobe.core.edge.adapters.platform.lark import LarkSdkGateway
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
-from mobe.core.domain.cells.user_agent import CREATED, PRESENT, run_user_agent_ensure
+from tests.support.user_cell.retained import install_retained_user_agent
 from mobe.core.domain.messaging.inbox import LocalFirstDeliveryTransport, MemoryDeliveryTransport
 from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, bound_sender as bound_sender, pin_owner
 from tests.daemon.routing.test_route_outbound import FakeChatGateway, FakeInbox, _home
@@ -79,7 +79,7 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         bring_member_online(app, name, session_ref, cwd=agent_home)
         app_homes[name] = agent_home
     live_runtime = app._cell_runtime
-    assert run_user_agent_ensure(app) in (CREATED, PRESENT)
+    install_retained_user_agent(app)
     bind_user_agent(app, "alicesmith-mobe-e2e", default_route="py-test")
     for name in (ACTOR_NAME, *app_homes):
         agent = app.agents.require(name)

@@ -75,8 +75,7 @@ from mobe.core.domain.messaging.inbox.links.io import (
 )
 from mobe.core.domain.pac.actors.daemon import DaemonPacNotificationSender
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
-from mobe.core.domain.cells.user_agent import CREATED, PRESENT, run_user_agent_ensure
-from mobe.core.domain.cells.user_agent.local_target import bind_local_user_target
+from tests.support.user_cell.retained import install_retained_user_agent
 from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult
 from mobe.core.domain.cells.kinds.agent import addressing
 from mobe.identity import AgentConfig, org_space_name
@@ -580,8 +579,8 @@ def build_golden_daemon(
             )
             app._agent_session_domains.agent.prepare_workspace(name)
         if user_agent:
-            assert run_user_agent_ensure(app) in (CREATED, PRESENT)
-            assert bind_local_user_target(app)
+            install_retained_user_agent(app)
+            local_first.register_actor(OWNER_USER)
         for name in SESSIONS:
             _bring_online(app, name, tmp_path)
     except BaseException:

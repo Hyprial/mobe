@@ -227,7 +227,7 @@
 | KP-289 | `mobe doctor` 有 3 条既有 action 的 `command` 把日志路径写死为 `~/.mobe/state/logs/daemon.jsonl`，非默认 home 下指向另一个文件 | 已修复（3 条命令统一改为 `mobe log`，只用它自带的过滤，不用管道；要找的错误码或事件名写进 description；只改 action，判定不变） |
 | KP-292 | `mobe doctor` 里判定依赖 daemon 数据的行（maintenance-tick、pac-gc、lark-inbound、model_catalog、zenoh、org.network）在 CLI 里判定并生成 action，daemon 只给原始数据 | 待修（结构债，只登记不实施：判定与 action 改由 daemon 在响应里给出，CLI 只渲染；离线行留在 CLI；设计另行排期） |
 | KP-294 | route-session 检查读 `<home>/state/logs/daemon.jsonl`，而日志在 `_state_dir()/logs`；state 与 home 并列时该行静默不出现 | 已修复（改用 `_state_dir()`，`home` 参数去掉，healed 行的 action 同一提交改成 `mobe log` 形式；先红 3 例后绿） |
-| KP-293 | `test_windows_import_smoke.py` 的子解释器带 `-I`，把 `src/mobe` 下的模块全部 import 一遍，往源码树写 1,924 个 `.pyc` | 已修复（子解释器加 `-B`；测试钉住一次 import 前后 `src` 下 `.pyc` 数相等） |
+| KP-293 | `test_windows_import_smoke.py` 的子解释器带 `-I`，把 `src/mobe` 下的模块全部 import 一遍，往源码树写 1,924 个 `.pyc` | 已修复（子解释器加 `-B`；测试钉住一次 import 前后 `src` 下 `.pyc` 数相等）；2026-12-09 测试改为在 `src` 的私有副本里检查，不再数共享的 `src` |
 | KP-295 | route-session 检查被一行它没料到的日志弄崩：非对象行抛 `AttributeError`，无时区的 `ts` 抛 `TypeError`，`mobe doctor` 整体失败 | 已修复（按 `mobe log` 的 `_is_log_entry` 同一判定跳过，`ts` 用读取器的 `_entry_timestamp`；先红 8 例后绿） |
 | KP-296 | `test_route_session.py` 自己不装 CLI 组合根，单跑这个文件时 9 例全部失败（`CLI services are not installed`） | 已修复（只改测试：文件顶层加别的文件用的同一行 `import mobe.cli.runtime.entry`；基线单跑 9 failed → 20 passed） |
 | KP-297 | 进程 umask 为 002 时，自己造 supervisor unit 文件的测试失败：第一批 `tests/shell` 下 4 个文件 12 例（stop 不经 supervisor、start 自己 spawn），第二批 `tests/daemon/application/composition/service/` 下 4 个文件 14 例（unit 判为不归属）；umask 022 下全过，CI 绿 | 已修复（只改测试；机理是进程 umask：夹具用不带 `mode` 的 `mkdir` 与 `write_text` 造 unit 目录与文件，umask 002 下得 0775/0664，产品判为不安全。夹具改按产品写法 `mkdir(mode=0o700)` + `chmod(0o644)`，不改进程 umask；umask 002 下第一批焦点 5 个文件 14 failed → 40 passed，第二批焦点 6 个文件 15 failed → 1 failed / 112 passed，剩下的 1 例与 umask 无关） |
@@ -242,6 +242,9 @@
 | KP-342 | `test_confirming_a_member_whose_exit_was_handled_is_answered_at_once` 偶发 `record.process` 仍为 `ProcessOwner`：用例只做 50 次无间隔 reconcile，负载下退出还没被观察到就停了 | 已修复（0.5.5.5 发版前，只改测试：带 5 s 期限和短暂 sleep 等到退出处理完成） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 待修（0.5.5.5 发版后开 PR；bad-port 表与 Contract Mock 同一来源） |
+| KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | 修复中：重复 register（a+b）开 fix/ PR；卡死（c）另查根因 |
+| KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
+| KP-311 | 成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径时抛 `InvalidAgentNameError`，回执永不确认，`hooks.member_turn_retry` 持续刷屏（实测 6 分 23 秒 63,197 行） | 已修复（#515，2026-12-09 合入 dev） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2409,6 +2412,7 @@
 - 用例 `tests/daemon/home/test_home_lease_renewal_diagnostics.py::test_stalled_file_renewal_reports_io_stage_at_original_fence` 使用 30 ms 的 keepalive。#341 gate `47690496083` 首轮第 4 分片在 `owner.claim()` 抛出 `TimeoutError: home lease expired before claim settled`，尚未执行续租 I/O 阶段的断言。同一提交重跑失败作业通过。
 - 同机对照使用精确提交、相同解释器、依赖与 native 引擎，整批持重测试互斥锁，设置 `umask 0022` 和 `-p no:randomly`。每轮两侧各启一个 pytest 进程并使用独立的 HOME、XDG 和临时目录，奇偶轮交换先后顺序。D6 `08cbb9d90c` 为 20/20 通过（失败率 0%），基线 `1955a9964c` 为 19/20 通过（失败率 5%），基线第 3 轮在同一处报同一异常。此前探索批次候选 1/4 失败、基线 0/5 失败，单独计数。
 - 影响与决定：该用例可以在验证续租之前导致 CI 分片失败。基线已有相同现象，具体触发延迟的原因待查。保留原 TTL、断言和租约实现。再次发生时保留初始 claim 的时序和失败日志，在原 SHA 重跑失败作业并与基线对照。
+- #495 的第 3 分片在初次 claim 再现同一超时（run 48221253885）。诊断测试现使用受控的租约时钟，等待续租 I/O 进入后触发原定到期回调，并校验续租与到期的调度间隔。
 - 跟踪负责人：Magpie 接入线（#341 发现并登记）。
 
 ## KP-223 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明
@@ -2917,6 +2921,16 @@
 - 另一个来源，不是缺陷：外层 pytest 进程自己的 import 也会写字节码。环境里不带 `PYTHONDONTWRITEBYTECODE` 时（CI runner 就是这样），任何测试文件、甚至只做 `--collect-only`，都会在 `src` 下写出 1,165 个 `.pyc`；带上这个变量或给外层解释器加 `-B` 就是 0 个（`/var/tmp/t26d-kp289/evidence/kp293-outer-process.log`）。这是 Python 的默认行为，与 KP-293 的 `-I` 子进程是两回事，数字也不同（1,924 对 1,165）。
 - 修复验证：新增 `test_the_import_smoke_leaves_no_bytecode_under_src`，数一次 import 前后 `src` 下的 `.pyc`。只把这条测试注入未改动的文件：1 failed，`assert 1924 == 0`；加上 `-B` 后 1 passed，`src` 下 0 个。整个文件在修复后 3 passed（两条原有测试不受 `-B` 影响），外层环境带与不带 `PYTHONDONTWRITEBYTECODE` 各跑一次：带变量时 `src` 下 before 0 / after 0；不带时 after 1,165，全部来自外层 pytest 进程（见上一条），新测试在这两种环境下都通过，因为它数的是子进程那一次 import 前后的差。证据 `/var/tmp/t26d-kp289/evidence/` 下的 `red-final-pyc.log`、`kp293-green.summary`、`kp293-file-set.summary`、`kp293-file-unset.summary`。
 - 负责人：测试基础设施线（`tests/tooling/architecture/platform`）。登记人：t26d（2026-12-08，t1rd 裁定）；修复 t26d（2026-12-08）。
+- 2026-12-09 追加（测试竞态，协调者派修）：
+  - 现象：dev e690419e91，gate 运行 48238762296 的 pytest (4) 红在 `test_the_import_smoke_leaves_no_bytecode_under_src`，`assert 1855 == 1854`。这一分片用 `-n 4 --dist=loadfile` 跑，环境里没有 `PYTHONDONTWRITEBYTECODE`。
+  - 原因：测试数的是整个共享 `src` 的 `.pyc` 前后差。上文「另一个来源」一条记的外层写入在 CI 上一直存在：外层 pytest 与其他 xdist worker 的 import 同时往同一棵 `src` 写 `.pyc`，子进程跑的那几秒里多出 1 个，测试就红了。子进程本身带 `-I -B`，没有写；这是测试的竞态，不是 KP-293 回退。
+  - 修复（只改测试）：把 `src` 复制到 `tmp_path`（不带 `__pycache__` 与 `.pyc`），用与真实冒烟相同的 `_import_failures` 命令对这份副本 import 一遍，要求副本里没有 `.pyc`。副本只有子进程会写，别的进程写共享 `src` 不再影响结果；子进程命令仍是同一条，去掉 `-B` 测试照样红。
+  - 验证（2026-12-09，基线 dev ad04d3df48；`umask 0022`；同时开一个模拟外层 worker 的写入进程：不带 `-B` 与 `PYTHONDONTWRITEBYTECODE`，逐个 import `src/mobe` 下 1,949 个模块，往共享 `src` 写 `.pyc`）：
+    - 改前（dev 的测试文件），有写入进程，`-n 4` 重复 20 次：20 failed，全是 `assert <after> == <before>` 计数不等。
+    - 改前，无写入进程，重复 20 次：20 passed。红来自并发写入。
+    - 改后，有写入进程，`-n 4` 重复 200 次：200 passed（247.47 s，写入进程跑满 4 轮）。
+    - 负对照：只把 `_import_failures` 里的 `-B` 去掉：1 failed，副本里 1,949 个 `.pyc`；恢复后文件与修复版逐字节相同。
+    - 每次运行后共享 `src` 下的 `.pyc` 清零。证据 `/var/tmp/kp293-race-evidence/`（`negctl.log`，`runs/` 下的 `old-writer-r2`、`old-nowriter`、`new-writer-200`，CI 作业日志 `job-148080337380.log`，`SHA256SUMS`）。
 
 ## KP-295 route-session 检查被一行它没料到的日志弄崩：非对象行抛 `AttributeError`，无时区的 `ts` 抛 `TypeError`
 
@@ -3163,3 +3177,36 @@
 - 修法（决定）：host 绑定端口 0 后，若分到的端口在 bad-port 表里，保持该监听不关（避免内核再次分到同一端口）并重新绑定 0，有次数上限，超限报错；返回前关闭所有保留的监听；显式非 0 端口照用。与 #492 的 `bindAvoidingRefusedPorts`（`gui/contract-mock/serve.ts`，上限 8 次）同一做法。先红后绿：注入固定返回 bad port 的绑定。bad-port 表与 Contract Mock 的 `FETCH_REFUSED_PORTS` 保持同一来源，动手前与 GUI 重构线对齐。
 - 决定：待修。现在登记；修复在 0.5.5.5 发版（2026-12-11）后开 PR（协调者 2026-12-09 裁定）。
 - 负责人：GUI 会话 host 边界线（boundary-gui-host）。
+
+## KP-309 Codex 交互成员终端被杀后旧载体零间隔重复 register，成员随后卡在 TERMINAL_STILL_FINISHING
+
+- 现象：Codex 交互成员完成一轮后，第二轮在途时成员终端进程被杀。之后旧载体（`src/mobe/core/edge/adapters/harness/codex/carrier.py`）的 `inbox-watch` 以零间隔重复 register：在 dev ad04d3df4 的隔离 home E2E 中，36 s 内 37,593 行 `inbox-watch-register` 错误日志。随后 `mobe agent start` 报 `AGENT_ALREADY_RUNNING`，`mobe agent stop` 报 `HARNESS_IO_FAILED`「Cannot verify member terminal before stop」，再 start 报 `TERMINAL_STILL_FINISHING`「The previous member terminal is still live.」。
+- 根因（重复 register，读码，dev 与 intg/hc-terminal-backend 两侧 `inbox_watch.py`、`core/app/terminals/connector/codex.py` 一致）：成员代数变化后 `_DaemonCarrier._verify` 回 `STALE_SESSION`；`inbox_watch.poll_done` 先进 `_terminal`，后者对 `STALE_SESSION` 置 `_registered=False`、`_register_at=0` 并返回，跳过 `_register_done` 中的退避；载体 `_poll_once` 返回 0.0，于是立即再注册。
+- 卡死（stop 证据 UNKNOWN → `TERMINAL_STILL_FINISHING`）是独立的另一部分：`core/app/terminals/connector/process.py` 在终端证据为 UNKNOWN 时 `stop()` 拒绝、`liveness()` 报 UNKNOWN（含 PROGRAM_ENDED 后 `_settle_end` 失败的分支），`agent_start/preflight.py` 据此拒绝启动。根因未查明。
+- 影响：日志与 CPU 被重复 register 占满；该成员在 daemon 内无法 stop 后重启。
+- 规避：未验证。重启 daemon 能否解除卡死：UNKNOWN。
+- 拆分与决定（协调者 2026-12-09）：
+  - a. `inbox_watch` 中 register 被 `STALE_SESSION` 拒绝时按注册失败走退避（上限 5 s），不再清零 `_register_at`。这是跨实现契约：`contract/inbox-watch/README.md` 加规则与新 golden case，Python 与 TS 移植（`pi_inbox_watch.ts`）同改，PR 写 Contract-Impact。
+  - b. 成员代数变化时 `_DaemonCarrier._verify` 回 `SESSION_SUPERSEDED`，旧载体双 lane 静默退出。
+  - a 与 b 同一个 fix/ PR 进 dev，目标 2026-12-10 06:00Z 前，赶不上则发版后。
+  - c. 卡死部分单独查根因，方案报协调者后再动手。
+- 依据：隔离 home E2E（dev ad04d3df4，Codex 成员脚本：一轮完成、第二轮挂起、杀终端、释放、重启）；intg/hc-terminal-backend 上同一场景 deactivate 547 ms 后 `HARNESS_IO_FAILED`。
+- 负责人：hc 终端后端线（hc-terminal-backend）。
+
+## KP-310 codex-cli 0.171 写入的 session_index.jsonl 不在 native 根允许清单，Codex 成员再次启动被拒
+
+- 现象：codex-cli 0.171 在成员完成第一轮后，于 Codex native 根写入 `session_index.jsonl`（每行 `id`、`thread_name`、`updated_at`）与 `session_index.jsonl.lock`。`src/mobe/core/edge/adapters/harness/codex/native_env.py` 的 `_CODEX_MUTABLE_FILES` 不含这两个名字，此后每次启动该成员都在 home 准备阶段被拒：`AGENT_HOME_ACCESS_FAILED: Codex native root contains unprojected personality item session_index.jsonl`。
+- 影响：用 codex-cli 0.171 的 Codex 成员跑过一轮后无法再启动（stop 后 start、daemon 重启后恢复都走同一检查）。
+- 规避：未验证。从 native 根移走这两个文件应能通过检查，只丢会话标题索引；未实测。
+- 决定：修（协调者 2026-12-09）。两个精确文件名作为运行时状态进入允许清单（与 `history.jsonl` 同类），测试用实测 0.171 一轮后的文件布局；`.bak`、`.json`、子目录同名仍拒绝。修复 PR #516，2026-12-09 合入 dev（a974dbcb4）。
+- 依据：隔离 home E2E（dev ad04d3df4）中 relaunch 的实测报错与 native 根文件清单。
+- 负责人：hc 终端后端线（hc-terminal-backend）。
+
+## KP-311 成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径失败，回执永不确认
+
+- 现象：daemon 解析成员 turn 回执的 hooks 配置路径时，`src/mobe/core/app/application/wiring/transport.py` 把回执里的 actor 原样传给 `resolve_workspace_path`。id 形 URI（`agent:<owner>:<node>:a.<id>`，默认铸造形）被当作 agent 名校验，抛 `InvalidAgentNameError`，回执转入重试。dev ad04d3df4 的隔离 home E2E：6 分 23 秒内 63,197 行 `hooks.member_turn_retry`，348 条回执无一确认。
+- 影响：成员 turn 完成事件到不了 hooks 配置的消费者；重试日志持续增长。
+- 规避：无用户侧规避。
+- 决定：修（协调者 2026-12-09）。路径解析先经 `agents.local_actor` 取本地名，名字形与 URI 形落到同一 home。修复 PR #515，2026-12-09 合入 dev（bfc0dd91b）。
+- 依据：读码 + 探针（URI 使 `resolve_workspace_path` 抛错，`prevalidate_home` 与 `local_actor` 可正常解析）+ 上述 E2E。
+- 负责人：hc 终端后端线（hc-terminal-backend）。

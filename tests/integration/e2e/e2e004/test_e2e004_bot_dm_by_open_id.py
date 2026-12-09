@@ -34,7 +34,7 @@ RUN_004 = SCENARIOS / "run-feishu-roundtrip.py"
 RUN_013 = SCENARIOS / "run-all-harness-lifecycle.py"
 
 TEST_APP_ID = "cli_aaf9ea19d4b8dbe4"
-TEST_APP_NAME = "allenwoods-mobe-e2e"
+TEST_APP_NAME = "mobe-e2e"
 # The local default profile is a different (production-side) App.
 DEFAULT_PROFILE = {
     "name": "cli_aae3d3fb47799cfd",
@@ -121,7 +121,7 @@ def test_resolver_matches_p2p_target_id_not_title(runner) -> None:  # type: igno
         # The bot's real display name -- never a prefix of the App name.
         p2p_chat("oc_dm_with_bot", "mobe feishu-e2e", BOT_OPEN_ID),
         # A decoy whose title the old predicate would have matched.
-        p2p_chat("oc_decoy_by_title", "allenwoods-mobe", "ou_11111111111111111111111111111111"),
+        p2p_chat("oc_decoy_by_title", "mobe", "ou_11111111111111111111111111111111"),
         p2p_chat("oc_unrelated", "某同事", "ou_22222222222222222222222222222222"),
     ]
     runner.lark_cli = lambda *arguments, **_kwargs: chat_page(chats)  # type: ignore[assignment]
@@ -136,7 +136,7 @@ def test_resolver_without_matching_target_keeps_found_zero_refusal(
     runner,
 ) -> None:  # type: ignore[no-untyped-def]
     chats = [
-        p2p_chat("oc_decoy_by_title", "allenwoods-mobe", "ou_11111111111111111111111111111111"),
+        p2p_chat("oc_decoy_by_title", "mobe", "ou_11111111111111111111111111111111"),
         p2p_chat("oc_named_like_app", TEST_APP_NAME, "ou_22222222222222222222222222222222"),
     ]
     runner.lark_cli = lambda *arguments, **_kwargs: chat_page(chats)  # type: ignore[assignment]
