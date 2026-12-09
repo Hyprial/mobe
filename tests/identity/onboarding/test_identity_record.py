@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 import mobe.identity as identity_face
+import mobe.kernel as kernel_face
 from mobe.core.app.configuration import identity as daemon_identity
 from mobe.core.domain.cells.kinds.user.onboarding import identity_record
 from mobe.core.domain.cells.kinds.user.onboarding.identity_record import (
@@ -30,6 +31,7 @@ from mobe.core.domain.cells.kinds.user.onboarding.identity_record import (
     write_settings_owner,
 )
 from mobe.core.domain.cells.kinds.user.onboarding.ports import IdentitySnapshot
+from mobe.kernel.impl.configuration import home as kernel_home
 
 
 def _home(tmp_path: Path) -> Path:
@@ -229,11 +231,15 @@ def test_settings_path_prefers_explicit_home() -> None:
     assert identity_record._settings_path(environ, explicit) == settings_path(
         environ, explicit
     )
+    for home in (explicit, None):
+        assert kernel_home._settings_path(environ, home) == settings_path(
+            environ, home
+        )
 
 
 def test_daemon_public_aliases_are_the_identity_authority(tmp_path: Path) -> None:
     assert daemon_identity.resolve_node_owner is identity_face.resolve_node_owner
-    assert daemon_identity.node_owner_or_none is identity_face.node_owner_or_none
+    assert kernel_face.node_owner_or_none is identity_face.node_owner_or_none
     assert daemon_identity.read_settings_identity is identity_face.read_settings_identity
     assert daemon_identity.write_settings_identity is identity_face.write_settings_identity
     assert daemon_identity.write_settings_owner is identity_face.write_settings_owner

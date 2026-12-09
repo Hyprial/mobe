@@ -450,7 +450,7 @@ def test_coordinator_names_a_base_exception_that_bypasses_the_sweep_wrapper(
 def test_end_to_end_phase_and_class_together_separate_the_two_cells(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], actor_host,
 ) -> None:
     """⭐ §3.2's criterion, both halves in one real composition.
 
@@ -473,7 +473,7 @@ def test_end_to_end_phase_and_class_together_separate_the_two_cells(
     adapter_logger = Logger.adapter(tmp_path / "adapter-state", name="lark-test")
     adapter, lark, _harness, _routes = make_adapter(
         tmp_path, actor, logger=adapter_logger
-    )
+    , actor_host=actor_host)
 
     def reconcile(_call: int, lookback: int):  # type: ignore[no-untyped-def]
         return adapter.reconcile_recent(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mobe.core.edge.adapters.provider.magpie.interface import MagpieAccounts, MagpieManagement, MagpieProvider
+from mobe.core.edge.adapters.provider.magpie.interface import MagpieAccounts, MagpieGrantGateways, MagpieManagement, MagpieProvider
 from mobe.core.runtime.ports import ModelProviderPort
 
 from .events import (  # noqa: F401
@@ -46,7 +46,13 @@ def build_provider_accounts(state_dir: Path) -> MagpieAccounts:
     return MagpieAccounts(MagpieManagement(MagpieProvider(state_dir / "model-provider")))
 
 
+def build_grant_gateways(state_dir: Path) -> MagpieGrantGateways:
+    ledger = state_dir / "service-grants" / "gateway-ledger.json"
+    return MagpieGrantGateways(MagpieManagement(MagpieProvider(state_dir / "model-provider")), ledger)
+
+
 __all__ = [
+    "build_grant_gateways",
     "build_provider_accounts",
     "build_model_provider",
     "AgentSessionDomains", "AgentDirectoryFacade", "AgentIdentityProjectionView",

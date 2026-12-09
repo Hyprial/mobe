@@ -259,16 +259,6 @@ _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
         "teardown; it names a stall and points at a stack dump, not a startup "
         "failure cause"
     ),
-    "daemon.proxy.absent": (
-        "a one-line advisory that the daemon has no workerProxy setting and no "
-        "proxy in its environment, so model-vendor workers will connect "
-        "directly; startup continues and nothing has failed"
-    ),
-    "daemon.proxy.settings_invalid": (
-        "the workerProxy section of settings.json could not be read; startup "
-        "continues, and each worker launch that needs the setting fails loudly "
-        "with the named error instead"
-    ),
     "daemon.interactive_route.not_advertised": (
         "one pre-canonical interactive session keeps receiving but is not "
         "advertised; a per-route downgrade, non-fatal"

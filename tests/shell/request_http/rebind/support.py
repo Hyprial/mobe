@@ -21,12 +21,12 @@ import urllib.request
 
 from mobe import __version__
 from mobe.daemon import daemon_catalog
-from mobe.core.app.application.onboarding import gui_host
+from mobe.kernel.impl.ipc import gui_host
 from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
     WIRE_POLICY,
     BootstrapDispatcher,
 )
-from mobe.core.app.application.onboarding.gui_host import GuiRuntimeHost
+from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost
 from mobe.kernel import canonical_user_uri, ipc_errors
 from mobe.core.edge.api.request_http.config import (
     DEFAULT_BUDGETS,
@@ -94,6 +94,8 @@ class PhaseDaemon:
             raise self.refusals[method]
         if method in self.handlers:
             return self.handlers[method](dict(params or {}))
+        if method == "onboarding.status":
+            return {"ok": True, "phase": self.phase, "owner": self.owner}
         return {"forwarded": method}
 
     def dispatched(self, method: str) -> bool:

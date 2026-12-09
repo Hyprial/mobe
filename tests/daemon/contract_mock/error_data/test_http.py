@@ -31,7 +31,7 @@ def test_http_preserves_optional_error_data_and_never_retries(tmp_path, monkeypa
             return snapshot(method, params, **kwargs)
         return registry.invoke(None, method, params)
 
-    monkeypatch.setattr(server_module, "local_daemon_catalog", lambda: {"methods": rows})
+    monkeypatch.setattr(server_module, "daemon_request_declarations", lambda: rows)
     listener = server_module.RequestHttpServer(_config(tmp_path), request_once=request)
     listener.start()
     try:

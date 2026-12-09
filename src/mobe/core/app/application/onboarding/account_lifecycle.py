@@ -61,7 +61,7 @@ from mobe.identity import (
     read_onboarding_subject,
     read_settings_username,
 )
-from mobe.kernel import ipc_errors
+from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 from mobe.core.app.onboarding.first_run import first_run_status
 from mobe.core.app.onboarding.lifecycle.identity import (
@@ -92,7 +92,6 @@ from mobe.core.edge.api.request_catalog.onboarding.state import (
     status_snapshot,
 )
 
-from .errors import OnboardingGatewayError
 from .lifecycle import (
     SERVING_PERMIT_SECONDS,
     LogoutArtifactPort,

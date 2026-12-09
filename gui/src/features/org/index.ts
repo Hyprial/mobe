@@ -23,6 +23,7 @@ export { OrgWorkspace } from './impl/workspace/OrgWorkspace';
 export type {
   ConfigValidation,
   ConfigVersion,
+  LeavePreview,
   MigrationPlanItem,
   MigrationTicket,
   OrgAgentRecord,

@@ -25,6 +25,7 @@ if _SIBLINGS not in sys.path:
     sys.path.insert(0, _SIBLINGS)
 
 from _daemon_runner import artifacts_root, mobe_executable, short_temp_root  # noqa: E402
+from _model_gateway_fixture import ModelPrerequisite, magpie_binary  # noqa: E402
 from _service_grant_fixture import supports_unix_bridge  # noqa: E402
 from _service_grant_scenario import SCENARIO, TAILCAT, Scenario  # noqa: E402
 
@@ -86,6 +87,15 @@ def _binaries() -> tuple[Path, str, str]:
     return executable, binaries[0], binaries[1]
 
 
+def _magpie() -> tuple[str | None, str | None]:
+    """The Magpie under test, or the reason only the model phases are BLOCKED."""
+
+    try:
+        return magpie_binary(), None
+    except ModelPrerequisite as error:
+        return None, str(error)
+
+
 def _verdict(steps: list[dict[str, Any]]) -> str:
     statuses = {row["status"] for row in steps}
     return "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
@@ -141,6 +151,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not hasattr(signal, "SIGALRM") or not supports_unix_bridge():
             raise PrerequisiteUnavailable("requires a POSIX host with Unix sockets")
         executable, binary, labrelay = _binaries()
+        magpie, magpie_blocked = _magpie()
         try:
             terminal = open("/dev/tty", "w", encoding="utf-8")
         except OSError:
@@ -151,7 +162,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if derp.get("host") != "127.0.0.1":
                 raise PrerequisiteUnavailable("owned labrelay must advertise loopback")
             relay_ready = True
-            scenario = Scenario(root, executable, binary, derp, profile)
+            scenario = Scenario(root, executable, binary, derp, profile, magpie, magpie_blocked)
             scenario.run(terminal)
     except PrerequisiteUnavailable as error:
         record("prerequisite", "BLOCKED", str(error))

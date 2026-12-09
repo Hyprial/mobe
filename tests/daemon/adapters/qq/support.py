@@ -12,8 +12,11 @@ from types import SimpleNamespace
 
 from websockets.asyncio.server import serve
 
-from mobe.core.edge.adapters.platform.common.transport import SealedNativeMediaAuthority
-from mobe.core.edge.adapters.platform.contracts import AdapterInstanceRef
+from mobe.core.edge.adapters.platform.common.transport import (
+    HttpxTransportEffects,
+    SealedNativeMediaAuthority,
+)
+from mobe.core.runtime.ports.platform import AdapterInstanceRef
 from mobe.core.edge.adapters.platform.qq.components import (
     QQLoopbackOverrides,
     QQWireComponents,
@@ -345,6 +348,7 @@ def build_components(
         extra["rest_timeout"] = rest_timeout
         extra["rest_upload_timeout"] = rest_timeout
     return build_default_components(
+        effects=HttpxTransportEffects(),
         app_id=APP_ID,
         client_secret=lambda: secret,
         store_path=store_path,
@@ -437,7 +441,7 @@ def media_operation(
 
 
 def _freeze(value: object) -> object:
-    from mobe.core.edge.adapters.platform.contracts import freeze_json_v1
+    from mobe.core.runtime.ports.platform import freeze_json_v1
 
     return freeze_json_v1(value)
 

@@ -569,7 +569,7 @@
       "reason": "Adapter channel persistence quarantines malformed or unresolved delivery records. These are durable message rows, not actor restart or process supervision policy."
     },
     {
-      "path": "src/mobe/core/edge/adapters/platform/contracts/receipts.py",
+      "path": "src/mobe/core/runtime/ports/platform/receipts.py",
       "symbol": "quarantine_count",
       "owner": "adapter-worker-maintainers",
       "card": "PR #2578 CI inventory review",

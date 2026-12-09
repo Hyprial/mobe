@@ -25,6 +25,7 @@ from mobe.kernel import (
     SupervisionPolicy,
 )
 from mobe.kernel import ActorSpec, AdmissionResult
+from .membership.removal import ForwardingOrgLeaveMixin
 from mobe.core.app.bootstrap.discovery import ForwardingEndpoints, ForwardingExposureControl
 
 from .authority import ExposureControl
@@ -261,7 +262,7 @@ def _environment_controller(
     return ForwardingSidecarController.from_environment(environ, on_exit=on_exit)
 
 
-class ForwardingSidecarSupervisor:
+class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin):
     """Bounded-relaunch owner for the environment-configured sidecar process.
 
     A sidecar that dies once used to mean forwarding stayed down until the
@@ -299,6 +300,7 @@ class ForwardingSidecarSupervisor:
         on_slots_reported: Callable[[tuple[str, ...]], None] | None = None,
         up_slots: Callable[[], tuple[str, ...]] | None = None,
         on_installed: Callable[[], object] | None = None,
+        admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
     ) -> None:
         self._environ = dict(environ)
         self._event_log = event_log
@@ -329,6 +331,7 @@ class ForwardingSidecarSupervisor:
         self._on_slots_reported = on_slots_reported
         self._up_slots = up_slots
         self._on_installed = on_installed
+        self._admission_source = admission_source
         self._lock = threading.Lock()
         self._endpoints: ForwardingEndpoints | None = None
         self._failures: deque[float] = deque()
@@ -816,6 +819,8 @@ class ForwardingSidecarSupervisor:
         controller: Any | None = None
         try:
             controller = self._controller_factory(self._launch_environ(), _exit)
+            if self._admission_source is not None:
+                controller.set_admission_description_source(self._admission_source)
             exposure_control = ExposureControl(controller)
             self._report_slots(controller)
             for exposure in self._desired_exposures():

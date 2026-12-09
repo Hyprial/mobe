@@ -44,6 +44,12 @@ adapter.route-config.* twin (F1a, 2026-11-23).
 inbox_surface/send_targets/route.py was retired with the route: send front door (I4b, 2026-11-24).
 The Casdoor group sync, account invite pickup, and superseded membership catalog modules were
 retired in #166. Explicit OrgFS invite and join retain their live declarations.
+The seven daemon/impl/adapters/contracts modules and common/transport/types.py were retired
+when the platform adapter contracts and transport value types moved to
+core/runtime/ports/platform (boundary slices S1 and A, 2026-12-08); the moved rows keep their
+original attribution.
+daemon/impl/adapters/worker/control.py was retired when its callback lane moved into
+daemon_link.py to free a file slot for the worker face (boundary slice B2, 2026-12-08).
 """
 HISTORICAL_ROWS = frozenset(
     {
@@ -53,6 +59,8 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/application/actors/transfer.py",
         "daemon/impl/application/actors/transfer_p2.py",
         "daemon/impl/application/messaging/inbox_surface/link_send.py",
+        "daemon/impl/application/onboarding/errors.py",
+        "daemon/impl/application/onboarding/gui_host.py",
         "daemon/impl/application/onboarding/http.py",
         "daemon/impl/harnesses/smolvm_runtime/__init__.py",
         "daemon/impl/inbox/relay/__init__.py",
@@ -282,6 +290,15 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/request_catalog/org/membership/examples.py",
         "daemon/impl/request_catalog/org/membership/invites.py",
         "daemon/impl/request_catalog/org/membership/join.py",
+        'daemon/impl/adapters/contracts/__init__.py',
+        'daemon/impl/adapters/contracts/content.py',
+        'daemon/impl/adapters/contracts/driver.py',
+        'daemon/impl/adapters/contracts/intents.py',
+        'daemon/impl/adapters/contracts/provenance.py',
+        'daemon/impl/adapters/contracts/receipts.py',
+        'daemon/impl/adapters/contracts/values.py',
+        'daemon/impl/adapters/common/transport/types.py',
+        'daemon/impl/adapters/worker/control.py',
     }
 )
 

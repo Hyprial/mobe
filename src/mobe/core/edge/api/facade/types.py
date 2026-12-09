@@ -44,8 +44,9 @@ if TYPE_CHECKING:
         OwnerStoreUnavailable as OwnerStoreUnavailable,
     )
     from mobe.core.app.application.onboarding.bootstrap.wire import BootstrapWireHost as BootstrapWireHost
-    from mobe.core.app.application.onboarding.errors import OnboardingGatewayError as OnboardingGatewayError
-    from mobe.core.app.application.onboarding.gui_host import GuiRuntimeHost as GuiRuntimeHost
+    from mobe.kernel import DaemonOwnershipBusy as DaemonOwnershipBusy
+    from mobe.kernel import OnboardingGatewayError as OnboardingGatewayError
+    from mobe.kernel import GuiRuntimeHost as GuiRuntimeHost
     from mobe.core.app.onboarding.operations import OperationReceiptError as OperationReceiptError
     from mobe.core.edge.adapters.platform.lark.credentials.authorization import create_lark_authorization_service as create_lark_authorization_service
     from mobe.core.domain.cells import observability as cell_observation
@@ -96,7 +97,7 @@ if TYPE_CHECKING:
     from mobe.core.app.application.start_backoff import read_start_failures as read_start_failures
     from mobe.core.edge.services.forwarding.membership.migration import read_degraded_redemption as read_degraded_redemption
     from mobe.core.app.configuration.ownership import (
-        DaemonOwnershipBusy as DaemonOwnershipBusy, DaemonStateOwnershipFence as DaemonStateOwnershipFence, wait_for_state_ownership as wait_for_state_ownership,
+        DaemonStateOwnershipFence as DaemonStateOwnershipFence, wait_for_state_ownership as wait_for_state_ownership,
     )
     from mobe.core.runtime.agent.desired_state.store import DesiredStateStore as DesiredStateStore
     from mobe.core.app.configuration.impl.forwarding_config import (
@@ -230,7 +231,7 @@ if TYPE_CHECKING:
         no_progress_budget_seconds as no_progress_budget_seconds, no_progress_notice as no_progress_notice,
     )
     from mobe.core.domain.pac.views.context import node_context as node_context
-    from mobe.core.app.configuration.identity import node_owner_or_none as node_owner_or_none
+    from mobe.kernel import node_owner_or_none as node_owner_or_none
     from mobe.core.edge.adapters.platform.lark.state.readers import observed_chats as observed_chats
     from mobe.core.edge.adapters.platform.lark.credentials.identities import open_identity_store as open_identity_store
     from mobe.core.edge.api.mcp.channel.ownership import _owner_process_status as owner_process_status

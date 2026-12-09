@@ -23,9 +23,8 @@ from ..support import (
     application,
     durable_application,
     pending_message,
-    register,
-    register_actor,
     system_notice,
+    register_member,
 )
 
 CANONICAL = "agent:op:node-1:reader"
@@ -98,7 +97,7 @@ def _row(app, **params: object) -> dict[str, object]:  # type: ignore[no-untyped
 def test_a_pre_summary_row_reads_as_null_summary(tmp_path: Path) -> None:
     _seed_legacy_row(tmp_path)
     app = durable_application(tmp_path, actors=("reader",))
-    register_actor(app, "reader")
+    register_member(app, "reader")
     with app._inbox._db:  # type: ignore[attr-defined]
         app._inbox._db.execute(  # type: ignore[attr-defined]
             "UPDATE inbox SET recipient = ? WHERE message_id = 'legacy'",
@@ -141,7 +140,7 @@ def test_the_row_carries_the_summary_and_body_size_without_the_body(
     tmp_path: Path,
 ) -> None:
     app = durable_application(tmp_path, actors=("reader", "driver"))
-    register_actor(app, "reader")
+    register_member(app, "reader")
     _seed_live_row(
         app,
         message_id="m-1",
@@ -181,7 +180,7 @@ def test_a_notice_row_carries_its_whole_text_and_no_body(tmp_path: Path) -> None
     notice = system_notice()
     inbox = FakeInbox(pending_message(), (notice,))
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     listed = app.handle(
         "message.pending.list", {"actor": "alice", "sessionRef": "session-1"}

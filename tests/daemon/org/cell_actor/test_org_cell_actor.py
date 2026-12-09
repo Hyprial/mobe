@@ -36,12 +36,14 @@ from mobe.core.domain.cells.kinds.org.network.ipc import (
     process_leave_requests_for_app,
     publish_self_for_app,
 )
+from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.domain.cells.kinds.org.network.state import read_left_orgs
 from mobe.core.domain.cells.kinds.org.network.tailnet import TailnetLifecycle
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, address_path, write_device_record
 from mobe.kernel import ActorCell, AdmissionResult, DaemonRequestError, atomic_json_write, keyed_cell_id
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
@@ -62,6 +64,9 @@ BOB_DEVICE_UID = "b" * 12 + "4" + "b" * 3 + "8" + "b" * 15
 
 class _OrgApp:
     """Isolated daemon-shaped application fixture with ActorHostRegistry and CellRuntime."""
+
+    _org_leave_authority_pin = _ForwardingOpsMixin._org_leave_authority_pin
+    _org_leave_clear_redemption = _ForwardingOpsMixin._org_leave_clear_redemption
 
     def __init__(
         self,
@@ -258,7 +263,11 @@ def test_member_machine_org_cell_actor_is_readonly_and_does_not_hold_cells_for_o
         node_id="node-a",
         device_uid=ALICE_DEVICE_UID,
     )
-    bob_runtime = SimpleNamespace(facade=LocalOrgFs(author=f"user:{BOB_OWNER}"))
+    discarded: list[str] = []
+    bob_runtime = SimpleNamespace(
+        facade=LocalOrgFs(author=f"user:{BOB_OWNER}"),
+        discard_member_replicas=lambda org, *args, **kwargs: discarded.append(org),
+    )
     bob_app = _OrgApp(
         tmp_path,
         owner=BOB_OWNER,
@@ -329,6 +338,7 @@ def test_member_machine_org_cell_actor_is_readonly_and_does_not_hold_cells_for_o
 
         left = confirm_ipc_removal(ipc_org_leave, bob_app, {"org": "group-acme"})
         assert left["phase"] == "complete"
+        assert discarded == ["group-acme"]
         assert "group-acme" not in bob_actors.snapshots()
         assert bob_app._actor_hosts.host_for("org-cell").find("org-cell", "group-acme") is None
         assert [row["org"] for row in ipc_org_list(bob_app, {})["orgs"]] == []
@@ -343,9 +353,10 @@ def joined_org(tmp_path: Path):
         tmp_path, owner=ALICE_OWNER, user_id=ALICE_UID, node_id="node-a",
         device_uid=ALICE_DEVICE_UID,
     )
+    runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}")
     bob_app = _OrgApp(
         tmp_path, owner=BOB_OWNER, user_id=BOB_UID, node_id="node-b",
-        device_uid=BOB_DEVICE_UID,
+        device_uid=BOB_DEVICE_UID, runtime=runtime,
         sidecar=alice_app._forwarding_supervisor.for_device(BOB_OWNER, "node-b"),
     )
     try:
@@ -357,6 +368,7 @@ def joined_org(tmp_path: Path):
         yield alice_app, bob_app, org, space_id
     finally:
         bob_app.close()
+        runtime.close()
         alice_app.close()
 
 
@@ -398,7 +410,7 @@ def test_confirmed_leave_waits_for_native_retirement(joined_org, monkeypatch, ou
         return "done"
 
     def observe_tell(target, message):
-        if target is cell and message.fn.__qualname__ == "OrgCellActor.org_leave.<locals>._op":
+        if target is cell and message.fn.__qualname__ == "OrgCellActor.org_leave.<locals>._complete":
             message.done = PausedCompletion()
         result = tell(target, message)
         if target is cell and message.fn is later_command:

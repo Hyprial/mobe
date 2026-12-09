@@ -124,7 +124,7 @@ from mobe.core.domain.cells.kinds.org.interface import (
 )
 
 from ..ports import AuthProfile, HttpTransport, IdentityError
-from .credential_store import write_login_credential
+from .credential_store import read_login_credential, read_login_generation, write_login_credential
 from .oidc import OidcClient
 from .refresh import RefreshError, TokenSet, refresh_intent_pending, refresh_locked
 
@@ -183,7 +183,7 @@ class JoinProof:
     __str__ = __repr__
 
 
-def _sealed(token: str) -> Callable[[Any], int]:
+def _sealed(token: str, home: Path, generation: int) -> Callable[[Any], int]:
     box = [token.encode("utf-8")]
     guard = threading.Lock()
 
@@ -194,6 +194,11 @@ def _sealed(token: str) -> Callable[[Any], int]:
             if not box:
                 raise ProofConsumed("already-written")
             data = box.pop()
+            current = read_login_generation(home)
+            if current is None:
+                raise NotLoggedIn("relogin-required")
+            if current != generation:
+                raise PrincipalMismatch("identity-changed")
         sink.write(data)
         return len(data)
 
@@ -264,6 +269,9 @@ def mint_org_join_proof(
     intent_kept = False
     try:
         with acquire_lock(remaining()):
+            generation = read_login_credential(mobe_home=home).identity_generation
+            if generation is None:
+                raise NotLoggedIn("relogin-required")
             try:
                 tokens = _refresh(
                     Path(home), issuer=issuer, transport=transport, remaining=remaining
@@ -292,7 +300,7 @@ def mint_org_join_proof(
     principal = verify_minted_org_join_proof(
         tokens.id_token, time.time(), issuer=issuer, keys=keys, expected_uid=uid
     )
-    return JoinProof(principal, _sealed(tokens.id_token))
+    return JoinProof(principal, _sealed(tokens.id_token, home, generation))
 
 
 def _short_refresh_reason(error: Exception, intent_kept: bool) -> str:

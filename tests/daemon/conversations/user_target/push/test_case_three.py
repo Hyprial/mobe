@@ -16,16 +16,7 @@ DM, GROUP = "oc_dm_chat", "oc_group_chat"
 SAMPLES = ("agent", "operator", "on-behalf", "routes", "empty", "unreadable", "unknown", "missing", "sender-cell")
 SENDER_CELL = (True, None, "cell", ("",))
 LOCAL_INBOX_ONLY = (False, ipc_errors.TARGET_UNRESOLVED, None, ())
-INSTALLED_ROUTES = {
-    "agent": (True, None, "user-agent", ("",)),
-    "operator": (True, None, "user-agent", ("",)),
-    "on-behalf": (True, None, "user-agent", ("",)),
-    "routes": (True, None, "user-agent", ("group", "dm")),
-    "empty": (False, ipc_errors.TARGET_UNRESOLVED, None, ()),
-    "unreadable": (False, ipc_errors.USER_DELIVERY_UNAVAILABLE, None, ()),
-    "unknown": (False, ipc_errors.SUBMIT_OUTCOME_UNKNOWN, None, ("",)),
-    "sender-cell": SENDER_CELL,
-}
+INSTALLED_ROUTES = {}
 
 
 def _installed(golden_daemon, monkeypatch, case):
@@ -51,6 +42,16 @@ def _installed(golden_daemon, monkeypatch, case):
     return booted, cell
 
 
+def _refused_alias(booted, params, *, origin="ipc"):
+    app = booted.app
+    before = {table: queue_rows(app, table) for table in ("inbox", "sender_copies")}
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle("message.send", {**params, "to": [OWNER_USER]}, _trusted_message_origin=origin)
+    assert refused.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert {table: queue_rows(app, table) for table in before} == before
+    assert not booted.daemon.gateway.calls and not booted.daemon.user_delivery.requests
+
+
 @pytest.mark.parametrize("case", SAMPLES)
 @pytest.mark.parametrize("target", [OWNER_USER, BOUND_TARGET])
 def test_installed_routes_observe_the_requested_recipient(golden_daemon, monkeypatch, bound_sender, case, target):
@@ -65,13 +66,9 @@ def test_installed_routes_observe_the_requested_recipient(golden_daemon, monkeyp
         expected = SENDER_CELL if case == "sender-cell" else LOCAL_INBOX_ONLY
     else:
         expected = INSTALLED_ROUTES.get(case)
-    before = {table: queue_rows(app, table) for table in ("inbox", "sender_copies")}
     if expected is None:
-        with pytest.raises(DaemonRequestError) as refused:
-            app.handle("message.send", {**params, "to": [target]})
-        assert refused.value.code == ipc_errors.TARGET_UNRESOLVED
-        assert {table: queue_rows(app, table) for table in before} == before
-        assert not booted.daemon.gateway.calls and not booted.daemon.user_delivery.requests
+        assert target == OWNER_USER
+        _refused_alias(booted, params)
         return
 
     answer = (bound_sender(app, params) if target == BOUND_TARGET
@@ -128,6 +125,9 @@ def test_a_bound_sender_is_never_rescued_by_the_user_agent_cell(
     ))
 
     params = {**session(ALPHA), "summary": "s", "message": "bound", "idempotencyKey": "bound"}
+    if target == OWNER_USER and not INSTALLED_ROUTES:
+        _refused_alias(booted, params)
+        return
     answer = bound_sender(app, params) if target == BOUND_TARGET else app.handle("message.send", {**params, "to": [target]})
     [delivery] = answer["deliveries"]
     assert delivery["target"] == target
@@ -136,24 +136,28 @@ def test_a_bound_sender_is_never_rescued_by_the_user_agent_cell(
     assert booted.daemon.gateway.calls == []
 
 
-@pytest.mark.parametrize("target", [OWNER_USER, BOUND_TARGET])
+@pytest.mark.parametrize(("target", "entry"), [(OWNER_USER, "public"), (BOUND_TARGET, "local"), (BOUND_TARGET, "public")])
 @pytest.mark.parametrize(
     "sender",
     [f"adapter:lark:{ADAPTER}", f"adapter:lark:{ADAPTER}:oc_x"],
     ids=["adapter", "adapter-chat"],
 )
 def test_a_message_from_an_adapter_address_is_never_pushed(
-    golden_daemon, monkeypatch, sender, target
+    golden_daemon, monkeypatch, sender, target, entry
 ) -> None:
     booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
     app = booted.app
     bind_user_agent(app, ADAPTER)
 
     params = {"from": sender, "summary": "loop", "message": "loop", "idempotencyKey": "key-loop"}
-    if target == BOUND_TARGET:
+    if target == OWNER_USER and not INSTALLED_ROUTES:
+        _refused_alias(booted, params, origin="daemon")
+        return
+    if entry == "local":
         answer = app._send_local_user_message(target, params)
     else:
         answer = app.handle("message.send", {**params, "to": [target]}, _trusted_message_origin="daemon")
+    if target == OWNER_USER:
         log, = booted.logs.named("send.user_push")
         assert (log["code"], log["pushSkipped"]) == (ipc_errors.TARGET_UNRESOLVED, "sender-is-adapter")
 

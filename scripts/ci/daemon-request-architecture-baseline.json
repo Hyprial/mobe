@@ -604,30 +604,6 @@
     },
     {
       "kind": "backend-import",
-      "path": "src/mobe/cli/commands/config/settings.py",
-      "subject": "mobe.identity:WORKER_PROXY_FIELDS",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/config/settings.py",
-      "subject": "mobe.identity:WORKER_PROXY_SETTINGS_KEY",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/config/settings.py",
-      "subject": "mobe.identity:WorkerProxyError",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/config/settings.py",
-      "subject": "mobe.identity:write_worker_proxy_field",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
       "path": "src/mobe/cli/commands/daemon/commands.py",
       "subject": "mobe.daemon:DaemonApplication",
       "count": 1

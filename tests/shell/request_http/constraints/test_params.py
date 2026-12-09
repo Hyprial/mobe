@@ -52,7 +52,7 @@ def test_real_http_listener_rejects_missing_key_without_dispatch_and_never_retri
             raise TimeoutError("test response lost after dispatch")
         return {"ok": True}
 
-    monkeypatch.setattr(server_module, "local_daemon_catalog", lambda: {"methods": rows})
+    monkeypatch.setattr(server_module, "daemon_request_declarations", lambda: rows)
     listener = server_module.RequestHttpServer(_config(tmp_path), request_once=request)
     listener.start()
     try:
@@ -88,7 +88,7 @@ def test_real_listener_enforces_format_before_dispatch(tmp_path, monkeypatch):
         writes.append(deepcopy(params))
         return {"ok": True}
 
-    monkeypatch.setattr(server_module, "local_daemon_catalog", lambda: {"methods": rows})
+    monkeypatch.setattr(server_module, "daemon_request_declarations", lambda: rows)
     listener = server_module.RequestHttpServer(_config(tmp_path), request_once=request)
     listener.start()
     try:

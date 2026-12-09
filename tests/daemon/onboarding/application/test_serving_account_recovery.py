@@ -22,9 +22,6 @@ from mobe.core.app.application.onboarding.account_lifecycle import (
     observe_account,
     startup_decision,
 )
-from mobe.core.app.application.onboarding.errors import (
-    OnboardingGatewayError,
-)
 from mobe.core.app.application.onboarding.service import (
     ServingOnboardingGateway,
 )
@@ -55,7 +52,7 @@ from mobe.identity import (
     read_identity_admission,
     remove_logout_artifacts,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, OnboardingGatewayError, ipc_errors
 
 ISSUER = "https://issuer.example.test"
 OTHER_ISSUER = "https://other-issuer.example.test"

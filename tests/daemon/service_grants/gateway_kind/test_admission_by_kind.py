@@ -44,7 +44,7 @@ def _exposure(daemon: Any) -> dict[str, Any]:
 
 
 def _refuse_revocation(monkeypatch: pytest.MonkeyPatch) -> None:
-    def refused(self: ServiceGrantService, org: str, grant_id: str) -> dict[str, Any]:
+    def refused(self: ServiceGrantService, org: str, grant_id: str, *, grantor: tuple[str, str]) -> dict[str, Any]:
         raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "directory unavailable")
 
     monkeypatch.setattr(ServiceGrantService, "_revoke", refused)

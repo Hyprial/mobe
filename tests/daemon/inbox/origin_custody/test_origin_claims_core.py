@@ -14,6 +14,7 @@ from mobe.core.domain.messaging.inbox import (
 )
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.support.actor_hosts import new_actor_host
+from tests.support.members import bring_member_online
 
 from .support import (
     RecordingHarnesses,
@@ -24,7 +25,6 @@ from .support import (
     make_message,
     make_notice,
     register_managed_worker,
-    register_session,
 )
 
 
@@ -239,7 +239,7 @@ def test_principal_read_respects_headless_claim(tmp_path: Path) -> None:
 def test_principal_acquisition_holds_no_claim(tmp_path: Path) -> None:
     app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha",))
     try:
-        alpha_uri = register_session(app, "alpha", "session-a")
+        alpha_uri = bring_member_online(app, "alpha", "session-a", cwd="/work/alpha")
         assert facade.receive(make_message("m1", alpha_uri)).accepted
         assert facade.receive(make_message("m2", alpha_uri)).accepted
 
@@ -342,7 +342,7 @@ def test_receive_drops_residual_claim_for_same_id(tmp_path: Path) -> None:
 def test_channel_doorbell_does_not_take_origin_custody(tmp_path: Path) -> None:
     app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha",))
     try:
-        alpha_uri = register_session(app, "alpha", "session-a")
+        alpha_uri = bring_member_online(app, "alpha", "session-a", cwd="/work/alpha")
         assert facade.receive(make_message("m-doorbell", alpha_uri)).accepted
 
         listed = app.handle(

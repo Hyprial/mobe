@@ -54,7 +54,8 @@ def _spec(name, result, properties, *, mutates):
         }, result_schema=result,
         errors=tuple(MethodError(code) for code in (
             ipc_errors.INVALID_ARGUMENT, ipc_errors.DAEMON_RESTORING, ipc_errors.DAEMON_ERROR,
-            *(() if name == "network.expose" else ("FORWARD_PROTOCOL",)),
+            *((ipc_errors.MODEL_GATEWAY_PROXY_UNSUPPORTED,) if name == "network.expose"
+              else ("FORWARD_PROTOCOL",)),
             *(("FORWARDING_UNAVAILABLE", "SIDECAR_EXPOSE_UNSUPPORTED")
               if name != "network.exposures" else ()),
         )), mode="unary", mutates=mutates, retry="never" if mutates else "safe",
