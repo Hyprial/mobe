@@ -200,7 +200,7 @@ func validateStore(s Store) error {
 			}
 		}
 		for inviteID, invite := range tn.Invites {
-			if inviteID != invite.InviteID || !ID(inviteID, 128) || !ID(invite.Owner, 1024) || invite.Token == "" || invite.ExpiresAtMs < 0 || invite.ExpiresAtMs > MaxNumber || (invite.State != "issued" && invite.State != "redeemed" && invite.State != "revoked") || (invite.State == "redeemed" && !ID(invite.DeviceID, 1024)) {
+			if inviteID != invite.InviteID || !ID(inviteID, 128) || !ID(invite.Owner, 1024) || invite.Token == "" || invite.ExpiresAtMs < 0 || invite.ExpiresAtMs > MaxNumber || (invite.State != "issued" && invite.State != "redeemed" && invite.State != "revoked") || (invite.State == "redeemed" && !ID(invite.DeviceID, 1024)) || (invite.BoundClientPublic != "" && !public(invite.BoundClientPublic)) {
 				return fail("MEMBERSHIP_STORE_INVALID")
 			}
 		}

@@ -282,7 +282,7 @@ func TestRemoteControlBootstrapInviteAndTransportBinding(t *testing.T) {
 	var created struct {
 		Invite InviteV2 `json:"invite"`
 	}
-	json.Unmarshal(invoke(t, authority, "invite-create", CreateParams{"invite", "tn", "owner-c", time.Now().Add(time.Hour - time.Second).UnixMilli()}), &created)
+	json.Unmarshal(invoke(t, authority, "invite-create", CreateParams{"invite", "tn", "owner-c", time.Now().Add(time.Hour - time.Second).UnixMilli(), ""}), &created)
 	c := identity("c")
 	r := request("invite-redeem", RedeemParams{OperationID: "redeem", Invite: created.Invite, ClientPublicByServer: map[string]string{a.ServerPublic: key.NewNode().Public().String()}})
 	authority.mu.Lock()
@@ -313,7 +313,7 @@ func TestRedeemedInviteCannotRenewRevokedMember(t *testing.T) {
 	var out struct {
 		Invite InviteV2 `json:"invite"`
 	}
-	json.Unmarshal(invoke(t, m, "invite-create", CreateParams{"invite", "tn", b.Owner, time.Now().Add(time.Minute).UnixMilli()}), &out)
+	json.Unmarshal(invoke(t, m, "invite-create", CreateParams{"invite", "tn", b.Owner, time.Now().Add(time.Minute).UnixMilli(), ""}), &out)
 	derived := key.NewNode().Public().String()
 	r := request("invite-redeem", RedeemParams{"redeem", out.Invite, map[string]string{a.ServerPublic: derived}})
 	m.mu.Lock()
@@ -733,4 +733,52 @@ func TestOrgAdmissionFetchRejectsWrongResponseBinding(t *testing.T) {
 			t.Fatalf("mismatched binding %+v: %v", data, err)
 		}
 	}
+}
+
+func TestBoundInviteRedeemRequiresTheBoundTransportKey(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	m := openTest(t, a)
+	initStore(t, m, a, a)
+	bound, other := key.NewNode().Public().String(), key.NewNode().Public().String()
+	create := func(op string, boundKey string) (json.RawMessage, error) {
+		return m.Execute(context.Background(), request("invite-create", map[string]any{"operationId": op, "tailnetId": "tn", "owner": b.Owner, "expiresAtMs": time.Now().Add(time.Minute).UnixMilli(), "boundClientPublic": boundKey}))
+	}
+	if _, err := create("bad-key", "not-a-key"); Code(err) != "BAD_REQUEST" {
+		t.Fatal("malformed bound key accepted", err)
+	}
+	data, err := create("bound", bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Invite InviteV2 `json:"invite"`
+	}
+	json.Unmarshal(data, &out)
+	redeem := func(s Sender, peer string) error {
+		r := request("invite-redeem", RedeemParams{"redeem-" + peer, out.Invite, map[string]string{a.ServerPublic: peer}})
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		_, err := m.localLocked(r, s, peer, true)
+		return err
+	}
+	thief := identity("thief")
+	thief.Owner = b.Owner
+	if err := redeem(thief, other); Code(err) != "INVITE_INVALID" {
+		t.Fatal("another device redeemed a bound invite", err)
+	}
+	if err := redeem(b, other); Code(err) != "INVITE_INVALID" {
+		t.Fatal("a copied sender identity redeemed a bound invite over another key", err)
+	}
+	if err := redeem(b, bound); err != nil {
+		t.Fatal("the bound device was refused", err)
+	}
+	if err := redeem(b, other); Code(err) != "INVITE_INVALID" {
+		t.Fatal("a replay over another key returned the roster", err)
+	}
+	m.Close()
+	reopened, err := Open(m.path, a, func(string) (string, error) { return key.NewNode().Public().String(), nil }, nil)
+	if err != nil {
+		t.Fatal("store with a bound invite did not reopen", err)
+	}
+	reopened.Close()
 }

@@ -475,10 +475,10 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		var p CreateParams
 		json.Unmarshal(r.Params, &p)
 		now := time.Now().UnixMilli()
-		if !ID(p.Owner, 1024) || p.ExpiresAtMs <= now || p.ExpiresAtMs > now+3600000 {
+		if !ID(p.Owner, 1024) || p.ExpiresAtMs <= now || p.ExpiresAtMs > now+3600000 || (p.BoundClientPublic != "" && !public(p.BoundClientPublic)) {
 			return nil, fail("BAD_REQUEST")
 		}
-		invite := Invite{InviteID: randomToken(), Token: randomToken(), Owner: p.Owner, ExpiresAtMs: p.ExpiresAtMs, State: "issued", DeviceID: ""}
+		invite := Invite{InviteID: randomToken(), Token: randomToken(), Owner: p.Owner, ExpiresAtMs: p.ExpiresAtMs, State: "issued", DeviceID: "", BoundClientPublic: p.BoundClientPublic}
 		current.Invites[invite.InviteID] = invite
 		result = map[string]any{"invite": InviteV2{2, id, current.Authority, invite.InviteID, invite.Token, invite.Owner, invite.ExpiresAtMs}}
 	case "invite-redeem":
@@ -492,6 +492,9 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		}
 		invite, ok := current.Invites[p.Invite.InviteID]
 		if !ok || p.Invite.Authority != current.Authority || p.Invite.Token != invite.Token || p.Invite.Owner != invite.Owner || p.Invite.ExpiresAtMs != invite.ExpiresAtMs || s.Owner != invite.Owner || invite.State == "revoked" {
+			return nil, fail("INVITE_INVALID")
+		}
+		if invite.BoundClientPublic != "" && (peer == "" || peer != invite.BoundClientPublic) {
 			return nil, fail("INVITE_INVALID")
 		}
 		if invite.State == "redeemed" {
