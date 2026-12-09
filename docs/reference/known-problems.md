@@ -243,7 +243,7 @@
 | KP-342 | `test_confirming_a_member_whose_exit_was_handled_is_answered_at_once` 偶发 `record.process` 仍为 `ProcessOwner`：用例只做 50 次无间隔 reconcile，负载下退出还没被观察到就停了 | 已修复（0.5.5.5 发版前，只改测试：带 5 s 期限和短暂 sleep 等到退出处理完成） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 待修（0.5.5.5 发版后开 PR；bad-port 表与 Contract Mock 同一来源） |
-| KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | 修复中：重复 register（a+b）开 fix/ PR；卡死（c）另查根因 |
+| KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | a、b 已随 #518 合入 dev；c 已定位到 `keep` 保留的终端，修复覆盖新启动的 Codex 成员 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
 | KP-311 | 成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径时抛 `InvalidAgentNameError`，回执永不确认，`hooks.member_turn_retry` 持续刷屏（实测 6 分 23 秒 63,197 行） | 已修复（#515，2026-12-09 合入 dev） |
 
@@ -3193,14 +3193,16 @@
 
 - 现象：Codex 交互成员完成一轮后，第二轮在途时成员终端进程被杀。之后旧载体（`src/mobe/core/edge/adapters/harness/codex/carrier.py`）的 `inbox-watch` 以零间隔重复 register：在 dev ad04d3df4 的隔离 home E2E 中，36 s 内 37,593 行 `inbox-watch-register` 错误日志。随后 `mobe agent start` 报 `AGENT_ALREADY_RUNNING`，`mobe agent stop` 报 `HARNESS_IO_FAILED`「Cannot verify member terminal before stop」，再 start 报 `TERMINAL_STILL_FINISHING`「The previous member terminal is still live.」。
 - 根因（重复 register，读码，dev 与 intg/hc-terminal-backend 两侧 `inbox_watch.py`、`core/app/terminals/connector/codex.py` 一致）：成员代数变化后 `_DaemonCarrier._verify` 回 `STALE_SESSION`；`inbox_watch.poll_done` 先进 `_terminal`，后者对 `STALE_SESSION` 置 `_registered=False`、`_register_at=0` 并返回，跳过 `_register_done` 中的退避；载体 `_poll_once` 返回 0.0，于是立即再注册。
-- 卡死（stop 证据 UNKNOWN → `TERMINAL_STILL_FINISHING`）是独立的另一部分：`core/app/terminals/connector/process.py` 在终端证据为 UNKNOWN 时 `stop()` 拒绝、`liveness()` 报 UNKNOWN（含 PROGRAM_ENDED 后 `_settle_end` 失败的分支），`agent_start/preflight.py` 据此拒绝启动。根因未查明。
+- c 的根因已在未修改的 dev `01cbc4c00` 上复现。Codex 启动双终端时传 `keep=True`。在第二轮请求挂起时杀掉隔离成员的 TUI，hc 仍报告该终端为 `live`，先记录 `signaled`、信号 9 和空 PID，之后出现新的 PID 与进程出生标识。四次采样中 core、终端地址与 launch ID 均相同，app-server 身份也未变化。`_read_pair()` 无法用新进程证明原 TUI 存活，返回 `UNKNOWN`；stop 返回 `HARNESS_IO_FAILED`，再 start 返回 `TERMINAL_STILL_FINISHING`。
 - 影响：日志与 CPU 被重复 register 占满；该成员在 daemon 内无法 stop 后重启。
 - 规避：未验证。重启 daemon 能否解除卡死：UNKNOWN。
 - 拆分与决定（协调者 2026-12-09）：
   - a. `inbox_watch` 中 register 被 `STALE_SESSION` 拒绝时按注册失败走退避（上限 5 s），不再清零 `_register_at`。这是跨实现契约：`contract/inbox-watch/README.md` 加规则与新 golden case，Python 与 TS 移植（`pi_inbox_watch.ts`）同改，PR 写 Contract-Impact。
   - b. 成员代数变化时 `_DaemonCarrier._verify` 回 `SESSION_SUPERSEDED`，旧载体双 lane 静默退出。
-  - a 与 b 同一个 fix/ PR 进 dev，目标 2026-12-10 06:00Z 前，赶不上则发版后。
-  - c. 卡死部分单独查根因，方案报协调者后再动手。
+  - a、b 已在 #518 合入 dev（`17ad7fddd`）。空枚举或暂时无法读取证据时仍按 `STALE_SESSION` 重试；绑定已被取代时返回 `SESSION_SUPERSEDED`。
+  - #518 合入后在 `17ad7fddd` 用真实 Codex 成员复跑：旧会话先收到 11 次 `STALE_SESSION` 注册拒绝，相邻间隔约为 0.5、1、2、4 秒，随后稳定在约 5 秒。旧 launch 改变后，同一会话的下一次注册收到 `SESSION_SUPERSEDED`；直到观测窗口结束的 14.9 秒内，没有后续 register 或 heartbeat 日志。daemon 停机清理另有一次 `turn-report-retry`，不属于 inbox-watch 注册或心跳。该基线未包含 c，仍不能 stop 后重启。
+  - c. 新启动的 Codex app-server 和 TUI 均传 `keep=False`，使程序退出后可以按已有双终端清理流程结束该代成员。进程身份核对仍然生效。已用 `keep=True` 创建的终端沿用原设置。回归测试分别覆盖两种角色退出，修复前两例均失败。在 `17ad7fddd` 上应用修复后，Codex 连接器、交互恢复与终端焦点集 174 项全部通过。
+  - c 的隔离实测（`88fb64e61` 加相同启动选项修复；真实 Codex 成员，本地模型应答）：第二轮请求挂起时终止 TUI，首个退出样本为 `finished` / `PROGRAM_ENDED`，app-server 此时仍为 `live`。随后私有 core 关闭，stop、重新 start 均返回 `ok:true`；重启后发送的新消息在 `member_turn_completions` 中有对应消息 ID 的 `completed` 记录。真实 app-server 退出未单独复跑。
 - 依据：隔离 home E2E（dev ad04d3df4，Codex 成员脚本：一轮完成、第二轮挂起、杀终端、释放、重启）；intg/hc-terminal-backend 上同一场景 deactivate 547 ms 后 `HARNESS_IO_FAILED`。
 - 负责人：hc 终端后端线（hc-terminal-backend）。
 
