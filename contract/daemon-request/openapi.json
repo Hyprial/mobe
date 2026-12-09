@@ -13578,7 +13578,10 @@
                           "additionalProperties": false,
                           "properties": {
                             "phase": {
-                              "const": "validate"
+                              "enum": [
+                                "validate",
+                                "bind"
+                              ]
                             },
                             "reason": {
                               "enum": [
@@ -14500,7 +14503,10 @@
                           "additionalProperties": false,
                           "properties": {
                             "phase": {
-                              "const": "validate"
+                              "enum": [
+                                "validate",
+                                "bind"
+                              ]
                             },
                             "reason": {
                               "enum": [
@@ -15383,7 +15389,10 @@
                           "additionalProperties": false,
                           "properties": {
                             "phase": {
-                              "const": "validate"
+                              "enum": [
+                                "validate",
+                                "bind"
+                              ]
                             },
                             "reason": {
                               "enum": [
@@ -100652,7 +100661,10 @@
             "additionalProperties": false,
             "properties": {
               "phase": {
-                "const": "validate"
+                "enum": [
+                  "validate",
+                  "bind"
+                ]
               },
               "reason": {
                 "enum": [
@@ -101224,7 +101236,10 @@
             "additionalProperties": false,
             "properties": {
               "phase": {
-                "const": "validate"
+                "enum": [
+                  "validate",
+                  "bind"
+                ]
               },
               "reason": {
                 "enum": [
@@ -101860,7 +101875,10 @@
             "additionalProperties": false,
             "properties": {
               "phase": {
-                "const": "validate"
+                "enum": [
+                  "validate",
+                  "bind"
+                ]
               },
               "reason": {
                 "enum": [

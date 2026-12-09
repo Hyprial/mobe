@@ -1,4 +1,13 @@
-"""Closed request, result and classification shapes for model configuration."""
+"""Closed request, result and classification shapes for model configuration.
+
+Decision record (provider retirement, 2026-12-09; coordinator ruling)
+- The binding coordinator and store refuse a binding-format mismatch with
+  phase ``bind`` on configure, status and cancel, while request validation
+  uses phase ``validate``; undeclared, the bind refusals became DAEMON_ERROR.
+  The declaration widens MODEL_CONFIGURATION_INVALID to both phases instead
+  of changing the product phase, because the same refuse functions serve the
+  agent.start path, whose declaration was widened the same way.
+"""
 
 from mobe.error import codes
 from mobe.kernel import MethodError
@@ -51,9 +60,10 @@ ERRORS = tuple(MethodError(code) for code in (
     codes.INVALID_ARGUMENT, codes.CALLER_NOT_AUTHORIZED, codes.TARGET_NOT_AUTHORIZED,
     codes.AGENT_NOT_FOUND, codes.USER_AGENT_IMMUTABLE, codes.ORG_SOURCE_UNREACHABLE,
     codes.DAEMON_ERROR,
-)) + tuple(MethodError(code, obj({"phase": {"const": phase}, "reason": {"enum": reasons}}))
+)) + tuple(MethodError(code, obj({"phase": {"const": phase} if isinstance(phase, str) else {"enum": phase},
+                         "reason": {"enum": reasons}}))
     for code, phase, reasons in (
-        (codes.MODEL_CONFIGURATION_INVALID, "validate", ["invalid-selection", "binding-format", "operation-limit-setting"]),
+        (codes.MODEL_CONFIGURATION_INVALID, ["validate", "bind"], ["invalid-selection", "binding-format", "operation-limit-setting"]),
         (codes.MODEL_CONFIGURATION_CONFLICT, "bind", ["revision-mismatch", "cell-revision-mismatch",
             "cell-intent-mismatch", "operation-digest-mismatch", "operation-already-completed",
             "agent-incarnation-changed"]),

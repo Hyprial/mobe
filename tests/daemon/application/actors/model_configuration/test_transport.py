@@ -10,6 +10,8 @@ import socket
 import threading
 from types import SimpleNamespace
 
+import pytest
+
 from mobe.core.edge.api.ipc.server import _IpcServerMixin
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, LocalIpcStream, daemon_request_once
@@ -131,3 +133,32 @@ def test_model_methods_cross_http_ipc_with_exact_errors_and_no_runtime(configure
         for thread in threads:
             thread.join(2)
             assert not thread.is_alive()
+
+
+_CONFIGURE = {"name": "worker", "operationId": "format", "expectedBindingRevision": 0,
+              "expectedCellRevision": 1,
+              "configuration": {"model": "qwen3.7-flash", "harness": "pi", "mode": "headless"}}
+
+
+@pytest.mark.parametrize(("method", "values", "phase"), [
+    ("agent.model.configure", _CONFIGURE, "validate"),
+    ("agent.model.configure", _CONFIGURE, "bind"),
+    ("agent.model.status", {"name": "worker"}, "bind"),
+    ("agent.model.cancel", {"name": "worker", "operationId": "format", "expectedBindingRevision": 0}, "bind"),
+])
+def test_a_binding_format_refusal_reaches_the_caller_with_its_code(app, monkeypatch, method, values, phase):
+    import mobe.core.edge.api.request_catalog.model as model_catalog
+    from mobe.core.app.application.model_binding.configure import service
+    from mobe.core.runtime.agent.model_binding import coordinator
+
+    def operate(app, action, params):
+        coordinator.refuse("MODEL_CONFIGURATION_INVALID", "binding-format", phase)
+
+    monkeypatch.setattr(model_catalog, "admit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(service, "handle", operate)
+
+    with pytest.raises(DaemonRequestError) as refused:
+        METHOD_REGISTRY.invoke(app, method, values, trusted_message_origin="ipc")
+
+    assert refused.value.code == "MODEL_CONFIGURATION_INVALID"
+    assert refused.value.data == {"phase": phase, "reason": "binding-format"}
