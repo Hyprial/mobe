@@ -3,6 +3,8 @@
  * Keys map to daemon subjects, keys asked in one tick share one `avatar.list` of at most 100 subjects, missing
  * ports and failures fall back without errors, each image id is read once, a write updates every reader and a
  * revision conflict makes the next read fetch again. The test doubles stand in for the generated client only.
+ * 2026-12-09: the doubles serve a real 1×1 PNG because reads now refuse bytes that are not a JPG or PNG; one case
+ * runs against the Contract Mock, whose example image decodes to the sentinel and must leave the default look.
  */
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DomainError, type MethodAccess } from '../../../src/client';
 import type { GeneratedClient } from '../../../src/client/generated';
 import { defaultMobeLook } from '../../../src/components/avatar';
+import { connectContractMock } from '../../../src/dev/contract-mock/index.ts';
 import {
   avatarKey,
   createAvatarPorts,
@@ -23,8 +26,9 @@ const WORKER = 'a.workeraaaaaaaaaaaaaaaaaaaa';
 const REVIEWER = 'a.revieweraaaaaaaaaaaaaaaaaa';
 const GROUP = 'g.5nwm5tv7i6fkxiryphjufinzvu';
 const IMAGE = 'im.alicepictureaaaaaaaaaaaaaa';
-const PICTURE = 'ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs';
-const PICTURE_SHA = '05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1';
+const PICTURE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const PICTURE_SHA = '497790947d4666760ce38f3c00e852c71fdb66cae849bae8e9ede352719e1581';
+const PICTURE_BYTES = 70;
 
 type Record = {
   subject: string;
@@ -61,7 +65,7 @@ function fakeClient(records: ReadonlyMap<string, Record>) {
       image: {
         read: vi.fn(async ({ imageId }: { imageId: string }) => {
           calls.read.push(imageId);
-          return { contentType: 'image/png', dataBase64: PICTURE, offset: 0, sha256: PICTURE_SHA, totalBytes: 24 };
+          return { contentType: 'image/png', dataBase64: PICTURE, offset: 0, sha256: PICTURE_SHA, totalBytes: PICTURE_BYTES };
         }),
         upload: { begin: vi.fn(), append: vi.fn(), commit: vi.fn() },
       },
@@ -74,7 +78,7 @@ function aliceAndWorker(): Map<string, Record> {
   return new Map<string, Record>([
     ['user:alice', {
       subject: 'user:alice', look: null, revision: 3,
-      image: { imageId: IMAGE, contentType: 'image/png', bytes: 24, sha256: PICTURE_SHA, updatedAtMs: 1 },
+      image: { imageId: IMAGE, contentType: 'image/png', bytes: PICTURE_BYTES, sha256: PICTURE_SHA, updatedAtMs: 1 },
     }],
     [WORKER, { subject: WORKER, look: { shape: 'bean', hue: 'blue' }, image: null, revision: 1 }],
   ]);
@@ -217,6 +221,21 @@ describe('useAvatar with ports', () => {
     expect((conflict as DomainError).code).toBe('AVATAR_REVISION_CONFLICT');
     await waitFor(() => expect(calls.list).toEqual([[WORKER], [WORKER]]));
     expect(screen.getByTestId(`agent:${WORKER}`).textContent).toBe('daemon|bean-blue|no-image|r1');
+  });
+
+  it('keeps the default look when the Contract Mock example image is not a picture', async () => {
+    const { connection } = await connectContractMock({ scenario: 'success' });
+    const contractPorts = createAvatarPorts({ client: connection.client, methodAccess: connection.methodAccess })!;
+    const readImage = vi.fn(contractPorts.readImage!);
+    const ports: AvatarPorts = { ...contractPorts, readImage };
+    render(<Probe ports={ports} keyOf="user:alice" />);
+    await waitFor(() => expect(readImage).toHaveBeenCalledWith(IMAGE));
+    await act(async () => {
+      await expect(readImage.mock.results[0]!.value).rejects.toThrow('not a JPG or PNG');
+    });
+    const alice = defaultMobeLook('user:alice');
+    expect(screen.getByTestId('user:alice').textContent).toBe(`daemon|${alice.shape}-${alice.hue}|no-image|r3`);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 
   it('releases blob URLs when another client takes over', async () => {
