@@ -118,7 +118,6 @@ from typing import Any
 from mobe.core.domain.cells.reconcile import (
     CUSTODY_DAEMON,
     CUSTODY_EXTERNAL,
-    REASON_BINDING_INTENT_MISMATCH,
     CellReconcileCoordinator,
     DesiredMemberSpec,
     LocalMemberFactsPort,
@@ -324,13 +323,7 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
         try:
             row = launch_row(self._app, agent, member, row)
         except DaemonRequestError as error:
-            data = getattr(error, "data", None)
-            mismatch = isinstance(data, dict) and data.get("reason") == "cell-intent-mismatch"
-            return LocalMemberLaunchFacts(
-                agent_id,
-                member,
-                binding_error=REASON_BINDING_INTENT_MISMATCH if mismatch else str(error),
-            )
+            return LocalMemberLaunchFacts(agent_id, member, binding_error=str(error))
         if row is None:
             return None
         spec = _restore_launch_row(self._app, row)
