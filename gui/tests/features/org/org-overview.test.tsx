@@ -211,7 +211,7 @@ describe('organisation overview page', () => {
     expect(await within(page).findByRole('heading', { level: 1, name: 'acme' })).toBeTruthy();
     expect(within(page).getByText('OrgFS 空间 · /group-acme')).toBeTruthy();
     await within(page).findByText('bob');
-    expect(tabNames()).toEqual(['概览', '成员', '子组织', '机器', '文件']);
+    expect(tabNames()).toEqual(['概览', '成员', '子组织', '机器', '文件', '邀请']);
     expect(within(stat('成员')).getByText('2')).toBeTruthy();
     expect(within(stat('Agent')).getByText('2')).toBeTruthy();
     expect(within(stat('机器在线')).getByText('1')).toBeTruthy();
@@ -279,15 +279,28 @@ describe('organisation overview page', () => {
     expect(within(panel).queryAllByRole('button')).toHaveLength(0);
   });
 
-  it('hides the retired account invite form while continuing to show the organisation', async () => {
-    const port = backend();
+  it('issues an owner invite without an account, once, and removes the link when closed', async () => {
+    const link = 'mobe://join#v3.test-credential';
+    const port = backend({ 'org.invite': () => ({
+      org: 'group-acme', spaceId: 'space-acme', aclSpaceId: 'acl-acme',
+      link, deepLink: link, invite: 'v3.test-credential', command: `mobe org join '${link}'`,
+      expiresAt: '2026-12-09T16:30:00Z',
+    }) });
     await openOrg(port, { page: 'org', tab: 'invites' });
-    const page = shellPage();
-    await within(page).findByText('bob');
-    expect(within(page).queryByRole('button', { name: '邀请成员' })).toBeNull();
-    expect(within(page).queryByRole('tab', { name: '邀请' })).toBeNull();
-    expect(within(page).queryByRole('button', { name: '生成邀请链接' })).toBeNull();
-    expect(port.calls.some((call) => call.method === 'org.invite')).toBe(false);
+    fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
+    const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
+    expect(within(dialog).queryByRole('textbox')).toBeNull();
+    expect(port.calls.filter((call) => call.method === 'org.invite')).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
+    const receipt = await screen.findByRole('dialog', { name: '邀请链接已生成' });
+    expect(within(receipt).getByText(link)).toBeInTheDocument();
+    expect(port.calls.filter((call) => call.method === 'org.invite')).toEqual([
+      { method: 'org.invite', params: { org: 'group-acme' } },
+    ]);
+    fireEvent.click(within(receipt).getAllByRole('button', { name: '关闭' }).at(-1)!);
+    expect(screen.queryByText(link)).toBeNull();
+    expect(window.location.href).not.toContain('test-credential');
+    expect(JSON.stringify([localStorage, sessionStorage])).not.toContain('test-credential');
   });
 
   it('shows an empty state with join-or-create when there is no organisation', async () => {

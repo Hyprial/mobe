@@ -139,7 +139,7 @@ describe('未接通网关', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const gateway = createUnwiredGateway();
     await expect(gateway.createOrg('team')).resolves.toMatchObject({ kind: 'unavailable' });
-    await expect(gateway.createInvite('org', 'a@b')).resolves.toMatchObject({ kind: 'unavailable' });
+    await expect(gateway.createInvite('org')).resolves.toMatchObject({ kind: 'unavailable' });
     const steps: string[] = [];
     await expect(gateway.joinByLink('link', (step) => steps.push(step))).resolves.toMatchObject({
       kind: 'unavailable',
@@ -165,9 +165,9 @@ describe('组织开发数据网关（内存）', () => {
     expect(store.get().currentOrgId).toBe(ORG_TEAM);
   });
 
-  it('生成邀请：有效期只给本地时间 hh:mm，“前”由界面拼接', async () => {
+  it('生成邀请：有效期只给本地时间 hh:mm，由界面补充到期说明', async () => {
     const { gateway } = fixture();
-    const result = await gateway.createInvite(ORG_TEAM, 'new@example.invalid');
+    const result = await gateway.createInvite(ORG_TEAM);
     expect(result.kind === 'ok' && result.value.expiresAt).toMatch(/^\d{2}:\d{2}$/);
   });
 

@@ -46,7 +46,7 @@ import {
   withOrgApp,
 } from './org-page.mjs';
 
-const ORG_TABS = ['概览', '成员', '子组织', '机器', '文件'];
+const ORG_TABS = ['概览', '成员', '子组织', '机器', '文件', '邀请'];
 const MOCK_NAME = 'mobe-dev';
 const MOCK_ORG = `group-${MOCK_NAME}`;
 const mode = process.env.MOBE_ORG_CREATE_MODE === 'normal' ? 'normal' : 'dev';
