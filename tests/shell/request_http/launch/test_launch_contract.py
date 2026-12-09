@@ -231,6 +231,44 @@ def test_the_ownerless_http_login_host_is_gone() -> None:
     assert not (ROOT / "contract" / "wire" / "daemon-login-http-bootstrap.md").exists()
 
 
+def test_every_face_name_resolves_without_loading_bootstrap_gui() -> None:
+    import subprocess
+    import sys
+
+    probe = (
+        "import json, sys\n"
+        "import mobe.core.edge.api.request_http as face\n"
+        "gui = 'mobe.core.edge.api.request_http.bootstrap.gui'\n"
+        "resolved = [name for name in face.__all__ if getattr(face, name, None) is not None]\n"
+        "from mobe.core.edge.api.request_http import catalog, server\n"
+        "same = [face.CatalogProblem is catalog.CatalogProblem, face.build_view is catalog.build_view,"
+        " face.Rebound is server.Rebound]\n"
+        "print(json.dumps({'names': sorted(face.__all__), 'resolved': sorted(resolved),"
+        " 'same': same, 'gui_loaded': gui in sys.modules}))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", probe], capture_output=True, text=True, timeout=120, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    names = [
+        "CatalogProblem",
+        "ConfigFailure",
+        "Rebound",
+        "RequestHttpConfig",
+        "RequestHttpServer",
+        "StartupRefusal",
+        "build_view",
+        "load_config",
+        "serve",
+    ]
+    assert json.loads(result.stdout) == {
+        "names": names,
+        "resolved": names,
+        "same": [True] * 3,
+        "gui_loaded": False,
+    }
+
+
 def test_the_http_post_reply_response_is_gone() -> None:
     import importlib
 

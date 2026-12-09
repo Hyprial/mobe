@@ -92,8 +92,8 @@ PROCESS_ROOTS: dict[str, tuple[str, ...]] = {
         "mobe.core.app.application",
     ),
     "worker": (
-        "mobe.core.edge.adapters.platform.worker.entry",
-        "mobe.core.edge.adapters.platform.lark.worker.entry",
+        "mobe.core.app.composition.platform_workers.whatsapp",
+        "mobe.core.app.composition.platform_workers.lark",
         "mobe.core.edge.adapters.harness.python_worker._python_worker",
         "mobe.core.edge.adapters.harness.agent_sdk._agent_sdk_worker",
     ),

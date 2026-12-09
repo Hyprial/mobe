@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,6 +13,96 @@ import (
 
 	"tailscale.com/types/key"
 )
+
+func TestLeaveNoticeWritesOnceWithoutAReply(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	member := openTest(t, b)
+	initStore(t, member, a)
+	if err := member.ApplyRoster(Roster{TailnetID: "tn", Authority: authority(a), Revision: 1, Members: []Member{row(a), row(b)}, LeaseSeconds: 300}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	frame := make(chan []byte, 1)
+	attempts := 0
+	member.dial = func(_ context.Context, pin Authority) (net.Conn, error) {
+		attempts++
+		if pin != authority(a) {
+			t.Fatal("left the pinned authority")
+		}
+		client, server := net.Pipe()
+		go func() {
+			defer server.Close()
+			data, err := bufio.NewReader(server).ReadBytes('\n')
+			if err == nil {
+				frame <- data
+			}
+		}()
+		return client, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err := member.Execute(ctx, request("org-leave-notice", map[string]string{"tailnetId": "tn", "spaceId": "child"}))
+	if err != nil || attempts != 1 {
+		t.Fatalf("notice attempt count = %d, error = %v", attempts, err)
+	}
+	select {
+	case data := <-frame:
+		parsed, err := Parse(data, true)
+		if err != nil || parsed.Sender == nil || *parsed.Sender != b || parsed.Op != "org-leave-notice" {
+			t.Fatalf("invalid framed notice: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("notice frame did not arrive")
+	}
+}
+
+func TestLeaveNoticeRequiresTheCurrentRegisteredPeer(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	manager := openTest(t, a)
+	initStore(t, manager, a, a, b)
+	derived := key.NewNode().Public().String()
+	announce := request("member-announce", AnnounceParams{
+		OperationID: "announce", TailnetID: "tn", Address: b.Address,
+		ClientPublicByServer: map[string]string{a.ServerPublic: derived},
+	})
+	manager.mu.Lock()
+	_, err := manager.localLocked(announce, b, derived, true)
+	manager.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := func(sender Sender, transportPeer, want string) {
+		t.Helper()
+		before := string(marshal(manager.store))
+		client, server := net.Pipe()
+		defer client.Close()
+		_ = client.SetDeadline(time.Now().Add(time.Second))
+		received := make(chan string, 1)
+		go func() { received <- manager.ServeControl(server, transportPeer) }()
+		r := request("org-leave-notice", map[string]string{"tailnetId": "tn", "spaceId": "child"})
+		r.V, r.Sender = 1, &sender
+		if err := json.NewEncoder(client).Encode(r); err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, 1)
+		if n, err := client.Read(buf); n != 0 || err != io.EOF {
+			t.Fatalf("notice produced a wire reply: %d %v", n, err)
+		}
+		if got := <-received; got != want {
+			t.Fatalf("diagnostic target = %q, want %q", got, want)
+		}
+		if string(marshal(manager.store)) != before {
+			t.Fatal("notice modified the membership store")
+		}
+	}
+	probe(b, derived, "child")
+	probe(b, key.NewNode().Public().String(), "")
+	probe(identity("unknown"), derived, "")
+	invoke(t, manager, "member-revoke", RevokeParams{
+		OperationID: "revoke", TailnetID: "tn", DeviceIDs: []string{b.DeviceID},
+		ExpectedRevision: manager.store.Tailnets["tn"].Revision, Confirmed: true, Reason: "test",
+	})
+	probe(b, derived, "")
+}
 
 func TestControlResponseRequiresCompleteFrame(t *testing.T) {
 	for _, mode := range []string{"deadline-partial", "eof-partial", "eof-valid-json", "complete", "malformed-complete"} {
@@ -533,5 +624,113 @@ func TestMemberFetchesClosedRosterRemotelyAfterAuthorityRestart(t *testing.T) {
 	}
 	if tn := member.store.Tailnets["tn"]; tn == nil || !tn.Closed || member.Readiness().Member {
 		t.Fatal("member did not apply the closed roster")
+	}
+}
+
+func TestOrgAdmissionFetchRequiresMembership(t *testing.T) {
+	m := openTest(t, identity("unbound"))
+	_, err := m.Execute(context.Background(), request("org-admission-fetch", map[string]string{
+		"tailnetId": "tn", "spaceId": "sp",
+	}))
+	if Code(err) != "MEMBERSHIP_NOT_INITIALIZED" {
+		t.Fatalf("unbound fetch: %v", err)
+	}
+}
+
+func TestOrgAdmissionFetchUsesPinnedAuthorityAndRegisteredPeer(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	server, member := openTest(t, a), openTest(t, b)
+	initStore(t, server, a, a, b)
+	initStore(t, member, a)
+	if err := member.ApplyRoster(Roster{TailnetID: "tn", Authority: authority(a), Revision: 1, Members: []Member{row(a), row(b)}, LeaseSeconds: 300}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	registeredPeer := key.NewNode().Public().String()
+	announce := request("member-announce", AnnounceParams{
+		OperationID: "announce", TailnetID: "tn", Address: b.Address,
+		ClientPublicByServer: map[string]string{a.ServerPublic: registeredPeer},
+	})
+	server.mu.Lock()
+	_, err := server.localLocked(announce, b, registeredPeer, true)
+	server.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := AdmissionFetchParams{TailnetID: "tn", SpaceID: "child"}
+	calls := make(chan Sender, 2)
+	server.SetAdmissionDescriptionProvider(func(_ context.Context, got AdmissionFetchParams, sender Sender) (json.RawMessage, error) {
+		if got != params {
+			return nil, fail("BAD_REQUEST")
+		}
+		calls <- sender
+		return json.RawMessage(`{"schema":1}`), nil
+	})
+	before := string(marshal(server.store))
+	connect := func(transportPeer string) {
+		member.dial = func(_ context.Context, pin Authority) (net.Conn, error) {
+			if pin != authority(a) {
+				t.Fatalf("dial target = %+v", pin)
+			}
+			client, conn := net.Pipe()
+			go server.ServeControl(conn, transportPeer)
+			return client, nil
+		}
+	}
+	connect(key.NewNode().Public().String())
+	_, err = member.Execute(context.Background(), request(admissionFetchOp, params))
+	if Code(err) != "MEMBER_CONFLICT" || len(calls) != 0 {
+		t.Fatalf("unregistered peer: %v, provider calls: %d", err, len(calls))
+	}
+	connect(registeredPeer)
+	payload, err := member.Execute(context.Background(), request(admissionFetchOp, params))
+	if err != nil || len(calls) != 1 {
+		t.Fatalf("registered peer: %v, provider calls: %d", err, len(calls))
+	}
+	if got := <-calls; got != b {
+		t.Fatalf("provider sender = %+v, want %+v", got, b)
+	}
+	var result AdmissionFetchResult
+	if err := json.Unmarshal(payload, &result); err != nil || result.TailnetID != params.TailnetID ||
+		result.SpaceID != params.SpaceID || result.AuthorityDeviceID != a.DeviceID ||
+		string(result.Description) != `{"schema":1}` || before != string(marshal(server.store)) {
+		t.Fatalf("unexpected result or changed membership: %s, %v", payload, err)
+	}
+	invoke(t, server, "member-revoke", RevokeParams{
+		OperationID: "revoke", TailnetID: "tn", DeviceIDs: []string{b.DeviceID},
+		ExpectedRevision: server.store.Tailnets["tn"].Revision, Confirmed: true, Reason: "test",
+	})
+	_, err = member.Execute(context.Background(), request(admissionFetchOp, params))
+	if Code(err) != "MEMBER_REVOKED" || len(calls) != 0 {
+		t.Fatalf("revoked peer: %v, provider calls: %d", err, len(calls))
+	}
+}
+
+func TestOrgAdmissionFetchRejectsWrongResponseBinding(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	member := openTest(t, b)
+	initStore(t, member, a)
+	if err := member.ApplyRoster(Roster{TailnetID: "tn", Authority: authority(a), Revision: 1, Members: []Member{row(a), row(b)}, LeaseSeconds: 300}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []AdmissionFetchResult{
+		{"another-tailnet", "child", a.DeviceID, json.RawMessage(`{}`)},
+		{"tn", "another-space", a.DeviceID, json.RawMessage(`{}`)},
+		{"tn", "child", b.DeviceID, json.RawMessage(`{}`)},
+	} {
+		member.dial = func(context.Context, Authority) (net.Conn, error) {
+			client, server := net.Pipe()
+			go func() {
+				defer server.Close()
+				var request Request
+				if json.NewDecoder(server).Decode(&request) == nil {
+					_ = json.NewEncoder(server).Encode(response(request, marshal(data), nil))
+				}
+			}()
+			return client, nil
+		}
+		_, err := member.Execute(context.Background(), request(admissionFetchOp, AdmissionFetchParams{"tn", "child"}))
+		if Code(err) != "AUTHORITY_PIN_MISMATCH" {
+			t.Fatalf("mismatched binding %+v: %v", data, err)
+		}
 	}
 }

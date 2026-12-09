@@ -220,14 +220,6 @@
         "count": 1
       }
     },
-    "contract/daemon-request/openapi.json": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 18
-      }
-    },
     "contract/daemon-request/pi-model-connections.md": {
       "Hyprial": {
         "categories": [
@@ -1438,12 +1430,6 @@
           "forgejo_history"
         ],
         "count": 1
-      },
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
       }
     },
     "docs/guides/cutover-runbook.md": {
@@ -1676,20 +1662,12 @@
         "count": 4
       }
     },
-    "gui/docs/org/interaction-design.zh-CN.md": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
     "gui/docs/org/prd.zh-CN.md": {
       "hyprial": {
         "categories": [
           "company_domain"
         ],
-        "count": 2
+        "count": 1
       }
     },
     "gui/docs/theming.zh-CN.md": {
@@ -1698,14 +1676,6 @@
           "github_org"
         ],
         "count": 1
-      }
-    },
-    "gui/src/dev/contract-mock/contract.generated.json": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 8
       }
     },
     "gui/src/dev/org/fixture-data.ts": {
@@ -1731,22 +1701,6 @@
       }
     },
     "gui/tests/auth-client.test.ts": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 3
-      }
-    },
-    "gui/tests/modules/dev04/org-request-lifecycle.test.tsx": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 17
-      }
-    },
-    "gui/tests/modules/dev04/org-unavailable-notify.test.tsx": {
       "hyprial": {
         "categories": [
           "company_domain"
@@ -2087,7 +2041,7 @@
         "categories": [
           "company_domain"
         ],
-        "count": 3
+        "count": 1
       }
     },
     "src/mobe/core/app/invites/shortlink.py": {
@@ -2139,14 +2093,6 @@
         "count": 5
       }
     },
-    "src/mobe/core/domain/cells/kinds/org/org_directory/invite.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
     "src/mobe/core/domain/cells/kinds/user/device/binding/profile.py": {
       "hyprial": {
         "categories": [
@@ -2161,14 +2107,6 @@
           "company_domain"
         ],
         "count": 1
-      }
-    },
-    "src/mobe/core/edge/api/request_catalog/org/examples.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 5
       }
     },
     "src/mobe/core/runtime/agent/home/readiness_checks/path_identity.py": {
@@ -2280,28 +2218,12 @@
         "count": 1
       }
     },
-    "tests/daemon/ipc/contracts/org/test_org_write_specs.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 14
-      }
-    },
     "tests/daemon/network/test_network_profile.py": {
       "hyprial": {
         "categories": [
           "company_domain"
         ],
-        "count": 7
-      }
-    },
-    "tests/daemon/org/network/test_org_network_service.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
+        "count": 4
       }
     },
     "tests/daemon/upgrade/test_steps.py": {
@@ -2311,22 +2233,6 @@
           "reverse_dns"
         ],
         "count": 10
-      }
-    },
-    "tests/daemon/workers/test_worker_proxy.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
-      }
-    },
-    "tests/daemon/workers/test_worker_proxy_codex_seam.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
       }
     },
     "tests/fixtures/agent_home_p20/tool-profile/gitconfig": {
@@ -2443,14 +2349,6 @@
         "count": 1
       }
     },
-    "tests/identity/org_directory/test_invite.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
     "tests/integration/actor_preservation/orgfs/test_actor_preserved_uri_construction_guard.py": {
       "hyprial": {
         "categories": [
@@ -2488,14 +2386,6 @@
       }
     },
     "tests/kernel/addressing/test_uri_construction_guard.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
-    "tests/shell/cli/agents/claude/test_profile.py": {
       "hyprial": {
         "categories": [
           "company_domain"

@@ -12,6 +12,9 @@
 #   ① the tag moved (authoritative live read, not a local fetch)
 #   ② it moved to the sha we tested
 #   ③ the green that moved it carries its OWN test summary line (⛔ merely "no failure")
+# KP-258 (2026-12-08): the summary test reads LOG from a here-string, not printf | grep -q:
+#   under pipefail grep -q exits at the first match, printf takes SIGPIPE when lines follow,
+#   and a finished green read as "NO summary line".
 set -uo pipefail
 # ④: docker/容器名是宿主观设 ⇒ env 可覆盖;缺失时有自己的出口(见文件尾 note 行)。
 FORGEJO_CONTAINER="${FORGEJO_CONTAINER:-mobe-forgejo-forgejo-1}"
@@ -46,7 +49,7 @@ T=$(printf '%s' "$RAW" | jq -r --arg s "$HD" '[.workflow_runs[]?|select(.head_sh
 TID=$(printf '%s' "$T" | cut -f1); TST=$(printf '%s' "$T" | cut -f2)
 echo "      unit task on that sha: id=$TID status=$TST"
 LOG=$("$JOBLOG" "$TID" 2>/dev/null)
-if printf '%s' "$LOG" | grep -qE '[0-9]+ (passed|failed)'; then
+if grep -qE '[0-9]+ (passed|failed)' <<<"$LOG"; then
   # ⚠️ A summary line in the LOG ⛔  the job is finished: an in-flight job can already show "5118 passed"
   #    while its status is still `running`. So [③] is "the green carries its own summary",
   #    and the VERDICT below is the CONJUNCTION of all four -- never [③] alone.

@@ -7,6 +7,8 @@ description: Handle inbox deliveries and send messages as an agent in a session 
 
 Use `harness_whoami` to verify the session identity and `harness_targets` to find visible agent or user targets. Use an explicit, confirmed recipient and keep the authenticated session identity. Follow the tool descriptions exposed by this session for arguments and results. If a tool is absent or refuses a call, check for an already authorized alternative or report what is blocked.
 
+For a local user, use the `user:u.<sub>` address that the target directory returns. Do not build a `user:` address from a display name. A `local-inbox` row means the daemon can enqueue a message for that user; it does not show IM delivery or a human read.
+
 ## Handle the inbox
 
 1. Process a batch already delivered to the turn. If the carrier only wakes the session, call `harness_read` without `conversationId` to request the `message.pending.batch` batch (`inbox-batch-v1`). An interactive session that pulls its inbox should read between long steps and keep long commands in the background so it can handle wakes.

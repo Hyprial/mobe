@@ -6,10 +6,10 @@ next to the long-link forms:
 
 ```json
 {
-  "link": "https://invite.example/join#v1...",
-  "deepLink": "mobe://join#v1...",
+  "link": "mobe://join#v2...",
+  "deepLink": "mobe://join#v2...",
   "command": "mobe org join '...'",
-  "invite": "mobe-invite:v1:...",
+  "invite": "mobe-invite:v2:...",
   "expiresAt": "2026-10-04T00:00:00Z",
   "short": "https://hyprial.ai/j/<id>",
   "shortLinkReason": null

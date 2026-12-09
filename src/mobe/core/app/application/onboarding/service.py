@@ -67,7 +67,7 @@ from mobe.identity import (
     IdentityError,
     read_device_record,
 )
-from mobe.kernel import ipc_errors
+from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 from mobe.core.app.onboarding.operations.journal import OperationReceiptError
 from mobe.core.app.onboarding.runtime import (
@@ -103,7 +103,6 @@ from .account_lifecycle import (
 )
 from mobe.core.app.user_key.login_key import ensure_login_user_key
 
-from .errors import OnboardingGatewayError
 from .first_login import FirstLogin
 from .lifecycle.logout import (
     _logout_operation,

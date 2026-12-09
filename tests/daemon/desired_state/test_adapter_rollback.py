@@ -202,7 +202,8 @@ def test_restore_refuses_real_legacy_metadata_change(tmp_path, changed):
 
 
 def test_restore_requires_daemon_stopped(tmp_path):
-    from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence, DaemonOwnershipBusy
+    from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+    from mobe.kernel import DaemonOwnershipBusy
     seed(tmp_path)
     with DaemonStateOwnershipFence.acquire(tmp_path):
         with pytest.raises(DaemonOwnershipBusy):

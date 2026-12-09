@@ -490,6 +490,7 @@ class DaemonApplication(
         self._interactive_route_versions: dict[tuple[str, str | None], int] = {}
         self._directory: LivelinessDirectory | None = None
         self._inbox: DeliveryCustodyFacade | None = None
+        self._local_delivery = None
         self._owner_device_installation = None
         self._owner_device_endpoint = None
         self._outbox_recipient_wakes = _BoundedRecipientWakes()
@@ -907,6 +908,19 @@ class DaemonApplication(
             actor_host=self._agent_session_domains.actor_hosts.host_for("autoupdate"),
             scheduler=self._maintenance_scheduler,
         ))
+
+    def _bound_grantor(self, owner: str) -> tuple[str, str, int] | None:
+        """Identify this grantor from the serving daemon and the committed login only."""
+        from mobe.identity import read_login_generation
+
+        if self.owner != owner:
+            return None
+        generation = read_login_generation(self.mobe_home)
+        issuer = self.user_issuer
+        uid = bound_user_uid(self.mobe_home, owner, self.user_id, issuer)
+        if uid is None or generation is None or read_login_generation(self.mobe_home) != generation:
+            return None
+        return issuer, uid, generation
 
     @classmethod
     def from_environment(

@@ -26,7 +26,7 @@ from ..support import (
 
 
 def test_reconcile_retires_permanently_gone_chat_and_stays_healthy(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """A disbanded group (bot no longer a member) must not quarantine the
     whole adapter: the chat is retired out of the scan set, the sweep stays
@@ -34,7 +34,7 @@ def test_reconcile_retires_permanently_gone_chat_and_stays_healthy(
     rows are kept."""
 
     logger = Logger.adapter(tmp_path, name="test")
-    adapter, lark, harness, routes = make_adapter(tmp_path, actor, logger=logger)
+    adapter, lark, harness, routes = make_adapter(tmp_path, actor, logger=logger, actor_host=actor_host)
     routes.bindings["lark:oc_two:oc_two"] = actor
     # Two chats with prior activity; oc_dm is the disbanded one.
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_one")
@@ -100,12 +100,12 @@ def test_reconcile_retires_permanently_gone_chat_and_stays_healthy(
 
 
 def test_permanently_gone_chat_keeps_cross_layer_probe_healthy(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """End to end through the health monitor: one disbanded chat plus one
     live chat must report healthy, with no rebuild."""
 
-    adapter, lark, harness, routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.bindings["lark:oc_two:oc_two"] = actor
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_one")
     sdk_event(
@@ -154,13 +154,13 @@ def test_permanently_gone_chat_keeps_cross_layer_probe_healthy(
 
 
 def test_all_chats_permanently_gone_stays_stale_until_restart(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """Retirement must not bless an adapter that reached nothing: a sweep
     whose every chat retired is still a total probe failure.  The restart it
     triggers then converges, because the scan set no longer names the chat."""
 
-    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_one")
     lark.history_errors["oc_dm"] = LarkApiError(
         "list chat messages", 230002, "The bot can not be outside the group"
@@ -183,9 +183,9 @@ def test_all_chats_permanently_gone_stays_stale_until_restart(
 
 @pytest.mark.parametrize("partial", [False, True], ids=["all-failed", "partial-failed"])
 def test_reconcile_errors_make_history_probe_fail_closed_and_sanitized(
-    tmp_path: Path, actor: ActorTarget, partial: bool
+    tmp_path: Path, actor: ActorTarget, partial: bool, actor_host
 ) -> None:
-    adapter, lark, harness, routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_one")
     lark.history_errors["oc_dm"] = RuntimeError(
         "https://tenant.example.invalid/history?tenant_access_token=secret-token"
@@ -242,7 +242,7 @@ def test_reconcile_errors_make_history_probe_fail_closed_and_sanitized(
 
 
 def test_a_blocked_chat_does_not_rebuild_the_stream(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """The seam: per-chat isolation must survive the aggregate.
 
@@ -258,7 +258,7 @@ def test_a_blocked_chat_does_not_rebuild_the_stream(
     permanent" -- which is why the gap read as covered.
     """
 
-    adapter, lark, harness, routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.bindings["lark:oc_two:oc_two"] = actor
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_one")
     sdk_event(
@@ -312,7 +312,7 @@ def test_a_blocked_chat_does_not_rebuild_the_stream(
 
 
 def test_a_missed_message_still_rebuilds_even_with_a_blocked_chat(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """The other half: a blocked chat must not *suppress* a real rebuild.
 
@@ -323,7 +323,7 @@ def test_a_missed_message_still_rebuilds_even_with_a_blocked_chat(
     look like finishing this PR and would actually lose the recovery.
     """
 
-    adapter, lark, harness, routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.bindings["lark:oc_two:oc_two"] = actor
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_one")
     sdk_event(
@@ -383,7 +383,7 @@ def test_a_missed_message_still_rebuilds_even_with_a_blocked_chat(
     ],
 )
 def test_a_chat_beyond_retry_does_not_quarantine_the_adapter(
-    tmp_path: Path, actor: ActorTarget, code: int, why: str
+    tmp_path: Path, actor: ActorTarget, code: int, why: str, actor_host
 ) -> None:
     """⭐ The defect: every sweep fails identically, so the adapter dies.
 
@@ -394,7 +394,7 @@ def test_a_chat_beyond_retry_does_not_quarantine_the_adapter(
 
     report = _sweep_with_history_error(
         tmp_path, actor, LarkApiError("list chat messages", code, "nope")
-    )
+    , actor_host=actor_host)
 
     assert report.blocked_chats == (f"oc_dm: unreadable {code}",), why
     assert report.retryable_errors == ()
@@ -403,7 +403,7 @@ def test_a_chat_beyond_retry_does_not_quarantine_the_adapter(
 
 
 def test_a_rate_limit_still_quarantines_rather_than_passing_silently(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """⛔ The negative control this change must not weaken.
 
@@ -415,7 +415,7 @@ def test_a_rate_limit_still_quarantines_rather_than_passing_silently(
 
     report = _sweep_with_history_error(
         tmp_path, actor, LarkApiError("list chat messages", 99991400, "slow down")
-    )
+    , actor_host=actor_host)
 
     assert report.retryable_errors == ("oc_dm: history-unavailable",)
     assert report.blocked_chats == ()
@@ -424,7 +424,7 @@ def test_a_rate_limit_still_quarantines_rather_than_passing_silently(
 
 
 def test_an_unrecognised_code_fails_closed_but_says_which_code(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """⭐ Why the fix is not just a longer list of codes.
 
@@ -442,7 +442,7 @@ def test_an_unrecognised_code_fails_closed_but_says_which_code(
         actor,
         LarkApiError("list chat messages", 7654321, "unheard of"),
         logger=logger,
-    )
+    actor_host=actor_host)
 
     assert report.retryable_errors == ("oc_dm: history-unavailable",)
     with pytest.raises(RuntimeError):
@@ -459,7 +459,7 @@ def test_an_unrecognised_code_fails_closed_but_says_which_code(
 
 
 def test_a_non_platform_failure_is_still_retryable_and_still_names_the_chat(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """A timeout is not a LarkApiError at all and must keep failing closed.
 
@@ -473,7 +473,7 @@ def test_a_non_platform_failure_is_still_retryable_and_still_names_the_chat(
     logger = RecordingLogger()
     report = _sweep_with_history_error(
         tmp_path, actor, TimeoutError("read timed out"), logger=logger
-    )
+    , actor_host=actor_host)
 
     assert report.retryable_errors == ("oc_dm: history-unavailable",)
     assert report.blocked_chats == ()
@@ -491,7 +491,7 @@ def test_a_non_platform_failure_is_still_retryable_and_still_names_the_chat(
 
 
 def test_the_sweep_started_marker_reports_the_scan_set(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """§3.2: the marker carries the phase, and ``chatCount`` the scan set.
 
@@ -505,7 +505,7 @@ def test_the_sweep_started_marker_reports_the_scan_set(
         actor,
         LarkApiError("list chat messages", 7654321, "unheard of"),
         logger=logger,
-    )
+    actor_host=actor_host)
 
     assert report.chats_scanned == 1
     started = _sweep_started_events(logger)
@@ -515,7 +515,7 @@ def test_the_sweep_started_marker_reports_the_scan_set(
 
 
 def test_the_sweep_started_count_separates_pre_loop_from_in_loop_failure(
-    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch, actor_host
 ) -> None:
     """§3.2, both cells on one logger, read as a difference.
 
@@ -532,7 +532,7 @@ def test_the_sweep_started_count_separates_pre_loop_from_in_loop_failure(
     # after the fd-hygiene check, so release them on every path (card #77).
     in_loop, in_loop_lark, _harness_a, _routes_a = make_adapter(
         tmp_path, actor, logger=logger
-    )
+    , actor_host=actor_host)
     pre_loop: LarkAdapter | None = None
     sdk_event(in_loop.handle_sdk_event, event_id="evt_1", message_id="om_one")
     in_loop_lark.history["oc_dm"] = (inbound_message("om_missed"),)
@@ -552,7 +552,7 @@ def test_the_sweep_started_count_separates_pre_loop_from_in_loop_failure(
 
         pre_loop, _pre_loop_lark, _harness_b, _routes_b = make_adapter(
             tmp_path, actor, logger=logger
-        )
+        , actor_host=actor_host)
         monkeypatch.setattr(pre_loop._state, "recent_chats", _exploding_recent_chats)
         with pytest.raises(sqlite3.OperationalError):
             pre_loop.reconcile_recent(
@@ -569,7 +569,7 @@ def test_the_sweep_started_count_separates_pre_loop_from_in_loop_failure(
 
 
 def test_the_unreadable_chat_emit_reaches_the_real_logger(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """⛔ The stub in this file defines ``warning``; the real Logger does not.
 
@@ -587,7 +587,7 @@ def test_the_unreadable_chat_emit_reaches_the_real_logger(
         actor,
         LarkApiError("list chat messages", 7654321, "unheard of"),
         logger=logger,
-    )
+    actor_host=actor_host)
 
     assert report.retryable_errors == ("oc_dm: history-unavailable",)
     records = [json.loads(line) for line in logger.path.read_text().splitlines()]

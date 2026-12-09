@@ -74,14 +74,13 @@ from typing import Any
 from uuid import uuid4
 
 from mobe.identity import IdentityBegin, read_device_record, read_identity_snapshot
-from mobe.kernel import ipc_errors
+from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 from mobe.core.app.onboarding.runtime import BootstrapRuntime
 from mobe.core.edge.api.request_catalog.onboarding import CallContext
 from mobe.core.edge.api.request_catalog.onboarding.specs import DEVICE_ENSURE_FAILED
 
 from ..account_lifecycle import _DEFAULT_INTERVAL_SECONDS, _auth_operation
-from ..errors import OnboardingGatewayError
 from .completion import RETRY_SERVING_START, FirstLoginRun, authored_error
 
 _LOG = logging.getLogger("mobe.daemon.onboarding.first_login")

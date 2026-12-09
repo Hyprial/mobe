@@ -8996,15 +8996,6 @@
                           "minLength": 1,
                           "type": "string"
                         },
-                        "userActor": {
-                          "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "userAgent": {
-                          "const": true,
-                          "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
-                        },
                         "workerState": {
                           "enum": [
                             "blocked",
@@ -12395,13 +12386,6 @@
                   "summary": "registry-unavailable",
                   "value": {}
                 },
-                "user-agent-opt-in": {
-                  "description": "alice created no agents; includeUserAgent adds her user agent, which is never offered a routine",
-                  "summary": "user-agent-opt-in",
-                  "value": {
-                    "includeUserAgent": true
-                  }
-                },
                 "zero-duration": {
                   "description": "the legacy handler rejects a non-positive duration",
                   "summary": "zero-duration",
@@ -12427,9 +12411,6 @@
                     "inactiveSince": null
                   },
                   {
-                    "includeUserAgent": true
-                  },
-                  {
                     "inactiveSince": 0
                   },
                   {}
@@ -12450,17 +12431,6 @@
                       "number",
                       "string",
                       "null"
-                    ]
-                  },
-                  "includeUserAgent": {
-                    "description": "Only true adds this machine's user agent (the owner's own agent, no harness) to agents, marked userAgent: true and userActor: user:<owner>; omitted or any other value hides it. It is never in agentsWithoutRoutine nor in an inactiveSince listing.",
-                    "type": [
-                      "string",
-                      "number",
-                      "boolean",
-                      "null",
-                      "array",
-                      "object"
                     ]
                   }
                 },
@@ -12514,47 +12484,6 @@
                     },
                     {
                       "agents": [],
-                      "agentsWithoutRoutine": [],
-                      "ok": true
-                    },
-                    {
-                      "agents": [
-                        {
-                          "activityHints": {
-                            "agentHomeMtimeMs": null,
-                            "createdAtMs": 1760000000000,
-                            "hasLastSessionId": false
-                          },
-                          "actor": "mobe-user",
-                          "agentId": "a.jdabi7xber55h2fgqxbmhajhw4",
-                          "capabilities": {
-                            "template": "user"
-                          },
-                          "config": null,
-                          "createdAtMs": 1760000000000,
-                          "cwd": null,
-                          "displayName": null,
-                          "harness": null,
-                          "harnessArgs": {},
-                          "heartbeatAgeSeconds": null,
-                          "hosted": false,
-                          "hostedBy": null,
-                          "lastActiveAtMs": null,
-                          "lastHarness": null,
-                          "lastSessionId": null,
-                          "machine": "node",
-                          "model": null,
-                          "owner": "alice",
-                          "preferredHarness": null,
-                          "provider": null,
-                          "runtime": null,
-                          "sessionId": null,
-                          "status": "offline",
-                          "uri": "agent:alice:node:a.jdabi7xber55h2fgqxbmhajhw4",
-                          "userActor": "user:alice",
-                          "userAgent": true
-                        }
-                      ],
                       "agentsWithoutRoutine": [],
                       "ok": true
                     }
@@ -13170,15 +13099,6 @@
                             "minLength": 1,
                             "type": "string"
                           },
-                          "userActor": {
-                            "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "userAgent": {
-                            "const": true,
-                            "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
-                          },
                           "workerState": {
                             "enum": [
                               "blocked",
@@ -13343,55 +13263,6 @@
             "reason": "an empty agent registry is a legal successful read",
             "result": {
               "agents": [],
-              "agentsWithoutRoutine": [],
-              "ok": true
-            }
-          },
-          {
-            "description": "alice created no agents; includeUserAgent adds her user agent, which is never offered a routine",
-            "kind": "success",
-            "name": "user-agent-opt-in",
-            "params": {
-              "includeUserAgent": true
-            },
-            "result": {
-              "agents": [
-                {
-                  "activityHints": {
-                    "agentHomeMtimeMs": null,
-                    "createdAtMs": 1760000000000,
-                    "hasLastSessionId": false
-                  },
-                  "actor": "mobe-user",
-                  "agentId": "a.jdabi7xber55h2fgqxbmhajhw4",
-                  "capabilities": {
-                    "template": "user"
-                  },
-                  "config": null,
-                  "createdAtMs": 1760000000000,
-                  "cwd": null,
-                  "displayName": null,
-                  "harness": null,
-                  "harnessArgs": {},
-                  "heartbeatAgeSeconds": null,
-                  "hosted": false,
-                  "hostedBy": null,
-                  "lastActiveAtMs": null,
-                  "lastHarness": null,
-                  "lastSessionId": null,
-                  "machine": "node",
-                  "model": null,
-                  "owner": "alice",
-                  "preferredHarness": null,
-                  "provider": null,
-                  "runtime": null,
-                  "sessionId": null,
-                  "status": "offline",
-                  "uri": "agent:alice:node:a.jdabi7xber55h2fgqxbmhajhw4",
-                  "userActor": "user:alice",
-                  "userAgent": true
-                }
-              ],
               "agentsWithoutRoutine": [],
               "ok": true
             }
@@ -20094,15 +19965,6 @@
                         "uri": {
                           "minLength": 1,
                           "type": "string"
-                        },
-                        "userActor": {
-                          "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "userAgent": {
-                          "const": true,
-                          "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
                         },
                         "workerState": {
                           "enum": [
@@ -27564,138 +27426,6 @@
                       "properties": {
                         "code": {
                           "const": "UNSUPPORTED"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "lastError": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "restoreError": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "code": {
-                                  "const": "RESUME_AGENT_RESTORE_FAILED"
-                                },
-                                "message": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "code",
-                                "message"
-                              ],
-                              "type": "object"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "WORKER_PROXY_SETTINGS_INVALID"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "lastError": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "restoreError": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "code": {
-                                  "const": "RESUME_AGENT_RESTORE_FAILED"
-                                },
-                                "message": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "code",
-                                "message"
-                              ],
-                              "type": "object"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "WORKER_PROXY_URL_INVALID"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "lastError": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "restoreError": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "code": {
-                                  "const": "RESUME_AGENT_RESTORE_FAILED"
-                                },
-                                "message": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "code",
-                                "message"
-                              ],
-                              "type": "object"
-                            }
-                          },
-                          "required": [],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "WORKER_PROXY_VENDORS_INVALID"
                         },
                         "data": {
                           "additionalProperties": false,
@@ -68608,11 +68338,11 @@
                         "user": "user:bob@example"
                       },
                       "aclSpaceId": "space-mobe-dev-acl",
-                      "command": "mobe org join 'https://hyprial.ai/join#v2.example-payload'",
+                      "command": "mobe org join 'mobe://join#v2.example-payload'",
                       "deepLink": "mobe://join#v2.example-payload",
                       "expiresAt": "2026-11-02T10:30:00Z",
                       "invite": "mobe-invite:v2:example-payload",
-                      "link": "https://hyprial.ai/join#v2.example-payload",
+                      "link": "mobe://join#v2.example-payload",
                       "member": {
                         "mode": "rw",
                         "spaceId": "space-mobe-dev",
@@ -69084,11 +68814,11 @@
                 "user": "user:bob@example"
               },
               "aclSpaceId": "space-mobe-dev-acl",
-              "command": "mobe org join 'https://hyprial.ai/join#v2.example-payload'",
+              "command": "mobe org join 'mobe://join#v2.example-payload'",
               "deepLink": "mobe://join#v2.example-payload",
               "expiresAt": "2026-11-02T10:30:00Z",
               "invite": "mobe-invite:v2:example-payload",
-              "link": "https://hyprial.ai/join#v2.example-payload",
+              "link": "mobe://join#v2.example-payload",
               "member": {
                 "mode": "rw",
                 "spaceId": "space-mobe-dev",
@@ -69176,21 +68906,21 @@
                   "description": "the standard four-step bootstrap ran in order",
                   "summary": "all-steps-executed",
                   "value": {
-                    "link": "https://hyprial.ai/join#v2.example-payload"
+                    "link": "mobe://join#v2.example-payload"
                   }
                 },
                 "expired-link": {
                   "description": "an otherwise valid link whose expiry passed",
                   "summary": "expired-link",
                   "value": {
-                    "link": "https://hyprial.ai/join#v2.expired-payload"
+                    "link": "mobe://join#v2.expired-payload"
                   }
                 },
                 "holder-offline": {
                   "description": "no other holder of the space answered within the join budget",
                   "summary": "holder-offline",
                   "value": {
-                    "link": "https://hyprial.ai/join#v2.example-payload"
+                    "link": "mobe://join#v2.example-payload"
                   }
                 },
                 "malformed-link": {
@@ -69205,16 +68935,16 @@
                 "additionalProperties": false,
                 "examples": [
                   {
-                    "link": "https://hyprial.ai/join#v2.example-payload"
+                    "link": "mobe://join#v2.example-payload"
                   },
                   {
                     "link": "https://invite.example.org/wrong#v2.abc"
                   },
                   {
-                    "link": "https://hyprial.ai/join#v2.expired-payload"
+                    "link": "mobe://join#v2.expired-payload"
                   },
                   {
-                    "link": "https://hyprial.ai/join#v2.example-payload"
+                    "link": "mobe://join#v2.example-payload"
                   }
                 ],
                 "properties": {
@@ -69897,7 +69627,7 @@
             "kind": "success",
             "name": "all-steps-executed",
             "params": {
-              "link": "https://hyprial.ai/join#v2.example-payload"
+              "link": "mobe://join#v2.example-payload"
             },
             "result": {
               "org": "group-mobe-dev",
@@ -69957,7 +69687,7 @@
             "kind": "domain-error",
             "name": "expired-link",
             "params": {
-              "link": "https://hyprial.ai/join#v2.expired-payload"
+              "link": "mobe://join#v2.expired-payload"
             }
           },
           {
@@ -69972,7 +69702,7 @@
             "kind": "domain-error",
             "name": "holder-offline",
             "params": {
-              "link": "https://hyprial.ai/join#v2.example-payload"
+              "link": "mobe://join#v2.example-payload"
             }
           }
         ],
@@ -69996,14 +69726,14 @@
             "application/json": {
               "examples": {
                 "authority-refused": {
-                  "description": "the producer refuses an authority-changing operation",
+                  "description": "the pinned Tailnet authority cannot leave before a transfer",
                   "summary": "authority-refused",
                   "value": {
                     "org": "group-mobe-dev"
                   }
                 },
                 "pending-confirmation": {
-                  "description": "the removal producer returns the required organization receipt",
+                  "description": "a member's local departure preview that leaves the tailnet unchanged",
                   "summary": "pending-confirmation",
                   "value": {
                     "org": "group-mobe-dev"
@@ -70062,22 +69792,13 @@
                       "deviceIds": [
                         "node-1"
                       ],
-                      "expectedRevision": 3,
                       "operationId": "00000000000000000000000000000001",
                       "org": "group-mobe-dev",
                       "owner": "alice",
                       "phase": "pending-confirmation",
-                      "reason": "operator-removal",
-                      "role": "member",
-                      "spaceId": "space-mobe-dev",
-                      "tailnetId": "space-mobe-dev",
-                      "targetIdentityDigests": {
-                        "node-1": "ff0c09a66b307adf9ec40813a6e4c8d67836af263c12da35b6096ec152dfe2a2"
-                      },
-                      "targetKeyDigests": [
-                        "35d8856a0dad8d8bef23ca0d9d9c83b1172c3eb5002ed169d22cf1045339e263",
-                        "6c3e7d35f1eb9c2a438420045de6c6aa636cceb6ad52e7ca4df3af0d9816d88f"
-                      ]
+                      "spaceId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
+                      "tailnetId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
+                      "tailnetUnchanged": true
                     }
                   ],
                   "properties": {
@@ -70813,11 +70534,11 @@
         ],
         "x-mobe-confirmation": "none",
         "x-mobe-example-gaps": {
-          "empty": "the removal producer returns a receipt or a typed error; it has no legal empty result"
+          "empty": "the departure producer returns a receipt or a typed error; it has no legal empty result"
         },
         "x-mobe-examples": [
           {
-            "description": "the removal producer returns the required organization receipt",
+            "description": "a member's local departure preview that leaves the tailnet unchanged",
             "kind": "success",
             "name": "pending-confirmation",
             "params": {
@@ -70829,22 +70550,13 @@
               "deviceIds": [
                 "node-1"
               ],
-              "expectedRevision": 3,
               "operationId": "00000000000000000000000000000001",
               "org": "group-mobe-dev",
               "owner": "alice",
               "phase": "pending-confirmation",
-              "reason": "operator-removal",
-              "role": "member",
-              "spaceId": "space-mobe-dev",
-              "tailnetId": "space-mobe-dev",
-              "targetIdentityDigests": {
-                "node-1": "ff0c09a66b307adf9ec40813a6e4c8d67836af263c12da35b6096ec152dfe2a2"
-              },
-              "targetKeyDigests": [
-                "35d8856a0dad8d8bef23ca0d9d9c83b1172c3eb5002ed169d22cf1045339e263",
-                "6c3e7d35f1eb9c2a438420045de6c6aa636cceb6ad52e7ca4df3af0d9816d88f"
-              ]
+              "spaceId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
+              "tailnetId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
+              "tailnetUnchanged": true
             }
           },
           {
@@ -70860,10 +70572,10 @@
             }
           },
           {
-            "description": "the producer refuses an authority-changing operation",
+            "description": "the pinned Tailnet authority cannot leave before a transfer",
             "error": {
               "code": "LAST_AUTHORITY_REFUSED",
-              "message": "Authority cannot be removed; use a transfer maintenance procedure."
+              "message": "Transfer the pinned Tailnet authority before leaving."
             },
             "kind": "domain-error",
             "name": "authority-refused",
@@ -99583,6 +99295,13 @@
           "content": {
             "application/json": {
               "examples": {
+                "bound-user-inbox": {
+                  "description": "the serving account has a bound local UID inbox, without an IM route or Agent",
+                  "summary": "bound-user-inbox",
+                  "value": {
+                    "kind": "user"
+                  }
+                },
                 "deliverable-agent": {
                   "description": "the daemon lists alice's two deliverable agents, ordered by address; they are the members of the group examples",
                   "summary": "deliverable-agent",
@@ -99613,6 +99332,9 @@
                   },
                   {
                     "kind": "agent"
+                  },
+                  {
+                    "kind": "user"
                   },
                   {
                     "kind": "user"
@@ -99682,6 +99404,17 @@
                           "status": "unknown",
                           "targetKind": "agent",
                           "targetUri": "agent:bob:node:a.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+                        }
+                      ]
+                    },
+                    {
+                      "targets": [
+                        {
+                          "actor": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                          "deliverable": true,
+                          "status": "local-inbox",
+                          "targetKind": "user",
+                          "targetUri": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                         }
                       ]
                     },
@@ -99910,13 +99643,32 @@
             }
           },
           {
+            "description": "the serving account has a bound local UID inbox, without an IM route or Agent",
+            "kind": "success",
+            "name": "bound-user-inbox",
+            "params": {
+              "kind": "user"
+            },
+            "result": {
+              "targets": [
+                {
+                  "actor": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "deliverable": true,
+                  "status": "local-inbox",
+                  "targetKind": "user",
+                  "targetUri": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ]
+            }
+          },
+          {
             "description": "a target kind has no configured recipients",
             "kind": "empty",
             "name": "no-targets",
             "params": {
               "kind": "user"
             },
-            "reason": "no user agent on this node is a valid directory state",
+            "reason": "no verified account binding or no local inbox route",
             "result": {
               "targets": []
             }
@@ -110582,15 +110334,6 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                "minLength": 1,
-                "type": "string"
-              },
-              "userAgent": {
-                "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
-              },
               "workerState": {
                 "enum": [
                   "blocked",
@@ -113383,15 +113126,6 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                "minLength": 1,
-                "type": "string"
-              },
-              "userAgent": {
-                "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
-              },
               "workerState": {
                 "enum": [
                   "blocked",
@@ -114103,13 +113837,13 @@
                 "type": "string"
               },
               "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
+                "description": "User address recorded for this agent.",
                 "minLength": 1,
                 "type": "string"
               },
               "userAgent": {
                 "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
+                "description": "Present on the owner's user agent in an explicit inventory read."
               },
               "workerState": {
                 "enum": [
@@ -115045,15 +114779,6 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                "minLength": 1,
-                "type": "string"
-              },
-              "userAgent": {
-                "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
-              },
               "workerState": {
                 "enum": [
                   "blocked",
@@ -115961,17 +115686,6 @@
               "string",
               "null"
             ]
-          },
-          "includeUserAgent": {
-            "description": "Only true adds this machine's user agent (the owner's own agent, no harness) to agents, marked userAgent: true and userActor: user:<owner>; omitted or any other value hides it. It is never in agentsWithoutRoutine nor in an inactiveSince listing.",
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null",
-              "array",
-              "object"
-            ]
           }
         },
         "type": "object"
@@ -116589,15 +116303,6 @@
                   "minLength": 1,
                   "type": "string"
                 },
-                "userActor": {
-                  "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "userAgent": {
-                  "const": true,
-                  "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
-                },
                 "workerState": {
                   "enum": [
                     "blocked",
@@ -116706,55 +116411,6 @@
           "reason": "an empty agent registry is a legal successful read",
           "result": {
             "agents": [],
-            "agentsWithoutRoutine": [],
-            "ok": true
-          }
-        },
-        {
-          "description": "alice created no agents; includeUserAgent adds her user agent, which is never offered a routine",
-          "kind": "success",
-          "name": "user-agent-opt-in",
-          "params": {
-            "includeUserAgent": true
-          },
-          "result": {
-            "agents": [
-              {
-                "activityHints": {
-                  "agentHomeMtimeMs": null,
-                  "createdAtMs": 1760000000000,
-                  "hasLastSessionId": false
-                },
-                "actor": "mobe-user",
-                "agentId": "a.jdabi7xber55h2fgqxbmhajhw4",
-                "capabilities": {
-                  "template": "user"
-                },
-                "config": null,
-                "createdAtMs": 1760000000000,
-                "cwd": null,
-                "displayName": null,
-                "harness": null,
-                "harnessArgs": {},
-                "heartbeatAgeSeconds": null,
-                "hosted": false,
-                "hostedBy": null,
-                "lastActiveAtMs": null,
-                "lastHarness": null,
-                "lastSessionId": null,
-                "machine": "node",
-                "model": null,
-                "owner": "alice",
-                "preferredHarness": null,
-                "provider": null,
-                "runtime": null,
-                "sessionId": null,
-                "status": "offline",
-                "uri": "agent:alice:node:a.jdabi7xber55h2fgqxbmhajhw4",
-                "userActor": "user:alice",
-                "userAgent": true
-              }
-            ],
             "agentsWithoutRoutine": [],
             "ok": true
           }
@@ -121236,15 +120892,6 @@
               "uri": {
                 "minLength": 1,
                 "type": "string"
-              },
-              "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                "minLength": 1,
-                "type": "string"
-              },
-              "userAgent": {
-                "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
               },
               "workerState": {
                 "enum": [
@@ -126118,102 +125765,6 @@
             "type": "object"
           },
           "description": "Native credential preparation on this platform refused the forward launch; the start did not take effect. Data may name the harness's published refusal."
-        },
-        {
-          "code": "WORKER_PROXY_SETTINGS_INVALID",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "lastError": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "restoreError": {
-                "additionalProperties": false,
-                "properties": {
-                  "code": {
-                    "const": "RESUME_AGENT_RESTORE_FAILED"
-                  },
-                  "message": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "code",
-                  "message"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [],
-            "type": "object"
-          },
-          "description": "The per-launch worker-proxy read refused the forward launch; the start did not take effect. Data may name the harness's published refusal."
-        },
-        {
-          "code": "WORKER_PROXY_URL_INVALID",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "lastError": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "restoreError": {
-                "additionalProperties": false,
-                "properties": {
-                  "code": {
-                    "const": "RESUME_AGENT_RESTORE_FAILED"
-                  },
-                  "message": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "code",
-                  "message"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [],
-            "type": "object"
-          },
-          "description": "The per-launch worker-proxy read refused the forward launch; the start did not take effect. Data may name the harness's published refusal."
-        },
-        {
-          "code": "WORKER_PROXY_VENDORS_INVALID",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "lastError": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "restoreError": {
-                "additionalProperties": false,
-                "properties": {
-                  "code": {
-                    "const": "RESUME_AGENT_RESTORE_FAILED"
-                  },
-                  "message": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "code",
-                  "message"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [],
-            "type": "object"
-          },
-          "description": "The per-launch worker-proxy read refused the forward launch; the start did not take effect. Data may name the harness's published refusal."
         },
         {
           "code": "MODEL_CONFIGURATION_INCOMPLETE",
@@ -148692,6 +148243,11 @@
           "description": ""
         },
         {
+          "code": "MODEL_GATEWAY_PROXY_UNSUPPORTED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "FORWARDING_UNAVAILABLE",
           "dataSchema": null,
           "description": ""
@@ -156161,11 +155717,11 @@
               "user": "user:bob@example"
             },
             "aclSpaceId": "space-mobe-dev-acl",
-            "command": "mobe org join 'https://hyprial.ai/join#v2.example-payload'",
+            "command": "mobe org join 'mobe://join#v2.example-payload'",
             "deepLink": "mobe://join#v2.example-payload",
             "expiresAt": "2026-11-02T10:30:00Z",
             "invite": "mobe-invite:v2:example-payload",
-            "link": "https://hyprial.ai/join#v2.example-payload",
+            "link": "mobe://join#v2.example-payload",
             "member": {
               "mode": "rw",
               "spaceId": "space-mobe-dev",
@@ -156640,7 +156196,7 @@
           "kind": "success",
           "name": "all-steps-executed",
           "params": {
-            "link": "https://hyprial.ai/join#v2.example-payload"
+            "link": "mobe://join#v2.example-payload"
           },
           "result": {
             "org": "group-mobe-dev",
@@ -156700,7 +156256,7 @@
           "kind": "domain-error",
           "name": "expired-link",
           "params": {
-            "link": "https://hyprial.ai/join#v2.expired-payload"
+            "link": "mobe://join#v2.expired-payload"
           }
         },
         {
@@ -156715,7 +156271,7 @@
           "kind": "domain-error",
           "name": "holder-offline",
           "params": {
-            "link": "https://hyprial.ai/join#v2.example-payload"
+            "link": "mobe://join#v2.example-payload"
           }
         }
       ]
@@ -157202,11 +156758,11 @@
       },
       "retry": "never",
       "x-mobe-example-gaps": {
-        "empty": "the removal producer returns a receipt or a typed error; it has no legal empty result"
+        "empty": "the departure producer returns a receipt or a typed error; it has no legal empty result"
       },
       "x-mobe-examples": [
         {
-          "description": "the removal producer returns the required organization receipt",
+          "description": "a member's local departure preview that leaves the tailnet unchanged",
           "kind": "success",
           "name": "pending-confirmation",
           "params": {
@@ -157218,22 +156774,13 @@
             "deviceIds": [
               "node-1"
             ],
-            "expectedRevision": 3,
             "operationId": "00000000000000000000000000000001",
             "org": "group-mobe-dev",
             "owner": "alice",
             "phase": "pending-confirmation",
-            "reason": "operator-removal",
-            "role": "member",
-            "spaceId": "space-mobe-dev",
-            "tailnetId": "space-mobe-dev",
-            "targetIdentityDigests": {
-              "node-1": "ff0c09a66b307adf9ec40813a6e4c8d67836af263c12da35b6096ec152dfe2a2"
-            },
-            "targetKeyDigests": [
-              "35d8856a0dad8d8bef23ca0d9d9c83b1172c3eb5002ed169d22cf1045339e263",
-              "6c3e7d35f1eb9c2a438420045de6c6aa636cceb6ad52e7ca4df3af0d9816d88f"
-            ]
+            "spaceId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
+            "tailnetId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
+            "tailnetUnchanged": true
           }
         },
         {
@@ -157249,10 +156796,10 @@
           }
         },
         {
-          "description": "the producer refuses an authority-changing operation",
+          "description": "the pinned Tailnet authority cannot leave before a transfer",
           "error": {
             "code": "LAST_AUTHORITY_REFUSED",
-            "message": "Authority cannot be removed; use a transfer maintenance procedure."
+            "message": "Transfer the pinned Tailnet authority before leaving."
           },
           "kind": "domain-error",
           "name": "authority-refused",
@@ -180227,13 +179774,32 @@
           }
         },
         {
+          "description": "the serving account has a bound local UID inbox, without an IM route or Agent",
+          "kind": "success",
+          "name": "bound-user-inbox",
+          "params": {
+            "kind": "user"
+          },
+          "result": {
+            "targets": [
+              {
+                "actor": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "deliverable": true,
+                "status": "local-inbox",
+                "targetKind": "user",
+                "targetUri": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        },
+        {
           "description": "a target kind has no configured recipients",
           "kind": "empty",
           "name": "no-targets",
           "params": {
             "kind": "user"
           },
-          "reason": "no user agent on this node is a valid directory state",
+          "reason": "no verified account binding or no local inbox route",
           "result": {
             "targets": []
           }
@@ -184570,6 +184136,13 @@
           "operationId": {
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
             "type": "string"
+          },
+          "waitSeconds": {
+            "description": "Local IPC only. Park the read for up to this many seconds. It answers at a terminal state, when verificationUrl or userCode differs from the start of this wait, or when the wait runs out; a client that disconnects ends it. Omitted or 0 reads once.",
+            "maximum": 900,
+            "minimum": 0,
+            "type": "number",
+            "x-mobe-http-forbidden": true
           }
         },
         "required": [

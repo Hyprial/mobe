@@ -170,8 +170,9 @@ def test_agent_secret_list_targets_one_agent_and_never_a_caller_identity() -> No
     assert set(agent_catalog.AGENT_LIST_SPEC.params_schema["properties"]) == {
         "inactiveSince",
         "excludeWf",
-        "includeUserAgent",
     }
+    listed_row = agent_catalog.AGENT_LIST_SPEC.result_schema["properties"]["agents"]["items"]
+    assert {"userAgent", "userActor"}.isdisjoint(listed_row["properties"])
 
 
 def test_the_real_legacy_and_registry_results_agree(app: DaemonApplication) -> None:

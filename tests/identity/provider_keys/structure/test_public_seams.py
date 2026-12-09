@@ -154,6 +154,19 @@ def test_daemon_exports_keep_names_order_targets_and_lazy_loading():
         face = web_face + (".web" if name == "with_human_web_urls" else ".webserver.interface")
         assert values["_FACADE_EXPORTS"][name] == (face, name)
         values["_FACADE_EXPORTS"][name] = (previous_module, name)
+    assert values["_FACADE_EXPORTS"]["node_owner_or_none"] == (
+        "mobe.kernel", "node_owner_or_none"
+    )
+    values["_FACADE_EXPORTS"]["node_owner_or_none"] = (
+        "mobe.core.app.configuration.identity", "node_owner_or_none"
+    )
+    for name, previous_module in (
+        ("OnboardingGatewayError", "mobe.core.app.application.onboarding.errors"),
+        ("DaemonOwnershipBusy", "mobe.core.app.configuration.ownership"),
+        ("GuiRuntimeHost", "mobe.core.app.application.onboarding.gui_host"),
+    ):
+        assert values["_FACADE_EXPORTS"][name] == ("mobe.kernel", name)
+        values["_FACADE_EXPORTS"][name] = (previous_module, name)
     retired = {"EnvelopeError", "load_envelope", "open_envelope", "resolve_policy", "seal_envelope", "write_envelope"}
     assert retired.isdisjoint(values["__all__"])
     assert retired.isdisjoint(values["_FACADE_EXPORTS"])

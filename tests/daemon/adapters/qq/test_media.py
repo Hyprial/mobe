@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.edge.adapters.platform.common.transport import NativeMediaScope
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports import NativeMediaScope
+from mobe.core.runtime.ports.platform import (
     AudienceSnapshot,
     ChatRef,
     NativeTargetResolution,
@@ -551,7 +551,7 @@ def test_adapter_media_seam_rejects_misrouted_stream_handles(tmp_path: Path) -> 
                 async def aclose(self) -> None:
                     return None
 
-            from mobe.core.edge.adapters.platform.contracts import AuthorizedChatTarget
+            from mobe.core.runtime.ports.platform import AuthorizedChatTarget
 
             target = NativeTargetResolution(
                 AuthorizedChatTarget("t-1", chat, audience, "reply", "message-1"),

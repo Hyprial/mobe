@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.edge.adapters.platform.contracts import NativeSubmissionOutcome, PartSubmission, freeze_json_v1
+from mobe.core.runtime.ports.platform import NativeSubmissionOutcome, PartSubmission, freeze_json_v1
 from mobe.core.edge.adapters.platform.matrix import (
     MatrixCryptoBlocked,
     MatrixRateLimited,

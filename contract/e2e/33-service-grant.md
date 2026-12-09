@@ -10,6 +10,8 @@
 - Supply the approved staging OIDC issuer and its public device-flow client ID,
   or pass `--profile /path/to/staging/profile.json` with an approved staging
   network profile. The runner refuses the built-in production issuer.
+- For the model-gateway branch, point `MOBE_E2E_MAGPIE` at the Magpie
+  executable under test (see the model-gateway branch below).
 
 ```sh
 uv run --python 3.12 python contract/e2e/run-service-grant.py \
@@ -92,6 +94,91 @@ record digests. Verification links and codes stay in the attended login terminal
   evidence and matching exit status after checking daemon and labrelay shutdown.
   An unconfirmed shutdown yields FAIL and retains the private run root. A
   confirmed nonzero labrelay exit yields FAIL and permits root cleanup.
+
+## Model-gateway branch (steps 11–17)
+
+The same run continues with a model-gateway grant after step 10. Point
+`MOBE_E2E_MAGPIE` at the Magpie executable under test. The runner never looks
+Magpie up on `PATH`. If the variable is missing or not executable, steps 11–17
+are BLOCKED with that reason and steps 1–10 still run. No real model key is
+used: the upstream is a synthetic OpenAI-compatible loopback server whose random
+key is protected in the evidence.
+
+Each role's Magpie runs under that role's own `HOME` and `XDG_CONFIG_HOME`,
+which is the daemon's home. It has a pinned loopback `MAGPIE_ADDR`, and
+statistics, account discovery and handover are off before its first start.
+Before any daemon starts, a guard named `magpie` is placed first on every role's
+`PATH`. It passes only `gateway-key` and refuses everything else with exit 97,
+so a recipient daemon that finds its gateway offline cannot install or start a
+service in the host's user service manager. Only Alice and Bob run a Magpie.
+
+11. Start the synthetic upstream and Alice's and Bob's isolated Magpies. Record
+    the version. Add the upstream to Alice's Magpie and require a local turn.
+    Record the answer Alice's Magpie gives to a request behind a PROXY v2 header.
+12. Expose Alice's Magpie with `--target tcp:127.0.0.1:<port> --proxy-protocol
+    none --kind model-gateway`. Require the exposure to list the kind. Grant it
+    to Bob's exact device as `model-bob` over `http`, with no credential.
+13. Require Bob's received row to be effective with `keyStored=false`, no
+    `entryId` and `service.kind=model-gateway`. Carol has no row. Connect
+    `model-bob`. Require Bob's Magpie to list
+    `<providerId>/synthetic/e2e-model`. `providerId` is derived independently
+    from (org, grantor, grantId). Read the provider with Bob's daemon-owned
+    management key: its name is its id, `chat` is the mapping's loopback `/v1`,
+    and it has no key and no preset. Require a `ready` gateway state event and
+    a 0600 ledger that records the origin.
+14. A turn through Bob's Magpie returns the upstream's answer. The upstream saw
+    `e2e-model` with Alice's key. A short stream completes. Renewing the grant
+    keeps the same `grantId` and exactly one managed provider, and the next turn
+    still works. The upstream key appears in no file under any role's mobe home
+    or daemon state, nor anywhere under Bob's root.
+15. Stop Bob's daemon. Bob's provider stays in Magpie while the daemon is down;
+    the daemon does not withdraw it at stop. After restart, record whether the
+    mapping came back without `connect`, then require exactly one provider whose
+    `chat` follows the current mapping port, and a working turn.
+16. Hold a slow stream and revoke. Require separately: a fresh turn refused, the
+    provider withdrawn, the model unlisted, a `removed` state event, the ledger
+    row dropped, and the mapping removed. The phase records what happened to the
+    held stream and when, but does not judge it (UNKNOWN, KP-223). The general
+    `echo-restart` service from step 10 must still echo.
+17. Grant again with `--expires-at-ms` about 90 seconds ahead, as
+    `model-expiry`. Require a turn before expiry. After expiry, the provider is
+    withdrawn, the state is `removed`, and turns are refused.
+
+The model exposure must use `--proxy-protocol none`. `org service expose`
+defaults to PROXY v2, and Magpie 0.1.4777 answers 400 to a connection that
+starts with a PROXY v2 header (KP-223). Step 11 records that answer.
+
+### Smoke without login
+
+`run-service-grant-model-smoke.py` runs before any real run. It needs no login,
+org or sidecar. It starts two isolated Magpies and the synthetic upstream,
+stands in for Bob's mapping with a loopback forwarder, and calls the recipient
+adapter the daemon composes in a child process with Bob's role environment.
+It checks apply, the provider shape, a turn through Alice, a stream, the 0600
+ledger, the absence of the upstream key on Bob, and withdrawal. It exits 0, 1
+or 3 for PASS, FAIL or BLOCKED. Unless `--keep` is given, it removes its private
+root.
+
+```sh
+MOBE_E2E_MAGPIE=/path/to/magpie TMPDIR=/path/to/private/tmp \
+  uv run --python 3.12 python contract/e2e/run-service-grant-model-smoke.py
+```
+
+### Running the full branch
+
+Run on the host where the staging test accounts are registered. The device
+codes the runner prints can be approved there by the operator or by that host's
+staging account automation. Build both sidecar binaries from the checkout under
+test, run the smoke first, then:
+
+```sh
+MOBE_TAILCAT_BINARY=... MOBE_TAILCAT_LABRELAY=... MOBE_E2E_MAGPIE=/path/to/magpie \
+  uv run --python 3.12 python contract/e2e/run-service-grant.py --profile /path/to/staging/profile.json
+```
+
+The overall post-login deadline is 1500 seconds. Each role's Magpie log is
+written to `magpie-serve.log` in that role's private root, which is removed
+with the root after a confirmed shutdown.
 
 The evidence JSON is written under `e2e-artifacts/` or the configured
 `MOBE_E2E_ARTIFACTS` directory. The runner describes a single-host loopback

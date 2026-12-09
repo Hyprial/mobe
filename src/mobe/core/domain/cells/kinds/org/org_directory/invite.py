@@ -1,3 +1,9 @@
+# Decision record (owner 2026-12-08, join landing page retired):
+# - The https landing page (``https://<host>/join#v2.<p>``) went with Casdoor.
+#   ``invite_https_url`` is deleted and ``decode_invite`` refuses the https
+#   form as ``INVITE_MALFORMED``; there is no migration path for old links.
+# - The accepted forms are ``mobe://join#v2.<p>``, ``mobe-invite:v2:<p>`` and
+#   the bare ``v2.<p>``.
 """Invite links: the one artifact that crosses the human channel (§2.4).
 
 The link carries everything an invitee needs to reach the inviter — org,
@@ -38,7 +44,6 @@ __all__ = [
     "decode_invite",
     "encode_invite",
     "invite_deep_link",
-    "invite_https_url",
 ]
 
 INVITE_SCHEME = "mobe-invite:v2:"
@@ -118,20 +123,6 @@ def encode_invite(link: InviteLink) -> str:
     return INVITE_SCHEME + _payload(link)
 
 
-def invite_https_url(link: InviteLink, base_url: str) -> str:
-    """The clickable https form: ``<base_url>/join#v2.<payload>`` (§5.1).
-
-    ``base_url`` is the profile's ``inviteBaseUrl``; the payload rides in
-    the fragment so a statically hosted landing page never sees it.
-    """
-    if not isinstance(base_url, str) or not base_url.startswith("https://"):
-        raise InviteError(
-            INVITE_MALFORMED,
-            f"invite base URL must be an https:// URL, got {base_url!r}",
-        )
-    return f"{base_url.rstrip('/')}/join#{FRAGMENT_PREFIX}{_payload(link)}"
-
-
 def invite_deep_link(link: InviteLink) -> str:
     """The deep-link form: ``mobe://join#v2.<payload>`` (§5.1)."""
 
@@ -139,7 +130,7 @@ def invite_deep_link(link: InviteLink) -> str:
 
 
 def _payload(link: InviteLink) -> str:
-    """The unpadded base64url JSON payload shared by all three forms."""
+    """The unpadded base64url JSON payload shared by every form."""
 
     try:
         record = _link_record(link)
@@ -158,15 +149,15 @@ def decode_invite(text: str) -> InviteLink:
     workflow_sha256`` (``INVITE_DIGEST_MISMATCH``), then expiry
     (``INVITE_EXPIRED``).
 
-    Accepts every form of the same payload (§5.1): the bare-token form
-    ``mobe-invite:v2:<p>``, the https form ``https://<host>/join#v2.<p>``,
-    the deep link ``mobe://join#v2.<p>``, and the bare ``v2.<p>``.
+    Accepts every form of the same payload: the bare-token form
+    ``mobe-invite:v2:<p>``, the deep link ``mobe://join#v2.<p>``, and the
+    bare ``v2.<p>``.  The retired https landing-page form is refused.
     Surrounding whitespace and one pair of matching quotes are stripped
     first — the link travels through chat clients and shell quoting.
     Anything else is ``INVITE_MALFORMED``.
 
     Sidecar redemption, not URL decoding, checks authority pin, authenticated
-    device identity and one-time consumption. URLs have no host whitelist.
+    device identity and one-time consumption.
     """
     body = _extract_payload(text)
     try:
@@ -197,8 +188,8 @@ def _base64url(payload: bytes) -> str:
 def _extract_payload(text: object) -> str:
     """Strip transport dressing and return the bare payload, or refuse.
 
-    The four accepted forms share one payload (§5.1); everything about
-    the dressing — scheme, host, path — is checked here so the decoder
+    The three accepted forms share one payload; everything about the
+    dressing — scheme and authority — is checked here so the decoder
     proper only ever sees the payload itself.
     """
 
@@ -225,30 +216,16 @@ def _extract_payload(text: object) -> str:
                 INVITE_MALFORMED,
                 f"invite URL must carry the payload as '#{FRAGMENT_PREFIX}<payload>'",
             )
-        if base.startswith("https://"):
-            remainder = base[len("https://") :]
-            slash = remainder.find("/")
-            path = remainder[slash:] if slash >= 0 else ""
-            # LAX(tailnet-cutover): any host is accepted; the proper
-            # decoder pins the operator's invite host (§5.1).
-            if slash <= 0 or not path.endswith("/join"):
-                raise InviteError(
-                    INVITE_MALFORMED,
-                    f"invite https URL path must end with '/join', got {base!r}",
-                )
-        elif base.rstrip("/") == DEEP_LINK_BASE:
-            pass
-        else:
+        if base.rstrip("/") != DEEP_LINK_BASE:
             raise InviteError(
                 INVITE_MALFORMED,
-                f"invite URL must be https://<host>/join or {DEEP_LINK_BASE}, "
-                f"got {base!r}",
+                f"invite URL must be {DEEP_LINK_BASE}, got {base!r}",
             )
         return fragment[len(FRAGMENT_PREFIX) :]
     raise InviteError(
         INVITE_MALFORMED,
-        f"invite must start with {INVITE_SCHEME!r}, an https join URL, "
-        f"{DEEP_LINK_BASE!r}, or {FRAGMENT_PREFIX!r}",
+        f"invite must start with {INVITE_SCHEME!r}, {DEEP_LINK_BASE!r}, "
+        f"or {FRAGMENT_PREFIX!r}",
     )
 
 
@@ -360,8 +337,8 @@ def _timestamp(value: object) -> str:
 def _canonical_timestamp(value: object) -> str:
     """The wire form: UTC with a literal ``Z`` (``...T12:00:00[.ffffff]Z``).
 
-    The landing page (hyprial.ai/join) accepts only RFC 3339 ``Z`` times, so
-    an ``isoformat()`` value ending in ``+00:00`` must never reach a link.
+    RFC 3339 with a literal ``Z`` is the wire format of ``expiresAt``, so an
+    ``isoformat()`` value ending in ``+00:00`` must never reach a link.
     """
 
     parsed = _parse_utc(_timestamp(value)).astimezone(UTC)

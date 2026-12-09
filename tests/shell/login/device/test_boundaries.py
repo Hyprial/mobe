@@ -33,8 +33,8 @@ from tests.daemon.identity.invite_short_link.support import (
     assert_reason,
     short_link,
 )
+from mobe.kernel import node_owner_or_none
 from mobe.core.app.configuration.identity import (
-    node_owner_or_none,
     resolve_node_owner,
     write_settings_identity,
     write_settings_owner,

@@ -27,6 +27,7 @@ from mobe.core.domain.messaging.inbox import (
     InboxAuthorityUnavailable,
     SubmissionResult,
 )
+from tests.support.members import bring_member_online
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 from tests.support.runtime.environment import UNIT_USER_ID
 
@@ -348,6 +349,15 @@ def register(app: DaemonApplication, session_ref: str = "session-1") -> None:
     )
     if isinstance(app._inbox, FakeInbox):
         app._inbox.address_rows_to(CANONICAL, official_address(app))
+
+
+def register_member(app: DaemonApplication, session_ref: str = "session-1") -> str:
+    """Put alice online as a daemon-launched member; return her official address."""
+
+    address = bring_member_online(app, "alice", session_ref, cwd="/work/alice")
+    if isinstance(app._inbox, FakeInbox):
+        app._inbox.address_rows_to(CANONICAL, address)
+    return address
 
 
 #: Budget for waiting on a state these tests EXPECT to arrive.  ⛔ Not a

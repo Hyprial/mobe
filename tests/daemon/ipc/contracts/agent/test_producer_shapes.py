@@ -59,15 +59,23 @@ def test_closed_agent_row_equals_producer_keys(app, monkeypatch):
     retained = app._handle_agent("agent.get", {"name": USER_AGENT_NAME})["agent"]
     assert retained["userAgent"] is True and retained["userActor"]
     listed = app._handle_agent("agent.list", {"includeUserAgent": True})["agents"]
-    by_uri = {item["uri"]: item for item in listed}
-    assert set(by_uri) == {agent.uri, retained["uri"]}
-    assert {"userAgent", "userActor"}.isdisjoint(by_uri[agent.uri])
-    marked = by_uri[retained["uri"]]
-    assert marked["userAgent"] is True and marked["userActor"] == retained["userActor"]
-    Draft202012Validator(row).validate(marked)
-    produced.update(marked)
+    assert [item["uri"] for item in listed] == [agent.uri]
+    assert {"userAgent", "userActor"}.isdisjoint(listed[0])
     assert produced == set(row["properties"])
     assert set(row["properties"]["hostedBy"]["enum"]) == {*HOSTED_BY_VALUES, None}
+
+
+def test_hidden_agent_status_fields_only_belong_to_reads_that_can_return_them(app):
+    from mobe.core.edge.api.request_catalog.agent import harness_args, lifecycle
+
+    assert run_user_agent_ensure(app) == "created"
+    read = app.handle("agent.harness-args.get", {"name": USER_AGENT_NAME})
+    Draft202012Validator(harness_args.GET_SPEC.result_schema).validate(read)
+    assert read["agent"]["userActor"] == f"user:{app.owner}"
+    assert read["agent"]["userAgent"] is True
+    for spec in (lifecycle.AGENT_CREATE_SPEC, harness_args.SET_SPEC, harness_args.CLEAR_SPEC):
+        row = spec.result_schema["properties"]["agent"]
+        assert {"userActor", "userAgent"}.isdisjoint(row["properties"])
 
 
 def test_run_state_shape_and_enum_sources(app):

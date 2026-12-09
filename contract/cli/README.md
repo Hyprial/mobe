@@ -67,6 +67,16 @@ stays exactly one JSON object.
   identity is committed exits 130. A serving daemon on a home with no owner
   refuses with the daemon's own `IDENTITY_CONFLICT`. `login --no-daemon` does not
   exist.
+- `mobe provider login <provider> --subscription` is one daemon operation in
+  the same way: one `user.provider.login` with
+  `kind: "subscription"`, then at most two `user.provider.login.status` calls with
+  `waitSeconds`, in order (one for the verification URL when the flow began
+  without it, one for the end). The URL and user code go to stderr once and no
+  browser opens. Ctrl-C sends one `user.provider.login.cancel`. `done` is exit 0
+  with `ok, provider, operationId, state`; `failed` and `canceled` are
+  `MODEL_AUTH_UNAVAILABLE`; a flow still open after the waits is
+  `SUBMIT_OUTCOME_UNKNOWN` with `nextSteps: ["mobe provider list"]` and is not
+  cancelled. `--stdin` with `--subscription` is `INVALID_ARGUMENT`.
 
 ## 0.5.5.2 group and migration behavior
 

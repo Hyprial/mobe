@@ -224,6 +224,17 @@ describe('组织开发数据网关（内存）', () => {
     await expect(gateway.removeMember(ORG_TEAM, 'p-chen', next)).resolves.toEqual({ kind: 'submitted' });
   });
 
+  it('离开组织：预览说的是本机离开，移除成员的预览文案不变', async () => {
+    const { gateway } = fixture();
+    const leave = await gateway.previewLeave(ORG_TEAM);
+    if (leave.kind !== 'ok') throw new Error('leave preview failed');
+    expect(leave.value.impact).toBe(ORG_COPY.leaveImpact);
+    expect(leave.value.impact).not.toContain('撤销组织网络');
+    const removal = await gateway.previewRemoveMember(ORG_TEAM, 'p-chen');
+    if (removal.kind !== 'ok') throw new Error('removal preview failed');
+    expect(removal.value.impact).toBe('确认后先改组织文件，再撤销组织网络；待确认、待 authority 或网络失败都不等于已完成。');
+  });
+
   it('保存文件：对方先改过时返回冲突与对方版本；按新版本再保存成功', async () => {
     const { store, gateway } = fixture();
     const conflict = await gateway.saveFile(ORG_TEAM, 'space-docs', 'guides/onboarding.md', '我的修改', 3);

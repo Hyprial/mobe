@@ -16,6 +16,7 @@ from pathlib import Path
 from collections.abc import Callable
 
 from mobe.kernel import (
+    DaemonOwnershipBusy,
     FileLockBusy,
     PrivateAccessUnsupported,
     ProcessFileLock,
@@ -46,10 +47,6 @@ def _validate_non_system_ancestry(target: Path) -> None:
             continue
         if not stat.S_ISDIR(info.st_mode):
             raise PrivateAccessUnsupported("unsafe-ancestry")
-
-
-class DaemonOwnershipBusy(RuntimeError):
-    code = "DAEMON_OWNERSHIP_BUSY"
 
 
 class DaemonStateOwnershipFence:

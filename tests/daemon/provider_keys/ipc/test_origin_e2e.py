@@ -39,8 +39,9 @@ from tests.integration.request_http.conftest import (  # noqa: F401
     isolation,
     running_http,
 )
+from tests.integration.request_http.test_synthetic_http_entry import _DECLARATIONS_HOOK
 
-PROBE = "synthetic.pkOriginProbe"
+PROBE ="synthetic.pkOriginProbe"
 
 _SITECUSTOMIZE = textwrap.dedent(
     '''
@@ -92,7 +93,7 @@ _SITECUSTOMIZE = textwrap.dedent(
     _registry.BUILD_REGISTRY = _extended
     _package.METHOD_REGISTRY = _REGISTRY
     '''
-).lstrip()
+).lstrip() + _DECLARATIONS_HOOK
 
 
 def _code(socket_path: Path, method: str, params: dict) -> str:

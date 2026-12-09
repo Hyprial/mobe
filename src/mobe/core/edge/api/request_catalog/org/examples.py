@@ -339,9 +339,9 @@ _ORG_INVITE = MethodExampleSet(
                 "spaceId": _SYNTHETIC_SPACE_ID,
                 "aclSpaceId": _SYNTHETIC_ACL_SPACE_ID,
                 "user": "user:bob@example",
-                "link": "https://hyprial.ai/join#v2.example-payload",
+                "link": "mobe://join#v2.example-payload",
                 "deepLink": "mobe://join#v2.example-payload",
-                "command": "mobe org join 'https://hyprial.ai/join#v2.example-payload'",
+                "command": "mobe org join 'mobe://join#v2.example-payload'",
                 "invite": "mobe-invite:v2:example-payload",
                 "expiresAt": _SYNTHETIC_EXPIRES_AT,
                 "member": {
@@ -412,7 +412,7 @@ _ORG_JOIN = MethodExampleSet(
             name="all-steps-executed",
             kind="success",
             description="the standard four-step bootstrap ran in order",
-            params={"link": "https://hyprial.ai/join#v2.example-payload"},
+            params={"link": "mobe://join#v2.example-payload"},
             result={
                 "org": "group-mobe-dev",
                 "spaceId": _SYNTHETIC_SPACE_ID,
@@ -464,7 +464,7 @@ _ORG_JOIN = MethodExampleSet(
             name="expired-link",
             kind="domain-error",
             description="an otherwise valid link whose expiry passed",
-            params={"link": "https://hyprial.ai/join#v2.expired-payload"},
+            params={"link": "mobe://join#v2.expired-payload"},
             error=MethodExampleError(
                 "INVITE_EXPIRED", "invite expired at 2026-11-02T09:00:00Z"
             ),
@@ -473,7 +473,7 @@ _ORG_JOIN = MethodExampleSet(
             name="holder-offline",
             kind="domain-error",
             description="no other holder of the space answered within the join budget",
-            params={"link": "https://hyprial.ai/join#v2.example-payload"},
+            params={"link": "mobe://join#v2.example-payload"},
             error=MethodExampleError(
                 "no-holder-online",
                 "no-holder-online: sync timed out waiting for a holder",

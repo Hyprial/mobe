@@ -5,6 +5,13 @@ JSON Schemas.  This module owns the transport envelope, authentication,
 framing, CORS/preflight, route registration, exception conversion and the
 OpenAPI projection for the real FastAPI application.
 
+Decision (boundary-gui-host move-A, 2026-12-08): the OpenAPI owner tags and
+per-operation examples come from the packaged Daemon Request contract
+projection (``daemon_request_declarations`` / ``daemon_request_examples`` on
+the kernel face), not from the daemon's in-process method registry.  CI keeps
+the projection equal to the contract and the contract equal to the registry,
+so the projected document is unchanged.
+
 GRS review #2146: closing with unread incoming bytes can reset the 413 body on
 macOS. Authenticated oversized requests up to twice the request-byte budget
 are discarded without parsing, within the existing body/request deadlines,
@@ -41,8 +48,13 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mobe import __version__
-from mobe.daemon import daemon_catalog as local_daemon_catalog, daemon_openapi as local_daemon_openapi
-from mobe.kernel import ipc_errors, RequestCancellation, request_cancellation
+from mobe.kernel import (
+    daemon_request_declarations,
+    daemon_request_examples,
+    ipc_errors,
+    RequestCancellation,
+    request_cancellation,
+)
 from mobe.core.edge.api.http_contract import project_catalog
 
 from .catalog import HTTP_CONTRACT_VERSION
@@ -567,7 +579,7 @@ async def _read_params(server: RequestHttpServer, request: Request) -> dict[str,
 
 def _owner_map() -> dict[str, str]:
     owners: dict[str, str] = {}
-    for entry in local_daemon_catalog().get("methods", []):
+    for entry in daemon_request_declarations():
         if isinstance(entry, dict):
             name = entry.get("name")
             owner = entry.get("owner")
@@ -587,17 +599,10 @@ def _canonical_openapi(server: RequestHttpServer) -> dict[str, Any]:
         }
         for route in view.routes.values()
     ]
-    source = local_daemon_openapi()
-    examples = {
-        operation["operationId"]: operation["x-mobe-examples"]
-        for path in source["paths"].values()
-        for operation in path.values()
-        if "x-mobe-examples" in operation
-    }
     return project_catalog(
         {"httpContractVersion": HTTP_CONTRACT_VERSION, "methods": methods},
         owners=_owner_map(),
-        examples=examples,
+        examples=daemon_request_examples(),
     )
 
 

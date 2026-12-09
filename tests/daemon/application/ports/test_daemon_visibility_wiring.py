@@ -30,6 +30,7 @@ from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTranspo
 
 
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
+from tests.support.members import bring_member_online
 
 NODE = "node-1"
 OWNER = "op"
@@ -92,19 +93,35 @@ def _register_session(app: DaemonApplication, actor: str, session_ref: str) -> N
 
 
 def _hosted_visitor(
-    app: DaemonApplication, *, session_ref: str = "visitor-session"
+    app: DaemonApplication,
+    *,
+    session_ref: str = "visitor-session",
+    legacy: bool = False,
 ) -> tuple[str, str]:
-    """One hosted visitor with a daemon-minted session binding, plus a peer.
+    """One hosted visitor online as a member under its pinned owner, plus a peer.
 
     Answers the official (id-form) addresses of the native peer and the
     visitor; ``NATIVE_URI`` and ``VISITOR_URI`` are their retired name URIs.
+    ``legacy`` binds the visitor through ``session.register`` instead, for the
+    tests that pin a superseded interactive-session binding.
     """
 
     native = app.handle("agent.create", {"name": "native"})["agent"]["uri"]
     visitor = app.agents.create_transfer_hosted("visitor", pinned_owner="guest").uri
     assert native != NATIVE_URI and visitor != VISITOR_URI
-    _register_session(app, visitor, session_ref)
+    if legacy:
+        _register_session(app, visitor, session_ref)
+    else:
+        assert _native_member(app, "visitor", session_ref, pinned_owner="guest") == visitor
     return native, visitor
+
+
+def _native_member(
+    app: DaemonApplication, name: str, session_ref: str, *, pinned_owner: str | None = None
+) -> str:
+    return bring_member_online(
+        app, name, session_ref, cwd="/work", create=False, pinned_owner=pinned_owner
+    )
 
 
 def _targets(app: DaemonApplication, params: dict[str, Any]) -> list[str]:
@@ -163,7 +180,7 @@ def test_a_verified_native_caller_keeps_todays_view(
 
     app = _application(request, tmp_path)
     native, visitor = _hosted_visitor(app)
-    _register_session(app, native, "native-session")
+    _native_member(app, "native", "native-session")
 
     rows = _targets(app, {"actor": native, "sessionRef": "native-session"})
 
@@ -196,7 +213,7 @@ def test_a_hosted_visitor_session_keeps_its_name_address_with_id_minting_off(
     app = _application(request, tmp_path)
     app.handle("agent.create", {"name": "native"})
     app.agents.create_transfer_hosted("visitor", pinned_owner="guest")
-    _register_session(app, VISITOR_URI, "visitor-session")
+    assert _native_member(app, "visitor", "visitor-session", pinned_owner="guest") == VISITOR_URI
 
     assert app.agents.uri_for("visitor") == VISITOR_URI
     assert app._canonical_interactive_actor(VISITOR_URI) == VISITOR_URI
@@ -261,7 +278,7 @@ def test_the_host_local_send_path_is_not_fenced(
 
     app = _application(request, tmp_path)
     native, visitor = _hosted_visitor(app)
-    _register_session(app, native, "native-session")
+    _native_member(app, "native", "native-session")
 
     # No send-to grant is recorded anywhere; the unfenced path still sends.
     sent = _send(app, sender=native, target=visitor, session=None)
@@ -307,7 +324,7 @@ def test_a_native_caller_whose_binding_went_stale_still_sees_the_list(
     """The reviewer's (b) case: no new refusal for a native agent's targets."""
 
     app = _application(request, tmp_path)
-    native, visitor = _hosted_visitor(app)
+    native, visitor = _hosted_visitor(app, legacy=True)
     _register_session(app, native, "native-session")
     _register_session(app, native, "native-session-2")
 
@@ -325,7 +342,7 @@ def test_a_superseded_binding_cannot_borrow_the_ledger(
     """The visitor's grant must not answer for a stale binding."""
 
     app = _application(request, tmp_path)
-    native, visitor = _hosted_visitor(app)
+    native, visitor = _hosted_visitor(app, legacy=True)
     _grant(app, actor=visitor, capability="see-actors", scope=[native])
     _register_session(app, visitor, "visitor-session-2")
 

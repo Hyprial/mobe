@@ -6,6 +6,8 @@
 
 API key login adds the key to an existing provider or creates the requested Magpie preset with its first key. An unknown ID returns `TARGET_NOT_FOUND`. For create-only login, set the optional `new` boolean to `true`. If the ID exists, the daemon returns `MODEL_CONFIGURATION_CONFLICT` before sending the key. Subscription login does not accept `new`.
 
+`user.provider.login.status` accepts an optional `waitSeconds` (0 to 900, local IPC only; the HTTP projection refuses it). With a positive value the daemon parks the read and answers on the first of three conditions: the flow reaches a terminal state (`done`, `failed` or `canceled`); `verificationUrl` or `userCode` differs from the read at the start of this wait, which includes a flow that starts `installing` and then gets its URL; or the wait runs out, which returns the flow as it is. A client that disconnects ends the wait. The IPC server keeps the request open for `waitSeconds` + 15 seconds. Without `waitSeconds`, or with 0, the method reads once.
+
 The daemon holds one lock across the catalog check and save. Magpie's UI, CLI and another home can write concurrently outside that lock and create a `-2` copy. If the returned directory cannot confirm a single addition at the requested ID, the daemon reports `SUBMIT_OUTCOME_UNKNOWN`. Inspect the directory before retrying. The minimum supported Magpie version for this flow and the version pinned in its Linux integration check is `0.1.5692`.
 
 The current schemas and examples are in `contract/daemon-request/openapi.json`. The r3 user-method rows below record the superseded wire contract. The agent grant methods and their backing storage still serve existing agent launches pending D3.
@@ -117,7 +119,7 @@ contain a write-only value is re-raised with the same code and a fixed message.
 
 The freeze names the switch `provider_keys.authority`; that is its logical name. It is
 persisted in `H/settings.json` as the camelCase section `providerKeys` with key
-`authority` (like `workerProxy`):
+`authority` (like `forwarding`):
 
 ```json
 {"providerKeys": {"authority": "owner-keys"}}

@@ -79,7 +79,7 @@ __all__ = [
     "target_sha",
 ]
 
-LINK = "https://invite.mobe.invalid/join#v1.invite-secret-payload"
+LINK = "mobe://join#v2.invite-secret-payload"
 SHORT = "https://short.example.test/s/abc"
 J_BODY_MARKER = "short-link-service-body-marker"
 UNREACHABLE = "http://127.0.0.1:9"
