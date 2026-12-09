@@ -1,0 +1,155 @@
+/*
+ * Decision record (GUI rework P3 layer B, 2026-12-09; P3-plan §1.3 手机): overview styles consume only `--ui-*`
+ * tokens. Stat cards are a 4-up grid that folds to 2×2 on narrow widths; the tab strip scrolls sideways there.
+ * The invite dialog's styles live here until layer C gathers the dialogs' styles.
+ */
+
+.org-overview__title {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.org-overview__title-text {
+  display: grid;
+  min-width: 0;
+}
+
+.org-overview__name {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-lg);
+  font-weight: var(--ui-weight-semibold);
+}
+
+.org-overview__path {
+  margin: 0;
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+}
+
+.org-overview__body {
+  display: grid;
+  gap: var(--ui-space-4);
+}
+
+.org-overview__tabs {
+  overflow-x: auto;
+}
+
+.org-overview__panel {
+  display: grid;
+  gap: var(--ui-space-3);
+}
+
+.org-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--ui-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.org-stat {
+  display: grid;
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+}
+
+.org-stat__value {
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-lg);
+  font-weight: var(--ui-weight-semibold);
+}
+
+.org-stat__label {
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-sm);
+}
+
+.org-stat__note {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+}
+
+.org-overview__heading {
+  margin: 0;
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-sm);
+  font-weight: var(--ui-weight-semibold);
+}
+
+.org-overview__list {
+  display: grid;
+  gap: var(--ui-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.org-overview__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  justify-content: flex-end;
+}
+
+.org-overview__empty,
+.org-overview__hint {
+  margin: 0;
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-sm);
+}
+
+.org-overview__invite {
+  display: grid;
+  gap: var(--ui-space-3);
+  justify-items: start;
+}
+
+.org-invite-dialog__input {
+  width: 100%;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
+}
+
+.org-invite-dialog__facts {
+  display: grid;
+  gap: var(--ui-space-2);
+  margin: var(--ui-space-3) 0 0;
+}
+
+.org-invite-dialog__facts dt {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+}
+
+.org-invite-dialog__facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.org-invite-dialog__copied {
+  min-height: var(--ui-space-5);
+  margin: var(--ui-space-2) 0 0;
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-sm);
+}
+
+@media (max-width: 820px) {
+  .org-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

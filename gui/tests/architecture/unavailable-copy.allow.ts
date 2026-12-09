@@ -76,23 +76,11 @@ export const STATE: CopyMap = {
   "features/chat-channels/impl/daemon-api/chat-send.ts": [
     "不支持向该目标发送，本次未发送。",
   ],
-  "features/org/impl/dialogs/CreateOrgDialog.tsx": [
-    "暂不",
-  ],
-  "features/org/impl/dialogs/FileDialogs.tsx": [
-    "文件内容没有读回，暂不能编辑或保存；请刷新后重试。",
-  ],
-  "features/org/impl/dialogs/MigrationPlanView.tsx": [
-    "原因未提供",
-  ],
   "features/org/impl/domain/copy.ts": [
     "组织服务暂时不可用。",
   ],
-  "features/org/impl/sections/FilesSection.tsx": [
-    "文件列表读取失败，暂不能判断是否为空；请刷新后重试。",
-  ],
-  "features/org/impl/workspace/OrgWorkspace.tsx": [
-    "暂不设置",
+  "features/org/impl/dialogs/MigrationPlanView.tsx": [
+    "原因未提供",
   ],
 };
 

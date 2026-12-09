@@ -370,6 +370,51 @@ describe('the ⌘K listener', () => {
   });
 });
 
+describe('the organisation switcher popover', () => {
+  const pillModule = (withSwitcher: boolean): RouteModule => ({
+    id: 'conversations',
+    pages: { chat: () => <h1>探针页</h1> },
+    sidebar: {
+      orgPill: (ctx) => (
+        <button type="button" aria-haspopup="dialog" aria-expanded={ctx.shell.popover === 'org-switcher'}
+          onClick={() => ctx.shell.openPopover('org-switcher')}>当前组织，点击切换</button>
+      ),
+    },
+    ...(withSwitcher ? { popovers: { 'org-switcher': () => <div>你所在的组织</div> } } : {}),
+  });
+  const PillHarness = ({ withSwitcher }: { readonly withSwitcher: boolean }) => {
+    const [state, dispatch] = useReducer(appReducer, createEmptyState());
+    return (
+      <GuiCapabilitiesProvider value={AUTHENTICATED_TEST_CAPABILITIES}>
+        <AppShell state={state} dispatch={dispatch} registry={createRouteRegistry([pillModule(withSwitcher)])} />
+      </GuiCapabilitiesProvider>
+    );
+  };
+
+  it('anchors the module’s switcher under the pill, and the pill reads shell.popover for aria-expanded', async () => {
+    const user = userEvent.setup();
+    render(<PillHarness withSwitcher />);
+    await screen.findByRole('heading', { level: 1, name: '探针页' });
+    const sidebar = screen.getByRole('navigation', { name: '侧栏' });
+    const pill = within(sidebar).getByRole('button', { name: '当前组织，点击切换' });
+    expect(pill).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('你所在的组织')).toBeNull();
+    await user.click(pill);
+    expect(within(sidebar).getByText('你所在的组织')).toBeInTheDocument();
+    expect(within(sidebar).getByRole('button', { name: '当前组织，点击切换' })).toHaveAttribute('aria-expanded', 'true');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByText('你所在的组织')).toBeNull();
+    expect(within(sidebar).getByRole('button', { name: '当前组织，点击切换' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('still draws the pill where no module supplies the switcher', async () => {
+    render(<PillHarness withSwitcher={false} />);
+    await screen.findByRole('heading', { level: 1, name: '探针页' });
+    const sidebar = screen.getByRole('navigation', { name: '侧栏' });
+    expect(within(sidebar).getByRole('button', { name: '当前组织，点击切换' })).toBeInTheDocument();
+  });
+});
+
 describe('a popover gated by a page', () => {
   const GateHarness = ({ module, opened }: { readonly module: RouteModule; readonly opened?: ShellPopover }) => {
     const [state, dispatch] = useReducer(appReducer, undefined, () => (opened

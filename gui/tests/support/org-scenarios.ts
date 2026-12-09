@@ -350,10 +350,7 @@ export function buildOrgDevPreview(
       initial,
       createGateway: (next) => {
         store = next;
-        const gateway = createFixtureGateway(next, options);
-        if (scenario === 'invites') return gateway;
-        const { claimInvite: _archivedPickup, ...currentGateway } = gateway;
-        return currentGateway;
+        return createFixtureGateway(next, options);
       },
     },
     agentSeed: seed,

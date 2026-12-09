@@ -1,0 +1,240 @@
+import { describe, expect, it } from 'vitest';
+import type { OrgStore } from '../../../src/features/org/impl/domain/context';
+import {
+  childOrgs,
+  orgTree,
+  resolveViewedOrgId,
+  rootOf,
+} from '../../../src/features/org';
+import type {
+  OrgDomainSnapshot,
+  OrgSummary,
+} from '../../../src/features/org/impl/domain/types';
+import { UNWIRED_SNAPSHOT } from '../../../src/features/org';
+import {
+  createOrgLiveSourceForPort,
+  createOrgRequestApiForPort,
+} from '../../support/org-backend';
+
+function fakePort(result: (method: string, params: Record<string, unknown>) => unknown) {
+  const calls: { method: string; params: Record<string, unknown> }[] = [];
+  return {
+    calls,
+    async request(method: string, params: Record<string, unknown>) {
+      calls.push({ method, params });
+      return result(method, params);
+    },
+  };
+}
+
+function memoryStore(initial: OrgDomainSnapshot): OrgStore {
+  let current = initial;
+  return {
+    get: () => current,
+    update: (next) => {
+      current = next(current);
+    },
+  };
+}
+
+function org(id: string, parentId: string | null = null): OrgSummary {
+  return {
+    id,
+    name: id.replace(/^group-/, ''),
+    kind: 'work',
+    role: 'member',
+    lifecycle: 'active',
+    ownerLabel: null,
+    authorityDevice: null,
+    deviceCount: null,
+    parentId,
+    tailnetId: null,
+  };
+}
+
+const LIST = {
+  ok: true,
+  leftOrgs: [],
+  notices: [],
+  orgs: [
+    { org: 'group-acme', spaceId: 'space-acme', role: 'owner', devices: 2, state: 'active', kind: 'work', current: true, authorityDevice: true, tailnetId: 'tn-acme' },
+    { org: 'group-acme-design', spaceId: 'space-design', role: 'member', devices: 0, state: 'active', kind: 'work', current: false, authorityDevice: null, parent: 'group-acme', tailnetId: 'tn-acme' },
+    { org: 'group-beta', spaceId: null, role: null, devices: 1, state: 'active', kind: 'work', current: false, authorityDevice: null },
+  ],
+};
+
+const CREATE_RESULT = {
+  org: 'group-acme-ops',
+  spaceId: 'space-ops',
+  aclSpaceId: 'space-ops-acl',
+  space: { spaceId: 'space-ops', name: 'group-acme-ops', owner: 'user:me', createdAt: '2026-12-09T09:30:00Z' },
+  aclSpace: { spaceId: 'space-ops-acl', name: 'group-acme-ops-acl', owner: 'user:me', createdAt: '2026-12-09T09:30:00Z' },
+  existed: false,
+  aclExisted: false,
+  tailnetInitialized: true,
+  published: true,
+  devicePublished: true,
+};
+
+const INVITE_RESULT = {
+  org: 'group-acme',
+  spaceId: 'space-acme',
+  aclSpaceId: 'space-acme-acl',
+  user: 'user:bob',
+  link: 'https://hyprial.ai/join#v2.example-only',
+  deepLink: 'mobe://join#v2.example-only',
+  command: "mobe org join 'https://hyprial.ai/join#v2.example-only'",
+  invite: 'mobe-invite:v2:example-only',
+  expiresAt: '2026-12-09T09:30:00Z',
+  member: { spaceId: 'space-acme', user: 'user:bob', mode: 'rw' },
+  aclMember: { spaceId: 'space-acme-acl', user: 'user:bob', mode: 'ro' },
+  short: 'https://hyprial.ai/j/abc123',
+  shortLinkReason: null,
+};
+
+describe('org list rows carry the tree', () => {
+  it('maps parent and tailnetId onto every summary, null when absent', async () => {
+    const port = fakePort((method) => {
+      if (method === 'org.list') return LIST;
+      if (method === 'targets') return { ok: true, targets: [] };
+      throw Object.assign(new Error('unused'), { code: 'NOT_FOUND' });
+    });
+    const source = createOrgLiveSourceForPort(port);
+    const store = memoryStore(source.initial);
+    const gateway = source.createGateway(store);
+    await gateway.refresh(null);
+    const orgs = store.get().orgs ?? [];
+    expect(orgs.map((row) => [row.id, row.parentId, row.tailnetId])).toEqual([
+      ['group-acme', null, 'tn-acme'],
+      ['group-acme-design', 'group-acme', 'tn-acme'],
+      ['group-beta', null, null],
+    ]);
+  });
+});
+
+describe('createOrg under a parent', () => {
+  it('sends parent to org.create and returns a summary that names it', async () => {
+    const port = fakePort((method) => {
+      if (method === 'org.create') return CREATE_RESULT;
+      throw new Error(`unexpected ${method}`);
+    });
+    const api = createOrgRequestApiForPort(port);
+    const outcome = await api.createOrg('group-acme-ops', 'group-acme');
+    expect(port.calls).toEqual([
+      { method: 'org.create', params: { org: 'group-acme-ops', parent: 'group-acme' } },
+    ]);
+    expect(outcome.org.parentId).toBe('group-acme');
+  });
+
+  it('leaves parent out of the request for a root organisation', async () => {
+    const port = fakePort(() => CREATE_RESULT);
+    await createOrgRequestApiForPort(port).createOrg('group-acme-ops');
+    expect(port.calls[0]?.params).toEqual({ org: 'group-acme-ops' });
+  });
+
+  it('passes the parent through the gateway after the name rule', async () => {
+    const port = fakePort((method) => {
+      if (method === 'org.create') return CREATE_RESULT;
+      if (method === 'org.list') return LIST;
+      if (method === 'targets') return { ok: true, targets: [] };
+      throw Object.assign(new Error('unused'), { code: 'NOT_FOUND' });
+    });
+    const source = createOrgLiveSourceForPort(port);
+    const store = memoryStore(source.initial);
+    const gateway = source.createGateway(store);
+    await gateway.createOrg('acme-ops', 'group-acme');
+    expect(port.calls.find((call) => call.method === 'org.create')?.params).toEqual({
+      org: 'group-acme-ops',
+      parent: 'group-acme',
+    });
+  });
+});
+
+describe('invite short link', () => {
+  it('reads short when the daemon gives one', async () => {
+    const port = fakePort(() => INVITE_RESULT);
+    const result = await createOrgRequestApiForPort(port).invite('group-acme', 'user:bob');
+    expect(result.shortLink).toBe('https://hyprial.ai/j/abc123');
+  });
+
+  it('keeps null when short is null', async () => {
+    const port = fakePort(() => ({ ...INVITE_RESULT, short: null, shortLinkReason: 'SHORT_LINK_TIMEOUT' }));
+    const result = await createOrgRequestApiForPort(port).invite('group-acme', 'user:bob');
+    expect(result.shortLink).toBeNull();
+    expect(JSON.stringify(result)).not.toContain('SHORT_LINK_TIMEOUT');
+  });
+});
+
+describe('org tree selectors', () => {
+  const orgs = [
+    org('group-acme'),
+    org('group-beta'),
+    org('group-acme-design', 'group-acme'),
+    org('group-acme-design-ux', 'group-acme-design'),
+    org('group-acme-ops', 'group-acme'),
+    org('group-lost-child', 'group-not-joined'),
+  ];
+
+  it('orders children under their parent with depth, keeping list order', () => {
+    expect(orgTree(orgs).map((row) => [row.org.id, row.depth])).toEqual([
+      ['group-acme', 0],
+      ['group-acme-design', 1],
+      ['group-acme-design-ux', 2],
+      ['group-acme-ops', 1],
+      ['group-beta', 0],
+      ['group-lost-child', 0],
+    ]);
+  });
+
+  it('survives a parent cycle without dropping or repeating rows', () => {
+    const cyclic = [org('group-a', 'group-b'), org('group-b', 'group-a')];
+    const ids = orgTree(cyclic).map((row) => row.org.id);
+    expect(ids.slice().sort()).toEqual(['group-a', 'group-b']);
+  });
+
+  it('lists direct children only', () => {
+    expect(childOrgs(orgs, 'group-acme').map((row) => row.id)).toEqual([
+      'group-acme-design',
+      'group-acme-ops',
+    ]);
+    expect(childOrgs(orgs, 'group-beta')).toEqual([]);
+  });
+
+  it('finds the joined root, stopping where the parent is not joined', () => {
+    expect(rootOf(orgs, 'group-acme-design-ux')?.id).toBe('group-acme');
+    expect(rootOf(orgs, 'group-acme')?.id).toBe('group-acme');
+    expect(rootOf(orgs, 'group-lost-child')?.id).toBe('group-lost-child');
+    expect(rootOf(orgs, 'group-missing')).toBeNull();
+  });
+});
+
+describe('resolveViewedOrgId', () => {
+  const snapshot = (currentOrgId: string | null, ids: readonly string[] | null): OrgDomainSnapshot => ({
+    ...UNWIRED_SNAPSHOT,
+    status: 'ready',
+    orgs: ids === null ? null : ids.map((id) => org(id)),
+    currentOrgId,
+  });
+
+  it('uses the shell choice when it is listed', () => {
+    expect(resolveViewedOrgId('group-beta', snapshot('group-acme', ['group-acme', 'group-beta']))).toBe('group-beta');
+  });
+
+  it('falls back to the daemon current org when the shell choice is not listed', () => {
+    expect(resolveViewedOrgId('group-gone', snapshot('group-acme', ['group-acme', 'group-beta']))).toBe('group-acme');
+  });
+
+  it('uses the daemon current org when the shell has no choice', () => {
+    expect(resolveViewedOrgId(null, snapshot('group-beta', ['group-acme', 'group-beta']))).toBe('group-beta');
+  });
+
+  it('takes the first row when the daemon current org is not listed', () => {
+    expect(resolveViewedOrgId(null, snapshot(null, ['group-acme', 'group-beta']))).toBe('group-acme');
+    expect(resolveViewedOrgId(null, snapshot('group-gone', ['group-acme']))).toBe('group-acme');
+  });
+
+  it('is null without organisations', () => {
+    expect(resolveViewedOrgId('group-acme', snapshot(null, []))).toBeNull();
+    expect(resolveViewedOrgId('group-acme', snapshot(null, null))).toBeNull();
+  });
+});

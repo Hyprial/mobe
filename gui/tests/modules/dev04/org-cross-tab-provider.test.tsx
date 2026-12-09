@@ -42,6 +42,8 @@ const SOURCE: OrgDomainSource = {
         ownerLabel: null,
         authorityDevice: null,
         deviceCount: 1,
+        parentId: null,
+        tailnetId: null,
       },
     ],
     currentOrgId: ORG_ID,

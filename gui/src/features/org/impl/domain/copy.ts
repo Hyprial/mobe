@@ -95,6 +95,7 @@ export const ORG_COPY = {
   inviteFailed: (reason: string) => `邀请链接未生成：${reason}`,
   createNotPublished: '组织已创建，但本机设备记录未发布，请刷新后重试。',
   createUnknown: '结果未知：创建请求可能已生效，未自动重试；请刷新组织列表确认。',
+  removeUnknown: '结果未知：移出请求可能已生效，未自动重试；请刷新成员名册确认。',
   inviteUnknown: '结果未知：请求可能已发出，未自动重试；请刷新组织列表后再决定是否重新生成。',
   joinUnknown: '结果未知：加入请求可能已生效，未自动重试；请先刷新组织列表确认。',
   inviteOwnerOnly: '只有工作组织的所有者可以发出邀请。',

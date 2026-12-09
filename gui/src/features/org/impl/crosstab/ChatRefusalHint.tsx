@@ -1,3 +1,8 @@
+/*
+ * Decision record (GUI rework P3 layer B, 2026-12-09): the organisation page reads its organisation and tab
+ * from the route, so the invite entry opens that organisation's 邀请 tab and the policy entry opens the
+ * refusing organisation. The account is not carried: the invite dialog asks for it. P1 replaces this hint.
+ */
 import type { Dispatch } from 'react';
 import { usePageAvailable } from '../../../../app/page-availability';
 import { Button } from '../../../../components/primitives';
@@ -78,7 +83,7 @@ export function ChatRefusalHint({
                     prefillAccount: refusal.inviteAccount,
                     orgId: inviteOrg.id,
                   });
-                  dispatch({ type: 'navigate', page: 'org' });
+                  dispatch({ type: 'navigate', page: 'org', orgId: inviteOrg.id, tab: 'invites' });
                 }}
               >
                 {ORG_COPY.fixInvite(refusal.peerLabel)}
@@ -90,7 +95,7 @@ export function ChatRefusalHint({
             size="sm"
             onClick={() => {
               domain.requestOrgView({ tab: 'settings', segment: 'comm', orgId: refusal.orgId });
-              dispatch({ type: 'navigate', page: 'org' });
+              dispatch(refusal.orgId ? { type: 'navigate', page: 'org', orgId: refusal.orgId } : { type: 'navigate', page: 'org' });
             }}
           >
             {ORG_COPY.fixPolicy(refusal.orgName ?? org?.name ?? ORG_COPY.orgUnknown)}

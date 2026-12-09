@@ -1,3 +1,9 @@
+/*
+ * Decision record (GUI rework P3, 2026-12-09; P3-plan §6.3, owner #19-#23):
+ * the organisation page has no settings, invitation lists or migration tickets,
+ * so the badge and in-page migration cases left with the old page. The chat
+ * refusal entries now land on the new page by route.
+ */
 import { explicitAgentFixtureSeed } from '../../unified-backend/agents-test-client';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -9,7 +15,7 @@ import { createRouteRegistry, ROUTE_REGISTRY } from '../../../src/app/routes';
 import { createLocalAgentGateway } from '../../../src/features/agents';
 import { ChatRefusalHint, OrgDomainProvider } from '../../../src/features/org';
 import { appReducer, createEmptyState } from '../../../src/state/appReducer';
-import { openOrgTab, openRail, orgLive, renderOrgScenario, stubRadixPointerApis } from './org-render';
+import { openRail, renderOrgScenario, stubRadixPointerApis } from './org-render';
 import { DEMO_BASELINE, AUTHENTICATED_TEST_CAPABILITIES } from '../../support/demo-baseline';
 import { expectUnavailableToast } from '../../support/notify-harness';
 import { buildOrgDevPreview } from '../../support/org-scenarios';
@@ -57,9 +63,9 @@ describe('Agent 页的组织入口', () => {
   it('组织概览不重复提供创建 Agent 操作', async () => {
     const { user } = renderOrgScenario('owner');
     await openRail(user, '组织');
-    await user.click(screen.getByLabelText('查看组织'));
-    await user.click(screen.getByRole('option', { name: 'acme-lab' }));
+    await screen.findByRole('tablist', { name: '组织页签' });
     expect(screen.queryByRole('button', { name: '在此组织新建 Agent' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '创建 Agent' })).toBeNull();
   });
 
   it('新建的 Agent 不会自动获得组织归属标签', async () => {
@@ -190,89 +196,26 @@ describe('组织通信提示的修复入口', () => {
     expect(within(dialog).getByLabelText('组织')).toHaveValue('org-acme-lab');
   });
 
-  it('没有共同组织：所有者的邀请入口打开组织页的发出邀请并预填成员账号', async () => {
+  it('没有共同组织：所有者的邀请入口打开当前组织页的邀请页签', async () => {
     const user = renderOrgRefusal('org-chat-squire-2');
     expect(await screen.findByText('你和许沐没有共同组织。')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '邀请许沐加入组织' }));
-    expect(await screen.findByRole('tab', { name: '发出邀请' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByLabelText(/成员账号/)).toHaveValue('xu@example.invalid');
+    expect(await screen.findByRole('tab', { name: '邀请' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: '生成邀请链接' })).toBeInTheDocument();
   });
 
-  it('观察期的组织策略提示：照常发送，入口跳到设置且通信权限保持禁用', async () => {
+  it('观察期的组织策略提示：照常发送，入口打开该组织页，没有通信权限页签', async () => {
     const user = renderOrgRefusal('org-chat-squire-1');
     expect(
       await screen.findByText(/观察期：本条已照常送达；进入强制期后，同类消息会被拒绝。原因：组织 mobe-dev 的通信设置不允许这条消息。/),
     ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '查看 mobe-dev 的通信权限' }));
-    expect(screen.getByRole('tab', { name: '设置' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: '通信权限' })).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByRole('tab', { name: '基础信息' })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  it('组织子页签的角标只来自后端数据', async () => {
-    const { user } = renderOrgScenario('invites');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await openRail(user, '组织');
-    expect(screen.getByRole('tab', { name: /^邀请/ })).toHaveTextContent('3');
-    await openOrgTab(user, '邀请');
-    expect(screen.getByRole('tab', { name: /^我收到的邀请/ })).toHaveTextContent('3');
+    expect(await screen.findByRole('heading', { level: 1, name: 'mobe-dev' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: '通信权限' })).toBeNull();
   });
 });
 
 describe('迁移：参与方在完成前都可以取消', () => {
-  it('目标方同意后仍可取消：在同一对话框内确认；取消后迁移单只剩“关闭”', async () => {
-    const { user } = renderOrgScenario('owner');
-    await openRail(user, '组织');
-    await openOrgTab(user, '成员');
-    await user.click(screen.getByRole('tab', { name: '设备' }));
-    await user.click(screen.getByRole('button', { name: '查看这台电脑' }));
-    await user.click(screen.getByRole('button', { name: '打开迁移单 MT-2026-1029-07' }));
-    await user.click(within(screen.getByRole('dialog', { name: '迁移单 MT-2026-1029-07' })).getByRole('button', { name: '同意' }));
-    await user.click(within(screen.getByRole('dialog', { name: '确认同意迁入？' })).getByRole('button', { name: '确认同意' }));
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-
-    await user.click(screen.getByRole('button', { name: '打开迁移单 MT-2026-1029-07' }));
-    const ticket = screen.getByRole('dialog', { name: '迁移单 MT-2026-1029-07' });
-    expect(within(ticket).getByText('待验证')).toBeInTheDocument();
-    await user.click(within(ticket).getByRole('button', { name: '取消迁移' }));
-    const confirm = screen.getByRole('dialog', { name: '确认取消迁移？' });
-    expect(screen.getAllByRole('dialog')).toHaveLength(1);
-    // 确认框里的退出按钮不叫“取消”，避免和“取消迁移”混淆。
-    expect(within(confirm).queryByRole('button', { name: '取消' })).not.toBeInTheDocument();
-    await user.click(within(confirm).getByRole('button', { name: '确认取消迁移' }));
-    expect(await within(orgLive()).findByText('迁移单 MT-2026-1029-07 已取消。')).toBeInTheDocument();
-    const row = screen.getByRole('button', { name: '打开迁移单 MT-2026-1029-07' }).closest('li');
-    expect(row).toHaveTextContent('已取消');
-
-    await user.click(screen.getByRole('button', { name: '打开迁移单 MT-2026-1029-07' }));
-    const closed = screen.getByRole('dialog', { name: '迁移单 MT-2026-1029-07' });
-    expect(within(closed).queryByRole('button', { name: '取消迁移' })).not.toBeInTheDocument();
-    expect(within(closed).getByRole('button', { name: '关闭' })).toBeInTheDocument();
-  });
-
-  it('迁移中也可以取消；失败时留在确认步骤显示原因并可重试；已完成的迁移单不显示取消', async () => {
-    const { user } = renderOrgScenario('migration');
-    await openRail(user, '组织');
-    await openOrgTab(user, '成员');
-    await user.click(screen.getByRole('tab', { name: '设备' }));
-    await user.click(screen.getByRole('button', { name: '查看这台电脑' }));
-    await user.click(screen.getByRole('button', { name: '打开迁移单 MT-2026-1029-05' }));
-    const ticket = screen.getByRole('dialog', { name: '迁移单 MT-2026-1029-05' });
-    expect(within(ticket).getByText('迁移中')).toBeInTheDocument();
-    expect(within(ticket).getByLabelText('迁移进度')).toBeInTheDocument();
-    await user.click(within(ticket).getByRole('button', { name: '取消迁移' }));
-    const confirm = screen.getByRole('dialog', { name: '确认取消迁移？' });
-    await user.click(within(confirm).getByRole('button', { name: '确认取消迁移' }));
-    expect(await within(confirm).findByRole('alert')).toHaveTextContent('取消没有送达');
-    await user.click(within(confirm).getByRole('button', { name: '确认取消迁移' }));
-    expect(await within(orgLive()).findByText('迁移单 MT-2026-1029-05 已取消。')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: '打开迁移单 MT-2026-1028-03' }));
-    const done = screen.getByRole('dialog', { name: '迁移单 MT-2026-1028-03' });
-    expect(within(done).getByText('已完成')).toBeInTheDocument();
-    expect(within(done).queryByRole('button', { name: '取消迁移' })).not.toBeInTheDocument();
-  });
-
   it('源端取消迁移先确认；返回不改变状态，确认后显示已取消', async () => {
     const { user } = renderOrgScenario('migration');
     await openRail(user, 'Agent');
