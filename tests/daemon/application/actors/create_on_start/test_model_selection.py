@@ -72,6 +72,22 @@ def test_a_caller_the_model_configure_admission_refuses_creates_no_agent(rig: An
     assert launcher.launches == []
 
 
+def test_a_lifecycle_start_of_an_unregistered_name_is_refused_without_creating_it(rig: Any) -> None:
+    app, launcher = rig
+    install_gateway(app)
+
+    error = _refused(app, "lifecycle.start", {
+        "provider": "claude", "name": "ghost", "headless": True, "cwd": app.test_workspace,
+    })
+
+    assert error.code == "MODEL_CONFIGURATION_INCOMPLETE"
+    assert error.data["phase"] == "bind" and error.data["reason"] == "binding-missing"
+    assert any(step.startswith("mobe agent create --name ghost ") and "--model <model>" in step
+               for step in error.data["nextSteps"])
+    assert app.agents.get("ghost") is None
+    assert launcher.launches == []
+
+
 def test_a_start_that_creates_the_agent_binds_and_launches_its_member(rig: Any) -> None:
     app, launcher = rig
     install_gateway(app)

@@ -210,7 +210,7 @@ class _AgentStartMixin:
         refuse_external_launch(agent)
         refuse_foreign_owner_launch(agent, self.owner)
         selected = pin(self, HarnessLaunchSpec(harness, name, headless, member=requested_member,
-                       model=requested_model, model_provider=requested_provider))
+                       model=requested_model, model_provider=requested_provider), creating=agent is None)
         from mobe.core.runtime.agent.interface import LogicalConfiguration
 
         logical = binding is not None and isinstance(binding.configuration, LogicalConfiguration)

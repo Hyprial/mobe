@@ -2,6 +2,13 @@
 
 Local binding revisions are distinct from grant revisions. Cell intent includes
 only the selected member's identity, harness and model, not unrelated members.
+
+Decision record (credential-method retirement, coordinator ruling 2026-12-09):
+a launch of a name with no agent record is refused with
+MODEL_CONFIGURATION_INCOMPLETE (bind/binding-missing) and a nextSteps line
+naming ``mobe agent create`` with ``--model``; nothing is created and nothing
+launches.  Only ``agent.start`` creating its agent passes ``creating=True``,
+because its inner ``agent.create`` binds the model before the launch.
 """
 
 import shlex
@@ -30,6 +37,14 @@ def refuse_missing(name, agent, member, binding):
         f"mobe agent model status {target}",
         f"mobe agent model configure {target} --model <model> --binding-revision {revision} "
         "--cell-revision <cell-revision> --operation-id <new-operation-id>",
+    ])
+
+
+def refuse_unregistered(spec):
+    mode = "headless" if spec.headless else "interactive"
+    refuse(codes.MODEL_CONFIGURATION_INCOMPLETE, "bind", "binding-missing", nextSteps=[
+        f"mobe agent create --name {shlex.quote(spec.name)} --harness {shlex.quote(spec.harness)} "
+        f"--mode {mode} --model <model>",
     ])
 
 
@@ -90,14 +105,16 @@ def validate_cell(app, agent, member, binding):
         refuse(codes.MODEL_CONFIGURATION_CONFLICT, "bind", "cell-intent-mismatch")
 
 
-def select(app, spec, *, allow_unpinned=False):
+def select(app, spec, *, allow_unpinned=False, creating=False):
     from mobe.core.app.composition.cells.reconcile import launch_member_name
 
     agent = app.agents.get(spec.name)
     if agent is None:
         if spec.model_binding is not None:
             refuse(codes.MODEL_CONFIGURATION_CONFLICT, "bind", "revision-mismatch")
-        return None
+        if creating:
+            return None
+        refuse_unregistered(spec)
     member = launch_member_name(agent, spec)
     binding = status(app, agent, member).binding
     if binding is None and spec.model_binding is not None:
@@ -133,8 +150,8 @@ def saved_session_model(rows, spec):
     return matches[0].model
 
 
-def pin(app, spec):
-    binding = select(app, spec, allow_unpinned=True)
+def pin(app, spec, *, creating=False):
+    binding = select(app, spec, allow_unpinned=True, creating=creating)
     if binding is None:
         return spec
     return replace(

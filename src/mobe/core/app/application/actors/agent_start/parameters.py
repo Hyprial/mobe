@@ -10,8 +10,14 @@
 #   there.
 # - lifecycle.resume.preflight still skips these two refusals: it used to
 #   return before reaching them.
+# - A resume of a harness with no resumable sessions (jev) is a pure
+#   parameter error too, so it is answered here, before pin; once an
+#   unregistered name is refused at admission it was hidden behind
+#   MODEL_CONFIGURATION_INCOMPLETE (coordinator ruling 2026-12-09). The
+#   session gate keeps its own copy of the check.
 """Start refusals that lifecycle.start answers before it pins the model binding."""
 
+from mobe.core.app.lifecycle.primitives import require_resumable_harness
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec, ipc_errors
 
 
@@ -32,3 +38,5 @@ def refuse_start_parameter_errors(
             ipc_errors.INVALID_ARGUMENT,
             "replaceInteractive requires sessionRef; a switch must preserve the conversation",
         )
+    if spec.session_ref is not None:
+        require_resumable_harness(spec.harness, spec.headless)

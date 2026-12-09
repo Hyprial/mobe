@@ -13,7 +13,11 @@ failed on missing local facts adopts the harness this start just ran.
 
 Provider retirement (2026-12-09): ``lifecycle.start`` answers its pure
 parameter errors before it pins the model binding; the decision record is
-in ``agent_start/parameters.py``.
+in ``agent_start/parameters.py``.  A fenced start (``expected_entity_token``)
+checks its fence against the registered agent before the model admission, so
+a stale or vanished incarnation still answers AGENT_INCARNATION_MISMATCH now
+that an unregistered name is refused at admission (coordinator ruling
+2026-12-09); the later re-check after the stored-args read stays.
 """
 
 from __future__ import annotations
@@ -688,6 +692,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 raise DaemonRequestError(
                     ipc_errors.INVALID_ARGUMENT, str(error)
                 ) from error
+        if expected_entity_token is not None and (registered is None or registered.entity_token != expected_entity_token):
+            raise DaemonRequestError(ipc_errors.AGENT_INCARNATION_MISMATCH, "Agent changed before fenced start")
         spec = pin(self, spec)
         # The agent record is durable launch intent: an explicit request is
         # merged with (and wins over) the harnessArgs stored by an earlier
