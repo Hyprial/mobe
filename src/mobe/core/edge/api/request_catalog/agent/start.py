@@ -56,6 +56,21 @@ Decision record (implB3, 2026-11-02; revB2 REJECT @ dd52727e49)
 - B2-2 belongs to ``DaemonApplication._ipc_agent_start`` (see the decision
   record there): every start — fresh and existing — routes through the
   registered ``agent.create`` authority before the lifecycle attempt.
+
+Decision record (provider retirement, 2026-12-09; coordinator request)
+- Model admission and launch preparation raise groups the Pi table
+  ``MODEL_START_FAILURES`` does not hold: MODEL_RESUME_MISMATCH and
+  MODEL_CONFIGURATION_CONFLICT with admission/model-mismatch and
+  MODEL_CONFIGURATION_INVALID with bind/binding-format (logical launch
+  preparation), and MODEL_COMBINATION_UNSUPPORTED with admission/model-mismatch
+  (a start model other than the bound one). Undeclared, each became
+  DAEMON_ERROR. ``_ADMISSION_FAILURES`` lists them here, beside the
+  declaration, because the raise sites span the app and runtime layers and the
+  Pi table also checks Pi stderr pairs, which these are not.
+- The groups widen the existing entry of each code instead of adding a
+  combinator: a code with one phase keeps ``const``, a second phase turns it
+  into an ``enum``, and the reason enum is the union. The contract diff stays
+  additive; the schema no longer pins which reason goes with which phase.
 """
 
 from __future__ import annotations
@@ -355,14 +370,32 @@ def _start_launch_errors() -> tuple[MethodError, ...]:
     )
 
 
-def _model_launch_errors() -> tuple[MethodError, ...]:
+_ADMISSION_FAILURES = (
+    (ipc_errors.MODEL_RESUME_MISMATCH, "admission", "model-mismatch"),
+    (ipc_errors.MODEL_CONFIGURATION_CONFLICT, "admission", "model-mismatch"),
+    (ipc_errors.MODEL_CONFIGURATION_INVALID, "bind", "binding-format"),
+    (ipc_errors.MODEL_COMBINATION_UNSUPPORTED, "admission", "model-mismatch"),
+)
+
+
+def _model_start_groups() -> dict[str, tuple[list[str], list[str]]]:
     from mobe.core.edge.adapters.harness.pi.bindings.errors import MODEL_START_FAILURES
 
+    groups = {code: ([phase], list(reasons)) for code, (phase, reasons) in MODEL_START_FAILURES.items()}
+    for code, phase, reason in _ADMISSION_FAILURES:
+        phases, reasons = groups[code]
+        phases.extend(() if phase in phases else (phase,))
+        reasons.extend(() if reason in reasons else (reason,))
+    return groups
+
+
+def _model_launch_errors() -> tuple[MethodError, ...]:
     next_steps = {"nextSteps": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1}}
     return tuple(MethodError(code, data_schema={
         "type": "object", "additionalProperties": False,
-        "properties": {"lastError": {"type": "string"}, "phase": {"const": phase},
-                       "reason": {"type": "string", "enum": list(reasons)},
+        "properties": {"lastError": {"type": "string"},
+                       "phase": {"const": phases[0]} if len(phases) == 1 else {"enum": phases},
+                       "reason": {"type": "string", "enum": reasons},
                        **(next_steps if code == ipc_errors.MODEL_CONFIGURATION_INCOMPLETE else {})},
         "dependentRequired": {"phase": ["reason"], "reason": ["phase"]},
     }, description=(
@@ -370,7 +403,7 @@ def _model_launch_errors() -> tuple[MethodError, ...]:
         "commands that read and configure it. No credential fallback is attempted."
         if code == ipc_errors.MODEL_CONFIGURATION_INCOMPLETE else
         "The Pi connection/session precondition refused this start without credential fallback."))
-        for code, (phase, reasons) in MODEL_START_FAILURES.items())
+        for code, (phases, reasons) in _model_start_groups().items())
 
 
 _START_ERRORS = _WRITE_ERRORS + (

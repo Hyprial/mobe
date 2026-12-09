@@ -2276,6 +2276,11 @@
               "object"
             ]
           },
+          "member": {
+            "description": "Harness member the modelConfiguration binds; omitted or the agent name binds the default member.",
+            "minLength": 1,
+            "type": "string"
+          },
           "model": {
             "description": "Model id preference; empty normalizes to absent.",
             "type": [
@@ -2285,7 +2290,7 @@
           },
           "modelConfiguration": {
             "additionalProperties": false,
-            "description": "Optional logical model selection. Creation keeps the agent identity when this configuration cannot be completed. The current S2 runtime admits pi/headless; other declared combinations return a failed partial result until their runtime support is delivered.",
+            "description": "Logical model selection for the harness member. A request that creates the agent with a harness must carry it, naming the same harness; otherwise it is refused with INVALID_ARGUMENT before the agent exists. Creation keeps the agent identity when the configuration cannot be completed, and the member does not start until its binding is complete.",
             "properties": {
               "harness": {
                 "enum": [
@@ -5984,6 +5989,40 @@
               "string",
               "null"
             ]
+          },
+          "modelConfiguration": {
+            "additionalProperties": false,
+            "description": "Logical model selection for the harness member. A request that creates the agent with a harness must carry it, naming the same harness; otherwise it is refused with INVALID_ARGUMENT before the agent exists. Creation keeps the agent identity when the configuration cannot be completed, and the member does not start until its binding is complete.",
+            "properties": {
+              "harness": {
+                "enum": [
+                  "pi",
+                  "claude",
+                  "codex"
+                ]
+              },
+              "mode": {
+                "enum": [
+                  "headless",
+                  "interactive"
+                ]
+              },
+              "model": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "operationId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "model",
+              "harness",
+              "mode"
+            ],
+            "type": "object"
           },
           "name": {
             "description": "The registered agent to start in the background.",

@@ -557,6 +557,17 @@ def test_running_refusal_still_precedes_every_mutation(app) -> None:
     assert app.agents.get("alpha") == before
 
 
+def test_a_start_model_other_than_the_bound_one_is_refused_with_its_code(app) -> None:
+    _bound(app)
+    install_gateway(app, "another-model")
+    before = app.agents.get("alpha")
+    with pytest.raises(Exception) as refused:
+        _invoke(app, "agent.start", {"name": "alpha", "model": "another-model"})
+    assert refused.value.code == ipc_errors.MODEL_COMBINATION_UNSUPPORTED
+    assert refused.value.data == {"phase": "admission", "reason": "model-mismatch"}
+    assert app.agents.get("alpha") == before
+
+
 # --- implB3 (revB2 B2-3): typed translation at the start boundary -------------
 
 

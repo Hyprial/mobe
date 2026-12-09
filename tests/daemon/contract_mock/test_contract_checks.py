@@ -228,6 +228,31 @@ def test_diff_removes_an_enum_value_as_breaking() -> None:
     )
 
 
+@pytest.mark.parametrize(("before", "after", "severities"), [
+    ({"const": "a"}, {"enum": ["a", "b"]}, {"COMPATIBLE"}),
+    ({"enum": ["a"]}, {"const": "a"}, set()),
+    ({"enum": ["a", "b"]}, {"const": "a"}, {"BREAKING"}),
+    ({"const": "a"}, {"enum": ["b", "c"]}, {"BREAKING"}),
+    ({"const": "a"}, {"const": "b"}, {"BREAKING"}),
+    ({"type": "string"}, {"type": "string", "const": "a"}, {"BREAKING"}),
+])
+def test_diff_compares_const_and_enum_as_one_allowed_set(before, after, severities) -> None:
+    diff = _load("scripts/ci/check_daemon_contract_diff.py")
+    base = _minimal_document(
+        {
+            "type": "object",
+            "properties": {"mode": before},
+            "required": ["mode"],
+            "additionalProperties": False,
+        },
+        _base_examples(),
+    )
+    head = copy.deepcopy(base)
+    head["x-mobe-methods"][0]["resultSchema"]["properties"]["mode"] = after
+    findings = [f for f in diff.compare(base, head) if ".mode" in f.where]
+    assert {finding.severity for finding in findings} == severities
+
+
 def test_diff_removes_an_example_or_adds_a_gap_as_breaking() -> None:
     diff = _load("scripts/ci/check_daemon_contract_diff.py")
     base = _minimal_document(

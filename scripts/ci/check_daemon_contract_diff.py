@@ -22,6 +22,13 @@ phantom findings.  An unresolvable merge-base (shallow history the caller did
 not deepen) is an unreadable increment: the gate exits OPERATIONAL (2),
 fail-closed, the same contract as check_contract_impact.py.  Unit tests of the
 checker stay on explicit ``--base`` files.
+
+Decision record (provider retirement, 2026-12-09)
+- ``const`` is a one-value ``enum``.  When both sides constrain a value, the
+  two keywords are compared as one allowed set, so ``const: a`` to
+  ``enum: [a, b]`` is an added value and ``enum: [a]`` to ``const: a`` is no
+  change.  A side with neither keyword, or with both, keeps the per-keyword
+  comparison, so adding or dropping a constraint is judged as before.
 """
 
 from __future__ import annotations
@@ -72,12 +79,31 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+def _allowed_values(schema: dict[str, Any]) -> list[Any] | None:
+    if ("const" in schema) == ("enum" in schema):
+        return None
+    if "const" in schema:
+        return [schema["const"]]
+    values = schema["enum"]
+    return values if isinstance(values, list) else [values]
+
+
 def _schema_findings(old: Any, new: Any, where: str) -> list[Finding]:
     findings: list[Finding] = []
     if old == new:
         return findings
     if not isinstance(old, dict) or not isinstance(new, dict):
         return [Finding("BREAKING", where, "schema shape is not an object")]
+    old_allowed, new_allowed = _allowed_values(old), _allowed_values(new)
+    paired = old_allowed is not None and new_allowed is not None
+    if paired:
+        child = f"{where}.{'enum' if 'enum' in new else 'const'}"
+        before_set = set(map(_canonical, old_allowed))
+        after_set = set(map(_canonical, new_allowed))
+        if before_set - after_set:
+            findings.append(Finding("BREAKING", child, "an allowed value was removed"))
+        elif after_set - before_set:
+            findings.append(Finding("COMPATIBLE", child, "an allowed value was added"))
     for key in sorted(set(old) | set(new)):
         before = old.get(key)
         after = new.get(key)
@@ -96,6 +122,8 @@ def _schema_findings(old: Any, new: Any, where: str) -> list[Finding]:
                 findings.append(Finding("COMPATIBLE", child, "a JSON type was added"))
             continue
         if key in ("enum", "const"):
+            if paired:
+                continue
             before_values = before if isinstance(before, list) else [before]
             after_values = after if isinstance(after, list) else [after]
             if set(map(_canonical, before_values)) - set(map(_canonical, after_values)):
