@@ -791,7 +791,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       }
       setState(initialState({ kind: 'create' }, undefined, true));
       const shell = inputRef.current.shell;
-      shell.navigate({ page: 'agent-edit', agentId: created.agentId });
+      shell.navigate({ page: 'agent-edit', agentId: created.agentId, focusTitle: true });
       if (failures.length > 0) shell.notify({ tone: 'warning', text: `已创建 ${name}，但${failures.join('')}` });
       else shell.toast(started ? `已创建 ${name}，正在启动` : `已创建 ${name}`);
     } finally {

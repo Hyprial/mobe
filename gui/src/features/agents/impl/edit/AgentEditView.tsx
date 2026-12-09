@@ -26,6 +26,7 @@ import './agent-edit.css';
 export interface AgentEditViewProps {
   readonly model: AgentEditViewModel;
   readonly actions: AgentEditActions;
+  readonly focusTitle?: boolean;
 }
 
 function TabBody({ model, actions }: AgentEditViewProps) {
@@ -103,9 +104,9 @@ function Body({ model, actions }: AgentEditViewProps) {
   );
 }
 
-export function AgentEditView({ model, actions }: AgentEditViewProps) {
+export function AgentEditView({ model, actions, focusTitle = false }: AgentEditViewProps) {
   return (
-    <ShellPage title={model.title} className="agent-edit">
+    <ShellPage title={model.title} className="agent-edit" focusTitle={focusTitle}>
       <Body model={model} actions={actions} />
     </ShellPage>
   );
