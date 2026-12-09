@@ -13034,6 +13034,44 @@
                                     "intentDigest"
                                   ],
                                   "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "harness": {
+                                      "enum": [
+                                        "pi",
+                                        "claude",
+                                        "codex"
+                                      ]
+                                    },
+                                    "intentDigest": {
+                                      "pattern": "^[0-9a-f]{64}$",
+                                      "type": "string"
+                                    },
+                                    "mode": {
+                                      "enum": [
+                                        "headless",
+                                        "interactive"
+                                      ]
+                                    },
+                                    "model": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "schemaVersion": {
+                                      "const": 2
+                                    }
+                                  },
+                                  "required": [
+                                    "harness",
+                                    "mode",
+                                    "model",
+                                    "schemaVersion",
+                                    "intentDigest"
+                                  ],
+                                  "type": "object"
                                 }
                               ]
                             }
@@ -13843,6 +13881,35 @@
                           "model"
                         ],
                         "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "harness": {
+                            "enum": [
+                              "pi",
+                              "claude",
+                              "codex"
+                            ]
+                          },
+                          "mode": {
+                            "enum": [
+                              "headless",
+                              "interactive"
+                            ]
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "harness",
+                          "mode",
+                          "model"
+                        ],
+                        "type": "object"
                       }
                     ]
                   },
@@ -14016,6 +14083,44 @@
                                     },
                                     "mode": {
                                       "const": "headless"
+                                    },
+                                    "model": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "schemaVersion": {
+                                      "const": 2
+                                    }
+                                  },
+                                  "required": [
+                                    "harness",
+                                    "mode",
+                                    "model",
+                                    "schemaVersion",
+                                    "intentDigest"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "harness": {
+                                      "enum": [
+                                        "pi",
+                                        "claude",
+                                        "codex"
+                                      ]
+                                    },
+                                    "intentDigest": {
+                                      "pattern": "^[0-9a-f]{64}$",
+                                      "type": "string"
+                                    },
+                                    "mode": {
+                                      "enum": [
+                                        "headless",
+                                        "interactive"
+                                      ]
                                     },
                                     "model": {
                                       "maxLength": 512,
@@ -14637,6 +14742,38 @@
                         "message"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "phase": {
+                              "const": "validate"
+                            },
+                            "reason": {
+                              "const": "model-not-found"
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -15007,6 +15144,44 @@
                                     },
                                     "mode": {
                                       "const": "headless"
+                                    },
+                                    "model": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "schemaVersion": {
+                                      "const": 2
+                                    }
+                                  },
+                                  "required": [
+                                    "harness",
+                                    "mode",
+                                    "model",
+                                    "schemaVersion",
+                                    "intentDigest"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "harness": {
+                                      "enum": [
+                                        "pi",
+                                        "claude",
+                                        "codex"
+                                      ]
+                                    },
+                                    "intentDigest": {
+                                      "pattern": "^[0-9a-f]{64}$",
+                                      "type": "string"
+                                    },
+                                    "mode": {
+                                      "enum": [
+                                        "headless",
+                                        "interactive"
+                                      ]
                                     },
                                     "model": {
                                       "maxLength": 512,
@@ -100669,6 +100844,44 @@
                           "intentDigest"
                         ],
                         "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "harness": {
+                            "enum": [
+                              "pi",
+                              "claude",
+                              "codex"
+                            ]
+                          },
+                          "intentDigest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "mode": {
+                            "enum": [
+                              "headless",
+                              "interactive"
+                            ]
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "schemaVersion": {
+                            "const": 2
+                          }
+                        },
+                        "required": [
+                          "harness",
+                          "mode",
+                          "model",
+                          "schemaVersion",
+                          "intentDigest"
+                        ],
+                        "type": "object"
                       }
                     ]
                   }
@@ -101190,6 +101403,26 @@
             "type": "object"
           },
           "description": ""
+        },
+        {
+          "code": "TARGET_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "phase": {
+                "const": "validate"
+              },
+              "reason": {
+                "const": "model-not-found"
+              }
+            },
+            "required": [
+              "phase",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
         }
       ],
       "httpBinding": {
@@ -101267,6 +101500,35 @@
                   },
                   "mode": {
                     "const": "headless"
+                  },
+                  "model": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "harness",
+                  "mode",
+                  "model"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "harness": {
+                    "enum": [
+                      "pi",
+                      "claude",
+                      "codex"
+                    ]
+                  },
+                  "mode": {
+                    "enum": [
+                      "headless",
+                      "interactive"
+                    ]
                   },
                   "model": {
                     "maxLength": 512,
@@ -101408,6 +101670,44 @@
                           },
                           "mode": {
                             "const": "headless"
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "schemaVersion": {
+                            "const": 2
+                          }
+                        },
+                        "required": [
+                          "harness",
+                          "mode",
+                          "model",
+                          "schemaVersion",
+                          "intentDigest"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "harness": {
+                            "enum": [
+                              "pi",
+                              "claude",
+                              "codex"
+                            ]
+                          },
+                          "intentDigest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "mode": {
+                            "enum": [
+                              "headless",
+                              "interactive"
+                            ]
                           },
                           "model": {
                             "maxLength": 512,
@@ -102052,6 +102352,44 @@
                           },
                           "mode": {
                             "const": "headless"
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "schemaVersion": {
+                            "const": 2
+                          }
+                        },
+                        "required": [
+                          "harness",
+                          "mode",
+                          "model",
+                          "schemaVersion",
+                          "intentDigest"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "harness": {
+                            "enum": [
+                              "pi",
+                              "claude",
+                              "codex"
+                            ]
+                          },
+                          "intentDigest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "mode": {
+                            "enum": [
+                              "headless",
+                              "interactive"
+                            ]
                           },
                           "model": {
                             "maxLength": 512,
