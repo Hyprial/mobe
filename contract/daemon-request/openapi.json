@@ -13729,6 +13729,21 @@
                     "operationId": "configure-example"
                   }
                 },
+                "logical-selection": {
+                  "description": "A gateway catalog model is saved.",
+                  "summary": "logical-selection",
+                  "value": {
+                    "configuration": {
+                      "harness": "pi",
+                      "mode": "headless",
+                      "model": "group/work"
+                    },
+                    "expectedBindingRevision": 0,
+                    "expectedCellRevision": 1,
+                    "name": "worker",
+                    "operationId": "configure-example"
+                  }
+                },
                 "read-back": {
                   "description": "Synthetic local receipt; process activation is unverified.",
                   "summary": "read-back",
@@ -13769,6 +13784,17 @@
               "schema": {
                 "additionalProperties": false,
                 "examples": [
+                  {
+                    "configuration": {
+                      "harness": "pi",
+                      "mode": "headless",
+                      "model": "group/work"
+                    },
+                    "expectedBindingRevision": 0,
+                    "expectedCellRevision": 1,
+                    "name": "worker",
+                    "operationId": "configure-example"
+                  },
                   {
                     "configuration": {
                       "authKind": "connection",
@@ -13959,6 +13985,39 @@
                 "schema": {
                   "additionalProperties": false,
                   "examples": [
+                    {
+                      "agentId": "a.example",
+                      "binding": {
+                        "bindingRef": "mb.example",
+                        "bindingRevision": 1,
+                        "configuration": {
+                          "harness": "pi",
+                          "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                          "mode": "headless",
+                          "model": "group/work",
+                          "schemaVersion": 2
+                        }
+                      },
+                      "cell": {
+                        "cellId": "c.example",
+                        "intentMatches": true,
+                        "revision": 2
+                      },
+                      "cleanupPending": false,
+                      "member": "member-example",
+                      "ok": true,
+                      "operation": {
+                        "coordinationPhase": "applied",
+                        "expectedBindingRevision": 0,
+                        "expectedCellRevision": 1,
+                        "observedCellRevision": 2,
+                        "operationId": "configure-example",
+                        "phase": "finalized",
+                        "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                        "resultBindingRevision": 1
+                      },
+                      "runtime": "not-verified"
+                    },
                     {
                       "agentId": "a.example",
                       "binding": {
@@ -14795,6 +14854,55 @@
         },
         "x-mobe-examples": [
           {
+            "description": "A gateway catalog model is saved.",
+            "kind": "success",
+            "name": "logical-selection",
+            "params": {
+              "configuration": {
+                "harness": "pi",
+                "mode": "headless",
+                "model": "group/work"
+              },
+              "expectedBindingRevision": 0,
+              "expectedCellRevision": 1,
+              "name": "worker",
+              "operationId": "configure-example"
+            },
+            "result": {
+              "agentId": "a.example",
+              "binding": {
+                "bindingRef": "mb.example",
+                "bindingRevision": 1,
+                "configuration": {
+                  "harness": "pi",
+                  "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                  "mode": "headless",
+                  "model": "group/work",
+                  "schemaVersion": 2
+                }
+              },
+              "cell": {
+                "cellId": "c.example",
+                "intentMatches": true,
+                "revision": 2
+              },
+              "cleanupPending": false,
+              "member": "member-example",
+              "ok": true,
+              "operation": {
+                "coordinationPhase": "applied",
+                "expectedBindingRevision": 0,
+                "expectedCellRevision": 1,
+                "observedCellRevision": 2,
+                "operationId": "configure-example",
+                "phase": "finalized",
+                "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                "resultBindingRevision": 1
+              },
+              "runtime": "not-verified"
+            }
+          },
+          {
             "description": "Synthetic local receipt; process activation is unverified.",
             "kind": "success",
             "name": "read-back",
@@ -14942,6 +15050,13 @@
                     "name": "worker"
                   }
                 },
+                "logical-bound": {
+                  "description": "Read back the saved logical binding.",
+                  "summary": "logical-bound",
+                  "value": {
+                    "name": "worker"
+                  }
+                },
                 "read-back": {
                   "description": "Synthetic local receipt; process activation is unverified.",
                   "summary": "read-back",
@@ -14960,6 +15075,9 @@
               "schema": {
                 "additionalProperties": false,
                 "examples": [
+                  {
+                    "name": "worker"
+                  },
                   {
                     "name": "worker"
                   },
@@ -15006,6 +15124,39 @@
                 "schema": {
                   "additionalProperties": false,
                   "examples": [
+                    {
+                      "agentId": "a.example",
+                      "binding": {
+                        "bindingRef": "mb.example",
+                        "bindingRevision": 1,
+                        "configuration": {
+                          "harness": "pi",
+                          "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                          "mode": "headless",
+                          "model": "group/work",
+                          "schemaVersion": 2
+                        }
+                      },
+                      "cell": {
+                        "cellId": "c.example",
+                        "intentMatches": true,
+                        "revision": 2
+                      },
+                      "cleanupPending": false,
+                      "member": "member-example",
+                      "ok": true,
+                      "operation": {
+                        "coordinationPhase": "applied",
+                        "expectedBindingRevision": 0,
+                        "expectedCellRevision": 1,
+                        "observedCellRevision": 2,
+                        "operationId": "configure-example",
+                        "phase": "finalized",
+                        "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                        "resultBindingRevision": 1
+                      },
+                      "runtime": "not-verified"
+                    },
                     {
                       "agentId": "a.example",
                       "binding": null,
@@ -15741,6 +15892,47 @@
         ],
         "x-mobe-confirmation": "none",
         "x-mobe-examples": [
+          {
+            "description": "Read back the saved logical binding.",
+            "kind": "success",
+            "name": "logical-bound",
+            "params": {
+              "name": "worker"
+            },
+            "result": {
+              "agentId": "a.example",
+              "binding": {
+                "bindingRef": "mb.example",
+                "bindingRevision": 1,
+                "configuration": {
+                  "harness": "pi",
+                  "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                  "mode": "headless",
+                  "model": "group/work",
+                  "schemaVersion": 2
+                }
+              },
+              "cell": {
+                "cellId": "c.example",
+                "intentMatches": true,
+                "revision": 2
+              },
+              "cleanupPending": false,
+              "member": "member-example",
+              "ok": true,
+              "operation": {
+                "coordinationPhase": "applied",
+                "expectedBindingRevision": 0,
+                "expectedCellRevision": 1,
+                "observedCellRevision": 2,
+                "operationId": "configure-example",
+                "phase": "finalized",
+                "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                "resultBindingRevision": 1
+              },
+              "runtime": "not-verified"
+            }
+          },
           {
             "description": "Synthetic local receipt; process activation is unverified.",
             "kind": "empty",
@@ -101879,6 +102071,55 @@
       },
       "x-mobe-examples": [
         {
+          "description": "A gateway catalog model is saved.",
+          "kind": "success",
+          "name": "logical-selection",
+          "params": {
+            "configuration": {
+              "harness": "pi",
+              "mode": "headless",
+              "model": "group/work"
+            },
+            "expectedBindingRevision": 0,
+            "expectedCellRevision": 1,
+            "name": "worker",
+            "operationId": "configure-example"
+          },
+          "result": {
+            "agentId": "a.example",
+            "binding": {
+              "bindingRef": "mb.example",
+              "bindingRevision": 1,
+              "configuration": {
+                "harness": "pi",
+                "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                "mode": "headless",
+                "model": "group/work",
+                "schemaVersion": 2
+              }
+            },
+            "cell": {
+              "cellId": "c.example",
+              "intentMatches": true,
+              "revision": 2
+            },
+            "cleanupPending": false,
+            "member": "member-example",
+            "ok": true,
+            "operation": {
+              "coordinationPhase": "applied",
+              "expectedBindingRevision": 0,
+              "expectedCellRevision": 1,
+              "observedCellRevision": 2,
+              "operationId": "configure-example",
+              "phase": "finalized",
+              "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+              "resultBindingRevision": 1
+            },
+            "runtime": "not-verified"
+          }
+        },
+        {
           "description": "Synthetic local receipt; process activation is unverified.",
           "kind": "success",
           "name": "read-back",
@@ -102557,6 +102798,47 @@
       },
       "retry": "safe",
       "x-mobe-examples": [
+        {
+          "description": "Read back the saved logical binding.",
+          "kind": "success",
+          "name": "logical-bound",
+          "params": {
+            "name": "worker"
+          },
+          "result": {
+            "agentId": "a.example",
+            "binding": {
+              "bindingRef": "mb.example",
+              "bindingRevision": 1,
+              "configuration": {
+                "harness": "pi",
+                "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                "mode": "headless",
+                "model": "group/work",
+                "schemaVersion": 2
+              }
+            },
+            "cell": {
+              "cellId": "c.example",
+              "intentMatches": true,
+              "revision": 2
+            },
+            "cleanupPending": false,
+            "member": "member-example",
+            "ok": true,
+            "operation": {
+              "coordinationPhase": "applied",
+              "expectedBindingRevision": 0,
+              "expectedCellRevision": 1,
+              "observedCellRevision": 2,
+              "operationId": "configure-example",
+              "phase": "finalized",
+              "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+              "resultBindingRevision": 1
+            },
+            "runtime": "not-verified"
+          }
+        },
         {
           "description": "Synthetic local receipt; process activation is unverified.",
           "kind": "empty",

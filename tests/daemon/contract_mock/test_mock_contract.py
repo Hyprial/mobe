@@ -42,6 +42,24 @@ def test_local_operator_provider_key_examples(method: str) -> None:
         assert SENTINEL not in json.dumps(case.get("result", case.get("error")))
 
 
+def test_model_configuration_success_examples_cover_logical_and_connection_bindings() -> None:
+    paths = json.loads(DEFAULT_CONTRACT.read_text(encoding="utf-8"))["paths"]
+
+    def successes(method):
+        examples = paths[f"/daemon/request/agent.model.{method}"]["post"]["x-mobe-examples"]
+        return [case for case in examples if case["kind"] == "success"]
+
+    logical, connection = successes("configure")
+    selection = logical["params"]["configuration"]
+    assert set(selection) == {"harness", "mode", "model"}
+    saved = logical["result"]["binding"]["configuration"]
+    assert saved == {**selection, "schemaVersion": 2, "intentDigest": saved["intentDigest"]}
+    assert connection["params"]["configuration"]["authKind"] == "connection"
+    assert [case["result"]["binding"] for case in successes("status")] == [
+        case["result"]["binding"] for case in (logical, connection)
+    ]
+
+
 def test_contract_loads_the_business_projection(contract_file: Path) -> None:
     contract = _contract(contract_file)
     assert set(contract.methods) == {"demo.list", "demo.write"}
