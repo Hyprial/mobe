@@ -2296,7 +2296,8 @@
                 "enum": [
                   "pi",
                   "claude",
-                  "codex"
+                  "codex",
+                  "jev"
                 ]
               },
               "mode": {
@@ -3281,7 +3282,8 @@
                 "enum": [
                   "pi",
                   "claude",
-                  "codex"
+                  "codex",
+                  "jev"
                 ]
               },
               "mode": {
@@ -5983,13 +5985,6 @@
             ],
             "type": "string"
           },
-          "model": {
-            "description": "Model id preference for this start.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "modelConfiguration": {
             "additionalProperties": false,
             "description": "Logical model selection for the harness member. A request that creates the agent with a harness must carry it, naming the same harness; otherwise it is refused with INVALID_ARGUMENT before the agent exists. Creation keeps the agent identity when the configuration cannot be completed, and the member does not start until its binding is complete.",
@@ -5998,7 +5993,8 @@
                 "enum": [
                   "pi",
                   "claude",
-                  "codex"
+                  "codex",
+                  "jev"
                 ]
               },
               "mode": {
@@ -6032,13 +6028,6 @@
           "nickname": {
             "minLength": 1,
             "type": "string"
-          },
-          "provider": {
-            "description": "Model vendor preference for this start.",
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "sessionRef": {
             "minLength": 1,

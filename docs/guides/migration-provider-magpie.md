@@ -84,3 +84,11 @@ C2 按设计第 21 条删除：mobe 不再管理 worker 访问上游的代理。
   跳转后的回调地址贴回来，用这条命令无法完成。
 - Windows 上不能经 Magpie 使用模型：`mobe provider` 的命令返回 `SERVICE_UNAVAILABLE`，绑定逻辑模型的成员
   启动被拒。本线只交付 macOS 和 Linux，登记为 KP-225。
+
+## Jev
+
+先在 Magpie 启用 TypeSafe 实例与所需模型，用 `mobe provider list` 建立该 mobe home 的本机 Magpie 管理会话。绑定校验只读取目录。
+首次启动可用 `mobe agent start jev --name decider --model typesafe/jev-latest`，实例 ID 不同时使用实际 ID。
+后续用 `mobe agent start jev --name decider`。Jev 只支持 headless，且不恢复会话。
+省略请求的 `model` 会使用绑定模型，同一实例内已启用的模型可按限定 ID 或该实例内的短名选择。
+`script.ready` 报告绑定模型、许可集合摘要与 `credentialSource=gateway`。上游认证由 Magpie 持有。

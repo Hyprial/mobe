@@ -185,7 +185,7 @@ Decision record (credential-method retirement, design 2026-12-08 §3.2 item 8)
   refuses a missing ``modelConfiguration`` or another harness (start: mode)
   with INVALID_ARGUMENT before the agent exists, for ``agent.create`` unless
   it reuses and for ``agent.start`` creating its agent.  Exempt: adapter
-  harnesses (USE_ADAPTER_COMMAND) and jev, which picks its model per request.
+  harnesses (USE_ADAPTER_COMMAND).
   A resume never creates, so a missing agent answers AGENT_NOT_FOUND.
 - Configure's caller admission runs before the agent exists with the
   caller's message origin: a refused caller gets CALLER_NOT_AUTHORIZED and no
@@ -234,7 +234,7 @@ MODEL_SELECTION = {
     "type": "object",
     "properties": {
         "model": _MODEL_ID,
-        "harness": {"enum": ["pi", "claude", "codex"]},
+        "harness": {"enum": ["pi", "claude", "codex", "jev"]},
         "mode": {"enum": ["headless", "interactive"]},
         "operationId": _STRING,
     },
@@ -349,13 +349,9 @@ def require_model_selection(params: Mapping[str, Any], *, creating: bool, mode: 
     """Refuse a harness member that a creating request would leave without a logical model."""
     from mobe.core.edge.adapters.platform import is_adapter_provider
 
-    from mobe.core.runtime.harness import requires_model
-
     harness = params.get("harness")
     selection = params.get("modelConfiguration")
     if not creating or not (isinstance(harness, str) and harness) or is_adapter_provider(harness):
-        return
-    if not requires_model(harness):
         return
     if selection is None:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "a new agent with a harness needs modelConfiguration")

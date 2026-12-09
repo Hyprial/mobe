@@ -66,9 +66,8 @@ def _request_start(
 )
 def start(
     ctx: typer.Context,
-    harness_kind: str | None = typer.Argument(None, help="claude, pi, codex, jev, or agy; optional with --tier."),
+    harness_kind: str = typer.Argument(..., help="claude, pi, codex, jev, or agy."),
     name: str = typer.Option(..., "--name"),
-    tier: str | None = typer.Option(None, "--tier", help="Select fast, strong, or super; it chooses harness/provider/model, so it cannot be combined with any of them."),
     nickname: str | None = typer.Option(None, "--nickname"),
     cwd: Path | None = typer.Option(None, "--cwd"),
     headless: bool = typer.Option(False, "--headless"),
@@ -84,12 +83,7 @@ def start(
             "A missing session is refused, never replaced with a fresh one."
         ),
     ),
-    model_provider: str | None = typer.Option(
-        None,
-        "--provider",
-        help="Model vendor (for example deepseek); separate from the harness kind.",
-    ),
-    model: str | None = typer.Option(None, "--model", help="Model id."),
+    model: str | None = typer.Option(None, "--model", help="Logical model for a new agent. To change a binding, use mobe agent model configure."),
     effort: str | None = typer.Option(None, "--effort", help="Reasoning effort: Codex none/minimal/low/medium/high/xhigh/max/ultra; Claude low/medium/high/xhigh/max; Agy low/medium/high. Omitted keeps the model vendor default; model support varies."),
     ignore_stored_args: bool = typer.Option(
         False,
@@ -106,69 +100,19 @@ def start(
 
     def operation() -> Any:
         services = get_services()
-        nonlocal harness_kind, model_provider, model, headless
+        nonlocal headless
 
         from mobe.daemon import ModelProviderError, validate_model_selection
-
-        from mobe.kernel import TIERS
 
         runtime_args = tuple(ctx.args)
         if any(arg.split("=", 1)[0] == "--replace-interactive" for arg in runtime_args):
             raise services.CliError(codes.INVALID_ARGUMENT, "Unknown option --replace-interactive")
-        if tier is not None and tier not in TIERS:
-            raise services.CliError(codes.INVALID_ARGUMENT, "tier must be fast, strong, or super")
-        explicit_selection = (
-            harness_kind is not None or model_provider is not None or model is not None
-            or any(arg in {"--provider", "--model"} or arg.startswith(("--provider=", "--model="))
-                   for arg in runtime_args)
-        )
-        if tier is not None and explicit_selection:
-            # --tier CHOOSES harness/provider/model.  Combined with an explicit
-            # one it used to be dropped without a word, starting e.g. a pi with
-            # no model vendor or model, silently running the harness's global default
-            # (2026-09-21: `start pi --tier super` -> kimi-coding/k3 -> 403).
-            # Refuse here, before any daemon call: no agent, no desired state.
-            given = [
-                label
-                for label, present in (
-                    (f"harness {harness_kind!r}", harness_kind is not None),
-                    ("--provider", model_provider is not None),
-                    ("--model", model is not None),
-                    (
-                        "--provider/--model after '--'",
-                        any(
-                            arg in {"--provider", "--model"}
-                            or arg.startswith(("--provider=", "--model="))
-                            for arg in runtime_args
-                        ),
-                    ),
-                )
-                if present
-            ]
-            raise services.CliError(
-                codes.INVALID_ARGUMENT,
-                f"--tier {tier} chooses harness/provider/model itself; it "
-                f"cannot be combined with {', '.join(given)}. Use either "
-                f"`mobe agent start --tier {tier} --name ...` or an explicit harness "
-                "with --provider/--model",
-            )
-        if tier is not None and not explicit_selection:
-            # Resolve inside the daemon so the audit uses its own runtime
-            # profile, not caller-supplied evidence.  Selection is static
-            # configuration, so this is one ordinary IPC round-trip: the
-            # request no longer waits on any liveness probe (2026-09-21).
-            # Availability recorded by `agent tiers probe` never enters this path.
-            # No per-candidate probe budget is passed: the request port applies
-            # its single ordinary round-trip default.
-            resolved = services.runtime.request(
-                "dispatch.matrix.resolve", {"tier": tier, "name": name},
-            )
-            choice = resolved["selected"]
-            harness_kind, model_provider, model = choice["harness"], choice["provider"], choice["model"]
+        if any(arg.split("=", 1)[0] in {"--provider", "--tier", "--model"} for arg in runtime_args):
+            raise services.CliError(codes.INVALID_ARGUMENT, "use --model on creation or mobe agent model configure")
         if harness_kind not in {"claude", "pi", "codex", "jev", "agy"}:
             raise services.CliError(
                 codes.INVALID_ARGUMENT,
-                "harness kind must be claude, pi, codex, jev, or agy (or use --tier without explicit model selection)",
+                "harness kind must be claude, pi, codex, jev, or agy",
             )
         if harness_kind == "jev":
             if runtime_args:
@@ -176,15 +120,10 @@ def start(
                     codes.INVALID_ARGUMENT,
                     "jev does not accept positional runtime arguments after '--'",
                 )
-            if tier is not None or model_provider is not None or model is not None:
-                raise services.CliError(
-                    codes.INVALID_ARGUMENT,
-                    "jev model selection belongs to each request; --tier, --provider, and --model are not accepted",
-                )
             if resume is not None:
                 raise services.CliError(
                     codes.INVALID_ARGUMENT,
-                    "jev has no persistent session; model selection is per request",
+                    "jev has no persistent session",
                 )
             headless = True
         if harness_kind == "claude":
@@ -216,7 +155,7 @@ def start(
                 )
         try:
             validate_model_selection(
-                harness_kind, model_provider, model,
+                harness_kind, None, model,
                 context=f"mobe agent start --name {name}",
                 effort=effort,
                 args=runtime_args,
@@ -255,15 +194,6 @@ def start(
                 plan = sessions._interactive_codex_plugin_plan(member_terminal=True)
             plugin_warnings = _plugin_skip_warnings(plan.skipped)
             _announce_plugin_skips(plugin_warnings)
-        for option, explicit in (("--provider", model_provider), ("--model", model)):
-            if explicit is not None and any(
-                value == option or value.startswith(f"{option}=")
-                for value in runtime_args
-            ):
-                raise services.CliError(
-                    codes.INVALID_ARGUMENT,
-                    f"{option} was supplied both as a mobe option and after '--'",
-                )
         resolved_cwd = _resolved_agent_cwd(name, cwd)
         if resume is not None:
             if harness_kind not in {"claude", "pi", "codex"}:
@@ -290,8 +220,9 @@ def start(
             "harness": harness_kind,
             "mode": "interactive" if daemon_interactive else "headless",
         }
-        for key, value in (("member", member), ("nickname", nickname), ("provider", model_provider),
-                           ("model", model), ("effort", effort)):
+        if model is not None:
+            params["modelConfiguration"] = {"harness": harness_kind, "mode": params["mode"], "model": model}
+        for key, value in (("member", member), ("nickname", nickname), ("effort", effort)):
             if value is not None:
                 params[key] = value
         if cwd is not None:

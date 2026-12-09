@@ -9,11 +9,6 @@ MODEL_CONFIGURATION_INCOMPLETE (bind/binding-missing) and a nextSteps line
 naming ``mobe agent create`` with ``--model``; nothing is created and nothing
 launches.  Only ``agent.start`` creating its agent passes ``creating=True``,
 because its inner ``agent.create`` binds the model before the launch.
-jev (a stateless caller that picks its model per request) is exempt from
-model admission, as adapter harnesses are: ``select`` returns no binding for
-it, registered or not; its resume stays an INVALID_ARGUMENT parameter error
-(coordinator ruling 2026-12-09; whether jev is retired is a product decision
-outside this change).
 """
 
 import shlex
@@ -113,12 +108,6 @@ def validate_cell(app, agent, member, binding):
 def select(app, spec, *, allow_unpinned=False, creating=False):
     from mobe.core.app.composition.cells.reconcile import launch_member_name
 
-    from mobe.core.runtime.harness import requires_model
-
-    if not requires_model(spec.harness):
-        if spec.model_binding is not None:
-            refuse(codes.MODEL_CONFIGURATION_CONFLICT, "bind", "revision-mismatch")
-        return None
     agent = app.agents.get(spec.name)
     if agent is None:
         if spec.model_binding is not None:

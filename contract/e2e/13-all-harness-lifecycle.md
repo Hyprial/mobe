@@ -14,6 +14,16 @@ worker. A real Lark leg proves an inbound DM reaches the *pinned agent*
 regardless of which harness currently embodies it, and that the agent can
 proactively deliver an image and a file to the user during that same turn.
 
+## Headless Jev binding
+
+Run the supplemental Jev check from the checkout with its installed `mobe` and a Magpie binary that supports TypeSafe. The runner starts a private daemon, Magpie service and synthetic TypeSafe endpoint. The endpoint records the upstream model and checks credential substitution. A foreign-instance override must leave the call count unchanged. After `agent.model.configure` advances the binding revision, a request without an override must reach the new default.
+
+```sh
+uv run --offline --no-sync python -B contract/e2e/run-bound-jev.py --magpie "$(command -v magpie)" --mobe .venv/bin/mobe
+```
+
+The live Jev check additionally requires an isolated daemon with authorized directory access to the configured gateway. Record the two real model outcomes separately.
+
 ## Config-load assertions (2026-08-15)
 
 Coverage gap named by Allen: everywhere else the scenario proves config is

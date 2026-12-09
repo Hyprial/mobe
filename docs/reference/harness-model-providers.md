@@ -159,7 +159,7 @@ the start stays refused. The CLI never signals a process itself.
 | Pi | Supported by exact native session lookup. | Supported by the RPC worker. |
 | Codex | Supported by exact `thread/resume` plus `thread/read`. | Supported by the app-server worker. |
 | DSH | No interactive TUI connector. | Not supported: each launch mints a fresh worker MCP identity that cannot attach an existing DSH session. |
-| Jev | No interactive runtime. | Not supported: requests are stateless and model selection is per request. |
+| Jev | No interactive runtime. | Not supported: requests are stateless. The bound TypeSafe instance supplies the default model and permitted overrides. |
 
 ## DeepSeek credential
 

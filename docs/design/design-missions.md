@@ -29,7 +29,7 @@
 - PAC workflow YAML（version 2）顶层字段只有 name、summary、on_failure、escalate_to、defaults、workers、nodes，节点上也没有归属字段（src/mobe/pac/workflow_schema.py）。⇒ 没有任何地方声明任务线。
 - routine 的 source.kind 只有 taskwarrior、pac-journal（停滞的图）、scheduled 三种（src/mobe/routine/schema.py）。⇒ **没有“PAC 创建”这个触发源。**
 - jev（python_worker）只能回复本次投递：PROACTIVE_SEND 为 unsupported，子进程不调 daemon（src/mobe/harnesses/capabilities.py 里 jev 那一行；docs/design/design-user-proxy-harness.md R10）。⇒ **jev 不能自己读写 orgfs，也不能主动发消息。**
-- **jev 是打包好的 TypeSafe 分类器，会调用模型**（`src/mobe/harnesses/_python_worker.py`：DEFAULT_MODEL `jev-latest`，凭据 `TYPESAFE_API_KEY`）。它不执行自定义脚本。一次调用的输入是 `{state, questions}`：`questions` 里每一项是带类型的问题（`choice` 从给定选项里选一个，`noul` 是 0–1 的概率，`score` 是分数），输出是对应类型的 answers（`contract/workers/python-worker/fixtures/success.json`）。投递给 jev 的消息正文会按 JSON 解析成这个 payload，解析不了就作为失败的一轮（`src/mobe/harnesses/python_worker.py` 的 enqueue）。
+- **jev 是打包好的 TypeSafe 分类器，会调用模型**，使用绑定模型，经本机 Magpie 调用。它不执行自定义脚本。一次调用的输入是 `{state, questions}`：`questions` 里每一项是带类型的问题（`choice` 从给定选项里选一个，`noul` 是 0–1 的概率，`score` 是分数），输出是对应类型的 answers（`contract/workers/python-worker/fixtures/success.json`）。投递给 jev 的消息正文会按 JSON 解析成这个 payload，解析不了就作为失败的一轮（`src/mobe/harnesses/python_worker.py` 的 enqueue）。
 - PAC 总览（#996 已合；#1009 两层泳道已评审通过）目前是按关联推断任务线：同一 PR、同一主题、重跑。
 
 ## 2. 数据：missions 文件
@@ -162,7 +162,7 @@ pacs:                     # 块列表，每行一个；由 jev 建议、squire �
    - ⇒ 采用上面第 3 节的做法：由 squire 的 work 节点用 `mobe message send` 问 jev、读回复、写 output。不建议给 daemon 加“原样输入”模式：那既要改 daemon，也解决不了完成的问题。
    - **设计验收时要实测一次**（推断，尚未端到端跑过）：给 jev 发一条消息，确认回复落在发送方的收件箱，并记录回复的结构。列入 T7。
 
-7. **（新增）jev 的凭据**：jev 调用 TypeSafe 需要 `TYPESAFE_API_KEY`（有成本）。用哪一份 key、由谁持有、放在哪台机器，由 hq-adjutant 按 grant 流程发放：只给文件路径或 grant id，不给值。成本控制上，只有预筛出至少一个候选时才调 jev，每个新 PAC 最多调一次。
+7. **（新增）jev 的凭据**：TypeSafe 上游凭据由 Magpie 持有。Jev 通过绑定的 TypeSafe 实例调用，worker 只接收网关执行信息。成本控制上，只有预筛出至少一个候选时才调 jev，每个新 PAC 最多调一次。
 
 ## 7. 不做的事
 

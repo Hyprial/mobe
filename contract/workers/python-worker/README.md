@@ -45,3 +45,7 @@ duplicate terminal, CRLF, non-finite JSON, duplicate object keys, the 8 MiB
 byte/LF limit, the eleventh call, stop followed by call, and EOF before ready or
 with an active call. This table supplements the missing S:650-654 detail; if a
 later spec revision conflicts, the review decision supersedes it.
+
+## Bound model
+
+A headless Jev generation starts with a daemon-authorized TypeSafe model. Its private launch carries the loopback gateway endpoint, ordinary gateway bearer and enabled models from the bound instance. `effectiveConfig.model` and `effectiveConfig.modelSetSha256` participate in the ready hash. The request may omit `model` or name an allowed model by its qualified ID or its short name within that instance. A disallowed override produces a decode error before SDK dispatch.

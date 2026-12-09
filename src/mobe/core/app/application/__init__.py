@@ -264,7 +264,7 @@ class DaemonApplication(
     def model_catalog_report(self):
         from .model_binding.diagnostics import model_catalog_report
 
-        return model_catalog_report(self, self.model_provider.list_models)
+        return model_catalog_report(self, self.model_provider)
 
     def is_restore_complete(self) -> bool:
         return self._restore_done.is_set()

@@ -6,7 +6,7 @@ import secrets
 from pathlib import Path
 
 from mobe.core.runtime.ports import ModelProviderError
-from mobe.kernel import read_private_file, write_private_file_atomic
+from mobe.kernel import PrivateAccessUnsupported, read_private_file, write_private_file_atomic
 
 from .gateway import Gateway, discover
 from .service import MagpieProvider, command, locked
@@ -36,12 +36,16 @@ def _new(path: Path) -> dict[str, str]:
     return record
 
 
-def _load(path: Path) -> dict[str, str]:
+def _load(path: Path, *, create: bool = True) -> dict[str, str]:
     try:
         data, _ = read_private_file(path, max_bytes=2048)
         record = json.loads(data)
     except FileNotFoundError:
+        if not create:
+            raise ModelProviderError("management_unavailable") from None
         return _new(path)
+    except (OSError, PrivateAccessUnsupported):
+        raise ModelProviderError("private_state_unavailable") from None
     except (ValueError, RecursionError):
         raise ModelProviderError("private_state_invalid") from None
     if (
@@ -78,6 +82,13 @@ def _key_id(record: dict[str, str]) -> str | None:
 class MagpieManagement:
     def __init__(self, provider: MagpieProvider) -> None:
         self._provider = provider
+
+    def decision_inventory(self) -> tuple[Gateway, dict]:
+        gateway = _verified_gateway(discover())
+        record = _load(self._provider.directory / "admin.json", create=False)
+        if record["phase"] != "active":
+            raise ModelProviderError("management_unavailable")
+        return gateway, gateway.get("/v1/magpie/admin/providers", token=record["secret"])
 
     def ensure_admin(self) -> None:
         self._session()

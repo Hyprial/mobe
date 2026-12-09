@@ -4877,7 +4877,43 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Model id preference.",
+          "help": "Qualified logical model to bind at creation.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--harness"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Harness for the initial logical model binding.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--mode"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Execution mode for the initial logical model binding.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -6090,12 +6126,12 @@
             "harness_kind"
           ],
           "secondaryOpts": [],
-          "required": false,
+          "required": true,
           "isFlag": false,
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "claude, pi, codex, jev, or agy; optional with --tier.",
+          "help": "claude, pi, codex, jev, or agy.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -6114,24 +6150,6 @@
           "hidden": false,
           "type": "str",
           "help": null,
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--tier"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Select fast, strong, or super; it chooses harness/provider/model, so it cannot be combined with any of them.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -6231,24 +6249,6 @@
         },
         {
           "opts": [
-            "--provider"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Model vendor (for example deepseek); separate from the harness kind.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
             "--model"
           ],
           "secondaryOpts": [],
@@ -6257,7 +6257,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Model id.",
+          "help": "Logical model for a new agent. To change a binding, use mobe agent model configure.",
           "nargs": 1,
           "metavar": null,
           "default": null,

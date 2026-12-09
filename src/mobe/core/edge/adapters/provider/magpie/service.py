@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from mobe.core.runtime.ports import ModelExecution, ModelProviderError
+from mobe.core.runtime.ports import DecisionModelExecution, ModelExecution, ModelProviderError
 from mobe.kernel import (
     PrivateAccessUnsupported,
     ProcessFileLock,
@@ -72,6 +72,36 @@ class MagpieProvider:
 
     def list_models(self) -> tuple[str, ...]:
         return _catalog()[1]
+
+    def _decision_directory(self) -> tuple[Gateway, dict[str, tuple[str, ...]]]:
+        from .accounts import _flag, _rows, _text
+        from .admin import MagpieManagement
+
+        gateway, state = MagpieManagement(self).decision_inventory()
+        if state.get("fileError"):
+            raise ModelProviderError("gateway_response")
+        directory = {}
+        for row in _rows(state, "providers"):
+            if row.get("preset") != "typesafe" or _flag(row, "off") or not _flag(row, "ready"):
+                continue
+            ident = _text(row, "id")
+            if ident in directory or "/" in ident or ident == "group":
+                raise ModelProviderError("gateway_response")
+            directory[ident] = tuple(
+                f"{ident}/{_text(model, 'id')}" for model in _rows(row, "models") if _flag(model, "on")
+            )
+        return gateway, directory
+
+    def decision_models(self) -> tuple[str, ...]:
+        _, directory = self._decision_directory()
+        return tuple(model for models in directory.values() for model in models)
+
+    def prepare_decision_model(self, model_id: str) -> DecisionModelExecution:
+        gateway, directory = self._decision_directory()
+        allowed = directory.get(model_id.partition("/")[0], ())
+        if model_id not in allowed:
+            raise ModelProviderError("model_not_found")
+        return DecisionModelExecution(model_id, gateway.url, allowed, "magpie")
 
     def ready(self) -> tuple[Gateway, tuple[str, ...]]:
         ready = _online()

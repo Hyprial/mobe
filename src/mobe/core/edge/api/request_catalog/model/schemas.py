@@ -26,7 +26,7 @@ def obj(properties, required=None):
 
 CONFIGURATION = obj({
     "model": TEXT,
-    "harness": {"enum": ["pi", "claude", "codex"]},
+    "harness": {"enum": ["pi", "claude", "codex", "jev"]},
     "mode": {"enum": ["headless", "interactive"]},
 })
 SAVED_CONFIGURATION = obj({

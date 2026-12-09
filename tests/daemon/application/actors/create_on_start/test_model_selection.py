@@ -89,54 +89,35 @@ def test_a_lifecycle_start_of_an_unregistered_name_is_refused_without_creating_i
 
 
 @pytest.mark.parametrize(("method", "expected"), [
-    ("agent.create", "INVALID_ARGUMENT"),
+    ("agent.create", "INVALID_ARGUMENT"), ("agent.start", "INVALID_ARGUMENT"),
     ("lifecycle.start", "MODEL_CONFIGURATION_INCOMPLETE"),
 ])
-def test_model_admission_follows_the_runtime_declaration(rig, monkeypatch, method, expected):
-    from mobe.core.runtime.harness import capabilities
-
+def test_unbound_jev_is_refused_before_start(rig, method, expected):
     app, launcher = rig
-    monkeypatch.setitem(capabilities._MODEL_REQUIRED, "jev", True)
-    launch = {"harness": "jev"} if method == "agent.create" else {"provider": "jev", "headless": True}
-    error = _refused(app, method, {**launch, "name": "caller", "cwd": app.test_workspace})
-
+    kind = {"provider": "jev", "headless": True} if method == "lifecycle.start" else {"harness": "jev"}
+    error = _refused(app, method, {"name": "caller", "cwd": app.test_workspace, **kind})
     assert error.code == expected
-    assert app.agents.get("caller") is None
-    assert launcher.launches == []
+    assert app.agents.get("caller") is None and not launcher.launches
 
 
-def test_an_unregistered_jev_starts_without_a_model_binding(rig: Any) -> None:
+def test_jev_starts_with_the_configured_decision_model(rig):
     app, launcher = rig
-
-    started = app.handle("lifecycle.start", {
-        "provider": "jev", "name": "caller", "headless": True, "cwd": app.test_workspace,
+    model = "typesafe/jev-latest"
+    install_gateway(app).decision_models = lambda: (model,)
+    result = app.handle("agent.start", {
+        "name": "caller", "harness": "jev", "cwd": app.test_workspace,
+        "modelConfiguration": {"harness": "jev", "mode": "headless", "model": model},
     }, _trusted_message_origin="ipc")
-
-    assert started["ok"] is True
-    assert [spec.harness for spec, _options, _process in launcher.launches] == ["jev"]
-    assert launcher.launches[0][0].model_binding is None
-
-
-@pytest.mark.parametrize("method", ["agent.create", "agent.start"])
-def test_a_jev_agent_is_created_and_started_without_a_model(rig: Any, method: str) -> None:
-    app, launcher = rig
-
-    params = {"name": "caller", "harness": "jev", "cwd": app.test_workspace}
-    created = app.handle(method, params, _trusted_message_origin="ipc")
-    started = (
-        app.handle("agent.start", params, _trusted_message_origin="ipc") if method == "agent.create" else created
-    )
-
-    assert created["ok"] is True and started["ok"] is True
-    assert app.agents.get("caller") is not None
-    assert len(launcher.launches) == 1 and launcher.launches[0][0].model_binding is None
+    assert result["ok"]
+    spec = launcher.launches[0][0]
+    assert spec.model == model and spec.model_binding["bindingRevision"] == 1
 
 
 @pytest.mark.parametrize("method", ["lifecycle.start", "agent.start"])
 def test_a_jev_resume_is_still_refused(rig: Any, method: str) -> None:
     app, launcher = rig
-    app.handle("agent.create", {"name": "caller", "harness": "jev", "cwd": app.test_workspace},
-               _trusted_message_origin="ipc")
+    install_gateway(app).decision_models = lambda: ("typesafe/jev-latest",)
+    create_bound(app, "caller", harness="jev", model="typesafe/jev-latest", cwd=app.test_workspace)
     params = (
         {"provider": "jev", "name": "caller", "headless": True, "cwd": app.test_workspace, "sessionRef": "s"}
         if method == "lifecycle.start"
@@ -195,3 +176,14 @@ def test_create_and_start_share_one_validation_function(rig: Any, method: str, m
     assert error.code == "INVALID_ARGUMENT" and str(error) == "probe"
     assert seen == ["foo"]
     assert app.agents.get("foo") is None
+
+
+def test_existing_jev_rejects_a_create_time_selection(rig):
+    app, launcher = rig
+    model = "typesafe/jev-preview"
+    install_gateway(app).decision_models = lambda: (model,)
+    create_bound(app, "decider", harness="jev", model=model, cwd=app.test_workspace)
+    error = _refused(app, "agent.start", {"name": "decider", "harness": "jev",
+        "modelConfiguration": {"harness": "jev", "mode": "headless", "model": model}})
+    assert error.code == "INVALID_ARGUMENT" and "mobe agent model configure" in str(error)
+    assert not launcher.launches

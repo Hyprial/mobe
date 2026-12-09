@@ -130,9 +130,9 @@ class _AgentStartMixin:
     def _start_agent_member(self, params, name, requested_member, *, confirm_deadline=None,
                             trusted_message_origin=None):
         agent = self.agents.get(name)
+        if agent is not None and params.get("modelConfiguration") is not None:
+            raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "change an existing binding with mobe agent model configure")
         requested_harness = _optional_string_param(params.get("harness"), "harness")
-        requested_provider = _optional_string_param(params.get("provider"), "provider")
-        requested_model = _optional_string_param(params.get("model"), "model")
         requested_cwd = _optional_string_param(params.get("cwd"), "cwd")
         session_ref = _optional_string_param(params.get("sessionRef"), "sessionRef")
         if session_ref is not None and agent is None:
@@ -162,6 +162,10 @@ class _AgentStartMixin:
                 "agent.start needs a harness: pass harness, or register a "
                 "preferred harness by creating the agent first",
             )
+        if session_ref is not None:
+            from mobe.core.app.lifecycle.primitives import require_resumable_harness
+
+            require_resumable_harness(harness, headless)
         if "approve" in params:
             if harness != "pi" or not isinstance(params["approve"], bool):
                 raise DaemonRequestError(
@@ -209,8 +213,7 @@ class _AgentStartMixin:
 
         refuse_external_launch(agent)
         refuse_foreign_owner_launch(agent, self.owner)
-        selected = pin(self, HarnessLaunchSpec(harness, name, headless, member=requested_member,
-                       model=requested_model, model_provider=requested_provider), creating=agent is None)
+        selected = pin(self, HarnessLaunchSpec(harness, name, headless, member=requested_member), creating=agent is None)
         from mobe.core.runtime.agent.interface import LogicalConfiguration
 
         logical = binding is not None and isinstance(binding.configuration, LogicalConfiguration)
@@ -274,10 +277,6 @@ class _AgentStartMixin:
         }
         if agent is None and params.get("modelConfiguration") is not None:
             create_params["modelConfiguration"] = dict(params["modelConfiguration"])
-        if binding is None and requested_provider is not None and harness != "jev":
-            create_params["provider"] = requested_provider
-        if binding is None and requested_model is not None and harness != "jev":
-            create_params["model"] = requested_model
         inherited = retained.args if retained is not None else ()
         args = list(params.get("args", inherited))
         if exclude_stored_pi_approval and ("args" not in params or requested_cwd is None):
@@ -304,10 +303,6 @@ class _AgentStartMixin:
         }
         if command:
             launch["command"] = command
-        if requested_provider is not None and harness != "jev":
-            launch["modelProvider"] = requested_provider
-        if requested_model is not None and harness != "jev":
-            launch["model"] = requested_model
         if selected.model_binding is not None:
             launch.update(modelBinding=dict(selected.model_binding), model=selected.model,
                           modelProvider=selected.model_provider)

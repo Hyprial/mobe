@@ -6,7 +6,6 @@ if TYPE_CHECKING:
     from .terminal.recovery import reconcile_snapshot as reconcile_snapshot
     from .terminal.carrier import MemberCarrierBinding as MemberCarrierBinding
     from .terminal.carrier import MemberCarrierReports as MemberCarrierReports
-    from .capabilities import requires_model as requires_model
     from .capabilities import launch_model_selection_error as launch_model_selection_error
     from .runtime.interactive_env import safe_gateway_setting as safe_gateway_setting
     from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess as ClaudeAgentSdkProcess
@@ -33,7 +32,6 @@ _EXPORTS = {
     "reconcile_snapshot": ("mobe.core.runtime.harness.terminal.recovery", "reconcile_snapshot"),
     "MemberCarrierBinding": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierBinding"),
     "MemberCarrierReports": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierReports"),
-    "requires_model": ("mobe.core.runtime.harness.capabilities", "requires_model"),
     "launch_model_selection_error": ("mobe.core.runtime.harness.capabilities", "launch_model_selection_error"),
     "safe_gateway_setting": ("mobe.core.runtime.harness.runtime.interactive_env", "safe_gateway_setting"),
     'ClaudeAgentSdkProcess': ('mobe.core.edge.adapters.harness.agent_sdk', 'ClaudeAgentSdkProcess'),
@@ -81,7 +79,6 @@ __all__ = [
     "is_streaming_spec",
     "launch_model_selection_error",
     "reconcile_snapshot",
-    "requires_model",
     "safe_gateway_setting",
 ]
 

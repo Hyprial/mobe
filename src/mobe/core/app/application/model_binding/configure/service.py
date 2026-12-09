@@ -26,7 +26,9 @@ LAUNCHABLE_HARNESSES = ("pi", "claude", "codex")
 
 def launchable(harness, mode):
     """Every harness and mode a launch can serve through the gateway; agy stays refused."""
-    return harness in LAUNCHABLE_HARNESSES and mode in ("headless", "interactive")
+    return (harness == "jev" and mode == "headless") or (
+        harness in LAUNCHABLE_HARNESSES and mode in ("headless", "interactive")
+    )
 
 
 def integer(value):

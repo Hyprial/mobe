@@ -516,16 +516,12 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
     ⛔ 不回溯已有 agent;`--preferred-harness` 与默认不同 ⇒ skipped;只有 operator shell 能改默认;
     不给非本机 owner 的 agent 种入。
 - `mobe agent start claude|codex|pi|jev --name ... [--headless] --cwd ... -- <harness args>`
-  `jev` is a packaged, headless TypeSafe worker: it accepts no script or model-vendor selector,
-  model, or positional runtime arguments. It finds `TYPESAFE_API_KEY` the same
-  way the user-side `jev` command does: if you can already run `jev` because the
-  key is in `~/.config/typesafe/env` (`export TYPESAFE_API_KEY='...'`), nothing
-  else is needed. An explicitly granted `mobe agent secret` still wins over
-  the file (write the entry, grant the current actor incarnation, then `mobe
-  start jev`; grants are bound to one agent instance). The ready frame reports
-  `credentialSource` as `environment`, `file` or null; with neither, the first
-  call fails `PROVIDER_AUTHENTICATION_FAILED` with a message starting
-  `TYPESAFE_CREDENTIAL_FILE_ABSENT` / `_KEY_ABSENT` / `_ENV_ABSENT`.
+  首次创建 Jev 用 `mobe agent start jev --name decider --model typesafe/jev-latest`。
+  若绑定的是另一个 TypeSafe 实例，使用该实例的完整模型 ID。再次启动只需
+  `mobe agent start jev --name decider`。修改绑定用 `mobe agent model configure`，指定
+  `--harness jev --mode headless` 及当前 revision。请求省略 `model` 时用绑定模型；
+  请求内只能改选同一实例已启用的模型。worker 经 Magpie 调用，ready 的
+  `credentialSource` 为 `gateway`。Jev 不支持交互模式、恢复会话或透传运行参数。
   (headless claude 必带 --dangerously-skip-permissions)
 - **起测试用的隔离 daemon 必须设 `MOBE_NETWORK_ISOLATED=1`**(见 `docs/guides/network-isolation.md`):只允许 loopback
   endpoint,不做监听推导、对端发现、转发、gossip、用量抓取;设了但为空或拼错 ⇒ 拒启。起来后看
@@ -543,10 +539,8 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   `unverified` = daemon 没有应答，`daemon upgrade apply` 会重新检查。判断要不要重启看 `pendingRestartState`，
   不要看 `lastRun.restart.awaitingConfirmation`：别的途径重启之后，那个字段会一直停在“等待”。
   不带 `--json` 时输出给人看的摘要。手动 `mobe daemon upgrade` 仍会直接重启。
-- `mobe agent start --tier fast|strong|super --name ... --headless` —— 由 tier 选定 harness、模型厂商与模型
-  (daemon 解析并审计)。⛔ 不要再同时写 harness 名或厂商/模型参数:`agent start pi --tier super` 以前会
-  **静默丢掉 --tier**,起一个没有模型的 pi(落到全局默认);现在直接 `INVALID_ARGUMENT`,什么都不创建。
-  要指定模型就用显式写法:`mobe agent start pi` 加厂商与模型两个选项(见 `mobe agent start --help`)。
+- 新 agent 的首次启动用 `mobe agent start <harness> --name <name> --model <logical-id>`，
+  既有 agent 启动沿用已绑定模型。用 `mobe agent model configure` 更改模型。
 - Pi 的 agent-home P2 启动前置：每次启动都必须在 `--` 后显式传
   `--approve`，且 `--cwd` 必须是 Git working tree 内的目录。未显式 `--cwd` 时，agent 自有的默认
   `workspace/` 会初始化为独立 Git 仓库；绝不自动修改用户指定的 cwd。完整示例：

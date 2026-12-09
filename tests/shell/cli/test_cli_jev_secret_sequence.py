@@ -1,83 +1,41 @@
-"""Public CLI ordering and isolation for the Jev secret control plane."""
-
-from __future__ import annotations
+"""Jev CLI creates a logical binding and starts an existing member by name."""
 
 from typer.testing import CliRunner
 
-from mobe.cli.commands.common import support as _cli_support
-from mobe.cli.commands.common.root import app as _cli_root_app
-from mobe.cli.commands.common.services import get_services as _cli_get_services
-import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
+from mobe.cli.commands.common import support
+from mobe.cli.commands.common.root import app
+from mobe.cli.commands.common.services import get_services
+import mobe.cli.runtime.entry  # noqa: F401
 
 
-def test_clean_home_public_cli_sequence_and_second_instance_isolation(monkeypatch) -> None:
-    state: dict[str, object] = {"actors": set(), "entry": None, "grants": {}, "calls": []}
+def test_jev_cli_passes_creation_model_and_omits_selection_on_restart(monkeypatch):
+    calls = []
 
-    def daemon(method: str, params: dict[str, object] | None = None, **kwargs: object) -> dict[str, object]:
-        del kwargs
-        params = params or {}
-        state["calls"].append(method)  # type: ignore[union-attr]
-        if method == "agent.create":
-            state["actors"].add(params["name"])  # type: ignore[union-attr]
-            return {"ok": True, "created": True, "agent": {"name": params["name"]}}
-        if method == "agent.secret.provider-write":
-            state["entry"] = {"entryId": params["entryId"], "fieldName": params["fieldName"], "value": params["value"]}
-            return {"ok": True, "entryId": params["entryId"], "fieldNames": [params["fieldName"]]}
-        if method == "agent.secret.grant":
-            actor = params["actor"]
-            if actor not in state["actors"]:  # type: ignore[operator]
-                raise _cli_get_services().CliError("INVALID_ARGUMENT", "actor is absent")
-            state["grants"][actor] = dict(params)  # type: ignore[index]
-            return {"ok": True, "grant": {"actor": actor, "grantId": params["grantId"]}}
-        if method == "lifecycle.start":
-            actor = params["name"]
-            if actor not in state["actors"] or actor not in state["grants"]:  # type: ignore[operator]
-                raise _cli_get_services().CliError("INVALID_ARGUMENT", "actor must be created and granted first")
-            return {"ok": True, "id": f"jev:{actor}"}
-        if method == "agent.start":
-            return {"ok": True, "accepted": True, "running": False}
-        raise AssertionError(method)
+    def daemon(method, params, **kwargs):
+        calls.append((method, params))
+        return {"ok": True, "accepted": True, "running": True}
 
-    monkeypatch.setattr(_cli_support, "_daemon_request", daemon)
-    monkeypatch.setattr(_cli_get_services(), "require_initialized_mobe_home", lambda: None)
+    monkeypatch.setattr(support, "_daemon_request", daemon)
+    monkeypatch.setattr(get_services(), "require_initialized_mobe_home", lambda: None)
     runner = CliRunner()
-    secret = "fake-typesafe-secret-not-real"
-    assert runner.invoke(_cli_root_app, ["agent", "create", "--name", "route-chooser", "--json"]).exit_code == 0
-    written = runner.invoke(
-        _cli_root_app,
-        ["agent", "secret", "provider-write", "typesafe", "--field", "key", "--json"],
-        input=secret + "\n",
-    )
-    assert written.exit_code == 0
-    assert secret not in written.stdout
-    granted = runner.invoke(
-        _cli_root_app,
-        [
-            "agent", "secret", "grant", "route-chooser", "--grant-id", "typesafe-key",
-            "--source", "user-provider", "--entry-id", "typesafe", "--field-name", "key",
-            "--environment-name", "TYPESAFE_API_KEY", "--revision", "1", "--json",
-        ],
-    )
-    assert granted.exit_code == 0
-    started = runner.invoke(_cli_root_app, ["agent", "start", "jev", "--name", "route-chooser", "--json"])
-    assert started.exit_code == 0
-
-    assert runner.invoke(_cli_root_app, ["agent", "create", "--name", "second", "--json"]).exit_code == 0
-    assert "second" not in state["grants"]  # type: ignore[operator]
-    assert state["calls"][:5] == [
-        "agent.create", "agent.secret.provider-write", "agent.secret.grant",
-        "agent.start", "agent.create",
-    ]
+    args = ["agent", "start", "jev", "--name", "decider", "--json"]
+    result = runner.invoke(app, [*args, "--model", "typesafe-2/jev-preview"])
+    assert result.exit_code == 0, result.output
+    assert runner.invoke(app, args).exit_code == 0
+    first, second = calls
+    assert first[0] == second[0] == "agent.start"
+    assert first[1]["modelConfiguration"] == {
+        "harness": "jev", "mode": "headless", "model": "typesafe-2/jev-preview",
+    }
+    assert "model" not in first[1] and "modelConfiguration" not in second[1]
 
 
-def test_secret_cli_refusal_performs_zero_writes(monkeypatch) -> None:
-    calls: list[str] = []
-    monkeypatch.setattr(_cli_support, "_daemon_request", lambda method, params=None, **kwargs: calls.append(method) or {"ok": True})
-    monkeypatch.setattr(_cli_get_services(), "require_initialized_mobe_home", lambda: None)
+def test_secret_cli_refusal_performs_zero_writes(monkeypatch):
+    calls = []
+    monkeypatch.setattr(support, "_daemon_request", lambda *args, **kwargs: calls.append(args))
+    monkeypatch.setattr(get_services(), "require_initialized_mobe_home", lambda: None)
     result = CliRunner().invoke(
-        _cli_root_app,
-        ["agent", "secret", "provider-write", "typesafe", "--field", "key", "--json"],
-        input="\n",
+        app, ["agent", "secret", "provider-write", "typesafe", "--field", "key", "--json"], input="\n",
     )
     assert result.exit_code != 0
     assert calls == []

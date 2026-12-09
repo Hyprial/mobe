@@ -430,7 +430,11 @@
         "src/mobe/core/domain/cells/kinds/agent/**",
         "src/mobe/cli/commands/agent/**",
         "contract/workers/**",
-        "contract/e2e/_harness_lifecycle/**"
+        "contract/e2e/_harness_lifecycle/**",
+        "contract/e2e/run-bound-jev.py",
+        "src/mobe/core/edge/adapters/harness/python_worker/**",
+        "src/mobe/core/edge/adapters/provider/magpie/**",
+        "src/mobe/core/runtime/agent/model_binding/**"
       ]
     },
     {

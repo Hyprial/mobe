@@ -56,6 +56,7 @@ def resolve_agent_secrets(
     expected_grants: tuple[tuple[str, int], ...] | None = None,
     owner_secrets: OwnerSecrets | None = None,
     logical_model: bool = False,
+    decision_worker: bool = False,
 ) -> tuple[ResolvedSecret, ...]:
     """Resolve one exact inventory through the shared grant resolver.
 
@@ -85,6 +86,9 @@ def resolve_agent_secrets(
     if logical_model:
         service_secrets = []
         for grant in grants:
+            if decision_worker and any(name.startswith("TYPESAFE_") or name == "MOBE_JEV_LAUNCH"
+                                       for name in grant.environment_names):
+                continue
             purpose = grant.logical_launch_purpose()
             if purpose == 'service':
                 service_secrets.append(resolver.resolve(agent_name, grant.grant_id, expected_grant=grant))
@@ -518,7 +522,8 @@ def compose_worker_child_launch(
 
     from mobe.core.runtime.agent.home.provisioner  import AgentHomeError
     resolved = resolve_agent_secrets(registry=registry, mobe_home=mobe_home, agent_name=agent_name,
-                                     owner_secrets=owner_secrets, logical_model=model_execution is not None)
+                                     owner_secrets=owner_secrets, logical_model=model_execution is not None,
+                                     decision_worker=harness == "jev")
     generated = dict(channel.identity_environment())
     claude_executable = shutil.which("claude")
     if claude_executable:

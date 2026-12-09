@@ -121,14 +121,6 @@ _START_PARAMS = {
             "minLength": 1,
             "description": "Harness to start on; omitted uses the registered preference.",
         },
-        "provider": {
-            "type": ["string", "null"],
-            "description": "Model vendor preference for this start.",
-        },
-        "model": {
-            "type": ["string", "null"],
-            "description": "Model id preference for this start.",
-        },
         "cwd": {
             "type": ["string", "null"],
             "minLength": 1,

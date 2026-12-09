@@ -35,7 +35,9 @@ def agent_create(
         "--provider",
         help="Model vendor preference (the harness/provider/model vocabulary).",
     ),
-    model: str | None = typer.Option(None, "--model", help="Model id preference."),
+    model: str | None = typer.Option(None, "--model", help="Qualified logical model to bind at creation."),
+    harness: str | None = typer.Option(None, "--harness", help="Harness for the initial logical model binding."),
+    mode: str | None = typer.Option(None, "--mode", help="Execution mode for the initial logical model binding."),
     preferred_harness: str | None = typer.Option(
         None,
         "--preferred-harness",
@@ -84,14 +86,20 @@ def agent_create(
                 "discovery": "explicit-only",
             }
         if provider is not None:
-            # Wire key for the model vendor, as squire spells it.
+            if harness is not None or model is not None or mode is not None:
+                raise services.CliError("INVALID_ARGUMENT", "a logical binding takes an exact model ID")
             params["provider"] = provider
-        if model is not None:
-            params["model"] = model
+        if harness is not None or model is not None or mode is not None:
+            selected_mode = mode if mode is not None else "headless"
+            if not harness or not model or selected_mode not in ("headless", "interactive"):
+                raise services.CliError("INVALID_ARGUMENT", "a logical binding requires --harness, --model and a supported mode")
+            params.update(harness=harness, runtime=selected_mode, modelConfiguration={"harness": harness, "model": model, "mode": selected_mode})
         if preferred_harness is not None:
             params["preferredHarness"] = preferred_harness
         created = services.runtime.request("agent.create", params)
         if not isinstance(created, dict):
+            return created
+        if harness is not None:
             return created
         seed = seed_new_agent(
             services,

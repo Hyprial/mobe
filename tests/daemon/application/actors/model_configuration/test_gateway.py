@@ -376,3 +376,26 @@ def test_cancel_prepared_selection_offline_and_cleanup_blocks_launch(
     runtime.store.mark_cleanup(runtime.agent_id, "entity", "attempt")
     with pytest.raises(DaemonRequestError, match="destroy-cleanup-pending"):
         models.prepare_launch(runtime, op.binding_ref, 1)
+
+
+def test_jev_rechecks_the_directory_and_revision_during_prepare(setup, gateway):
+    from mobe.core.app.application.model_binding.configure.service import launchable
+    from mobe.core.runtime.ports import DecisionModelExecution
+
+    app, agent, *_ = setup
+    runtime, models = gateway_binding(app, {"name": agent.actor}, supports=launchable)
+    ident = "typesafe/jev-latest"
+    selection = {"harness": "jev", "mode": "headless", "model": ident}
+    app.model_provider.decision_models = lambda: (ident,)
+    with pytest.raises(DaemonRequestError) as exc:
+        runtime.configure_selection("interactive", 0, 1, {**selection, "mode": "interactive"})
+    assert exc.value.code == "MODEL_COMBINATION_UNSUPPORTED"
+    first = runtime.configure_selection("create", 0, 1, selection)
+
+    def change_during_preparation(requested):
+        runtime.configure_selection("change", 1, 2, selection)
+        return DecisionModelExecution(requested, "http://127.0.0.1:9", (ident,), "synthetic")
+
+    app.model_provider.prepare_decision_model = change_during_preparation
+    with pytest.raises(DaemonRequestError, match="revision-mismatch"):
+        models.prepare_launch(runtime, first.binding_ref, 1)

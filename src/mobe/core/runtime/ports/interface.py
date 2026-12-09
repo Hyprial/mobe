@@ -1,6 +1,6 @@
 """Public model provider and user-delivery contracts for runtime callers and adapters."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from .model_projection import binding_directory, execution_directory, write_settings
@@ -154,6 +154,12 @@ class ModelExecution:
     gateway_url: str
 
 
+@dataclass(frozen=True, slots=True)
+class DecisionModelExecution(ModelExecution):
+    allowed_models: tuple[str, ...]
+    gateway_key: str = field(repr=False)
+
+
 class ModelProviderPort(Protocol):
     def list_models(self) -> tuple[str, ...]:
         """Read exact logical IDs without starting the gateway.
@@ -161,6 +167,14 @@ class ModelProviderPort(Protocol):
         Adapters signal directory failures with ModelProviderError. A local I/O
         failure can also surface as OSError, including TimeoutError.
         """
+        ...
+
+    def decision_models(self) -> tuple[str, ...]:
+        """Read the qualified model IDs of active TypeSafe decision endpoints."""
+        ...
+
+    def prepare_decision_model(self, model_id: str) -> DecisionModelExecution:
+        """Validate this selection and return the private worker inputs."""
         ...
 
     def prepare_model(self, model_id: str) -> ModelExecution:
@@ -173,6 +187,7 @@ __all__ = [
     "ObservedTerminal",
     "TerminalEvidence",
     "ModelExecution",
+    "DecisionModelExecution",
     "binding_directory",
     "execution_directory",
     "write_settings",
