@@ -238,6 +238,7 @@
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 | KP-361 | org-cell actor turn 内同步调用边车成员接口（`membership-status`、`invite-create`、`member-revoke` 等），运行时 turn guard 因测试替身看不到 | 发版后修（按 `org.leave` 的两段 turn 改） |
 | KP-362 | 成员离开的本地副本清理有两份持久记录：域侧 `member-leave` journal（`orgfs-pending`）与存储适配器 `orgfs/member-departures/<目录空间>.json`，各自恢复 | 发版后修（收成域侧 journal 驱动、适配器无状态） |
+| KP-363 | `test_owner_only_home_starts_with_its_public_agent_inventory` 偶发找不到 `daemon.ready`：harness 在 `restorePending` 清掉时就返回，早于该事件写入日志 | 发版后修（测试等事件，不立即读） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3105,3 +3106,16 @@
 - 决定：0.5.5.5 发版后修（2026-12-08）。收成域侧 journal 驱动：`orgfs-pending` 是唯一的待办记录，由域侧负责重试（含 daemon 启动时续做）；适配器的清理改为无状态、可重复执行的幂等指令，删除 `member-departures` 记录与 `_resume_member_departures`。修时补测试：清理中途中断后，只靠域侧 journal 续做就能删完两份副本并记 `complete`。
 - 依据：#475 架构审查（run 48094337786）的 A6/M6 意见，逐项核对后部分成立：两份持久记录属实；「适配器判断成员资格」不属实。协调者 2026-12-08 的决定。
 - 负责人：org-cell 线。
+
+## KP-363 `test_owner_only_home_starts_with_its_public_agent_inventory` 偶发找不到 `daemon.ready`
+
+- 现象：`tests/daemon/user_agent/test_user_agent_daemon_start_live.py::test_owner_only_home_starts_with_its_public_agent_inventory`（`d4b95805e6` 新增）在 CI 偶发失败：`assert 'daemon.ready' in [...]`，列表里已有 `daemon.start.begin` / `daemon.start.end`，没有 `daemon.ready`。见 run 48194000449 的 pytest (2) 作业 147942609671（9278 项中 1 failed）。
+- 原因（按 dev `9e54ce66e7` 读代码，未在本地复现）：
+  - 守护进程在 `src/mobe/core/app/application/restore.py:813` 先 `_restore_done.set()`，再开 cell reconcile 屏障、执行屏障回调，到第 822 行才记 `daemon.ready`。
+  - 测试 harness 的就绪判断（`tests/daemon/channels/mcp/lifecycle/test_mcp_channel_owner_migration_e2e.py:151` 的 `_ready`）在 `ping` 的 `restorePending` 变为非 true 时就返回，即 `_restore_done.set()` 之后立即可能返回。
+  - 测试在 `start_daemon()` 返回后立刻读 `daemon.jsonl`，落在这两步之间时就读不到 `daemon.ready`。CI 负载高时这段间隔更容易被命中。
+- 影响：只影响测试结果，偶发红。产品行为不受影响：`restorePending` 为 false 时重请求已放行，`daemon.ready` 只是随后写出的日志事件。
+- 规避：重跑失败的作业。
+- 决定：0.5.5.5 发版后修（2026-12-09）。倾向修法：测试改为在有限时间内等 `daemon.ready` 出现在日志里（例如用同文件已导入的 `_blocking_wait_until` 轮询 `_events`），不在 `start_daemon()` 返回后立即读；不改守护进程里「先放行、后记 ready」的顺序。修时用一条先失败再通过的测试钉住：在 `_restore_done.set()` 与记 `daemon.ready` 之间加入延迟时，原写法失败、新写法通过。
+- 依据：上述 CI 作业日志；`restore.py` 与 harness `_ready` 的代码顺序；协调者 2026-12-09 的派单。
+- 负责人：user-cell 线（该测试由 `d4b95805e6` 引入）。
