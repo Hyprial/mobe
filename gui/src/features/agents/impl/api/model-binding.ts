@@ -106,6 +106,21 @@ const MODEL_CONFIGURE_ERROR_TEXT: Readonly<Record<string, string>> = {
   MODEL_OPERATION_CAPACITY_EXCEEDED: '进行中的模型设置过多，未执行。请稍后重试。',
 };
 
+const MODEL_STATUS_ERROR_TEXT: Readonly<Record<string, string>> = {
+  AGENT_NOT_FOUND: '这个 Agent 已不存在。',
+  TARGET_NOT_FOUND: '未找到该成员，请刷新成员列表。',
+  USER_AGENT_IMMUTABLE: '此操作不适用于用户 Agent。',
+  MODEL_CONFIGURATION_INVALID: '无法读取模型状态：绑定记录无效。',
+  MODEL_CONFIGURATION_CONFLICT: '无法读取模型状态：绑定记录已变化。',
+  MODEL_CONFIGURATION_INCOMPLETE: '模型状态尚未完整，请刷新后再核对。',
+};
+
+export function modelReadFailureText(error: unknown): string {
+  const request = toAgentRequestError(error);
+  const text = Object.hasOwn(MODEL_STATUS_ERROR_TEXT, request.code) ? MODEL_STATUS_ERROR_TEXT[request.code] : undefined;
+  return request.dispatch !== 'unknown' && text ? text : '无法读取模型状态，请刷新后重试。';
+}
+
 const OPERATION_ID_BYTES = 16;
 
 /** A fresh idempotency key for one configure attempt: 22 base64url characters. */
@@ -154,10 +169,12 @@ export function modelBindingFailureOf(error: unknown): AgentModelBindingState {
     || (failure.code === 'MODEL_CONFIGURATION_INCOMPLETE'
       && ['cell-outcome-unknown', 'operation-in-progress', 'coordination-unavailable', 'state-unreadable'].includes(String(reason)));
   const validation = requiresReadback ? null : modelValidationText(failure.code, reason);
+  const cleanup = failure.code === 'MODEL_CONFIGURATION_INCOMPLETE' && reason === 'destroy-cleanup-pending';
   return {
     kind: 'failed',
     code: failure.code,
-    text: requiresReadback ? '模型设置结果未确认，请刷新核对。' : validation ?? message.text,
+    text: requiresReadback ? '模型设置结果未确认，请刷新核对。'
+      : cleanup ? 'Agent 正在清理模型绑定，未执行这次设置。' : validation ?? message.text,
     gatewayStatus: validation === null || reason === 'gateway-refused' ? gatewayStatusOf(failure.data) : null,
     sameOperation: requiresReadback,
   };
@@ -203,7 +220,7 @@ export function modelConfigureRequest(
   if (!model || !usableModelCellRevision(status.cell.revision) || status.operation?.phase === 'prepared' || status.cleanupPending) return null;
   return {
     name, member, operationId, expectedBindingRevision: status.binding?.bindingRevision ?? 0,
-    expectedCellRevision: status.cell.revision, configuration: { ...selection, model },
+    expectedCellRevision: status.cell.revision, configuration: selectionOf({ ...selection, model }),
   };
 }
 

@@ -158,6 +158,7 @@ export interface AgentEditPublish {
   readonly state: 'idle' | 'busy' | 'conflict' | 'unknown';
   readonly current?: number;
   readonly message?: string;
+  readonly modelRetry?: boolean;
 }
 
 export interface AgentEditViewModel {
@@ -222,6 +223,8 @@ export interface AgentEditActions {
   readonly onPublish?: () => void;
   readonly onBackToEdit: () => void;
   readonly onRefresh: () => void;
+  readonly onRetryModel?: () => void;
+  readonly onAbandonModel?: () => void;
   readonly onDiscard?: () => void;
   readonly onDelete?: () => void;
   readonly onOpenDevice?: () => void;
@@ -429,12 +432,13 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
     .map((member): HarnessMemberRow => {
       const live = snapshotMember(snapshot, member.ref);
       const runtime = runtimeOf(live?.phase);
-      const kind = stringField(member.data, 'kind');
+      const selection = source.modelEdits?.[member.ref];
+      const kind = selection?.harness ?? stringField(member.data, 'kind');
       return {
         ref: member.ref,
         kind,
         kindLabel: harnessKindLabel(kind),
-        model: stringField(member.data, 'model'),
+        model: selection ? (selection.model.trim() || null) : stringField(member.data, 'model'),
         isEntry: member.ref === entry,
         runtime,
         lastError: runtime === 'failed' ? live?.lastError ?? null : null,

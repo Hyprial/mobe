@@ -328,6 +328,118 @@ describe('manual model edits', () => {
     expect(initial.drafts.get('agent:a.lead')?.pendingModel).toBeUndefined();
   });
 
+  async function sendModel(input: Partial<AgentEditControllerInput> & { readonly ports: AgentEditPorts }) {
+    const view = harness(input);
+    const { result } = view;
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    await act(async () => { result.current.actions.onOpenMember?.('lead'); });
+    act(() => result.current.actions.onSetModel?.('lead', 'group/work'));
+    act(() => result.current.actions.onReview?.());
+    return view;
+  }
+
+  it.each([
+    ['missing', 4], ['prepared', 4], ['prepared', null],
+  ] as const)('reads a %s operation at r%s and retries the exact original request only on explicit action', async (phase, revision) => {
+    let cell = cellAt(4);
+    let sent: AgentModelConfigureRequest | null = null;
+    const readMember = vi.fn(async ({ operationId }: { operationId?: string }) => {
+      if (!operationId || !sent || phase === 'missing') return unbound;
+      const operation = receipt(sent, 5).operation!;
+      return { ...unbound, cell: { revision, intentMatches: null }, operation: { ...operation, phase: 'prepared' as const, resultBindingRevision: null } };
+    });
+    const configureMember = vi.fn(async (request: AgentModelConfigureRequest) => {
+      if (sent === null) {
+        sent = request;
+        throw new AgentRequestError('TRANSPORT_FAILED', 'lost', 'unknown');
+      }
+      cell = cellAt(5, { 'cell.members': { lead: { kind: 'claude', model: request.configuration.model } } });
+      return receipt(request, 5);
+    });
+    const { result, shell, drafts } = await sendModel({ ports: { cellGet: async () => got(cell), cellUpdate: vi.fn() }, modelPorts: { readMember, configureMember } });
+    await act(async () => { result.current.actions.onPublish?.(); });
+    expect(result.current.actions.onRetryModel).toBeUndefined();
+    await act(async () => { result.current.actions.onRefresh(); });
+    expect(result.current.model.publish.message).toContain(phase === 'missing' ? '未查到原请求' : '原请求已准备');
+    expect(result.current.actions.onAbandonModel).toBeDefined();
+    expect(configureMember).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      result.current.actions.onRetryModel?.();
+      result.current.actions.onRetryModel?.();
+    });
+    expect(configureMember.mock.calls).toEqual([[sent], [sent]]);
+    expect(drafts.get('agent:a.lead')?.pendingModel).toBeUndefined();
+    expect(result.current.model.review).toBeNull();
+    expect(shell.toast).toHaveBeenCalledExactlyOnceWith('已发布 · cell 版本 r5');
+  });
+
+  it('does not offer retry for an absent operation whose original Cell revision no longer matches', async () => {
+    const readMember = vi.fn(async ({ operationId }: { operationId?: string }) => operationId
+      ? { ...unbound, cell: { revision: 5, intentMatches: null } } : unbound);
+    const configureMember = vi.fn(async (_: AgentModelConfigureRequest) => {
+      throw new AgentRequestError('TRANSPORT_FAILED', 'lost', 'unknown');
+    });
+    const { result, drafts } = await sendModel({ ports: { cellGet: async () => got(cellAt(4)), cellUpdate: vi.fn() }, modelPorts: { readMember, configureMember } });
+    await act(async () => { result.current.actions.onPublish?.(); });
+    await act(async () => { result.current.actions.onRefresh(); });
+    expect(result.current.model.publish).toMatchObject({ state: 'conflict', message: expect.stringContaining('修订已变化') });
+    expect(result.current.actions.onRetryModel).toBeUndefined();
+    expect(drafts.get('agent:a.lead')?.pendingModel).toBeUndefined();
+    expect(drafts.get('agent:a.lead')?.modelEdits?.lead?.model).toBe('group/work');
+    expect(configureMember).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears the pending request when abandoning it, and gives a modified intent a different ID', async () => {
+    const configureMember = vi.fn(async (_: AgentModelConfigureRequest) => {
+      throw new AgentRequestError('TRANSPORT_FAILED', 'lost', 'unknown');
+    });
+    const { result, drafts } = await sendModel({ ports: { cellGet: async () => got(cellAt(4)), cellUpdate: vi.fn() }, modelPorts: { readMember: async () => unbound, configureMember } });
+    await act(async () => { result.current.actions.onPublish?.(); });
+    await act(async () => { result.current.actions.onRefresh(); });
+    act(() => { result.current.actions.onAbandonModel?.(); });
+    expect(drafts.get('agent:a.lead')?.pendingModel).toBeUndefined();
+    expect(result.current.model.review).toBeNull();
+    await act(async () => { result.current.actions.onOpenMember?.('lead'); });
+    act(() => result.current.actions.onSetModel?.('lead', 'group/other'));
+    act(() => result.current.actions.onReview?.());
+    await act(async () => { result.current.actions.onPublish?.(); });
+    const [first, next] = configureMember.mock.calls;
+    expect(next?.[0]).toMatchObject({ configuration: { model: 'group/other' } });
+    expect(next?.[0].operationId).not.toBe(first?.[0].operationId);
+  });
+
+  it('clears only the refused request from the draft store after unmount', async () => {
+    let reject!: (error: unknown) => void;
+    const configureMember = vi.fn((_request: AgentModelConfigureRequest) => new Promise<AgentModelStatus>((_, fail) => { reject = fail; }));
+    const { result, drafts, unmount, shell } = await sendModel({ ports: { cellGet: async () => got(cellAt(4)), cellUpdate: vi.fn() }, modelPorts: { readMember: async () => unbound, configureMember } });
+    act(() => { result.current.actions.onPublish?.(); });
+    await waitFor(() => expect(configureMember).toHaveBeenCalledTimes(1));
+    expect(drafts.get('agent:a.lead')?.pendingModel).toBeDefined();
+    unmount();
+    await act(async () => { reject(new AgentRequestError('TARGET_NOT_FOUND', 'opaque', 'dispatched', { reason: 'model-not-found' })); });
+    expect(drafts.get('agent:a.lead')?.pendingModel).toBeUndefined();
+    expect(drafts.get('agent:a.lead')?.modelEdits?.lead?.model).toBe('group/work');
+    expect(shell.notify).not.toHaveBeenCalled();
+  });
+
+  it.each([null, 5] as const)('does not silently keep a terminal request locked when its observed revision is %s', async (revision) => {
+    const cell = cellAt(4);
+    let status = unbound as AgentModelStatus;
+    const configureMember = vi.fn(async (request: AgentModelConfigureRequest) => {
+      status = { ...unbound, cell: { revision, intentMatches: null }, operation: {
+        ...receipt(request, 5).operation!, phase: 'cancelled', resultBindingRevision: null,
+      } };
+      throw new AgentRequestError('TRANSPORT_FAILED', 'lost', 'unknown');
+    });
+    const { result, drafts, shell } = await sendModel({ ports: { cellGet: async () => got(cell), cellUpdate: vi.fn() }, modelPorts: { readMember: async () => status, configureMember } });
+    await act(async () => { result.current.actions.onPublish?.(); });
+    await act(async () => { result.current.actions.onRefresh(); });
+    expect(result.current.model.publish.state).toBe('conflict');
+    expect(result.current.model.publish.message).toContain(revision === null ? 'Cell 尚未就绪' : '修订已变化');
+    expect(drafts.get('agent:a.lead')?.pendingModel).toBeUndefined();
+    expect(shell.toast).not.toHaveBeenCalled();
+  });
+
   it('blocks a second write after unknown settlement and refreshes by operation ID', async () => {
     const readMember = vi.fn(async () => unbound);
     const configureMember = vi.fn(async (_request: AgentModelConfigureRequest) => {

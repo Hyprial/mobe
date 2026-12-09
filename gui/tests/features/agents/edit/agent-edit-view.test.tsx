@@ -249,6 +249,35 @@ describe('AgentEditView', () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 
+  it('shows both recovery exits for a verified retryable model request, not ordinary publish', () => {
+    const onRetryModel = vi.fn();
+    const onAbandonModel = vi.fn();
+    inShell(<AgentEditView model={model({
+      review: true, publish: { state: 'unknown', message: '未查到原请求，可以用同一请求重试。', modelRetry: true },
+      modelEdits: { lead: { harness: 'pi', mode: 'headless', model: 'group/work' } },
+    })} actions={actions({ onRetryModel, onAbandonModel, onPublish: vi.fn() })} />);
+    expect(screen.getByRole('alert').textContent).toContain('未查到原请求');
+    expect(screen.queryByRole('button', { name: '发布' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '用同一请求重试' }));
+    fireEvent.click(screen.getByRole('button', { name: '放弃并返回修改' }));
+    expect(onRetryModel).toHaveBeenCalledTimes(1);
+    expect(onAbandonModel).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists the draft model selection before publish without altering the current binding', () => {
+    inShell(<AgentEditView model={model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      modelEdits: { lead: { harness: 'pi', mode: 'headless', model: 'group/work' } },
+      modelEditor: {
+        selection: { harness: 'pi', mode: 'headless', model: 'group/work' },
+        active: { harness: 'claude', mode: 'headless', model: 'opus' },
+        saveBlocked: null,
+      },
+    })} actions={actions({ onSetModel: vi.fn(), onSetModelMode: vi.fn() })} />);
+    expect(screen.getByText('Pi · group/work')).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog')).getByText('当前绑定 · Claude Code · headless · opus')).toBeInTheDocument();
+  });
+
   it('waits for a name before 创建 and shows create-only run fields', () => {
     const onCreate = vi.fn();
     const create = (displayName: string) => model({

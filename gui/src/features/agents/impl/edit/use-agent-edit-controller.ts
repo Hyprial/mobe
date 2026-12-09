@@ -53,9 +53,8 @@ import {
   type AgentStartOutcome,
 } from '../api/agent-writes';
 import {
-  modelBindingFailureOf,
-  modelBindingStatusText,
   modelControlsAvailable,
+  modelReadFailureText,
   selectionOf,
   usableModelCellRevision,
   type AgentModelConfiguration,
@@ -88,15 +87,17 @@ import {
   type CellDocument,
   type CellDraft,
 } from './cell-draft';
-import { draftKey, type AgentDraftStore, type AgentEditDraft } from './draft-store';
+import { clearPendingModel, draftKey, type AgentDraftStore, type AgentEditDraft } from './draft-store';
 import {
   MODEL_CELL_UNAVAILABLE,
   MODEL_ID_REQUIRED,
   MODEL_READBACK_REQUIRED,
-  modelReceiptConfirmed,
+  configurePendingModel,
   publishModelEdits,
   type ModelEdits,
+  type ModelPublication,
 } from './model/publication';
+import { MODEL_RECOVERY_CONFLICT, modelRecovery } from './model/recovery';
 import {
   buildAgentEditViewModel,
   type AdapterInfo,
@@ -273,6 +274,26 @@ function withoutModelEdit(edits: ModelEdits, ref: string): ModelEdits {
   return next;
 }
 
+function modelProblem(outcome: ModelPublication, previousRevision: number): { update: Partial<EditState>; notice: NotifyInput } | null {
+  if (!outcome.problem) return null;
+  const { member, text, conflict, readOnly, status } = outcome.problem;
+  const unsettled = Boolean(outcome.pending);
+  const saved = outcome.cell.revision !== previousRevision;
+  return {
+    update: {
+      publish: unsettled ? { state: 'unknown', message: text } : conflict ? { state: 'conflict', message: text } : IDLE,
+      review: unsettled || Boolean(conflict), tab: 'members',
+      editor: unsettled || conflict || readOnly ? null : { kind: 'member', ref: member },
+      ...(readOnly ? { readOnlyStructure: true } : {}),
+      modelStatus: status ? { [member]: status } : {},
+    },
+    notice: {
+      tone: unsettled || conflict || status || saved ? 'warning' : 'error',
+      text: saved ? `cell 已发布到 r${outcome.cell.revision}。${text}` : text,
+    },
+  };
+}
+
 function tooLong(draft: CellDraft): boolean {
   return (draft.responsibility ?? '').length > RESPONSIBILITY_MAX_LENGTH;
 }
@@ -364,6 +385,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       pendingRename: row === null ? stored?.pendingRename ?? null : null,
       ...(stored?.pendingRename && row === null ? { review: true, publish: RENAME_UNKNOWN } : {}),
       modelEdits: stored?.modelEdits ?? {},
+      modelStatus: {},
       pendingModel: stored?.pendingModel ?? null,
       ...(stored?.pendingModel ? { review: true, publish: { state: 'unknown', message: MODEL_READBACK_REQUIRED } } : {}),
       actor: row?.actor ?? null,
@@ -416,7 +438,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     readModel({ name: agentId, member: memberInEditor }).then((status) => {
       if (live) patch((s) => ({ modelStatus: { ...s.modelStatus, [memberInEditor]: status } }));
     }).catch((error: unknown) => {
-      if (live) inputRef.current.shell.notify({ tone: 'warning', text: modelBindingStatusText(modelBindingFailureOf(error)) });
+      if (live) inputRef.current.shell.notify({ tone: 'warning', text: modelReadFailureText(error) });
     });
     return () => { live = false; };
   }, [agentId, cellRevision, memberInEditor, patch, readModel, savedHarnessInEditor]);
@@ -503,21 +525,15 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
           patch(progress);
         };
         if (cellChanged) track(base, s.modelEdits);
-        const outcome = await publishModelEdits(agentId, base, s.modelEdits, modelPorts, write.cellGet, () => seq === loadSeq.current, track);
+        const outcome = await publishModelEdits(agentId, base, s.modelEdits, modelPorts, write.cellGet,
+          () => seq === loadSeq.current, track, (request) => clearPendingModel(store, key, request));
         if (seq !== loadSeq.current) return;
         base = outcome.cell;
         track(base, outcome.edits, outcome.pending);
-        if (outcome.problem) {
-          const { member, text, conflict, status } = outcome.problem;
-          const unsettled = Boolean(outcome.pending);
-          patch((latest) => ({
-            publish: unsettled ? { state: 'unknown', message: text } : conflict ? { state: 'conflict', message: text } : IDLE,
-            review: unsettled || Boolean(conflict),
-            tab: 'members',
-            editor: unsettled || conflict ? null : { kind: 'member', ref: member },
-            ...(status ? { modelStatus: { ...latest.modelStatus, [member]: status } } : {}),
-          }));
-          shell.notify({ tone: unsettled || conflict || status ? 'warning' : 'error', text });
+        const problem = modelProblem(outcome, s.base.revision);
+        if (problem) {
+          patch(problem.update);
+          shell.notify(problem.notice);
           return;
         }
       }
@@ -553,27 +569,47 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
   const refresh = useCallback(async () => {
     const read = inputRef.current.ports;
     const s = stateRef.current;
-    if (!active.current || agentId === null || !read?.cellGet || s.base === null || refreshing.current !== null) return;
+    if (!active.current || agentId === null || !read?.cellGet || s.base === null || refreshing.current !== null || publishing.current) return;
     if (s.publish.state !== 'unknown' && s.publish.state !== 'conflict') return;
     const seq = ++loadSeq.current;
     refreshing.current = seq;
     const { shell } = inputRef.current;
     try {
       if (s.pendingModel !== null) {
-        const { name, member, operationId } = s.pendingModel;
-        const readMember = inputRef.current.modelPorts?.readMember;
-        if (!readMember) return;
-        const status = await readMember({ name, member, operationId });
+        const request = s.pendingModel;
+        const { name, member, operationId } = request;
+        const { modelPorts, drafts: store } = inputRef.current;
+        const readMember = modelPorts?.readMember;
+        let status: AgentModelStatus;
+        try {
+          if (!readMember) throw new Error('model status port absent');
+          status = await readMember({ name, member, operationId });
+        } catch (error) {
+          if (seq === loadSeq.current) patch({ publish: { state: 'unknown', message: modelReadFailureText(error) } });
+          return;
+        }
         if (seq !== loadSeq.current) return;
-        const confirmed = modelReceiptConfirmed(status, s.pendingModel);
-        const terminal = status.member === member && status.operation?.operationId === operationId && !status.cleanupPending
-          && (status.operation.phase === 'cancelled' || (status.operation.phase === 'finalized'
-            && status.operation.resultBindingRevision !== null
-            && (status.cell.intentMatches === false || status.binding === null
-              || status.binding.bindingRevision > status.operation.resultBindingRevision)));
-        if (!confirmed && !terminal) return;
+        const recovery = modelRecovery(status, request);
+        const conflict = (message: string) => {
+          clearPendingModel(store, key, request);
+          patch({ pendingModel: null, modelStatus: {}, publish: { state: 'conflict', message } });
+        };
+        if (recovery.kind !== 'settled') {
+          if (recovery.kind === 'conflict') conflict(recovery.message);
+          else patch({ publish: { state: 'unknown', message: recovery.message, modelRetry: recovery.kind === 'retry' } });
+          return;
+        }
+        if (!usableModelCellRevision(status.cell.revision)) {
+          conflict(MODEL_CELL_UNAVAILABLE);
+          return;
+        }
         const got = await read.cellGet(agentId);
-        if (seq !== loadSeq.current || got.cell.revision !== status.cell.revision) return;
+        if (seq !== loadSeq.current) return;
+        if (got.cell.revision !== status.cell.revision) {
+          conflict(MODEL_RECOVERY_CONFLICT);
+          return;
+        }
+        const { confirmed } = recovery;
         const modelEdits = confirmed ? withoutModelEdit(s.modelEdits, member) : s.modelEdits;
         const { draft, overlaps } = rebaseDraft(s.base, s.draft, got.cell);
         const remaining = Object.keys(modelEdits).length > 0 || pendingName(s) !== null || !draftUnchanged(got.cell, draft);
@@ -607,14 +643,14 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       if (s.publish.state === 'unknown' && expected !== null && got.cell.revision === expected + 1 && draftUnchanged(got.cell, s.draft)) {
         const renamePending = pendingName(s) !== null;
         const modelsPending = Object.keys(s.modelEdits).length > 0;
-        patch({ base: got.cell, snapshot: got.snapshot, draft: draftFromCell(got.cell), overlaps: [], review: renamePending || modelsPending, publish: IDLE });
+        patch({ base: got.cell, snapshot: got.snapshot, draft: draftFromCell(got.cell), overlaps: [], modelStatus: {}, review: renamePending || modelsPending, publish: IDLE });
         if (modelsPending) shell.notify({ tone: 'warning', text: `cell 已发布到 r${got.cell.revision}。模型设置尚未保存，请重新确认。` });
         else if (renamePending) shell.notify({ tone: 'warning', text: `cell 已发布到 r${got.cell.revision}。名字尚未保存，请重新确认。` });
         else shell.toast(`已发布 · cell 版本 r${got.cell.revision}`);
         return;
       }
       const { draft, overlaps } = rebaseDraft(s.base, s.draft, got.cell);
-      patch({ base: got.cell, snapshot: got.snapshot, draft, overlaps: [...new Set([...s.overlaps, ...overlaps])], review: true, publish: IDLE });
+      patch({ base: got.cell, snapshot: got.snapshot, draft, overlaps: [...new Set([...s.overlaps, ...overlaps])], modelStatus: {}, review: true, publish: IDLE });
     } catch (error) {
       if (seq !== loadSeq.current) return;
       shell.notify({ tone: 'error', text: methodFailureMessage(CELL_GET_DECLARED_ERROR_TEXT, toAgentRequestError(error)).text });
@@ -623,6 +659,46 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     }
   }, [agentId, key, patch]);
   refreshRef.current = () => { void refresh(); };
+
+  const retryModel = async () => {
+    const s = stateRef.current;
+    const { ports: write, modelPorts, drafts: store, shell } = inputRef.current;
+    const request = s.pendingModel;
+    const configure = modelPorts?.configureMember;
+    if (!active.current || !s.publish.modelRetry || !request || !s.base || !configure || !write?.cellGet
+        || refreshing.current !== null || publishing.current) return;
+    const seq = loadSeq.current;
+    const live = () => seq === loadSeq.current;
+    publishing.current = true;
+    patch({ publish: { state: 'busy' } });
+    try {
+      const outcome = await configurePendingModel(request, s.base, s.modelEdits, configure, write.cellGet,
+        live, (refused) => clearPendingModel(store, key, refused));
+      if (!live()) return;
+      const { draft, overlaps } = rebaseDraft(s.base, s.draft, outcome.cell);
+      const progress = { base: outcome.cell, draft, overlaps, modelEdits: outcome.edits, pendingModel: outcome.pending ?? null };
+      store?.set(key, retainedDraft({ ...s, ...progress }));
+      const problem = modelProblem(outcome, s.base.revision);
+      if (problem) {
+        patch({ ...progress, ...problem.update });
+        shell.notify(problem.notice);
+        return;
+      }
+      const review = Object.keys(outcome.edits).length > 0 || pendingName(s) !== null || !draftUnchanged(outcome.cell, draft);
+      patch({ ...progress, review, publish: IDLE, modelStatus: {} });
+      if (!review) shell.toast(`已发布 · cell 版本 r${outcome.cell.revision}`);
+      await load();
+    } finally {
+      publishing.current = false;
+    }
+  };
+
+  const abandonModel = () => {
+    const s = stateRef.current;
+    if (!active.current || !s.publish.modelRetry || !s.pendingModel || refreshing.current !== null || publishing.current) return;
+    clearPendingModel(inputRef.current.drafts, key, s.pendingModel);
+    patch({ pendingModel: null, publish: IDLE, modelStatus: {}, review: false, tab: 'members' });
+  };
 
   const create = useCallback(async () => {
     const current = inputRef.current;
@@ -690,7 +766,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
           draft = draftFromCell(cell);
           stash(modelEdits, request);
         };
-        const outcome = await publishModelEdits(created.agentId, base, s.modelEdits, current.modelPorts, write.cellGet, live, track);
+        const outcome = await publishModelEdits(created.agentId, base, s.modelEdits, current.modelPorts, write.cellGet, live,
+          track, (request) => clearPendingModel(current.drafts, createdKey, request));
         if (!live()) return;
         track(outcome.cell, outcome.edits, outcome.pending);
         if (outcome.problem) failures.push(outcome.problem.text);
@@ -894,6 +971,10 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       patch({ review: false, publish: IDLE });
     },
     onRefresh: () => refreshRef.current(),
+    ...(state.publish.modelRetry && state.pendingModel ? {
+      ...(input.modelPorts?.configureMember ? { onRetryModel: () => { void retryModel(); } } : {}),
+      onAbandonModel: abandonModel,
+    } : {}),
     ...(input.onDelete ? { onDelete: input.onDelete } : {}),
     ...(input.onOpenDevice ? { onOpenDevice: input.onOpenDevice } : {}),
     onRetry: () => { void load(); },

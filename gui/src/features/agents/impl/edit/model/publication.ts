@@ -5,6 +5,7 @@ import {
   modelBindingFailureOf,
   modelBindingStatusText,
   modelConfigureRequest,
+  modelReadFailureText,
   newModelOperationId,
   usableModelCellRevision,
   type AgentModelConfiguration,
@@ -21,7 +22,7 @@ type ReadCell = (name: string) => Promise<AgentCellGetResult>;
 export interface ModelPublication {
   readonly cell: CellDocument;
   readonly edits: ModelEdits;
-  readonly problem?: { readonly member: string; readonly text: string; readonly conflict?: boolean; readonly status?: AgentModelStatus };
+  readonly problem?: { readonly member: string; readonly text: string; readonly conflict?: boolean; readonly readOnly?: boolean; readonly status?: AgentModelStatus };
   readonly pending?: AgentModelConfigureRequest;
 }
 
@@ -40,9 +41,39 @@ export function modelReceiptConfirmed(status: AgentModelStatus, request: AgentMo
     && configuration.mode === sent.mode && configuration.model === sent.model;
 }
 
-function failure(cell: CellDocument, edits: ModelEdits, member: string, error: unknown): ModelPublication {
-  const state = modelBindingFailureOf(error);
-  return { cell, edits, problem: { member, text: modelBindingStatusText(state), conflict: state.kind === 'conflict' } };
+export async function configurePendingModel(
+  request: AgentModelConfigureRequest,
+  cell: CellDocument,
+  edits: ModelEdits,
+  configure: NonNullable<HarnessModelPorts['configureMember']>,
+  readCell: ReadCell,
+  active: () => boolean,
+  clearRefused: (request: AgentModelConfigureRequest) => void,
+): Promise<ModelPublication> {
+  const { name, member } = request;
+  const uncertain = { cell, edits, pending: request, problem: { member, text: MODEL_READBACK_REQUIRED } };
+  let receipt: AgentModelStatus;
+  try {
+    receipt = await configure(request);
+  } catch (error) {
+    const failure = modelBindingFailureOf(error);
+    if (failure.kind === 'failed' && failure.sameOperation) return uncertain;
+    clearRefused(request);
+    return { cell, edits, problem: {
+      member, text: modelBindingStatusText(failure), conflict: failure.kind === 'conflict',
+      readOnly: failure.kind === 'failed' && failure.code === 'USER_AGENT_IMMUTABLE',
+    } };
+  }
+  if (!active() || !modelReceiptConfirmed(receipt, request)) return uncertain;
+  try {
+    const got = await readCell(name);
+    if (!active() || got.cell.revision !== receipt.cell.revision) return uncertain;
+    const remaining = { ...edits };
+    delete remaining[member];
+    return { cell: got.cell, edits: remaining };
+  } catch {
+    return uncertain;
+  }
 }
 
 export async function publishModelEdits(
@@ -53,8 +84,9 @@ export async function publishModelEdits(
   readCell: ReadCell | undefined,
   active: () => boolean,
   track: (cell: CellDocument, edits: ModelEdits, request?: AgentModelConfigureRequest) => void,
+  clearRefused: (request: AgentModelConfigureRequest) => void,
 ): Promise<ModelPublication> {
-  const remaining = { ...edits };
+  let remaining = edits;
   let cell = base;
   const { readMember, configureMember } = ports ?? {};
   for (const [member, selection] of Object.entries(edits)) {
@@ -77,32 +109,15 @@ export async function publishModelEdits(
       }
       request = modelConfigureRequest(name, member, newModelOperationId(), status, selection);
     } catch (error) {
-      return failure(cell, remaining, member, error);
+      return { cell, edits: remaining, problem: { member, text: modelReadFailureText(error) } };
     }
-    if (request === null) return { cell, edits: remaining, problem: { member, text: MODEL_READBACK_REQUIRED } };
-    track(cell, { ...remaining }, request);
-    let receipt: AgentModelStatus;
-    try {
-      receipt = await configureMember(request);
-    } catch (error) {
-      const state = modelBindingFailureOf(error);
-      const refused = failure(cell, remaining, member, error);
-      return state.kind === 'failed' && state.sameOperation ? { ...refused, pending: request } : refused;
-    }
-    if (!active() || !modelReceiptConfirmed(receipt, request)) {
-      return { cell, edits: remaining, pending: request, problem: { member, text: MODEL_READBACK_REQUIRED } };
-    }
-    try {
-      const got = await readCell(name);
-      if (!active() || got.cell.revision !== receipt.cell.revision) {
-        return { cell, edits: remaining, pending: request, problem: { member, text: MODEL_READBACK_REQUIRED } };
-      }
-      cell = got.cell;
-      delete remaining[member];
-      track(cell, { ...remaining });
-    } catch {
-      return { cell, edits: remaining, pending: request, problem: { member, text: MODEL_READBACK_REQUIRED } };
-    }
+    if (request === null) return { cell, edits: remaining, problem: { member, text: MODEL_ID_REQUIRED } };
+    track(cell, remaining, request);
+    const result = await configurePendingModel(request, cell, remaining, configureMember, readCell, active, clearRefused);
+    if (result.problem) return result;
+    cell = result.cell;
+    remaining = result.edits;
+    track(cell, remaining);
   }
   return { cell, edits: remaining };
 }

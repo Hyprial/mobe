@@ -51,6 +51,13 @@ export function createAgentDraftStore(): AgentDraftStore {
   };
 }
 
+export function clearPendingModel(store: AgentDraftStore | undefined, key: DraftKey, request: AgentModelConfigureRequest): void {
+  const saved = store?.get(key);
+  if (!store || !saved || saved.pendingModel?.operationId !== request.operationId) return;
+  const { pendingModel: _, ...remaining } = saved;
+  store.set(key, remaining);
+}
+
 const stores = new WeakMap<object, AgentDraftStore>();
 
 /** The draft store of one daemon client; the same client always gets the same store. */
