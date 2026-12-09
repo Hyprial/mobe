@@ -15,6 +15,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -40,6 +41,12 @@ const FIXTURE_FILES = [
   'gui/src/app/routes/conversations.tsx',
   'gui/src/app/routes/device.tsx',
   'gui/src/app/routes/org.tsx',
+  'gui/src/app/routes/agents.tsx',
+  'gui/src/app/routes/feed.tsx',
+  'gui/src/features/model/impl/provider-accounts-api.ts',
+  'gui/src/features/chat/impl/controller/use-chat-controller.ts',
+  'gui/src/features/settings/impl/device-page/DevicePageView.tsx',
+  'gui/src/features/account/impl/settings/LogoutConfirmView.tsx',
   'gui/src/app/shell/Shell.tsx',
   'gui/src/app/shell/Sidebar.tsx',
   'gui/src/features/account/impl/contacts/contact-users.ts',
@@ -267,7 +274,85 @@ const NEGATIVE_CASES = [
   },
 ];
 
-for (const item of NEGATIVE_CASES) {
+const CONNECTION = 'gui/src/app/backend/connection.ts';
+const CAPS = 'gui/src/app/capabilities.tsx';
+const MOBILE = 'gui/src/app/backend/mobile-shell.tsx';
+const DEVICE_APIS = 'gui/src/features/settings/impl/api/device-apis.ts';
+const CHAT_READER = 'gui/src/features/chat/impl/controller/shared-connected-chat.ts';
+const REJECT_CLIENT = 'unconditional-capability-on-mobile';
+const HIDDEN_PAGE = 'missing-hidden-page-guard';
+const CHAT_METHOD = 'mobile-chat-disallowed-method';
+const DEVICE_METHOD = 'local-management-disallowed-rpc';
+
+function mutation(id, relPath, target, replacement, expectedKind, capability) {
+  return { id, relPath, target, replacement, expectedKind, capability };
+}
+
+const REVIEW_CASES = [
+  mutation('review-M1-verified-writes', CONNECTION, 'if (mutates && !verifiedWrites.has(method)) {',
+    'if (mutates && verifiedWrites.has(method)) {', REJECT_CLIENT, 'client'),
+  mutation('review-M1-invoke-before-check', CONNECTION, '      const availability = methodAccess(method, params);',
+    '      if (params) return transport.invoke<TResult>(method, params, options);\n      const availability = methodAccess(method, params);', REJECT_CLIENT, 'client'),
+  mutation('review-M1-returned-client', CONNECTION, '    client,\n    methods,',
+    '    client: createGeneratedClient(transport),\n    methods,', REJECT_CLIENT, 'client'),
+  mutation('review-M1-status-early-return', CONNECTION, '    const declared = methods.find',
+    '    if (method) return Object.freeze({ available: true });\n    const declared = methods.find', REJECT_CLIENT, 'client'),
+  mutation('review-M1-mutable-client', CAPS, '  const client = connection.client;',
+    '  let client = connection.client;\n  client = otherClient;', REJECT_CLIENT, 'client'),
+  mutation('review-M1-early-capabilities-return', CAPS, '  return Object.freeze({\n    account,',
+    '  if (connection) return Object.freeze({ client: otherClient });\n  return Object.freeze({\n    account,', REJECT_CLIENT, 'client'),
+  mutation('review-M2-entry-projection', 'gui/src/main.tsx', 'capabilities={capabilities}',
+    'capabilities={undefined}', 'mobile-override-not-applied'),
+  mutation('review-M2-merge-comment-decoy', 'gui/src/App.tsx', '{ ...connectedCapabilities, ...(capabilities ?? {}) }',
+    '{ ...(capabilities ?? {}), ...connectedCapabilities } /* { ...connectedCapabilities, ...(capabilities ?? {}) } */', 'mobile-override-not-applied'),
+  mutation('review-M2-shell-projection', MOBILE, 'capabilities: connectedBinding.capabilities,',
+    'capabilities: undefined,', 'mobile-override-not-applied'),
+  mutation('review-M2-provider-value', 'gui/src/App.tsx', '<GuiCapabilitiesProvider value={effectiveCapabilities}>',
+    '<GuiCapabilitiesProvider value={connectedCapabilities}>', 'mobile-override-not-applied'),
+  mutation('review-M2-opaque-projection-return', MOBILE, '  const snapshot = Object.freeze({',
+    '  if (ownerScope) return someProjection;\n  const snapshot = Object.freeze({', 'mobile-first-run-invalid'),
+  mutation('review-M3-provider-keys', 'gui/src/app/routes/device.tsx', "'provider-keys': Boolean(ports.providers),",
+    "'provider-keys': true,", HIDDEN_PAGE),
+  mutation('review-M3-provider-keys-port', 'gui/src/features/model/impl/provider-accounts-api.ts', "!can('user.provider.list', provider.list)",
+    'false', HIDDEN_PAGE),
+  mutation('review-M3-contacts-comment-decoy', 'gui/src/app/routes/org.tsx',
+    'contacts: ({ capabilities, ports }) => capabilities.agents?.list !== undefined || ports?.users !== undefined,',
+    '// contacts: ({ capabilities, ports }) => capabilities.agents?.list !== undefined || ports?.users !== undefined,\n    contacts: () => true,', HIDDEN_PAGE),
+  ...[
+    ['agent-create', "'agent-create': (ctx) => ctx.ports !== undefined && ctx.canCall('agent.create'),"],
+    ['agent-edit', "'agent-edit': (ctx) => ctx.ports !== undefined && ctx.canCall('agent.cell.get'),"],
+    ['avatar', "avatar: (ctx) => ctx.ports !== undefined && ctx.canCall('avatar.list') && ctx.canCall('avatar.set'),"],
+    ['feed', 'feed: (ctx) => servedFeed(ctx) !== undefined,'],
+    ['notifications', 'notifications: (ctx) => servedNotifications(ctx) !== undefined,'],
+  ].map(([page, statement]) => mutation(`review-M3-${page}`, ['feed', 'notifications'].includes(page)
+    ? 'gui/src/app/routes/feed.tsx' : 'gui/src/app/routes/agents.tsx', statement, `${JSON.stringify(page)}: () => true,`, HIDDEN_PAGE)),
+  mutation('review-M4-chat-method-access', CHAT_READER, "accessRefusal(capabilities.methodAccess, 'message.query')",
+    "accessRefusal(undefined, 'message.query')", CHAT_METHOD),
+  mutation('review-M4-chat-member-alias', CHAT_READER,
+    "    ...(accessRefusal(capabilities.methodAccess, 'message.query') === null\n      ? { query: (view: 'inbox' | 'outbox') => messageRead.query(view) } : {}),",
+    "    query: (view: 'inbox' | 'outbox') => capabilities.messageRead!['query'](view),", CHAT_METHOD),
+  mutation('review-M4-chat-destructured-method', CHAT_READER, '  if (!messageRead) return null;',
+    '  if (!messageRead) return null;\n  const { query } = messageRead;', CHAT_METHOD),
+  mutation('review-M4-device-early-return', DEVICE_APIS, "  return {\n    ...(admits('user.device.list')",
+    "  if (client) return { status: unrelatedStatus };\n  return {\n    ...(admits('user.device.list')", 'local-management-adapter-missing'),
+  mutation('review-M4-device-client-escape', DEVICE_APIS, 'checkDaemonStatus(await client.daemon.status({}, { signal }))',
+    'checkDaemonStatus(await client.daemon.status({}, { signal })).map(() => unknownHelper(client))', DEVICE_METHOD),
+  mutation('review-minor-bridge-method-argument', MOBILE,
+    '              descriptor.generation,\n              method,\n              params,',
+    "              descriptor.generation,\n              'message.query',\n              params,", 'mobile-shell-non-whitelisted-invoke'),
+];
+
+test('review-M5 wizard decision stays in the file header', () => {
+  const ts = createRequire(join(REPO_ROOT, 'gui/package.json'))('typescript');
+  const rel = 'scripts/ci/mobile_gui_ast_checks.mjs';
+  const text = readFileSync(join(REPO_ROOT, rel), 'utf8');
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true);
+  const wizard = sf.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'firstRunWizardRetired');
+  assert.ok(wizard, 'first-run wizard checker missing');
+  assert.deepEqual(ts.getLeadingCommentRanges(text, wizard.getFullStart()) ?? [], []);
+});
+
+for (const item of [...NEGATIVE_CASES, ...REVIEW_CASES]) {
   test(`negative control: ${item.id} turns Layer 3 red`, () => {
     withFixture(workspace => {
       const clean = runGuard(workspace);

@@ -40,11 +40,26 @@
  *   Mobile-reachable files used to read the projection as capabilities.firstRun
  *   while capabilities.account (the PC port) was forbidden; the shell now reads
  *   the projection as capabilities.account. That read is accepted only when the
- *   projection check (account = getAccountState only) and the App.tsx merge-order
- *   check both pass in the same run; otherwise account stays forbidden.
+ *   projection, main.tsx renderConnected handoff, and App.tsx provider merge all
+ *   pass in the same run; otherwise account stays forbidden.
+ * - #571 review: perform the connection and page availability proofs at their
+ *   actual declarations. Ignore comments, and reject alternate factory returns
+ *   and adapter references whose catalog checks cannot be verified.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import {
+  connectionHasCatalogBoundary,
+  constInitializer,
+  explicitProperties,
+  initializer,
+  jsxAttribute,
+  matchesExpression,
+  matchesStatements,
+  namedFunction,
+  ownReturns,
+  singleReturn,
+} from './mobile_gui_structure.mjs';
 
 export const SAFE_UNCONDITIONAL_CAPABILITIES = new Set([
   'firstRun',
@@ -66,7 +81,6 @@ const FORBIDDEN_NETWORK_IDENTS = new Set([
   'HttpTransport',
 ]);
 const SHELL_REL = 'gui/src/app/shell/Shell.tsx';
-const ORG_ROUTES_REL = 'gui/src/app/routes/org.tsx';
 const DEVICE_ROUTES_REL = 'gui/src/app/routes/device.tsx';
 const GUI_ROUTES_REL = 'gui/src/state/routes.ts';
 const CAPABILITIES_REL = 'gui/src/app/capabilities.tsx';
@@ -74,18 +88,21 @@ const APP_REL = 'gui/src/App.tsx';
 const ROUTE_MODULE_DIR_REL = 'gui/src/app/routes';
 const CHAT_READER_REL = 'gui/src/features/chat/impl/controller/shared-connected-chat.ts';
 const DEVICE_APIS_REL = 'gui/src/features/settings/impl/api/device-apis.ts';
-const CONTACT_USERS_REL = 'gui/src/features/account/impl/contacts/contact-users.ts';
 const MOBILE_PROJECTED_ACCOUNT_PORT = 'account';
 const MOBILE_REACHABLE_COMPONENT_FILES = [
   'gui/src/app/AppShell.tsx',
   SHELL_REL,
   'gui/src/app/routes/conversations.tsx',
   DEVICE_ROUTES_REL,
+  'gui/src/app/routes/org.tsx',
   'gui/src/features/account/impl/settings/use-user-settings-controller.ts',
   'gui/src/app/shell/Sidebar.tsx',
   'gui/src/features/settings/impl/device-page/use-device-page-controller.ts',
+  'gui/src/features/settings/impl/device-page/DevicePageView.tsx',
   CHAT_READER_REL,
+  'gui/src/features/chat/impl/controller/use-chat-controller.ts',
   'gui/src/features/account/impl/settings/UserSettingsView.tsx',
+  'gui/src/features/account/impl/settings/LogoutConfirmView.tsx',
 ];
 const FORBIDDEN_MOBILE_COMPONENT_CAPS = new Set([
   'account',
@@ -160,27 +177,36 @@ export function checkMainTsx(ts, root, violations) {
   const sf = parseTsFile(ts, root, rel);
   if (!sf) {
     addViolation(violations, rel, 'missing-file', `missing ${rel}`);
-    return;
+    return false;
   }
   let callsBridge = false;
-  let rendersMobileRoot = false;
+  const mobileRoots = [];
   visitAst(ts, sf, node => {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'getMobileShellBridge') {
       callsBridge = true;
     }
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node))
-      && ts.isIdentifier(node.tagName) && node.tagName.text === 'MobileShellRoot') {
-      rendersMobileRoot = true;
-    }
+      && ts.isIdentifier(node.tagName) && node.tagName.text === 'MobileShellRoot') mobileRoots.push(node);
   });
-  if (!callsBridge || !rendersMobileRoot) {
-    addViolation(
-      violations,
-      rel,
-      'missing-mobile-shell-entry',
-      'gui/src/main.tsx must detect getMobileShellBridge() and mount MobileShellRoot before desktop bootstrap',
-    );
+  if (!callsBridge || mobileRoots.length !== 1) {
+    addViolation(violations, rel, 'missing-mobile-shell-entry', 'main.tsx must detect the bridge and mount MobileShellRoot once');
+    return false;
   }
+  const renderConnected = jsxAttribute(ts, mobileRoots[0], 'renderConnected');
+  const render = renderConnected && ts.isArrowFunction(renderConnected) ? renderConnected : undefined;
+  const bindings = render?.parameters[0]?.name;
+  const app = render ? unwrapParensAndFreeze(ts, render.body) : undefined;
+  const passesProjection = bindings && ts.isObjectBindingPattern(bindings)
+    && bindings.elements.some(el => !el.dotDotDotToken && !el.propertyName && !el.initializer
+      && ts.isIdentifier(el.name) && el.name.text === 'capabilities')
+    && app && ts.isJsxSelfClosingElement(app)
+    && matchesExpression(ts, app.tagName, 'App')
+    && matchesExpression(ts, jsxAttribute(ts, app, 'capabilities'), 'capabilities')
+    && matchesExpression(ts, jsxAttribute(ts, app, 'backend'), "{ status: 'connected', connection }");
+  if (!passesProjection) {
+    addViolation(violations, rel, 'mobile-override-not-applied', 'MobileShellRoot.renderConnected must pass its capabilities and connection to App');
+  }
+  return passesProjection === true;
 }
 
 export function checkMobileShellTsx(ts, root, whitelist, violations) {
@@ -190,12 +216,14 @@ export function checkMobileShellTsx(ts, root, whitelist, violations) {
     addViolation(violations, rel, 'missing-file', `missing ${rel}`);
     return;
   }
-  let foundCreateMobileCapabilities = false;
-  let wizardSet = false;
-  let wizardForcedFalse = false;
-  let accountPortsValid = 0;
-  let accountPortsInvalid = 0;
+  const shell = namedFunction(ts, sf, 'MobileShellRoot');
+  const binding = constInitializer(ts, shell?.body?.statements ?? [], 'connectedBinding');
+  const callback = binding && ts.isCallExpression(binding) && matchesExpression(ts, binding.expression, 'useMemo')
+    ? binding.arguments[0] : undefined;
+  const bindingBody = callback && ts.isArrowFunction(callback) && ts.isBlock(callback.body) ? callback.body : undefined;
+  const connection = constInitializer(ts, bindingBody?.statements ?? [], 'connection');
   const catalogForwarding = [];
+  const renderConnected = [];
 
   visitAst(ts, sf, node => {
     if (ts.isIdentifier(node) && FORBIDDEN_NETWORK_IDENTS.has(node.text)) {
@@ -223,25 +251,22 @@ export function checkMobileShellTsx(ts, root, whitelist, violations) {
     if (ts.isCallExpression(node)) {
       if (ts.isIdentifier(node.expression) && node.expression.text === 'createBackendConnection') {
         const descriptorArg = node.arguments[1] ? unwrapParensAndFreeze(ts, node.arguments[1]) : null;
-        const properties = new Map();
-        let explicit = descriptorArg !== null && ts.isObjectLiteralExpression(descriptorArg);
-        for (const prop of explicit ? descriptorArg.properties : []) {
-          const key = ts.isPropertyAssignment(prop) ? propertyNameText(ts, prop.name) : null;
-          if (key === null || properties.has(key)) {
-            explicit = false;
-          } else {
-            properties.set(key, prop.initializer.getText(sf));
-          }
-        }
-        catalogForwarding.push(explicit && properties.get('methods') === 'descriptor.methods'
-          && properties.get('verifiedWrites') === 'descriptor.verifiedWrites');
+        const properties = explicitProperties(ts, descriptorArg);
+        catalogForwarding.push(node === connection
+          && matchesExpression(ts, initializer(ts, properties, 'methods'), 'descriptor.methods')
+          && matchesExpression(ts, initializer(ts, properties, 'verifiedWrites'), 'descriptor.verifiedWrites'));
+      }
+      if (ts.isIdentifier(node.expression) && node.expression.text === 'renderConnected') {
+        renderConnected.push(explicitProperties(ts, node.arguments[0]));
       }
       if (
         ts.isPropertyAccessExpression(node.expression)
         && node.expression.name.text === 'invoke'
         && node.arguments.length >= 1
       ) {
-        const methodLit = stringLiteralText(ts, node.arguments[0]);
+        const receiver = node.expression.expression;
+        const methodArg = ts.isIdentifier(receiver) && receiver.text === 'bridge' ? 2 : 0;
+        const methodLit = stringLiteralText(ts, node.arguments[methodArg]);
         if (methodLit !== null && !whitelist.has(methodLit)) {
           addViolation(
             violations,
@@ -253,80 +278,56 @@ export function checkMobileShellTsx(ts, root, whitelist, violations) {
         }
       }
     }
-    if (ts.isFunctionDeclaration(node) && node.name?.text === 'createMobileCapabilities' && node.body) {
-      foundCreateMobileCapabilities = true;
-      visitAst(ts, node.body, inner => {
-        if (!ts.isReturnStatement(inner) || !inner.expression) return;
-        const obj = unwrapParensAndFreeze(ts, inner.expression);
-        if (!obj || !ts.isObjectLiteralExpression(obj)) return;
-        for (const prop of obj.properties) {
-          const key = (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop) || ts.isMethodDeclaration(prop))
-            ? propertyNameText(ts, prop.name)
-            : '<spread>';
-          if (key === 'firstRunWizardEnabled') {
-            wizardSet = true;
-            const init = ts.isPropertyAssignment(prop) ? unwrapParensAndFreeze(ts, prop.initializer) : null;
-            if (init?.kind === ts.SyntaxKind.FalseKeyword) wizardForcedFalse = true;
-            continue;
-          }
-          if (key === MOBILE_PROJECTED_ACCOUNT_PORT && ts.isPropertyAssignment(prop)) {
-            const portObj = unwrapParensAndFreeze(ts, prop.initializer);
-            const keys = portObj && ts.isObjectLiteralExpression(portObj)
-              ? portObj.properties.map(p =>
-                (ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p) || ts.isShorthandPropertyAssignment(p))
-                  ? propertyNameText(ts, p.name)
-                  : '<spread>')
-              : ['<opaque>'];
-            if (keys.length === 1 && keys[0] === 'getAccountState') {
-              accountPortsValid += 1;
-            } else {
-              accountPortsInvalid += 1;
-              addViolation(
-                violations,
-                rel,
-                'mobile-first-run-expanded',
-                `createMobileCapabilities.${key} must only expose getAccountState, found [${keys.join(', ')}]`,
-                { keys },
-              );
-            }
-            continue;
-          }
-          addViolation(
-            violations,
-            rel,
-            'mobile-projection-expanded',
-            `createMobileCapabilities must project only the read-only account port; found ${key ?? '<computed>'}`,
-            { key },
-          );
-        }
-      });
-    }
   });
 
-  if (!foundCreateMobileCapabilities) {
-    addViolation(violations, rel, 'missing-create-mobile-capabilities', 'createMobileCapabilities not found');
-  } else {
-    const wizardOff = wizardForcedFalse || (!wizardSet && firstRunWizardRetired(ts, root));
-    if (!wizardOff) {
-      addViolation(
-        violations,
-        rel,
-        'mobile-wizard-not-disabled',
-        'createMobileCapabilities must set firstRunWizardEnabled: false while the product has a first-run wizard (GuiCapabilities.firstRun/firstRunWizardEnabled or a first-run route)',
-      );
-    }
-    if (accountPortsValid === 0 || accountPortsInvalid > 0) {
-      addViolation(
-        violations,
-        rel,
-        'mobile-first-run-invalid',
-        'createMobileCapabilities must override the account port (formerly firstRun) with getAccountState only',
-      );
-    }
+  const projection = namedFunction(ts, sf, 'createMobileCapabilities');
+  const returned = singleReturn(ts, projection?.body);
+  const properties = explicitProperties(ts, returned ? unwrapParensAndFreeze(ts, returned) : null);
+  const account = initializer(ts, properties, MOBILE_PROJECTED_ACCOUNT_PORT);
+  const accountValid = matchesExpression(ts, account, 'Object.freeze({ getAccountState: async () => snapshot })')
+    && matchesExpression(ts, constInitializer(ts, projection.body.statements, 'snapshot'), `Object.freeze({
+      account: Object.freeze({ status: 'authenticated' as const, owner: ownerScope }),
+      device: Object.freeze({ status: 'ready' as const }),
+    })`);
+  const wizardKey = 'firstRunWizardEnabled';
+  const wizardOff = properties?.has(wizardKey)
+    ? matchesExpression(ts, unwrapParensAndFreeze(ts, initializer(ts, properties, wizardKey)), 'false')
+    : firstRunWizardRetired(ts, root);
+  const extraKeys = [...(properties?.keys() ?? [])].filter(key => key !== MOBILE_PROJECTED_ACCOUNT_PORT && key !== wizardKey);
+  if (!projection) addViolation(violations, rel, 'missing-create-mobile-capabilities', 'createMobileCapabilities not found');
+  if (account && !accountValid) {
+    addViolation(violations, rel, 'mobile-first-run-expanded', 'the mobile account port must only expose the snapshot reader getAccountState');
   }
-  const overrideApplied = checkMobileOverrideApplied(root, violations);
-  const accountProjected = foundCreateMobileCapabilities && accountPortsValid > 0 && accountPortsInvalid === 0 && overrideApplied;
-  const forwardsCatalog = catalogForwarding.length === 1 && catalogForwarding[0];
+  if (!accountValid) {
+    addViolation(violations, rel, 'mobile-first-run-invalid', 'createMobileCapabilities must return one object with a read-only account port');
+  }
+  if (!wizardOff) {
+    addViolation(violations, rel, 'mobile-wizard-not-disabled', 'the mobile projection must force the first-run wizard off if it exists');
+  }
+  if (extraKeys.length > 0) {
+    addViolation(violations, rel, 'mobile-projection-expanded', `unexpected mobile capabilities: ${extraKeys.join(', ')}`);
+  }
+  const bindingStatements = bindingBody?.statements ?? [];
+  const finalBinding = bindingStatements.at(-1);
+  const bound = finalBinding && ts.isReturnStatement(finalBinding) ? explicitProperties(ts, finalBinding.expression) : null;
+  const hasBoundState = bindingStatements.length === 5 && ownReturns(ts, bindingBody).length === 2
+    && matchesStatements(ts, bindingStatements.slice(0, 2), `
+      if (state?.status !== 'connected') return null;
+      const { targetHost, descriptor } = state;
+    `);
+  const render = renderConnected.length === 1 ? renderConnected[0] : null;
+  const passesAccount = hasBoundState
+    && matchesExpression(ts, constInitializer(ts, bindingStatements, 'capabilities'), 'createMobileCapabilities(descriptor.ownerScope)')
+    && matchesExpression(ts, initializer(ts, bound, 'capabilities'), 'capabilities')
+    && matchesExpression(ts, initializer(ts, render, 'capabilities'), 'connectedBinding.capabilities');
+  if (!passesAccount) {
+    addViolation(violations, rel, 'mobile-override-not-applied', 'MobileShellRoot must pass the read-only account projection to renderConnected');
+  }
+  const overrideApplied = checkMobileOverrideApplied(ts, root, violations);
+  const accountProjected = accountValid && wizardOff && extraKeys.length === 0 && passesAccount && overrideApplied;
+  const forwardsCatalog = hasBoundState && catalogForwarding.length === 1 && catalogForwarding[0]
+    && matchesExpression(ts, initializer(ts, bound, 'connection'), 'connection')
+    && matchesExpression(ts, initializer(ts, render, 'connection'), 'connectedBinding.connection');
   if (!forwardsCatalog) {
     addViolation(
       violations,
@@ -338,22 +339,28 @@ export function checkMobileShellTsx(ts, root, whitelist, violations) {
   return { forwardsCatalog, accountProjected };
 }
 
-function checkMobileOverrideApplied(root, violations) {
-  const full = join(root, APP_REL);
-  const text = existsSync(full) ? readFileSync(full, 'utf8') : '';
-  const applied = /\{\s*\.\.\.connectedCapabilities\s*,\s*\.\.\.\(\s*capabilities\s*\?\?\s*\{\}\s*\)\s*\}/.test(text);
+function checkMobileOverrideApplied(ts, root, violations) {
+  const app = namedFunction(ts, parseTsFile(ts, root, APP_REL), 'App');
+  const statements = app?.body?.statements ?? [];
+  const merge = constInitializer(ts, statements, 'effectiveCapabilities');
+  const returned = singleReturn(ts, app?.body);
+  const providers = [];
+  if (returned) visitAst(ts, returned, node => {
+    if (ts.isJsxOpeningElement(node) && matchesExpression(ts, node.tagName, 'GuiCapabilitiesProvider')) providers.push(node);
+  });
+  const applied = matchesExpression(ts, merge, `useMemo<GuiCapabilities | undefined>(() =>
+    connectedCapabilities === undefined ? capabilities : Object.freeze({ ...connectedCapabilities, ...(capabilities ?? {}) }),
+    [capabilities, connectedCapabilities])`)
+    && providers.length === 1
+    && matchesExpression(ts, jsxAttribute(ts, providers[0], 'value'), 'effectiveCapabilities')
+    && providers[0].parent.children.some(child => ts.isJsxSelfClosingElement(child) && matchesExpression(ts, child.tagName, 'AppShell'));
   if (!applied) {
-    addViolation(
-      violations,
-      APP_REL,
-      'mobile-override-not-applied',
-      'App.tsx must spread the composition capabilities (the mobile projection) after createConnectedGuiCapabilities so the read-only account port wins',
-    );
+    addViolation(violations, APP_REL, 'mobile-override-not-applied',
+      'App must apply the mobile override after the connected capabilities and give the merged value to the provider wrapping AppShell');
   }
   return applied;
 }
 
-/** True only when no first-run wizard can exist: no capability names it and no route or route module offers it. */
 export function firstRunWizardRetired(ts, root) {
   const caps = parseTsFile(ts, root, CAPABILITIES_REL);
   const routes = parseTsFile(ts, root, GUI_ROUTES_REL);
@@ -399,170 +406,46 @@ export function checkConnectionTs(ts, root, violations) {
     addViolation(violations, rel, 'missing-file', `missing ${rel}`);
     return false;
   }
-  const factory = sf.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'createBackendConnection');
-  const statements = factory?.body?.statements ?? [];
-  const local = name => statements.filter(ts.isVariableStatement)
-    .flatMap(stmt => [...stmt.declarationList.declarations])
-    .find(decl => ts.isIdentifier(decl.name) && decl.name.text === name)?.initializer;
-  const compact = node => node?.getText(sf).replace(/\s/g, '') ?? '';
-  const invokingClient = local('client');
-  const clientArgs = invokingClient && ts.isCallExpression(invokingClient) && compact(invokingClient.expression) === 'createGeneratedClient'
-    ? invokingClient.arguments[0] : null;
-  const invoke = clientArgs && ts.isObjectLiteralExpression(clientArgs)
-    ? clientArgs.properties.find(prop => ts.isMethodDeclaration(prop) && propertyNameText(ts, prop.name) === 'invoke')
-    : null;
-  const invokeStatements = invoke?.body?.statements ?? [];
-  const accessIndex = invokeStatements.findIndex(stmt => compact(stmt) === 'constavailability=methodAccess(method,params);');
-  const check = invokeStatements[accessIndex + 1];
-  const refusal = check && ts.isIfStatement(check) && compact(check.expression) === '!availability.available'
-    && ts.isBlock(check.thenStatement) ? check.thenStatement.statements[0] : null;
-  const appendDiagnostic = refusal && ts.isThrowStatement(refusal) && ts.isNewExpression(refusal.expression)
-    && compact(refusal.expression.expression) === 'TransportError' ? refusal.expression.arguments?.[3] : null;
-  const beforeDispatch = accessIndex >= 0 && accessIndex + 3 === invokeStatements.length
-    && /^returntransport\.invoke<TResult>\(method,params,/.test(compact(invokeStatements[accessIndex + 2]));
-  const readsDescriptorMethods = statements.some(stmt => ts.isIfStatement(stmt)
-    && compact(stmt.expression) === 'descriptor.methods!==undefined'
-    && /\bmethods=Object\.freeze\(descriptor\.methods\.map\(/.test(stmt.thenStatement.getText(sf).replace(/\s/g, '')));
-  const methodStatus = compact(local('methodStatus'));
-  const methodAccess = compact(local('methodAccess'));
-  const failClosed = readsDescriptorMethods
-    && methodStatus.includes('constdeclared=methods.find((entry)=>entry.name===method);if(declared===undefined){returnObject.freeze({available:false,')
-    && methodStatus.includes('if(!declared.callable){returnObject.freeze({available:false,')
-    && methodAccess.includes('constcatalogStatus=methodStatus(method);if(!catalogStatus.available||verifiedWrites===null)returncatalogStatus;')
-    && beforeDispatch && appendDiagnostic && ts.isObjectLiteralExpression(appendDiagnostic)
-    && appendDiagnostic.properties.some(prop => ts.isPropertyAssignment(prop)
-      && propertyNameText(ts, prop.name) === 'dispatch' && stringLiteralText(ts, prop.initializer) === 'not-dispatched');
+  const failClosed = connectionHasCatalogBoundary(ts, sf);
   if (!failClosed) {
-    addViolation(
-      violations,
-      rel,
-      'connection-not-fail-closed',
-      'gui/src/app/backend/connection.ts must gate invoke against descriptor.methods with fail-closed not-dispatched refusal',
-    );
+    addViolation(violations, rel, 'connection-not-fail-closed',
+      'connection.ts must return the generated client whose invoke checks catalog and verified writes before transport dispatch');
   }
   return failClosed;
 }
 
-const HIDDEN_PAGE_RULES = [
-  {
-    id: 'shell',
-    rel: SHELL_REL,
-    patterns: [
-      /if\s*\(\s*!shown\s*\)\s*hidden\.add\(\s*page\b/,
-      /can\(\s*committedRoute\.page\s*\)\s*\?\s*committedRoute\s*:\s*pageRoute\(\s*fallbackPage\s*\)/,
-      /methodAccess\s*!==\s*undefined\s*&&\s*accessRefusal\(\s*methodAccess\s*,\s*method\s*\)\s*===\s*null/,
-    ],
-  },
-  {
-    id: 'contacts',
-    rel: ORG_ROUTES_REL,
-    patterns: [
-      /\bcontacts:\s*\(\s*\{\s*capabilities\s*,\s*ports\s*\}\s*\)\s*=>\s*capabilities\.agents\?\.list\s*!==\s*undefined\s*\|\|\s*ports\?\.users\s*!==\s*undefined\s*,/,
-      /\busers:\s*createContactUsersPort\(\s*input\.client\s*,\s*input\.methodAccess\s*\)/,
-    ],
-  },
-  {
-    id: 'contacts',
-    rel: CONTACT_USERS_REL,
-    patterns: [/accessRefusal\(\s*methodAccess\s*,\s*'identity\.users\.list'\s*\)\s*!==\s*null\s*\)\s*\{\s*return\s+undefined\s*;/],
-  },
-  {
-    id: 'connections',
-    rel: DEVICE_ROUTES_REL,
-    patterns: [
-      /\bplatforms:\s*ctx\.canCall\(\s*'adapter\.list'\s*\)/,
-      /section\s*!==\s*'overview'\s*&&\s*sectionsOf\(\s*ctx\s*,\s*ports\s*\)\[\s*section\s*\]\s*\?\s*section\s*:\s*null/,
-    ],
-  },
-  {
-    id: 'org',
-    rel: ORG_ROUTES_REL,
-    patterns: [
-      /\borg:\s*useOrgAvailable\s*,/,
-      /'org-manage':\s*useOrgAvailable\s*,/,
-      /useOrgDomain\(\)\.snapshot\.status\s*!==\s*'unwired'/,
-    ],
-  },
-  {
-    id: 'org',
-    rel: SHELL_REL,
-    patterns: [/capabilities\.orgSource\s*\?\?\s*UNWIRED_SOURCE/],
-  },
-];
-
-function checkHiddenPages(ts, root, violations) {
-  for (const rule of HIDDEN_PAGE_RULES) {
-    const full = join(root, rule.rel);
-    if (!existsSync(full)) {
-      addViolation(violations, rule.rel, 'missing-file', `missing ${rule.rel}`);
-      continue;
-    }
-    const text = readFileSync(full, 'utf8');
-    if (!rule.patterns.every(pattern => pattern.test(text))) {
-      addViolation(
-        violations,
-        rule.rel,
-        'missing-hidden-page-guard',
-        `${rule.rel} must keep PC-only page ${rule.id} hidden when its capability or method is absent`,
-        { page: rule.id },
-      );
-    }
-  }
-  if (!firstRunWizardRetired(ts, root) && !firstRunPageGuarded(ts, root)) {
-    addViolation(
-      violations,
-      ROUTE_MODULE_DIR_REL,
-      'missing-hidden-page-guard',
-      'a first-run page exists again, so a route module must declare available[\'first-run\'] to hide it',
-      { page: 'first-run' },
-    );
-  }
-}
-
-function firstRunPageGuarded(ts, root) {
-  const moduleDir = join(root, ROUTE_MODULE_DIR_REL);
-  if (!existsSync(moduleDir)) return false;
-  let guarded = false;
-  for (const name of readdirSync(moduleDir).filter(entry => /\.tsx?$/.test(entry))) {
-    const sf = parseTsFile(ts, root, `${ROUTE_MODULE_DIR_REL}/${name}`);
-    if (!sf) continue;
-    visitAst(ts, sf, node => {
-      if (!ts.isPropertyAssignment(node) || propertyNameText(ts, node.name) !== 'available') return;
-      const obj = unwrapParensAndFreeze(ts, node.initializer);
-      if (!obj || !ts.isObjectLiteralExpression(obj)) return;
-      if (obj.properties.some(prop => ts.isPropertyAssignment(prop)
-        && propertyNameText(ts, prop.name) === 'first-run'
-        && /^\(\s*\{\s*capabilities\s*\}\s*\)\s*=>\s*capabilities\.firstRunWizardEnabled\s*===\s*true$/.test(prop.initializer.getText(sf)))) {
-        guarded = true;
-      }
-    });
-  }
-  return guarded;
-}
-
 function gatedByAccess(ts, node, method) {
-  let child = node;
-  let current = node.parent;
-  while (current) {
-    if (ts.isConditionalExpression(current) && current.whenTrue === child) {
-      const cond = unwrapParensAndFreeze(ts, current.condition);
-      if (
-        cond
-        && ts.isBinaryExpression(cond)
-        && cond.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
-        && cond.right.kind === ts.SyntaxKind.NullKeyword
-        && ts.isCallExpression(cond.left)
-        && ts.isIdentifier(cond.left.expression)
-        && cond.left.expression.text === 'accessRefusal'
-        && stringLiteralText(ts, cond.left.arguments[1]) === method
-      ) {
-        return true;
-      }
-    }
-    child = current;
-    current = current.parent;
+  for (let child = node; child.parent; child = child.parent) {
+    const parent = child.parent;
+    if (ts.isConditionalExpression(parent) && parent.whenTrue === child
+      && matchesExpression(ts, parent.condition, `accessRefusal(capabilities.methodAccess, ${JSON.stringify(method)}) === null`)) return true;
   }
   return false;
+}
+
+function memberName(ts, access) {
+  if (ts.isPropertyAccessExpression(access)) return access.name.text;
+  if (ts.isElementAccessExpression(access)) return stringLiteralText(ts, access.argumentExpression);
+  return null;
+}
+
+function memberOf(ts, access, receiver) {
+  return (ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) && access.expression === receiver;
+}
+
+function isReaderBinding(ts, node) {
+  const binding = node.parent;
+  const declaration = binding.parent?.parent;
+  return ts.isBindingElement(binding) && binding.name === node && !binding.propertyName && !binding.initializer
+    && declaration && ts.isVariableDeclaration(declaration) && declaration.initializer
+    && matchesExpression(ts, declaration.initializer, 'capabilities');
+}
+
+function transparentParent(ts, expression) {
+  let node = expression;
+  while (node.parent && (ts.isParenthesizedExpression(node.parent) || ts.isNonNullExpression(node.parent)
+    || ts.isAsExpression(node.parent) || ts.isSatisfiesExpression(node.parent)) && node.parent.expression === node) node = node.parent;
+  return node;
 }
 
 function checkChatReader(ts, root, whitelist, violations) {
@@ -579,25 +462,25 @@ function checkChatReader(ts, root, whitelist, violations) {
   ]);
   let reads = 0;
   visitAst(ts, sf, node => {
-    if (
-      !ts.isCallExpression(node)
-      || !ts.isPropertyAccessExpression(node.expression)
-      || !ts.isIdentifier(node.expression.expression)
-      || node.expression.expression.text !== 'messageRead'
-    ) {
-      return;
+    if (ts.isIdentifier(node) && node.text === 'messageRead') {
+      if (isReaderBinding(ts, node)) return;
+      if (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) return;
+    } else if ((!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node))
+      || memberName(ts, node) !== 'messageRead') return;
+
+    const reader = transparentParent(ts, node);
+    const expression = reader.parent;
+    if (ts.isPrefixUnaryExpression(expression) && expression.operator === ts.SyntaxKind.ExclamationToken
+      && expression.parent && ts.isIfStatement(expression.parent) && expression.parent.expression === expression) return;
+    const member = memberOf(ts, expression, reader) ? memberName(ts, expression) : null;
+    const daemonMethod = readerMethods.get(member);
+    if (daemonMethod) {
+      reads += 1;
+      if (whitelist.has(daemonMethod) || gatedByAccess(ts, expression, daemonMethod)) return;
     }
-    reads += 1;
-    const methodName = node.expression.name.text;
-    const daemonMethod = readerMethods.get(methodName);
-    if (daemonMethod && (whitelist.has(daemonMethod) || gatedByAccess(ts, node, daemonMethod))) return;
-    addViolation(
-      violations,
-      rel,
-      'mobile-chat-disallowed-method',
-      `${rel} calls messageRead.${methodName}() without an accessRefusal(..., '${daemonMethod ?? '<unknown>'}') === null gate; it is outside MOBILE_WHITELIST`,
-      { method: methodName },
-    );
+    addViolation(violations, rel, 'mobile-chat-disallowed-method',
+      `messageRead.${member ?? '<opaque>'} needs an explicit port and a catalog guard for every method outside MOBILE_WHITELIST`,
+      { method: member });
   });
   if (reads === 0) {
     addViolation(violations, rel, 'mobile-chat-reader-unverified', `${rel} no longer reads through messageRead; retarget this check`);
@@ -610,13 +493,21 @@ function admitsMethod(ts, condition) {
   return stringLiteralText(ts, cond.arguments[0]);
 }
 
-function clientChains(ts, sf, node) {
+function clientChains(ts, node) {
   const chains = [];
   visitAst(ts, node, inner => {
-    if (ts.isCallExpression(inner) && ts.isPropertyAccessExpression(inner.expression)) {
-      const chain = inner.expression.getText(sf);
-      if (chain.startsWith('client.')) chains.push(chain);
+    if (!ts.isIdentifier(inner) || inner.text !== 'client') return;
+    if (ts.isPropertyAccessExpression(inner.parent) && inner.parent.name === inner) return;
+    const names = ['client'];
+    let receiver = transparentParent(ts, inner);
+    while (memberOf(ts, receiver.parent, receiver)) {
+      const name = memberName(ts, receiver.parent);
+      if (!name) break;
+      names.push(name);
+      receiver = transparentParent(ts, receiver.parent);
     }
+    chains.push(names.length > 1 && ts.isCallExpression(receiver.parent) && receiver.parent.expression === receiver
+      ? names.join('.') : '<opaque client reference>');
   });
   return chains;
 }
@@ -635,29 +526,15 @@ function checkDeviceApis(ts, root, whitelist, violations) {
     detail,
     { call },
   );
-  let factory = null;
-  visitAst(ts, sf, node => {
-    if (ts.isFunctionDeclaration(node) && node.name?.text === 'createDeviceApis') factory = node;
-  });
-  let admitsFailClosed = false;
+  const factory = namedFunction(ts, sf, 'createDeviceApis');
+  const statements = factory?.body?.statements ?? [];
+  const admitsFailClosed = matchesExpression(ts, constInitializer(ts, statements, 'admits'),
+    '(method: string) => accessRefusal(methodAccess, method) === null');
+  const restart = constInitializer(ts, statements, 'restart');
+  const returnedExpr = singleReturn(ts, factory?.body);
+  const returned = returnedExpr && unwrapParensAndFreeze(ts, returnedExpr);
   let statusGated = false;
-  const localFns = new Map();
-  let returned = null;
-  for (const stmt of factory?.body?.statements ?? []) {
-    if (ts.isVariableStatement(stmt)) {
-      for (const decl of stmt.declarationList.declarations) {
-        if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
-        if (decl.name.text === 'admits') {
-          admitsFailClosed = /^\(\s*method\s*:\s*string\s*\)\s*=>\s*accessRefusal\(\s*methodAccess\s*,\s*method\s*\)\s*===\s*null$/
-            .test(decl.initializer.getText(sf));
-        } else {
-          localFns.set(decl.name.text, clientChains(ts, sf, decl.initializer));
-        }
-      }
-    }
-    if (ts.isReturnStatement(stmt) && stmt.expression) returned = unwrapParensAndFreeze(ts, stmt.expression);
-  }
-  if (!returned || !ts.isObjectLiteralExpression(returned)) {
+  if (statements.length !== 3 || !restart || !returned || !ts.isObjectLiteralExpression(returned)) {
     addViolation(violations, rel, 'local-management-adapter-missing', 'createDeviceApis must return an object literal of admits()-gated ports');
     return;
   }
@@ -675,9 +552,10 @@ function checkDeviceApis(ts, root, whitelist, violations) {
     }
     const expected = `client.${method}`;
     for (const inner of port.properties) {
-      const chains = ts.isShorthandPropertyAssignment(inner)
-        ? (localFns.get(inner.name.text) ?? ['<opaque>'])
-        : clientChains(ts, sf, inner);
+      const source = ts.isShorthandPropertyAssignment(inner) && inner.name.text === 'restart' ? restart
+        : ts.isPropertyAssignment(inner) ? inner.initializer : null;
+      const chains = source ? clientChains(ts, source) : [];
+      if (chains.length === 0) disallowed(inner.getText(sf), 'each admitted device port must resolve to its explicit client method');
       for (const chain of chains) {
         if (chain !== expected) {
           disallowed(chain, `createDeviceApis calls ${chain} behind admits('${method}'); each port may call only ${expected}`);
@@ -696,8 +574,7 @@ function checkDeviceApis(ts, root, whitelist, violations) {
   }
 }
 
-export function checkAppShellAndMobilePages(ts, root, whitelist, violations) {
-  checkHiddenPages(ts, root, violations);
+export function checkMobileAdapters(ts, root, whitelist, violations) {
   checkChatReader(ts, root, whitelist, violations);
   checkDeviceApis(ts, root, whitelist, violations);
 }

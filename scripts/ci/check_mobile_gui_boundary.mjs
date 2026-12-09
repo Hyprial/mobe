@@ -42,7 +42,7 @@ import {
   ALLOWED_MOBILE_GATED_CAPABILITIES,
   SAFE_UNCONDITIONAL_CAPABILITIES,
   addViolation,
-  checkAppShellAndMobilePages,
+  checkMobileAdapters,
   checkConnectionTs,
   checkForbiddenTuiAttach,
   checkMainTsx,
@@ -54,6 +54,8 @@ import {
   unwrapParensAndFreeze,
   visitAst,
 } from './mobile_gui_ast_checks.mjs';
+import { checkHiddenPages } from './mobile_gui_hidden_pages.mjs';
+import { constInitializer, matchesExpression, ownReturns } from './mobile_gui_structure.mjs';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, '..', '..');
@@ -456,13 +458,12 @@ function checkCapabilitiesTsx(ts, root, whitelist, baseRef, catalogBounded, viol
   }
 
   const localGuards = new Map();
-  let clientFromConnection = false;
+  const clientFromConnection = matchesExpression(ts, constInitializer(ts, fnDecl.body.statements, 'client'), 'connection.client');
   for (const stmt of fnDecl.body.statements) {
     if (!ts.isVariableStatement(stmt)) continue;
     for (const decl of stmt.declarationList.declarations) {
       if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
       const name = decl.name.text;
-      if (name === CATALOG_BOUNDED_CAPABILITY) clientFromConnection = decl.initializer.getText(sf) === 'connection.client';
       if (ts.isConditionalExpression(decl.initializer)) {
         const cond = decl.initializer.condition;
         const whenTrueUndef = ts.isIdentifier(decl.initializer.whenTrue) && decl.initializer.whenTrue.text === 'undefined';
@@ -489,7 +490,13 @@ function checkCapabilitiesTsx(ts, root, whitelist, baseRef, catalogBounded, viol
     }
   }
 
-  const returnStmt = fnDecl.body.statements.find(stmt => ts.isReturnStatement(stmt));
+  const returns = ownReturns(ts, fnDecl.body);
+  const returnStmt = fnDecl.body.statements.at(-1);
+  if (returns.length !== 1 || returns[0] !== returnStmt) {
+    addViolation(violations, rel, 'unconditional-capability-on-mobile',
+      'createConnectedGuiCapabilities must expose client through one final capability object', { capability: 'client' });
+    return;
+  }
   const returnedObj = returnStmt?.expression ? unwrapParensAndFreeze(ts, returnStmt.expression) : null;
   if (!returnedObj || !ts.isObjectLiteralExpression(returnedObj)) {
     addViolation(violations, rel, 'missing-capabilities-return', 'createConnectedGuiCapabilities must return an object literal');
@@ -503,9 +510,7 @@ function checkCapabilitiesTsx(ts, root, whitelist, baseRef, catalogBounded, viol
       if (!key || SAFE_UNCONDITIONAL_CAPABILITIES.has(key)) continue;
       const isClient = key === CATALOG_BOUNDED_CAPABILITY;
       if (isClient) {
-        const fromConnection = ts.isShorthandPropertyAssignment(prop)
-          ? clientFromConnection : prop.initializer.getText(sf) === 'connection.client';
-        if (catalogBounded && fromConnection) continue;
+        if (catalogBounded && clientFromConnection && ts.isShorthandPropertyAssignment(prop)) continue;
       } else if (baseline?.has(key)) {
         matchedBaseline.add(key);
         continue;
@@ -604,14 +609,17 @@ export function runGuiBoundaryCheck({ root = REPO_ROOT, baseRef = null } = {}) {
   checkTauriMobileConfigs(resolvedRoot, violations);
 
   const ts = loadTypeScript(resolvedRoot);
-  checkMainTsx(ts, resolvedRoot, violations);
+  const mainPassesMobileProjection = checkMainTsx(ts, resolvedRoot, violations);
   const mobileShell = checkMobileShellTsx(ts, resolvedRoot, whitelist, violations);
   const mobileForwardsCatalog = mobileShell?.forwardsCatalog === true;
   const connectionFailClosed = checkConnectionTs(ts, resolvedRoot, violations) === true;
   const catalogBoundedClient = mobileForwardsCatalog && connectionFailClosed;
   checkCapabilitiesTsx(ts, resolvedRoot, whitelist, baseRef, catalogBoundedClient, violations);
-  checkAppShellAndMobilePages(ts, resolvedRoot, whitelist, violations);
-  checkMobileReachableComponents(ts, resolvedRoot, violations, { accountProjected: mobileShell?.accountProjected === true });
+  checkHiddenPages(ts, resolvedRoot, whitelist, violations);
+  checkMobileAdapters(ts, resolvedRoot, whitelist, violations);
+  checkMobileReachableComponents(ts, resolvedRoot, violations, {
+    accountProjected: mainPassesMobileProjection && mobileShell?.accountProjected === true,
+  });
   checkForbiddenTuiAttach(ts, resolvedRoot, violations);
 
   const mobileGuiMethods = [
