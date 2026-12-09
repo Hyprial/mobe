@@ -22,9 +22,10 @@
 4. 正文按模板：`Submitted-by`、动机、改动、验证、未测、`Skill-Impact`、必要时 `Contract-Impact`。
 5. Draft 推送后**立即**交 `cc-mobe-gui-review`（`agent:jjk:...:a.ssktujxifzhgpa2hs233oqlgga`）按完整 head 独立评审；**评审先于 CI**，不要等 CI 再送审。
 6. 评审通过后才跑/要求 CI；CI 跟 SHA，红了继续修并重审。
-7. 最终 head 评审通过 + 同 head CI 绿后 `gh pr ready`。
+7. 最终 head 评审通过 + 同 head CI 绿。
 8. PR 留言“可以合并”，写范围、评审 SHA、CI、缺口、未测、合并 base。
-9. owner/yaosh 手动合并；agent 不自合；合并后回填 merge SHA、Kanban、WIP doc。
+9. **留言后把 Draft 转为 Ready**（`gh pr ready`）；不要留着 Draft 等合并。
+10. owner/yaosh 手动合并；agent 不自合；合并后回填 merge SHA、Kanban、WIP doc。
 
 ## 2. 我们的范围
 
@@ -53,7 +54,7 @@
 | SLOT 1 / #1 | GUI01a playwright-cache | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b`（2026-12-09） |
 | SLOT 2 / #2 | GUI02 stable UID | #542 | Draft；评审 APPROVE @ `31b037497`；评审后 CI rerun 中 |
 | SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | Draft；已送评审 @ `eff0a353` |
-| 队列 #4 | GUI06a legacy 审计 | 待开 | SLOT 1 已空出，可开始 |
+| 队列 #4 | GUI06a legacy 审计 | #554 | Draft；已送评审 @ `92443da4` |
 | 队列 #5 | GUI06b legacy 删除 1–3 个 | 待开 | 审计获批后 |
 | 队列 #6 | GUI01b contract drift | 待开 | 需 Allen 确认归属 |
 | 队列 #7 | GUI04a ACC harness | 待开 | dev 可承载部分 |
@@ -127,7 +128,7 @@
 | GUI03 feed/通知 | `7a03db7f-0304-492f-b7ec-88f0cd9a551d` | maybe，待 Allen 定 base/归属 |
 | GUI04 ACC/declared-only | `c21ccbde-b96b-416f-87b9-b03478457956` | todo；04a 可做，04b 待 Allen 定 |
 | GUI05 wheel 冒烟 | `8c9f42b5-8ee3-4803-b0c2-86d59e11bce4` | SLOT 3，#552 Draft/评审中 |
-| GUI06 legacy 方法 | `f0e59e6d-9891-4e41-84cd-f09c0379a42f` | todo |
+| GUI06 legacy 方法 | `f0e59e6d-9891-4e41-84cd-f09c0379a42f` | doing，队列 #4；#554 审计 Draft/评审 |
 | GUI07 GUI unit CI | `4d98e84a-cc8a-4124-b1c2-c9e5f6bf4c04` | todo；等 #539/#542/GUI01b + P2 文案 + dev-agent-journey 归属 |
 
 ## 7. 当前进度
@@ -136,7 +137,8 @@
 |---|---|---|
 | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b` | 已回填 merge SHA；PR 留言/CI/评审均已记录 |
 | #542 | **Draft（WIP）**；评审 APPROVE @ `31b037497` | CI rerun 中；绿后 ready、合并留言、owner 合并 |
-| #552 | **Draft（WIP）**；已送评审 @ `eff0a353` | 评审 APPROVE 后跑 CI；绿后 ready、合并留言、owner 合并 |
+| #552 | **Draft（WIP）**；已送评审 @ `eff0a353` | 评审 APPROVE 后跑 CI；绿后留言“可以合并”，再转 Ready |
+| #554 | **Draft（WIP）**；审计文档，已送评审 @ `92443da4` | 评审 APPROVE 后跑 CI；绿后留言“可以合并”，再转 Ready |
 | #536 | 本 WIP doc，Draft；static 过，pytest 部分 pending | 本文更新；owner review |
 
 ## 8. 完成定义
