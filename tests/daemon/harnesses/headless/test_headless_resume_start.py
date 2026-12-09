@@ -12,6 +12,12 @@ Two gates, two codes, never the shape of any other failure:
   running under the name).
 
 Without ``sessionRef`` the default is unchanged: a fresh session.
+
+Credential-method retirement (2026-12-09): a member bound to a logical model
+resumes from its binding root, so the read-only preflight and the
+private-root case bind the agent and save the stopped row a bound run leaves;
+the private-root case replaces the agent-home P2 root case, which a bound
+member no longer reads.
 """
 
 from __future__ import annotations
@@ -21,9 +27,6 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.domain.cells.kinds.agent.runtime.context import (
-    resolve_agent_runtime_context,
-)
 from mobe.core.app.application import DaemonRequestError
 from mobe.core.app.composition.cells import close_cell_runtime
 from mobe.core.engine.transfer.archive.session_files import (
@@ -31,7 +34,7 @@ from mobe.core.engine.transfer.archive.session_files import (
     pi_session_dir_name,
 )
 from tests.integration.transfer.lifecycle.daemon_support import _application, _StubLauncher
-from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
+from tests.support.model_binding import create_bound, save_session, session_root
 
 NODE = "server"
 CWD = "/work"
@@ -135,17 +138,11 @@ def test_a_found_session_is_resumed_and_reported(make_app, home: Path) -> None:
 def test_resume_preflight_is_read_only(make_app, home: Path) -> None:
     launcher = _StubLauncher()
     app = make_app(NODE, launcher)
-    app.handle(
-        "agent.create",
-        {
-            "name": "wk",
-            "harness": "pi",
-            "runtime": "headless",
-            "cwd": CWD,
-        },
-    )
+    create_bound(app, "wk", harness="pi", runtime="headless", cwd=CWD)
+    save_session(app, "wk", "session-1", cwd=CWD)
     before = app.agents.require("wk")
-    transcript_dir = home.parent / "agents" / "wk" / "state" / "pi"
+    rows = app.desired_state.load().harnesses
+    transcript_dir = session_root(app, "wk") / "sessions"
     transcript_dir.mkdir(parents=True)
     transcript_dir.chmod(0o700)
     (transcript_dir / "2026-10-06T00-00-00-000Z_session-1.jsonl").write_text(
@@ -174,7 +171,7 @@ def test_resume_preflight_is_read_only(make_app, home: Path) -> None:
     }
     assert app.agents.require("wk") == before
     assert launcher.started == []
-    assert app.desired_state.load().harnesses == ()
+    assert app.desired_state.load().harnesses == rows
 
 
 def test_a_missing_pi_session_is_refused_before_anything_starts(
@@ -210,33 +207,20 @@ def test_the_pre_check_reads_pi_agent_dir_like_pi_does(
 
 
 @pytest.mark.parametrize("harness", ["claude", "codex", "pi"])
-def test_p2_resume_reads_the_authorized_session_root_not_host_home(
-    make_app, home: Path, tmp_path: Path, harness: str
+def test_bound_resume_reads_the_binding_root_not_host_home(
+    make_app, home: Path, harness: str
 ) -> None:
-    config = tmp_path / f"{harness}-config"
-    config.mkdir()
+    """The transcript exists only in the member's binding root, never in HOME."""
+
     launcher = _StubLauncher()
     app = make_app(NODE, launcher)
-    app.agents.create(
-        "wk",
-        cwd=CWD,
-        config={
-            "sources": [{"path": str(config), "required": True}],
-            "discovery": "explicit-only",
-        },
-    )
-    context = resolve_agent_runtime_context(
-        registry=app._agent_registry,
-        agent_name="wk",
-        harness=harness,
-        cwd=CWD,
-        tool_profile=TEST_TOOL_PROFILE,
-    )
-    assert context is not None
-    session_ref = "p2-session"
+    create_bound(app, "wk", harness=harness, cwd=CWD)
+    session_ref = "bound-session"
+    save_session(app, "wk", session_ref, harness=harness, cwd=CWD)
+    root = session_root(app, "wk", harness=harness)
     if harness == "claude":
         transcript = (
-            context.roots.session_root
+            root / "claude" / "projects"
             / claude_project_dir_name(CWD)
             / f"{session_ref}.jsonl"
         )
@@ -244,7 +228,7 @@ def test_p2_resume_reads_the_authorized_session_root_not_host_home(
         transcript.write_text("{}\n", encoding="utf-8")
     elif harness == "codex":
         transcript = (
-            context.roots.session_root
+            root / "sessions"
             / "2026"
             / "09"
             / "24"
@@ -254,9 +238,10 @@ def test_p2_resume_reads_the_authorized_session_root_not_host_home(
         transcript.write_text('{"type":"session_meta"}\n', encoding="utf-8")
     else:
         transcript = (
-            context.roots.session_root
+            root / "sessions"
             / f"2026-09-24T00-00-00-000Z_{session_ref}.jsonl"
         )
+        transcript.parent.mkdir(parents=True, exist_ok=True)
         transcript.write_text(
             json.dumps({"type": "session", "id": session_ref}) + "\n",
             encoding="utf-8",

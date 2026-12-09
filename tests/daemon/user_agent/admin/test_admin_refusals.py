@@ -314,9 +314,7 @@ def _attempts(target: str) -> dict[str, dict[str, object]]:
     return {
         "agent.model.configure": {"name": target, "operationId": "example-operation",
             "expectedBindingRevision": 0, "expectedCellRevision": 1,
-            "configuration": {"authKind": "connection", "harness": "pi", "mode": "headless",
-                              "model": "example-model", "connectionRef": "example-connection",
-                              "configRevision": 1}},
+            "configuration": {"harness": "pi", "mode": "headless", "model": "example-model"}},
         "agent.model.cancel": {"name": target, "operationId": "example-operation",
                                "expectedBindingRevision": 0},
         "agent.attach": {"name": target},
