@@ -86,7 +86,7 @@ def test_a_renewal_keeps_the_recipients_entry_and_updates_its_key(world: World, 
         manager.close(2.0)
 
 
-def test_recipient_returning_after_cleanup_withdraws_only_the_old_source(world: World) -> None:
+def test_recipient_returning_after_cleanup_withdraws_only_the_old_source(world: World, actor_host) -> None:
     grants = world.grants()
     shared = dict(org=ORG, port=PORT, device="@members", name="shared")
     unaffected = grants.grant(**shared)["grant"]["grantId"]
@@ -109,3 +109,12 @@ def test_recipient_returning_after_cleanup_withdraws_only_the_old_source(world: 
     restarted.refresh()
     assert not (bob / "secrets" / "providers" / f"{entry}.json").exists()
     assert {row.name for row in restarted.entries()} == {"shared"}
+    withdrawn = world.recorder.of("service.grant.withdrawn")
+    assert [(row["grantId"], row["reason"]) for row in withdrawn] == [(old, "grant-removed")]
+    manager, controller = world.manager(restarted, actor_host)
+    try:
+        connected = manager.handle("service.connect", {"name": "shared"})
+        assert connected["service"]["state"] == "listening"
+        assert controller.calls[0][0] == "map"
+    finally:
+        manager.close(2.0)
