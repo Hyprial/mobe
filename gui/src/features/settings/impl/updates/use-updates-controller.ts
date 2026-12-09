@@ -1,0 +1,62 @@
+/**
+ * Decision record (GUI rework P4 layer B, 2026-12-09; P4-plan §1.8):
+ * - Each block reads on mount and on its own 刷新, keeping the latest-answer rule of useUpgradeStatus.
+ * - autoupdate.status not-ready codes (HTTP_NOT_READY, DAEMON_NOT_READY, DAEMON_RESTORING) are not-ready, an unknown
+ *   dispatch is unknown, anything else failed; the step and history reads distinguish only unknown and failed.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ClientError } from '../../../../client';
+import type { DeviceApis } from '../api/device-apis';
+import { toUpdatesViewModel, type Loaded, type UpdatesActions, type UpdatesViewModel } from './updates-view-model';
+
+const NOT_READY = new Set(['HTTP_NOT_READY', 'DAEMON_NOT_READY', 'DAEMON_RESTORING']);
+
+function failureKind(error: unknown, notReady: boolean): 'failed' | 'unknown' | 'not-ready' {
+  if (!(error instanceof ClientError)) return 'failed';
+  if (notReady && NOT_READY.has(error.code)) return 'not-ready';
+  return error.dispatch === 'unknown' ? 'unknown' : 'failed';
+}
+
+function useBlock<T>(read: ((signal?: AbortSignal) => Promise<T>) | undefined, notReady: boolean) {
+  const [state, setState] = useState<Loaded<T> | null>(read ? { kind: 'loading' } : null);
+  const generation = useRef(0);
+  const pending = useRef<AbortController | null>(null);
+  const refresh = useCallback(async () => {
+    if (!read) return;
+    const current = ++generation.current;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setState({ kind: 'loading' });
+    try {
+      const value = await read(controller.signal);
+      if (current === generation.current && !controller.signal.aborted) setState({ kind: 'ready', value });
+    } catch (error) {
+      if (current === generation.current && !controller.signal.aborted) setState({ kind: failureKind(error, notReady) });
+    }
+  }, [read, notReady]);
+  useEffect(() => {
+    void refresh();
+    return () => {
+      ++generation.current;
+      pending.current?.abort();
+    };
+  }, [refresh]);
+  return { state, refresh };
+}
+
+export function useUpdatesController(
+  apis: DeviceApis,
+): { readonly model: UpdatesViewModel; readonly actions: UpdatesActions } {
+  const autoupdate = useBlock(apis.autoupdate, true);
+  const steps = useBlock(apis.steps, false);
+  const history = useBlock(apis.history, false);
+  return {
+    model: toUpdatesViewModel({ autoupdate: autoupdate.state, steps: steps.state, history: history.state }),
+    actions: {
+      onRefreshAutoupdate: () => void autoupdate.refresh(),
+      onRefreshSteps: () => void steps.refresh(),
+      onRefreshHistory: () => void history.refresh(),
+    },
+  };
+}
