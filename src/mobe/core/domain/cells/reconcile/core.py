@@ -65,6 +65,11 @@ the slot ``edit_refused`` (the binding refusal, also shown as
 that member other than another refusal clears the mark; a ``noop`` (the
 edit reverted) restores admission when nothing else holds it.  Completions
 that would re-admit the member keep it closed while the mark stands.
+
+Decision notes (coordinator ruling A, 2026-12-09): a member whose last error
+is a binding refusal (an intent mismatch or a binding operation still in
+progress) awaits its facts like a member failed on missing facts, so a
+re-read of the revision already applied acts on it once the binding settles.
 """
 
 from __future__ import annotations
@@ -75,6 +80,7 @@ from dataclasses import dataclass, field
 from mobe.core.domain.cells.model import Cell
 
 from .effects import (
+    BINDING_REFUSALS,
     DesiredMemberSpec,
     LocalMemberFactsPort,
     MemberEffectAction,
@@ -453,7 +459,8 @@ class _CellReconcileCore:
         return frozenset(
             name
             for name, slot in self.members.items()
-            if slot.phase is ReconcileMemberPhase.FAILED
+            if slot.last_error in BINDING_REFUSALS
+            or slot.phase is ReconcileMemberPhase.FAILED
             and (slot.last_error or "").startswith(MISSING_FACTS_PREFIX)
         )
 

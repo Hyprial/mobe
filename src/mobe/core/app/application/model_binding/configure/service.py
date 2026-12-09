@@ -2,6 +2,13 @@
 
 Saving configuration does not start a process or send a model request. Runtime
 authorization is rechecked by the common launch authority on every launch.
+
+Coordinator ruling A (2026-12-09): the cell intent is written before the
+binding finalises, so reconcile holds the member while the operation is in
+progress.  A configure or cancel, whatever its outcome, then re-reads the
+agent's cell once through the reconcile coordinator's existing ``on_index``;
+no new trigger channel and no change to the two-phase order.  The re-read
+never fails the request: the binding outcome is already durable.
 """
 
 from mobe.error import codes
@@ -104,6 +111,27 @@ def report(coordinator, operation_id=None, result=None):
     }
 
 
+def reread_cell(app, cell_id):
+    """Ask the reconcile coordinator to read *cell_id* again; never raises."""
+    runtime = getattr(app, "_cell_runtime", None)
+    reconcile = getattr(app, "_cell_reconcile_coordinator", None)
+    barrier = getattr(app, "_cell_reconcile_barrier", None)
+    if runtime is None or reconcile is None or not getattr(barrier, "is_open", True):
+        return
+    try:
+        cell = runtime.lookup(cell_id)
+        if cell is not None:
+            reconcile.on_index((cell,))
+    except Exception as error:  # noqa: BLE001 - the binding outcome is already durable
+        log = getattr(app, "_log", None)
+        if callable(log):
+            try:
+                log("warn", "cells", "cell.model_binding_reread_failed", cellId=cell_id,
+                    errorType=type(error).__name__)
+            except Exception:  # noqa: BLE001 - logging never fails the request
+                pass
+
+
 def handle(app, method, params):
     try:
         coordinator, _gateway = gateway_binding(app, params, supports=launchable)
@@ -113,13 +141,16 @@ def handle(app, method, params):
         if method == "status":
             return report(coordinator, operation_id)
         expected = integer(params["expectedBindingRevision"])
-        if method == "cancel":
-            result = coordinator.cancel(operation_id, expected)
-        else:
-            result = coordinator.configure_selection(
-                operation_id, expected, integer(params["expectedCellRevision"]), params["configuration"],
-                operation_limit=operation_limit(app.mobe_home),
-            )
+        try:
+            if method == "cancel":
+                result = coordinator.cancel(operation_id, expected)
+            else:
+                result = coordinator.configure_selection(
+                    operation_id, expected, integer(params["expectedCellRevision"]), params["configuration"],
+                    operation_limit=operation_limit(app.mobe_home),
+                )
+        finally:
+            reread_cell(app, coordinator.cell.cell_id)
         return report(coordinator, result=result)
     except ModelBindingError as error:
         refuse(error.code, error.reason, error.phase)

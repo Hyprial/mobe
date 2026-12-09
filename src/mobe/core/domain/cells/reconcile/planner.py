@@ -54,6 +54,14 @@ Decision notes (cell model slice I6-2, plan §H.2, CONTRACT-OC0-v4 §4.2 #3):
   and recovers.  A member that is not live (or whose stop custody failed)
   keeps the ``fail-missing-facts`` path, and every other missing local fact
   still stops the member as before.
+- Coordinator ruling A (2026-12-09): a binding operation still in progress
+  (``MODEL_CONFIGURATION_INCOMPLETE`` + ``operation-in-progress``, the window
+  between the cell intent write and the binding's finalisation) is refused
+  the same way.  A member held by either binding refusal, like a member
+  failed on missing facts, awaits its facts, so a re-read of the revision
+  already applied plans it again: once the binding settles it restarts on
+  the new model, returns to the old binding after a cancel, or, if it was
+  not live, starts.
 """
 
 from __future__ import annotations
@@ -69,7 +77,7 @@ from mobe.core.domain.cells.model import Cell
 from mobe.core.domain.cells.structure import parse_structure
 
 from .effects import (
-    REASON_BINDING_INTENT_MISMATCH,
+    BINDING_REFUSALS,
     DesiredMemberSpec,
     LocalMemberFactsPort,
     MemberEffectAction,
@@ -169,7 +177,8 @@ def _digest_of(cell: Cell) -> str:
 
 def _awaits_local_facts(current_members: Mapping[str, MemberRuntimeRecord]) -> bool:
     return any(
-        record.phase is ReconcileMemberPhase.FAILED
+        record.last_error in BINDING_REFUSALS
+        or record.phase is ReconcileMemberPhase.FAILED
         and (record.last_error or "").startswith(MISSING_FACTS_PREFIX)
         for record in current_members.values()
     )
@@ -315,7 +324,7 @@ def plan_cell_reconcile(
             missing_facts_problem = True
             current = current_members.get(doc_member.name)
             refused = (
-                error_reason == REASON_BINDING_INTENT_MISMATCH
+                error_reason in BINDING_REFUSALS
                 and current is not None
                 and not current.stop_failed
                 and _needs_stop(current)

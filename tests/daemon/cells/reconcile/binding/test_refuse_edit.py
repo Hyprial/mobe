@@ -5,11 +5,19 @@ binding is refused: no stop, no ensure, the member stops admitting work, the
 cell is DEGRADED with the binding refusal, and reverting the edit recovers.
 A member that is not live keeps ``fail-missing-facts``, and any other missing
 local fact still stops a live member.
+
+Coordinator ruling A (2026-12-09): a binding operation still in progress
+(``MODEL_CONFIGURATION_INCOMPLETE`` + ``operation-in-progress``) is refused
+the same way, and a re-read of the same revision after the binding settles
+acts on the held member: a finalised new model restarts it, a cancelled
+operation returns it to the old binding, and a member that was not live
+starts only then.
 """
 
 from __future__ import annotations
 
 from mobe.core.domain.cells.reconcile import (
+    REASON_BINDING_IN_PROGRESS,
     REASON_BINDING_INTENT_MISMATCH,
     CellReconcileCoordinator,
     CellReconcileState,
@@ -34,8 +42,11 @@ class _Facts(DictLocalMemberFacts):
         self.agent_id = agent_id
         self.cwd: str | None = "/tmp/work"
         self.model = _MODEL
+        self.binding_error: str | None = None
 
     def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None:
+        if self.binding_error is not None:
+            return LocalMemberLaunchFacts(agent_id, member, binding_error=self.binding_error)
         return LocalMemberLaunchFacts(
             agent_id=agent_id,
             member=member,
@@ -160,3 +171,59 @@ def test_a_real_missing_fact_still_stops_a_live_member() -> None:
     assert [intent.action for intent in effects.intents] == [MemberEffectAction.STOP]
     assert snapshot.state is CellReconcileState.DEGRADED
     assert (snapshot.members[0].last_error or "").startswith("missing-local-facts")
+
+
+def _hold(model: str) -> tuple[str, _Facts, _RecordingEffects, CellReconcileCoordinator]:
+    aid, facts, effects, coordinator = _ready()
+    facts.binding_error = REASON_BINDING_IN_PROGRESS
+    held = coordinator.reconcile_cell(_cell(aid, model=model, revision=2))
+    assert held is not None and effects.intents == []
+    assert held.state is CellReconcileState.DEGRADED
+    assert held.members[0].running is True
+    assert held.members[0].last_error == REASON_BINDING_IN_PROGRESS
+    assert held.admitting_members == frozenset()
+    return aid, facts, effects, coordinator
+
+
+def test_a_finalised_binding_restarts_the_held_member_with_its_new_model() -> None:
+    aid, facts, effects, coordinator = _hold("group/other")
+    facts.binding_error = None
+    facts.model = "group/other"
+
+    coordinator.on_index((_cell(aid, model="group/other", revision=2),))
+
+    assert effects.intents, "the re-read after finalisation must restart the held member"
+    assert effects.intents[0].action is MemberEffectAction.STOP
+    assert effects.intents[0].spec is not None and effects.intents[0].spec.model == "group/other"
+
+
+def test_a_cancelled_binding_returns_the_held_member_to_its_old_model() -> None:
+    aid, facts, effects, coordinator = _hold("group/other")
+    coordinator.reconcile_cell(_cell(aid, model=_MODEL, revision=3))
+    assert effects.intents == []
+    facts.binding_error = None
+
+    coordinator.on_index((_cell(aid, model=_MODEL, revision=3),))
+
+    snapshot = coordinator.snapshot(_cell(aid, model=_MODEL, revision=3).cell_id)
+    assert snapshot is not None and effects.intents == []
+    assert snapshot.state is CellReconcileState.ACTIVE
+    assert snapshot.members[0].running is True and snapshot.members[0].last_error is None
+    assert snapshot.admitting_members == frozenset({"w1"})
+
+
+def test_a_member_that_is_not_live_starts_only_after_its_binding_settles() -> None:
+    aid = _agent_id()
+    facts = _Facts(aid)
+    facts.binding_error = REASON_BINDING_IN_PROGRESS
+    effects = _RecordingEffects()
+    coordinator = CellReconcileCoordinator(facts_port=facts, effects_port=effects)
+
+    waiting = coordinator.reconcile_cell(_cell(aid, model=_MODEL, revision=1))
+    assert waiting is not None and effects.intents == []
+    assert waiting.members[0].phase is ReconcileMemberPhase.FAILED
+    facts.binding_error = None
+
+    coordinator.on_index((_cell(aid, model=_MODEL, revision=1),))
+
+    assert [intent.action for intent in effects.intents] == [MemberEffectAction.ENSURE]

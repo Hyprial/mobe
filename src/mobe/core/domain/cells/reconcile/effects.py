@@ -75,6 +75,8 @@ from .policy import (
 CUSTODY_DAEMON = "daemon"
 CUSTODY_EXTERNAL = "external"
 REASON_BINDING_INTENT_MISMATCH = "MODEL_CONFIGURATION_CONFLICT: bind/cell-intent-mismatch"
+REASON_BINDING_IN_PROGRESS = "MODEL_CONFIGURATION_INCOMPLETE: bind/operation-in-progress"
+BINDING_REFUSALS = frozenset({REASON_BINDING_INTENT_MISMATCH, REASON_BINDING_IN_PROGRESS})
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -377,7 +379,9 @@ __all__ = [
     "MemberEffectCompletion",
     "MemberEffectIntent",
     "MemberEffectPort",
+    "BINDING_REFUSALS",
     "REASON_BINDING_INTENT_MISMATCH",
+    "REASON_BINDING_IN_PROGRESS",
     "ReconcileFence",
     "ReconcileMemberKey",
     "compute_member_config_digest",

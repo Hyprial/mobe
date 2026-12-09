@@ -3104,3 +3104,21 @@
 - 规避：单次失败时重跑该测试，并与基线的复现率对照，不直接判为回归。
 - 决定：不修，待观察（2026-12-08）。再出现时保留完整的 `-v` 输出与失败轮次。
 - 负责人：org-cell 线。
+
+## KP-390 已定稿绑定的模型变更，新进程握手失败后不回退旧模型：agent 停下并报 `bind/revision-mismatch`
+
+- 现象：用 `agent.model.configure` 改模型、绑定定稿后，成员原地重启到新模型；新进程握手失败（例如确认的策略摘要不一致）时，
+  回滚按旧 spec 重启，被启动准入以 `MODEL_CONFIGURATION_CONFLICT: bind/revision-mismatch` 拒绝。结果 agent 没有
+  harness 行、成员 `FAILED`、cell `DEGRADED`，`last_error` 形如
+  `…acknowledged a different policy digest; rollback failed: MODEL_CONFIGURATION_CONFLICT: bind/revision-mismatch`。
+  快照不把旧 spec 报成在跑（`running` 为假、`active_digest` 为空）。
+- 与旧行为的差异：退役前改模型是改 cell 文档里的 `model`，握手失败后回滚到旧 spec，进程保持运行；现在 agent 停下。
+- 原因：provider 退役后模型变更改走两阶段绑定（先写 cell 意图，再定稿绑定）。定稿后旧绑定 revision 已被取代，
+  按它启动会被准入拒绝；回滚改用当前绑定会在持续故障下照样失败，且快照会谎报旧 spec 在跑；把绑定本身回滚到
+  旧 revision 是新机制。三者都不采用。
+- 影响：握手失败的模型变更会让 agent 停下，直到用户处理。
+- 规避与恢复：用 `mobe agent model configure` 改回旧模型，或排除故障后 `mobe agent start`。迁移指南
+  `docs/guides/migration-provider-magpie.md` 的「改模型」一节写了同样的步骤。
+- 钉住测试：`tests/daemon/application/actors/harness_args_lifecycle/test_policy_reconcile_real_manager.py::test_a_bound_model_change_failing_its_handshake_stops_and_reports_instead_of_rolling_back`。
+- 决定：接受，不修（协调者裁定，2026-12-09）。随 provider 退役 PR 进 dev。
+- 负责人：agent-provider-retirement 线。

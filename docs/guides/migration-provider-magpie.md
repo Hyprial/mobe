@@ -66,6 +66,18 @@ C2 按设计第 21 条删除：mobe 不再管理 worker 访问上游的代理。
 2. 读取 `ps`、`ping` 中 `workerProxy` 块，或按 `WORKER_PROXY_*` 错误码分支的脚本：删掉这部分。
 3. 模型请求需要经代理出网时，把代理放进 Magpie 网关进程的运行环境；mobe 没有对应的设置。
 
+## 改模型
+
+成员的模型只来自它的逻辑模型绑定，改模型用 `mobe agent model configure`（先 `mobe agent model status`
+读出 `--binding-revision` 与 `--cell-revision`）；直接改 cell 文档里的 `model` 而绑定不跟着改，会被拒绝，
+成员保持运行但不收新任务。
+
+- 绑定定稿后，运行中的成员原地重启到新模型。定稿失败时成员同样保持运行、不收新任务；
+  用 `mobe agent model cancel` 取消该操作后，成员回到旧绑定继续收任务。
+- 新进程握手失败时不再回退到旧模型（KP-390）：旧绑定已被取代，agent 停下，`last_error` 同时写明握手失败原因与
+  `MODEL_CONFIGURATION_CONFLICT: bind/revision-mismatch`。用 `mobe agent model configure` 改回旧模型，
+  或排除故障后 `mobe agent start`。
+
 ## 已知限制
 
 - 订阅登录不提供粘贴回调地址的入口：CLI 不调用 `user.provider.login.callback`。厂商的登录流程如果要求把浏览器

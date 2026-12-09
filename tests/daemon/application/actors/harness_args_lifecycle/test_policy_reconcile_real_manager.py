@@ -9,6 +9,14 @@ an own-member restart is in flight.
 It also pins the integration critic P2-2 ruling: under a persistent
 difference between the live and the desired digest, the drift restart runs
 once per desired digest, never once per unrelated revision.
+
+Provider retirement (2026-12-09, coordinator ruling, KP-390): a model change
+is a committed binding, not a document edit.  When the new process fails its
+handshake, the rollback to the superseded binding is refused at admission, so
+the agent stops and reports both causes; the snapshot never claims the
+previous spec runs.  Coordinator ruling A: a model change whose finalisation fails holds
+the live member, and cancelling it returns the member to its old binding
+without a relaunch.
 """
 
 from __future__ import annotations
@@ -23,6 +31,7 @@ from typing import Any
 import pytest
 
 from mobe.core.domain.cells.reconcile import (
+    REASON_BINDING_IN_PROGRESS,
     REASON_BINDING_INTENT_MISMATCH,
     CellReconcileState,
     MemberEffectAction,
@@ -51,6 +60,7 @@ from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcil
     _set_rules,
     _start,
 )
+from tests.support.model_binding import bind_model, install_gateway
 from tests.daemon.application.composition.composition.test_final_composition_lifecycle import (
     _Inbox,
     _LocalDelivery,
@@ -363,7 +373,7 @@ def test_a_refused_first_ensure_relaunches_what_ran_and_an_operator_start_reads_
     _manager_healthy(app)
 
 
-def test_a_model_restart_under_a_persistent_handshake_fault_keeps_the_agent_up(
+def test_a_bound_model_change_failing_its_handshake_stops_and_reports_instead_of_rolling_back(
     real_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, launcher = real_rig
@@ -372,19 +382,59 @@ def test_a_model_restart_under_a_persistent_handshake_fault_keeps_the_agent_up(
     monkeypatch.setattr(
         base, "policy_digest", lambda **kwargs: "0" * 64 if kwargs else original(**kwargs)
     )
-    runtime, agent, current = _cell(app, "foo")
-    members = current.param("cell.members")
-    members[agent.uri] = {**members[agent.uri], "model": "claude-other-model"}
-    params = {key: current.param(key) for key in current.params}
-    runtime.update(cell.cell_id, params={**params, "cell.members": members},
-                   expect_revision=current.revision)
+    bind_model(app, "foo", harness="claude", model="claude-other-model")
     wait_until(lambda: "rollback failed" in (_member(app, cell.cell_id).last_error or ""),
                timeout=30.0)
 
     _manager_healthy(app)
-    assert launcher.launches[-1][0].model != "claude-other-model"
-    rows = _rows(app, "foo")
-    assert len(rows) == 1 and rows[0].running
+    member = _member(app, cell.cell_id)
+    assert "acknowledged a different policy digest" in member.last_error
+    assert "MODEL_CONFIGURATION_CONFLICT: bind/revision-mismatch" in member.last_error
+    assert member.running is False and member.admitting_work is False
+    assert member.phase is ReconcileMemberPhase.FAILED and member.active_digest is None
+    assert app._cell_reconcile_coordinator.snapshot(cell.cell_id).state is CellReconcileState.DEGRADED
+    assert _rows(app, "foo") == []
+    assert launcher.launches[-1][0].model == "claude-other-model"
+
+
+def test_a_model_change_whose_finalisation_fails_and_is_cancelled_keeps_the_old_binding(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, launcher = real_rig
+    cell = _started_with_template(app)
+    launches = len(launcher.launches)
+    install_gateway(app, "claude-other-model")
+    status = app.handle("agent.model.status", {"name": "foo"}, _trusted_message_origin="ipc")
+    revision = status["binding"]["bindingRevision"]
+    store = app.desired_state.model_binding_store
+
+    def broken_finalize(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError("finalize interrupted")
+
+    monkeypatch.setattr(store, "finalize", broken_finalize)
+    with pytest.raises(DaemonRequestError):
+        app.handle("agent.model.configure", {
+            "name": "foo", "operationId": "change-then-cancel",
+            "expectedBindingRevision": revision,
+            "expectedCellRevision": status["cell"]["revision"],
+            "configuration": {"harness": "claude", "mode": "headless", "model": "claude-other-model"},
+        }, _trusted_message_origin="ipc")
+    wait_until(lambda: (member := _member(app, cell.cell_id)) is not None
+               and member.last_error == REASON_BINDING_IN_PROGRESS, timeout=30.0)
+    held = _member(app, cell.cell_id)
+    assert held.running is True and held.admitting_work is False
+    monkeypatch.undo()
+
+    app.handle("agent.model.cancel", {
+        "name": "foo", "operationId": "change-then-cancel", "expectedBindingRevision": revision,
+    }, _trusted_message_origin="ipc")
+
+    wait_until(lambda: app._cell_reconcile_coordinator.snapshot(cell.cell_id).state
+               is CellReconcileState.ACTIVE, timeout=30.0)
+    member = _member(app, cell.cell_id)
+    assert member.running is True and member.admitting_work is True and member.last_error is None
+    assert len(launcher.launches) == launches
+    _manager_healthy(app)
     desired = [spec for spec in app.desired_state.load().harnesses if spec.name == "foo"]
     assert len(desired) == 1 and desired[0].model != "claude-other-model"
 

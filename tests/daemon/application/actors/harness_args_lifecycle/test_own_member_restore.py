@@ -49,6 +49,7 @@ from tests.daemon.cells.actor.actor_support import wait_until
 from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
 )
+from tests.support.model_binding import bind_model
 
 
 def _settled(app: Any, cell_id: str, digest: str) -> bool:
@@ -102,14 +103,8 @@ def test_a_model_edited_while_down_restarts_the_own_harness_once_in_place(
             stop()
 
         monkeypatch.setattr(restored, "stop", observed_stop)
-        booted._cell_reconcile_barrier.close()
-        runtime, agent, cell = _cell(booted, "foo")
-        members = dict(cell.param("cell.members") or {})
-        members[agent.uri] = {**members.get(agent.uri, {}), "model": "opus"}
-        current = {key: cell.param(key) for key in cell.params}
-        edited = runtime.update(cell.cell_id, params={**current, "cell.members": members},
-                                expect_revision=cell.revision)
-        booted._cell_reconcile_barrier.open()
+        runtime, _agent, edited = _cell(booted, "foo")
+        bind_model(booted, "foo", harness="claude", model="opus")
 
         allow, deny = _template_rules()
         wait_until(lambda: _settled(booted, edited.cell_id, _digest(allow, deny))
