@@ -16,3 +16,9 @@ export {
   type NotificationsActions,
   type NotificationsViewModel,
 } from './impl/notifications-view-model';
+export { NotificationsList, NotificationsPopoverView } from './impl/NotificationsPopoverView';
+export { NotificationsPageView } from './impl/NotificationsPageView';
+export {
+  useNotificationsController,
+  type NotificationsControllerInput,
+} from './impl/use-notifications-controller';

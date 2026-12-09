@@ -23,3 +23,10 @@ export type {
   FeedRepliesViewModel,
   FeedViewModel,
 } from './impl/model/feed-view-model';
+export { FeedView } from './impl/view/FeedView';
+export {
+  useFeedController,
+  type FeedClipboard,
+  type FeedControllerInput,
+} from './impl/use-feed-controller';
+export type { FeedReplyIntent, FeedReplyOutcome, FeedReplyPort } from './impl/use-feed-reply';
