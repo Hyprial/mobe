@@ -703,9 +703,8 @@ class _WiringTransportMixin:
             """P1b B1: the pi worker's complete replacement environment.
 
             The composition itself is the shared, tested implementation in
-            :func:`compose_daemon_worker_launch` (which adds the per-launch
-            ``workerProxy`` route); this closure binds it to THIS daemon's
-            authority (registry, home, channel, environment).
+            :func:`compose_daemon_worker_launch`; this closure binds it to
+            THIS daemon's authority (registry, home, channel, environment).
             """
 
             return compose_daemon_worker_launch(

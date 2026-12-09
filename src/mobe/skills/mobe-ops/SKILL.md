@@ -202,10 +202,10 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   lost response/中断后以相同 tailnet/device/port 重跑；待决操作不能换目标，禁止删回执强行重做。
   这不是在线转移、自动选举或自动回滚。维护协议与验收见仓库
   `docs/design/tailcat-cycle-fix-contract-2026-10-27.md`。
-- `mobe config set workerProxy.url <url|"">` / `workerProxy.vendors openai,anthropic` / `workerProxy.noProxy <list>`
-  —— mobe 自己的 worker 代理(Allen 2026-09-25 定):列出的模型厂商(默认 openai、anthropic)的 worker 走代理,
-  其它厂商(deepseek、智谱、kimi)的 worker **去掉**代理直连;下一个 worker 启动即生效,不用重启 daemon;
-  url 置空即清除。没配置时沿用 daemon 自己环境里的代理(含 all_proxy)。⛔ 重启生产 daemon 时不要剥掉代理变量。
+- worker 的上游代理不再由 mobe 管理(owner 2026-11-27 第 21 条):`workerProxy.*` 设置与 `mobe config set workerProxy.*`
+  已删除,settings.json 里残留的 `workerProxy` 段不再读取。worker 沿用 daemon 自己环境里的代理(含 all_proxy 派生);
+  绑定逻辑模型的 worker 经本机 Magpie 网关,启动时 `NO_PROXY`/`no_proxy` 自动含网关地址与回环名,访问上游的代理由 Magpie 自己负责。
+  ⛔ 重启生产 daemon 时不要剥掉代理变量。
 - `mobe config set dispatch.reminder "<text>"` —— `workflow plan` / `workflow run` 附带的派单 tier 提醒
   (Allen 2026-09-28 定:执行节点用 fast、规划设计节点用 strong;只是提醒,不改派单)。
   文本存在 `<MOBE_HOME>/dispatch-policy.json`,文件缺失时用出厂默认;置空字符串即关闭。

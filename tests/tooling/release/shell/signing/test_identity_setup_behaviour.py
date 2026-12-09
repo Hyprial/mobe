@@ -6,6 +6,8 @@ argv, never the script's output), the refusals that must happen before the
 keychain is touched (existing key, a directory inside a git work tree or open
 to others, a certificate of another key or type, an intermediate that does
 not match the pin) and that a second ``import`` neither duplicates nor fails.
+A ``security`` listing far longer than a pipe buffer (``FAKE_PAD``) must not
+turn a found identity or intermediate into "not found" under ``pipefail``.
 """
 
 from __future__ import annotations
@@ -301,6 +303,52 @@ def test_check_fails_when_the_key_cannot_sign(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert "non-interactive signing: FAIL" in result.stdout
     assert "unlock" in result.stdout
+
+
+def _signed(host: Host) -> list[list[str]]:
+    return [call["argv"] for call in host.calls() if call["tool"] == "codesign" and "--sign" in call["argv"]]
+
+
+@pytest.mark.parametrize(("fail", "code", "verdict"), [("", 0, "non-interactive signing: PASS"), ("codesign", 1, "unlock")])
+def test_check_finds_its_identity_in_a_long_identity_listing(tmp_path: Path, fail: str, code: int, verdict: str) -> None:
+    host = Host(tmp_path)
+    host.make_private()
+    assert _import(host, host.developer_id_cert()).returncode == 0
+    result = host.run("check", extra={"FAKE_PAD": "identities", "FAKE_FAIL": fail})
+    assert verdict in result.stdout, result.stdout + result.stderr[-2000:]
+    assert "not found in" not in result.stdout
+    assert result.returncode == code
+    assert _signed(host)
+
+
+def test_import_and_check_see_a_valid_identity_in_a_long_valid_listing(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    host.make_private()
+    cer = host.developer_id_cert()
+    sha1 = json.loads(cer.read_text(encoding="utf-8"))["sha1"]
+    imported = _import(host, cer, env={"FAKE_PAD": "valid"})
+    assert imported.returncode == 0, imported.stdout + imported.stderr[-2000:]
+    assert f"identity {sha1} is valid for code signing" in imported.stdout
+    result = host.run("check", extra={"FAKE_PAD": "valid"})
+    assert f"{sha1} (valid)" in result.stdout, result.stdout + result.stderr[-2000:]
+    assert "non-interactive signing: PASS" in result.stdout
+    assert result.returncode == 0
+    assert _signed(host)
+
+
+def test_check_and_status_see_the_intermediate_in_a_long_certificate_listing(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    host.make_private()
+    cer = host.developer_id_cert()
+    assert _import(host, cer).returncode == 0
+    result = host.run("check", extra={"FAKE_PAD": "certificates"})
+    assert "intermediate: present" in result.stdout, result.stdout + result.stderr[-2000:]
+    assert result.returncode == 0
+    status = host.run("status", "--dir", str(host.private), "--cer", str(cer), extra={"FAKE_PAD": "certificates"})
+    lines = status.stdout.splitlines()
+    assert "intermediate=present" in lines, status.stdout + status.stderr[-2000:]
+    assert "team_id_suggestion=ABCDE12345" in lines and "identity=installed" in lines
+    assert status.returncode == 0
 
 
 def test_check_with_a_profile_asks_notarytool_and_reports_failure(tmp_path: Path) -> None:
