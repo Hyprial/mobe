@@ -256,6 +256,7 @@
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
 | KP-311 | 成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径时抛 `InvalidAgentNameError`，回执永不确认，`hooks.member_turn_retry` 持续刷屏（实测 6 分 23 秒 63,197 行） | 已修复（#515，2026-12-09 合入 dev） |
 | KP-400 | Codex 载体有待处理投递时，未在测试的 2 秒窗口内开始回合 | 旧载体的误等待已随 #511 退役；成员路径保留延迟投影回归（#526） |
+| KP-420 | E2E-004 A8 在 gateway 重启后收到原生回复，history backfill 拒绝入站，未出现 `harness.request.accepted` | 已修复本地复现的权限分类缺陷，待凭据环境重验 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3367,3 +3368,12 @@
 - 处理（2026-12-09）：#526 曾在旧载体上查询持久 `FETCHED` 记录以禁止误等待，同一探针通过。随后 #511 合入 dev（`e7711f4d0`），旧载体及其 hold 判定退役，现行 Codex 成员载体固定 `use_wait=False`。不恢复旧分支，也不保留无调用者的存储查询。
 - 回归：在现行成员路径延后 actor 投影，确认 `FETCHED` 已落盘；观察轮询实际选择的动作，至少两次 list、没有 wait。放行投影后只启动一个回合。临时将 `use_wait=False` 改为 `True` 时，“没有 wait”断言失败。原在途结算用例的 2 秒启动时限保持不变。
 - 负责人：hc 终端后端线。
+
+## KP-420 E2E-004 A8 在 gateway 重启后遭遇 `backfill-unavailable`
+
+- 现象：GitHub Actions 凭据运行 `48270896060` 在 `c68372e8ec` 上通过 A1–A7。第二个 gateway 报 ready 并收到 A8 的原生回复，548 ms 后 adapter 报 `status=error`、`ack_error=backfill-unavailable`。A8 等不到 `harness.request.accepted`，后续断言 BLOCKED。
+- 影响：只收群聊 @mention 的 App 即使已收到实时回复，也可能在重启后被可选的 history 查询挡住。此次运行未验证重启后的路由与后续场景。
+- 规避：无已验证的规避方式。
+- 决定：将已识别的 history 权限拒绝归入 blocked chat，继续处理实时入站并保留历史检查点。合入后由发布协调者在获批的凭据环境重跑 E2E-004。
+- 依据：无凭据用例重开同一 SQLite 状态，history 可读时通过，注入消息列表 `230027` 时复现同一个错误。修复后两个用例均走原生回复索引。凭据运行的产物缺少 history 响应码，实际触发码待重验。
+- 负责人：0.5.5.5 发布协调线。

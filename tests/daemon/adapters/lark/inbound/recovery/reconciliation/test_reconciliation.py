@@ -223,7 +223,10 @@ def test_reconcile_marks_missing_history_scope_as_optional(
             lookback_seconds=LOOKBACK_SECONDS, now_ms=NOW_MS
         )
 
-        assert report.retryable_errors == ("oc_dm: history-permission-unavailable",)
+        assert report.retryable_errors == ()
+        assert report.blocked_chats == ("oc_dm: history-permission-unavailable",)
+        assert report.retired_chats == ()
+        assert _reconcile_health_result(report) == 0
     finally:
         adapter.close()
 
