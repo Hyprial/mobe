@@ -1,5 +1,5 @@
+import './impl/settings/user-settings.css';
 export { useAccountSettings, AccountSessionProvider } from './impl/useAccountSettings';
-export { AccountLoginSection } from './impl/AccountLoginSection';
 export { createConnectedAccountPort } from './impl/connected-account-actions';
 export { AccountProgressPanel } from './impl/AccountProgressPanel';
 export { safeAuthorizationUrl } from './impl/authorization-url';
@@ -23,3 +23,31 @@ export type {
   AccountSnapshot,
   DeviceActionResult,
 } from './impl/account-types';
+export {
+  createUserProfileApis,
+  DISPLAY_NAME_MAX,
+  ProfileConflict,
+  type UserProfile,
+  type UserProfileApis,
+  type UserProfileApisInput,
+} from './impl/settings/profile-apis';
+export {
+  toUserSettingsViewModel,
+  validateDisplayName,
+  type ThemeChoice,
+  type UserSettingsActions,
+  type UserSettingsSection,
+  type UserSettingsViewModel,
+} from './impl/settings/user-settings-view-model';
+export {
+  LOGOUT_COPY,
+  PROFILE_COPY,
+  useDisplayName,
+  useLogoutConfirm,
+  useUserSettingsController,
+  type LogoutConfirmActions,
+  type LogoutConfirmModel,
+  type UserSettingsControllerInput,
+} from './impl/settings/use-user-settings-controller';
+export { UserSettingsView, type UserSettingsViewProps } from './impl/settings/UserSettingsView';
+export { LOGOUT_BODY, LogoutConfirmView, type LogoutConfirmViewProps } from './impl/settings/LogoutConfirmView';

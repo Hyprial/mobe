@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/App';
 import { createBackendConnection } from '../../src/app/backend';
 import { createConnectedGuiCapabilities } from '../../src/app/capabilities';
+import { createDeviceApis } from '../../src/features/settings';
 import { createEmptyState } from '../../src/state/appReducer';
 import { openFromPlus } from '../support/shell-navigation';
 import { HttpError } from '../../src/client';
@@ -125,11 +126,10 @@ describe('ordinary App composition', () => {
   it('injects agents and settings adapters through the same connection', async () => {
     const { capabilities, calls } = composition();
     await capabilities.agents?.list?.();
-    await capabilities.diagnostic?.read();
     await capabilities.messageRead?.history('c.abcdefghijklmnopqrstuvwxyz');
 
     expect(calls.map((call) => call.method)).toEqual(expect.arrayContaining([
-      'agent.list', 'top.snapshot', 'conversations.history',
+      'agent.list', 'conversations.history',
     ]));
     // A7: the boolean is derived from the served catalog, not a hard switch.
     expect(capabilities.methodAccess?.('auth.login.begin').available).toBe(true);
@@ -168,7 +168,7 @@ describe('ordinary App composition', () => {
     expect(capabilities.methodAccess?.('onboarding.initialize').available).toBe(true);
   });
 
-  it('injects the device settings reads into ordinary capabilities through the shared client', async () => {
+  it('leaves device reads to the device route, built from the same shared client', async () => {
     const calls: string[] = [];
     const connection = createBackendConnection({
       async invoke<TResult>(method: string): Promise<TResult> {
@@ -183,13 +183,14 @@ describe('ordinary App composition', () => {
       },
     }, DESCRIPTOR);
     const capabilities = createConnectedGuiCapabilities(connection);
-    expect(capabilities.localManagement).toBeDefined();
-    expect(capabilities.upgradeStatus).toBeDefined();
-    expect(capabilities.logs).toBeDefined();
-    await capabilities.localManagement!.status();
-    await capabilities.upgradeStatus!.status();
-    await capabilities.upgradeStatus!.steps!();
-    await capabilities.logs!.read();
+    for (const retired of ['localManagement', 'upgradeStatus', 'logs', 'diagnostic']) {
+      expect(retired in capabilities).toBe(false);
+    }
+    const device = createDeviceApis({ client: capabilities.client!, methodAccess: capabilities.methodAccess });
+    await device.status!();
+    await device.autoupdate!();
+    await device.steps!();
+    await device.logs!();
     expect(calls.sort()).toEqual([
       'autoupdate.status', 'daemon.status', 'log.page', 'upgrade.steps.status',
     ]);

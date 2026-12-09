@@ -17,7 +17,7 @@ const buttonSource = read('src/components/ui/button.tsx');
 const chatCss = read('src/features/agent-chat/impl/chat.css');
 const notificationCss = read('src/components/notification.css');
 const agentsCss = read('src/features/agents/impl/agents.css');
-const connectionsCss = read('src/features/connections/impl/connections.css');
+const platformsCss = read('src/features/connections/impl/views/platforms.css');
 const machinesCss = read('src/features/network/impl/machines.css');
 const topologyViewsCss = read('src/features/org/impl/sections/topology-views.css');
 
@@ -99,8 +99,8 @@ describe('PR-A P4 agent, connections and provider login', () => {
     expect(dialog).toContain('border-radius: var(--ui-radius-lg);');
   });
 
-  it('pads the model service row', () => {
-    const rule = block(connectionsCss, '.model-service-row');
+  it('pads the platform row', () => {
+    const rule = block(platformsCss, '.platform-row');
     expect(rule).toContain('padding: var(--ui-space-3) 0;');
     expect(rule).toContain('border-bottom: 1px solid var(--ui-border);');
   });
