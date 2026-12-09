@@ -1,0 +1,111 @@
+/**
+ * Decision record (GUI rework P5, 2026-12-09; P5-plan §1.10, §2 store, D02):
+ * - The sidebar entry, the page and any other reader share one `feed.status` per (port, viewed org): a WeakMap
+ *   keyed by the port object, then a map keyed by the org, read through `useSyncExternalStore`.
+ * - It polls every 15 s while the document is visible and someone subscribes, and reads at once when the page
+ *   becomes visible again. `refresh` lets the page ask for a read after it cleared unread posts.
+ * - The entry value: the related-unread count when above zero, `true` when unread posts exist, otherwise `false`.
+ *   `ORG_SPACE_NOT_JOINED`, a refused method and any failure show nothing and report nothing (the page says why).
+ */
+import { useCallback, useSyncExternalStore } from 'react';
+import type { FeedApi } from '../daemon-api/feed-api';
+
+export const FEED_POLL_MS = 15_000;
+
+interface StatusStore {
+  value: number | boolean;
+  listeners: Set<() => void>;
+  timer: ReturnType<typeof setInterval> | null;
+  inFlight: boolean;
+  generation: number;
+}
+
+const stores = new WeakMap<FeedApi, Map<string, StatusStore>>();
+const NO_ORG = '\u0000';
+
+function storeFor(port: FeedApi, org: string | null): StatusStore {
+  let byOrg = stores.get(port);
+  if (!byOrg) {
+    byOrg = new Map();
+    stores.set(port, byOrg);
+  }
+  const key = org ?? NO_ORG;
+  let store = byOrg.get(key);
+  if (!store) {
+    store = { value: false, listeners: new Set(), timer: null, inFlight: false, generation: 0 };
+    byOrg.set(key, store);
+  }
+  return store;
+}
+
+function publish(store: StatusStore, value: number | boolean): void {
+  if (store.value === value) return;
+  store.value = value;
+  for (const listener of store.listeners) listener();
+}
+
+function hidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+/** Reads `feed.status` once for this port and org and updates every subscriber. */
+export async function refreshFeedStatus(port: FeedApi, org: string | null): Promise<void> {
+  const store = storeFor(port, org);
+  if (store.inFlight) return;
+  store.inFlight = true;
+  const generation = store.generation;
+  try {
+    const outcome = await port.status(org);
+    if (generation !== store.generation) return;
+    if (outcome.status !== 'ok') {
+      publish(store, false);
+      return;
+    }
+    const { relatedUnread, hasUnreadPosts } = outcome.value;
+    publish(store, relatedUnread > 0 ? relatedUnread : hasUnreadPosts);
+  } finally {
+    store.inFlight = false;
+  }
+}
+
+function startPolling(port: FeedApi, org: string | null, store: StatusStore): void {
+  if (store.timer !== null || hidden()) return;
+  store.timer = setInterval(() => { void refreshFeedStatus(port, org); }, FEED_POLL_MS);
+}
+
+function stopPolling(store: StatusStore): void {
+  if (store.timer !== null) clearInterval(store.timer);
+  store.timer = null;
+}
+
+/** The value for the sidebar's feed entry: a count, `true` for a dot, `false` for nothing. */
+export function useFeedEntryBadge(port: FeedApi | undefined, org: string | null): number | boolean {
+  const subscribe = useCallback((listener: () => void) => {
+    if (!port) return () => {};
+    const store = storeFor(port, org);
+    store.listeners.add(listener);
+    if (store.listeners.size === 1) {
+      void refreshFeedStatus(port, org);
+      startPolling(port, org, store);
+    }
+    const onVisibility = () => {
+      if (hidden()) {
+        stopPolling(store);
+      } else if (store.listeners.size > 0) {
+        void refreshFeedStatus(port, org);
+        startPolling(port, org, store);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      store.listeners.delete(listener);
+      if (store.listeners.size === 0) {
+        stopPolling(store);
+        store.generation += 1;
+      }
+    };
+  }, [port, org]);
+  const snapshot = useCallback(() => (port ? storeFor(port, org).value : false), [port, org]);
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
