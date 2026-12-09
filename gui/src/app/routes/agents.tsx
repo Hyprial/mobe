@@ -25,8 +25,9 @@
  * - After a deletion from the panel, an open edit page of that agent goes back to chat. The edit page offers
  *   「删除 Agent」 with the same dialog when both destroy ports exist; deleting there goes to chat and toasts.
  * Decision record (GUI rework P2 layer 7, 2026-12-09; P2-plan §1.9, §2.1, v2.10):
- * - The avatar page replaces the placeholder. It is available when connected and the catalog serves `agent.list`;
- *   its saving controls follow the avatar ports. It is keyed by subject so another subject starts fresh.
+ * - The avatar page replaces the placeholder. It serves the user and groups as well as agents, so its availability
+ *   follows the avatar methods (2026-12-09): connected and the catalog serves both `avatar.list` and `avatar.set`;
+ *   upload and image controls follow the avatar ports. It is keyed by subject so another subject starts fresh.
  * - The user subject's owner is the signed-in account's owner (as the device module keys the user avatar); the draft
  *   store, toast and navigation go through a ref to the current shell. Back follows `avatarPageBack`; a group with a
  *   conversation goes back to the chat with `backToChat()`.
@@ -261,6 +262,6 @@ export const agentsModule = defineRouteModule<AgentsModulePorts>({
   available: {
     'agent-create': () => false,
     'agent-edit': (ctx) => ctx.ports !== undefined && ctx.canCall('agent.cell.get'),
-    avatar: (ctx) => ctx.ports !== undefined && ctx.canCall('agent.list'),
+    avatar: (ctx) => ctx.ports !== undefined && ctx.canCall('avatar.list') && ctx.canCall('avatar.set'),
   },
 });
