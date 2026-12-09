@@ -193,6 +193,33 @@ def test_login_binding_persists_revocation_and_retires_a_previous_bound_key(
     assert replacement.state == "bound"
 
 
+def test_login_binding_persists_revocation_when_lookup_has_no_binding(
+    tmp_path, issuer, home_and_device
+):
+    home, device = home_and_device
+    state_dir = tmp_path / "state"
+    store, record = _record(home, state_dir, device)
+
+    def revoked_without_binding(*, device_uid, public_key, subject, sign):
+        return {"binding": None,
+                "revocations": _revocations(issuer, 2, [record.key_id])}
+
+    answer = ensure_login_binding(
+        home, state_dir, OWNER, device, issuer=ISSUER,
+        issue_binding=revoked_without_binding,
+        keys=lambda: issuer.keys, subject=SUBJECT, now=1001,
+    )
+
+    assert answer["state"] == "unbound"
+    assert store.status()["state"] == "retired"
+    state = IssuerState(state_dir=state_dir, owner=OWNER, subject=SUBJECT, issuer=ISSUER)
+    assert state.binding_token(record.key_id) is None
+    token = state.revocation_token()
+    assert token is not None
+    current = UserKey.verify_revocations(token, issuer=ISSUER, keys=issuer.keys, now=1001)
+    assert record.key_id in current.revoked_key_ids
+
+
 def test_login_binding_preserves_the_quarantine_code(tmp_path, issuer, home_and_device):
     home, device = home_and_device
     state_dir = tmp_path / "state"

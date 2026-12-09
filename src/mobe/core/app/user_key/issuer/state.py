@@ -81,6 +81,7 @@ class IssuerState:
         try:
             self.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             for path in (
+                self.state_dir,
                 self.state_dir / "identity",
                 self.state_dir / "identity" / "user-key-issuer",
                 self.root.parent,

@@ -171,6 +171,7 @@ def test_issuer_state_created_before_store_keeps_every_directory_private(
     state = IssuerState(state_dir=state_dir, owner=OWNER, subject=SUBJECT, issuer=ISSUER)
     assert state.binding_token("ed25519:" + "a" * 32) is None
     for level in (
+        state_dir,
         state_dir / "identity",
         state_dir / "identity" / "user-key-issuer",
         state.root.parent,

@@ -82,27 +82,30 @@ def ensure_login_binding(
             return _unbound()
         binding_token = answer.get("binding")
         revocation_token = answer.get("revocations")
-        if not isinstance(binding_token, str) or not isinstance(revocation_token, str):
+        if not isinstance(revocation_token, str):
             return _unbound()
         key_snapshot = keys()
-        binding = UserKey.verify_binding(
-            binding_token, issuer=issuer, keys=key_snapshot, now=now
-        )
         revoked = UserKey.verify_revocations(
             revocation_token, issuer=issuer, keys=key_snapshot, now=now
+        )
+        if revoked.sub != subject:
+            return _unbound()
+        if not state.record_revocation(
+            revoked=revoked, revocation_token=revocation_token
+        ):
+            return _unbound()
+        if record.key_id in revoked.revoked_key_ids:
+            store.mark_revoked()
+            return _unbound()
+        if not isinstance(binding_token, str):
+            return _unbound()
+        binding = UserKey.verify_binding(
+            binding_token, issuer=issuer, keys=key_snapshot, now=now
         )
         if (binding.owner != owner or binding.sub != subject
                 or binding.device_uid != record.device_uid
                 or binding.key_id != record.key_id
-                or binding.public_key != record.public_key
-                or revoked.sub != subject):
-            return _unbound()
-        if record.key_id in revoked.revoked_key_ids:
-            if not state.record_revocation(
-                revoked=revoked, revocation_token=revocation_token
-            ):
-                return _unbound()
-            store.mark_revoked()
+                or binding.public_key != record.public_key):
             return _unbound()
         if not state.record(
             binding=binding,
