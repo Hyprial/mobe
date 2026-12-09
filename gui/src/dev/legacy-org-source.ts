@@ -69,7 +69,7 @@ export function legacyOrgSource(model: OrgViewModel | undefined, dispatch?: (act
           const code = nextSession({ type: 'org-invite' })?.org?.inviteCode;
           dispatch?.({ type: 'org-invite' });
           return { link: code ?? model.invitation.link ?? 'https://example.invalid/invite/preview',
-            joinCommand: code ?? model.invitation.code ?? 'preview-only', expiresAt: '模拟数据', shortLink: null };
+            joinCommand: code ?? model.invitation.code ?? 'preview-only', expiresAt: '模拟数据' };
         });
       },
       async joinByLink(link, onStep) {

@@ -89,7 +89,7 @@ docs/design/cell-thread-conversation-model-2026-11-03.md（11-03 的原始设计
 | teleport | 源 daemon 经 Zenoh 迁移 agent home、所选会话、已提交的逻辑模型 ID 与执行主体绑定的 routine；目标持久化停止态后确认，源端才删除 agent，凭据留在源端 | 将取代 `agent move`、`agent transfer` 命令及 `transfer.*` request；不是网络 `TransportSession`，不是本地 `agent home migrate` | docs/design/agent-teleport-handoff.md |
 | mobile binding | 本机 owner 经显式配对确认后授予单个移动客户端 installation（以派生隧道公钥 `clientPublic` 标识）的 host 级设备准入记录与独立 Bearer 凭据哈希；存于本机 `<mobe home>/state/mobile-access.json`，撤销单条 binding 不影响本机登录与其他设备 | 与 `model binding`、`platform binding`、`service grant` 不同：它是单台 host 对 owner 自己移动端的入口准入，不是模型配置、IM 路由或跨成员 OrgFS 服务授权 | src/mobe/core/edge/api/request_catalog/mobile/ |
 | targetHost | 移动访问标识一台特定 PC host 身份的稳定派生 ID（由 `ownerUid` 与转发 `serverPublic` 经 SHA-256 + base32 派生，`h.<26 位>`），用于绑定引介码、配对码、游标与本地写账本作用域 | 不等于网络主机名、`node_id` 或 Tailcat `address`；owner 变更或转发密钥轮换都会产生新的 `targetHost` | src/mobe/core/edge/api/request_catalog/mobile/codec.py |
-| 短链 / `shortLinkReason` | 邀请短链：daemon 在 `org.invite` 时用本机登录刷新一次 access token，把长邀请链接 POST 给短链服务换来的 https 短 URL，写在应答的 `short` 字段；拿不到时 `short` 为 null，`shortLinkReason` 给出 14 个固定原因码之一（`SHORT_LINK_*`） | 短链本身也是凭据（私发，勿贴群）；拿不到短链不是错误，长链接照常返回；CLI 不再自己换短链（⑤ L1，KP-275） | contract/wire/org-invite-short-link.md |
+| 短链 / `shortLinkReason` | 已退役（owner 2026-12-09）：原托管邀请短链服务（`/j/…`）已下线，`org.invite` 应答中的 `short` / `shortLinkReason` 字段及 14 个 `SHORT_LINK_*` 原因码已全部移除 | 旧托管 `/j/…` 短链停止解析；`mobe://join#v2…` 长邀请链接照常工作，仍为凭据（私发，勿贴群） | docs/guides/migration-invite-short-link-retired.md |
 
 ## 组织与会话模型（2026-11-03）
 

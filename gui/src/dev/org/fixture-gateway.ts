@@ -285,7 +285,6 @@ export function createFixtureGateway(
           link,
           joinCommand: `mobe org join '${link}'`,
           expiresAt: `${pad(expires.getHours())}:${pad(expires.getMinutes())}`,
-          shortLink: seq % 2 === 1 ? `https://s.example.invalid/${seq}x7` : null,
         },
       };
     },

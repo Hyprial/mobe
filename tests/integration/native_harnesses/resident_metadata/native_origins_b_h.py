@@ -457,8 +457,6 @@ NATIVE_ORIGINS_PART = {
     "core/app/composition/platform_workers/whatsapp.py": ("resident", ("new-module: WhatsApp worker child process root",)),
     "core/edge/adapters/platform/lark/interface.py": ("resident", ("new-module: Lark adapter face for the app process roots",)),
     "core/app/composition/platform_workers/lark.py": ("resident", ("new-module: Lark gateway worker child process root",)),
-    "core/app/application/invites/__init__.py": ("resident", ("new-module: org.invite short-link package face (step 5 L1); no credentials",)),
-    "core/app/application/invites/short_link.py": ("resident", ("new-module: org.invite short link asked of the identity port (step 5 L1); no credentials, no token",)),
     "core/domain/cells/kinds/user/impl/records.py": ("resident", ("new-module: project signed and owner-approved User Cell device records",)),
     "core/edge/adapters/storage/replicated_spaces/storage/owner_records.py": ("resident", ("new-module: read and create immutable owner-home device files",)),
     "core/app/composition/cell_delivery/approval.py": ("resident", ("new-module: corroborate owner approvals against the bound login and owner-home device records",)),

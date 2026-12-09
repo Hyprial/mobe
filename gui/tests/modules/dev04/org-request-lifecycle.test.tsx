@@ -117,8 +117,6 @@ const INVITE_RESULT = {
   expiresAt: '2026-11-02T09:30:00Z',
   member: { spaceId: 'space-team', user: 'user:bob@example', mode: 'rw' },
   aclMember: { spaceId: 'space-team-acl', user: 'user:bob@example', mode: 'ro' },
-  short: null,
-  shortLinkReason: 'SHORT_LINK_NOT_LOGGED_IN',
 };
 
 const JOIN_RESULT = {
@@ -251,7 +249,7 @@ describe('org lifecycle request adapter', () => {
     await expect(createOrgRequestApiForPort(port).createOrg('group-design')).rejects.toThrow(/格式不正确/);
   });
 
-  it('invite maps the link, command and local expiry with no invented short link', async () => {
+  it('invite maps the link, command and local expiry', async () => {
     const port = fakePort(() => INVITE_RESULT);
     const result = await createOrgRequestApiForPort(port).invite(
       'group-mobe-dev',
@@ -267,7 +265,6 @@ describe('org lifecycle request adapter', () => {
       link: INVITE_RESULT.link,
       joinCommand: INVITE_RESULT.command,
       expiresAt: localClock(INVITE_RESULT.expiresAt),
-      shortLink: null,
     });
   });
 
@@ -482,7 +479,6 @@ describe('org lifecycle live source', () => {
       link: INVITE_RESULT.link,
       joinCommand: INVITE_RESULT.command,
       expiresAt: localClock(INVITE_RESULT.expiresAt),
-      shortLink: null,
     });
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);

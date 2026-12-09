@@ -9,13 +9,8 @@ Decisions recorded here instead of inline:
 * Every mapping case asserts how many revocations the issuer saw: 0 for
   ``skipped`` and for a lock that could not be taken, 1 otherwise.
 * The intent marker: after a revocation the stored refresh is never sent
-  again, by the invite short link (``SHORT_LINK_RELOGIN_REQUIRED``; the CLI
-  refresh it replaces is gone since step 5 L2) or by the mint
-  (``NotLoggedIn``); ``test_fake_issuer_control`` shows that sending it would
-  revoke the family.
-* A lost refresh answer keeps the intent, so the short link already answers
-  ``SHORT_LINK_RELOGIN_REQUIRED`` where the CLI refresh said
-  ``ISSUER_UNREACHABLE``; the issuer's request log tells the cases apart.
+  again by the mint (``NotLoggedIn``); ``test_fake_issuer_control`` shows that
+  sending it would revoke the family.
 * A refresh whose answer was lost leaves an intent naming the current token;
   a revocation after it is ``skipped`` and sends nothing (t1rd 2026-12-08).
 * The lock held by another process (``ForeignLockHolder``) stands for the CLI
@@ -50,7 +45,6 @@ from .support import (
     private_home,
     revoke,
     seed_home,
-    short_link_refresh,
 )
 
 
@@ -147,19 +141,6 @@ def test_no_credential_is_skipped(tmp_path: Path) -> None:
         assert issuer.revoke_count == 0
 
 
-def test_after_revocation_the_short_link_sends_nothing(tmp_path: Path) -> None:
-    with RevokingIssuer() as issuer:
-        home = seed_home(tmp_path, issuer.issuer)
-        assert revoke(home, issuer=issuer.issuer) == "revoked"
-
-        refused = short_link_refresh(issuer, home)
-
-        assert refused.reason == "SHORT_LINK_RELOGIN_REQUIRED"
-        assert issuer.refresh_requests == []
-        assert issuer.family_revoked is False
-        assert issuer.revoke_count == 1
-
-
 def test_after_revocation_the_mint_sends_nothing(tmp_path: Path) -> None:
     org = org_errors()
     with RevokingIssuer() as issuer:
@@ -186,11 +167,12 @@ def test_after_revocation_a_second_revocation_sends_nothing(tmp_path: Path) -> N
 def test_a_pending_refresh_intent_on_the_current_token_is_skipped(
     tmp_path: Path,
 ) -> None:
+    org = org_errors()
     with RevokingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
         issuer.state.token_drop_responses = 1
-        lost = short_link_refresh(issuer, home)
-        assert lost.reason == "SHORT_LINK_RELOGIN_REQUIRED"
+        with pytest.raises(org.NotLoggedIn):
+            mint(home, issuer=issuer.issuer)
         assert issuer.refresh_requests == [FIRST_REFRESH]
 
         assert revoke(home, issuer=issuer.issuer) == "skipped"

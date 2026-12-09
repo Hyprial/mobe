@@ -2,36 +2,34 @@
 
 Decisions recorded here instead of inline:
 
-* Step 5 L2 (plan ``step5-shortlink-plan.md`` §4.2): the CLI refresh wrapper
-  is gone, so the competitor is the daemon's invite short link
-  (``IdentityCredentialService().mint_invite_short_link``) against the same
-  rotating issuer.  The assertions keep their meaning; the access token is
-  read from the Bearer the ``/j`` service received, and the old error codes
-  map through the short-link table in ``credentials/mint.py``:
-  ``ISSUER_UNREACHABLE`` after the intent, ``REFRESH_INTERRUPTED`` and an OAuth
-  ``REFRESH_FAILED`` are ``SHORT_LINK_RELOGIN_REQUIRED`` (the fixed code that
-  tells the user to log in again); ``DISCOVERY_UNAVAILABLE`` is
-  ``SHORT_LINK_ISSUER_UNAVAILABLE``; ``CREDENTIAL_BUSY`` is
-  ``SHORT_LINK_IDENTITY_BUSY``; ``CREDENTIAL_WRITE_CONFLICT`` is
-  ``SHORT_LINK_IDENTITY_CHANGED``.  Where codes collapse, the issuer's
-  received tokens and the intent file tell the cases apart.
-* A write-back that raises is no longer an ``OSError`` to the caller; the
-  credential write of the short-link flight (``mint.write_login_credential``)
-  is made to fail and the outcome is the relogin code with the intent kept.
+* The hosted invite short link was retired (2026-12-09), so these single-flight
+  tests drive ``credentials.mint._refresh`` under ``IdentityTransactionLock``
+  directly against the same rotating issuer.  All KP-270 / KP-271 invariants
+  (mutual exclusion, durable refresh intent, OAuth refusal clearing intent,
+  discovery failure leaving no intent, write-back failure and generation
+  conflict keeping intent, newer login superseding stale intent, busy lock
+  sending nothing) stay pinned.
 """
 
 from __future__ import annotations
 
+import http.client
 import threading
+import time
 from pathlib import Path
 
 import pytest
 
-from tests.daemon.identity.invite_short_link.support import (
-    SHORT,
-    JServer,
-    assert_reason,
-    short_link,
+from mobe.core.domain.cells.kinds.user.onboarding.credentials import mint as mint_module
+from mobe.core.domain.cells.kinds.user.onboarding.credentials.refresh import (
+    RefreshError,
+    TokenSet,
+)
+from mobe.identity import (
+    HttpTransport,
+    IdentityError,
+    IdentityTransactionBusy,
+    IdentityTransactionLock,
 )
 
 from .support import (
@@ -43,22 +41,21 @@ from .support import (
     seed_home,
 )
 
-_RELOGIN = "SHORT_LINK_RELOGIN_REQUIRED"
 
+def _refresh_home(issuer: RotatingIssuer, home: Path, *, timeout: float = 10.0) -> TokenSet:
+    deadline = time.monotonic() + timeout
 
-def _shorten(issuer: RotatingIssuer, home: Path, j: JServer, *, timeout: float = 10.0):
-    return short_link(
-        home,
-        issuer=issuer.issuer,
-        endpoint=j.endpoint,
-        client_id=CLIENT_ID,
-        display_timeout=10.0,
-        refresh_timeout=timeout,
-    )
+    def remaining() -> float:
+        return max(0.0, deadline - time.monotonic())
 
-
-def _bearers(j: JServer) -> list[str]:
-    return sorted(headers["authorization"] for _path, _body, headers in j.posted())
+    with IdentityTransactionLock.acquire(home, timeout=timeout):
+        return mint_module._refresh(
+            home,
+            issuer=issuer.issuer,
+            transport=HttpTransport(),
+            remaining=remaining,
+            client_id=CLIENT_ID,
+        )
 
 
 def _intent(home: Path) -> Path:
@@ -66,13 +63,17 @@ def _intent(home: Path) -> Path:
 
 
 def test_two_concurrent_refreshes_send_different_tokens(tmp_path: Path) -> None:
-    with RotatingIssuer() as issuer, JServer() as j:
+    with RotatingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
         issuer.state.token_delay = 0.5
-        outcomes: dict[str, object] = {}
+        outcomes: dict[str, TokenSet] = {}
+        errors: list[BaseException] = []
 
         def run(name: str) -> None:
-            outcomes[name] = _shorten(issuer, home, j)
+            try:
+                outcomes[name] = _refresh_home(issuer, home)
+            except BaseException as error:
+                errors.append(error)
 
         first = threading.Thread(target=run, args=("first",))
         first.start()
@@ -82,66 +83,75 @@ def test_two_concurrent_refreshes_send_different_tokens(tmp_path: Path) -> None:
         first.join(10)
         second.join(10)
 
+        assert errors == []
         assert issuer.received == [FIRST_REFRESH, "rt-1"]
         assert issuer.state.family_revoked is False
-        for outcome in outcomes.values():
-            assert_reason(outcome, None, short=SHORT)
-        assert _bearers(j) == ["Bearer at-1", "Bearer at-2"]
+        assert sorted(token.access_token for token in outcomes.values()) == ["at-1", "at-2"]
         assert local_refresh(home) == issuer.current == "rt-2"
 
 
 def test_lost_answer_is_not_replayed(tmp_path: Path) -> None:
-    with RotatingIssuer() as issuer, JServer() as j:
+    with RotatingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
         issuer.state.drop_responses = 1
-        lost = _shorten(issuer, home, j)
-        assert_reason(lost, _RELOGIN)
+        with pytest.raises((IdentityError, OSError, http.client.HTTPException)):
+            _refresh_home(issuer, home)
         assert _intent(home).exists()
         assert issuer.current == "rt-1"
 
-        again = _shorten(issuer, home, j)
+        with pytest.raises(RefreshError) as again:
+            _refresh_home(issuer, home)
 
-        assert_reason(again, _RELOGIN)
+        assert again.value.code == "REFRESH_INTERRUPTED"
         assert issuer.received == [FIRST_REFRESH]
         assert issuer.state.family_revoked is False
         assert issuer.current == "rt-1"
-        assert FIRST_REFRESH not in repr(again)
-        assert j.posted() == []
+        assert FIRST_REFRESH not in repr(again.value)
 
 
 @pytest.mark.parametrize("status", [502, 503])
 def test_unproven_error_answer_keeps_the_intent(tmp_path: Path, status: int) -> None:
-    with RotatingIssuer() as issuer, JServer() as j:
+    with RotatingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
         issuer.state.token_status_override = status
-        assert_reason(_shorten(issuer, home, j), _RELOGIN)
+        with pytest.raises(RefreshError) as first:
+            _refresh_home(issuer, home)
+        assert first.value.code == "REFRESH_FAILED"
+        assert first.value.oauth_refused is False
         issuer.state.token_status_override = None
 
-        again = _shorten(issuer, home, j)
+        with pytest.raises(RefreshError) as again:
+            _refresh_home(issuer, home)
 
-        assert_reason(again, _RELOGIN)
+        assert again.value.code == "REFRESH_INTERRUPTED"
         assert issuer.received == [FIRST_REFRESH]
 
 
 def test_oauth_refusal_clears_the_intent(tmp_path: Path) -> None:
-    with RotatingIssuer() as issuer, JServer() as j:
+    with RotatingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
         issuer.state.active = "rt-elsewhere"
         for _ in range(2):
-            assert_reason(_shorten(issuer, home, j), _RELOGIN)
+            with pytest.raises(RefreshError) as caught:
+                _refresh_home(issuer, home)
+            assert caught.value.code == "REFRESH_FAILED"
+            assert caught.value.oauth_refused is True
             assert not _intent(home).exists()
         assert issuer.received == [FIRST_REFRESH, FIRST_REFRESH]
 
 
 def test_unreachable_discovery_leaves_no_intent(tmp_path: Path) -> None:
-    with RotatingIssuer() as issuer, JServer() as j:
+    with RotatingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
         issuer.state.discovery_down = True
-        assert_reason(_shorten(issuer, home, j), "SHORT_LINK_ISSUER_UNAVAILABLE")
+        with pytest.raises(IdentityError) as caught:
+            _refresh_home(issuer, home)
+        assert caught.value.code == "DISCOVERY_UNAVAILABLE"
+        assert not _intent(home).exists()
         issuer.state.discovery_down = False
 
-        assert_reason(_shorten(issuer, home, j), None, short=SHORT)
-        assert _bearers(j) == ["Bearer at-1"]
+        tokens = _refresh_home(issuer, home)
+        assert tokens.access_token == "at-1"
         assert issuer.received == [FIRST_REFRESH]
         assert local_refresh(home) == issuer.current == "rt-1"
 
@@ -149,21 +159,21 @@ def test_unreachable_discovery_leaves_no_intent(tmp_path: Path) -> None:
 def test_rotation_that_could_not_be_saved_is_not_replayed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from mobe.core.domain.cells.kinds.user.onboarding.credentials import mint as mint_module
-
-    with RotatingIssuer() as issuer, JServer() as j:
+    with RotatingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
 
         def refuse(*_args: object, **_kwargs: object) -> None:
             raise OSError("disk full")
 
         monkeypatch.setattr(mint_module, "write_login_credential", refuse)
-        assert_reason(_shorten(issuer, home, j), _RELOGIN)
+        with pytest.raises(OSError, match="disk full"):
+            _refresh_home(issuer, home)
         monkeypatch.undo()
 
-        again = _shorten(issuer, home, j)
+        with pytest.raises(RefreshError) as again:
+            _refresh_home(issuer, home)
 
-        assert_reason(again, _RELOGIN)
+        assert again.value.code == "REFRESH_INTERRUPTED"
         assert issuer.received == [FIRST_REFRESH]
         assert issuer.state.family_revoked is False
         assert local_refresh(home) == FIRST_REFRESH
@@ -177,10 +187,11 @@ def test_a_newer_login_supersedes_a_stale_intent(tmp_path: Path) -> None:
         write_identity_credential,
     )
 
-    with RotatingIssuer() as issuer, JServer() as j:
+    with RotatingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
         issuer.state.drop_responses = 1
-        assert_reason(_shorten(issuer, home, j), _RELOGIN)
+        with pytest.raises((IdentityError, OSError, http.client.HTTPException)):
+            _refresh_home(issuer, home)
         write_identity_credential(
             IdentityCredential(
                 version=CREDENTIAL_VERSION,
@@ -192,22 +203,19 @@ def test_a_newer_login_supersedes_a_stale_intent(tmp_path: Path) -> None:
             identity_credential_path(env_for(home), mobe_home=home),
         )
 
-        assert_reason(_shorten(issuer, home, j), None, short=SHORT)
-        assert _bearers(j) == ["Bearer at-2"]
+        tokens = _refresh_home(issuer, home)
+        assert tokens.access_token == "at-2"
         assert issuer.received == [FIRST_REFRESH, "rt-1"]
         assert local_refresh(home) == issuer.current == "rt-2"
 
 
 def test_busy_identity_lock_sends_nothing(tmp_path: Path) -> None:
-    from mobe.identity import IdentityTransactionLock
-
-    with RotatingIssuer() as issuer, JServer() as j:
+    with RotatingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
         with IdentityTransactionLock.acquire(home):
-            busy = _shorten(issuer, home, j, timeout=0.3)
-        assert_reason(busy, "SHORT_LINK_IDENTITY_BUSY")
+            with pytest.raises(IdentityTransactionBusy):
+                _refresh_home(issuer, home, timeout=0.3)
         assert issuer.received == []
-        assert j.posted() == []
         assert local_refresh(home) == FIRST_REFRESH
 
 
@@ -223,7 +231,7 @@ def test_a_generation_only_bypass_write_keeps_the_intent(
         write_identity_credential,
     )
 
-    with RotatingIssuer() as issuer, JServer() as j:
+    with RotatingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
         real_request = OidcClient.request_json
         path = identity_credential_path(env_for(home), mobe_home=home)
@@ -237,11 +245,14 @@ def test_a_generation_only_bypass_write_keeps_the_intent(
             return answer
 
         monkeypatch.setattr(OidcClient, "request_json", request_then_bump)
-        assert_reason(_shorten(issuer, home, j), "SHORT_LINK_IDENTITY_CHANGED")
+        with pytest.raises(RefreshError) as conflict:
+            _refresh_home(issuer, home)
+        assert conflict.value.code == "CREDENTIAL_WRITE_CONFLICT"
         monkeypatch.undo()
 
-        again = _shorten(issuer, home, j)
+        with pytest.raises(RefreshError) as again:
+            _refresh_home(issuer, home)
 
-        assert_reason(again, _RELOGIN)
+        assert again.value.code == "REFRESH_INTERRUPTED"
         assert issuer.received == [FIRST_REFRESH]
         assert issuer.state.family_revoked is False

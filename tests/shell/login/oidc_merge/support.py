@@ -5,8 +5,7 @@ Decision record:
   of the CLI-side client (``mobe.core.app.login.oidc``) and of the older test
   helpers that patched it; nothing here imports that module or its seams.
 - Step 5 L2: the CLI refresh tests that used the redirecting issuer and the
-  credential seeding are gone with the CLI refresh wrapper; their coverage
-  lives in ``tests/daemon/identity/invite_short_link/``.
+  credential seeding are gone with the CLI refresh wrapper.
 - ``ForwardingProxy`` relays absolute-form HTTP requests and records each
   request line; it never reaches anything but loopback servers.
 """

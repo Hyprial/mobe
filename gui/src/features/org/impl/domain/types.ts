@@ -422,8 +422,6 @@ export interface InviteResult {
   readonly joinCommand: string;
   /** 失效时间，本地时间 hh:mm；界面显示为“1 小时内有效（hh:mm 前）”。 */
   readonly expiresAt: string;
-  /** 短链接在途；生成失败时为 null，长链接照常可用。 */
-  readonly shortLink: string | null;
 }
 
 export type JoinStep = 'connect' | 'join' | 'register' | 'peers';
