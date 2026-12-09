@@ -14,6 +14,15 @@ worker. A real Lark leg proves an inbound DM reaches the *pinned agent*
 regardless of which harness currently embodies it, and that the agent can
 proactively deliver an image and a file to the user during that same turn.
 
+## Headless Jev binding
+
+Run the supplemental check with a private daemon, disposable Magpie and synthetic TypeSafe upstream.
+It counts binding probes and worker turns, including same-instance and rejected overrides.
+
+```sh
+uv run --no-sync python -B contract/e2e/run-bound-jev.py --magpie "$(command -v magpie)" --mobe .venv/bin/mobe
+```
+
 ## Config-load assertions (2026-08-15)
 
 Coverage gap named by Allen: everywhere else the scenario proves config is

@@ -512,16 +512,11 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
     ⛔ 不回溯已有 agent;`--preferred-harness` 与默认不同 ⇒ skipped;只有 operator shell 能改默认;
     不给非本机 owner 的 agent 种入。
 - `mobe agent start claude|codex|pi|jev --name ... [--headless] --cwd ... -- <harness args>`
-  `jev` is a packaged, headless TypeSafe worker: it accepts no script or model-vendor selector,
-  model, or positional runtime arguments. It finds `TYPESAFE_API_KEY` the same
-  way the user-side `jev` command does: if you can already run `jev` because the
-  key is in `~/.config/typesafe/env` (`export TYPESAFE_API_KEY='...'`), nothing
-  else is needed. An explicitly granted `mobe agent secret` still wins over
-  the file (write the entry, grant the current actor incarnation, then `mobe
-  start jev`; grants are bound to one agent instance). The ready frame reports
-  `credentialSource` as `environment`, `file` or null; with neither, the first
-  call fails `PROVIDER_AUTHENTICATION_FAILED` with a message starting
-  `TYPESAFE_CREDENTIAL_FILE_ABSENT` / `_KEY_ABSENT` / `_ENV_ABSENT`.
+  Jev 使用打包的 headless worker。先 `mobe agent create --name NAME`，再运行
+  `mobe agent model status NAME --json` 读取 cell revision 和 binding revision（首次为 0）。
+  使用 `mobe agent model configure NAME --harness jev --model typesafe/jev-latest --binding-revision B --cell-revision C --operation-id ID`
+  保存选择。绑定时经本机 Magpie 做一次最小推理，网关拒绝时返回脱敏的 `gatewayStatus`。
+  `mobe agent start jev --name NAME` 使用已保存模型和普通网关凭据。请求可覆盖同一实例下的模型。
   (headless claude 必带 --dangerously-skip-permissions)
 - **起测试用的隔离 daemon 必须设 `MOBE_NETWORK_ISOLATED=1`**(见 `docs/guides/network-isolation.md`):只允许 loopback
   endpoint,不做监听推导、对端发现、转发、gossip、用量抓取;设了但为空或拼错 ⇒ 拒启。起来后看

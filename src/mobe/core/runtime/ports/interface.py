@@ -1,6 +1,6 @@
 """Public model provider and user-delivery contracts for runtime callers and adapters."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from .adapter_spec import (
@@ -151,15 +151,21 @@ PI_CONNECTION_KEY_ENV = "MOBE_PI_CONNECTION_KEY"
 class ModelProviderError(RuntimeError):
     """A provider failure identified by a neutral reason without upstream payloads."""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, *, gateway_status: int | None = None) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.gateway_status = gateway_status
 
 
 @dataclass(frozen=True, slots=True)
 class ModelExecution:
     model_id: str
     gateway_url: str
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionModelExecution(ModelExecution):
+    gateway_key: str = field(repr=False)
 
 
 class ModelProviderPort(Protocol):
@@ -169,6 +175,14 @@ class ModelProviderPort(Protocol):
         Adapters signal directory failures with ModelProviderError. A local I/O
         failure can also surface as OSError, including TimeoutError.
         """
+        ...
+
+    def probe_decision_model(self, model_id: str) -> None:
+        """Verify one selected decision model by making one inference through the gateway."""
+        ...
+
+    def prepare_decision_model(self, model_id: str) -> DecisionModelExecution:
+        """Validate this selection and return the private worker inputs."""
         ...
 
     def prepare_model(self, model_id: str) -> ModelExecution:
@@ -187,6 +201,7 @@ __all__ = [
     "ObservedTerminal",
     "TerminalEvidence",
     "ModelExecution",
+    "DecisionModelExecution",
     "binding_directory",
     "execution_directory",
     "write_settings",

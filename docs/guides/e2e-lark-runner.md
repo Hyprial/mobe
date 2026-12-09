@@ -16,7 +16,10 @@ E2E-004（`contract/e2e/run-feishu-roundtrip.py`，契约见
 adapter 往返。测试用户的登录是交互式设备授权，托管 runner 上做不了，所以这条场景跑在
 一台由运维者维护登录状态的自托管 Mac 上。
 
-工作流只能在 dev 上手动触发，并经过 `lark-e2e` 环境审批：
+工作流只能从 `dev` 手动派发，派发后无需环境审批，按 runner 可用性和并发组排队执行。
+2026-12-09 起，`lark-e2e` 环境只保留 Deployment branches 策略（仅 `dev`），不再配置
+Required reviewers；变更前为 `required_reviewers=allenwoods`。测试凭据仍不暴露给 PR 或
+fork 工作流。
 
 - 输入 `sha` 必须是 40 位十六进制、且是 `origin/dev` 祖先的提交，否则拒绝；
 - 被测提交检出到 `RUNNER_TEMP` 下单独的 worktree，证据检查脚本始终来自工作流所在的
@@ -122,8 +125,9 @@ adapter 往返。测试用户的登录是交互式设备授权，托管 runner �
 
 - runner 只服务这一个工作流：runner group 限定为 Selected workflows，只含
   `.github/workflows/e2e-lark-credentialed.yml@refs/heads/dev`。
-- 该工作流只能由 `workflow_dispatch` 触发，并经过 `lark-e2e` 环境审批（环境设置
-  Required reviewers，Deployment branches 只允许 `dev`）。
+- 该工作流只接受从 `dev` 发起的 `workflow_dispatch`。`lark-e2e` 环境的
+  Deployment branches 只允许 `dev`，不设 Required reviewers。环境凭据不提供给
+  PR 或 fork 工作流。
 - 绝不把这台 runner 用于 `pull_request`、`pull_request_target` 或任何其他工作流；
   `gate.yml` 等由 `pull_request` 触发的工作流只能用 GitHub 托管 runner（仓库测试
   `tests/support/ci_download/github_gate_policy.py` 已有此规则）。
@@ -158,8 +162,9 @@ dev 之后才能触发；runner 与登录可以在合入之前准备好。顺序
    ```bash
    gh workflow run e2e-lark-credentialed.yml --ref dev -f sha=<dev SHA>
    ```
-3. **环境审批人批准**（运行停在 Waiting 直到批准）。
-4. **期望结果：**
+
+   派发后无需环境审批；runner 忙碌或已有运行占用并发组时排队。
+3. **期望结果：**
    - “E2E-004 Feishu roundtrip” 步骤以
      `RESULT PASS E2E-004 feishu-roundtrip verified=16/16 …` 结束；
    - 作业摘要（job summary）有 `## E2E-004 PASS`、被测提交，以及
@@ -167,7 +172,7 @@ dev 之后才能触发；runner 与登录可以在合入之前准备好。顺序
    - 证据在该运行的 Artifacts 里（保留 5 天），可用
      `gh run download <run-id> -n e2e-004-evidence-<run-id>-<attempt>` 取回：
      `E2E-004.log`，失败运行另有 `preserved/evidence.ndjson` 与 gateway 日志。
-5. **把结果记进发版证据或 PR**（PASS / FAIL / BLOCKED，附运行链接与被测 SHA）。
+4. **把结果记进发版证据或 PR**（PASS / FAIL / BLOCKED，附运行链接与被测 SHA）。
 
 ### BLOCKED（退出码 2）
 

@@ -158,7 +158,7 @@ requested session still fails with `STRICT_RESUME_FAILED`.
 | Pi | Supported by exact native session lookup. | Supported by the RPC worker. |
 | Codex | Supported by exact `thread/resume` plus `thread/read`. | Supported by the app-server worker. |
 | DSH | No interactive TUI connector. | Not supported: each launch mints a fresh worker MCP identity that cannot attach an existing DSH session. |
-| Jev | No interactive runtime. | Not supported: requests are stateless and model selection is per request. |
+| Jev | No interactive runtime. | Not supported: requests are stateless and use the saved model unless overridden within its instance. |
 
 ## DeepSeek credential
 

@@ -175,7 +175,7 @@ _AGENT_LIFECYCLE_PROVIDER_LINES: tuple[str, ...] = (
 
 _AGENT_LIFECYCLE_OPS_PROVIDER_LINES: tuple[str, ...] = (
     '  provider/model and runtime-capability updates applied.  The cwd/command',
-    '        if requested_provider is not None and harness != "jev":',
+    '        if requested_provider is not None:',
 )
 
 _RELATIONS_PROVIDER_LINES: tuple[str, ...] = (

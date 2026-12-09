@@ -482,4 +482,5 @@ NATIVE_ORIGINS_PART = {
     "core/edge/services/forwarding/mailbox/__init__.py": ("resident", ("new-module: org mailbox forwarding interface",)),
     "core/edge/services/forwarding/mailbox/adapter.py": ("resident", ("new-module: org mailbox sidecar request adapter",)),
     "core/edge/services/forwarding/mailbox/wire.py": ("resident", ("new-module: org mailbox sidecar wire validation",)),
+    "core/edge/adapters/harness/python_worker/binding.py": ("resident", ("new-module: validate the packaged Jev worker gateway binding",)),
 }

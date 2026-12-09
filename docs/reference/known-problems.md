@@ -260,9 +260,9 @@
 | KP-311 | 成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径时抛 `InvalidAgentNameError`，回执永不确认，`hooks.member_turn_retry` 持续刷屏（实测 6 分 23 秒 63,197 行） | 已修复（#515，2026-12-09 合入 dev） |
 | KP-410 | routine 的 pac-journal 源每次对 PAC 库全部图（含已关闭）做完整快照，单次约 6 分钟，占满 4 个 routine effect worker，scheduled routine 被饿死 | 修复中（#528，0.5.5.5；只快照已激活且未关闭的图） |
 | KP-400 | Codex 载体有待处理投递时，未在测试的 2 秒窗口内开始回合 | 旧载体的误等待已随 #511 退役；成员路径保留延迟投影回归（#526） |
-| KP-420 | E2E-004 A8 在 gateway 重启后收到原生回复，history backfill 拒绝入站，未出现 `harness.request.accepted` | 已修复（#529；凭据运行 `48282228649` 的 A8 PASS） |
-| KP-421 | E2E-004 A12 错用 SDK 归一化正文摘要比对 Harness 文件正文，误拒符合契约的取件提示 | 已修复（#537；凭据运行 `48300671911` 的 A12/A13 PASS） |
-| KP-422 | E2E-004 A16 的 outbound daemon 身份与 UID 收件地址不匹配，且失败证据曾复制整棵状态目录 | 证据保全已实测；UID 收件修复本地通过，凭据环境 A16/A14/A15/A10 待复验 |
+| KP-420 | E2E-004 A8 在 gateway 重启后收到原生回复，history backfill 拒绝入站，未出现 `harness.request.accepted` | 已修复（#529；凭据运行 `48320979491` 的 A8 PASS） |
+| KP-421 | E2E-004 A12 错用 SDK 归一化正文摘要比对 Harness 文件正文，误拒符合契约的取件提示 | 已修复（#537；凭据运行 `48320979491` 的 A12/A13 PASS） |
+| KP-422 | E2E-004 A16 的 outbound daemon 身份与 UID 收件地址不匹配，且失败证据曾复制整棵状态目录 | 已修复（#538/#540；凭据运行 `48320979491` 的 E2E-004 PASS 16/16） |
 | KP-402 | `HarnessRuntimeActor.close_runtime` 在 `_close_lifecycle_in_actor` 超时（`terminalized=False`）时仍无条件关闭 `_persistence`，导致后续未提交回执被拒（`HARNESS_PERSISTENCE_OVERLOADED: Harness persistence admission is closed`）、回执卡在未完成且重试 `close_runtime` 持续返回 `False` | 已修复（结算仍待定时不关 `_persistence`，直接返回 `False` 供重试接续；actor 已拒收时照旧拆除） |
 | KP-403 | 无 saga journal 的孤儿未完成删除回执，在 daemon 重启时被 `_expire_previous_generation_lifecycle_state` 经 `rollback_harness_lifecycle` 回滚，已删除的 harness 行重新写回 `desired_state.harnesses` | 暂不修（2026-12-09，发版后与 U0c 设计对齐；设计意图 UNKNOWN） |
 
@@ -1004,6 +1004,7 @@
 - 规避：无。
 - 决定：待修。E2E-006 的脚本 `contract/e2e/run-resident-providers.py` 仍调用已不存在的 `start` 子命令，可独立更新；其余三项需 macOS runner 复现，根因 UNKNOWN。
 - 依据：[dev 红色基线 2026-11-15](dev-red-baseline-2026-11-15.md) 3.S：CI job 153167、153752。只有 1 个样本，未复现。
+- 后续验收：专用凭据工作流 `48320979491` 在 dev `3667ece2e0` 上的 E2E-004 PASS 16/16（见 KP-420–422）。本次未重跑旧定时 lane 或本条列出的其他场景，不据此关单。
 - 负责人：升级线、转发线、E2E 脚本维护者（待具体指派）。
 
 ## KP-075 `npm run verify` 链上的浏览器旅程脚本与当前界面不一致
@@ -3433,6 +3434,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：将已识别的 history 权限拒绝归入 blocked chat，继续处理实时入站并保留历史检查点。合入后由发布协调者在获批的凭据环境重跑 E2E-004。
 - 依据：无凭据用例重开同一 SQLite 状态，history 可读时通过，注入消息列表 `230027` 时复现同一个错误。修复后两个用例均走原生回复索引。最初运行的产物缺少 history 响应码，不能回溯实际触发码。
 - 复验：#529 合入后，GitHub Actions 凭据运行 `48282228649` 在 dev `5d90dea4f8` 上的 A8 PASS，A9、A11 也通过。此次运行的首个红项另见 KP-421。
+- 关闭证据：凭据运行 `48320979491` 在 dev `3667ece2e0` 上再次通过 A8，gateway 重启后原生回复仍路由到原 actor；E2E-004 PASS 16/16。
 - 负责人：0.5.5.5 发布协调线。
 
 ## KP-421 E2E-004 A12 用归一化正文误判含取件提示的 Harness 正文
@@ -3444,6 +3446,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据：54 字符差值与本次测试 adapter 的取件提示长度一致。无凭据测试用真实归一化器和 adapter 构造 Harness 正文，修复前正确的文件和图片被误拒，去掉提示反而被接受；修复后只接受正确的正文和提示，富文本行为不变。
 - 负责人：0.5.5.5 发布协调线。
 - 复验：#537 合入后，凭据运行 `48300671911` 在 dev `e33e1c5b73` 上的 A12 和 A13 均为 PASS。首个失败是 A16（KP-422）；A14/A15/A10 为 BLOCKED。
+- 关闭证据：凭据运行 `48320979491` 在 dev `3667ece2e0` 上的文件和图片入站往返（A12/A13）再次 PASS；E2E-004 PASS 16/16。
 
 ## KP-422 E2E-004 A16 缺少配对 UID，失败证据保全尝试复制 daemon 状态
 
@@ -3455,7 +3458,8 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据：无凭据、真实 daemon 的 `agent cell show` 按原样报错，修复后 `show/apply` 绑定成功；注入 setup 失败仍保留原异常并移除 socket。证据保全测试确认所有允许的日志保留且状态和凭据不被复制。
 - 复验：#538 合入后的凭据运行 `48310629291` 通过 A1–A9 和 A11–A13，并成功保全证据。A16 越过 cell 绑定，在 `message send --file` 被拒：`TARGET_UNRESOLVED` / `a user recipient requires a stable uid`。A14/A15/A10 仍 BLOCKED。
 - 追记：运行器从 agent 地址提取 owner 名拼出 `user:e2e`。无凭据的真实 CLI 复现原拒绝；只换成 `user:u.<sub>` 仍因 `no trusted user binding` 被拒。运行器现用合成账号的持久 home 绑定（没有登录凭据，也不继承 owner/UID 覆盖）启动 daemon，以同一 UID 为收件人。不改产品准入规则。
-- 状态：A16/A14/A15/A10 的真实环境验收待发布协调者在获批环境复跑。
+- 关闭证据：含 #538/#540 的 dev `3667ece2e0d3fda65c96528c73f19bb8b97ea489` 上，凭据运行 `48320979491` 的 E2E-004 PASS 16/16。A16 原生文件上传和逐字节下载、A14 合并转发、A15 不支持类型、A10 证据脱敏均 PASS；工作流的证据扫描与脱敏产物上传均成功。失败路径的证据保全仍以 `48310629291` 为实测依据。
+- 状态：已修复并通过真实环境验收。
 - 负责人：0.5.5.5 发布协调线。
 
 ## KP-402 `HarnessRuntimeActor.close_runtime` 在 `terminalized=False` 时仍永久关闭 `_persistence`，导致未提交回执卡死且重试关闭失败

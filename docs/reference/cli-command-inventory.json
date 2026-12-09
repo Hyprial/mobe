@@ -8651,7 +8651,7 @@
             "--connection"
           ],
           "secondaryOpts": [],
-          "required": true,
+          "required": false,
           "isFlag": false,
           "multiple": false,
           "hidden": false,
@@ -8669,7 +8669,7 @@
             "--config-revision"
           ],
           "secondaryOpts": [],
-          "required": true,
+          "required": false,
           "isFlag": false,
           "multiple": false,
           "hidden": false,

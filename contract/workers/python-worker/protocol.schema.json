@@ -27,11 +27,19 @@
       "properties": {
         "v": {"const": 1}, "type": {"const": "ready"}, "kind": {"const": "jev"},
         "pid": {"type": "integer", "minimum": 1},
-        "effectiveConfig": {"type": "object"},
+        "effectiveConfig": {
+          "type": "object", "additionalProperties": false,
+          "required": ["concurrency", "mode", "protocolVersion", "model", "modelInstance"],
+          "properties": {
+            "concurrency": {"const": 10}, "mode": {"const": "pool"}, "protocolVersion": {"const": 1},
+            "model": {"type": "string", "pattern": "^[^/]+/.+$"},
+            "modelInstance": {"type": "string", "minLength": 1}
+          }
+        },
         "typesafeSdkVersion": {"const": "0.7.0"},
         "scriptSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "startupHash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "credentialSource": {"enum": ["environment", "file", null]}
+        "credentialSource": {"const": "gateway"}
       }
     },
     {
