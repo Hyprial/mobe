@@ -8,9 +8,14 @@
  *   `notifications.seen { throughSeq: <highest seq> }`; the answer's `unseenCount` becomes the badge. After a
  *   failed or unknown `seen` the status is read again; nothing is resent.
  * - A refused method or a failure leaves the badge at 0; the list shows its error with 「重试」.
+ * - `load` answers whether it produced the current list, so the popover marks seen only what a successful load
+ *   showed; `markSeen` also needs a ready list, never stale rows behind an error.
+ * - Status reads carry a generation and a `seen` answer starts a new one: a poll sent before it and answered after
+ *   it would put the old count back on the badge.
+ * - `loadMore` answers the outcome of the next page so the controller can say a failure or report a refusal.
  */
 import { useCallback, useSyncExternalStore } from 'react';
-import type { NoticeItem, NotificationsPort } from './notifications-api';
+import type { NoticeItem, NotificationsOutcome, NotificationsPort } from './notifications-api';
 import type { NotificationsStatus } from './notifications-view-model';
 
 export const NOTIFICATIONS_POLL_MS = 15_000;
@@ -28,8 +33,8 @@ export interface NotificationsState {
 export interface NotificationsStore {
   readonly get: () => NotificationsState;
   readonly subscribe: (listener: () => void) => () => void;
-  readonly load: () => Promise<void>;
-  readonly loadMore: () => Promise<void>;
+  readonly load: () => Promise<boolean>;
+  readonly loadMore: () => Promise<NotificationsOutcome<unknown> | null>;
   readonly markSeen: () => Promise<void>;
   readonly refreshStatus: () => Promise<void>;
   readonly watchBadge: () => () => void;
@@ -57,6 +62,7 @@ function highestSeq(items: readonly NoticeItem[]): number {
 function createStore(port: NotificationsPort): NotificationsStore {
   let state = INITIAL;
   let listGeneration = 0;
+  let statusGeneration = 0;
   let badgeWatchers = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
   const listeners = new Set<() => void>();
@@ -67,7 +73,9 @@ function createStore(port: NotificationsPort): NotificationsStore {
   };
 
   const refreshStatus = async () => {
+    const generation = ++statusGeneration;
     const outcome = await port.status();
+    if (generation !== statusGeneration) return;
     set({ unseenCount: outcome.status === 'ok' ? outcome.value.unseenCount : 0 });
   };
 
@@ -75,35 +83,38 @@ function createStore(port: NotificationsPort): NotificationsStore {
     const generation = ++listGeneration;
     set({ status: 'loading', refusal: null });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE });
-    if (generation !== listGeneration) return;
+    if (generation !== listGeneration) return false;
     if (outcome.status === 'method-refused') {
       set({ status: 'unavailable', items: [], nextCursor: null, refusal: { code: outcome.code, source: outcome.source } });
-      return;
+      return false;
     }
     if (outcome.status === 'error') {
       set({ status: 'error' });
-      return;
+      return false;
     }
     const { items, nextCursor } = outcome.value;
     set({ status: items.length === 0 ? 'empty' : 'ready', items, nextCursor });
+    return true;
   };
 
-  const loadMore = async () => {
-    if (state.nextCursor === null || state.loadingMore) return;
+  const loadMore = async (): Promise<NotificationsOutcome<unknown> | null> => {
+    if (state.nextCursor === null || state.loadingMore) return null;
     const generation = listGeneration;
     set({ loadingMore: true });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, cursor: state.nextCursor });
-    if (generation !== listGeneration) return;
+    if (generation !== listGeneration) return null;
     if (outcome.status !== 'ok') {
       set({ loadingMore: false });
-      return;
+      return outcome;
     }
     const known = new Set(state.items.map((item) => item.id));
     const added = outcome.value.items.filter((item) => !known.has(item.id));
     set({ loadingMore: false, items: [...state.items, ...added], nextCursor: outcome.value.nextCursor });
+    return outcome;
   };
 
   const markSeen = async () => {
+    if (state.status !== 'ready') return;
     const throughSeq = highestSeq(state.items);
     if (throughSeq < 1 || !state.items.some((item) => item.unseen)) return;
     const outcome = await port.seen(throughSeq);
@@ -111,6 +122,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
       await refreshStatus();
       return;
     }
+    statusGeneration += 1;
     set({
       unseenCount: outcome.value.unseenCount,
       items: state.items.map((item) => (item.seq <= throughSeq && item.unseen ? { ...item, unseen: false } : item)),

@@ -77,6 +77,7 @@ function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode
     navigate: ctx.shell.navigate,
     closePopover: ctx.shell.closePopover,
     notifyUnavailable,
+    toast: ctx.shell.toast,
   });
   return mode === 'popover'
     ? <NotificationsPopoverView model={model} actions={actions} />

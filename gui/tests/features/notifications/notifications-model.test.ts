@@ -78,6 +78,24 @@ describe('notifications adapter and store', () => {
     expect(failingStore.get().status).toBe('error');
   });
 
+  it('keeps the count a seen answer gave over a status read sent before it and answered after it', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok', value: { items: THREE, nextCursor: null } }),
+      seen: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+      status: async () => { await gate; return { status: 'ok', value: { unseenCount: THREE.length } }; },
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    const poll = store.refreshStatus();
+    await store.markSeen();
+    expect(store.get().unseenCount).toBe(0);
+    release();
+    await poll;
+    expect(store.get().unseenCount).toBe(0);
+  });
+
   it('polls the badge every 15 s while visible and stops while hidden', async () => {
     vi.useFakeTimers();
     const status = vi.fn(async () => ({ status: 'ok' as const, value: { unseenCount: 2 } }));

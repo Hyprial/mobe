@@ -5,12 +5,16 @@
  * - A row opens its target's route and closes the popover; 「全部」 opens the page and closes the popover. A row whose
  *   target the GUI does not know has no action.
  * - A refused list is reported once through the unavailable notice; the view then shows the unavailable state.
+ * - The popover marks seen only after its own load succeeded and only while it is still open: closing it before the
+ *   list answers, or a failed list, marks nothing.
+ * - A failed 加载更多 says 「通知加载失败」 through the shared toast; a refused one goes through the unavailable notice.
  */
 import { useEffect, useMemo, useRef } from 'react';
 import type { GuiRoute } from '../../../state/routes';
 import type { NotificationsPort } from './notifications-api';
 import { notificationsStoreFor, useNotificationsState } from './notifications-store';
 import {
+  NOTIFICATIONS_COPY,
   noticeRoute,
   toNotificationItem,
   type NotificationsActions,
@@ -23,6 +27,7 @@ export interface NotificationsControllerInput {
   readonly navigate: (route: GuiRoute) => void;
   readonly closePopover: () => void;
   readonly notifyUnavailable: (subject: string, detail: { readonly source?: string; readonly code?: string }) => void;
+  readonly toast: (message: string) => void;
   readonly now?: () => number;
 }
 
@@ -30,17 +35,24 @@ export function useNotificationsController(input: NotificationsControllerInput):
   readonly model: NotificationsViewModel;
   readonly actions: NotificationsActions;
 } {
-  const { port, mode, navigate, closePopover, notifyUnavailable } = input;
+  const { port, mode, navigate, closePopover, notifyUnavailable, toast } = input;
   const state = useNotificationsState(port);
   const now = input.now ?? Date.now;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   useEffect(() => {
-    if (!port) return;
+    if (!port) return undefined;
     const store = notificationsStoreFor(port);
-    void store.load().then(() => {
-      if (mode === 'popover') return store.markSeen();
+    let open = true;
+    void store.load().then((loaded) => {
+      if (open && loaded && mode === 'popover') return store.markSeen();
       return undefined;
     });
+    return () => { open = false; };
   }, [port, mode]);
 
   const reported = useRef<string | null>(null);
@@ -84,7 +96,13 @@ export function useNotificationsController(input: NotificationsControllerInput):
         closePopover();
       }
       : undefined,
-    onLoadMore: () => { void store.loadMore(); },
+    onLoadMore: () => {
+      void store.loadMore().then((outcome) => {
+        if (!mounted.current || outcome === null) return;
+        if (outcome.status === 'method-refused') notifyUnavailable('通知', { source: outcome.source, code: outcome.code });
+        else if (outcome.status === 'error') toast(NOTIFICATIONS_COPY.failed);
+      });
+    },
     onRetry: () => { void store.load(); },
   };
   return { model, actions };
