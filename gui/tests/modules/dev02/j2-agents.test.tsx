@@ -1,12 +1,15 @@
 /*
- * Decision record (GUI rework F, 2026-12-09): the chat page is the default route, so a case that needs no other
- * page does not navigate. The composer mounts one task after the page, so the helper that opens the chat waits
- * for it to appear instead of for the page.
+ * The stale Agent detail starts from the shell route. Chat navigation supplies an explicit capability because
+ * the archived Agent seed alone does not open a chat.
  */
 import { explicitAgentFixtureSeed } from '../../unified-backend/agents-test-client';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { App } from '../../../src/App';
+import type { GuiCapabilities } from '../../../src/app/capabilities';
 import { FixtureApp } from '../../../src/dev/FixtureApp';
+import { appReducer, createEmptyState } from '../../../src/state/appReducer';
+import { AUTHENTICATED_TEST_CAPABILITIES } from '../../support/demo-baseline';
 import {
   AGENT_LOCAL_FAILURE,
   type AgentMutationGateway,
@@ -33,6 +36,7 @@ const M06 = buildAgentScenario('m06')!;
 function renderAgents(options?: {
   seed?: AgentSeed;
   gateway?: AgentMutationGateway;
+  capabilities?: GuiCapabilities;
 }) {
   const user = userEvent.setup();
   const view = render(
@@ -40,13 +44,10 @@ function renderAgents(options?: {
       dataMode="fixture"
       agentSeed={options?.seed ?? explicitAgentFixtureSeed()}
       agentGateway={options?.gateway}
+      capabilities={options?.capabilities}
     />,
   );
   return { user, view };
-}
-
-async function openChatComposer(): Promise<void> {
-  await screen.findByRole('textbox', { name: /Squire/ });
 }
 
 async function openAgents(user: ReturnType<typeof userEvent.setup>) {
@@ -157,18 +158,11 @@ describe('J2 entries and J3 landing', () => {
   });
 
   it('TC-023 announces a stale Agent id through role=status', async () => {
-    const { user } = renderAgents({ seed: M05.seed, gateway: M05.gateway });
-    await openChatComposer();
+    const state = appReducer(createEmptyState(), { type: 'open-agent-detail', agentId: 'agent-squire' });
+    render(<App initialState={state} capabilities={AUTHENTICATED_TEST_CAPABILITIES}
+      agentSeed={M05.seed} agentGateway={M05.gateway} />);
 
-    // The chat still lists a fixture Agent while the J2 seed is empty.
-    await user.click(
-      within(screen.getByLabelText('聊天对象')).getByRole('button', {
-        name: /Squire/,
-      }),
-    );
-    await user.click(screen.getByRole('button', { name: '管理 Agent' }));
-
-    const status = screen.getByRole('status');
+    const status = await screen.findByRole('status', { name: '找不到该 Agent' });
     expect(status).toHaveTextContent('找不到该 Agent');
     expect(
       within(status).getByRole('heading', { name: '找不到该 Agent' }),
@@ -634,8 +628,12 @@ describe('J2 面包屑', () => {
 });
 
 describe('J2 开始对话', () => {
-  it('可用的 Agent 从详情「开始对话」跳转聊天页', async () => {
-    const { user } = renderAgents({ seed: M04.seed, gateway: M04.gateway });
+  it('有聊天来源时，从可用 Agent 的详情打开对话页', async () => {
+    const { user } = renderAgents({
+      seed: M04.seed,
+      gateway: M04.gateway,
+      capabilities: { ...AUTHENTICATED_TEST_CAPABILITIES, chatTargets: async () => [] },
+    });
     await openAgents(user);
     await user.click(screen.getByTestId('contact-agent-squire'));
 

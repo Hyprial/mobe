@@ -91,8 +91,8 @@ describe('same inputs render the same product tree', () => {
   });
 });
 
-describe('composition-owned state seed overlays the reducer state', () => {
-  it('projects seeded targets without touching the reducer authority', async () => {
+describe('composition-owned state seeds', () => {
+  it('keeps seeded targets out of the conversation directory without a read port', async () => {
     const seededTarget: ChatTarget = {
       id: 'agent-seeded',
       kind: 'agent',
@@ -112,8 +112,9 @@ describe('composition-owned state seed overlays the reducer state', () => {
       />,
     );
 
-
-    expect(await screen.findByRole('button', { name: /注入目标/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Squire/ })).not.toBeInTheDocument();
+    const main = await screen.findByRole('main');
+    expect(await screen.findByText('当前连接不能读取对话。')).toBeInTheDocument();
+    expect(main).not.toHaveTextContent(/注入目标|Squire/);
+    expect(screen.queryByRole('navigation', { name: '最近对话' })).not.toBeInTheDocument();
   });
 });

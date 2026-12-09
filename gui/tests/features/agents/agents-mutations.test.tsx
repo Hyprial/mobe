@@ -508,7 +508,8 @@ describe('agents page create/stop wiring (implG2)', () => {
     const { user } = renderDirectoryApp(api);
     await openAgents(user);
     await screen.findByTestId('contact-squire');
-    expect(listReads()).toBe(2);
+    const readsBeforeCreate = listReads();
+    expect(readsBeforeCreate).toBe(1);
 
     const createButtons = screen.getAllByRole('button', { name: '创建 Agent' });
     expect(createButtons[0]).toBeEnabled();
@@ -533,7 +534,7 @@ describe('agents page create/stop wiring (implG2)', () => {
     await screen.findByTestId('agent-detail-panel');
     expect(screen.queryByText('Agent 创建已完成，Key 已授权。')).toBeNull();
     expect(calls.some(call => call.method === 'agent.start')).toBe(false);
-    expect(listReads()).toBeGreaterThanOrEqual(3);
+    expect(listReads()).toBeGreaterThan(readsBeforeCreate);
   });
 
   it('passes the optional working directory through the generated create request', async () => {

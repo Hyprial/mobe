@@ -1,11 +1,18 @@
 import { explicitAgentFixtureSeed } from '../../unified-backend/agents-test-client';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useReducer } from 'react';
 import { App } from '../../../src/App';
+import { AppShell } from '../../../src/app/AppShell';
+import { GuiCapabilitiesProvider } from '../../../src/app/capabilities';
+import { createRouteRegistry, ROUTE_REGISTRY } from '../../../src/app/routes';
 import { createLocalAgentGateway } from '../../../src/features/agents';
+import { ChatRefusalHint, OrgDomainProvider } from '../../../src/features/org';
+import { appReducer, createEmptyState } from '../../../src/state/appReducer';
 import { openOrgTab, openRail, orgLive, renderOrgScenario, stubRadixPointerApis } from './org-render';
 import { DEMO_BASELINE, AUTHENTICATED_TEST_CAPABILITIES } from '../../support/demo-baseline';
 import { expectUnavailableToast } from '../../support/notify-harness';
+import { buildOrgDevPreview } from '../../support/org-scenarios';
 
 beforeAll(stubRadixPointerApis);
 
@@ -143,9 +150,38 @@ describe('Agent 页的组织入口', () => {
   });
 });
 
-describe('聊天被拒提示与组织页角标（GUI 重做 F 后聊天页没有侧栏入口，由场景默认打开）', () => {
+function OrgRefusalHarness({ messageId, preview }: {
+  readonly messageId: string;
+  readonly preview: NonNullable<ReturnType<typeof buildOrgDevPreview>>;
+}) {
+  const [state, dispatch] = useReducer(appReducer, undefined, () => createEmptyState());
+  const registry = createRouteRegistry(Object.values(ROUTE_REGISTRY.modules).map(module =>
+    module.id === ROUTE_REGISTRY.pages.chat ? {
+      ...module,
+      pages: { ...module.pages, chat: () => <ChatRefusalHint messageId={messageId} targetId="agent-squire" dispatch={dispatch} /> },
+    } : module,
+  ));
+  return (
+    <OrgDomainProvider source={preview.source}>
+      <GuiCapabilitiesProvider value={AUTHENTICATED_TEST_CAPABILITIES}>
+        <AppShell registry={registry} state={state} dispatch={dispatch}
+          agentSeed={preview.agentSeed} agentGateway={preview.agentGateway} />
+      </GuiCapabilitiesProvider>
+    </OrgDomainProvider>
+  );
+}
+
+function renderOrgRefusal(messageId: string) {
+  const user = userEvent.setup();
+  const preview = buildOrgDevPreview('owner', { latencyMs: 0 });
+  if (!preview) throw new Error('missing owner scenario');
+  render(<OrgRefusalHarness messageId={messageId} preview={preview} />);
+  return user;
+}
+
+describe('组织通信提示的修复入口', () => {
   it('没有共同组织：修复入口跳到 Agent 详情并预选对方所在组织', async () => {
-    const { user } = renderOrgScenario('owner');
+    const user = renderOrgRefusal('org-chat-squire-2');
     expect(await screen.findByText('你和许沐没有共同组织。')).toBeInTheDocument();
     // 与输入区的“重试”配合：先修复，再手动重试。
     expect(screen.getByText('修复后点下方“重试”重新发送；不会自动重发。')).toBeInTheDocument();
@@ -155,15 +191,15 @@ describe('聊天被拒提示与组织页角标（GUI 重做 F 后聊天页没有
   });
 
   it('没有共同组织：所有者的邀请入口打开组织页的发出邀请并预填成员账号', async () => {
-    renderOrgScenario('owner');
+    const user = renderOrgRefusal('org-chat-squire-2');
     expect(await screen.findByText('你和许沐没有共同组织。')).toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole('button', { name: '邀请许沐加入组织' }));
+    await user.click(screen.getByRole('button', { name: '邀请许沐加入组织' }));
     expect(await screen.findByRole('tab', { name: '发出邀请' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByLabelText(/成员账号/)).toHaveValue('xu@example.invalid');
   });
 
   it('观察期的组织策略提示：照常发送，入口跳到设置且通信权限保持禁用', async () => {
-    const { user } = renderOrgScenario('owner');
+    const user = renderOrgRefusal('org-chat-squire-1');
     expect(
       await screen.findByText(/观察期：本条已照常送达；进入强制期后，同类消息会被拒绝。原因：组织 mobe-dev 的通信设置不允许这条消息。/),
     ).toBeInTheDocument();

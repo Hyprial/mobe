@@ -446,10 +446,11 @@ describe('chat sources follow the served catalog', () => {
     });
     const user = userEvent.setup();
     render(<App backend={{ status: 'connected', connection }} capabilities={capabilities} />);
-    const directory = await screen.findByRole('region', { name: '历史会话目录' });
-    await user.click(await within(directory).findByRole('button', { name: /worker/ }));
-    expect(await within(directory).findByText('历史消息正在同步')).toBeInTheDocument();
-    expect(within(directory).queryByRole('button', { name: '发送' })).not.toBeInTheDocument();
+    const recents = await screen.findByRole('navigation', { name: '最近对话' });
+    await user.click(await within(recents).findByRole('button', { name: /worker/ }));
+    const chat = screen.getByRole('main');
+    expect(await within(chat).findByText('历史消息正在同步')).toBeInTheDocument();
+    expect(within(chat).queryByRole('button', { name: '发送' })).not.toBeInTheDocument();
     expect(calls).toContain('conversations.history');
     expect(calls).not.toContain('targets');
   });

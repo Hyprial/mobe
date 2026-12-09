@@ -61,15 +61,6 @@ export const STATE: CopyMap = {
   "features/account/impl/useAccountSettings.ts": [
     "账号服务不可用，请检查本机服务后刷新状态。",
   ],
-  "features/agent-chat/impl/AgentTargetField.tsx": [
-    "聊天对象目录不可用。",
-  ],
-  "features/agent-chat/impl/api/chat-controller.ts": [
-    "消息已被服务接收，正在确认本机恢复记录，暂不能发送下一条。",
-  ],
-  "features/agent-chat/impl/ChatComposer.tsx": [
-    "发送结果未知，请等待确认，暂不能重新发送。",
-  ],
   "features/agents/impl/agent-extensions.ts": [
     "状态不可用",
   ],
@@ -84,10 +75,6 @@ export const STATE: CopyMap = {
   ],
   "features/chat-channels/impl/daemon-api/chat-send.ts": [
     "不支持向该目标发送，本次未发送。",
-  ],
-  "features/chat-channels/impl/MessageSessionsSection.tsx": [
-    "可用性：不可用",
-    "未提供错误信息",
   ],
   "features/org/impl/dialogs/CreateOrgDialog.tsx": [
     "暂不",
