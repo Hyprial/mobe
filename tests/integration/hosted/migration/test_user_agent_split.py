@@ -1,12 +1,4 @@
-"""AT01/AT04 split the daemon's own user agent out of the P4 comparison.
-
-The hosted scenarios start a real daemon, which creates the owner's user agent
-(``mobe-user``) on its own thread after ``daemon.ready``.  These tests seed
-the same bd6eb960 fixture, open it with the product's AgentRegistry and run
-the product's ensure (no daemon), then pin that the split leaves exactly the
-P4 rewrite, that the split-out part is checked, and that any other change
-still fails the comparison.
-"""
+"""Compare retained records from a pre-cutover installation against the P4 rewrite."""
 from __future__ import annotations
 
 import importlib.util
@@ -15,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.domain.cells.user_agent import CREATED, ensure_user_agent
+from tests.support.user_cell.retained import retained_user_agent
 from mobe.identity import AgentRegistry
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -37,7 +29,7 @@ def _start(root: Path) -> None:
     registry = AgentRegistry(root / "state/agents.sqlite3", owner="host-owner", machine="host-node",
                              mobe_home=root / "home")
     try:
-        assert ensure_user_agent(agents=registry) == CREATED
+        retained_user_agent(registry)
     finally:
         registry.close()
 

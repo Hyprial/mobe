@@ -3,6 +3,10 @@
 # sidecar/mobe-tailcat/go.mod and checked against the selected toolchain on every
 # invocation. Outputs are explicit, formats are asserted, raw/stripped artifacts
 # are retained with sizes and hashes, and the host path links the real Rust ABI.
+# Linux CI compatibility (2026-12-09): size_of dispatches BSD stat -f %z on
+# Darwin and GNU stat -c %s on Linux; hash_of accepts shasum or sha256sum;
+# ndk_host accepts darwin-x86_64, darwin-arm64, and linux-x86_64 so Android
+# cross-builds run identically on macOS and ubuntu-24.04 hosted runners.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,11 +63,19 @@ build_go() {
 }
 
 size_of() {
-    stat -f %z "$1"
+    if [[ "$(uname -s)" == Darwin ]]; then
+        stat -f %z "$1"
+    else
+        stat -c %s "$1"
+    fi
 }
 
 hash_of() {
-    shasum -a 256 "$1" | while read -r hash remainder; do printf '%s\n' "$hash"; done
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | while read -r hash remainder; do printf '%s\n' "$hash"; done
+    else
+        sha256sum "$1" | while read -r hash remainder; do printf '%s\n' "$hash"; done
+    fi
 }
 
 record_pair() {
@@ -126,13 +138,14 @@ build_ios() {
 
 ndk_host() {
     local ndk="$1"
-    if [[ -d "$ndk/toolchains/llvm/prebuilt/darwin-x86_64" ]]; then
-        printf 'darwin-x86_64\n'
-    elif [[ -d "$ndk/toolchains/llvm/prebuilt/darwin-arm64" ]]; then
-        printf 'darwin-arm64\n'
-    else
-        fail "Android NDK has no supported Darwin toolchain"
-    fi
+    local host
+    for host in darwin-x86_64 darwin-arm64 linux-x86_64; do
+        if [[ -d "$ndk/toolchains/llvm/prebuilt/$host" ]]; then
+            printf '%s\n' "$host"
+            return 0
+        fi
+    done
+    fail "Android NDK has no supported host toolchain under $ndk"
 }
 
 build_android_one() {
@@ -159,7 +172,7 @@ build_android() {
     fail "usage: MOBE_MOBILE_OUT=<dir> $0 host|ios|android|all"
 need "$GO_BIN"
 need file
-need shasum
+command -v shasum >/dev/null 2>&1 || command -v sha256sum >/dev/null 2>&1 || fail "missing required tool: shasum or sha256sum"
 mkdir -p "$OUT"
 : > "$OUT/artifacts.tsv"
 : > "$OUT/formats.txt"

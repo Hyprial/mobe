@@ -279,6 +279,11 @@ class _WiringTransportMixin:
         self._startup_adopt_domain_services(graph)
         self._startup_finalize_runtime(graph)
 
+    def _hook_config_path(self, actor: str) -> Path:
+        name = self.agents.local_actor(actor) or actor
+        workspace = self._agent_session_domains.agent.resolve_workspace_path(name)
+        return Path(workspace).parent / "config" / HOOKS_CONFIG_NAME
+
     def _startup_prepare_state(self) -> DesiredState:
         """Load configuration and desired state; deprecated fields speak up."""
         self._startup_step(
@@ -607,11 +612,7 @@ class _WiringTransportMixin:
         hook_bus = HookBus(logger=self._log, actor_host=self._agent_session_domains.actor_hosts.host_for("hooks"))
         daemon_hooks = DaemonHookService(
             bus=hook_bus,
-            config_path_for_agent=lambda actor: (
-                Path(self._agent_session_domains.agent.resolve_workspace_path(actor)).parent
-                / "config"
-                / HOOKS_CONFIG_NAME
-            ),
+            config_path_for_agent=self._hook_config_path,
             consumers=hook_consumers,
             handler_notifier=hook_invoker.notify,
             member_turn_inbox=inbox,

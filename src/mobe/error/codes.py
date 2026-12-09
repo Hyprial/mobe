@@ -189,6 +189,12 @@
 # Every external ACL-space mutation is refused at the shared orgfs.* bridge;
 # only daemon-internal org lifecycle code may write the space.
 #
+# >>> ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG
+# Cell permission boundary (2026-12-09): ``orgfs.invite`` and
+# ``orgfs.remove_member`` refuse an org directory space, sub-orgs included;
+# its members change only through ``org.invite`` / ``org.remove``, named in
+# the ``use`` detail.  ACL spaces keep ORGFS_ACL_SPACE_EXTERNAL_MUTATION.
+#
 # >>> ORGFS_LAYOUT_UNSUPPORTED
 # OrgFS minimal (design 2026-11-25 §2.7, phase D P0): a space directory in the
 # old journal layout, or a damaged v3 directory, is refused per space with this
@@ -504,6 +510,7 @@ ORGFS_LAYOUT_UNSUPPORTED = "ORGFS_LAYOUT_UNSUPPORTED"
 ORGFS_INVALID_URI = "invalid-uri"
 ORGFS_CROSS_SPACE_URI = "cross-space-uri"
 ORGFS_ACL_SPACE_EXTERNAL_MUTATION = "ORGFS_ACL_SPACE_EXTERNAL_MUTATION"
+ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG = "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG"
 ORG_ACL_WRITE_DENIED = "ORG_ACL_WRITE_DENIED"
 ORG_ACL_GRANT_FORBIDDEN = "ORG_ACL_GRANT_FORBIDDEN"
 ORG_ACL_GRANT_NOT_OWNED = "ORG_ACL_GRANT_NOT_OWNED"

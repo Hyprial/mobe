@@ -26,12 +26,14 @@ from mobe.core.domain.cells.kinds.org.network.ipc import (
     ipc_org_acl_grant,
     ipc_org_acl_revoke,
     ipc_org_create,
+    ipc_org_invite,
+    ipc_org_remove,
 )
 from mobe.core.domain.cells.kinds.org.network.state import add_org_acl_grant
 from mobe.identity import ORG_META_DOC
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, address_path, write_device_record
 from tests.support.members import bring_member_online
-from tests.support.tailnet_membership import FakeMembershipSidecar, key
+from tests.support.tailnet_membership import FakeMembershipSidecar, confirm_ipc_removal, key
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.app.daemon_wiring import (
     daemon_dependencies as _deep_module_daemon_dependencies,
@@ -354,3 +356,77 @@ def test_revoke_without_a_grant_reports_revoked_false(application) -> None:
         "agent": _actor_uri(application, AGENT_NAME),
         "revoked": False,
     }
+
+
+_ORG_MEMBERSHIP_PRIMITIVES = [
+    ("orgfs.invite", {"user": "user:bob@example.com", "mode": "rw"}, "org.invite"),
+    ("orgfs.remove_member", {"user": "user:bob@example.com"}, "org.remove"),
+]
+
+
+def _org_directory_space_id(application, org: str, parent: str | None = None) -> str:
+    params: dict[str, object] = {"org": org}
+    if parent is not None:
+        params["parent"] = parent
+    return ipc_org_create(application, params)["spaceId"]
+
+
+@pytest.mark.parametrize("method,params,replacement", _ORG_MEMBERSHIP_PRIMITIVES)
+@pytest.mark.parametrize("parent", [None, "group-acme"])
+def test_org_directory_membership_goes_through_the_org_layer(
+    application, method: str, params: dict[str, object], replacement: str, parent
+) -> None:
+    if parent is not None:
+        _org_directory_space_id(application, parent)
+    org = "group-acme" if parent is None else "group-acme-dev"
+    space_id = _org_directory_space_id(application, org, parent)
+    before = application._handle_orgfs(
+        "orgfs.members", {"spaceId": space_id, **OPERATOR}
+    )
+    with pytest.raises(DaemonRequestError) as raised:
+        application._handle_orgfs(method, {"spaceId": space_id, **OPERATOR, **params})
+    assert raised.value.code == ipc_errors.ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG
+    assert raised.value.data == {"method": method, "org": org, "use": replacement}
+    assert application._handle_orgfs(
+        "orgfs.members", {"spaceId": space_id, **OPERATOR}
+    ) == before
+
+
+def test_personal_space_membership_primitives_still_work(application) -> None:
+    space_id = application._handle_orgfs(
+        "orgfs.create", {"name": "notes", **OPERATOR}
+    )["space_id"]
+    member = application._handle_orgfs(
+        "orgfs.invite",
+        {"spaceId": space_id, "user": "user:bob@example.com", "mode": "ro", **OPERATOR},
+    )
+    assert member["user"] == "user:bob@example.com"
+    assert application._handle_orgfs(
+        "orgfs.remove_member",
+        {"spaceId": space_id, "user": "user:bob@example.com", **OPERATOR},
+    ) == {"ok": True}
+
+
+def _member_users(application, space_id: str) -> set[str]:
+    members = application._handle_orgfs(
+        "orgfs.members", {"spaceId": space_id, **OPERATOR}
+    )["members"]
+    return {member["user"] for member in members}
+
+
+def test_org_layer_still_changes_org_directory_members(application) -> None:
+    space_id = _org_directory_space_id(application, "group-acme")
+    bob = "user:bob@example.com"
+    ipc_org_invite(application, {"org": "group-acme", "user": bob, **OPERATOR})
+    assert bob in _member_users(application, space_id)
+    with pytest.raises(DaemonRequestError) as raised:
+        application._handle_orgfs(
+            "orgfs.remove_member", {"spaceId": space_id, "user": bob, **OPERATOR}
+        )
+    assert raised.value.code == ipc_errors.ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG
+    assert bob in _member_users(application, space_id)
+    removed = confirm_ipc_removal(
+        ipc_org_remove, application, {"org": "group-acme", "user": bob, **OPERATOR}
+    )
+    assert removed["phase"] == "complete"
+    assert bob not in _member_users(application, space_id)

@@ -41,7 +41,7 @@ CONTAINER_RUNNER_LABELS = frozenset({"ubuntu-latest", "publish-github", "release
 # release-macos-arm64 is the darwin/arm64 host (run 56118). Neither has a
 # per-job default image, so both are host labels, not container labels.
 HOST_RUNNER_LABELS = frozenset(
-    {"macos-host", "ci-light", "release-linux-arm64", "release-macos-arm64"}
+    {"macos-host", "ci-light", "release-linux-arm64", "release-macos-arm64", "lark-e2e"}
 )
 GITHUB_HOSTED_VM_LABELS = frozenset(
     {

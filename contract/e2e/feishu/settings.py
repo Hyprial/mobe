@@ -3,7 +3,7 @@
 from __future__ import annotations
 from mobe.core.edge.adapters.platform.lark import ActorTarget
 
-APP_NAME = "allenwoods-mobe-e2e"
+APP_NAME = "mobe-e2e"
 
 APP_ID = "cli_aaf9ea19d4b8dbe4"
 

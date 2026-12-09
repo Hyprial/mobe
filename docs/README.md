@@ -47,7 +47,8 @@ Rules for this tree:
 Maintainer process guides: [dev source-branch rule](guides/dev-source-branch-rule.md),
 [merge procedure](guides/merge-procedure-pr-merge-guard.md),
 [release checklist template](guides/release-checklist-template.md),
-[homepage changelog sync](guides/homepage-changelog-sync.md).
+[homepage changelog sync](guides/homepage-changelog-sync.md),
+[credentialed E2E-004 runner](guides/e2e-lark-runner.md).
 Frontend work: [frontend components](guides/frontend-components.md),
 [dev-03 components](guides/dev-03-components.md),
 [GUI journey and method ledger](design/gui-v0.1-method-plan-2026-11-13.md),

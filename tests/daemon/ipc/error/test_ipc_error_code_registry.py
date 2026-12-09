@@ -183,6 +183,7 @@ FROZEN_CODES = frozenset(
         # offending path and carries the same grow-only contract as the rest.
         "ORGFS_INVALID_SPACE_DIRECTORY",
         "ORGFS_LAYOUT_UNSUPPORTED",
+        "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG",
         "ORG_ACL_GRANT_FORBIDDEN",
         "ORG_ACL_GRANT_NOT_OWNED",
         "ORG_ACL_WRITE_DENIED",

@@ -49716,6 +49716,38 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "method": {
+        "enum": [
+         "orgfs.invite",
+         "orgfs.remove_member"
+        ],
+        "type": "string"
+       },
+       "org": {
+        "type": "string"
+       },
+       "use": {
+        "enum": [
+         "org.invite",
+         "org.remove"
+        ],
+        "type": "string"
+       }
+      },
+      "required": [
+       "method",
+       "org",
+       "use"
+      ],
+      "type": "object"
+     },
+     "description": "an org directory space changes members only through the org method named in use"
     }
    ],
    "httpBinding": {
@@ -54524,6 +54556,38 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "method": {
+        "enum": [
+         "orgfs.invite",
+         "orgfs.remove_member"
+        ],
+        "type": "string"
+       },
+       "org": {
+        "type": "string"
+       },
+       "use": {
+        "enum": [
+         "org.invite",
+         "org.remove"
+        ],
+        "type": "string"
+       }
+      },
+      "required": [
+       "method",
+       "org",
+       "use"
+      ],
+      "type": "object"
+     },
+     "description": "an org directory space changes members only through the org method named in use"
     }
    ],
    "httpBinding": {

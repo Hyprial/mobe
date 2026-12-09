@@ -7,7 +7,6 @@ ensure reads and writes nothing replicated.
 
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 
 import pytest
@@ -16,15 +15,8 @@ from mobe.core.app.application import DaemonRequestError
 from mobe.core.domain.cells.agent_templates import template_cell_params
 from mobe.core.app.bootstrap.names import require_agent_name_available
 from mobe.core.domain.cells.runtime.agents import HARNESS_ROLE, agent_cell_spec
-from mobe.core.domain.cells.user_agent import (
-    CREATED,
-    PRESENT,
-    USER_AGENT_NAME,
-    local_user_agent,
-    local_user_agent_address,
-    run_user_agent_ensure,
-    schedule_user_agent_ensure,
-)
+from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, local_user_agent, local_user_agent_address
+from tests.support.user_cell.retained import install_retained_user_agent
 from mobe.identity import agent_id_for_entity_token
 from tests.identity.agents.registry.entity.support import (
     NODE,
@@ -38,17 +30,17 @@ from tests.identity.agents.registry.entity.support import (
 def _ensured(tmp_path: Path):  # type: ignore[no-untyped-def]
     app = application(tmp_path)
     enable_routines(app, tmp_path)
-    assert run_user_agent_ensure(app) == CREATED
+    install_retained_user_agent(app)
     agent = local_user_agent(app.agents.list(), OWNER)
     assert agent is not None
     return app, agent
 
 
-def test_explicit_legacy_ensure_preserves_an_existing_record(tmp_path: Path) -> None:
+def test_retained_user_agent_lookup_preserves_an_existing_record(tmp_path: Path) -> None:
     app, agent = _ensured(tmp_path)
 
-    assert run_user_agent_ensure(app) == PRESENT
     assert local_user_agent_address(app.agents) == agent.uri
+    assert app.agents.list() == (agent,)
     assert agent.uri == f"agent:{OWNER}:{NODE}:{agent.agent_id}"
     assert getattr(app, "_orgfs_runtime", None) is None
 
@@ -77,28 +69,6 @@ def test_the_agent_cell_has_no_member_and_its_role_is_user(tmp_path: Path) -> No
         "agent.role": "user",
         "agent.template": "user",
     }
-
-
-def test_a_scheduled_ensure_runs_off_the_caller_thread(tmp_path: Path) -> None:
-    app = application(tmp_path)
-    done = threading.Event()
-    original = app.agents.create
-
-    def create(*args, **kwargs):  # type: ignore[no-untyped-def]
-        try:
-            return original(*args, **kwargs)
-        finally:
-            done.set()
-
-    app.agents.create = create  # type: ignore[method-assign]
-    schedule_user_agent_ensure(app, "test")
-
-    assert done.wait(10.0)
-    state = app._user_agent_ensure_state
-    thread = state["thread"]
-    if thread is not None:
-        thread.join(10.0)
-    assert local_user_agent(app.agents.list(), OWNER) is not None
 
 
 @pytest.mark.parametrize(

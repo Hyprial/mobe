@@ -106,7 +106,7 @@ credentials that are not needed in the report.
 
 4. Confirm the dedicated E2E App, bot, user account, and test chat named in
    the preconditions of `contract/e2e/04-feishu-roundtrip.md` exist
-   and are approved. The dedicated test App is `alicesmith-mobe-e2e`
+   and are approved. The dedicated test App is `mobe-e2e`
    (`cli_<e2e-test-app>`; the id is in `contract/e2e/feishu/settings.py`). **The shared test target is the App's multi-
    member group chat selected by the gateway's `py-test` route**: any
    developer can join it, so E2E runs are
@@ -123,6 +123,17 @@ credentials that are not needed in the report.
    `mac-studio-feishu` — are a red line: never point any test, adapter, or
    daemon at them under any circumstances.** A missing account, credential,
    scope, or chat is a blocked scenario, not a skipped green one.
+
+   Local credential files for the test App: the gateway named `mobe-e2e` in
+   `~/.mobe/channels.json` and `~/.mobe/secrets/lark-mobe-e2e.json` (a setup
+   from before the App name lost its personal handle renames both). The
+   runners use `/opt/homebrew/bin/lark-cli` unless `MOBE_E2E_LARK_CLI` names
+   another path. The controlled run is
+   `.github/workflows/e2e-lark-credentialed.yml` on the self-hosted
+   `lark-e2e` runner (dispatch on dev with `-f sha=<dev SHA>`, behind the
+   `lark-e2e` environment approval); its operator runbook is
+   `docs/guides/e2e-lark-runner.md`. Exit code 2 there is BLOCKED and the job
+   is red: report it as BLOCKED, never as PASS or skipped.
 
    Media refs are directed pulls. A direct label carries
    `ref:<message-id>/<key>`; a merge-forward child carries

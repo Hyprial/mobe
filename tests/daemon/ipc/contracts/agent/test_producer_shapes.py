@@ -20,7 +20,8 @@ from mobe.core.domain.cells.observability.model import (
 from mobe.core.domain.cells.observability.policy import RunPolicy
 from mobe.core.domain.cells.observability.reducer import derive_run_state
 from mobe.core.edge.api.request_catalog.agent import AGENT_LIST_SPEC
-from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, run_user_agent_ensure
+from mobe.core.domain.cells.user_agent import USER_AGENT_NAME
+from tests.support.user_cell.retained import install_retained_user_agent
 from mobe.core.app.lifecycle_manager import LifecycleOperation, LifecycleState, _LifecycleStore
 from mobe.identity import HOSTED_BY_VALUES
 from mobe.kernel import ipc_errors
@@ -64,7 +65,7 @@ def test_closed_agent_row_equals_producer_keys(app, monkeypatch):
     produced |= _literal_dict_keys(app._restore_agent_projection)
     produced |= set(app._cell_run_state_field(agent.uri))
     produced |= set(observed)
-    assert run_user_agent_ensure(app) == "created"
+    install_retained_user_agent(app)
     retained = app._handle_agent("agent.get", {"name": USER_AGENT_NAME})["agent"]
     assert retained["userAgent"] is True and retained["userActor"]
     listed = app._handle_agent("agent.list", {"includeUserAgent": True})["agents"]
@@ -78,7 +79,7 @@ def test_closed_agent_row_equals_producer_keys(app, monkeypatch):
 def test_hidden_agent_status_fields_only_belong_to_reads_that_can_return_them(app):
     from mobe.core.edge.api.request_catalog.agent import harness_args, lifecycle
 
-    assert run_user_agent_ensure(app) == "created"
+    install_retained_user_agent(app)
     read = app.handle("agent.harness-args.get", {"name": USER_AGENT_NAME})
     Draft202012Validator(harness_args.GET_SPEC.result_schema).validate(read)
     assert read["agent"]["userActor"] == f"user:{app.owner}"

@@ -118,6 +118,12 @@ def _assert_nothing_was_created(daemon: IsolatedDaemon, label: str) -> None:
         unexpected = [actor for actor, in registered]
     if unexpected:
         raise AssertionError(f"{label}: agent registry contains {unexpected}")
+    for filename, table in (("routines.sqlite3", "routines"), ("pac-graph.sqlite3", "graphs")):
+        database = daemon.root / "state" / filename
+        if database.exists():
+            with sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True) as connection:
+                if connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                    raise AssertionError(f"{label}: init created rows in {table}")
 
 
 def _assert_retired_surface(mobe: Path, env: dict[str, str]) -> None:

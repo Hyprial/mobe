@@ -28,11 +28,8 @@ from mobe.core.app.onboarding.first_run import (
     FirstRunStore,
 )
 from mobe.core.app.onboarding.first_run_attempt import FILENAME, FirstRunAttemptStore
-from mobe.core.domain.cells.user_agent import (
-    USER_AGENT_NAME,
-    local_user_agent,
-    run_user_agent_ensure,
-)
+from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, local_user_agent
+from tests.support.user_cell.retained import install_retained_user_agent
 from mobe.identity import OnboardingSubject, SecretResolver, SecretSource
 from tests.identity.agents.registry.entity.support import (
     NODE,
@@ -51,7 +48,7 @@ SUBJECT = OnboardingSubject(
 
 def _service(tmp_path: Path):  # type: ignore[no-untyped-def]
     app = application(tmp_path)
-    assert run_user_agent_ensure(app) == "created"
+    install_retained_user_agent(app)
     registry = app._agent_session_domains._registry
     agent = local_user_agent(app.agents.list(), OWNER)
     assert agent is not None and not registry.get(agent.uri).preferred_harness
