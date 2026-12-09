@@ -194,7 +194,7 @@
 | KP-235 | 在线成员越多 `agent start` 结算越慢，约 50 个成员时并发启动触发 `PORT_OVERLOADED` / `SUBMIT_OUTCOME_UNKNOWN` | 已修复（agent 变更只 reconcile 被变更的 agent；E2E-021 恢复 8 路并发与 240 秒） |
 | KP-236 | 负载下向 daemon 高频发送 SIGUSR1 取栈，daemon 段错误退出 | 已修复（信号处理器只唤醒专用转储线程；部署前生产 daemon 仍不发 SIGUSR1） |
 | KP-237 | 隔离 `HOME` 下无法验证升级后的自动重启：旧 CLI 经 supervisor 重启，按契约报 `service-account-home-mismatch` | 不修（不改产品、不新增无监管重启路径；E2E-010 该项记 BLOCKED，真实账号 home 留给真机发布验收） |
-| KP-238 | 从 v0.5.5.5 升级时已登记的交互会话在新 daemon 上留下无载体、永不静默的 interactive 行，`agent config rebind` 被拒 | 已修复（S9 F 层 F3，2026-12-09：删除 `interactive_sessions` 存储，store 打开时丢弃旧表；E2E-010 全链复测随其后的 E2E-010 层） |
+| KP-238 | 从 v0.5.5.5 升级时已登记的交互会话在新 daemon 上留下无载体、永不静默的 interactive 行，`agent config rebind` 被拒 | 已修复（S9 F 层 F3，2026-12-09：删除 `interactive_sessions` 存储，store 打开时丢弃旧表；E2E-010 层全链复测 2026-12-09：14 PASS、0 FAIL、1 BLOCKED，BLOCKED 项为 KP-237；去掉 `session.unregister` 规避后 rebind 不再被拒） |
 | KP-239 | 授权读取 agent 自有 `secrets.sqlite` 时不核对写入事件与指纹（S9 D 删除了唯一带核对、已无产品调用者的旧函数） | 不在 S9 修（t1rd 2026-12-09 裁定；是否补核对由 owner 另行排期） |
 | KP-240 | 无限重试预算测试在固定时间窗内可能只观察到两次重启 | 观察（t1rd 已裁定 #162 单次 CI 时序波动；不为转绿放宽断言或盲目重跑） |
 | KP-241 | CLI group help 用例主体通过后，isolated-mobe-home teardown 偶发 ENOTEMPTY | 待修（core-restructure 线；#233 与 #221 各观察到一次） |
@@ -2458,6 +2458,12 @@
 - 依据：`config_rebind_quiescence`（`src/mobe/core/domain/cells/kinds/agent/migration/actor.py`）把任何 interactive desired 行、运行中的 supervisor 或残留 binding 都判为不静默；`_ipc_down`（`src/mobe/core/app/application/actors/lifecycle_ops.py`）的按名分支只匹配 headless spec，未匹配时只释放 binding。相关条目：KP-237（同一升级场景在隔离 HOME 下的自动重启）。
 - 负责人：S9（hc-terminal-backend 线）。登记人：S8b（2026-12-07，t1rd 裁定）。
 - 修复（S9 F 层 F3，2026-12-09）：`interactive_sessions` 与 `pending_session_agent_effects` 两张表、`InteractiveSession` 与会话 effect 写入口一并删除，不写迁移代码。store 打开时对升级前 home 执行 `DROP TABLE IF EXISTS` 丢弃这两张表；`config_rebind_quiescence` 不再产出 `interactive` 与 `pending-session-effect` 两类 `desiredRows`。desired state 文档仍保留 `interactiveSessions` 键（读时须为数组、条目忽略，写出为空数组）。回归测试：`tests/daemon/desired_state/state/process/test_retired_interactive_tables.py`（以旧 DDL 预置一条 interactive 行与一条待办会话 effect，改动前红、改动后绿）。升级场景的 E2E-010 全链复测随其后的 E2E-010 层进行，结果回写本条。
+- E2E-010 复测（E2E-010 层，2026-12-09，powerstation，umask 0022，剔除 CLAUDE*/ANTHROPIC* 环境变量）：
+  1. 候选为 E2E-010 层提交 `c1328b8a7a`，产品代码与 intg `96738ced00` 相同。从 v0.5.5.5（`5a4a15dd50`）升级，升级时 session agent 有一个已登记且未结束的交互会话。场景已去掉 `session.unregister` 规避。结果：`pass=14 fail=0 blocked=1`。唯一的 BLOCKED 是 `upgrade-auto-restart`（KP-237，隔离 HOME 下旧 CLI 的 supervisor 拒绝接管，由 runner 代为重启）。
+  2. 新增的 `session-agent-quiescent` 一项 PASS：升级后的 desired state 与 `ps` 都没有 interactive 行；`agent config rebind <session agent> --dry-run` 的静默证明通过（`quiescent: true`、`desiredRows: []`），不再返回 `AGENT_CONFIG_REBIND_NOT_QUIESCENT`。之后 `session-reregistered` 由新 daemon 以新签发的会话起来，PASS。
+  3. 旧 Channel 按 t1rd 裁定 3 被明确拒绝，`old-channel-rejected` PASS：`heartbeat` 与 `register` 被拒，返回 `METHOD_NOT_FOUND`；whoami 返回 `sessionRegistered=false`，所报 epoch 为新 daemon 的 epoch；没有 interactive 行；新 epoch 下没有 current-generation 调用。
+  4. 对照：同一产品代码上运行旧场景（基线 `44453a1701`，仍带规避）为 `pass=7 fail=1 blocked=1`，红在 `old-channel-tool-on-new-daemon`：旧场景仍期待旧 Channel 在新 daemon 上接续，而 S9 已退役这条路径。
+  5. 本地跑需要：非浅克隆；旧版 wheel 的 tailcat 用离线 go1.27.4（`MOBE_GO`，`GOTOOLCHAIN=local`，`GOPROXY=off`，模块缓存为私有，从本机已有缓存播种并由 go.sum 校验）；`MOBE_BUILD_ALLOW_GLIBC_RAISE=1`（本地 wheel，不发布）。
 
 ## KP-239 授权读取 agent 自有 `secrets.sqlite` 时不核对写入事件与指纹
 
