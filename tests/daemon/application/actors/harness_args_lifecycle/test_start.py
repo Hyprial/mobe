@@ -17,6 +17,7 @@ from tests.identity.agents.registry.entity.support import (
     application,
 )
 from tests.daemon.harnesses.actors.authority.support import _Launcher
+from tests.support.model_binding import create_bound
 
 
 @pytest.fixture
@@ -48,8 +49,9 @@ def test_invalid_stored_args_fail_before_retry_then_clear_allows_start(
 
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     invalid = ("--dangerously-skip-permissions", "--json")
-    app.agents.create(
-        "foo", harness_args={"claude": invalid}, preferred_harness="claude"
+    create_bound(
+        app, "foo", harness="claude",
+        harnessArgs={"claude": list(invalid)}, preferredHarness="claude",
     )
     captured: list[HarnessLaunchSpec] = []
     original_start = app._harnesses.start
@@ -87,8 +89,9 @@ def test_one_shot_ignore_does_not_mutate_stored_args(
 
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     invalid = ("--dangerously-skip-permissions", "--json")
-    app.agents.create(
-        "foo", harness_args={"claude": invalid}, preferred_harness="claude"
+    create_bound(
+        app, "foo", harness="claude",
+        harnessArgs={"claude": list(invalid)}, preferredHarness="claude",
     )
     with pytest.raises(DaemonRequestError) as preflight:
         app.handle(
@@ -120,10 +123,12 @@ def test_one_shot_ignore_does_not_mutate_stored_args(
 
 
 def test_explicit_options_override_stored_and_session_updates_preserve_map(
-    app: DaemonApplication, monkeypatch: pytest.MonkeyPatch,
+    app: DaemonApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     stored = {"pi": ("--model", "stored")}
-    app.agents.create("foo", harness_args=stored, preferred_harness="pi")
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    create_bound(app, "foo", harnessArgs={"pi": list(stored["pi"])}, preferredHarness="pi")
     captured: list[HarnessLaunchSpec] = []
     original_start = app._harnesses.start
     monkeypatch.setattr(
@@ -135,7 +140,7 @@ def test_explicit_options_override_stored_and_session_updates_preserve_map(
         "lifecycle.start",
         {
             "provider": "pi", "name": "foo", "headless": True,
-            "args": ["--model", "explicit"], "cwd": str(app.state_dir),
+            "args": ["--model", "explicit"], "cwd": str(workspace),
         },
     )
     assert result["ok"] is True

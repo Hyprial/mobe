@@ -33,11 +33,7 @@ def _invoke(app, method, values):
 
 def bind_model(app, name, *, member=None, harness="pi", mode="headless", model=TEST_MODEL):
     """Configure ``name`` (or one ``member``) through the daemon method and return its result."""
-    gateway = getattr(app, "model_provider", None)
-    if not isinstance(gateway, FakeGateway):
-        gateway = app.model_provider = FakeGateway()
-    if model not in gateway.models:
-        gateway.models = (*gateway.models, model)
+    install_gateway(app, model)
     target = {"name": name, **({} if member is None else {"member": member})}
     status = _invoke(app, "agent.model.status", target)
     binding = status["binding"]
@@ -51,3 +47,28 @@ def bind_model(app, name, *, member=None, harness="pi", mode="headless", model=T
     if result["operation"]["phase"] != "finalized":
         raise AssertionError(f"binding was not finalized: {result}")
     return result
+
+
+def install_gateway(app, model=TEST_MODEL):
+    """Give ``app`` the deterministic gateway port, keeping one already installed."""
+    gateway = getattr(app, "model_provider", None)
+    if not isinstance(gateway, FakeGateway):
+        gateway = app.model_provider = FakeGateway()
+    if model not in gateway.models:
+        gateway.models = (*gateway.models, model)
+    return gateway
+
+
+def create_bound(app, name, *, harness="pi", mode="headless", model=TEST_MODEL, **params):
+    """Create ``name`` through ``agent.create`` with a logical model; return the agent record.
+
+    ``params`` are further ``agent.create`` request fields in their wire spelling.
+    """
+    install_gateway(app, model)
+    result = _invoke(app, "agent.create", {
+        "name": name, **params,
+        "modelConfiguration": {"harness": harness, "mode": mode, "model": model},
+    })
+    if result["modelConfiguration"]["state"] != "configured":
+        raise AssertionError(f"agent was created without a binding: {result['modelConfiguration']}")
+    return app.agents.require(name)

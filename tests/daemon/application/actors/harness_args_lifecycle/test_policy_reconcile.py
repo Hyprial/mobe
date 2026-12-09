@@ -32,12 +32,14 @@ from mobe.core.app.composition.cells.reconcile import member_launch_policy
 from mobe.core.app.composition.events import CorrelatedDomainEvents
 from mobe.core.app.composition.harness_ports import HarnessPortClient
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
+from mobe.core.runtime.ports.interface import binding_directory
 from mobe.core.engine.transfer.archive.session_files import claude_project_dir_name
 from mobe.core.runtime.harness.turn_delivery.channel.templates import (
     load_worker_channel_template,
 )
 from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.cells.actor.actor_support import wait_until
+from tests.support.model_binding import create_bound
 from tests.identity.agents.registry.entity.support import (
     _TEST_APPLICATIONS,
     _close_test_applications as _close_test_applications,
@@ -83,11 +85,28 @@ class _Launcher:
                 ),
                 "version": launch.version,
             }
+        if spec.model_binding is not None:
+            _private_dirs(self.session_root(spec))
         process = _Process(ready, spec.session_ref)
         self._app._cell_member_policies.record_launch_process(spec, process)
         with self._lock:
             self.launches.append((spec, options, process))
         return process
+
+    def session_root(self, spec: HarnessLaunchSpec) -> Path:
+        home = self._app._agent_registry.home_receipt(spec.name).path
+        return binding_directory(spec, home)
+
+
+def _private_dirs(directory: Path) -> Path:
+    missing = []
+    while not directory.exists():
+        missing.append(directory)
+        directory = directory.parent
+    for part in reversed(missing):
+        part.mkdir(mode=0o700)
+        part.chmod(0o700)
+    return missing[0] if missing else directory
 
 
 @pytest.fixture
@@ -114,6 +133,8 @@ def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Any, 
 
 
 def _start(app: Any) -> None:
+    if app.agents.get("foo") is None:
+        create_bound(app, "foo", harness="claude", cwd=app.test_workspace)
     started = app.handle(
         "agent.start", {"name": "foo", "harness": "claude", "cwd": app.test_workspace}
     )
@@ -194,7 +215,9 @@ def test_a_failed_apply_rolls_back_to_no_policy_without_reading_the_new_rules(
     _runtime, _agent, cell = _cell(app, "foo")
     wait_until(
         lambda: (snapshot := app._cell_reconcile_coordinator.snapshot(cell.cell_id)) is not None
-        and snapshot.state is CellReconcileState.EMPTY,
+        and snapshot.state is CellReconcileState.ACTIVE
+        and (member := _member(app, cell.cell_id)) is not None
+        and member.running and member.policy_digest is None,
         timeout=10.0,
     )
     assert len(launcher.launches) == 1 and launcher.launches[0][1] is None
@@ -259,11 +282,10 @@ def _learn_session(app: Any, launcher: _Launcher) -> list[str]:
 def test_a_policy_edit_restart_resumes_the_learned_session(rig: Any, tmp_path: Path) -> None:
     app, launcher = rig
     deny = _learn_session(app, launcher)
-    directory = tmp_path / "agents" / "foo" / "state"
-    for part in ("sessions", "claude", claude_project_dir_name(app.test_workspace)):
-        directory = directory / part
-        directory.mkdir(mode=0o700, exist_ok=True)
-        directory.chmod(0o700)
+    root = launcher.session_root(launcher.launches[-1][0])
+    directory = _private_dirs(
+        root / "claude" / "projects" / claude_project_dir_name(app.test_workspace)
+    )
     transcript = directory / "sess-learned.jsonl"
     transcript.write_text("{}\n", encoding="utf-8")
     _runtime, _agent, cell = _cell(app, "foo")
