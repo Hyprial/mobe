@@ -45,6 +45,13 @@ refusal from ``_ipc_lifecycle_start``) go through ``_with_harness``.
 ``lifecycle.start`` itself attaches nothing: it is shared with other
 callers and declares neither code.
 
+2026-12-09 provider retirement (coordinator rule): a request that is wrong
+on its own terms is refused before the model-binding admission. The Pi
+approval checks, the adapter and unknown-harness refusals and the explicit
+cwd validation therefore run before ``pin``; state refusals (running
+member, missing binary, interactive key) stay after it and need a bound
+member to be reached.
+
 2026-12-03 S4 (hc-intg): the create and lifecycle authorities run under one
 request through ``orchestrator.start_member``.  The A8 wrapper for the
 lifecycle refusal therefore sits at that funnel's exit, before its rollback,
@@ -152,8 +159,6 @@ class _AgentStartMixin:
                 "agent.start needs a harness: pass harness, or register a "
                 "preferred harness by creating the agent first",
             )
-        selected = pin(self, HarnessLaunchSpec(harness, name, headless, member=requested_member,
-                       model=requested_model, model_provider=requested_provider))
         if "approve" in params:
             if harness != "pi" or not isinstance(params["approve"], bool):
                 raise DaemonRequestError(
@@ -183,6 +188,19 @@ class _AgentStartMixin:
                 f"unknown harness {harness!r}; expected one of "
                 f"{', '.join(sorted(DECLARED_HARNESSES))}",
             )
+        if requested_cwd is not None:
+            if not Path(requested_cwd).is_absolute():
+                raise DaemonRequestError(
+                    ipc_errors.INVALID_ARGUMENT, "cwd must be an absolute directory path"
+                )
+            try:
+                validate_harness_cwd(
+                    HarnessLaunchSpec(harness, name, headless=headless, cwd=requested_cwd)
+                )
+            except HarnessCwdMissingError as error:
+                raise DaemonRequestError(error.code, str(error)) from error
+        selected = pin(self, HarnessLaunchSpec(harness, name, headless, member=requested_member,
+                       model=requested_model, model_provider=requested_provider))
         from mobe.core.runtime.agent.interface import LogicalConfiguration
 
         logical = binding is not None and isinstance(binding.configuration, LogicalConfiguration)
@@ -220,16 +238,6 @@ class _AgentStartMixin:
         if pinned_binary is not None:
             command = [os.path.abspath(pinned_binary)]
         if requested_cwd is not None:
-            if not Path(requested_cwd).is_absolute():
-                raise DaemonRequestError(
-                    ipc_errors.INVALID_ARGUMENT, "cwd must be an absolute directory path"
-                )
-            try:
-                validate_harness_cwd(
-                    HarnessLaunchSpec(harness, name, headless=headless, cwd=requested_cwd)
-                )
-            except HarnessCwdMissingError as error:
-                raise DaemonRequestError(error.code, str(error)) from error
             cwd = requested_cwd
         if cwd is None:
             cwd = self._agent_session_domains.agent.resolve_workspace_path(name)

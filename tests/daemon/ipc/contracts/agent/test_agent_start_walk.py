@@ -7,6 +7,18 @@ record lives in the sibling ``inventory/`` package; this module walks the
 start side: a new code literal on the start boundary must be declared on
 ``agent.start`` there, and the behavior here must never claim ``running``
 without readiness evidence.
+
+Provider retirement (2026-12-09): a harness member starts only with a
+logical model binding. Every walk that reaches a state check (running
+member, missing binary, launch) binds its agent first through the public
+``agent.model.configure`` path, or names ``modelConfiguration`` when start
+creates the agent, so it still reaches the check it was written for. agy
+cannot be bound and its ``modelConfiguration`` is refused as an invalid
+argument, so no agy start reaches the binary check. With a binding, start
+never writes the record's old ``provider``/``model`` fields (design §3.2
+item 8 deletes them), so the two walks of those writes are gone; the
+harness-capability walks start on a codex binding instead of switching
+harness at start, which a binding no longer allows.
 """
 
 from __future__ import annotations
@@ -19,6 +31,9 @@ import tempfile
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.core.edge.api.request_catalog.agent import lifecycle as lifecycle_catalog
 from mobe.kernel import HarnessLaunchSpec, ipc_errors, PortAdmission
+from mobe.core.app.composition.cells import cell_runtime, close_cell_runtime
+from tests.support.model_binding import TEST_MODEL, bind_model, install_gateway
+from tests.support.runtime.environment import UNIT_USER_ID
 
 
 class _Unused:
@@ -46,6 +61,7 @@ def _application(root: Path):
         socket_path=root / "d.sock",
         owner="inventory-owner",
         node_id="inventory-node",
+        user_id=UNIT_USER_ID,
         **daemon_dependencies(),
     )
     app._inbox = _Unused()  # type: ignore[assignment]
@@ -82,6 +98,7 @@ def app(monkeypatch):
         try:
             yield application
         finally:
+            close_cell_runtime(application)
             application._close()
             application._close_home_lease()
 
@@ -122,6 +139,22 @@ def _desired_harness(app) -> None:
     app.desired_state.upsert_harness(
         HarnessLaunchSpec("claude", "alpha", headless=True, cwd=str(app.state_dir))
     )
+
+
+def _bound(app, name="alpha", harness="claude", **kwargs):
+    assert cell_runtime(app) is not None
+    agent = app.agents.create(name, **kwargs)
+    bind_model(app, name, harness=harness)
+    return agent
+
+
+def _selection(app, harness):
+    install_gateway(app)
+    return {"modelConfiguration": {"harness": harness, "mode": "headless", "model": TEST_MODEL}}
+
+
+def _invoke(app, method, params):
+    return METHOD_REGISTRY.invoke(app, method, params, trusted_message_origin="ipc")
 
 
 class _SettledBase:
@@ -195,7 +228,7 @@ def test_agent_start_launches_a_registered_agent_through_the_funnel(app) -> None
             return True
 
     app._harnesses = _ReadyHarnesses()
-    app.agents.create("alpha")
+    _bound(app)
     app.desired_state.upsert_harness(
         HarnessLaunchSpec("claude", "alpha", headless=True, cwd=str(app.state_dir))
     )
@@ -230,7 +263,7 @@ def test_agent_start_reports_running_false_without_readiness_evidence(app) -> No
         def drain(self, _timeout: float) -> bool:
             return True
 
-    app.agents.create("alpha")
+    _bound(app)
     app.desired_state.upsert_harness(
         HarnessLaunchSpec("claude", "alpha", headless=True, cwd=str(app.state_dir))
     )
@@ -256,7 +289,7 @@ def test_agent_start_refuses_a_second_start_before_any_mutation(app) -> None:
         def drain(self, _timeout: float) -> bool:
             return True
 
-    app.agents.create("alpha")
+    _bound(app)
     from mobe.identity import AgentBinding, RUNTIME_HEADLESS
 
     live = AgentBinding(
@@ -319,8 +352,8 @@ def test_agent_start_creates_a_missing_agent_through_agent_create(app) -> None:
             return True
 
     app._lifecycle_manager = _SettlingManager()
-    routed = METHOD_REGISTRY.invoke(
-        app, "agent.start", {"name": "fresh", "harness": "claude"}
+    routed = _invoke(
+        app, "agent.start", {"name": "fresh", "harness": "claude", **_selection(app, "claude")}
     )
     assert routed["accepted"] is True
     assert app.agents.get("fresh") is not None
@@ -365,7 +398,7 @@ def test_agent_start_over_af_unix_is_accepted_with_evidence(app) -> None:
             return True
 
     app._harnesses = _ReadyHarnesses()
-    app.agents.create("alpha")
+    _bound(app)
     app.desired_state.upsert_harness(
         HarnessLaunchSpec("claude", "alpha", headless=True, cwd=str(app.state_dir))
     )
@@ -391,31 +424,34 @@ def test_agent_start_pins_the_harness_binary_into_the_launch(
         shutil_module, "which", lambda name: f"/fake/bin/{name}"
     )
     app._lifecycle_manager = _SettledBase()
-    routed = METHOD_REGISTRY.invoke(app, "agent.start", {"name": "w", "harness": "codex"})
+    routed = _invoke(app, "agent.start", {"name": "w", "harness": "codex", **_selection(app, "codex")})
     assert routed["accepted"] is True
     assert launched[0]["command"] == ["/fake/bin/codex"]
     assert launched[0]["provider"] == "codex"
     assert launched[0]["headless"] is True
 
 
-@pytest.mark.parametrize("harness", ["claude", "codex", "pi", "agy"])
-@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("existing,harness", [
+    (False, "claude"), (False, "codex"), (False, "pi"),
+    (True, "claude"), (True, "codex"), (True, "pi"),
+])
 def test_agent_start_refuses_a_missing_binary_before_mutating_the_agent(
     app, monkeypatch, harness, existing
 ) -> None:
     import shutil as shutil_module
 
     if existing:
-        app.agents.create("w")
+        _bound(app, "w", harness=harness)
+    request = {"name": "w", "harness": harness, **({} if existing else _selection(app, harness))}
     before = app.agents.get("w")
     desired_before = app.desired_state.load()
     monkeypatch.setattr(shutil_module, "which", lambda name: None)
     with pytest.raises(Exception) as refused:
-        METHOD_REGISTRY.invoke(app, "agent.start", {"name": "w", "harness": harness})
+        _invoke(app, "agent.start", request)
     assert refused.value.code == "HARNESS_BINARY_MISSING"
     assert "binary not found" in str(refused.value)
     assert refused.value.data is None
-    wire = _wire_af_unix(app, "agent.start", {"name": "w", "harness": harness})
+    wire = _wire_af_unix(app, "agent.start", request)
     assert wire["error"]["code"] == "HARNESS_BINARY_MISSING"
     assert app.agents.get("w") == before
     assert app.desired_state.load() == desired_before
@@ -427,7 +463,7 @@ def test_agent_start_refuses_a_missing_binary_before_mutating_the_agent(
 def _existing_agent(app, **kwargs) -> None:
     from mobe.kernel import HarnessLaunchSpec
 
-    app.agents.create("alpha", **kwargs)
+    _bound(app, "alpha", **kwargs)
     app.desired_state.upsert_harness(
         HarnessLaunchSpec("claude", "alpha", headless=True, cwd=str(app.state_dir))
     )
@@ -463,48 +499,12 @@ class _FailingManager:
         return True
 
 
-def test_failed_start_still_updates_the_requested_model(
-    app, monkeypatch
-) -> None:
-    import shutil as shutil_module
-
-    monkeypatch.setattr(shutil_module, "which", lambda name: f"/fake/bin/{name}")
-    _existing_agent(app, provider="deepseek", model="m1")
-    app._lifecycle_manager = _FailingManager()
-    with pytest.raises(Exception) as failed:
-        METHOD_REGISTRY.invoke(
-            app, "agent.start", {"name": "alpha", "model": "m2"}
-        )
-    assert failed.value.code == "DAEMON_START_FAILED"
-    agent = app.agents.get("alpha")
-    assert agent.model == "m2", (
-        "a failed start must keep the old create-before-attempt ordering: "
-        "the requested model is stored before the launch attempt"
-    )
-
-
-def test_failed_start_still_updates_the_requested_provider(app, monkeypatch) -> None:
-    import shutil as shutil_module
-
-    monkeypatch.setattr(shutil_module, "which", lambda name: f"/fake/bin/{name}")
-    _existing_agent(app, provider="deepseek", model="m1")
-    app._lifecycle_manager = _FailingManager()
-    with pytest.raises(Exception):
-        METHOD_REGISTRY.invoke(
-            app,
-            "agent.start",
-            {"name": "alpha", "provider": "openai", "model": "m1"},
-        )
-    agent = app.agents.get("alpha")
-    assert agent.provider == "openai"
-    assert agent.model == "m1"
-
-
 def test_failed_start_still_updates_runtime_capabilities(app, monkeypatch) -> None:
     import shutil as shutil_module
 
     monkeypatch.setattr(shutil_module, "which", lambda name: f"/fake/bin/{name}")
-    _existing_agent(app)
+    _bound(app, harness="codex")
+    assert app.agents.get("alpha").capabilities.get("harness") is None
     app._lifecycle_manager = _FailingManager()
     with pytest.raises(Exception):
         METHOD_REGISTRY.invoke(
@@ -520,7 +520,8 @@ def test_start_with_another_harness_keeps_the_registered_default(app, monkeypatc
     import shutil as shutil_module
 
     monkeypatch.setattr(shutil_module, "which", lambda name: f"/fake/bin/{name}")
-    _existing_agent(app, preferred_harness="claude")
+    _bound(app, harness="codex", preferred_harness="claude")
+    assert app.agents.get("alpha").capabilities.get("harness") is None
     app._lifecycle_manager = _FailingManager()
     with pytest.raises(Exception):
         METHOD_REGISTRY.invoke(
@@ -546,13 +547,14 @@ def test_running_refusal_still_precedes_every_mutation(app) -> None:
         bound_at_ms=1760000000000,
         revision=1,
     )
+    before = app.agents.get("alpha")
     app._agent_liveness.live_binding = lambda actor: live  # type: ignore[method-assign]
     with pytest.raises(Exception) as refused:
         METHOD_REGISTRY.invoke(
-            app, "agent.start", {"name": "alpha", "model": "m2"}
+            app, "agent.start", {"name": "alpha", "model": TEST_MODEL}
         )
     assert refused.value.code == "AGENT_ALREADY_RUNNING"
-    assert app.agents.get("alpha").model == "m1"
+    assert app.agents.get("alpha") == before
 
 
 # --- implB3 (revB2 B2-3): typed translation at the start boundary -------------
@@ -582,7 +584,7 @@ def test_agent_start_resolves_every_spelling_of_a_registered_agent(app) -> None:
     survive every spelling, and no spelling may create a second record.
     """
 
-    agent = app.agents.create("alpha")
+    agent = _bound(app)
     desired_cwd = app.state_dir / "desired-cwd"
     desired_cwd.mkdir()
     app.desired_state.upsert_harness(
@@ -648,7 +650,7 @@ def test_lifecycle_start_resolves_every_spelling_of_a_renamed_agent(app) -> None
     intent, its learned session ref and the workspace are keyed by the actor.
     """
 
-    agent = app.agents.create("alpha")
+    agent = _bound(app)
     app.desired_state.upsert_harness(
         HarnessLaunchSpec(
             "claude",
@@ -727,6 +729,19 @@ def test_start_rejects_bad_explicit_cwd_before_mutation(app, bad_cwd) -> None:
     assert launches == []
 
 
+@pytest.mark.parametrize('bad_cwd', ['relative', 'missing'])
+def test_a_bad_explicit_cwd_is_refused_before_the_binding_check(app, bad_cwd) -> None:
+    app.agents.create('alpha', preferred_harness='claude')
+    old = app.agents.get('alpha')
+    candidate = bad_cwd if bad_cwd == 'relative' else str(app.state_dir / bad_cwd)
+    with pytest.raises(Exception) as refused:
+        METHOD_REGISTRY.invoke(app, 'agent.start', {'name': 'alpha', 'cwd': candidate})
+    assert refused.value.code == (
+        ipc_errors.INVALID_ARGUMENT if bad_cwd == 'relative' else 'HARNESS_CWD_MISSING'
+    )
+    assert app.agents.get('alpha') == old
+
+
 def test_running_agent_refuses_new_cwd_before_record_update(app) -> None:
     from mobe.identity import AgentBinding, RUNTIME_HEADLESS
 
@@ -757,7 +772,7 @@ def test_start_without_cwd_keeps_prior_launch_directory(app, cwd_params) -> None
 
 @pytest.mark.parametrize("stored", [(), ("--approve",)])
 def test_pi_start_approval_carries_explicit_cwd_without_editing_stored_args(app, stored):
-    app.agents.create("alpha", preferred_harness="pi", harness_args={"pi": list(stored)})
+    _bound(app, harness="pi", preferred_harness="pi", harness_args={"pi": list(stored)})
     original_args = app.agents.get("alpha").harness_args
     captured = []
 
@@ -808,6 +823,7 @@ def test_pi_start_approved_request_is_admitted_by_declared_schema(app):
     app._ipc_lifecycle_start = lambda method, params: launches.append(params) or {"readiness": "unconfirmed"}
     result = _wire_af_unix(app, "agent.start", {
         "name": "fresh", "harness": "pi", "approve": True, "cwd": str(project),
+        **_selection(app, "pi"),
     })
     assert result.get("result") == {"ok": True, "accepted": True, "running": False}, result
     assert launches[0]["args"] == ["--approve"]
@@ -815,7 +831,7 @@ def test_pi_start_approved_request_is_admitted_by_declared_schema(app):
 
 
 def test_pi_start_approval_persists_canonical_cwd_not_a_retargetable_alias(app):
-    app.agents.create("alpha", preferred_harness="pi")
+    _bound(app, harness="pi", preferred_harness="pi")
     project = app.state_dir / "project"
     other = app.state_dir / "other"
     project.mkdir()
