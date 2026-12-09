@@ -451,6 +451,37 @@ def test_public_jev_configuration_reports_sanitized_refusal_and_replays(setup, g
     assert probes == ["typesafe/jev-preview"]
 
 
+@pytest.mark.parametrize("harness", ["pi", "claude", "codex"])
+@pytest.mark.parametrize("mode", ["interactive", "headless"])
+def test_public_logical_configuration_round_trip(setup, gateway, tmp_path, harness, mode):
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, agent, *_ = setup
+    app.mobe_home = tmp_path
+    target = {"name": agent.actor}
+    selection = {"harness": harness, "mode": mode, "model": "group/work"}
+    request = {**target, "operationId": "select", "expectedBindingRevision": 0,
+               "expectedCellRevision": 1, "configuration": selection}
+
+    def invoke(action, body):
+        return METHOD_REGISTRY.invoke(app, "agent.model." + action, body, trusted_message_origin="ipc")
+
+    saved = invoke("configure", request)
+    configuration = saved["binding"]["configuration"]
+    assert configuration == {**selection, "schemaVersion": 2, "intentDigest": configuration["intentDigest"]}
+    assert saved["binding"]["bindingRevision"] == 1 and saved["cell"]["intentMatches"]
+    assert invoke("status", target)["binding"] == saved["binding"]
+    assert invoke("configure", request) == saved
+    missing = {**request, "operationId": "missing", "expectedBindingRevision": 1,
+               "expectedCellRevision": saved["cell"]["revision"],
+               "configuration": {**selection, "model": "group/missing"}}
+    with pytest.raises(DaemonRequestError) as caught:
+        invoke("configure", missing)
+    assert caught.value.code == "TARGET_NOT_FOUND"
+    assert caught.value.data == {"phase": "validate", "reason": "model-not-found"}
+    assert invoke("status", target)["binding"] == saved["binding"]
+
+
 def test_agent_start_requires_and_uses_saved_jev_binding(rig):
     app, launcher = rig
     app.handle("agent.create", {"name": "chooser"})

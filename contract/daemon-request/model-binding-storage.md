@@ -143,6 +143,11 @@ binding), `expectedCellRevision` and one of these closed configurations.
 - A saved Pi connection uses `authKind=connection`, `harness=pi`, `mode=headless`,
   `model`, `connectionRef` and `configRevision`. Grant authorization precedes
   preparation and repeats when a pending operation resumes.
+- Pi, Claude and Codex accept a logical selection with `harness`, `mode` and the
+  exact `model` from the gateway catalog. Both `headless` and `interactive` are
+  supported. A missing model returns `TARGET_NOT_FOUND` with `phase=validate`
+  and `reason=model-not-found` before preparation. Status returns the saved
+  logical configuration with `schemaVersion=2` and the binding revision.
 - A Jev selection uses `harness=jev`, `mode=headless` and an instance-qualified
   `model`. A single ordinary gateway inference to `/v1/systemone` validates the
   selection before preparation. A gateway refusal returns `SERVICE_UNAVAILABLE`
