@@ -46,7 +46,7 @@ Decision record (org lifecycle batch 2, 2026-11-02)
   from a fixture: create returns the two spaces (``space``/``aclSpace`` with
   ``spaceId``/``name``/``owner``/``createdAt``), the idempotency flags
   ``existed``/``aclExisted`` and both publish flags;
-  invite returns the three link forms plus ``member``/``aclMember`` modes;
+  invite returns the join link, command, token form and expiry;
   join returns the executed bootstrap steps (``kind``/``ok``/``detail``).
 - Errors were audited along the handler call graph.  A missing org on
   ``org.invite`` is NOT ``unknown-space``: the ACL policy fails closed first
@@ -276,9 +276,8 @@ _INVITE_PARAMS = {
     "type": "object",
     "properties": {
         "org": {"type": "string", "minLength": 1},
-        "user": {"type": "string", "minLength": 1},
     },
-    "required": ["org", "user"],
+    "required": ["org"],
     "additionalProperties": False,
 }
 
@@ -321,44 +320,27 @@ _ORG_CREATE_RESULT = {
     "additionalProperties": False,
 }
 
-_ORG_INVITE_MEMBER = {
-    "type": "object",
-    "properties": {
-        "spaceId": {"type": "string", "minLength": 1},
-        "user": {"type": "string", "minLength": 1},
-        "mode": {"type": "string", "enum": ["ro", "rw"]},
-    },
-    "required": ["spaceId", "user", "mode"],
-    "additionalProperties": False,
-}
-
 _ORG_INVITE_RESULT = {
     "type": "object",
     "properties": {
         "org": {"type": "string", "minLength": 1},
         "spaceId": {"type": "string", "minLength": 1},
         "aclSpaceId": {"type": "string", "minLength": 1},
-        "user": {"type": "string", "minLength": 1},
         "link": {"type": "string", "minLength": 1},
         "deepLink": {"type": "string", "minLength": 1},
         "command": {"type": "string", "minLength": 1},
         "invite": {"type": "string", "minLength": 1},
         "expiresAt": {"type": "string", "minLength": 1},
-        "member": _ORG_INVITE_MEMBER,
-        "aclMember": _ORG_INVITE_MEMBER,
     },
     "required": [
         "org",
         "spaceId",
         "aclSpaceId",
-        "user",
         "link",
         "deepLink",
         "command",
         "invite",
         "expiresAt",
-        "member",
-        "aclMember",
     ],
     "additionalProperties": False,
 }
@@ -678,7 +660,11 @@ _ORG_JOIN_ERRORS = (
     MethodError("INVITE_EXPIRED", description="the link or its tailnet invite expired"),
     MethodError(
         "INVITE_INVALID",
-        description="the invitation is invalid for the signed-in user",
+        description="the invitation is invalid or was issued with a recipient on v2",
+    ),
+    MethodError(
+        "MEMBER_CONFLICT",
+        description="the claimed user already belongs to the organization",
     ),
     MethodError(
         "INVITE_CONSUMED",
