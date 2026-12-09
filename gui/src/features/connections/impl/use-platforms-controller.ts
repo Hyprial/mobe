@@ -19,6 +19,8 @@
  *   and PlatformIntegrationDetail into usePlatformsController, usePlatformsAdd, and
  *   usePlatformsDetail, returning a pure { model, actions } pair for PlatformsView
  *   so the view layer holds no client, capability checks, or data hooks.
+ * - Start, stop and refresh hold the generation they run in, like the other writes: an answer from before a
+ *   connection change or unmount reads nothing, says nothing and leaves `busy` alone (critic-509 M4).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClientError, methodRefusal, type MethodRefusal } from '../../../client';
@@ -145,14 +147,16 @@ export function usePlatformsController(api: PlatformIntegrationsApi): {
     const previous = viewState;
     setBusy('refresh');
     setViewState('loading');
+    const current = ++generation.current;
     try {
-      const result = await reload(++generation.current);
+      const result = await reload(current);
+      if (generation.current !== current) return;
       if (!result.ok && result.refusal) {
         setViewState(previous);
         notify(REFRESH_LABEL, result.refusal);
       } else setNotice(null);
     } finally {
-      setBusy(null);
+      if (generation.current === current) setBusy(null);
     }
   }
 
@@ -195,22 +199,28 @@ export function usePlatformsController(api: PlatformIntegrationsApi): {
 
   async function runStartStop(name: string, action: 'start' | 'stop'): Promise<void> {
     if (busy) return;
+    let current = generation.current;
     setBusy(`${action}:${name}`);
     try {
       if (action === 'start') await api.start(name);
       else await api.stop(name);
-      await reload();
+      if (generation.current !== current) return;
+      current = ++generation.current;
+      await reload(current);
+      if (generation.current !== current) return;
       setNotice({ tone: 'info', text: action === 'start' ? '已启动。' : '已停止。' });
     } catch (error) {
+      if (generation.current !== current) return;
       const refusal = methodRefusal(error);
       if (refusal) {
         notify(action === 'start' ? '启动' : '停止', refusal);
         return;
       }
       setNotice({ tone: 'warning', text: '操作结果尚未确认，请刷新平台接入状态。' });
-      await reload();
+      current = ++generation.current;
+      await reload(current);
     } finally {
-      setBusy(null);
+      if (generation.current === current) setBusy(null);
     }
   }
 

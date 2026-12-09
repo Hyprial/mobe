@@ -8,6 +8,9 @@
  * - An unknown write outcome closes the dialog and latches the add button; only a successful list read clears
  *   the latch.
  * - The list read is aborted on unmount and a late answer is dropped by a sequence number.
+ * - Writes carry an epoch that unmount and a connection change both advance; a write answering in a later epoch
+ *   changes nothing and reads nothing. A connection change also closes the dialog and clears the unknown latch,
+ *   which belonged to the old connection (critic-509 M4, 2026-12-09).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { methodRefusal } from '../../../client';
@@ -92,6 +95,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const sequence = useRef(0);
   const reader = useRef<AbortController | null>(null);
+  const epoch = useRef(0);
 
   const refused = useCallback((failure: ProviderRequestError) => {
     const refusal = methodRefusal(failure);
@@ -130,6 +134,12 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
       reader.current?.abort();
     };
   }, [refresh]);
+
+  useEffect(() => {
+    setDialog(null);
+    setOutcomeUnknown(false);
+    return () => { epoch.current += 1; };
+  }, [api]);
 
   const latchUnknown = useCallback(() => {
     setOutcomeUnknown(true);
@@ -180,14 +190,18 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
       return;
     }
     const keepExisting = dialog.keepExisting;
+    const mine = epoch.current;
     setDialog({ ...dialog, busy: true, error: null });
     importKey({ provider, secret, keepExisting }).then(
       () => {
+        if (mine !== epoch.current) return;
         setDialog(null);
         notify({ tone: 'success', text: PAGE_COPY.keySaved, autoDismiss: true });
         refresh(provider);
       },
-      (error: unknown) => addFailed(asFailure(error, 'import-key')),
+      (error: unknown) => {
+        if (mine === epoch.current) addFailed(asFailure(error, 'import-key'));
+      },
     );
   }, [addFailed, api.importKey, dialog, notify, refresh]);
 
@@ -221,14 +235,17 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
   const confirmRemove = useCallback(() => {
     const remove = api.removeCredential;
     if (!remove || dialog?.kind !== 'remove' || dialog.busy) return;
+    const mine = epoch.current;
     setDialog({ ...dialog, busy: true, error: null });
     remove(dialog.provider, dialog.credential).then(
       () => {
+        if (mine !== epoch.current) return;
         setDialog(null);
         notify({ tone: 'success', text: PAGE_COPY.removed, autoDismiss: true });
         refresh();
       },
       (error: unknown) => {
+        if (mine !== epoch.current) return;
         const failure = asFailure(error, 'remove');
         if (methodRefusal(failure)) {
           setDialog((current) => (current?.kind === 'remove' ? { ...current, busy: false } : current));

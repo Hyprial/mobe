@@ -4,7 +4,7 @@
  * refused and failed outcomes; the appearance choice; the sign-in block for each account read outcome; the
  * account page's refresh and logout entry, which exists only with both the logout port and the confirmation.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -157,6 +157,30 @@ describe('用户设置 · 显示名称', () => {
     renderWithNotifications(<Page accountActions={signedIn()} profile={port.apis} section="display-name" />);
     await editName('New');
     expect(await screen.findByText(PROFILE_COPY.failed('PROFILE_NAME_INVALID'))).toBeInTheDocument();
+  });
+
+  it('drops a save that answers after the connection changed', async () => {
+    const first = profilePort();
+    let answer!: (value: UserProfile) => void;
+    first.set.mockReturnValueOnce(new Promise<UserProfile>((resolve) => { answer = resolve; }));
+    const second = profilePort({ displayName: 'Other', revision: 9 });
+    function Switchable() {
+      const [apis, setApis] = useState<UserProfileApis>(first.apis);
+      return (
+        <>
+          <button type="button" onClick={() => setApis(second.apis)}>换连接</button>
+          <Page accountActions={signedIn()} profile={apis} section="display-name" />
+        </>
+      );
+    }
+    renderWithNotifications(<Switchable />);
+    await editName('New');
+    await userEvent.setup().click(screen.getByRole('button', { name: '换连接' }));
+    await waitFor(() => expect((screen.getByLabelText('显示名称') as HTMLInputElement).value).toBe('Other'));
+    await act(async () => { answer({ displayName: 'New', revision: 4 }); });
+    expect((screen.getByLabelText('显示名称') as HTMLInputElement).value).toBe('Other');
+    expect(screen.queryByText(PROFILE_COPY.saved('New'))).toBeNull();
+    expect(screen.getByRole('button', { name: '保存' })).toBeEnabled();
   });
 
   it('offers a retry when the profile read fails', async () => {

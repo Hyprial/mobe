@@ -166,6 +166,40 @@ describe('subscription login', () => {
     expect(api.cancelLogin).not.toHaveBeenCalled();
   });
 
+  it('cancels a login whose operation arrives after the user cancelled', async () => {
+    let answer!: (value: LoginFlow) => void;
+    const api = fakeApi({ beginLogin: vi.fn(() => new Promise<LoginFlow>((resolve) => { answer = resolve; })) });
+    const dialog = await startLogin(api);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await flush();
+    expect(api.cancelLogin).not.toHaveBeenCalled();
+    await act(async () => { answer(waiting); });
+    expect(api.cancelLogin).toHaveBeenCalledTimes(1);
+    expect(api.cancelLogin).toHaveBeenCalledWith('op-1');
+    await advance(4000);
+    expect(api.loginStatus).not.toHaveBeenCalled();
+  });
+
+  it('cancels a login whose operation arrives after the page unmounted', async () => {
+    let answer!: (value: LoginFlow) => void;
+    const api = fakeApi({ beginLogin: vi.fn(() => new Promise<LoginFlow>((resolve) => { answer = resolve; })) });
+    await startLogin(api);
+    cleanup();
+    await act(async () => { answer(waiting); });
+    expect(api.cancelLogin).toHaveBeenCalledTimes(1);
+    expect(api.cancelLogin).toHaveBeenCalledWith('op-1');
+  });
+
+  it('does not cancel when a superseded start answers with a finished login', async () => {
+    let answer!: (value: LoginFlow) => void;
+    const api = fakeApi({ beginLogin: vi.fn(() => new Promise<LoginFlow>((resolve) => { answer = resolve; })) });
+    const dialog = await startLogin(api);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await flush();
+    await act(async () => { answer(flow('done')); });
+    expect(api.cancelLogin).not.toHaveBeenCalled();
+  });
+
   it('treats Esc as cancel while running and sends the cancel once', async () => {
     const api = fakeApi();
     const dialog = await startLogin(api);

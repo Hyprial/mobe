@@ -5,6 +5,7 @@
  * at runtime keeps the control and says so on use (§4.7).
  */
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { connectContractMock } from '../../../src/dev/contract-mock/index.ts';
 import {
@@ -173,6 +174,59 @@ describe('removing a credential', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '退出账号' }));
     expect(await screen.findByText('这个账号或 Key 已经不存在，列表已刷新。')).toBeInTheDocument();
     await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('writes that answer after the page went away', () => {
+  it('reads nothing after a key save that answers once the page is gone', async () => {
+    let answer!: () => void;
+    const api = fakeApi([openai], { importKey: vi.fn(() => new Promise<undefined>((resolve) => { answer = () => resolve(undefined); })) });
+    const { unmount } = renderWithNotifications(<Page api={api} />);
+    const dialog = await openAddDialog();
+    typeKey(dialog, 'openai', 'sk-test-0007');
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存 Key' }));
+    await waitFor(() => expect(api.importKey).toHaveBeenCalledTimes(1));
+    unmount();
+    await act(async () => { answer(); });
+    expect(api.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads nothing after a removal that answers once the page is gone', async () => {
+    let answer!: () => void;
+    const api = fakeApi([openai], { removeCredential: vi.fn(() => new Promise<undefined>((resolve) => { answer = () => resolve(undefined); })) });
+    const { unmount } = renderWithNotifications(<Page api={api} />);
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    fireEvent.click(screen.getByRole('button', { name: '删除 Key key-1' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '删除 Key' })).getByRole('button', { name: '删除 Key' }));
+    await waitFor(() => expect(api.removeCredential).toHaveBeenCalledTimes(1));
+    unmount();
+    await act(async () => { answer(); });
+    expect(api.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not read the old connection after a key save that answers once the connection changed', async () => {
+    let answer!: () => void;
+    const first = fakeApi([openai], { importKey: vi.fn(() => new Promise<undefined>((resolve) => { answer = () => resolve(undefined); })) });
+    const second = fakeApi([{ ...openai, provider: 'other' }]);
+    function Switchable() {
+      const [api, setApi] = useState<ProviderAccountsApi>(first);
+      return (
+        <>
+          <button type="button" onClick={() => setApi(second)}>换连接</button>
+          <Page api={api} />
+        </>
+      );
+    }
+    renderWithNotifications(<Switchable />);
+    const dialog = await openAddDialog();
+    typeKey(dialog, 'openai', 'sk-test-0008');
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存 Key' }));
+    await waitFor(() => expect(first.importKey).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: '换连接' }));
+    expect(await screen.findByRole('button', { name: /other/ })).toBeInTheDocument();
+    await act(async () => { answer(); });
+    expect(first.list).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Key 已交给本机网关保存')).toBeNull();
   });
 });
 

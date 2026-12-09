@@ -7,8 +7,9 @@
  *   notifying once with visible control labels, refused refresh preserving rows,
  *   App Secret input hygiene, and compact layout rendering.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { MethodRefusedError, TransportError } from '../../../src/client';
 import { ShellLayoutContext } from '../../../src/components/shell';
@@ -482,6 +483,55 @@ describe('usePlatformsController state machine', () => {
     expectUnavailableToast('刷新暂不可用。');
     expect(screen.getByText('飞书 · feishu-main')).toBeVisible();
     expect(screen.queryByText('暂无平台接入')).toBeNull();
+  });
+});
+
+function Switchable({ first, second }: { readonly first: PlatformIntegrationsApi; readonly second: PlatformIntegrationsApi }) {
+  const [api, setApi] = useState(first);
+  return (
+    <>
+      <button type="button" onClick={() => setApi(second)}>换连接</button>
+      <Harness api={api} />
+    </>
+  );
+}
+
+describe('answers that arrive after the connection changed', () => {
+  it('drops a start whose answer comes from the old connection', async () => {
+    let answer!: () => void;
+    const first = makePort({ start: vi.fn(() => new Promise<void>((resolve) => { answer = resolve; })) });
+    const second = makePort();
+    const user = userEvent.setup();
+    renderWithNotifications(<Switchable first={first} second={second} />);
+    const trigger = await screen.findByRole('button', { name: /飞书 · feishu-main/ });
+    await user.click(trigger);
+    await user.click(within(trigger.closest('li') as HTMLElement).getByRole('button', { name: '启动' }));
+    await user.click(screen.getByRole('button', { name: '换连接' }));
+    await waitFor(() => expect(second.list).toHaveBeenCalledTimes(1));
+    await act(async () => { answer(); });
+    expect(first.list).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('已启动。')).toBeNull();
+  });
+
+  it('leaves the new connection busy when an old refresh answers late', async () => {
+    let answerList!: (rows: PlatformIntegration[]) => void;
+    const first = makePort({
+      list: vi.fn<PlatformIntegrationsApi['list']>()
+        .mockResolvedValueOnce([makeRow()])
+        .mockReturnValueOnce(new Promise<PlatformIntegration[]>((resolve) => { answerList = resolve; })),
+    });
+    const second = makePort({ start: vi.fn(() => new Promise<void>(() => undefined)) });
+    const user = userEvent.setup();
+    renderWithNotifications(<Switchable first={first} second={second} />);
+    await screen.findByText('飞书 · feishu-main');
+    await user.click(screen.getByRole('button', { name: /^刷新$/ }));
+    await user.click(screen.getByRole('button', { name: '换连接' }));
+    const trigger = await screen.findByRole('button', { name: /飞书 · feishu-main/ });
+    await user.click(trigger);
+    await user.click(within(trigger.closest('li') as HTMLElement).getByRole('button', { name: '启动' }));
+    expect(screen.getByRole('button', { name: /^刷新$/ })).toBeDisabled();
+    await act(async () => { answerList([makeRow()]); });
+    expect(screen.getByRole('button', { name: /^刷新$/ })).toBeDisabled();
   });
 });
 

@@ -6,6 +6,9 @@
  *   and says so. On an unknown outcome the profile is read again and compared with the target; nothing is resent.
  *   A catalog refusal goes through useNotifyUnavailable and keeps the control (§4.7).
  * - The draft follows the daemon value until the user edits it, so a late read never overwrites typing.
+ * - A save holds the generation it started in and drops its answer, and the re-read after an unknown outcome,
+ *   once the ports change or the page unmounts. A port change starts the form afresh (critic-509 M4,
+ *   2026-12-09).
  * - 退出本机登录 is one confirmation used by the account menu and the 账号与登录 page alike. Its outcome is read
  *   from the session after the call settles: logged out closes it, unknown closes it with a toast and is not
  *   retried, failed stays open with the reason, a refusal closes it (the session already reported it).
@@ -119,6 +122,8 @@ function useProfile(apis: UserProfileApis | undefined) {
   }, [apis]);
 
   useEffect(() => {
+    edited.current = false;
+    setForm(EMPTY_FORM);
     void read();
     return () => { ++generation.current; };
   }, [read]);
@@ -132,13 +137,15 @@ function useProfile(apis: UserProfileApis | undefined) {
       return;
     }
     const target = form.draft.trim();
-    ++generation.current;
+    const mine = ++generation.current;
     setForm((prev) => ({ ...prev, saving: true, error: null, notice: null }));
     try {
       const saved = await set(target, profile.revision);
+      if (mine !== generation.current) return;
       adopt(saved, null);
       notify({ tone: 'success', text: PROFILE_COPY.saved(saved.displayName ?? target) });
     } catch (error) {
+      if (mine !== generation.current) return;
       if (error instanceof ProfileConflict) {
         adopt(error.current, PROFILE_COPY.conflict);
         return;
@@ -155,6 +162,7 @@ function useProfile(apis: UserProfileApis | undefined) {
       }
       try {
         const current = await apis!.get!();
+        if (mine !== generation.current) return;
         if (current.displayName === target) {
           adopt(current, null);
           notify({ tone: 'success', text: PROFILE_COPY.saved(target) });
@@ -162,7 +170,7 @@ function useProfile(apis: UserProfileApis | undefined) {
           adopt(current, PROFILE_COPY.unknownSettled);
         }
       } catch {
-        setForm((prev) => ({ ...prev, saving: false, error: PROFILE_COPY.unknownUnread }));
+        if (mine === generation.current) setForm((prev) => ({ ...prev, saving: false, error: PROFILE_COPY.unknownUnread }));
       }
     }
   }, [apis, profile, form, adopt, notify, notifyUnavailable]);

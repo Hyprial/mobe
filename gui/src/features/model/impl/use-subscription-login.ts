@@ -6,6 +6,9 @@
  * - Cancel stops the chain first and then asks the daemon once. Unmounting during a running login sends one
  *   cancel and does not wait for it.
  * - The callback address is taken from its field by the view (read, then cleared) and is never kept in state.
+ * - A start that answers after cancel, a new start, unmount or a connection change sends one cancel for the
+ *   operation it names when that login is still running, on the connection it was started on. Unmount and a
+ *   connection change both end the login the same way (critic-509 M4, 2026-12-09).
  * - A failed poll is read, not counted blindly (critic-509 M3, 2026-12-09): MODEL_AUTH_UNAVAILABLE ends the login
  *   as failed with its own sentence; a runtime refusal stops the chain on `stalled` and toasts through
  *   onRefused; anything else counts towards the stall.
@@ -122,7 +125,8 @@ export function useSubscriptionLogin(api: ProviderAccountsApi, handlers: LoginHa
   }, [applyFlow, update]);
 
   const begin = useCallback((provider: string) => {
-    const start = apiRef.current.beginLogin;
+    const target = apiRef.current;
+    const start = target.beginLogin;
     if (!start) return;
     stopChain();
     const mine = generation.current;
@@ -132,7 +136,12 @@ export function useSubscriptionLogin(api: ProviderAccountsApi, handlers: LoginHa
     setLogin({ provider, phase: 'starting', userCode: null, verificationUrl: null, error: null, callbackBusy: false, callbackError: null });
     start(provider).then(
       (flow) => {
-        if (mine !== generation.current) return;
+        if (mine !== generation.current) {
+          const operationId = flow.operationId;
+          const running = loginRunning(flow.state === 'ready' ? 'done' : flow.state);
+          if (operationId && running && target.cancelLogin) target.cancelLogin(operationId).catch(() => undefined);
+          return;
+        }
         if (applyFlow(flow, provider)) return;
         timer.current = setTimeout(() => poll(provider, mine), POLL_INTERVAL_MS);
       },
@@ -225,8 +234,12 @@ export function useSubscriptionLogin(api: ProviderAccountsApi, handlers: LoginHa
     const operationId = operation.current;
     generation.current += 1;
     if (timer.current !== null) clearTimeout(timer.current);
-    if (running && operationId && apiRef.current.cancelLogin) apiRef.current.cancelLogin(operationId).catch(() => undefined);
-  }, []);
+    timer.current = null;
+    operation.current = null;
+    phaseRef.current = null;
+    if (running && operationId && api.cancelLogin) api.cancelLogin(operationId).catch(() => undefined);
+    setLogin(null);
+  }, [api]);
 
   return { login, begin, cancel, recheck, submitCallback, close };
 }
