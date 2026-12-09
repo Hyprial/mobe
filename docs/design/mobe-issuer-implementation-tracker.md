@@ -2,7 +2,7 @@
 
 ## 12 月 9 日 GitHub native stack PR 计划（流程已确认）
 
-owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务和内容，再开发；E2E 测试 PR 独立；评审位统一为 `cc-betterauth-review`。pi-mobe-gui 已确认：native stack 的关联入口是 GitHub 网页的 Create stack，不是 `gh` 子命令；分支和 PR 仍用 `gh` 创建，A/B/C 建完后在网页关联。
+owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务和内容，再开发；E2E 测试 PR 独立；评审位统一为 `cc-betterauth-review`。native stack 已通过官方 `gh-stack link` 建立：**stack #555**，顺序 A #549 → B #534 → C #551，base `dev`。
 
 | 层 | PR / 分支 / base | 任务 | 内容 | 合入条件 |
 |---|---|---|---|---|
@@ -25,9 +25,10 @@ owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务�
 - staging 签发端验收主路径已过；`displayUsername != username` 时 `binding.name` 仍取 displayUsername，已复现为已知问题。
 - mobe #534 已 merge 最新 dev、解决 native inventory 冲突；本地相关测试 92 passed。architecture-review 仍报 `split-required`，指出 contract/implementation 混合、state 运行期新鲜度未闭合、quarantine 恢复与契约不符。
 - 容量 4096 只在自动化测试覆盖；Worker 精确 version 待 infra-ops 从 deploy task #368 补。
-- A 层已开 Draft PR #549；`cc-betterauth-review` 首轮 CHANGES_REQUIRED 的 5 条文字修正已完成，新 head `1e5f18ee`，已 APPROVE。A 的 contract 段落描述的是 B 才引入的组件：**B 是 implementation gate；B 未合入前，该段不构成对 `dev` 现状的描述**。A 合入后再把 #534 rebase 成 B。
-- B 层 #534 已 rebase 到 A 分支、去掉 contract diff，base 改为 `feat/user-key-contract`，head `3957d55`；本地 92 个相关测试与结构门已过。
-- C 层已开 Draft PR #551（base B，head `180c8f12`）：identity-service `with_access_token` + bridge + daemon login composition；本地新增 4 个测试，288 个相关测试通过；全量 gate 还在跑。
+- A 层 #549 已 APPROVE（head `1e5f18ee`），同 head CI 全绿，已转 Ready 并留言“可以合并”，等 owner 合。
+- B 层 #534 已 rebase 到 A 分支、去掉 contract diff，base A，head `f6906f4b`；新增“当前 key 被撤销时持久化 revocation 并把本地记录转回 unbound”的修复；本地 33 个 issuer 测试与结构门已过，architecture-review 复审中。
+- C 层 #551（base B，head `1927bc5a`）：identity-service `with_access_token` + bridge + daemon login composition；新增 4 个测试，288 个相关测试通过；全量 pytest 尚需重跑，未转 Ready。
+- GitHub native stack：#555（A→B→C，base `dev`）。
 
 ## 12 月 8 日部署决定
 
