@@ -103,6 +103,21 @@ describe('devices popover', () => {
     expect(within(list).getByRole('listitem')).not.toHaveTextContent('版本');
   });
 
+  it('shows this machine online only when the daemon status read answered', async () => {
+    const answered: DeviceApis = { status: vi.fn(async () => ({ phase: 'serving' as const, running: true as const, version: '1.2.3' })) };
+    const { unmount } = render(<Popover apis={answered} onOpenDevice={vi.fn()} />);
+    const list = await screen.findByRole('list', { name: '设备列表' });
+    expect(within(list).getByRole('listitem').querySelector('.device-dot')).toHaveAttribute('data-presence', 'online');
+    unmount();
+    const failed: DeviceApis = {
+      status: vi.fn(async () => { throw new Error('down'); }),
+      agents: vi.fn(async () => [{ agentId: 'a', name: 'A', running: true }]),
+    };
+    render(<Popover apis={failed} onOpenDevice={vi.fn()} />);
+    const after = await screen.findByRole('list', { name: '设备列表' });
+    expect(within(after).getByRole('listitem').querySelector('.device-dot')).toHaveAttribute('data-presence', 'unknown');
+  });
+
   it('reports a failed list read and reads again on 重试', async () => {
     const devices = vi.fn()
       .mockRejectedValueOnce(new Error('boom'))

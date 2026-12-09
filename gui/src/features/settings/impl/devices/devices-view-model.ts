@@ -3,8 +3,9 @@
  * - The popover lists the device list with the current device first. Counts in the heading are shown only for
  *   a complete list (「我的设备 3 台 · 2 在线」).
  * - Without a device list port the popover falls back to one row for this device: 「这台设备」 with the daemon
- *   version and the agent count when those reads answer. A failed device list read is an error with a retry and
- *   is never shown as an empty list.
+ *   version and the agent count when those reads answer. The row is online only when daemon.status answered;
+ *   otherwise its presence is unknown (critic-509 m4, 2026-12-09).
+ * - A failed device list read is an error with a retry and is never shown as an empty list.
  * - The sidebar label is the current row's name from the list; the fallback row has no name, so it is null.
  */
 import type { DeviceRecord } from '../api/read-validators';
@@ -18,7 +19,7 @@ export type DevicesSource =
   | { readonly kind: 'loading' }
   | { readonly kind: 'error' }
   | { readonly kind: 'list'; readonly devices: readonly DeviceRecord[] }
-  | { readonly kind: 'fallback'; readonly version: string | null; readonly agentCount: number | null };
+  | { readonly kind: 'fallback'; readonly daemonRead: boolean; readonly version: string | null; readonly agentCount: number | null };
 
 export interface DeviceRowModel {
   readonly deviceId: string | null;
@@ -72,7 +73,14 @@ export function toDevicesViewModel(source: DevicesSource, nowMs: number): Device
     return {
       status: 'ready',
       heading: '我的设备',
-      rows: [{ deviceId: null, title: THIS_DEVICE, current: true, presence: 'online', subtitle, settingsLabel: `${THIS_DEVICE} 的设置` }],
+      rows: [{
+        deviceId: null,
+        title: THIS_DEVICE,
+        current: true,
+        presence: source.daemonRead ? 'online' : 'unknown',
+        subtitle,
+        settingsLabel: `${THIS_DEVICE} 的设置`,
+      }],
     };
   }
   const ordered = [...source.devices].sort((left, right) => Number(right.current) - Number(left.current));

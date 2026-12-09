@@ -32,6 +32,7 @@ async function readSource(apis: DeviceApis, signal: AbortSignal): Promise<Device
   ]);
   return {
     kind: 'fallback',
+    daemonRead: status.status === 'fulfilled',
     version: status.status === 'fulfilled' ? status.value.version : null,
     agentCount: agents.status === 'fulfilled' ? agents.value.length : null,
   };
