@@ -42,6 +42,7 @@ export interface OrgOverviewController {
   readonly onMessage?: (targetUri: string) => void;
   readonly onOpenOrg: (orgId: string, tab?: OrgTab) => void;
   readonly onJoinOrCreate?: () => void;
+  readonly onRequestJoin?: () => void;
   readonly onRetry: () => void;
 }
 
@@ -145,6 +146,9 @@ export function useOrgOverview(
     onMessage: access.chat ? (targetUri) => shell.navigate({ page: 'chat', targetUri }) : undefined,
     onOpenOrg: (orgId, tab) => shell.navigate(tab === undefined ? { page: 'org', orgId } : { page: 'org', orgId, tab }),
     onJoinOrCreate: joinOrCreate,
+    onRequestJoin: domain.gateway.requestJoin && domain.refusal('requestJoin') === null
+      ? () => shell.openPopover('org-request-dialog')
+      : undefined,
     onRetry: retry,
   };
 }

@@ -18,9 +18,10 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useOrgDomain } from '../domain/context';
-import { JOIN_FAILURES, ORG_COPY } from '../domain/copy';
+import { JOIN_FAILURES, ORG_COPY, ORG_REQUEST_FAILURES } from '../domain/copy';
 import type { JoinStep, OrgResult, OrgSummary } from '../domain/types';
-import { validateInviteLink, validateOrgName } from '../domain/validation';
+import { useCountdown } from '../request/use-countdown';
+import { validateInviteLink, validateOrgAddress, validateOrgName } from '../domain/validation';
 import type { GuiRoute, ObjectPanelSubject, ShellPopover } from '../../../../state/routes';
 import {
   accountOrgLine,
@@ -43,13 +44,14 @@ export interface OrgEntryShell {
   readonly toast: (message: string) => void;
 }
 
-export type OrgDialogMode = 'create' | 'join';
+export type OrgDialogMode = 'create' | 'join' | 'request';
 
 function useDialogModes(): readonly OrgDialogMode[] {
   const domain = useOrgDomain();
   const modes: OrgDialogMode[] = [];
   if (domain.refusal('createOrg') === null) modes.push('create');
   if (domain.refusal('joinByLink') === null) modes.push('join');
+  if (domain.gateway.requestJoin && domain.refusal('requestJoin') === null) modes.push('request');
   return modes;
 }
 
@@ -128,6 +130,7 @@ export function useObjectOrgPill(shell: OrgEntryShell, subject: ObjectPanelSubje
 }
 
 type JoinProgress =
+  | { readonly kind: 'completed' }
   | { readonly kind: 'pending' }
   | { readonly kind: 'running'; readonly step: JoinStep }
   | { readonly kind: 'failed'; readonly step: JoinStep };
@@ -146,22 +149,31 @@ export interface OrgDialogController {
   readonly busy: boolean;
   readonly progress: JoinProgress | null;
   readonly outcome: OrgDialogOutcome | null;
+  readonly pending: { readonly remaining: number; readonly requestId?: string } | null;
+  readonly cooldown: number;
+  readonly joined: OrgSummary | null;
   readonly onMode: (mode: OrgDialogMode) => void;
   readonly onDraft: (text: string) => void;
   readonly onSubmit: () => void;
+  readonly onRecheck: () => void;
   readonly onClose: () => void;
 }
 
-export function useOrgDialog(shell: OrgEntryShell): OrgDialogController {
+export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 'create'): OrgDialogController {
   const domain = useOrgDomain();
   const modes = useDialogModes();
-  const [chosen, setChosen] = useState<OrgDialogMode | null>(null);
-  const mode = chosen !== null && modes.includes(chosen) ? chosen : modes[0] ?? 'create';
+  const [chosen, setChosen] = useState<OrgDialogMode>(initialMode);
+  const mode = modes.includes(chosen) ? chosen : modes[0] ?? 'create';
   const [draft, setDraft] = useState('');
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<JoinProgress | null>(null);
   const [outcome, setOutcome] = useState<OrgDialogOutcome | null>(null);
+  const [pending, setPending] = useState<{ address: string; until: number; requestId?: string } | null>(null);
+  const [rateLimitUntil, setRateLimitUntil] = useState<number | null>(null);
+  const [joined, setJoined] = useState<OrgSummary | null>(null);
+  const pendingRemaining = useCountdown(pending?.until ?? null);
+  const cooldown = useCountdown(rateLimitUntil);
   const inFlight = useRef(false);
   const alive = useRef(true);
   useEffect(() => {
@@ -172,8 +184,8 @@ export function useOrgDialog(shell: OrgEntryShell): OrgDialogController {
   }, []);
 
   const finish = useCallback((org: OrgSummary, verb: string) => {
-    shell.toast(`${verb} ${org.name} · OrgFS 空间已就绪`);
     if (!alive.current) return;
+    shell.toast(`${verb} ${org.name} · OrgFS 空间已就绪`);
     shell.setCurrentOrgId(org.id);
     shell.closePopover();
     shell.navigate({ page: 'org', orgId: org.id });
@@ -228,8 +240,65 @@ export function useOrgDialog(shell: OrgEntryShell): OrgDialogController {
     }
   };
 
+  const submitRequest = async (address: string) => {
+    const requestJoin = domain.labelled(ORG_COPY.requestJoin).requestJoin;
+    if (!requestJoin || inFlight.current || joined ||
+        (pending?.until ?? 0) > Date.now() || (rateLimitUntil ?? 0) > Date.now()) return;
+    const invalid = validateOrgAddress(address);
+    setFieldError(invalid);
+    if (invalid) return;
+    inFlight.current = true;
+    setBusy(true);
+    setOutcome(null);
+    setPending(null);
+    setProgress({ kind: 'pending' });
+    try {
+      const result = await requestJoin(address.trim(), (step) => {
+        if (alive.current) setProgress({ kind: 'running', step });
+      });
+      if (!alive.current) return;
+      if (result.kind === 'ok') {
+        setDraft('');
+        setJoined(result.value);
+        setProgress({ kind: 'completed' });
+        return;
+      }
+      setProgress(null);
+      if (result.kind === 'unavailable') return;
+      if (result.kind === 'failed') {
+        if (result.unknown) {
+          setOutcome({ tone: 'unknown', text: result.message });
+          return;
+        }
+        if (result.code === 'REQUEST_PENDING') {
+          setPending({ address: address.trim(), until: Date.now() + (result.retryAfterMs ?? 5000), requestId: result.requestId });
+          return;
+        }
+        if (result.code === 'RATE_LIMITED') {
+          setRateLimitUntil(Date.now() + (result.retryAfterMs ?? 0));
+        }
+        const known = result.code ? ORG_REQUEST_FAILURES[result.code] : undefined;
+        setOutcome({ tone: 'error', text: ORG_COPY.requestFailed(known?.reason ?? result.message), next: known?.next });
+        return;
+      }
+      setOutcome({ tone: 'error', text: result.message ?? ORG_COPY.unknown });
+    } catch {
+      if (alive.current) {
+        setProgress(null);
+        setOutcome({ tone: 'unknown', text: ORG_COPY.requestUnknown });
+      }
+    } finally {
+      inFlight.current = false;
+      if (alive.current) setBusy(false);
+    }
+  };
+
   const onSubmit = () => {
     if (inFlight.current) return;
+    if (mode === 'request') {
+      void submitRequest(draft);
+      return;
+    }
     const invalid = mode === 'create' ? validateOrgName(draft) : validateInviteLink(draft);
     setFieldError(invalid);
     if (invalid) return;
@@ -249,10 +318,13 @@ export function useOrgDialog(shell: OrgEntryShell): OrgDialogController {
     busy,
     progress,
     outcome,
+    pending: mode === 'request' && pending ? { remaining: pendingRemaining, requestId: pending.requestId } : null,
+    cooldown: mode === 'request' ? cooldown : 0,
+    joined,
     onMode: (next) => {
-      if (busy || next === mode) return;
+      if (busy || joined || next === mode) return;
       setChosen(next);
-      setDraft('');
+      setDraft(next === 'request' ? pending?.address ?? '' : '');
       setFieldError(null);
       setOutcome(null);
       setProgress(null);
@@ -260,8 +332,15 @@ export function useOrgDialog(shell: OrgEntryShell): OrgDialogController {
     onDraft: (text) => {
       setDraft(text);
       setFieldError(null);
+      if (mode === 'request' && pending && text.trim() !== pending.address) setPending(null);
     },
     onSubmit,
-    onClose: shell.closePopover,
+    onRecheck: () => {
+      if (pending) void submitRequest(pending.address);
+    },
+    onClose: () => {
+      if (joined) finish(joined, '已加入组织');
+      else shell.closePopover();
+    },
   };
 }

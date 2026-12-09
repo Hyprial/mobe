@@ -17,6 +17,9 @@ import { DeleteOrgDialog } from '../dialogs/DeleteOrgDialog';
 import { InviteDialog } from '../dialogs/InviteDialog';
 import { NewSubOrgDialog } from '../dialogs/NewSubOrgDialog';
 import { RemoveMemberDialog } from '../dialogs/RemoveMemberDialog';
+import { useOrgDomain } from '../domain/context';
+import { orgPermissions } from '../domain/selectors';
+import { OrgAddressPanel, RequestPolicyControl } from '../request/OrgRequestPanels';
 import type { OrgEntryShell } from '../entry/use-org-entry-controller';
 import { personAvatarKey } from '../overview/use-org-overview-controller';
 import { MemberSheet } from './MemberSheet';
@@ -33,22 +36,34 @@ const TAB_LEADS = {
 
 function Basics({ controller }: { readonly controller: OrgManageController }) {
   const { model } = controller;
+  const { snapshot, gateway, guard } = useOrgDomain();
   if (!model.org) return null;
+  const org = snapshot.orgs?.find(({ id }) => id === model.org?.id) ?? null;
+  const api = { org, detail: snapshot.details[model.org.id] ?? null, gateway, guard };
+  const perms = orgPermissions(org, snapshot);
   return (
-    <dl className="org-manage__facts">
-      <div>
-        <dt>组织名称</dt>
-        <dd>{model.org.name}</dd>
-      </div>
-      <div>
-        <dt>所有者</dt>
-        <dd>{model.ownerLabel}</dd>
-      </div>
-      <div>
-        <dt>OrgFS 空间</dt>
-        <dd>{model.org.path}</dd>
-      </div>
-    </dl>
+    <>
+      <dl className="org-manage__facts">
+        <div>
+          <dt>组织名称</dt>
+          <dd>{model.org.name}</dd>
+        </div>
+        <div>
+          <dt>所有者</dt>
+          <dd>{model.ownerLabel}</dd>
+        </div>
+        <div>
+          <dt>OrgFS 空间</dt>
+          <dd>{model.org.path}</dd>
+        </div>
+      </dl>
+      {perms.invite ? (
+        <div key={model.org.id} className="org-manage__requests">
+          <OrgAddressPanel api={api} />
+          <RequestPolicyControl api={api} />
+        </div>
+      ) : null}
+    </>
   );
 }
 

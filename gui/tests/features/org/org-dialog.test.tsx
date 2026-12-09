@@ -43,7 +43,7 @@ function createIn(dialog: HTMLElement, name: string) {
 }
 
 function joinIn(dialog: HTMLElement, link: string) {
-  fireEvent.click(within(dialog).getByRole('tab', { name: '加入' }));
+  fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
   fireEvent.change(within(dialog).getByLabelText('邀请码或邀请链接'), { target: { value: link } });
   fireEvent.click(within(dialog).getByRole('button', { name: '加入组织' }));
 }
@@ -158,7 +158,7 @@ describe('the organisation dialog: create', () => {
     const dialog = await openDialog(double);
 
     fireEvent.change(within(dialog).getByLabelText('组织名称'), { target: { value: 'design' } });
-    fireEvent.click(within(dialog).getByRole('tab', { name: '加入' }));
+    fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
     fireEvent.click(within(dialog).getByRole('tab', { name: '创建' }));
 
     expect(within(dialog).getByLabelText('组织名称')).toHaveValue('');

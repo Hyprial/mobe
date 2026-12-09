@@ -124,3 +124,14 @@
   color: var(--ui-ink-3);
   font-size: var(--ui-text-xs);
 }
+
+.org-dialog__pending {
+  display: grid;
+  justify-items: start;
+  gap: var(--ui-space-2);
+  margin-top: var(--ui-space-2);
+}
+
+.org-dialog__pending > [role="status"] {
+  width: 100%;
+}

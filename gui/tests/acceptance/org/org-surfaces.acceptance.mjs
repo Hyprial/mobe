@@ -115,7 +115,7 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
 
     const link = `https://invite.invalid/not-a-credential-${process.pid}-${Date.now()}`;
     const dialog = await openOrgDialog(page);
-    await dialog.getByRole('tab', { name: '加入' }).click();
+    await dialog.getByRole('tab', { name: '用邀请链接加入' }).click();
     await dialog.getByLabel('邀请码或邀请链接').fill(link);
     await dialog.getByRole('button', { name: '加入组织', exact: true }).click();
     await dialog.getByText(/邀请无效或格式错误/).waitFor();
