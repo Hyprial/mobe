@@ -43,7 +43,7 @@ SHORT_LINKS_ATTRIBUTE = "_invite_short_links"
 ISSUER = "https://issuer.example.test"
 UNREACHABLE_ENDPOINT = "http://127.0.0.1:9/j"
 SHORT = "https://short.example.test/s/abc"
-LINK = "https://invite.example.test/join#v2.example-payload"
+LINK = "mobe://join#v2.example-payload"
 SPACE_ID = "space-0001"
 ACL_SPACE_ID = "space-0002"
 

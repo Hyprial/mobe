@@ -13,6 +13,15 @@ certificates, lock state, password) and append one JSON line per call to
 stdin, so a test can prove that a secret travelled only on stdin. A fake
 certificate is a JSON file naming its key, subject, fingerprints and
 encoding; a fake key is a text file carrying a key id.
+
+``FAKE_PAD`` (space separated) makes a listing long: ``identities`` appends
+``PAD_LINES`` other code-signing identities to the matching section of
+``find-identity`` without ``-v``, ``valid`` appends them after the valid
+identities, ``certificates`` appends attribute lines after the certificates
+``find-certificate`` prints. The output is then far larger than a pipe
+buffer, so a reader that stops early (``grep -q``, ``awk '{exit}'``) closes
+the pipe while the writer is still writing; the fakes take SIGPIPE with the
+default action, as the real tools do.
 """
 
 from __future__ import annotations
@@ -34,6 +43,7 @@ REAL_TOOLS = (
     "awk", "basename", "cat", "chmod", "cp", "dirname", "grep", "head", "ln", "ls",
     "mkdir", "mktemp", "readlink", "rm", "sed", "tail", "tr", "wc", "env", "bash", "sh", "true", "fold", "mv", "rmdir", "stty",
 )
+PAD_LINES = 20000
 PIN = "F16CD3C54C7F83CEA4BF1A3E6A0819C8AAA8E4A1528FD144715F350643D2DF3A"
 G2_SHA1 = "5B45F61068B29FCC8FFFF1A7E99B78DA9E9C4635"
 DEVID_CN = "Developer ID Application: Example Developer (ABCDE12345)"
@@ -65,8 +75,10 @@ wDD8MhpNupIMJDmYgjqgmd7n5OS8DryFr1qrXND828wQww==
 """
 
 FAKE_TOOL = r'''
-import base64, binascii, json, os, shlex, sys, uuid
+import base64, binascii, json, os, shlex, signal, sys, uuid
 from pathlib import Path
+
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
 TOOL = os.environ["FAKE_TOOL_NAME"]
 ARGS = sys.argv[1:]
@@ -106,6 +118,14 @@ def read_cert(path):
 
 def failed(name):
     return name in os.environ.get("FAKE_FAIL", "").split()
+
+
+def padded(name):
+    return name in os.environ.get("FAKE_PAD", "").split()
+
+
+def padding(start):
+    return range(start, start + int(os.environ.get("FAKE_PAD_LINES", "0")))
 
 
 def colon(hexstring):
@@ -191,18 +211,26 @@ def security_command(args, model):
         valid = [cert for cert in identities if cert.get("valid") and any(item["sha256"] == os.environ.get("FAKE_PIN") for item in model["certs"])]
         listed = valid if "-v" in rest else identities
         print("\nPolicy: Code Signing\n  Matching identities")
+        others = padding(len(listed) + 1) if padded("identities") and "-v" not in rest else range(0)
         for number, cert in enumerate(listed, 1):
             print(f"  {number}) {cert['sha1']} \"{common_name(cert)}\"")
-        print(f"     {len(listed)} identities found\n\n  Valid identities only")
+        for number in others:
+            print(f"  {number}) {number:040X} \"Apple Development: Padding {number} (PADDING000)\" (CSSMERR_TP_CERT_EXPIRED)")
+        print(f"     {len(listed) + len(others)} identities found\n\n  Valid identities only")
+        extra = padding(len(valid) + 1) if padded("valid") else range(0)
         for number, cert in enumerate(valid, 1):
             print(f"  {number}) {cert['sha1']} \"{common_name(cert)}\"")
-        print(f"     {len(valid)} valid identities found")
+        for number in extra:
+            print(f"  {number}) {number:040X} \"Apple Development: Padding {number} (PADDING000)\"")
+        print(f"     {len(valid) + len(extra)} valid identities found")
         return 0
     if command == "find-certificate":
         name = option(rest, "-c")
         for cert in model["certs"]:
             if common_name(cert) == name:
                 print("SHA-256 hash: " + cert["sha256"] + "\nSHA-1 hash: " + cert["sha1"])
+        for number in padding(1) if padded("certificates") else range(0):
+            print(f'    "padding"<blob>="attribute {number} of another certificate"')
         return 0
     if command == "list-keychains":
         for path in os.environ.get("FAKE_SEARCH_LIST", "").split(":"):
@@ -319,6 +347,7 @@ class Host:
             "FAKE_PIN": PIN,
             "FAKE_CURL_FILE": str(self.intermediate),
             "FAKE_SEARCH_LIST": str(self.keychain),
+            "FAKE_PAD_LINES": str(PAD_LINES),
         }
 
     def run(self, *args: str, stdin: str = "", extra: dict[str, str] | None = None) -> subprocess.CompletedProcess:

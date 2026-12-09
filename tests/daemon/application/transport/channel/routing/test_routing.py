@@ -24,7 +24,7 @@ from ..support import (
     application,
     official_address,
     pending_message,
-    register,
+    register_member,
     system_notice,
 )
 
@@ -94,7 +94,7 @@ def test_system_notice_stays_listed_until_its_own_ack_without_fifo_settlement(
 ) -> None:
     inbox = FakeInbox(pending_message(), (system_notice(),))
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     first = app.handle(
         "message.pending.list", {"actor": "alice", "sessionRef": "session-1"}
@@ -146,7 +146,7 @@ def test_different_text_retry_reports_already_submitted_without_ack_while_pendin
         )
     )
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     first = app.handle(
         "message.reply",

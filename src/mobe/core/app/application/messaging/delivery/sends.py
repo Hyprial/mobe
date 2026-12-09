@@ -182,14 +182,15 @@ class _UserDeliveryMixin:
         *,
         preserve_message_id: bool = False,
     ) -> bool:
-        """Escalation delivery to a ``user:<owner>`` target.
+        """Deliver an escalation to the specified user's stable UID.
 
         This node's owner gets it from the owning agent
         (``_send_report_as_owning_agent``); another owner through the
         user-delivery transport.  True when accepted.  An outcome that may still change (a receipt that never
         arrived, a transport or inbox not wired yet, an unknown submit) is
         raised as a non-permanent ``InboxIoError`` so the report path can
-        retry; a definite refusal raises a permanent error with its code."""
+        retry; a definite refusal raises a permanent error with its code.
+        The receiving inbox observes a local report that retains its message ID."""
 
         try:
             user_target = UserDeliveryTarget.parse(recipient)
@@ -197,12 +198,13 @@ class _UserDeliveryMixin:
             raise InboxIoError(
                 str(error), permanent=True, code=ipc_errors.INVALID_ARGUMENT
             ) from error
-        local_owner = canonical_user_uri(self.owner)
-        if is_user_id_segment(user_target.owner):
-            try:
-                local_owner = self._routine_owner_notification_target()
-            except DaemonRequestError as error:
-                raise InboxIoError(str(error), permanent=False, code=error.code) from error
+        if not is_user_id_segment(user_target.owner):
+            raise InboxIoError("a report recipient requires a stable uid", permanent=True,
+                               code=ipc_errors.TARGET_UNRESOLVED)
+        try:
+            local_owner = self._routine_owner_notification_target()
+        except DaemonRequestError as error:
+            raise InboxIoError(str(error), permanent=not preserve_message_id, code=error.code) from error
         request = UserDeliveryRequest(
             message_id=message_id,
             idempotency_key=f"workflow-escalate:{message_id}",
@@ -212,7 +214,7 @@ class _UserDeliveryMixin:
             conversation_id="workflow",
         )
         local = user_target.uri == local_owner
-        if not (local and preserve_message_id and is_user_id_segment(user_target.owner)):
+        if not (local and preserve_message_id):
             observe_user_wake(
                 self, "workflow", message_id=request.message_id, sender=request.sender,
                 recipient=recipient, text=text, conversation_id=request.conversation_id,
@@ -248,7 +250,7 @@ class _UserDeliveryMixin:
         message_id: str,
         sender: str,
     ) -> bool:
-        """Delivery-layer ``user:<owner>`` split for run/PAC reports.
+        """Select local inbox or remote transport for run/PAC reports.
 
         Wired into ``InboxDeliveryIoAdapter`` so every report consumer — run
         reports, PAC notifications, legacy workflow effects — shares the one
@@ -339,10 +341,8 @@ class _UserDeliveryMixin:
                 "idempotencyKey": request.idempotency_key,
             }
             target = canonical_user_uri(request.owner)
-            if is_user_id_segment(request.owner):
-                sent = self._send_local_user_message(
-                    target, params, recorded_message_id=request.message_id if preserve_message_id else None,
-                )
+            if preserve_message_id:
+                sent = self._send_local_user_message(target, params, recorded_message_id=request.message_id)
             else:
                 sent = self.handle("message.send", {**params, "to": [target]}, _trusted_message_origin="daemon")
         except DaemonRequestError as error:

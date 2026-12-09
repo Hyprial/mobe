@@ -626,7 +626,7 @@
       "real_environment_required": false,
       "assertions": [
         "two disposable daemons use only loopback endpoints: no discovery, no gossip, no host tailscale, DERP pinned to the local labrelay",
-        "org create publishes the owner's device; org invite returns the https link; org join from stdin runs the full bootstrap and reports org=group-demo",
+        "org create publishes the owner's device; org invite returns the mobe://join link; org join from stdin runs the full bootstrap and reports org=group-demo",
         "both nodes' org network directories converge to exactly the two devices",
         "orgfs documents replicate in both directions within bounded time",
         "bob's forwarding endpoints are sidecar-mapped tcp/127.0.0.1 ports his session dials, and alice's Zenoh listener never appears in bob's connect set",

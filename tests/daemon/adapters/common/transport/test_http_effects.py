@@ -6,12 +6,10 @@ import httpx
 import pytest
 
 from mobe.core.edge.adapters.platform.common.transport import (
-    HttpAccepted,
-    HttpEffectState,
-    HttpRequestPhase,
     classify_httpx_exception,
     execute_http_effect,
 )
+from mobe.core.runtime.ports import HttpAccepted, HttpEffectState, HttpRequestPhase
 
 from .support import close_writer, read_request, serve_raw_http
 

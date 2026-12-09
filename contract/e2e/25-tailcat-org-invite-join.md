@@ -81,7 +81,7 @@ still carry only public codes.
    Zenoh listener as the forwarding inbound target, and the pinned sidecar
    binary.  Wait for both Tailcat address files (bounded).
 4. Alice: `mobe org create group-demo --json` (device published), then
-   `mobe org invite group-demo --user bob --json`; take the https link.
+   `mobe org invite group-demo --user bob --json`; take the `mobe://join#v2.` link.
 5. Bob: `mobe org join - --json` with the link on stdin; require
    `ok` and `org=demo` with every bootstrap step reporting `ok`.
 6. Verify, all with bounded waits:

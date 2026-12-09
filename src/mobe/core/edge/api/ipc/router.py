@@ -365,7 +365,6 @@ class _IpcDispatchMixin:
                     "isolation": self._network_isolation_status(),
                 },
                 "forwarding": self._forwarding_status_json(),
-                "workerProxy": self._worker_proxy_status_json(),
             }
         if (
             not self._restore_done.is_set()

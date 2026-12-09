@@ -169,7 +169,7 @@ def invite_owner(ports, node: str, space_id: str, owner: str) -> None:
     org = ports._ORG_NAMES[space_id]
     value = ports.exec_json(node, "org", "invite", org, "--user", owner)
     link = value.get("link")
-    if not isinstance(link, str) or not link.startswith("https://"):
+    if not isinstance(link, str) or not link.startswith("mobe://join#v2."):
         raise AssertionError(f"{node} org invite returned no usable link")
     ports._INVITES[(space_id, owner)] = link
 

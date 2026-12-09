@@ -25,9 +25,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any
-
-from mobe.daemon import Alarm
+from typing import TYPE_CHECKING, Any
 
 from mobe.core.edge.adapters.platform.lark.contracts.messages import (
     canonical_lark_message_type,
@@ -45,6 +43,10 @@ from mobe.core.edge.adapters.platform.lark.state.records import (
     DeadLetter,
 )
 from mobe.core.edge.adapters.platform.lark.state.recovery import PENDING_RECOVERY_MAX_FAILURES
+
+if TYPE_CHECKING:
+    from mobe.core.edge.adapters.platform.lark.inbound.adapter import LarkAlarmRecord
+
 # Feishu returns either code when an app without broad group-history access
 # attempts to list a chat's messages. Keep this allowlist specific to that one
 # endpoint: any other Lark API failure must remain reconciliation-fatal.
@@ -801,7 +803,7 @@ class _ReconcileDeadLetterMixin:
                 and (not unconfirmed or self._state.claim_pending_inbound_notice(letter.message_id))
                 and not self._closing.is_set()):
             self._alarm.emit(
-                Alarm(
+                self._alarms.record(
                     correlation_id=letter.message_id,
                     message_id=letter.message_id,
                     conversation_id=letter.conversation_id,
@@ -820,7 +822,7 @@ class _ReconcileDeadLetterMixin:
             self._maybe_notify_dead_letter_backlog(now=now)
         return True
 
-    def _deliver_native_alarm(self, alarm: Alarm, text: str) -> bool:
+    def _deliver_native_alarm(self, alarm: LarkAlarmRecord, text: str) -> bool:
         self._lark.reply(
             alarm.message_id,
             text,
@@ -860,7 +862,7 @@ class _ReconcileDeadLetterMixin:
                 sent = notifier(text, correlation_id)
             else:
                 outcome = self._alarm.emit(
-                    Alarm(
+                    self._alarms.record(
                         correlation_id=correlation_id,
                         message_id=correlation_id,
                         conversation_id=f"operator:{self._adapter_name}",

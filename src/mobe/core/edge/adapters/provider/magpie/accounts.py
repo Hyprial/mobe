@@ -1,15 +1,28 @@
-"""Operator account operations against the local management API."""
+"""Operator account operations against the local management API.
+
+A sign-in status read may park for ``wait_seconds`` (C1 A, 2026-12-08): the
+daemon re-reads the flow every ``_WAIT_SLICE_SECONDS`` and answers at a terminal
+state, when ``verificationUrl`` or ``userCode`` differs from the first read of
+this wait, or when the wait runs out.  A cancelled request (the IPC client went
+away) ends the wait after the current slice; the client never polls.  The wait
+reads ``cancelled`` instead of subscribing to it: the network-reachability gate
+resolves calls by name and takes any ``subscribe`` call for a transport one.
+"""
 
 import re
+import time
 from threading import Lock
 from urllib.parse import parse_qsl, urlsplit
 
 from mobe.core.runtime.ports import ModelProviderError
+from mobe.kernel import current_request_cancellation
 
 from .admin import MagpieManagement
 
 
 _FLOW_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_TERMINAL = frozenset({"done", "failed", "canceled"})
+_WAIT_SLICE_SECONDS = 1.0
 
 
 def _text(row: dict, field: str) -> str:
@@ -211,10 +224,26 @@ class MagpieAccounts:
     def begin(self, provider):
         return _flow(self._management.request("signin", {"agent": provider}))
 
-    def status(self, operation_id):
-        return _flow(
-            self._management.request(_operation_path(operation_id)), operation_id
-        )
+    def status(self, operation_id, wait_seconds=0):
+        path = _operation_path(operation_id)
+        flow = _flow(self._management.request(path), operation_id)
+        if not wait_seconds:
+            return flow
+        seen = (flow.get("verificationUrl"), flow.get("userCode"))
+        deadline = time.monotonic() + wait_seconds
+        cancellation = current_request_cancellation()
+        while (
+            flow["state"] not in _TERMINAL
+            and (flow.get("verificationUrl"), flow.get("userCode")) == seen
+        ):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(_WAIT_SLICE_SECONDS, remaining))
+            if cancellation is not None and cancellation.cancelled:
+                break
+            flow = _flow(self._management.request(path), operation_id)
+        return flow
 
     def cancel(self, operation_id):
         self._management.request(_operation_path(operation_id) + "/cancel", {})

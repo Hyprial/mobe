@@ -106,8 +106,7 @@ def profile_show(
 ) -> None:
     """Show the current home's network profile (read-only; no daemon).
 
-    The whole non-secret record, including ``inviteBaseUrl`` — the https
-    host invite links are rendered against (§5.1).
+    The whole non-secret record.
     """
     services = get_services()
 
@@ -186,15 +185,6 @@ def profile_create(
             "a secret; mobe login presents it to the issuer)."
         ),
     ),
-    invite_base_url: str | None = typer.Option(
-        None,
-        "--invite-base-url",
-        help=(
-            "https base URL of the invite landing page (§5.1; stored as "
-            "inviteBaseUrl, validated by NetworkProfile). Omit for the "
-            "built-in placeholder."
-        ),
-    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """Create ~/.mobe/profiles/<name>/ and write its profile.json.
@@ -217,8 +207,6 @@ def profile_create(
             "issuer": issuer,
             "client_id": client_id,
         }
-        if invite_base_url is not None:
-            fields["invite_base_url"] = invite_base_url
         profile = NetworkProfile(**fields)
         home = services.default_mobe_home()[0] / "profiles" / name
         record = home / PROFILE_FILENAME

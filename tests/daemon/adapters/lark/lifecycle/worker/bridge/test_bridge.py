@@ -15,8 +15,10 @@ from mobe.core.edge.adapters.platform.lark import ActorTarget, HarnessDelivery
 from mobe.core.edge.adapters.platform.lark.worker.process import LarkWorkerProcess
 from mobe.core.edge.adapters.platform.lark.worker.bridge import _handle_reply_bridge_frame, _run_reply_bridge, _serve_reply_bridge
 from mobe.core.edge.adapters.platform.lark.worker.sweep import STALE_REBUILD_EXIT_CODE
+from mobe.core.domain.messaging.inbox.contracts.summary import summary_from_text
 
 def test_daemon_worker_control_socket_returns_reply_delivery_receipt(
+    actor_host,
 ) -> None:
     daemon_end, worker_end = socket.socketpair()
 
@@ -28,7 +30,7 @@ def test_daemon_worker_control_socket_returns_reply_delivery_receipt(
     process = object.__new__(LarkWorkerProcess)
     process._process = Process()  # type: ignore[assignment]
     process._control_socket = daemon_end
-    process._actor_host = None
+    process._actor_host = actor_host
     process._control_lock = threading.Lock()
     process._control_owner_lock = threading.Lock()
     process._control_owner = None
@@ -76,6 +78,7 @@ def test_daemon_worker_control_socket_returns_reply_delivery_receipt(
 
 
 def test_daemon_worker_control_socket_rejects_receipt_without_native_message_id(
+    actor_host,
 ) -> None:
     daemon_end, worker_end = socket.socketpair()
 
@@ -87,7 +90,7 @@ def test_daemon_worker_control_socket_rejects_receipt_without_native_message_id(
     process = object.__new__(LarkWorkerProcess)
     process._process = Process()  # type: ignore[assignment]
     process._control_socket = daemon_end
-    process._actor_host = None
+    process._actor_host = actor_host
     process._control_lock = threading.Lock()
     process._lock = threading.Lock()
     process._readiness = "online"
@@ -116,7 +119,7 @@ def test_daemon_worker_control_socket_rejects_receipt_without_native_message_id(
         thread.join(timeout=1.0)
 
 
-def test_daemon_worker_control_socket_logs_worker_rejection_reason() -> None:
+def test_daemon_worker_control_socket_logs_worker_rejection_reason(actor_host) -> None:
     """A worker refusal (non-zero platform code, or no native id) must leave
     its reason on the adapter log — this is what makes a silent harness_reply
     diagnosable by delivery id."""
@@ -139,7 +142,7 @@ def test_daemon_worker_control_socket_logs_worker_rejection_reason() -> None:
     process = object.__new__(LarkWorkerProcess)
     process._process = Process()  # type: ignore[assignment]
     process._control_socket = daemon_end
-    process._actor_host = None
+    process._actor_host = actor_host
     process._control_lock = threading.Lock()
     process._lock = threading.Lock()
     process._readiness = "online"
@@ -191,7 +194,7 @@ def test_worker_harness_reject_delivery_logs_reason_instead_of_dropping() -> Non
             self.records.append({"level": level, "event": event, **fields})
 
     logger = RecordingLogger()
-    harness = lark_worker._Harness(Path("/tmp/unused.sock"), logger=logger)
+    harness = lark_worker._Harness(Path("/tmp/unused.sock"), summarize=summary_from_text, logger=logger)
 
     harness.reject_delivery(
         "msg-reply",
@@ -209,7 +212,7 @@ def test_worker_harness_reject_delivery_logs_reason_instead_of_dropping() -> Non
     assert "content rejected" in str(record["reason"])
 
 
-def test_daemon_worker_control_socket_breaks_on_mismatched_receipt() -> None:
+def test_daemon_worker_control_socket_breaks_on_mismatched_receipt(actor_host) -> None:
     daemon_end, worker_end = socket.socketpair()
 
     class Process:
@@ -230,7 +233,7 @@ def test_daemon_worker_control_socket_breaks_on_mismatched_receipt() -> None:
     process = object.__new__(LarkWorkerProcess)
     process._process = child  # type: ignore[assignment]
     process._control_socket = daemon_end
-    process._actor_host = None
+    process._actor_host = actor_host
     process._control_lock = threading.Lock()
     process._lock = threading.Lock()
     process._readiness = "online"

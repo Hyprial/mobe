@@ -36,7 +36,7 @@ def _noop(_native_message_id: str) -> None:
 
 
 def test_close_leaves_the_store_open_when_the_actor_would_not_stop(
-    tmp_path: Path, monkeypatch,
+    tmp_path: Path, monkeypatch, actor_host,
 ) -> None:
     """The store must survive a close that could not stop the actor.
 
@@ -83,7 +83,7 @@ def test_close_leaves_the_store_open_when_the_actor_would_not_stop(
         ack_effect=blocking_effect,
         reply_effect=_noop,
         overflow_report=reports.append,
-    )
+    actor_host=actor_host)
     try:
         assert runtime.ack("om-live-actor") is ReactionEffectAdmission.ACCEPTED
         assert entered.wait(5.0), (
@@ -140,7 +140,7 @@ def test_close_leaves_the_store_open_when_the_actor_would_not_stop(
 
 
 def test_a_close_that_did_stop_the_actor_still_closes_the_store(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     """The control, without which the fix could be "never close anything".
 
@@ -153,7 +153,7 @@ def test_a_close_that_did_stop_the_actor_still_closes_the_store(
         tmp_path / "reaction-effects.sqlite3",
         ack_effect=_noop,
         reply_effect=_noop,
-    )
+    actor_host=actor_host)
     assert runtime.ack("om-quiet") is ReactionEffectAdmission.ACCEPTED
     assert runtime.wait_idle(5.0), "the lane never drained; the control is void"
 

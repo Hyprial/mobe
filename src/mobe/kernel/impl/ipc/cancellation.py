@@ -1,7 +1,8 @@
 """Cooperative cancellation scoped to one explicitly cancellable request.
 
 Transport disconnect is never a rollback for durable mutations. Callers and
-handlers opt in only for the bounded credential probe; nothing is serialized
+handlers opt in only for the bounded credential probe and the parked sign-in
+status read, whose wait ends when its client goes away; nothing is serialized
 as caller authority. Context propagation follows the carrier's worker task.
 """
 

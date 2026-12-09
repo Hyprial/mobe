@@ -150,7 +150,7 @@ GUI 网关前提：`dev` 上的 GUI 适配层只有 capabilities.get、sessions.
 - 创建未完成（creating、partial）可由所有者修复；修复默认只预览。
 
 **F04 邀请成员**
-- 邀请链接有四种写法：`https://hyprial.ai/join#v2.<…>`（主形式）、`mobe://join#v2.<…>`、`mobe-invite:v2:<…>`、`v2.<…>`；旧版 v1 报 `INVITE_VERSION_UNSUPPORTED`，需要重新签发。
+- 邀请链接有三种写法：`mobe://join#v2.<…>`（主形式）、`mobe-invite:v2:<…>`、`v2.<…>`；旧版 v1 报 `INVITE_VERSION_UNSUPPORTED`，需要重新签发；已退役的 https 落地页形式报 `INVITE_MALFORMED`。
 - 邀请含连接凭据，只能私发；1 小时过期。
 - 短链接（`hyprial.ai/j/<id>`）在途：生成失败时短链接为空，长链接照常可用（S7）。
 

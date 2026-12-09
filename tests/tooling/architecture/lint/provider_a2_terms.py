@@ -15,7 +15,7 @@ _BINDING_SERVICE = "src/mobe/core/app/application/model_binding/configure/servic
 
 A2_PROVIDER_RULES = (
     (rf"^{re.escape(_BINDING_SERVICE)}$", r"^\s*gateway = GatewayModels\(app\.model_provider, supports\)\s*$"),
-    (r"^src/mobe/core/(?:edge/adapters/provider|runtime/ports)/", r"provider"),
+    (r"^src/mobe/core/(?:edge/adapters/provider|runtime/ports(?!/platform/))/", r"provider"),
     (
         rf"^{re.escape(APP_COMPOSITION)}$",
         rf"(?x)^\s*(?:"
@@ -61,7 +61,7 @@ _ACCOUNT_TERMS = {
     _ACCOUNT_REQUESTS: (
         '"user.provider.login": (',
         '"user.provider.logout": (TARGET, REMOVED),',
-        '"user.provider.login.status": (OP, FLOW),',
+        '"user.provider.login.status": (STATUS, FLOW),',
         '"user.provider.login.cancel": (OP, obj({"operationId": NAME, "accepted": {"const": True}})),',
         '"user.provider.login.callback": (obj({"operationId": NAME, "callbackUrl": SECRET}), FLOW),',
         'accounts = app.provider_accounts',
@@ -69,6 +69,10 @@ _ACCOUNT_TERMS = {
         'owner="daemon.provider-accounts",',
     ),
     _ACCOUNT_EXAMPLES: ('"No providers configured.",', '"user.provider." + action,'),
+    "src/mobe/core/edge/api/ipc/server.py": (
+        '_PARKED_READS = frozenset({"auth.operation.get", "user.provider.login.status"})',
+        '{"agent.secret.provider-test", "user.provider.login.status"}',
+    ),
 }
 A2_PROVIDER_RULES += tuple(
     (rf"^{re.escape(path)}$", r"^\s*(?:" + "|".join(map(re.escape, lines)) + r")\s*$")

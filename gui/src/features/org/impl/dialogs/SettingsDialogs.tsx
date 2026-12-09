@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Field, Notice } from '../../../../components/primitives';
 import { ORG_COPY, zh } from '../domain/copy';
-import type { OrgDeletePreview, OrgResult, OrgSummary, RemovalPreview } from '../domain/types';
+import type { LeavePreview, OrgDeletePreview, OrgResult, OrgSummary } from '../domain/types';
 import { validateOrgName } from '../domain/validation';
 import { resultMessage, type WorkspaceApi } from '../workspace/api';
 import { focusSoon, useBusy } from '../workspace/controls';
@@ -359,11 +359,11 @@ export function LeaveOrgDialog({
   readonly org: OrgSummary;
   readonly onClose: () => void;
 }) {
-  const [preview, setPreview] = useState<RemovalPreview | null>(null);
+  const [preview, setPreview] = useState<LeavePreview | null>(null);
   const [typed, setTyped] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [changed, setChanged] = useState(false);
-  const [previous, setPrevious] = useState<RemovalPreview | null>(null);
+  const [previous, setPrevious] = useState<LeavePreview | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const leadRef = useRef<HTMLParagraphElement>(null);
@@ -391,7 +391,7 @@ export function LeaveOrgDialog({
       inputRef.current?.focus();
       return;
     }
-    const result = await run(() => api.labelled(confirmLabel).leaveOrg(org.id, preview.revision));
+    const result = await run(() => api.labelled(confirmLabel).leaveOrg(org.id, preview.operationId));
     if (!result || result.kind === 'unavailable') return;
     if (result.kind === 'failed' && result.code === 'stale') {
       setChanged(true);

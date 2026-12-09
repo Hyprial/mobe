@@ -19,9 +19,9 @@ from ..support import (
 
 
 def test_reconcile_replays_only_missed_messages_in_window(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     # Live delivery before the "outage": creates the correlation that puts
     # oc_dm into the reconciliation scan set.
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_before")
@@ -65,9 +65,9 @@ def test_reconcile_replays_only_missed_messages_in_window(
 
 
 def test_default_reconcile_covers_oldest_message_before_stale_rebuild(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_before")
     oldest_age = required_reconcile_lookback(
         stale_after=DEFAULT_STALE_AFTER_SECONDS,
@@ -94,8 +94,8 @@ def test_default_reconcile_covers_oldest_message_before_stale_rebuild(
     assert len(harness.requests) == 2
 
 
-def test_reconcile_isolates_per_chat_errors(tmp_path: Path, actor: ActorTarget) -> None:
-    adapter, lark, harness, routes = make_adapter(tmp_path, actor)
+def test_reconcile_isolates_per_chat_errors(tmp_path: Path, actor: ActorTarget, actor_host) -> None:
+    adapter, lark, harness, routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.bindings["lark:oc_two:oc_two"] = actor
     # Two chats with prior activity: one per live forward.
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_one")
@@ -136,7 +136,7 @@ def test_reconcile_isolates_per_chat_errors(tmp_path: Path, actor: ActorTarget) 
 
 
 def test_reconcile_keeps_an_unclassifiable_failure_retryable(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """Only a *named* permanent cause may leave the fail-closed column.
 
@@ -146,7 +146,7 @@ def test_reconcile_keeps_an_unclassifiable_failure_retryable(
     the other way.
     """
 
-    adapter, lark, harness, routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.bindings["lark:oc_two:oc_two"] = actor
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_one")
     sdk_event(
@@ -178,12 +178,12 @@ def test_reconcile_keeps_an_unclassifiable_failure_retryable(
     ids=["invalid-parameter", "unknown-code", "no-code"],
 )
 def test_reconcile_unrecognized_codes_stay_fail_closed(
-    tmp_path: Path, actor: ActorTarget, code: int | None
+    tmp_path: Path, actor: ActorTarget, code: int | None, actor_host
 ) -> None:
     """Only the documented permanent codes retire a chat; anything else --
     including a missing code -- keeps the sweep failing closed."""
 
-    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_one")
     lark.history_errors["oc_dm"] = LarkApiError(
         "list chat messages", code, "transient looking refusal"
@@ -204,13 +204,13 @@ def test_reconcile_unrecognized_codes_stay_fail_closed(
 
 
 def test_reconcile_marks_missing_history_scope_as_optional(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """A mention-only app must keep its live event stream when history is forbidden."""
 
     from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
 
-    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_seed")
     lark.history_errors["oc_dm"] = LarkApiError(
         "list chat messages",
@@ -229,9 +229,9 @@ def test_reconcile_marks_missing_history_scope_as_optional(
 
 
 def test_capped_history_processes_newest_messages_but_reports_incomplete(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_seed")
     lark.history["oc_dm"] = LarkHistoryBatch(
         (
@@ -252,11 +252,11 @@ def test_capped_history_processes_newest_messages_but_reports_incomplete(
 
 
 def test_reconcile_then_late_live_event_is_a_duplicate(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """A message the platform *also* delivers late must not forward twice."""
 
-    adapter, lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_seed")
     lark.history["oc_dm"] = (
         inbound_message("om_late", text="borderline", create_time="1720000002000"),
@@ -280,9 +280,9 @@ def test_reconcile_then_late_live_event_is_a_duplicate(
 
 
 def test_reconcile_forwards_nontext_then_deduplicates_late_live_copy(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_seed", message_id="om_seed")
     post = inbound_message(
         "om_post",
@@ -309,13 +309,13 @@ def test_reconcile_forwards_nontext_then_deduplicates_late_live_copy(
 
 
 def test_reconcile_expands_a_missed_merge_forward_and_never_refetches_seen(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """``im.v1.message.list`` returns only a forward's shell, so a sweep that
     recovers one must expand it through ``get_message`` -- and must not spend
     a platform fetch per already-seen forward on every later sweep."""
 
-    adapter, lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_seed", message_id="om_seed")
     lark.history["oc_dm"] = (
         inbound_message(

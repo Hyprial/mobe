@@ -557,6 +557,15 @@ other operation, and on a serving daemon, the parameter is ignored and the call
 answers at once. The parameter exists on the daemon's own wire only: it is
 `x-mobe-http-forbidden`, so the HTTP projection does not accept it.
 
+`user.provider.login.status` takes the same kind of optional `waitSeconds` (0 to
+900, `x-mobe-http-forbidden`) for a subscription sign-in. The daemon parks the
+read and answers at a terminal state (`done`, `failed`, `canceled`), when
+`verificationUrl` or `userCode` differs from the start of the wait, or when the
+seconds run out, with the current flow. For both methods the IPC server keeps
+the request open for `waitSeconds` + 15 seconds; a sign-in status wait also ends
+when its client disconnects. The method table is in
+`contract/identity/provider-key-methods.md`.
+
 `until: serving` is refused with `IDENTITY_CONFLICT` by a daemon that already has an
 account (including one whose owner comes from the environment), with
 `OPERATION_IN_PROGRESS` while a login the client polls is in flight, and a second

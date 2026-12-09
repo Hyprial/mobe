@@ -8,7 +8,6 @@ import pytest
 
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
 from mobe.core.domain.cells.kinds.org.network.state import clear_left_org, read_left_orgs
-from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.composition import directory as directory_composition
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample
@@ -194,31 +193,43 @@ class _LeaveStore:
 
 
 def _leave_org(home, monkeypatch) -> None:
-    authority = FakeMembershipSidecar(owner="owner@example", device_id="node-authority")
-    authority.seed("space-left-directory", members=[
-        authority.local, member("reader@example", "node-reader"),
-    ])
-    sidecar = authority.for_device("reader@example", "node-reader")
-    sidecar.membership_request("roster-fetch", {"tailnetId": "space-left-directory"})
-    service = OrgNetworkService(
-        fs=LocalOrgFs(author="user:reader@example"),
-        home=home,
-        node_id="node-reader",
-        owner="user:reader@example",
-        store=_LeaveStore(),
-        membership_request=sidecar.membership_request,
-    )
-    monkeypatch.setattr(service, "_require_allows", lambda **_kwargs: None)
-    monkeypatch.setattr(
-        service,
-        "_require_space",
-        lambda _org: SimpleNamespace(space_id="space-left-directory"),
-    )
-    from tests.support.tailnet_membership import confirm_removal
-    result = confirm_removal(service.leave, "group-left")
-    assert result["phase"] == "complete"
-    assert result["deviceIds"] == ["node-reader"]
-    assert authority.tailnets["space-left-directory"]["members"]["node-reader"]["state"] == "tombstone"
+    owner = OrgFsRuntime(home.parent / "owner-state", node_id="node-authority", author="user:owner@example")
+    try:
+        fs = owner.facade
+        directory = fs.create_space("group-left")
+        acl = fs.create_space("group-left-acl")
+        fs.update_space_meta(directory.space_id, {"aclSpaceId": acl.space_id})
+        fs.invite(directory.space_id, "user:reader@example", "rw")
+        fs.invite(acl.space_id, "user:reader@example", "ro")
+        authority = FakeMembershipSidecar(owner="owner@example", device_id="node-authority")
+        authority.seed(directory.space_id, members=[
+            authority.local, member("reader@example", "node-reader"),
+        ])
+        sidecar = authority.for_device("reader@example", "node-reader")
+        sidecar.membership_request("roster-fetch", {"tailnetId": directory.space_id})
+        discarded = []
+        service = OrgNetworkService(
+            fs=fs,
+            home=home,
+            node_id="node-reader",
+            owner="user:reader@example",
+            store=_LeaveStore(),
+            membership_request=sidecar.membership_request,
+            discard_member_replicas=lambda *args, **kwargs: discarded.append((args, kwargs)),
+        )
+        monkeypatch.setattr(service, "_require_allows", lambda **_kwargs: None)
+        from tests.support.tailnet_membership import confirm_removal
+        result = confirm_removal(service.leave, "group-left")
+        assert result["phase"] == "complete"
+        assert result["deviceIds"] == ["node-reader"]
+        assert result["tailnetUnchanged"] is True
+        assert authority.tailnets[directory.space_id]["members"]["node-reader"]["state"] == "active"
+        assert discarded == [(
+            ("group-left", directory.space_id, acl.space_id),
+            {"expected_owner": "user:owner@example", "operation_id": result["operationId"]},
+        )]
+    finally:
+        owner.close()
 
 
 def test_left_org_spaces_stay_out_across_restart_and_rejoin_restores_them(

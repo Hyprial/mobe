@@ -23,6 +23,7 @@ from mobe.core.edge.adapters.platform.lark import (
     LarkInboundMessage,
     LarkStateStore,
 )
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 def store_at(tmp_path: Path, adapter: str = "lark:main") -> LarkStateStore:
     return LarkStateStore(tmp_path / "adapters.sqlite3", adapter=adapter)
 
@@ -128,7 +129,7 @@ class FakeCollectionGateway:
 # Passive collection on the inbound path
 
 
-def _minimal_adapter(tmp_path: Path) -> tuple[LarkAdapter, LarkStateStore]:
+def _minimal_adapter(tmp_path: Path, actor_host) -> tuple[LarkAdapter, LarkStateStore]:
     state = LarkStateStore(tmp_path / "adapters.sqlite3", adapter="lark:main")
     lark = SimpleNamespace(
         bot_open_id=lambda: "ou_bot_self",
@@ -152,7 +153,7 @@ def _minimal_adapter(tmp_path: Path) -> tuple[LarkAdapter, LarkStateStore]:
         ),
         routes=routes,  # type: ignore[arg-type]
         channel_actor_id="adapter:lark:main",
-    )
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     return adapter, state
 
 

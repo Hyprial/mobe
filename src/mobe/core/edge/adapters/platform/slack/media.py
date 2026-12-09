@@ -12,22 +12,20 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports import (
     AuthorizedByteStream,
-    NativeTargetResolution,
-    OperationNode,
-    PartSubmission,
-    SealedProviderMediaRef,
-)
-
-from ..common.transport import (
     HttpAccepted,
     HttpEffectObservation,
     HttpEffectState,
+    NativeMediaAuthority,
     NativeMediaScope,
-    SealedNativeMediaAuthority,
-    execute_http_effect,
+    NativeTargetResolution,
+    OperationNode,
+    PartSubmission,
+    PlatformTransportEffects,
+    SealedProviderMediaRef,
 )
+
 from .errors import SlackProtocolError
 from .types import NATIVE_SCOPE_PROVIDER_FIELD, SlackCredentialResolver
 from .transport import OFFICIAL_API_BASE_URL, request_with_admission_marker, retry_after_ms
@@ -102,7 +100,8 @@ class SlackMedia:
         credentials: SlackCredentialResolver,
         receiver_ref: str,
         *,
-        authority: SealedNativeMediaAuthority | None,
+        effects: PlatformTransportEffects,
+        authority: NativeMediaAuthority | None,
         scope_resolver: SlackMediaScopeResolver | None,
         api_base_url: str = OFFICIAL_API_BASE_URL,
         allowed_upload_origins: set[str] | frozenset[str] = frozenset(),
@@ -114,6 +113,7 @@ class SlackMedia:
         if not receiver_ref:
             raise ValueError("Slack receiver ref is required")
         self.client = client
+        self._effects = effects
         self._credentials = credentials
         self._receiver_ref = receiver_ref
         self._authority = authority
@@ -193,7 +193,7 @@ class SlackMedia:
             settled.append(observation)
             await self._settle(observation)
 
-        observation = await execute_http_effect(
+        observation = await self._effects.execute_http_effect(
             send, effecting=True, parse_success=parse, settle=settle
         )
         if settled:

@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-from mobe.kernel import ipc_errors, lock_exclusive, unlock
+from mobe.kernel import fsync_directory, ipc_errors, lock_exclusive, unlock
 from .settings import durable_json_write as atomic_json_write
 from ..policy import ForwardingSidecarError
 
@@ -348,3 +348,26 @@ class RemovalJournal:
                 self._stale_confirmation()
             return self._finish_projection(path, operation, project_devices)
         return operation
+
+
+class ForwardingOrgLeaveMixin:
+    """Tailnet state a local org departure reads and clears, reached through the supervisor."""
+
+    @staticmethod
+    def org_leave_authority_pin(home, tailnet_id: str) -> str | None:
+        from .settings import tailnet_settings
+
+        pin = tailnet_settings(home)["authorities"].get(tailnet_id)
+        if isinstance(pin, dict) and isinstance(pin.get("deviceId"), str):
+            return pin["deviceId"]
+        return None
+
+    @staticmethod
+    def org_leave_clear_redemption(home, tailnet_id: str) -> None:
+        from .migration import clear_degraded_redemption, receipt_path
+
+        path = receipt_path(home, tailnet_id)
+        if path.exists():
+            path.unlink()
+            fsync_directory(path.parent)
+        clear_degraded_redemption(home, tailnet_id=tailnet_id)

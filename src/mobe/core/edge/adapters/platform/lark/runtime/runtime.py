@@ -21,7 +21,6 @@ from concurrent.futures import Future, TimeoutError as FutureTimeout
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
-from mobe.core.app.actor_custody import ActorHostCustody
 from mobe.kernel import (
     PROCESS_LIFECYCLE,
     ActorSpec,
@@ -152,7 +151,7 @@ class AdapterRuntime:
         retry_interval: float | None = None,
         clock: Callable[[], float] = time.monotonic,
         mailbox_capacity: int = 128,
-        actor_host: ActorHost | None = None,
+        actor_host: ActorHost,
         effect_capacity: int = 64,
         event_sink: LarkEventSink | None = None,
         configuration_source: Callable[[], ChannelConfiguration] | None = None,
@@ -162,7 +161,6 @@ class AdapterRuntime:
         # Legacy knobs remain accepted while composition migrates.  Restart
         # budget/window/backoff come from the one central named profile.
         del restore_confirm_timeout
-        self._hosts = ActorHostCustody(actor_host, owner="lark")
         self._projections = _ProjectionStore()
         self._events = _PortEventDispatcher(event_sink or _NullEventSink())
         self._configuration_source = configuration_source
@@ -220,7 +218,7 @@ class AdapterRuntime:
                 clock=clock,
             )
 
-        self._cell = self._hosts.host.spawn(
+        self._cell = actor_host.spawn(
             ActorSpec(
                 name="lark-adapter-runtime",
                 handler_factory=handler_factory,
@@ -811,7 +809,6 @@ class AdapterRuntime:
                     runtime_complete = cell.drain(
                         max(0.0, deadline - time.monotonic())
                     ).complete
-                    self._hosts.shutdown(max(0.0, deadline - time.monotonic()))
                 finally:
                     self._authority.fail_all_custody(
                         RuntimeError("Lark adapter runtime stopped before completion")
