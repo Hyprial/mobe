@@ -15,7 +15,7 @@ import { useState } from 'react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { DomainError, TransportError } from '../../src/client';
 import type { AgentsApi } from '../../src/features/agents';
-import { ChatView, GroupPanel, useChatController, useGroupPanel } from '../../src/features/chat';
+import { ChatView, GroupNewView, GroupPanel, useChatController, useGroupNewController, useGroupPanel } from '../../src/features/chat';
 import type { GroupAdminApi, GroupDetail } from '../../src/features/chat-channels';
 import type { ObjectPanelSubject } from '../../src/state/routes';
 
@@ -97,7 +97,7 @@ function makeCapabilities(overrides: Partial<GroupAdminApi> = {}): GuiCapabiliti
       history: async () => ({ entries: [], nextCursor: null }),
     },
     groupAdmin: {
-      createGroup: async () => makeDetail(),
+      createGroup: overrides.createGroup ?? (async () => makeDetail()),
       getGroup: overrides.getGroup ?? (async () => makeDetail()),
       addMember: overrides.addMember ?? (async ({ conversationId }) => ({
         conversationId,
@@ -170,7 +170,44 @@ function ChatWithPanel({
   );
 }
 
+function CreateGroup({ capabilities, navigate }: {
+  readonly capabilities: GuiCapabilities;
+  readonly navigate: () => void;
+}) {
+  const view = useGroupNewController({ capabilities, navigate, toast: vi.fn() });
+  return <GroupNewView {...view} />;
+}
+
 describe('GroupPanel integration with ChatView and GroupAdminController', () => {
+  it.each([true, false])('reads management permission (%s) on first panel open after creation', async (permitted) => {
+    const user = userEvent.setup();
+    const { conversationId, title, createdBy, createdAtMs, members } = makeDetail();
+    const getGroup = vi.fn(async () => makeDetail(permitted));
+    const capabilities = makeCapabilities({
+      createGroup: async () => ({ conversationId, title, createdBy, createdAtMs, members }),
+      getGroup,
+    });
+    const navigate = vi.fn();
+    const view = render(<CreateGroup capabilities={capabilities} navigate={navigate} />);
+
+    await user.click(await screen.findByRole('switch', { name: 'worker · Agent' }));
+    await user.type(screen.getByRole('textbox', { name: '群聊名称' }), title);
+    await user.click(screen.getByRole('button', { name: '创建群聊' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ page: 'chat', conversationId }));
+    expect(getGroup).not.toHaveBeenCalled();
+
+    view.rerender(<ChatWithPanel capabilities={capabilities} />);
+    const open = await screen.findByRole('button', { name: '打开对象面板' });
+    await user.click(open);
+    await waitFor(() => expect(getGroup).toHaveBeenCalledWith(conversationId));
+    const add = screen.queryByRole('button', { name: '＋ 添加成员' });
+    if (permitted) expect(add).toBeVisible();
+    else expect(add).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '关闭面板' }));
+    await user.click(open);
+    expect(getGroup).toHaveBeenCalledTimes(1);
+  });
   it('loads members lazily on opening GroupPanel, omits remove controls, filters candidates to local agents, and updates without re-reading getGroup', async () => {
     const user = userEvent.setup();
     const getGroupSpy = vi.fn(async () => makeDetail(true));

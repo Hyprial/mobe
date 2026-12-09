@@ -498,10 +498,16 @@ export class GroupAdminController {
     }
   }
 
-  async ensureMembersLoaded(groupId: string): Promise<GroupDetail | null> {
+  async ensureMembersLoaded(
+    groupId: string,
+    { requireManagementPermission = false }: { readonly requireManagementPermission?: boolean } = {},
+  ): Promise<GroupDetail | null> {
     if (!groupId) return null;
     const existing = this.snapshot.groups[groupId];
-    if (existing?.status === 'ready') return existing.detail;
+    if (existing?.status === 'ready'
+      && (!requireManagementPermission || existing.detail.canManageMembers !== undefined)) {
+      return existing.detail;
+    }
     if (existing?.status === 'loading') return null;
     return this.loadMembers(groupId);
   }

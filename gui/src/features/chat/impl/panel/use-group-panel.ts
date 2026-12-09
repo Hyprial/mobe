@@ -68,7 +68,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [stoppedAt, setStoppedAt] = useState<string | null>(null);
   useEffect(() => {
-    if (controller) void controller.ensureMembersLoaded(id);
+    if (controller) void controller.ensureMembersLoaded(id, { requireManagementPermission: true });
   }, [controller, id]);
 
   const entry = snapshot.groups[id];
