@@ -1498,31 +1498,17 @@
       }
     },
     "docs/guides/operator-guide.md": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 3
-      },
       "harness-bridge": {
         "categories": [
           "external_repo",
           "forgejo_history",
           "retired_package"
         ],
-        "count": 5
+        "count": 2
       },
       "hyprial": {
         "categories": [
           "retired_package"
-        ],
-        "count": 1
-      }
-    },
-    "docs/guides/upgrade-tracks.md": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
         ],
         "count": 1
       }
@@ -2030,7 +2016,7 @@
           "forgejo_hosts",
           "github_org"
         ],
-        "count": 2
+        "count": 1
       },
       "harness-bridge": {
         "categories": [
@@ -2041,14 +2027,6 @@
       "hyprial": {
         "categories": [
           "forgejo_hosts"
-        ],
-        "count": 1
-      }
-    },
-    "src/mobe/skills/mobe-ops/SKILL.md": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
         ],
         "count": 1
       }
@@ -2342,33 +2320,12 @@
         "count": 1
       }
     },
-    "tests/shell/cli/installation/test_cli_autoupdate.py": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_hosts",
-          "github_org"
-        ],
-        "count": 7
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_hosts"
-        ],
-        "count": 1
-      },
-      "hyprial": {
-        "categories": [
-          "forgejo_hosts"
-        ],
-        "count": 2
-      }
-    },
     "tests/shell/cli/installation/test_cli_version.py": {
       "Hyprial": {
         "categories": [
           "github_org"
         ],
-        "count": 2
+        "count": 1
       }
     },
     "tests/shell/cli/lifecycle/service/test_daemon_service_cli.py": {
@@ -2461,44 +2418,6 @@
         "count": 1
       }
     },
-    "tests/shell/updates/general/resolution/support.py": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history",
-          "github_org"
-        ],
-        "count": 3
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 2
-      }
-    },
-    "tests/shell/updates/general/resolution/test_sources_tracks.py": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 6
-      },
-      "harness-bridge": {
-        "categories": [
-          "external_repo",
-          "forgejo_history"
-        ],
-        "count": 8
-      }
-    },
-    "tests/shell/upgrades/test_upgrade_isolation_guards.py": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
     "tests/support/ci/attach/test_wheel_assets.py": {
       "Hyprial": {
         "categories": [
@@ -2524,20 +2443,13 @@
       }
     },
     "tests/tooling/architecture/rename/test_repository_rename.py": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history",
-          "github_org"
-        ],
-        "count": 2
-      },
       "harness-bridge": {
         "categories": [
           "external_repo",
           "forgejo_history",
           "retired_package"
         ],
-        "count": 3
+        "count": 2
       },
       "hyprial": {
         "categories": [

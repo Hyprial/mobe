@@ -14,10 +14,11 @@ import sys
 import typer
 from mobe.cli.commands.common.groups import group
 
+from mobe.cli.commands.upgrade.auto_restart import apply_pending_restart_when_idle
 from mobe.cli.commands.common.pending_restart import _clear_pending_restart, _read_pending_restart, _restart_daemon_onto_install
 from mobe.cli.commands.daemon.restart import _daemon_restart_identity, _record_autoupdate_restart_confirmation, _record_autoupdate_restart_not_required
 from mobe.cli.commands.common.support import JsonObject, _probe_reports_running, _utc_now
-from mobe.cli.commands.upgrade.commands import _package_index_upgrade_hint, upgrade_app
+from mobe.cli.commands.upgrade.commands import _developer_install_skip, upgrade_app
 autoupdate_app = group(
     help="Inspect daemon-owned automatic upgrades."
 )
@@ -70,12 +71,18 @@ def autoupdate_status(
 
         from mobe.cli.commands.common.support import request_upgrade_steps as request_steps
 
-        auto_upgrade_enabled = updates.auto_upgrade_enabled(services._mobe_home())
+        installation = updates.read_installation()
+        receipt = updates.read_install_receipt()
+        kind = updates.installation_kind(installation, receipt)
+        auto_upgrade_enabled = updates.auto_upgrade_enabled(
+            services._mobe_home(), install_kind=kind
+        )
         pending = _read_pending_restart()
         return {
             "ok": True,
             "trigger": "daemon",
             "autoUpgradeEnabled": auto_upgrade_enabled,
+            **_channel_status(installation, receipt, kind),
             "platform": sys.platform,
             # Compatibility fields retained for the published status contract;
             # there is no longer any installable external timer.
@@ -96,6 +103,34 @@ def autoupdate_status(
         return CliResult(collect(), render=_render_autoupdate_status)
 
     services.runtime.execute(operation, json_output=json_output, ensure_daemon=False)
+
+
+def _channel_status(installation: object, receipt: object, kind: str) -> JsonObject:
+    """Install kind, track and the current/available versions for status readers."""
+
+    from mobe.daemon import updates
+
+    status: JsonObject = {
+        "installKind": kind,
+        "track": None,
+        "currentVersion": getattr(installation, "version", None),
+        "availableVersion": None,
+    }
+    if kind != updates.INSTALL_KIND_SCRIPT:
+        status["skipReason"] = updates.DEVELOPER_UPGRADE_HINTS[kind]
+        return status
+    track = getattr(receipt, "track")
+    status["track"] = track
+    status["source"] = updates.track_url(track)
+    try:
+        wheel = updates.resolve_channel_wheel(track)
+    except updates.UpdateProbeError as error:
+        status["availableError"] = str(error)
+        return status
+    status["availableVersion"] = wheel.version
+    status["availableWheel"] = wheel.name
+    status["availableDecision"] = updates.channel_decision(installation, receipt, wheel)
+    return status
 
 
 def _pending_restart_state(pending: JsonObject | None) -> str | None:
@@ -160,11 +195,20 @@ def _render_autoupdate_status(status: JsonObject) -> str:
 
     lines: list[str] = []
     enabled = status.get("autoUpgradeEnabled") is True
-    if enabled:
+    if status.get("installKind") != "script":
+        lines.append("mobe daemon upgrade   automatic upgrade: not available")
+        lines.append(f"  install      {status.get('skipReason') or status.get('installKind')}")
+    elif enabled:
         lines.append("mobe daemon upgrade   automatic upgrade: on")
     else:
         lines.append("mobe daemon upgrade   automatic upgrade: off (scheduled runs are skipped)")
         lines.append("               turn on with: mobe config set autoUpgrade true")
+    if status.get("installKind") == "script":
+        available = status.get("availableVersion") or (
+            f"unknown ({status['availableError']})" if status.get("availableError") else "unknown"
+        )
+        lines.append(f"  track        {status.get('track')}")
+        lines.append(f"  version      installed {status.get('currentVersion')}, track offers {available}")
     times = " and ".join(
         f"{slot.get('hour', 0):02d}:{slot.get('minute', 0):02d}"
         for slot in status.get("schedule") or []
@@ -194,8 +238,7 @@ def _render_autoupdate_status(status: JsonObject) -> str:
         elif last.get("skipped"):
             lines.append(f"  last run     {when}  skipped: {last.get('skipReason', 'no reason recorded')}")
         else:
-            commit = str(last.get("resolvedCommit") or "")[:8]
-            target = " ".join(part for part in (last.get("resolvedTag"), commit) if part)
+            target = last.get("resolvedVersion")
             verb = "installed" if last.get("upgraded") else "already current at"
             lines.append(f"  last run     {when}  ok, {verb} {target or '?'}")
 
@@ -203,15 +246,14 @@ def _render_autoupdate_status(status: JsonObject) -> str:
     # restart by any other route leaves lastRun saying "awaiting".
     pending = status.get("pendingRestart")
     if isinstance(pending, dict):
-        installed = " ".join(
-            part for part in (pending.get("version"), str(pending.get("commit") or "")[:8]) if part
-        ) or "a new version"
+        installed = str(pending.get("version") or "a new version")
         state = status.get("pendingRestartState")
         if state == "applied":
             lines.append(f"  restart      done: the running daemon already has {installed}")
         elif state == "waiting":
             lines.append(f"  restart      waiting: {installed} installed; the daemon runs the old code")
-            lines.append("               apply it with: mobe daemon upgrade apply")
+            lines.append("               it restarts by itself at a scheduled run with no agent turn open;")
+            lines.append("               apply it now with: mobe daemon upgrade apply")
         else:
             lines.append(f"  restart      {installed} was installed; could not check the daemon")
             lines.append("               check and apply with: mobe daemon upgrade apply")
@@ -224,17 +266,15 @@ def _render_autoupdate_status(status: JsonObject) -> str:
 def autoupdate_restart(
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Restart the daemon onto the version the timer installed (your confirmation).
+    """Restart the daemon onto the version the timer installed.
 
-    The timer installs new versions but never restarts on its own; this is the
-    confirmation.  Run it yourself or have any agent run it.  With nothing
-    pending it does nothing.
+    The timer starts this by itself when no agent turn is open; run it yourself
+    to restart now.  With nothing pending it does nothing.
     """
     services = get_services()
 
     def operation() -> JsonObject:
         services = get_services()
-        from types import SimpleNamespace
 
         from mobe.daemon import updates
         from mobe.cli.commands.upgrade.commands import _run_upgrade_steps
@@ -294,9 +334,6 @@ def autoupdate_restart(
             {"ok": True, "confirmedRestart": True, "pendingRestart": pending},
             before=before,
             installed_version=installed_version,
-            resolution=SimpleNamespace(
-                tag=str(pending.get("tag") or ""), commit=str(pending.get("commit") or "")
-            ),
             resolved=resolved,
             confirmation_via="mobe daemon upgrade apply",
         )
@@ -311,21 +348,21 @@ def autoupdate_restart(
 def autoupdate_run(
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Timer entry point: upgrade to the latest tag and record the last run."""
+    """Timer entry point: upgrade from the track, record the run, restart when idle."""
     services = get_services()
 
     def operation() -> JsonObject:
         services = get_services()
         from mobe.daemon import updates
-        from mobe.daemon import AUTOUPDATE_CHILD_ENV, write_last_run
+        from mobe.daemon import AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV, write_last_run
 
         # Only the daemon-owned scheduler may create the in-process child.
         # A manual invocation (or a surviving old timer) delegates to the live
         # daemon and becomes a successful no-op when that owner is unavailable.
-        installation = updates.read_installation()
+        kind = updates.current_install_kind()
         if os.environ.get(AUTOUPDATE_CHILD_ENV) != "1":
-            if installation.from_package_index:
-                return _package_index_upgrade_hint()
+            if kind != updates.INSTALL_KIND_SCRIPT:
+                return _developer_install_skip(kind)
             try:
                 scheduled = services.runtime.request(
                     "autoupdate.trigger", timeout=2.0, restore_wait=0.0
@@ -350,11 +387,12 @@ def autoupdate_run(
 
         services.require_initialized_mobe_home()
 
-        # Guard 1 (spec autoupdate-isolated-home r1, Allen 2026-09-15):
-        # automatic upgrades are OFF unless settings.json explicitly opts in.
-        # The manual ``mobe daemon upgrade`` is an operator's explicit act and is
-        # not gated by this switch.
-        if not updates.auto_upgrade_enabled(services._mobe_home()):
+        if kind != updates.INSTALL_KIND_SCRIPT:
+            record = {**_developer_install_skip(kind), "at": _utc_now()}
+            write_last_run(services._state_dir(), record)
+            return record
+
+        if not updates.auto_upgrade_enabled(services._mobe_home(), install_kind=kind):
             skip_record: JsonObject = {
                 "ok": True,
                 "at": _utc_now(),
@@ -369,11 +407,6 @@ def autoupdate_run(
         # nothing triggers is dead code).  Best-effort: runs before the
         # upgrade (the daemon is up at timer fire time; the upgrade may
         # restart it) and never fails the run.
-        if installation.from_package_index:
-            record = {**_package_index_upgrade_hint(), "at": _utc_now()}
-            write_last_run(services._state_dir(), record)
-            return record
-
         lark_auth = services._lark_auth_timer_check()
 
         def attach(record: JsonObject) -> JsonObject:
@@ -384,7 +417,6 @@ def autoupdate_run(
         try:
             result = services._perform_upgrade_and_report(
                 force=False,
-                source="official",
                 restart=False,
                 awaiting_confirmation=True,
             )
@@ -419,8 +451,9 @@ def autoupdate_run(
             {
                 "ok": True,
                 "at": _utc_now(),
-                "resolvedTag": result.get("resolvedTag"),
-                "resolvedCommit": result.get("resolvedCommit"),
+                "track": result.get("track"),
+                "resolvedVersion": result.get("resolvedVersion"),
+                "resolvedSha256": result.get("resolvedSha256"),
                 "upgraded": result.get("upgraded", False),
                 "restartRequired": result.get("restartRequired", False),
             }
@@ -435,6 +468,10 @@ def autoupdate_run(
         from mobe.cli.commands.upgrade.commands import _run_upgrade_steps
 
         record["upgradeSteps"] = _run_upgrade_steps(services)
+        write_last_run(services._state_dir(), record)
+        record["autoRestart"] = apply_pending_restart_when_idle(
+            drop_env=(AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV)
+        )
         write_last_run(services._state_dir(), record)
         return record
 

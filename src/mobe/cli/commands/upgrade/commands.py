@@ -6,23 +6,31 @@ from mobe.cli.commands.common.services import get_services
 
 from typing import Any
 from mobe.cli.output import CliResult
-from mobe.error import codes
 from mobe.kernel import ipc_errors
 import math
-import re
 import typer
 from mobe.cli.commands.common.groups import group
 
 from mobe.cli.commands.common.pending_restart import (
-    _install_locked_requirement,
+    _install_channel_wheel,
     _restart_daemon_onto_install,
     _write_pending_restart,
 )
 from mobe.cli.commands.common.support import JsonObject, _RESTORE_FOLLOWUP_POLL_INTERVAL_SECONDS, _utc_now
 
 
-def _package_index_upgrade_hint() -> JsonObject:
-    return {"ok": True, "skipped": True, "upgraded": False, "skipReason": "uv tool upgrade mobe"}
+def _developer_install_skip(kind: str) -> JsonObject:
+    """A developer install is reported and left alone; it is not an error."""
+
+    from mobe.daemon import updates
+
+    return {
+        "ok": True,
+        "skipped": True,
+        "upgraded": False,
+        "installKind": kind,
+        "skipReason": updates.DEVELOPER_UPGRADE_HINTS[kind],
+    }
 
 
 upgrade_app = group(
@@ -124,8 +132,8 @@ def _perform_upgrade_and_report(*args: object, **kwargs: object) -> JsonObject:
         result.update(
             report(
                 action=action,
-                detail=str(result.get("resolvedTag") or "upgrade completed"),
-                key=f"upgrade-outcome:ok:{result.get('resolvedCommit')}:{action}",
+                detail=str(result.get("resolvedVersion") or "upgrade completed"),
+                key=f"upgrade-outcome:ok:{result.get('resolvedSha256')}:{action}",
             )
         )
         if action == UPGRADE_UNCONFIRMED:
@@ -139,180 +147,98 @@ def _perform_upgrade_and_report(*args: object, **kwargs: object) -> JsonObject:
     return result
 
 
-def _resolve_upgrade_target(
-    *, source: str, ref: str | None, tag: str | None
-) -> tuple[str, str | None, Any, JsonObject]:
-    """Resolve one persistent-official or explicit one-shot upgrade target."""
+def _resolve_channel_target(installation: Any, receipt: Any) -> tuple[str, Any, JsonObject]:
+    """Find uv and the track's wheel for this platform, or refuse loudly."""
     services = get_services()
 
     from mobe.daemon import updates
 
-    if source not in updates.UPGRADE_SOURCES:
-        raise services.CliError(
-            codes.INVALID_ARGUMENT,
-            f"--source must be one of {', '.join(sorted(updates.UPGRADE_SOURCES))}",
-        )
-    if source == "forgejo" and ref is None:
-        raise services.CliError(
-            codes.INVALID_ARGUMENT,
-            "--source forgejo requires --ref with a full commit or tag",
-        )
-    if source == "official" and ref is not None:
-        raise services.CliError(
-            codes.INVALID_ARGUMENT,
-            "--ref is reserved for --source forgejo; use --tag for an official tag",
-        )
-    if tag is not None and (source != "official" or ref is not None):
-        raise services.CliError(
-            codes.INVALID_ARGUMENT,
-            "--tag cannot be combined with --source forgejo or --ref",
-        )
-    url = updates.UPGRADE_SOURCES[source]
     try:
-        track = (
-            updates.read_update_track(services._mobe_home())
-            if tag is None and ref is None
-            else None
-        )
-        if ref is not None and re.fullmatch(r"[0-9a-fA-F]{40}", ref):
-            resolution = updates.RemoteResolution(tag=ref, commit=ref.lower())
-        else:
-            resolution = updates.resolve_remote(
-                url,
-                tag=ref or tag or track,
-                timeout=updates.read_ls_remote_timeout(services._mobe_home()),
-            )
+        uv = updates.locate_uv()
     except updates.UpdateProbeError as error:
-        raise services.CliError("UPGRADE_CHECK_FAILED", str(error)) from error
+        raise services.CliError("UPGRADE_UV_NOT_FOUND", str(error)) from error
+    try:
+        wheel = updates.resolve_channel_wheel(receipt.track)
+    except updates.UpdateProbeError as error:
+        raise services.CliError(
+            "UPGRADE_CHECK_FAILED", str(error), {"track": receipt.track}
+        ) from error
     resolved: JsonObject = {
-        "resolvedTag": resolution.tag,
-        "resolvedCommit": resolution.commit,
-        "source": source,
-        "persistentUpdateSource": updates.OFFICIAL_GIT_URL,
+        "installKind": updates.INSTALL_KIND_SCRIPT,
+        "track": receipt.track,
+        "source": updates.track_url(receipt.track),
+        "installedVersion": installation.version,
+        "resolvedVersion": wheel.version,
+        "resolvedWheel": wheel.name,
+        "resolvedSha256": wheel.sha256,
     }
-    if source != "official":
-        resolved["oneShotSource"] = True
-    if track is not None:
-        resolved["track"] = track
-    warning = updates.retired_track_warning(services._mobe_home())
-    if warning is not None:
-        resolved["warning"] = warning
-    return url, track, resolution, resolved
+    return uv, wheel, resolved
+
+
+def _no_restart(reason: str) -> JsonObject:
+    return {
+        "attempted": False,
+        "restarted": False,
+        "supervision": "unsupervised",
+        "reason": reason,
+    }
 
 
 def _perform_upgrade(
     force: bool,
-    tag: str | None = None,
     *,
-    source: str = "official",
-    ref: str | None = None,
+    allow_downgrade: bool = False,
     restart: bool = True,
     awaiting_confirmation: bool = False,
 ) -> JsonObject:
-    """Install one exact tag and restart an existing daemon when it changes.
+    """Install the track's wheel and restart an existing daemon onto it.
 
-    ``awaiting_confirmation`` (the timer's mode): install, never restart, and
-    record a pending restart that ``mobe daemon upgrade apply`` applies.
+    ``awaiting_confirmation`` (the timer's mode): install, never restart here,
+    and record a pending restart; the timer applies it when the daemon is idle.
     """
     services = get_services()
 
     from mobe.daemon import updates
 
     installation = updates.read_installation()
-    if installation.from_package_index:
-        return _package_index_upgrade_hint()
+    receipt = updates.read_install_receipt()
+    kind = updates.installation_kind(installation, receipt)
+    if kind != updates.INSTALL_KIND_SCRIPT:
+        return _developer_install_skip(kind)
     services.require_initialized_mobe_home()
-
-    if updates.installation_is_local(installation):
-        # Guard 2 (spec autoupdate-isolated-home-2026-09-15): this process
-        # was installed from a local path (file://, bare path, git+file,
-        # editable), so it runs from a working tree, and "upgrading" it
-        # would overwrite the USER'S GLOBAL uv tool directory with that
-        # tree's resolution.  Refuse before any remote probe.  Display-
-        # through code per proto.md's registry border ruling: it lands in
-        # the --json error surface and the autoupdate last-run record, and
-        # no process branches on the string.
-        raise services.CliError(
-            "UPGRADE_LOCAL_SOURCE",
-            "refusing to upgrade: this mobe was installed from a local "
-            f"source ({installation.url}); a uv tool install would overwrite "
-            "the user's global tool directory",
-            {
-                "guard": "local-install-source",
-                "installationUrl": installation.url,
-            },
-        )
-    url, track, resolution, resolved = _resolve_upgrade_target(
-        source=source, ref=ref, tag=tag
-    )
-    if not force and not updates.upgrade_available(
-        installation,
-        resolution,
-        operator_chose_the_tag=tag is not None or ref is not None,
-    ):
-        # ⚠️ Two different reasons land here and they must not share a sentence.
-        # "already at the resolved tag's commit" is simply false when the track
-        # moved backwards -- we are NOT at that commit, we declined to go to
-        # it. And a guard that leaves no trace is unobservable: "the protection
-        # fired" and "no rollback ever happened" would read identically, and we
-        # want to know whether it has ever actually caught anything.
-        declined_downgrade = (
-            tag is None
-            and ref is None
-            and updates.resolution_is_a_downgrade(installation, resolution)
-        )
+    uv, wheel, resolved = _resolve_channel_target(installation, receipt)
+    decision = updates.channel_decision(installation, receipt, wheel)
+    if decision == updates.DECISION_DOWNGRADE and not allow_downgrade:
         return {
             "ok": True,
             "upgraded": False,
+            "declinedDowngrade": True,
             "reason": (
-                f"resolved tag names an older version than the installed "
-                f"{installation.version}; refusing to move backwards"
-                if declined_downgrade
-                else "already at the resolved tag's commit"
+                f"track {wheel.track} offers {wheel.version}, older than the installed "
+                f"{installation.version}; refusing to move backwards "
+                "(mobe daemon upgrade --allow-downgrade installs it)"
             ),
-            **({"declinedDowngrade": True} if declined_downgrade else {}),
             **resolved,
             "restartRequired": False,
-            "restart": {
-                "attempted": False,
-                "restarted": False,
-                "supervision": "unsupervised",
-                "reason": "upgrade was a no-op; restart not needed",
-            },
+            "restart": _no_restart("upgrade was a no-op; restart not needed"),
         }
-    # Track installs pin the resolved commit, never the movable tag name: the
-    # tag can advance between this resolution and uv's fetch, and uv records
-    # the requirement's ref as PEP 610 requested_revision — pinning the tag
-    # name on a track would make every later upgrade see a changed ref and
-    # restart the daemon on every timer tick.  The legacy and explicit-tag
-    # paths keep their exact @tag requirement.
-    requested = (
-        resolution.commit
-        if track is not None or ref is not None
-        else resolution.tag
-    )
-    # A moved tag keeps its name: compare the commit too (see _require_installed_commit).
-    ref_changed = installation.requested_revision != requested or (
-        installation.commit is not None
-        and resolution.commit is not None
-        and installation.commit != resolution.commit
-    )
+    if decision == updates.DECISION_CURRENT and not force:
+        return {
+            "ok": True,
+            "upgraded": False,
+            "reason": "already at the track's wheel",
+            **resolved,
+            "restartRequired": False,
+            "restart": _no_restart("upgrade was a no-op; restart not needed"),
+        }
+    changed = decision != updates.DECISION_CURRENT
     before = (
         services._running_daemon_before_upgrade(installation.version or "unknown")
-        if ref_changed
+        if changed
         else None
     )
-    requirement = f"git+{url}@{requested}"
-    resolved_suffix = f"resolvedTag={resolution.tag} resolvedCommit={resolution.commit}"
-    tool_guard = updates.uv_tool_dir_guard()
+    tool_guard = updates.uv_tool_dir_guard(uv=uv)
     if not tool_guard["allowed"]:
-        # Guard 3 (spec autoupdate-isolated-home-2026-09-15), the backstop:
-        # ``uv tool install`` may run only when this process itself lives in
-        # the tool directory uv is about to write.  Placement is the single
-        # install call site, so the manual ``mobe daemon upgrade`` and the
-        # daemon-owned autoupdate child share it.  Fail-closed on an
-        # unresolvable tool directory: we cannot prove where uv would
-        # write, so we cannot prove the write is ours.
         raise services.CliError(
             "UPGRADE_TOOL_DIR_MISMATCH",
             "refusing to run uv tool install: uv would write "
@@ -321,19 +247,9 @@ def _perform_upgrade(
             "is part of may be upgraded in place",
             {**resolved, **tool_guard},
         )
-    # Prime the whole post-install path before uv replaces the distribution
-    # under this still-running interpreter. GUI retirement reporting, result
-    # reporting and upgrade steps also run after the destructive boundary
-    # when no daemon restart is requested.
     services._prime_post_install_restart_imports()
-    completed, installed = _install_locked_requirement(
-        url=url,
-        requirement=requirement,
-        resolution=resolution,
-        resolved=resolved,
-        resolved_suffix=resolved_suffix,
-    )
-    installed_version = installed.version or resolution.version or resolution.tag
+    completed, installed = _install_channel_wheel(uv=uv, wheel=wheel, resolved=resolved)
+    installed_version = installed.version or wheel.version
     result: JsonObject = {
         "ok": True,
         "upgraded": True,
@@ -341,22 +257,11 @@ def _perform_upgrade(
         "output": completed.stdout.strip(),
     }
     _unpack_paired_gui(result)
-    if not ref_changed:
+    if not changed:
         result.update(
             {
                 "restartRequired": False,
-                "restart": {
-                    "attempted": False,
-                    "restarted": False,
-                    "supervision": "unsupervised",
-                    # The legacy string is byte-preserved; only track mode
-                    # (which pins a commit, not a tag) uses the new wording.
-                    "reason": (
-                        "resolved ref unchanged; restart not needed"
-                        if track is not None
-                        else "resolved tag unchanged; restart not needed"
-                    ),
-                },
+                "restart": _no_restart("reinstalled the same wheel; restart not needed"),
             }
         )
         return result
@@ -364,26 +269,16 @@ def _perform_upgrade(
         result.update(
             {
                 "restartRequired": False,
-                "restart": {
-                    "attempted": False,
-                    "restarted": False,
-                    "supervision": "unsupervised",
-                    "reason": "daemon was not running; restart skipped",
-                },
+                "restart": _no_restart("daemon was not running; restart skipped"),
             }
         )
         return result
     if awaiting_confirmation:
-        # Allen 2026-09-23: the timer no longer restarts on its own.  The old
-        # gate (restart only after a 3s squire receipt) failed on a slow
-        # receipt while the notice itself arrived, and a blocked restart was
-        # then forgotten: the next run saw "already current" and never
-        # restarted.  Now the install is recorded as a pending restart that
-        # survives until someone runs `mobe daemon upgrade apply`.
         pending = {
-            "tag": resolution.tag,
-            "commit": resolution.commit,
+            "track": wheel.track,
             "version": installed_version,
+            "wheel": wheel.name,
+            "sha256": wheel.sha256,
             "before": before,
             "resolved": resolved,
             "installedAt": _utc_now(),
@@ -393,14 +288,10 @@ def _perform_upgrade(
             {
                 "restartRequired": True,
                 "restart": {
-                    "attempted": False,
-                    "restarted": False,
-                    "supervision": "unsupervised",
-                    "awaitingConfirmation": True,
-                    "reason": (
-                        "installed; restart waits for confirmation: "
-                        "mobe daemon upgrade apply"
+                    **_no_restart(
+                        "installed; the daemon restarts onto it when no agent turn is open"
                     ),
+                    "awaitingConfirmation": True,
                     "before": before,
                 },
                 "pendingRestart": pending,
@@ -412,10 +303,7 @@ def _perform_upgrade(
             {
                 "restartRequired": True,
                 "restart": {
-                    "attempted": False,
-                    "restarted": False,
-                    "supervision": "unsupervised",
-                    "reason": "restart disabled by --no-restart",
+                    **_no_restart("restart disabled by --no-restart"),
                     "before": before,
                 },
             }
@@ -427,13 +315,9 @@ def _perform_upgrade(
             result,
             before=before,
             installed_version=installed_version,
-            resolution=resolution,
             resolved=resolved,
         )
     except ImportError as error:
-        # The old process may have lost an import path after replacement,
-        # including after it stopped the daemon. A fresh CLI can use the new
-        # installation; do not leave the operator with only a raw import error.
         raise services.CliError(
             "UPGRADE_RESTART_FAILED",
             f"upgrade installed {installed_version}, but daemon restart failed: "
@@ -624,36 +508,24 @@ def _run_upgrade_steps(services: object) -> JsonObject:
 @upgrade_app.callback(invoke_without_command=True)
 def upgrade(
     ctx: typer.Context,
-    tag: str | None = typer.Option(
-        None,
-        "--tag",
-        help="Install this exact remote tag instead of the latest version tag.",
-    ),
-    source: str = typer.Option(
-        "official",
-        "--source",
-        hidden=True,
-        help="Use the official release, or a one-shot Forgejo test source.",
-    ),
-    ref: str | None = typer.Option(
-        None,
-        "--ref",
-        hidden=True,
-        help="One-shot Forgejo full commit or tag; requires --source forgejo.",
-    ),
     force: bool = typer.Option(
         False,
         "--force",
-        help="Reinstall the resolved tag even when its commit is current.",
+        help="Reinstall the track's wheel even when it is the installed one.",
+    ),
+    allow_downgrade: bool = typer.Option(
+        False,
+        "--allow-downgrade",
+        help="Install the track's wheel even when it is older than the installed version.",
     ),
     no_restart: bool = typer.Option(
         False,
         "--no-restart",
-        help="Install the tag but leave an existing daemon on its current code.",
+        help="Install the wheel but leave an existing daemon on its current code.",
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Upgrade the uv-managed mobe tool and record the retired GUI status."""
+    """Upgrade a script-installed mobe from its update track (stable, nightly or internal)."""
     if ctx.invoked_subcommand is not None:
         return
     services = get_services()
@@ -661,9 +533,7 @@ def upgrade(
     def operation() -> JsonObject | CliResult:
         result = services._perform_upgrade_and_report(
             force,
-            tag,
-            source=source,
-            ref=ref,
+            allow_downgrade=allow_downgrade,
             restart=not no_restart,
         )
         if result.get("skipped"):

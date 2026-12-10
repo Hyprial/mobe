@@ -4,7 +4,16 @@ import threading
 import time
 from datetime import datetime
 
+import pytest
+
+import mobe.core.app.updates as updates
 from mobe.core.app.autoupdate.actor import AutoUpdateAuthority
+from tests.support.upgrade_channel import pin_install_kind
+
+
+@pytest.fixture(autouse=True)
+def _script_install(monkeypatch):
+    pin_install_kind(monkeypatch)
 
 
 def test_stale_run_completion_cannot_release_new_active_update(tmp_path, actor_host, generation_scheduler):
@@ -93,9 +102,11 @@ def _wait(predicate):
     assert predicate()
 
 
-def test_default_off_actor_does_not_spawn_or_write_update_artifacts(tmp_path, actor_host, generation_scheduler):
+def test_developer_install_actor_does_not_spawn_or_write_update_artifacts(tmp_path, monkeypatch, actor_host, generation_scheduler):
+    pin_install_kind(monkeypatch, updates.INSTALL_KIND_INDEX)
     home = tmp_path / "home"
     home.mkdir()
+    (home / "settings.json").write_text(json.dumps({"autoUpgrade": True}))
     calls = []
     actor = AutoUpdateAuthority(
         actor_host=actor_host,

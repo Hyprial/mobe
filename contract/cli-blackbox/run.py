@@ -345,7 +345,8 @@ def build_checks(runner: Runner, include_live: bool) -> list[Check]:
         update_keys = (
             "persistentUpdateSource",
             "installOrigin",
-            "dependencyLock",
+            "installKind",
+            "track",
         )
         if any(key in value for key in update_keys):
             require_keys(value, *update_keys)
@@ -359,10 +360,17 @@ def build_checks(runner: Runner, include_live: bool) -> list[Check]:
                 "installOrigin must be a string or null",
             )
             require(
-                isinstance(value["dependencyLock"], dict)
-                and value["dependencyLock"].get("status")
-                in {"match", "mismatch", "unknown"},
-                "dependencyLock must report match, mismatch, or unknown",
+                value["installKind"]
+                in {"script", "developer-index", "developer-vcs", "developer-local"},
+                "installKind must be script or a developer install kind",
+            )
+            require(
+                value["track"] in {None, "stable", "nightly", "internal"},
+                "track must be a release track or null",
+            )
+            require(
+                "dependencyLock" not in value,
+                "dependencyLock was removed with the git upgrade path",
             )
 
     checks.append(("version JSON schema", version_contract))
@@ -418,8 +426,8 @@ def build_checks(runner: Runner, include_live: bool) -> list[Check]:
         require(isinstance(value.get("loaded"), bool), "daemon upgrade status.loaded must be boolean")
         require(
             isinstance(value.get("autoUpgradeEnabled"), bool),
-            "daemon upgrade status.autoUpgradeEnabled must be boolean (spec r1: "
-            "automatic upgrades default OFF; the switch reads here)",
+            "daemon upgrade status.autoUpgradeEnabled must be boolean (on by default "
+            "for script installs, always off for developer installs)",
         )
         schedule = value.get("schedule")
         require(

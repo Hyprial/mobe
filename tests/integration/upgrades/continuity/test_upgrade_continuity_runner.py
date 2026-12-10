@@ -34,22 +34,17 @@ def git(repo: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def test_git_config_rewrites_every_upgrade_source(tmp_path: Path) -> None:
-    # Property test: after the upgrade the NEW code resolves the OFFICIAL
-    # GitHub URL (updates.installation_git_url since 6c832a2a), so the
-    # scenario's private git config must redirect every known upgrade
-    # source to the seed -- never the public network.
-    import mobe.core.app.updates as updates
+def test_git_config_rewrites_the_pre_channel_upgrade_sources(tmp_path: Path) -> None:
+    """The old revision under test still resolves tags; redirect both its sources."""
 
     runner = load_runner()
     config = tmp_path / "gitconfig"
     runner.git_config(config, tmp_path / "seed")
     text = config.read_text(encoding="utf-8")
 
-    assert updates.UPGRADE_SOURCES, "UPGRADE_SOURCES must not be empty"
-    for url in updates.UPGRADE_SOURCES.values():
+    for url in (runner.GIT_SOURCE, runner.OFFICIAL_GIT_SOURCE):
         assert f"\n\tinsteadOf = {url}\n" in f"\n{text}", (
-            f"git_config() does not rewrite upgrade source {url}"
+            f"git_config() does not rewrite pre-channel upgrade source {url}"
         )
 
 

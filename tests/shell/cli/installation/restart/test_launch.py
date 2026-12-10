@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 import pytest
 from typer.testing import CliRunner
+from tests.support.upgrade_channel import channel_wheel
 from mobe.core.app.operations.service import (
     ServiceConfig,
     ServiceManager,
@@ -18,7 +19,6 @@ from mobe.kernel import ipc_errors
 
 from .support import (
     _fake_upgrade,
-    _locked_constraints as _locked_constraints,
 )
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
@@ -43,7 +43,7 @@ def test_upgrade_success_restarts_running_daemon_and_reports_pid_and_version(
         "attempted": True,
         "restarted": True,
         "supervision": "unsupervised",
-        "reason": "resolved tag changed; running daemon restarted",
+        "reason": "installed wheel changed; running daemon restarted",
         "before": {"pid": 4101, "epoch": "old", "version": "0.4.0.dev1"},
         "after": {"pid": 4202, "epoch": "new", "version": "0.4.0.dev2"},
         "confirmed": True,
@@ -118,8 +118,8 @@ def test_upgrade_restart_failure_is_loud_without_hiding_completed_install(
     assert "fake daemon would not start" in payload["error"]
     assert payload["data"]["upgradeCompleted"] is True
     assert payload["data"]["upgraded"] is True
-    assert payload["data"]["resolvedTag"] == "v0.4.0.dev2"
-    assert payload["data"]["resolvedCommit"] == "d" * 40
+    assert payload["data"]["resolvedVersion"] == "0.4.0.dev2"
+    assert payload["data"]["resolvedSha256"] == channel_wheel("0.4.0.dev2").sha256
     assert payload["data"]["restart"] == {
         "attempted": True,
         "restarted": False,

@@ -19,7 +19,7 @@ import pytest
 from mobe.cli.commands.common import pending_restart
 from mobe.cli.commands.upgrade import commands as upgrade_commands
 
-import mobe.core.app.updates as updates
+from tests.support.upgrade_channel import fake_script_channel
 from mobe.core.app.autoupdate import alert
 from mobe.core.app.autoupdate.alert import run_self_check
 from mobe.kernel import DaemonLaunchResult
@@ -29,17 +29,6 @@ import subprocess as _cli_subprocess
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
 ROOT = Path(__file__).resolve().parents[3]
-
-
-@pytest.fixture(autouse=True)
-def _locked_constraints(monkeypatch: pytest.MonkeyPatch) -> None:
-    def export_constraints(
-        url: str, commit: str, destination: Path, *, runner: object = None
-    ) -> Path:
-        destination.write_text("anyio==4.15.1\n", encoding="utf-8")
-        return destination
-
-    monkeypatch.setattr(updates, "export_locked_constraints", export_constraints)
 
 
 def _home(tmp_path: Path) -> tuple[Path, Path]:
@@ -111,31 +100,7 @@ def test_the_reporter_prefers_unconfirmed_over_installed(
     monkeypatch.delenv("HARNESS_CONFIG", raising=False)
     _home(tmp_path)
 
-    before = updates.Installation(
-        version="0.4.0.dev1",
-        commit="a" * 40,
-        requested_revision="v0.4.0.dev1",
-        url="ssh://git@example.test/mobe.git",
-    )
-    after = updates.Installation(
-        version="0.4.0.dev2",
-        commit="d" * 40,
-        requested_revision="v0.4.0.dev2",
-        url="ssh://git@example.test/mobe.git",
-    )
-    installations = [before, after]
-    monkeypatch.setattr(
-        updates,
-        "read_installation",
-        lambda: installations.pop(0) if installations else after,
-    )
-    monkeypatch.setattr(
-        updates,
-        "resolve_remote",
-        lambda *_args, **_kwargs: updates.RemoteResolution(
-            tag="v0.4.0.dev2", commit="d" * 40, version="0.4.0.dev2"
-        ),
-    )
+    fake_script_channel(monkeypatch, before="0.4.0.dev1", after="0.4.0.dev2")
     monkeypatch.setattr(_cli_get_services(), "_prime_post_install_restart_imports", lambda: None)
     monkeypatch.setattr(
         _cli_subprocess,

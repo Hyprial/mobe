@@ -23,8 +23,14 @@ import pytest
 import mobe.core.app.updates as updates
 from mobe.core.app.autoupdate.actor import AutoUpdateAuthority
 from mobe.core.engine import AdmissionResult
+from tests.support.upgrade_channel import pin_install_kind
 
 WAIT_TIMEOUT_SECONDS = float(os.environ.get("MOBE_TEST_WAIT_SECONDS", "5.0"))
+
+
+@pytest.fixture(autouse=True)
+def _script_install(monkeypatch):
+    pin_install_kind(monkeypatch)
 
 
 def test_fresh_home_switch_is_observed_off_caller_thread(tmp_path, monkeypatch, actor_host, generation_scheduler) -> None:

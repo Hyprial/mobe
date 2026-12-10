@@ -120,6 +120,7 @@ GUI 的 `npm run check` 检查其 `index.mjs` 边界。结构门是静态证据�
 
 ## 5. 分发与升级(uv,已查证)
 
+- **2026-12-10 owner 裁定(0.5.6 起，取代本节下列安装、tag-only、三轨与自动更新缺省各条；原文保留为当时记录)**:普通用户只用安装脚本(`install.sh` / `install.ps1`)从 `dl.hyprial.com` 安装，轨道安装时选定并记在安装回执；`mobe daemon upgrade` 与自动升级只服务脚本安装，读同一 `wheel/<track>/SHA256SUMS` 清单、校验 SHA-256 后 `uv tool install --force`；git tag 解析、`--tag`/`--source`/`--ref` 与依赖锁回执已删除；脚本安装的 `autoUpgrade` 缺省开，定时安装后在无打开 turn 时自动重启；开发者安装(包索引、git、本地)不自动升级。现行规则见 `docs/guides/upgrade-tracks.md`。
 - 安装:`uv tool install git+ssh://git@git.internal.example.com/HyprialOS/harness-bridge.git@<version-tag>`——无 registry，发布权在 Forgejo tag；
 - tag-only(Allen 2026-08-15 裁定):`mobe daemon upgrade` 用一次 `git ls-remote --tags` 读取全部 tag，只接受恰好一个小写 `v` 前缀、无 epoch、恰好三段 release 号且 PEP 440 可解析的默认候选；以 `packaging.version.Version` 排序，包含 dev/a/b/rc 等预发布以及 local/post 版本，同一 release 为 `dev < a < b < rc < final < local < post`，下一 release 的 dev 高于上一 release 的 post；PEP 440 等价拼写用原始 tag 字典序稳定决胜，annotated tag 取 peeled commit；无候选 fail-loud，永不回落分支；`--tag <t>` 精确覆盖；每个成功/no-op 结果都报告 `resolvedTag` + `resolvedCommit`；**发什么版 = 在 Forgejo 打什么 tag**；
 - 三轨升级轨道(Allen 2026-08-20 定案，task 25):`settings.json` `updateTrack` 复活为 opt-in 轨道选择器 —— `dev`/`nightly`/`stable` 各解析同名可移动 tag 并把安装钉在解析到的 commit 上（防 movable tag 竞态 + 防 requested_revision 劣化导致的每 tick 重启）；track tag 缺失 fail-loud，绝不回落最高版本 tag；缺省（未设 track）保持旧最高版本 tag 行为逐字节等价，三 tag 初始化完成后缺省才翻 `stable`；蛇形 `update_track` 与 `config.json` track 键仍为退役残留仅警告；

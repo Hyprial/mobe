@@ -103,29 +103,27 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   开头，`DOMAIN_COMMAND_TIMEOUT` 表示结果未知，先 `mobe agent list` 复查再重试。
 - `mobe log --name <worker> / --actor / --since / --conversation / --correlation-id`
   — daemon 结构化日志查询;原始日志 `~/.mobe/state/logs/daemon.jsonl`
-- `mobe daemon upgrade` — 普通升级的持久源固定为公网
-  `https://github.com/Hyprial/mobe.git`，与当前安装回执里的来源无关；升级成功后
-  自动平滑重启（操作员显式动作，不受 autoUpgrade 开关约束）。每次安装前从同一
-  来源抓取解析到的确切 commit，要求其中存在 `uv.lock`，导出 pins 后以
-  `uv tool install --constraints` 安装；抓取、锁文件或导出失败都会响亮终止，绝不
-  回退到未锁定安装。开发者一次性验证内网 ref 用
-  `mobe daemon upgrade --source forgejo --ref <完整提交或标签>`；该选择不持久化，下一次
-  普通升级和自动升级仍回公网。若已装的早期测试版本高于公网版本，普通/自动升级
-  都返回 `declinedDowngrade` 并跳过；确需回退时由操作员显式指定公网 `--tag`。
+- `mobe daemon upgrade` — 只升级脚本安装（install.sh / install.ps1，`installKind=script`）：
+  读安装轨道（安装回执 `~/.config/mobe/install.json`）的 `dl.hyprial.com/wheel/<track>/SHA256SUMS`，
+  选本平台 wheel、核对 SHA-256 后用安装脚本找到的 uv `uv tool install --force`，成功后重写回执并
+  平滑重启 daemon（操作员显式动作，不受 autoUpgrade 开关约束）。包索引、git、本地/可编辑安装是开发者
+  安装，返回 `skipped:true` 与 `skipReason` 提示自行升级（退出码 0）。清单 wheel 比已装版本旧时返回
+  `declinedDowngrade` 并跳过；确需回退用 `--allow-downgrade`。`--no-restart` 只安装。
+  换轨用 `mobe config set updateTrack stable|nightly|internal`（写回执）。
   重启成功只由新 daemon 的 ping 事实裁定：结果中的 `restart.before/after` 都带
   `{pid, epoch, version}`，PID 与 epoch 必须同时变化，after.version 必须等于已安装版本。
   直接启动或 supervisor 托管的替代进程都使用同一 120s 硬上限，不把 30s 无阶段进展
   误报为失败；只有替代进程退出、硬上限耗尽或旧 pid/epoch/version 仍在回答才发失败告警。
-- `mobe version --json` — 除版本外分别报告 `persistentUpdateSource`（固定公网）、
-  `installOrigin`（PEP 610 当前安装来源）和 `dependencyLock`（`match`、带逐包差异的
-  `mismatch`，或旧安装/回执不匹配时的 `unknown`）。
-- `mobe config set autoUpgrade true|false` — 自动升级总开关（2026-09-15
-  Allen 定案：**缺省 = 关**）。未开启时 daemon 调度器到点只记
-  `autoupdate.run.skipped`(reason=disabled)不起子进程；隐藏的
-  `daemon upgrade run` 只供 daemon 调度器使用，daemon 不在线时直接跳过，不能
-  用它做本地升级。旧 launchd/systemd 单元由 `daemon upgrade` 或
-  `doctor --fix` 的升级步骤移除，daemon 启动只报告 pending。`mobe daemon upgrade status --json` 的 `autoUpgradeEnabled` 读出开/关。用户或 agent 要开自动升级就走这条命令，
-  不要手编 settings.json。
+- `mobe version --json` — 除版本外报告 `installKind`（`script` / `developer-index` /
+  `developer-vcs` / `developer-local`）、`track`、`persistentUpdateSource`（脚本安装为轨道 URL）与
+  `installOrigin`（PEP 610 当前安装来源）。
+- `mobe config set autoUpgrade true|false` — 自动升级开关（2026-12-10 owner 裁定：脚本安装未设置时
+  **缺省 = 开**，开发者安装恒为关）。daemon 调度器每日 03:17 / 15:17 安装新 wheel 但不立即重启，
+  随后按 `top.snapshot` 判断：没有 agent 打开的 turn、没有排队消息时才自动 `daemon upgrade apply`
+  重启，否则留到下一次调度。隐藏的 `daemon upgrade run` 只供 daemon 调度器使用，不能用它做本地升级。
+  旧 launchd/systemd 单元由 `daemon upgrade` 或 `doctor --fix` 的升级步骤移除，daemon 启动只报告
+  pending。`mobe daemon upgrade status --json` 读出 `autoUpgradeEnabled`、`installKind`、`track`、
+  当前/可用版本与 pending restart。用户或 agent 要关自动升级就走这条命令，不要手编 settings.json。
 - 楔死排障(doctor 超时但进程活着):看 daemon.jsonl 的 `reconcile_overrun`
 - `mobe org service expose <port> --target unix:/绝对路径|tcp:127.0.0.1:<port> [--proxy-protocol v2|none]`
   —— 通过 mobe-tailcat 边车（Tailcat，随 wheel 分发）把本机服务暴露给组织内的设备；默认 PROXY v2，

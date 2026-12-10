@@ -1,13 +1,10 @@
-"""The timer installs; a person restarts (Allen, 2026-09-23).
+"""The timer installs and records a pending restart; ``apply`` performs it.
 
-Before: the timer restarted the daemon only after a 3-second squire receipt
-for a pre-restart notice.  On 2026-09-23 15:17 the notice arrived 0.28 s after
-that window closed, the restart was blocked -- and then forgotten: the next
-run found the new version "already current" and never restarted, leaving the
-daemon on old code indefinitely.
-
-Now: the timer installs and records a pending restart (R2: nothing is sent to
-any IM); ``mobe daemon upgrade apply`` applies it.
+2026-09-23: a restart gated on a 3-second notice receipt was blocked and then
+forgotten, leaving the daemon on old code.  Since then the install records a
+pending restart (nothing is sent to any IM) and ``mobe daemon upgrade apply``
+applies it.  Since 2026-12-10 the timer starts that same ``apply`` by itself
+when no agent turn is open (``test_auto_restart_when_idle.py``).
 """
 
 from __future__ import annotations
@@ -20,9 +17,9 @@ from typer.testing import CliRunner
 
 from mobe.kernel import ipc_errors
 
-import mobe.core.app.updates as updates
 from mobe.core.app.autoupdate import read_last_run, write_last_run
 from tests.shell.cli.installation.restart.support import _fake_upgrade
+from tests.support.upgrade_channel import channel_wheel
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
@@ -32,17 +29,6 @@ import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composit
 
 def _pending(tmp_path: Path) -> Path:
     return tmp_path / "state" / _cli_owner_1.PENDING_RESTART_FILE
-
-
-@pytest.fixture(autouse=True)
-def _locked_constraints(monkeypatch: pytest.MonkeyPatch) -> None:
-    def export_constraints(
-        url: str, commit: str, destination: Path, *, runner: object = None
-    ) -> Path:
-        destination.write_text("anyio==4.15.1\n", encoding="utf-8")
-        return destination
-
-    monkeypatch.setattr(updates, "export_locked_constraints", export_constraints)
 
 
 def test_the_timer_installs_without_restarting_and_records_the_restart(
@@ -56,11 +42,15 @@ def test_the_timer_installs_without_restarting_and_records_the_restart(
     assert result["restartRequired"] is True
     assert result["restart"]["awaitingConfirmation"] is True
     assert result["restart"]["attempted"] is False
-    assert "mobe daemon upgrade apply" in result["restart"]["reason"]
+    assert "no agent turn is open" in result["restart"]["reason"]
     assert not any(event.startswith("shutdown") for event in events)
     pending = json.loads(_pending(tmp_path).read_text(encoding="utf-8"))
-    assert pending["tag"] == "v0.4.0.dev2"
-    assert pending["commit"] == "d" * 40
+    offered = channel_wheel("0.4.0.dev2")
+    assert pending["track"] == "nightly"
+    assert pending["version"] == "0.4.0.dev2"
+    assert pending["wheel"] == offered.name
+    assert pending["sha256"] == offered.sha256
+    assert pending["resolved"]["resolvedVersion"] == "0.4.0.dev2"
     assert pending["before"] == {
         "pid": 4101,
         "epoch": "old",
@@ -159,8 +149,7 @@ def test_restart_skips_a_daemon_that_was_already_restarted_after_the_install(
     _pending(tmp_path).write_text(
         json.dumps(
             {
-                "tag": "v0.4.0.dev2",
-                "commit": "d" * 40,
+                "track": "nightly",
                 "version": "0.4.0.dev2",
                 "before": {"pid": 9999, "version": "0.4.0.dev1"},
                 "resolved": {},

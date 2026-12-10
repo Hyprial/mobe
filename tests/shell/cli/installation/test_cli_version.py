@@ -11,8 +11,8 @@ import pytest
 from mobe import __version__
 
 import mobe.core.app.updates as updates
-from mobe.core.app.updates import installation as installation_module
 import mobe.cli.commands.meta.commands as _cli_owner_1
+from tests.support.upgrade_channel import script_installation, wheel_name
 
 
 def test_declared_distribution_and_runtime_versions_match() -> None:
@@ -66,17 +66,30 @@ def test_the_lockfile_does_not_restate_the_version() -> None:
     )
 
 
+def _isolate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.delenv(updates.CHANNEL_BASE_ENV, raising=False)
+
+
+def _write_receipt(version: str, *, track: str = "nightly") -> None:
+    updates.write_install_receipt(
+        track=track,
+        wheel_asset_name=wheel_name(version),
+        wheel_sha256="a" * 64,
+        installed_version=version,
+    )
+
+
 def test_version_reports_pep440_package_version_and_semver_local_version(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
+    _isolate(monkeypatch, tmp_path)
     monkeypatch.setattr(
         updates,
         "read_installation",
-        lambda: updates.Installation(
-            version=__version__, commit=None, requested_revision=None, url=None
-        ),
+        lambda: updates.Installation(version=__version__, url=None),
     )
 
     result = _cli_owner_1._version_result()
@@ -84,29 +97,27 @@ def test_version_reports_pep440_package_version_and_semver_local_version(
     assert result["packageVersion"] == __version__
     assert result["localVersion"] == _cli_owner_1._semantic_version(__version__)
     assert result["ok"] is True
-    assert result["registry"] == "https://github.com/Hyprial/mobe.git"
+    assert result["registry"] == "https://dl.hyprial.com"
     assert result["persistentUpdateSource"] == result["registry"]
     assert result["installOrigin"] is None
-    assert result["dependencyLock"]["status"] == "unknown"
-    # Remote-probe artifacts were removed; those belong to mobe daemon upgrade.
+    assert result["installKind"] == updates.INSTALL_KIND_LOCAL
+    assert result["track"] is None
+    assert "dependencyLock" not in result
+    assert "warning" not in result
     assert "latestVersion" not in result
     assert "upgradeAvailable" not in result
-    assert "resolvedTag" not in result
-    assert "resolvedCommit" not in result
+    assert "resolvedVersion" not in result
     assert "registryCheck" not in result
 
 
 def test_version_fallback_uses_package_version_constant(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
+    _isolate(monkeypatch, tmp_path)
     monkeypatch.setattr(
         updates,
         "read_installation",
-        lambda: updates.Installation(
-            version=None, commit=None, requested_revision=None, url=None
-        ),
+        lambda: updates.Installation(version=None, url=None),
     )
 
     result = _cli_owner_1._version_result()
@@ -115,84 +126,96 @@ def test_version_fallback_uses_package_version_constant(
     assert result["localVersion"] == _cli_owner_1._semantic_version(__version__)
 
 
-def test_version_reports_dependency_lock_mismatches(
+def test_version_reports_the_script_install_track_from_the_receipt(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    constraints = tmp_path / "constraints.txt"
-    constraints.write_text(
-        "anyio==4.15.1\nmissing-package==1.2.3\n",
-        encoding="utf-8",
-    )
-    installation = updates.Installation(
-        version=__version__,
-        commit="c" * 40,
-        requested_revision="v1.0.0",
-        url="ssh://git@example.test/early.git",
-    )
-    updates.write_lock_receipt(
-        home,
-        source=updates.OFFICIAL_GIT_URL,
-        commit=installation.commit,
-        constraints=constraints,
-    )
-    monkeypatch.setenv("MOBE_HOME", str(home))
-    monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
+    _isolate(monkeypatch, tmp_path)
+    installation = script_installation("0.5.5.6+g940c665")
     monkeypatch.setattr(updates, "read_installation", lambda: installation)
-
-    def installed_version(name: str) -> str:
-        if name == "anyio":
-            return "4.14.2"
-        raise installation_module.PackageNotFoundError(name)
-
-    monkeypatch.setattr(installation_module, "package_version", installed_version)
+    _write_receipt("0.5.5.6+g940c665", track="nightly")
 
     result = _cli_owner_1._version_result()
 
-    assert result["installOrigin"] == "ssh://git@example.test/early.git"
-    assert result["dependencyLock"] == {
-        "status": "mismatch",
-        "mismatches": [
-            {"name": "anyio", "expected": "4.15.1", "installed": "4.14.2"},
-            {"name": "missing-package", "expected": "1.2.3", "installed": None},
-        ],
-    }
+    assert result["installKind"] == updates.INSTALL_KIND_SCRIPT
+    assert result["track"] == "nightly"
+    assert result["registry"] == "https://dl.hyprial.com/wheel/nightly"
+    assert result["persistentUpdateSource"] == result["registry"]
+    assert result["installOrigin"] == installation.url
 
 
-def test_version_never_probes_the_registry(
+def test_version_without_a_matching_receipt_is_a_developer_install(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Mutation guard: resolve_remote must stay out of mobe version.
+    """A file:// wheel whose receipt names another wheel is not a script install."""
 
-    Even with an unreachable registry configured, version must not touch the
-    network.  If someone re-adds remote probing here, this test goes red.
+    _isolate(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        updates, "read_installation", lambda: script_installation("0.5.5.6+g940c665")
+    )
+    _write_receipt("0.5.5.5", track="stable")
+
+    result = _cli_owner_1._version_result()
+
+    assert result["installKind"] == updates.INSTALL_KIND_LOCAL
+    assert result["track"] is None
+    assert result["registry"] == "https://dl.hyprial.com"
+
+
+@pytest.mark.parametrize(
+    ("installation", "kind"),
+    (
+        (updates.Installation(version="0.5.5.5", url=None, from_package_index=True), updates.INSTALL_KIND_INDEX),
+        (
+            updates.Installation(version="0.5.5.5", url="https://github.com/Hyprial/mobe.git", vcs=True),
+            updates.INSTALL_KIND_VCS,
+        ),
+        (
+            updates.Installation(version="0.5.5.5", url="file:///src/mobe", editable=True),
+            updates.INSTALL_KIND_LOCAL,
+        ),
+    ),
+)
+def test_version_reports_developer_install_kinds(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    installation: updates.Installation,
+    kind: str,
+) -> None:
+    _isolate(monkeypatch, tmp_path)
+    monkeypatch.setattr(updates, "read_installation", lambda: installation)
+
+    result = _cli_owner_1._version_result()
+
+    assert result["installKind"] == kind
+    assert result["track"] is None
+
+
+def test_version_never_reads_the_channel(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Mutation guard: the manifest must stay out of mobe version.
+
+    Even with an unreachable channel configured, version must not touch the
+    network.  If someone adds a manifest read here, this test goes red.
     """
 
-    monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
+    _isolate(monkeypatch, tmp_path)
+    monkeypatch.setenv(updates.CHANNEL_BASE_ENV, "http://127.0.0.1:9")
     calls: list[tuple[object, ...]] = []
 
-    def must_not_probe(*args: object, **kwargs: object) -> updates.RemoteResolution:
+    def must_not_probe(*args: object, **kwargs: object) -> str:
         calls.append((args, kwargs))
-        raise AssertionError("mobe version must not resolve the remote registry")
+        raise AssertionError("mobe version must not read the update channel")
 
-    monkeypatch.setattr(updates, "resolve_remote", must_not_probe)
+    monkeypatch.setattr(updates, "resolve_channel_wheel", must_not_probe)
+    monkeypatch.setattr(updates, "fetch_manifest", must_not_probe)
     monkeypatch.setattr(
-        updates,
-        "read_installation",
-        lambda: updates.Installation(
-            version=__version__,
-            commit=None,
-            requested_revision=None,
-            url="file:///nonexistent/mobe.git",
-        ),
+        updates, "read_installation", lambda: script_installation("0.5.5.6+g940c665")
     )
+    _write_receipt("0.5.5.6+g940c665")
 
     result = _cli_owner_1._version_result()
 
     assert calls == []
     assert result["ok"] is True
-    assert result["packageVersion"] == __version__
-    assert result["registry"] == "https://github.com/Hyprial/mobe.git"
-    assert result["installOrigin"] == "file:///nonexistent/mobe.git"
+    assert result["registry"] == "http://127.0.0.1:9/wheel/nightly"

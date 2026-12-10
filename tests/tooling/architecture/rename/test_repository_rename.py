@@ -9,14 +9,12 @@ import mobe.core.app.updates as updates
 
 
 ROOT = Path(__file__).resolve().parents[4]
-OFFICIAL_GIT_URL = "https://github.com/Hyprial/mobe.git"
 
 
-def test_shared_repository_default_is_the_public_release() -> None:
-    assert updates.DEFAULT_GIT_URL == OFFICIAL_GIT_URL
-    assert updates.OFFICIAL_GIT_URL == OFFICIAL_GIT_URL
-    assert updates.FORGEJO_GIT_URL.startswith("ssh://git@")
-    assert updates.FORGEJO_GIT_URL.endswith("/HyprialOS/harness-bridge.git")
+def test_upgrade_channel_default_is_the_public_download_host(monkeypatch) -> None:
+    monkeypatch.delenv("MOBE_DL_BASE", raising=False)
+    assert updates.channel_base() == "https://dl.hyprial.com"
+    assert not hasattr(updates, "FORGEJO_GIT_URL")
 
 
 def test_retired_ts_install_is_removed_before_fresh_python_install() -> None:
@@ -29,7 +27,7 @@ def test_retired_ts_install_is_removed_before_fresh_python_install() -> None:
     for text in (readme, operator_guide, cutover):
         assert "mobe-migrate-from-ts" not in text
     assert "npm uninstall -g @hyprial/harness-bridge" in operator_guide
-    assert "uv tool install --force" in operator_guide
+    assert "https://dl.hyprial.com/install.sh | sh" in operator_guide
     assert "不迁移旧状态" in operator_guide
     assert "先删除旧版，再安装" in cutover
 

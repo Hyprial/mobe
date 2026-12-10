@@ -1,26 +1,23 @@
-"""Acceptance tests for the three upgrade isolation guards.
+"""Acceptance tests for the upgrade isolation guards.
 
-Spec autoupdate-isolated-home-no-global-install-2026-09-15, ⭐ revision r1
-(Allen 2026-09-15: autoupdate defaults OFF in code; an operator opts in with
-``mobe config set autoUpgrade true``).  The three guards, in firing order:
+Owner 2026-12-10: only a script install (install.sh / install.ps1) upgrades
+itself.  The guards, in firing order:
 
-1. autoUpgrade switch OFF (the default) -> the daemon scheduler records
-   ``autoupdate.run.skipped`` (reason ``disabled``) and never spawns the
-   upgrade child, AND the hidden ``autoupdate run`` timer entry point
-   (which the legacy launchd/systemd timer executes directly, falling
-   through to a local upgrade when the daemon is unreachable) skips the
-   same way.  Isolated homes are off too, with no special-casing: the
-   default covers them.
-2. local install source   -> ``_perform_upgrade`` refuses before any remote
-   probe (``UPGRADE_LOCAL_SOURCE``);
-3. tool-dir backstop      -> the single ``uv tool install`` call site refuses
+1. autoUpgrade switch -> for a script install it is on unless the home's
+   ``settings.json`` says ``false``; for a developer install it is always off.
+   An off switch makes the daemon scheduler record ``autoupdate.run.skipped``
+   (reason ``disabled``) without spawning the upgrade child, and the hidden
+   ``autoupdate run`` child entry point skips the same way.
+2. install kind -> a developer install (package index, VCS, editable or a
+   local wheel the installer receipt does not name) is reported and skipped
+   before any channel probe (see test_package_index_upgrade.py).
+3. tool-dir backstop -> the single ``uv tool install`` call site refuses
    unless THIS process's ``sys.prefix`` lives inside the directory uv is
    about to write (``UPGRADE_TOOL_DIR_MISMATCH``).
 
-⛔ None of these tests may invoke a real ``uv`` (let alone ``uv tool
-install``/``uv tool upgrade``) or a real ``mobe daemon upgrade``: every ``uv``
-binary on PATH is a shim confined to the fake HOME, and the install path is
-exercised in-process via ``cli._perform_upgrade`` with faked resolution.
+None of these tests may invoke a real ``uv`` or a real ``mobe daemon
+upgrade``: every ``uv`` on PATH is a shim confined to the fake HOME, and the
+channel (manifest, download, receipt) is faked by ``fake_script_channel``.
 """
 
 from __future__ import annotations
@@ -48,19 +45,13 @@ from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.commands.upgrade.autoupdate as _cli_owner_1
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
+from tests.support.upgrade_channel import fake_script_channel, wheel_name
 
-GIT_SOURCE = "ssh://git@example.test/mobe.git"
 
+def _as_install_kind(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """Make the scheduler's own install-kind read answer ``kind``."""
 
-@pytest.fixture(autouse=True)
-def _locked_constraints(monkeypatch: pytest.MonkeyPatch) -> None:
-    def export_constraints(
-        url: str, commit: str, destination: Path, *, runner: object = None
-    ) -> Path:
-        destination.write_text("anyio==4.15.1\n", encoding="utf-8")
-        return destination
-
-    monkeypatch.setattr(updates, "export_locked_constraints", export_constraints)
+    monkeypatch.setattr(updates.installation, "current_install_kind", lambda environ=None: kind)
 
 
 def _install_fake_uv(shim_dir: Path, fake_home: Path) -> None:
@@ -134,10 +125,6 @@ def _no_daemon(*_args: Any, **_kwargs: Any) -> Any:
     raise ipc_errors.DaemonUnavailableError("no daemon in guard tests")
 
 
-# --------------------------------------------------------------------------
-# Guard 1: autoUpgrade defaults OFF -> the scheduler never spawns the child.
-# --------------------------------------------------------------------------
-
 
 def _write_settings(home: Path, record: dict[str, Any]) -> None:
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -146,35 +133,9 @@ def _write_settings(home: Path, record: dict[str, Any]) -> None:
     )
 
 
-@pytest.mark.parametrize("home_kind", ["isolated", "default"])
-def test_disabled_scheduler_skips_without_touching_global_tool_dir(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, home_kind: str
+def _run_scheduler_until_skip(
+    scheduler: InProcessAutoUpdateScheduler,
 ) -> None:
-    """No explicit opt-in (no settings.json at all) = OFF, in an isolated
-    home AND in the default home alike (r1: no isolated-home special case)."""
-
-    fake_home = _front_fake_uv(monkeypatch, tmp_path)
-    if home_kind == "default":
-        home = fake_home / ".mobe"
-        monkeypatch.delenv("MOBE_HOME", raising=False)
-    else:
-        home = tmp_path / "isolated-home"
-        monkeypatch.setenv("MOBE_HOME", str(home))
-    home.mkdir(mode=0o700)
-    state = tmp_path / "state"
-    monkeypatch.delenv("UV_TOOL_DIR", raising=False)
-
-    events: list[tuple[str, str, dict[str, Any]]] = []
-    # Deliberately the REAL runner (subprocess.run): if the guard is removed
-    # the scheduler must actually spawn the child, and the assertions below
-    # (autoupdate.log, shim argv, tool dir) must catch that spawn.
-    scheduler = InProcessAutoUpdateScheduler(
-        state_dir=state,
-        mobe_home=home,
-        logger=lambda level, event, **fields: events.append(
-            (level, event, dict(fields))
-        ),
-    )
     scheduler.start()
     try:
         assert scheduler.trigger("manual-test") is True
@@ -188,31 +149,80 @@ def test_disabled_scheduler_skips_without_touching_global_tool_dir(
     finally:
         scheduler.stop()
 
+
+@pytest.mark.parametrize(
+    ("kind", "settings"),
+    [
+        pytest.param(updates.INSTALL_KIND_INDEX, None, id="developer-index-unset"),
+        pytest.param(updates.INSTALL_KIND_LOCAL, {"autoUpgrade": True}, id="developer-local-true"),
+        pytest.param(updates.INSTALL_KIND_SCRIPT, {"autoUpgrade": False}, id="script-false"),
+    ],
+)
+@pytest.mark.parametrize("home_kind", ["isolated", "default"])
+def test_disabled_scheduler_skips_without_touching_global_tool_dir(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    home_kind: str,
+    kind: str,
+    settings: dict[str, Any] | None,
+) -> None:
+    """Off is off in an isolated home and in the default home alike: a
+    developer install whatever settings.json says, a script install that
+    explicitly opted out."""
+
+    fake_home = _front_fake_uv(monkeypatch, tmp_path)
+    if home_kind == "default":
+        home = fake_home / ".mobe"
+        monkeypatch.delenv("MOBE_HOME", raising=False)
+    else:
+        home = tmp_path / "isolated-home"
+        monkeypatch.setenv("MOBE_HOME", str(home))
+    home.mkdir(mode=0o700)
+    if settings is not None:
+        _write_settings(home, settings)
+    _as_install_kind(monkeypatch, kind)
+    state = tmp_path / "state"
+    monkeypatch.delenv("UV_TOOL_DIR", raising=False)
+
+    events: list[tuple[str, str, dict[str, Any]]] = []
+    scheduler = InProcessAutoUpdateScheduler(
+        state_dir=state,
+        mobe_home=home,
+        logger=lambda level, event, **fields: events.append(
+            (level, event, dict(fields))
+        ),
+    )
+    _run_scheduler_until_skip(scheduler)
+
     status = scheduler.status()
     assert status["autoUpgradeEnabled"] is False
     assert status["lastSkipReason"] == "disabled"
     assert status["lastExitCode"] is None
     assert ("warning", "autoupdate.run.skipped", {"trigger": "manual-test", "reason": "disabled"}) in events
     assert all(event != "autoupdate.run.started" for _level, event, _f in events)
-    # No child: no scheduler-side log file was opened for a subprocess.
     assert not (state / LOG_FILENAME).exists()
-    # No uv at all: the shim was never invoked, nothing written under the
-    # fake global tool directory.
     assert _shim_argv(fake_home) == []
     assert not _fake_tool_install_dir(fake_home).exists()
 
 
+@pytest.mark.parametrize(
+    "settings",
+    [pytest.param(None, id="unset-defaults-on"), pytest.param({"autoUpgrade": True}, id="explicit-true")],
+)
 def test_enabled_scheduler_runs_the_child(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, settings: dict[str, Any] | None
 ) -> None:
-    """Positive control for guard 1: explicit ``autoUpgrade: true`` in the
-    home's settings.json lets the scheduler spawn its child."""
+    """Positive control for guard 1: a script install with no explicit
+    opt-out lets the scheduler spawn its child."""
 
     fake_home = _front_fake_uv(monkeypatch, tmp_path)
     home = tmp_path / "home"
-    _write_settings(home, {"autoUpgrade": True})
+    home.mkdir(mode=0o700)
+    if settings is not None:
+        _write_settings(home, settings)
     monkeypatch.setenv("MOBE_HOME", str(home))
     monkeypatch.delenv("UV_TOOL_DIR", raising=False)
+    _as_install_kind(monkeypatch, updates.INSTALL_KIND_SCRIPT)
 
     called = threading.Event()
 
@@ -242,7 +252,7 @@ def test_enabled_scheduler_runs_the_child(
     assert status["autoUpgradeEnabled"] is True
     assert status["lastSkipReason"] is None
     assert status["lastExitCode"] == 0
-    assert _shim_argv(fake_home) == []  # the runner was faked; no real child
+    assert _shim_argv(fake_home) == []
 
 
 def test_daemon_application_wires_home_into_scheduler(
@@ -252,7 +262,7 @@ def test_daemon_application_wires_home_into_scheduler(
     forget the home: the scheduler reads the autoUpgrade switch from THAT
     home's settings.json."""
 
-    del monkeypatch
+    _as_install_kind(monkeypatch, updates.INSTALL_KIND_SCRIPT)
     state = tmp_path / "state"
     state.mkdir()
     home = tmp_path / "home"
@@ -272,48 +282,32 @@ def test_daemon_application_wires_home_into_scheduler(
         app._close()
 
 
-# --------------------------------------------------------------------------
-# Guard 1b: the ``autoupdate run`` timer entry point skips too.
-# --------------------------------------------------------------------------
+def _child_entry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path, Path]:
+    fake_home = _front_fake_uv(monkeypatch, tmp_path)
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    state = tmp_path / "state"
+    monkeypatch.setenv("MOBE_HOME", str(home))
+    monkeypatch.setenv("HARNESS_STATE_DIR", str(state))
+    monkeypatch.setenv("MOBE_AUTOUPDATE_IN_PROCESS_CHILD", "1")
+    monkeypatch.setenv("UV_TOOL_DIR", str(Path(sys.prefix).resolve().parent))
+    monkeypatch.setattr(_cli_get_services(), "_lark_auth_timer_check", lambda: None)
+    return fake_home, home, state
 
 
 def test_autoupdate_run_entry_skips_when_disabled(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
-    """The daemon-owned child still enforces the default-off policy itself.
+    """The daemon-owned child enforces an explicit opt-out itself.
 
-    Everything below the guard is shaped POSITIVE (remote git source, prefix
-    inside the tool dir uv would write): with the guard removed this run would
-    reach the fake uv's ``tool install``.
+    Everything below the guard is shaped POSITIVE (a script install whose
+    track offers a newer wheel, prefix inside the tool dir uv would write):
+    with the guard removed this run would reach the fake uv's install.
     """
 
-    fake_home = _front_fake_uv(monkeypatch, tmp_path)
-    home = tmp_path / "home"
-    home.mkdir(mode=0o700)  # ⭐ no settings.json: the default must be OFF
-    state = tmp_path / "state"
-    monkeypatch.setenv("MOBE_HOME", str(home))
-    monkeypatch.setenv("HARNESS_STATE_DIR", str(state))
-    monkeypatch.setenv("MOBE_AUTOUPDATE_IN_PROCESS_CHILD", "1")
-    # Guard 3's condition deliberately PASSES (this test is about guard 1).
-    monkeypatch.setenv("UV_TOOL_DIR", str(Path(sys.prefix).resolve().parent))
-    monkeypatch.setattr(
-        updates,
-        "read_installation",
-        lambda: updates.Installation(
-            version="0.4.0.dev1",
-            commit="a" * 40,
-            requested_revision="dev",
-            url=GIT_SOURCE,
-        ),
-    )
-    monkeypatch.setattr(
-        updates,
-        "resolve_remote",
-        lambda *_a, **_k: updates.RemoteResolution(
-            tag="v0.4.0.dev2", commit="d" * 40, version="v0.4.0.dev2"
-        ),
-    )
-    monkeypatch.setattr(_cli_get_services(), "_lark_auth_timer_check", lambda: None)
+    fake_home, home, state = _child_entry(monkeypatch, tmp_path)
+    _write_settings(home, {"autoUpgrade": False})
+    channel = fake_script_channel(monkeypatch)
 
     _cli_owner_1.autoupdate_run(json_output=True)
 
@@ -325,119 +319,62 @@ def test_autoupdate_run_entry_skips_when_disabled(
     assert record["skipReason"] == "disabled"
     emitted = json.loads(capsys.readouterr().out)
     assert emitted == record
-    # No upgrade was attempted: uv was never even consulted.
+    assert channel.downloads == []
     assert _shim_argv(fake_home) == []
     assert not _fake_tool_install_dir(fake_home).exists()
 
 
-# --------------------------------------------------------------------------
-# Guard 2: local (file:// / bare path / git+file) install source refuses.
-# --------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "local_url",
-    [
-        "file:///tmp/au-iso-worktree",
-        "git+file:///tmp/au-iso-worktree",
-        "/tmp/au-iso-worktree",
-    ],
-)
-def test_upgrade_refuses_local_install_source_before_any_probe(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, local_url: str
+def test_autoupdate_run_entry_skips_a_developer_install(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
-    fake_home = _front_fake_uv(monkeypatch, tmp_path)
-    home = tmp_path / "home"
-    home.mkdir(mode=0o700)
-    monkeypatch.setenv("MOBE_HOME", str(home))
-    # Guard 3's condition deliberately PASSES here (this test is about
-    # guard 2 alone): this process sits inside the tool dir uv would write.
-    monkeypatch.setenv("UV_TOOL_DIR", str(Path(sys.prefix).resolve().parent))
+    """A developer install is never upgraded by the timer, even when the home
+    explicitly opts in; the run records why instead of failing."""
+
+    fake_home, home, state = _child_entry(monkeypatch, tmp_path)
+    _write_settings(home, {"autoUpgrade": True})
+    channel = fake_script_channel(monkeypatch)
     monkeypatch.setattr(
-        updates,
-        "read_installation",
-        lambda: updates.Installation(
-            version="0.4.0.dev1",
-            commit="a" * 40,
-            requested_revision="dev",
-            url=local_url,
-        ),
+        updates, "current_install_kind", lambda environ=None: updates.INSTALL_KIND_VCS
     )
 
-    probe_calls: list[str] = []
+    _cli_owner_1.autoupdate_run(json_output=True)
 
-    def record_probe(url: str, tag: str | None = None) -> updates.RemoteResolution:
-        probe_calls.append(url)
-        return updates.RemoteResolution(
-            tag="v0.4.0.dev2", commit="d" * 40, version="v0.4.0.dev2"
-        )
-
-    monkeypatch.setattr(updates, "resolve_remote", record_probe)
-
-    with pytest.raises(_cli_get_services().CliError) as caught:
-        _cli_get_services()._perform_upgrade(force=True)
-
-    assert caught.value.code == "UPGRADE_LOCAL_SOURCE"
-    assert caught.value.data == {
-        "guard": "local-install-source",
-        "installationUrl": local_url,
-    }
-    assert "local source" in str(caught.value)
-    # Refused before any remote probe and before uv was ever consulted.
-    assert probe_calls == []
+    record = json.loads((state / "autoupdate-last.json").read_text(encoding="utf-8"))
+    assert record["ok"] is True and record["skipped"] is True
+    assert record["installKind"] == updates.INSTALL_KIND_VCS
+    assert record["skipReason"] == updates.DEVELOPER_UPGRADE_HINTS[updates.INSTALL_KIND_VCS]
+    assert json.loads(capsys.readouterr().out) == record
+    assert channel.downloads == []
     assert _shim_argv(fake_home) == []
-    assert not _fake_tool_install_dir(fake_home).exists()
 
 
-def test_upgrade_from_remote_git_source_passes_the_local_guard(
+def test_upgrade_from_a_script_install_reaches_the_tool_dir_guard(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Negative control inside guard 2's own test: a remote git source must
-    not trip the local-source refusal (it proceeds to guard 3)."""
+    """Negative control for guard 2: a script install is not skipped; it
+    proceeds to guard 3, which probes uv once and refuses here."""
 
     fake_home = _front_fake_uv(monkeypatch, tmp_path)
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
     monkeypatch.setenv("MOBE_HOME", str(home))
     monkeypatch.delenv("UV_TOOL_DIR", raising=False)
-    monkeypatch.setattr(
-        updates,
-        "read_installation",
-        lambda: updates.Installation(
-            version="0.4.0.dev1",
-            commit="a" * 40,
-            requested_revision="dev",
-            url=GIT_SOURCE,
-        ),
-    )
-    monkeypatch.setattr(
-        updates,
-        "resolve_remote",
-        lambda *_a, **_k: updates.RemoteResolution(
-            tag="v0.4.0.dev2", commit="d" * 40, version="v0.4.0.dev2"
-        ),
-    )
+    channel = fake_script_channel(monkeypatch)
     monkeypatch.setattr(_cli_support, "_daemon_request", _no_daemon)
 
     with pytest.raises(_cli_get_services().CliError) as caught:
         _cli_get_services()._perform_upgrade(force=True)
-    # Guard 2 passed (remote source); guard 3 refused (probe-path branch:
-    # the fake uv answers `tool dir` with the FAKE global dir).
     assert caught.value.code == "UPGRADE_TOOL_DIR_MISMATCH"
     assert caught.value.data["toolDirSource"] == "uv-tool-dir"
     assert _shim_argv(fake_home) == ["tool dir"]
-
-
-# --------------------------------------------------------------------------
-# Guard 3: prefix outside the uv tool directory refuses (backstop).
-# --------------------------------------------------------------------------
+    assert channel.downloads == []
 
 
 def test_upgrade_refuses_when_prefix_outside_uv_tool_dir(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Guards 1/2 conditions deliberately NOT hit (default home, git
-    source): the backstop must still refuse."""
+    """Guards 1/2 conditions deliberately NOT hit (default home, script
+    install): the backstop must still refuse, before any download."""
 
     fake_home = _front_fake_uv(monkeypatch, tmp_path)
     default_home = fake_home / ".mobe"
@@ -445,23 +382,7 @@ def test_upgrade_refuses_when_prefix_outside_uv_tool_dir(
     monkeypatch.setenv("HOME", str(fake_home))
     monkeypatch.delenv("MOBE_HOME", raising=False)
     monkeypatch.delenv("UV_TOOL_DIR", raising=False)
-    monkeypatch.setattr(
-        updates,
-        "read_installation",
-        lambda: updates.Installation(
-            version="0.4.0.dev1",
-            commit="a" * 40,
-            requested_revision="dev",
-            url=GIT_SOURCE,
-        ),
-    )
-    monkeypatch.setattr(
-        updates,
-        "resolve_remote",
-        lambda *_a, **_k: updates.RemoteResolution(
-            tag="v0.4.0.dev2", commit="d" * 40, version="v0.4.0.dev2"
-        ),
-    )
+    channel = fake_script_channel(monkeypatch, before="0.4.0.dev1", after="0.4.0.dev2")
     monkeypatch.setattr(_cli_support, "_daemon_request", _no_daemon)
 
     with pytest.raises(_cli_get_services().CliError) as caught:
@@ -472,20 +393,22 @@ def test_upgrade_refuses_when_prefix_outside_uv_tool_dir(
     assert data["toolDir"] == str(fake_home / ".local" / "share" / "uv" / "tools")
     assert data["toolDirSource"] == "uv-tool-dir"
     assert data["sysPrefix"] == str(Path(sys.prefix).resolve())
-    assert data["resolvedTag"] == "v0.4.0.dev2"
-    assert data["resolvedCommit"] == "d" * 40
+    assert data["installKind"] == updates.INSTALL_KIND_SCRIPT
+    assert data["resolvedVersion"] == "0.4.0.dev2"
+    assert data["resolvedWheel"] == wheel_name("0.4.0.dev2")
     assert "refusing to run uv tool install" in str(caught.value)
-    # The probe happened (realistic uv consultation) but no install ran:
-    # the fake global tool directory was never written.
     assert _shim_argv(fake_home) == ["tool dir"]
+    assert channel.downloads == []
+    assert channel.receipts_written == []
     assert not _fake_tool_install_dir(fake_home).exists()
 
 
-def test_upgrade_proceeds_from_default_home_git_source_and_tool_dir_prefix(
+def test_upgrade_proceeds_from_default_home_script_install_and_tool_dir_prefix(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Positive control for the whole chain: default home + git source +
-    prefix inside the tool directory uv would write => uv IS invoked."""
+    """Positive control for the whole chain: default home + script install +
+    prefix inside the tool directory uv would write => uv installs the
+    downloaded wheel and the receipt is rewritten."""
 
     fake_home = _front_fake_uv(monkeypatch, tmp_path)
     default_home = fake_home / ".mobe"
@@ -493,37 +416,21 @@ def test_upgrade_proceeds_from_default_home_git_source_and_tool_dir_prefix(
     monkeypatch.setenv("HOME", str(fake_home))
     monkeypatch.delenv("MOBE_HOME", raising=False)
     monkeypatch.setenv("UV_TOOL_DIR", str(Path(sys.prefix).resolve().parent))
-    monkeypatch.setattr(
-        updates,
-        "read_installation",
-        # Like real uv, the shim's install rewrites the receipt's commit.
-        lambda: updates.Installation(
-            version="0.4.0.dev1",
-            commit="d" * 40 if _shim_argv(fake_home) else "a" * 40,
-            requested_revision="dev",
-            url=GIT_SOURCE,
-        ),
-    )
-    monkeypatch.setattr(
-        updates,
-        "resolve_remote",
-        lambda *_a, **_k: updates.RemoteResolution(
-            tag="v0.4.0.dev2", commit="d" * 40, version="v0.4.0.dev2"
-        ),
-    )
+    channel = fake_script_channel(monkeypatch, before="0.4.0.dev1", after="0.4.0.dev2")
     monkeypatch.setattr(_cli_support, "_daemon_request", _no_daemon)
 
     result = _cli_get_services()._perform_upgrade(force=False)
 
     assert result["upgraded"] is True
+    assert result["resolvedVersion"] == "0.4.0.dev2"
+    assert channel.downloads == [wheel_name("0.4.0.dev2")]
     argv = _shim_argv(fake_home)
     assert len(argv) == 1
     assert argv[0].startswith(
-        "tool install --force --compile-bytecode --python "
+        f"tool install --force --compile-bytecode --python {sys.executable} "
     )
-    assert argv[0].endswith(
-        " git+https://github.com/Hyprial/mobe.git@v0.4.0.dev2"
-    )
+    assert argv[0].endswith("/" + wheel_name("0.4.0.dev2"))
+    assert [receipt["installed_version"] for receipt in channel.receipts_written] == ["0.4.0.dev2"]
     install_marker = _fake_tool_install_dir(fake_home) / "INSTALLED"
     assert install_marker.exists(), "positive control never reached uv"
     assert not (fake_home / ".local" / "share" / "uv" / "tools" / "unrelated").exists()
@@ -610,62 +517,73 @@ def test_prefix_within_normalises_symlinked_spellings(tmp_path: Path) -> None:
     (real_root / "env").mkdir(parents=True)
     link = tmp_path / "link-root"
     os.symlink(real_root, link)
-    assert updates._prefix_within(str(link / "env"), real_root)
-    assert updates._prefix_within(str(real_root / "env"), link)
-    assert updates._prefix_within(str(real_root), real_root)
-    assert not updates._prefix_within(str(tmp_path / "real-root-other"), real_root)
+    assert updates.installation._prefix_within(str(link / "env"), real_root)
+    assert updates.installation._prefix_within(str(real_root / "env"), link)
+    assert updates.installation._prefix_within(str(real_root), real_root)
+    assert not updates.installation._prefix_within(str(tmp_path / "real-root-other"), real_root)
 
 
-# --------------------------------------------------------------------------
-# Guard 1 settings surface: default off, fail-closed, opt-in CLI.
-# --------------------------------------------------------------------------
 
 
-def test_auto_upgrade_enabled_defaults_off_and_fails_closed(tmp_path: Path) -> None:
+def test_auto_upgrade_defaults_on_for_script_installs_and_fails_closed(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
+    script = updates.INSTALL_KIND_SCRIPT
 
-    # No file, missing key, explicit false, non-bool lookalikes: all OFF.
-    assert updates.auto_upgrade_enabled(home) is False
+    assert updates.explicit_auto_upgrade(home) is None
+    assert updates.auto_upgrade_enabled(home, install_kind=script) is True
     _write_settings(home, {"owner": "someone"})
-    assert updates.auto_upgrade_enabled(home) is False
+    assert updates.auto_upgrade_enabled(home, install_kind=script) is True
+
     _write_settings(home, {"autoUpgrade": False})
-    assert updates.auto_upgrade_enabled(home) is False
+    assert updates.auto_upgrade_enabled(home, install_kind=script) is False
     _write_settings(home, {"autoUpgrade": "true"})
-    assert updates.auto_upgrade_enabled(home) is False
+    assert updates.auto_upgrade_enabled(home, install_kind=script) is False
     _write_settings(home, {"autoUpgrade": 1})
-    assert updates.auto_upgrade_enabled(home) is False
-
-    # Only the literal boolean true opts in.
+    assert updates.auto_upgrade_enabled(home, install_kind=script) is False
     _write_settings(home, {"autoUpgrade": True})
-    assert updates.auto_upgrade_enabled(home) is True
+    assert updates.auto_upgrade_enabled(home, install_kind=script) is True
 
-    # Fail-closed: corrupt or wrongly-shaped settings.json means OFF, never
-    # an exception out of the scheduler's per-fire question.
     (home / "settings.json").write_text("{not json", encoding="utf-8")
-    assert updates.auto_upgrade_enabled(home) is False
+    assert updates.auto_upgrade_enabled(home, install_kind=script) is False
     (home / "settings.json").write_text("[true]", encoding="utf-8")
-    assert updates.auto_upgrade_enabled(home) is False
+    assert updates.auto_upgrade_enabled(home, install_kind=script) is False
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [updates.INSTALL_KIND_INDEX, updates.INSTALL_KIND_VCS, updates.INSTALL_KIND_LOCAL],
+)
+@pytest.mark.parametrize("settings", [None, {"autoUpgrade": True}])
+def test_auto_upgrade_is_off_for_developer_installs(
+    tmp_path: Path, kind: str, settings: dict[str, Any] | None
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    if settings is not None:
+        _write_settings(home, settings)
+    assert updates.auto_upgrade_enabled(home, install_kind=kind) is False
 
 
 def test_write_auto_upgrade_roundtrip_preserves_unrelated_keys(
     tmp_path: Path,
 ) -> None:
     home = tmp_path / "home"
-    _write_settings(home, {"owner": "someone", "updateTrack": "dev"})
+    _write_settings(home, {"owner": "someone", "forwarding": "off"})
+    script = updates.INSTALL_KIND_SCRIPT
 
-    path = updates.write_auto_upgrade(True, home)
+    path = updates.write_auto_upgrade(False, home)
     assert path == home / "settings.json"
     record = json.loads(path.read_text(encoding="utf-8"))
     assert record == {
         "owner": "someone",
-        "updateTrack": "dev",
-        "autoUpgrade": True,
+        "forwarding": "off",
+        "autoUpgrade": False,
     }
-    assert updates.auto_upgrade_enabled(home) is True
+    assert updates.auto_upgrade_enabled(home, install_kind=script) is False
 
-    updates.write_auto_upgrade(False, home)
-    assert updates.auto_upgrade_enabled(home) is False
+    updates.write_auto_upgrade(True, home)
+    assert updates.auto_upgrade_enabled(home, install_kind=script) is True
     assert json.loads(path.read_text(encoding="utf-8"))["owner"] == "someone"
 
 
@@ -677,7 +595,6 @@ def test_write_auto_upgrade_refuses_malformed_settings(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="cannot parse"):
         updates.write_auto_upgrade(True, home)
-    # The corrupt file is left untouched for the operator to repair.
     assert settings.read_text(encoding="utf-8") == "{not json"
 
 
@@ -690,25 +607,25 @@ def test_config_set_cli_roundtrip_and_status_read(
     _write_settings(home, {"owner": "someone"})
     monkeypatch.setenv("MOBE_HOME", str(home))
     runner = CliRunner()
+    script = updates.INSTALL_KIND_SCRIPT
 
-    assert updates.auto_upgrade_enabled(home) is False
+    assert updates.auto_upgrade_enabled(home, install_kind=script) is True
     result = runner.invoke(
-        _cli_root_app, ["config", "set", "autoUpgrade", "true", "--json"]
+        _cli_root_app, ["config", "set", "autoUpgrade", "false", "--json"]
     )
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
     assert payload["ok"] is True
     assert payload["key"] == "autoUpgrade"
-    assert payload["value"] is True
-    assert updates.auto_upgrade_enabled(home) is True
+    assert payload["value"] is False
+    assert updates.auto_upgrade_enabled(home, install_kind=script) is False
 
-    # Allen's dashed spelling is accepted for the same canonical key.
     result = runner.invoke(
-        _cli_root_app, ["config", "set", "auto-upgrade", "false", "--json"]
+        _cli_root_app, ["config", "set", "auto-upgrade", "true", "--json"]
     )
     assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["value"] is False
-    assert updates.auto_upgrade_enabled(home) is False
+    assert json.loads(result.output)["value"] is True
+    assert updates.explicit_auto_upgrade(home) is True
 
 
 def test_config_set_cli_rejects_unknown_key_and_bad_value(
@@ -730,5 +647,4 @@ def test_config_set_cli_rejects_unknown_key_and_bad_value(
     )
     assert result.exit_code == 1
     assert json.loads(result.output)["code"] == "INVALID_CONFIGURATION"
-    # Nothing was written by either refusal.
-    assert updates.auto_upgrade_enabled(home) is False
+    assert updates.explicit_auto_upgrade(home) is None
