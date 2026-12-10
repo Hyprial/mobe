@@ -274,6 +274,7 @@
 | KP-405 | `test_pi_headless_worker_fetch_path_is_not_rejected[asyncio]` 在 `message.send` 偶发 `SUBMIT_OUTCOME_UNKNOWN`（`commandAdmission=accepted`、`outcomeKnown=false`），teardown 报 `agents.sqlite3`、WAL、SHM 3 个 fd | 暂按偶发登记，不改产品（attempt 2 同 SHA 通过；两基线各 30/30 未复现，无法排除低概率回归；再现时收集提交结算现场） |
 | KP-407 | `test_forwarding_sidecar_controller.py` 的 `test_derive_client_key_rejects_uncorrelated_v5_reply` 偶发在构造控制器时报 `forwarding sidecar response timed out`：0.1 秒期限同时用于等待假 sidecar 子进程启动 | 已关闭（#547） |
 | KP-408 | `test_removed_member_not_a_supplier.py::test_a_removed_member_observation_does_not_decide_synced` 在三人组队准备阶段 `bob.fs.join` 偶发 `OrgFsError: no-holder-online` | 观察（待 OrgFS 维护者评估） |
+| KP-409 | `test_routine_actor_registry.py::test_effect_queue_full_replays_every_durable_alarm` 偶发 `assert 22 == 21`（满载回放多出重复告警） | 观察（待 routine 维护者评估） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3608,3 +3609,14 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：交 OrgFS 维护者评估 `join` 的 holder 在线判定与测试组队时序；暂不改测试，也不改产品代码（2026-12-10）。
 - 依据：上述 run `48479222694` attempt 2 / job `148934805130` 的 `FAILED` 汇总行与完整调用栈；上述仓库路径与行号；登记日期 2026-12-10。
 - 负责人：OrgFS 维护者（release 线登记）。
+
+## KP-409 routine 效果队列满载回放用例偶发多一条重复告警
+
+- 现象：#592 的 PR gate run `48488522907` attempt 1 的 pytest (1)（job `148953350637`，PR head `06035933a7`）中，只有 `tests/biz/routines/actors/test_routine_actor_registry.py::test_effect_queue_full_replays_every_durable_alarm` 失败：第 489 行 `assert len(alarm.calls) == 21` 得到 `assert 22 == 21`；该分片结果为 `1 failed, 9055 passed, 26 skipped`。断言输出中可见发往告警接收方的告警顺序为：熔断告警、`【】human-1`、`【】human-2`、`【】human-1`、……（pytest 截断了列表其余部分），日志能证明 `human-1` 出现了两次，不能排除还有其它重复。用例结构（#592 head 与 dev 上该测试文件相同）：20 个路由任务加 1 个熔断告警，期望 21 条；`mailbox_capacity=1`；第 482 行 `settled()` 以 `len(alarm.calls) >= 21` 为条件之一，第 488 行 `wait_for(settled)`，第 489 行再断言恰好 21 条。#592 只改登出撤销期限（onboarding 的 `ports.py`、`service.py` 与 `tests/daemon/onboarding/logout_revocation/` 下的测试，以及一份设计文档），不涉及 routine。
+- 对照：在一台 macOS 开发机（Python 3.13）上，单用例每次用独立 pytest 进程运行（`-p no:cacheprovider`，工作树外的短 `--basetemp`），两棵树交替：`dev 4b66b90d70` 加 #592 改动（`06035933a7`）4 次全部通过；`dev 4b66b90d70`（#592 的父提交）4 次全部通过；按断言行分类，没有出现 `22 == 21`。小样本对照未复现，不构成结论，既不能判断是否偶发，也不能排除任何一侧。CI 是 Linux + Python 3.12，与对照环境不同。（2026-12-10）
+- 影响：目前只见于测试；产品中满载回放是否会对同一告警投递两次，未验证。
+- 原因：未查明。
+- 规避：重跑失败作业（2026-12-10 已重跑）。复现时按断言行分类，不只看退出码；源码工作树若没有构建 native engine，该用例会以 `No module named 'mobe._core'` 失败并连带报 fd 泄漏，这不是 `22 == 21`，不算复现。
+- 决定：交 routine 维护者评估满载回放是否会重复投递告警；暂不改测试，也不改产品代码（2026-12-10）。
+- 依据：上述 run `48488522907` attempt 1 / job `148953350637` 的 `FAILED` 行与断言输出；`tests/biz/routines/actors/test_routine_actor_registry.py` 第 482、488、489 行；登记日期 2026-12-10。
+- 负责人：routine 维护者（release 线登记）。
