@@ -6,6 +6,8 @@ from __future__ import annotations
 from mobe.cli.output import CliResult
 
 from mobe.cli.commands.common.services import get_services
+from mobe.cli.commands.common.daemon_start import scheduler_child_markers
+from pathlib import Path
 
 from datetime import datetime
 from mobe.kernel import ipc_errors
@@ -34,7 +36,6 @@ def autoupdate_status(
 
     def collect() -> JsonObject:
         services = get_services()
-        from mobe.daemon import updates
         from mobe.daemon import (
             SCHEDULE,
             read_last_run,
@@ -71,18 +72,11 @@ def autoupdate_status(
 
         from mobe.cli.commands.common.support import request_upgrade_steps as request_steps
 
-        installation = updates.read_installation()
-        receipt = updates.read_install_receipt()
-        kind = updates.installation_kind(installation, receipt)
-        auto_upgrade_enabled = updates.auto_upgrade_enabled(
-            services._mobe_home(), install_kind=kind
-        )
         pending = _read_pending_restart()
         return {
             "ok": True,
             "trigger": "daemon",
-            "autoUpgradeEnabled": auto_upgrade_enabled,
-            **_channel_status(installation, receipt, kind),
+            **_channel_status(services._mobe_home()),
             "platform": sys.platform,
             # Compatibility fields retained for the published status contract;
             # there is no longer any installable external timer.
@@ -105,12 +99,16 @@ def autoupdate_status(
     services.runtime.execute(operation, json_output=json_output, ensure_daemon=False)
 
 
-def _channel_status(installation: object, receipt: object, kind: str) -> JsonObject:
+def _channel_status(home: Path) -> JsonObject:
     """Install kind, track and the current/available versions for status readers."""
 
     from mobe.daemon import updates
 
+    installation = updates.read_installation()
+    receipt = updates.read_install_receipt()
+    kind = updates.installation_kind(installation, receipt)
     status: JsonObject = {
+        "autoUpgradeEnabled": updates.auto_upgrade_enabled(home, install_kind=kind),
         "installKind": kind,
         "track": None,
         "currentVersion": getattr(installation, "version", None),
@@ -354,7 +352,7 @@ def autoupdate_run(
     def operation() -> JsonObject:
         services = get_services()
         from mobe.daemon import updates
-        from mobe.daemon import AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV, write_last_run
+        from mobe.daemon import AUTOUPDATE_CHILD_ENV, write_last_run
 
         # Only the daemon-owned scheduler may create the in-process child.
         # A manual invocation (or a surviving old timer) delegates to the live
@@ -362,7 +360,7 @@ def autoupdate_run(
         kind = updates.current_install_kind()
         if os.environ.get(AUTOUPDATE_CHILD_ENV) != "1":
             if kind != updates.INSTALL_KIND_SCRIPT:
-                return _developer_install_skip(kind)
+                return _developer_install_skip(kind, updates.DEVELOPER_UPGRADE_HINTS[kind])
             try:
                 scheduled = services.runtime.request(
                     "autoupdate.trigger", timeout=2.0, restore_wait=0.0
@@ -388,7 +386,7 @@ def autoupdate_run(
         services.require_initialized_mobe_home()
 
         if kind != updates.INSTALL_KIND_SCRIPT:
-            record = {**_developer_install_skip(kind), "at": _utc_now()}
+            record = {**_developer_install_skip(kind, updates.DEVELOPER_UPGRADE_HINTS[kind]), "at": _utc_now()}
             write_last_run(services._state_dir(), record)
             return record
 
@@ -470,7 +468,7 @@ def autoupdate_run(
         record["upgradeSteps"] = _run_upgrade_steps(services)
         write_last_run(services._state_dir(), record)
         record["autoRestart"] = apply_pending_restart_when_idle(
-            drop_env=(AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV)
+            drop_env=scheduler_child_markers()
         )
         write_last_run(services._state_dir(), record)
         return record

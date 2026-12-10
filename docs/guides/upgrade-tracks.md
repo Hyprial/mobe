@@ -18,7 +18,7 @@ Allen 原话：
 双绿。研发负责人已将两轨移到 `v0.5.5`（`5dc2d1c95`）。internal 不变。
 本改动不执行生产补推；0.5.5.1 的实际发布与公网同步仍须另验。
 
-## 2026-12-10 脚本安装与自动升级（owner 裁定，0.5.6 起）
+## 2026-12-10 脚本安装与自动升级（owner 裁定，0.5.5.7 起）
 
 普通用户唯一的安装方式是安装脚本：
 
@@ -30,6 +30,9 @@ MOBE_TRACK=nightly sh -c "$(curl -fsSL https://dl.hyprial.com/install.sh)"
 Windows 用 `install.ps1`。轨道在安装时用 `MOBE_TRACK=stable|nightly|internal`
 选择（缺省 `stable`），之后的升级沿用该轨道。pip/uv 包索引安装、git 安装和本地
 checkout/wheel 安装都是开发者安装，不承诺自动升级。
+
+已安装 0.5.5.6 的机器仍运行旧升级逻辑。0.5.5.7 发布后，按原轨道重跑一次安装脚本；
+从 0.5.5.7 升到 0.5.6 才是首次正式版本间的自动升级验收。
 
 ### 升级源
 

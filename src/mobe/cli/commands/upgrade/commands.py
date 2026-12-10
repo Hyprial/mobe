@@ -19,17 +19,15 @@ from mobe.cli.commands.common.pending_restart import (
 from mobe.cli.commands.common.support import JsonObject, _RESTORE_FOLLOWUP_POLL_INTERVAL_SECONDS, _utc_now
 
 
-def _developer_install_skip(kind: str) -> JsonObject:
+def _developer_install_skip(kind: str, hint: str) -> JsonObject:
     """A developer install is reported and left alone; it is not an error."""
-
-    from mobe.daemon import updates
 
     return {
         "ok": True,
         "skipped": True,
         "upgraded": False,
         "installKind": kind,
-        "skipReason": updates.DEVELOPER_UPGRADE_HINTS[kind],
+        "skipReason": hint,
     }
 
 
@@ -204,7 +202,7 @@ def _perform_upgrade(
     receipt = updates.read_install_receipt()
     kind = updates.installation_kind(installation, receipt)
     if kind != updates.INSTALL_KIND_SCRIPT:
-        return _developer_install_skip(kind)
+        return _developer_install_skip(kind, updates.DEVELOPER_UPGRADE_HINTS[kind])
     services.require_initialized_mobe_home()
     uv, wheel, resolved = _resolve_channel_target(installation, receipt)
     decision = updates.channel_decision(installation, receipt, wheel)

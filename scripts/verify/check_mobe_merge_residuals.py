@@ -66,7 +66,7 @@ Decision record (owner Allen, 2026-12-03, scripts/rename/README.md, deliverable 
 - Per the 2026-12-10 coordinator ruling under the same 2026-12-05 owner policy
   (the gate retires product names, not the company name), exempt the exact
   public download host ``dl.<company>.com``: the install scripts install from it
-  and, from 0.5.6, upgrades read the same channel. The host is matched exactly
+  and, from 0.5.5.7, upgrades read the same channel. The host is matched exactly
   and in lower case, with strict boundaries on both sides; a longer host
   (``dl.<company>.com.evil``, ``xdl.<company>.com``), any other subdomain of the
   company domain and the bare spelling still fail. Allowlist rows that only

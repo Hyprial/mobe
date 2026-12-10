@@ -46,7 +46,7 @@ def test_committed_surface_is_the_true_root_profile_projection(
         "module": "mobe.cli.commands.upgrade.commands",
         "function": "_perform_upgrade",
         "swapCall": "_install_channel_wheel",
-        "continuationLine": 251,
+        "continuationLine": 249,
     }
     assert len(functions) == len(set(functions)) == data["functionCount"]
     assert len(modules) == len(set(modules)) == data["moduleCount"]

@@ -5,7 +5,7 @@
     "module": "mobe.cli.commands.upgrade.commands",
     "function": "_perform_upgrade",
     "swapCall": "_install_channel_wheel",
-    "continuationLine": 251
+    "continuationLine": 249
   },
   "scenarios": {
     "reconciled": 23,

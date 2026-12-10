@@ -3554,7 +3554,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 影响：经安装脚本安装的普通用户（唯一受支持的安装方式）无法手动或定时升级，只能重跑安装脚本。
 - 规避：修复前重跑 `curl -fsSL https://dl.hyprial.com/install.sh | sh`（Windows 为 install.ps1）。0.5.5.6 及更早的脚本安装运行的是旧升级代码，修复版本也要先这样重跑一次，之后才会自动升级。
 - 修复：本 PR（分支 `feat/script-install-autoupgrade`，2026-12-10）。`file://` wheel 的文件名与版本与安装回执 `${XDG_CONFIG_HOME:-~/.config}/mobe/install.json` 一致时判为脚本安装，从回执记录的轨道读 `dl.hyprial.com/wheel/<轨道>/SHA256SUMS`，按安装脚本的同一规则选 wheel、校验 SHA-256 后 `uv tool install --force`，成功后原子改写回执。其余本地安装（checkout、editable、`git+file`、与回执不符的 wheel）归为开发者安装，返回提示而不报错。`UPGRADE_LOCAL_SOURCE` 错误码随之删除。
-- 依据：焦点测试 `tests/shell/updates/general/channel/`（安装类型、清单解析与 install.sh/ps1 规则一致性、下载决定、回执）与 `tests/shell/upgrades/test_upgrade_isolation_guards.py`。隔离 HOME 的真实安装脚本到升级再到 daemon 重启的 E2E 结果见本 PR 正文。
+- 依据：焦点测试 `tests/shell/updates/general/channel/`（安装类型、清单解析与 install.sh/ps1 规则一致性、下载决定、回执）与 `tests/shell/upgrades/test_upgrade_isolation_guards.py`。2026-12-10 隔离 HOME 实测：公网 nightly `0.5.5.6+g940c665` 重跑脚本后，从本地 nightly 清单检测、拒绝错误摘要、手动与定时安装高版本、回执与 CLI 读回均 PASS。产品重启因 KP-237 的 `service-account-home-mismatch` 为 BLOCKED：定时安装后 CLI 已读到新版，但 daemon 的 PID 和版本均未变；手工 stop/start 后才读到新版 daemon，不计自动重启通过。
 - 负责人：自动升级线。
 
 ## KP-427 升级后的自动重启看不到交互式 Claude 成员的进行中回合
@@ -3570,7 +3570,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 - 现象：本 PR 删除了按 git tag 解析版本的升级路径与 `--tag`、`--source`、`--ref`、`lsRemoteTimeoutSeconds`、`dependencyLock`。`contract/e2e/` 下 E2E-005（安装、升级、卸载与版本解析）与 E2E-010（升级连续性，`run-upgrade-continuity.py` 与 `_upgrade_continuity/`）的 runner，以及 `run-uv-install-flow.py`、`run-inprocess-autoupdate.py`，仍以 git 源与 tag 驱动升级。
 - 影响：这两个场景在新版本上不能作为升级验收；E2E-010 的升级前旧版本仍走旧路径，只有它需要的 git 源重定向保留（`tests/integration/upgrades/continuity/test_upgrade_continuity_runner.py`）。
-- 规避：0.5.6 的升级验收以本 PR 的隔离 E2E（真实 install.sh 安装，`MOBE_DL_BASE` 指向本地清单与本地构建的更高版本 wheel）为准。
+- 规避：0.5.5.7 使用真实 install.sh、本地清单与本地构建的更高版本 wheel 验证脚本通道；0.5.6 发版时从真实 0.5.5.7 安装单独验收自动升级与 daemon 重启。
 - 决定：待修。runner 改为本地清单与 `MOBE_DL_BASE`，排期由协调者定（2026-12-10）。
 - 依据：`.agents/skills/mobe-e2e/SKILL.md` 的 E2E-005、E2E-010 行已注明。
 - 负责人：自动升级线。
