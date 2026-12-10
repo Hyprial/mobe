@@ -85,7 +85,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
             spellCheck={false}
             placeholder={placeholder}
             value={draft}
-            disabled={busy || waiting || joined !== null}
+            disabled={busy || joined !== null}
             onChange={(event) => onDraft(event.target.value)}
           />
         </Field>

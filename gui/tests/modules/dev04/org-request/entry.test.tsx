@@ -7,6 +7,7 @@ import {
   orgPortDouble,
   renderOrgShell,
 } from '../../../support/org/shell-harness';
+import { callsFor, renderLive } from './helpers';
 
 function directory(owner: boolean) {
   return orgPortDouble((method) => {
@@ -34,5 +35,20 @@ describe('organisation request entry points', () => {
     expect(dialog.getByRole('tab', { name: '用邀请链接加入' })).toBeInTheDocument();
     expect(dialog.getByRole('tab', { name: '申请加入', selected: true })).toBeInTheDocument();
     expect(dialog.getByLabelText('组织地址')).toBeInTheDocument();
+  });
+
+  it('hides both request entries when the catalogue refuses org.request', async () => {
+    const port = directory(false);
+    await renderLive(port, (method) => method === 'org.request'
+      ? { available: false, code: 'METHOD_NOT_FOUND' }
+      : { available: true });
+    act(() => harnessShell().navigate({ page: 'org' }));
+    expect(screen.queryByRole('button', { name: '申请加入组织' })).not.toBeInTheDocument();
+
+    await act(async () => harnessShell().openPopover('org-dialog'));
+    const dialog = within(await screen.findByRole('dialog', { name: '加入或创建组织' }));
+    expect(dialog.getByRole('tab', { name: '用邀请链接加入' })).toBeInTheDocument();
+    expect(dialog.queryByRole('tab', { name: '申请加入' })).not.toBeInTheDocument();
+    expect(callsFor(port, 'org.request')).toHaveLength(0);
   });
 });

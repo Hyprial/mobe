@@ -170,6 +170,13 @@ describe('org request mailbox: accept requests policy switch', () => {
     await user.click(screen.getByRole('button', { name: '显示组织地址' }));
     await waitFor(() => expectUnavailableToast('显示组织地址暂不可用。'));
     expect(callsFor(port, 'org.address')).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: '关闭提示' }));
+
+    const toggle = await screen.findByRole('switch', { name: '接受申请' });
+    await user.click(toggle);
+    await waitFor(() => expectUnavailableToast('接受申请暂不可用。'));
+    expect(callsFor(port, 'org.request_policy.set')).toHaveLength(0);
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
   });
 
   it('MAJOR-3: rejects mismatched result.org in org.address and org.request_policy.set as unknown shape error', async () => {
@@ -190,6 +197,40 @@ describe('org request mailbox: accept requests policy switch', () => {
       code: ORG_RESULT_INVALID,
       dispatch: 'unknown',
     });
+  });
+
+  it('publishes the first detail after a policy write while preserving the acknowledged policy', async () => {
+    const org = 'group-acme-lab';
+    let finishNetwork!: (value: unknown) => void;
+    const port = fakePort((method, params) => {
+      if (method === 'org.list') return LIST_TWO_OWNED_ORGS;
+      if (method === 'org.network') {
+        if (params.org !== org) return networkResult({});
+        return new Promise((resolve) => { finishNetwork = resolve; });
+      }
+      if (method === 'org.request_policy.set') return { org: params.org, accept: true };
+      return {};
+    });
+    const source = createOrgLiveSourceForPort(port);
+    let snapshot = source.initial;
+    const gateway = source.createGateway({
+      get: () => snapshot,
+      update: (next) => { snapshot = next(snapshot); },
+    });
+    await gateway.refresh(null);
+    expect(snapshot.details[org]).toBeUndefined();
+
+    const detailRead = gateway.loadOrgDetail(org);
+    expect(await gateway.setRequestPolicy!(org, true)).toEqual({ kind: 'ok', value: { org, accept: true } });
+    finishNetwork(networkResult({ [org]: false }));
+    await detailRead;
+    expect(snapshot.details[org]).toMatchObject({ acceptRequests: true });
+
+    const laterRead = gateway.loadOrgDetail(org);
+    await waitFor(() => expect(callsFor(port, 'org.network')).toHaveLength(3));
+    finishNetwork(networkResult({ [org]: false }));
+    await laterRead;
+    expect(snapshot.details[org]?.acceptRequests).toBe(false);
   });
 
   it('MAJOR-3: prevents in-flight loadOrgDetail from reverting setRequestPolicy and preserves confirmed value when detail loads without key', async () => {

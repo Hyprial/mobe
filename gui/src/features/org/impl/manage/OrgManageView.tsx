@@ -58,7 +58,7 @@ function Basics({ controller }: { readonly controller: OrgManageController }) {
         </div>
       </dl>
       {perms.invite ? (
-        <div key={model.org.id} className="org-manage__requests">
+        <div key={model.org.id}>
           <OrgAddressPanel api={api} />
           <RequestPolicyControl api={api} />
         </div>

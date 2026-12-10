@@ -273,6 +273,7 @@ describe('org request mailbox: request join flow', () => {
       });
 
       expect(screen.getByText('申请已提交，等待组织处理')).toBeInTheDocument();
+      expect(input).toBeEnabled();
       expect(submitBtn).toBeDisabled();
       expect(screen.getByRole('button', { name: '再次查询' })).toBeDisabled();
 

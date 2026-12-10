@@ -1,13 +1,11 @@
 /**
  * Decision record (organisation request port, 2026-12-09):
  * - Surface actor timeouts as unknown outcomes.
- * - A successful policy write invalidates prior detail reads and records the
- *   returned boolean for subsequent detail reads that omit the policy.
+ * - A successful policy write publishes the boolean returned by the daemon.
  */
 import { DomainError } from '../../../../client';
 import type { OrgNetworkResult } from '../../../../client/generated/types';
 import type { OrgRequestApi, OrgJoinOutcome } from '../api/org-request-api';
-import type { OrgStore } from '../domain/context';
 import { ORG_COPY, ORG_FAILURE_REASONS, ORG_POLICY_REASONS } from '../domain/copy';
 import type { JoinStep, OrgGateway, OrgResult, OrgSummary } from '../domain/types';
 
@@ -66,23 +64,9 @@ export function readAcceptRequests(
   return null;
 }
 
-export function commitAcceptRequests(
-  org: string,
-  readValue: boolean | null,
-  confirmedPolicyByOrg: Map<string, boolean>,
-): boolean | null {
-  if (readValue !== null) {
-    confirmedPolicyByOrg.set(org, readValue);
-    return readValue;
-  }
-  return confirmedPolicyByOrg.get(org) ?? null;
-}
-
 export function createOrgRequestActions(deps: {
   readonly api: OrgRequestApi;
-  readonly store: OrgStore;
-  readonly invalidateDetail: (orgId: string) => void;
-  readonly confirmedPolicyByOrg: Map<string, boolean>;
+  readonly commitPolicy: (orgId: string, accept: boolean) => void;
   readonly failed: (error: unknown) => OrgFailure;
   readonly unknownOutcome: (error: unknown) => boolean;
   readonly unknownFailure: (error: unknown, message: string) => OrgResult<never>;
@@ -91,9 +75,7 @@ export function createOrgRequestActions(deps: {
 }): Pick<Required<OrgGateway>, 'getOrgAddress' | 'requestJoin' | 'setRequestPolicy'> {
   const {
     api,
-    store,
-    invalidateDetail,
-    confirmedPolicyByOrg,
+    commitPolicy,
     failed,
     unknownOutcome,
     unknownFailure,
@@ -141,19 +123,7 @@ export function createOrgRequestActions(deps: {
     async setRequestPolicy(orgId, accept) {
       try {
         const value = await api.setRequestPolicy(orgId, accept);
-        invalidateDetail(orgId);
-        confirmedPolicyByOrg.set(orgId, value.accept);
-        store.update((state) => {
-          const current = state.details[orgId];
-          if (!current) return state;
-          return {
-            ...state,
-            details: {
-              ...state.details,
-              [orgId]: { ...current, acceptRequests: value.accept },
-            },
-          };
-        });
+        commitPolicy(orgId, value.accept);
         return { kind: 'ok', value };
       } catch (error) {
         const timeout = actorTimeoutUnknown(error);

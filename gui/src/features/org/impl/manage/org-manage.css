@@ -112,6 +112,26 @@
     overflow-y: auto;
   }
 }
+
+.org-request-panel__title {
+  margin: var(--ui-space-2) 0 0;
+  font-size: var(--ui-text-md);
+}
+.org-request-panel__hint {
+  max-width: var(--ui-width-prose);
+  margin: 0;
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-sm);
+  line-height: var(--ui-leading-normal);
+  overflow-wrap: anywhere;
+}
+.org-request-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
 .org-address-block {
   display: grid;
   gap: var(--ui-space-2);
@@ -120,8 +140,47 @@
   border-top: 1px solid var(--ui-border);
   min-width: 0;
 }
-.org-address-block p {
+.org-address-block__result {
+  display: grid;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-5);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-neutral-fill);
+}
+.org-address-block__facts {
+  max-width: 640px;
   margin: 0;
+}
+.org-address-block__facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 9rem) minmax(0, 1fr);
+  gap: var(--ui-space-2);
+  align-items: baseline;
+}
+.org-address-block__facts dt,
+.org-address-block__copy-feedback {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+}
+.org-address-block__facts dd,
+.org-address-block__copy-feedback {
+  margin: 0;
+}
+.org-address-block__code {
+  display: block;
+  padding: var(--ui-space-2);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-ground-2);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-sm);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+@media (max-width: 640px) {
+  .org-address-block__facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ui-space-1);
+  }
 }
 .org-policy-card {
   display: grid;
@@ -147,8 +206,13 @@
   flex: 1 1 220px;
   min-width: 0;
 }
-.org-policy-card__copy p {
-  margin: 0;
+.org-policy-card__status {
+  padding: 2px var(--ui-space-3);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-ground-2);
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-xs);
+  font-weight: var(--ui-weight-medium);
 }
 .org-policy-card__control {
   display: inline-flex;

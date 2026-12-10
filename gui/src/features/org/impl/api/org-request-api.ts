@@ -431,6 +431,7 @@ function checkAddress(result: OrgAddressResult, expectedOrg: string): OrgAddress
 }
 
 function requestAddressOrg(address: string): string {
+  if (!ORG_ADDRESS_PATTERN.test(address)) throw bad('address');
   try {
     const encoded = address.slice('mobe-org:v1:'.length).replaceAll('-', '+').replaceAll('_', '/');
     const decoded: unknown = JSON.parse(atob(encoded));

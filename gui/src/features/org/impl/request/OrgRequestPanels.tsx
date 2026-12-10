@@ -106,11 +106,11 @@ export function OrgAddressPanel({ api }: { readonly api: AddressApi }) {
 
   return (
     <section className="org-address-block" aria-labelledby="org-address-heading" data-org-address-panel="">
-      <h3 id="org-address-heading" className="org-subheading">
+      <h3 id="org-address-heading" className="org-request-panel__title">
         {ORG_COPY.orgAddressTitle}
       </h3>
-      <p className="org-muted">{ORG_COPY.orgAddressHint}</p>
-      <div className="org-actions">
+      <p className="org-request-panel__hint">{ORG_COPY.orgAddressHint}</p>
+      <div className="org-request-panel__actions">
         <Button
           type="button"
           variant="secondary"
@@ -122,24 +122,24 @@ export function OrgAddressPanel({ api }: { readonly api: AddressApi }) {
         </Button>
       </div>
       {state.kind === 'ok' ? (
-        <div className="org-guide" data-inline-feedback="secret" data-org-address-result="">
-          <dl className="org-facts">
+        <div className="org-address-block__result" data-inline-feedback="secret" data-org-address-result="">
+          <dl className="org-address-block__facts">
             <div>
               <dt>{ORG_COPY.orgAddressLabel}</dt>
               <dd>
-                <code className="org-code" data-org-address-text="">
+                <code className="org-address-block__code" data-org-address-text="">
                   {state.result.address}
                 </code>
               </dd>
             </div>
           </dl>
-          <div className="org-actions">
+          <div className="org-request-panel__actions">
             <Button type="button" variant="secondary" onClick={() => void copyAddress()}>
               复制组织地址
             </Button>
           </div>
           {copyStatus.kind === 'ok' ? (
-            <p className="org-copy-result" role="status" aria-live="polite" data-inline-feedback="secret">
+            <p className="org-address-block__copy-feedback" role="status" aria-live="polite" data-inline-feedback="secret">
               {copyStatus.message}
             </p>
           ) : null}
@@ -267,15 +267,15 @@ export function RequestPolicyControl({ api }: { readonly api: PolicyApi }) {
     >
       <div className="org-policy-card__head">
         <div className="org-policy-card__copy">
-          <h3 id="org-accept-requests-label" className="org-subheading">
+          <h3 id="org-accept-requests-label" className="org-request-panel__title">
             {ORG_COPY.acceptRequests}
           </h3>
-          <p id="org-accept-requests-hint" className="org-muted">
+          <p id="org-accept-requests-hint" className="org-request-panel__hint">
             {ORG_COPY.acceptRequestsHint}
           </p>
         </div>
         <div className="org-policy-card__control">
-          <span className="org-status" data-org-request-policy-state="">
+          <span className="org-policy-card__status" data-org-request-policy-state="">
             {statusText}
           </span>
           {currentPolicy !== null ? (
@@ -296,7 +296,7 @@ export function RequestPolicyControl({ api }: { readonly api: PolicyApi }) {
         </div>
       </div>
       {currentPolicy === null ? (
-        <div className="org-actions">
+        <div className="org-request-panel__actions">
           <Button
             type="button"
             variant="secondary"
