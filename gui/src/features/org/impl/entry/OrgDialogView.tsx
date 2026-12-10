@@ -97,6 +97,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
           </Button>
         ) : null}
       </form>
+      {request && busy ? <Notice>{ORG_COPY.requestJoining}</Notice> : null}
       {!create && progress ? (
         <Stepper steps={joinSteps(progress)} currentId={current} ariaLabel="加入进度" />
       ) : null}

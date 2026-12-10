@@ -128,6 +128,63 @@ describe('org request mailbox: request join flow', () => {
     }
   });
 
+  it.each(['submit', 'recheck'] as const)('keeps progress visible for a minute during address request %s', async (action) => {
+    vi.useFakeTimers();
+    try {
+      let attempts = 0;
+      let complete!: (result: typeof SAMPLE_JOIN_RESULT) => void;
+      const joined = new Promise<typeof SAMPLE_JOIN_RESULT>((resolve) => { complete = resolve; });
+      const port = fakePort((method) => {
+        if (method === 'org.list') return LIST_EMPTY;
+        if (method === 'org.request') {
+          attempts += 1;
+          if (action === 'recheck' && attempts === 1) {
+            throw new DomainError(
+              'REQUEST_PENDING',
+              'awaiting authority reply',
+              { requestId: 'AgICAgICAgICAgICAgICAg', retryAfterMs: 5000 },
+              diagnostics('dispatched', 'org.request'),
+            );
+          }
+          return joined;
+        }
+        return {};
+      });
+      await renderLive(port);
+      await openRequestWithTimers();
+      const input = screen.getByRole('textbox', { name: '组织地址' });
+      const submit = screen.getByRole('button', { name: '申请加入' });
+      await act(async () => {
+        fireEvent.change(input, { target: { value: SAMPLE_ADDRESS } });
+        fireEvent.click(submit);
+      });
+      if (action === 'recheck') {
+        await act(async () => vi.advanceTimersByTimeAsync(5100));
+        await act(async () => fireEvent.click(screen.getByRole('button', { name: '再次查询' })));
+      }
+
+      expect(submit).toBeDisabled();
+      expect(submit).toHaveAttribute('aria-busy', 'true');
+      expect(input).toBeDisabled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+        fireEvent.submit(input.closest('form')!);
+      });
+      expect(submit).toBeDisabled();
+      expect(callsFor(port, 'org.request')).toHaveLength(action === 'submit' ? 1 : 2);
+      const progress = screen.getByText('正在处理加入申请…');
+      expect(progress).toBeVisible();
+      expect(progress.closest('[role="status"]')).not.toBeNull();
+      expect(screen.getByLabelText('加入进度')).toBeVisible();
+
+      await act(async () => complete(SAMPLE_JOIN_RESULT));
+      expect(screen.queryByText('正在处理加入申请…')).not.toBeInTheDocument();
+      expect(screen.getByText('已加入 mobe-dev')).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('disables submit during RATE_LIMITED retryAfterMs cooldown and re-enables afterwards', async () => {
     vi.useFakeTimers();
     try {

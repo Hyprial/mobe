@@ -99,6 +99,7 @@ export const ORG_COPY = {
   orgAddressFailed: (reason: string) => `无法获取组织地址：${reason}`,
   orgAddressUnknown: '结果未知：组织地址读取未完成，请稍后再试。',
   requestJoin: '申请加入',
+  requestJoining: '正在处理加入申请…',
   orgAddressLabel: '组织地址',
   requestPendingTitle: '申请已提交，等待组织处理',
   resumeRequest: '再次查询',
