@@ -197,3 +197,26 @@ GUI03 已由 #585 完成；GUI04b 现在转为 dev 验收任务。
 - 0.5.5.6 stable：发布线在预演；复用 nightly 构建文件；PyPI 走到审批步骤后需要 owner 在 GitHub 点批准。
 - 其他并行：jjkysy 手上是 `#586`（登录引导）、`#578`（终端查看器上限）、`#347`/`#350`（模型绑定）；不属于本 WIP 的 GUI 接线队列。
 - GUI 接线下一步：GUI07（GUI unit 进 CI）、GUI04b/WIR-3（declared-only 页面验收）。
+
+
+## 12. 新 dev 验证（2026-12-10）
+
+dev head：`11658150d`。契约：**163 HTTP / 223 methods**（#569 的 160/220 + #547 的 3 个 org request 方法）。
+
+| 项 | 结果 | 证据/说明 |
+|---|---|---|
+| GUI unit | **PASS** | `npm --prefix gui test`：229 files，3035 passed，13 skipped，0 failed |
+| TST-4 feed/通知 | **PASS** | `feed-mock.acceptance.mjs`：desktop 1440、phone 390；20 张截图 `/tmp/tst4-dev-evidence` |
+| ACC-2 组织 | **PASS** | `/tmp/acc2.json` |
+| ACC-3 Agent 创建/恢复 | **PASS** | `/tmp/acc3.json` |
+| ACC-4 1:1/群聊 | **PASS** | `/tmp/acc4.json` |
+| ACC-5 设备/平台 | **PASS** | `/tmp/acc5.json`；真实 Magpie 仍未联调 |
+| ACC-1 登录 | **BLOCKED** | 真实 OIDC/BetterAuth 隔离环境 |
+| ACC-6 declared-only | **未完成** | 04b 还没做；#580 矩阵仍把 ACC-6 写成 BLOCKED（理由“dev 没页面”已过期） |
+| Wheel 新 GUI 冒烟 | **UNKNOWN** | #552 的脚本已在 dev，但新 GUI 没有重新构建 wheel 实跑 |
+
+补充：
+
+- #589 的 base 是 `ca8bef586`（#547 之前），body 仍按 160/220→150/210；当前 dev 是 163/223，合并后应重新生成并核对为 153/213。已转 t2k2，本线只记录。
+- GUI07 的测试前置已满足（GUI unit 0 failed）；下一步只改 `gate.yml` 加 job。
+- 04b 需要在 dev 上逐页验证 declared-only 入口不可用；ACC-6 矩阵也要改成 dev 可执行。
