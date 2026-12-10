@@ -4,6 +4,30 @@ Decision: gui-m2-onboarding-contracts-20261105.  These are declarations only.
 Importing this module binds no handler, opens no home and starts no daemon.
 The common line registers them after the structural packages merge and after
 the daemon catalog result projection accepts the phaseCaller metadata.
+
+Decision record (logout call deadline, 2026-12-10)
+- ``auth.logout`` declares ``call_timeout_seconds=45``; every other method here
+  declares nothing and keeps its projection and digests.
+- Why: a serving logout revokes the refresh token at the issuer before it
+  removes anything, and that call waits on the network. The GUI's account page
+  sends one ``auth.logout`` with no budget of its own, so it was relayed with
+  the 15 s default at all three HTTP layers, which is shorter than the
+  revocation's own deadline. The deadline is declared here rather than passed
+  by the GUI, so request_http, the GUI host relay and the generated browser
+  client all derive it from the one place.
+- The number: the revocation has one shared 30 s deadline
+  (``_REVOKE_TIMEOUT_SECONDS`` in the identity credential service) that bounds
+  the identity lock wait, OIDC discovery and the RFC 7009 POST together. 45 is
+  that 30 s plus 15 s for the handler's own journal and artifact work and the
+  transport, which are local files. For scale only, not part of the basis:
+  ``mobe logout`` on the staging issuer, which sends this same method over IPC,
+  took 3.58 s to 5.84 s end to end in the 10 measured calls whose records are
+  kept.
+- What the callers then wait: request_http 45 s, the host relay 50 s, the
+  browser 55 s. The CLI calls over IPC with its own 60 s and is unchanged. An
+  issuer that uses the whole 30 s and still does not answer still times the
+  browser out; the revocation is then ``unreachable`` and the logout completes
+  all the same (``tests/daemon/onboarding/logout_revocation``).
 """
 
 from __future__ import annotations
@@ -184,6 +208,7 @@ def _write_spec(
     errors,
     phase_caller: PhaseCallerSpec,
     scope: str,
+    call_timeout_seconds: int | None = None,
 ) -> MethodSpec:
     return MethodSpec(
         name=name,
@@ -200,6 +225,7 @@ def _write_spec(
         confirmation="none",
         idempotency=IdempotencySpec(mode="never", scope=scope),
         phase_caller=phase_caller,
+        call_timeout_seconds=call_timeout_seconds,
     )
 
 
@@ -262,6 +288,7 @@ AUTH_LOGOUT_SPEC = _write_spec(
     _LOGOUT_ERRORS,
     BOOTSTRAP_SERVING_OPERATOR_AND_GUI,
     "onboarding-auth-logout",
+    call_timeout_seconds=45,
 )
 
 # A1 declares same-owner reauthentication as a login alias with a fresh key.

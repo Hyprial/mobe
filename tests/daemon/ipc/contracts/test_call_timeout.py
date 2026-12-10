@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import pytest
 
+from mobe.core.edge.api.request_catalog.onboarding.specs import ONBOARDING_SPECS
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import HttpBinding, IdentityBinding, MethodSpecError, export_catalog, export_openapi
 from tests.daemon.ipc.contracts.test_method_specs import _spec
@@ -48,3 +49,10 @@ def test_the_join_methods_declare_sixty_seconds() -> None:
     entries = {entry["name"]: entry for entry in export_catalog(METHOD_REGISTRY.specs, metaschema=False)["methods"]}
     assert entries["org.join"]["timeoutSeconds"] == 60
     assert entries["org.request"]["timeoutSeconds"] == 60
+
+
+def test_logout_declares_forty_five_seconds_and_the_other_onboarding_writes_declare_nothing() -> None:
+    entries = {entry["name"]: entry for entry in export_catalog(ONBOARDING_SPECS, metaschema=False)["methods"]}
+    assert entries["auth.logout"]["timeoutSeconds"] == 45
+    undeclared = {name for name, entry in entries.items() if "timeoutSeconds" in entry}
+    assert undeclared == {"auth.logout"}
