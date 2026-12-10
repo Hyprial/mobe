@@ -1,5 +1,6 @@
 """Requester identity, private resume state and internal join behavior."""
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -211,4 +212,50 @@ def test_actor_timeout_during_join_surfaces_unchanged_and_keeps_resume_state(tmp
     assert list(tmp_path.rglob('outgoing/*.json'))
     assert port.request(ADDRESS) == {'org': 'group-test'}
     assert len(mailbox.posts) == 1
-    assert not list(tmp_path.rglob('outgoing/*.json'))
+
+
+def _approved(monkeypatch, mailbox, reply_expiry_ms=4102444800000):
+    mailbox.view.update(status='replied', decision='approved', reply_ciphertext='sealed-example')
+    expires_at = datetime.fromtimestamp(reply_expiry_ms / 1000, timezone.utc).isoformat()
+    link = SimpleNamespace(org='group-test', tailnet={'authority': {'serverPublic': PIN}, 'expiresAtMs': reply_expiry_ms},
+                           expires_at=expires_at)
+    monkeypatch.setattr(requester, 'decode_invite', lambda text: link)
+    return lambda **params: {'payload': 'private-example', 'expiresAtMs': reply_expiry_ms}
+
+
+def test_query_after_a_join_that_outlived_the_caller_returns_the_same_joined_result(tmp_path, monkeypatch):
+    mailbox = Mailbox()
+    open_reply = _approved(monkeypatch, mailbox)
+    joined = {'org': 'group-test', 'spaceId': 'space-test', 'steps': [{'kind': 'join-org', 'ok': True}]}
+    joins = []
+
+    def join(payload):
+        joins.append(payload)
+        if len(joins) > 1:
+            raise DaemonRequestError('MEMBER_CONFLICT', 'already a member')
+        return joined
+
+    port = rig(tmp_path, mailbox, open_reply=open_reply, join=join)
+    port.request(ADDRESS)
+    mailbox.view.update(status='refused', decision='rejected', error_code='member_conflict', reply_ciphertext=None)
+    assert port.request(ADDRESS) == joined
+    assert len(mailbox.posts) == 1
+    assert len(joins) == 1
+    records = list(tmp_path.rglob('outgoing/*.json'))
+    assert records
+    assert all(b'sealed-example' not in path.read_bytes() and b'private-example' not in path.read_bytes() for path in records)
+
+
+def test_joined_record_ends_with_the_reply_validity_and_a_later_query_starts_a_new_request(tmp_path, monkeypatch):
+    clock = [2_000_000_000.0]
+    monkeypatch.setattr(requester.time, 'time', lambda: clock[0])
+    mailbox = Mailbox()
+    open_reply = _approved(monkeypatch, mailbox, reply_expiry_ms=2_000_000_060_000)
+    port = rig(tmp_path, mailbox, open_reply=open_reply, join=lambda payload: {'org': 'group-test'})
+    assert port.request(ADDRESS) == {'org': 'group-test'}
+    clock[0] += 61
+    mailbox.view.update(status='pending', decision=None)
+    with pytest.raises(DaemonRequestError) as caught:
+        port.request(ADDRESS)
+    assert caught.value.code == 'REQUEST_PENDING'
+    assert len(mailbox.posts) == 2

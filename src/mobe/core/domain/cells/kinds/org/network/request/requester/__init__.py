@@ -1,3 +1,14 @@
+# Decision record (S4 joined record, 2026-12-10):
+# - A join can finish after the caller's transport deadline has passed. The
+#   outgoing resume record is then rewritten as a joined record, keeping only
+#   nonce, requestId, the public join result and the reply validity; the sealed
+#   reply and the invite payload are dropped.
+# - A query for the same local request id while the reply is still valid
+#   returns that joined result as it is: no new mailbox request, so no
+#   MEMBER_CONFLICT. After the reply validity ends the record is removed and a
+#   query starts a new request, as with every other ended resume record.
+# - Background join with a "joining" phase and rebuilding the pooled transport
+#   client after a peer restart are separate follow-ups for after 0.5.6.
 """Resume an authenticated mailbox request and redeem its device-bound reply locally."""
 
 from __future__ import annotations
@@ -85,6 +96,11 @@ class MailboxRequester:
     def _resume(self, path: Path, address: OrgAddress, identity: tuple, key: str) -> dict:
         state = _read_json(path)
         self._check_identity(identity)
+        if state is not None and "joined" in state:
+            if state.get("joinedUntilMs", 0) > time.time() * 1000:
+                return state["joined"]
+            _remove(path)
+            state = None
         if state is None:
             state = {"nonce": secrets.token_urlsafe(16)}
             _write_json(path, state)
@@ -163,5 +179,5 @@ class MailboxRequester:
                 _remove(path)
                 raise _error(ipc_errors.REQUEST_EXPIRED) from None
             raise
-        _remove(path)
+        _write_json(path, {"nonce": state["nonce"], "requestId": state["requestId"], "joined": result, "joinedUntilMs": expiry})
         return result
