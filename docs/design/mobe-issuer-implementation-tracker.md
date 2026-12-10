@@ -27,7 +27,7 @@ owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务�
 - 容量 4096 只在自动化测试覆盖；Worker 精确 version 待 infra-ops 从 deploy task #368 补。
 - BetterAuth #26 已合入 dev（`57133bb`），staging deploy task #391 成功；username 修复已在 staging 生效（mismatched display 注册返回 400 USERNAME_DISPLAY_MISMATCH）。main 仍为 `3447db5`，production flag false、issuer 路由 404，0007 未在生产应用。
 - D（独立 E2E PR）前置已满足：A/B/C 均已进 mobe dev（B merge `6b3bd04d`），staging issuer 与 username 修复在线；可以开始两台真实 daemon 的 E2E，base dev，不进入 stack。
-- D 首轮实跑（2026-12-10）：ctyun 设备流登录/设备注册成功，但 `userKey=unbound`；Mac 登录成功但缺 tailcat 导致 device 未就绪。ctyun raw staging challenge/bind/lookup 均 200，根因是 `IssuerClient.challenge` 把换行分隔的真实 challenge 当成非法控制字符，抛 `ISSUER_RESPONSE_INVALID`。独立 fix PR #583 已 APPROVE/Ready（base dev，head `b24f59a7`）：challenge 换行校验、其他非打印字符全拒、docstring 记录与 issuer 的差异；issuer 47 tests，pytest/static/gate/architecture 全绿；等 owner 合入后重跑两台 daemon，D 仍 BLOCKED。
+- D 首轮实跑（2026-12-10）：ctyun 设备流登录/设备注册成功，但 `userKey=unbound`；Mac 登录成功但缺 tailcat 导致 device 未就绪。ctyun raw staging challenge/bind/lookup 均 200，根因是 `IssuerClient.challenge` 把换行分隔的真实 challenge 当成非法控制字符，抛 `ISSUER_RESPONSE_INVALID`。独立 fix PR #583 **已合入 dev**（merge `1e844989`）。D 重跑两台真实 daemon：设备流授权成功，但两台 CLI 都报 `auth.operation.get result do not match the declared schema at operation`，`userKey` 仍未 bound；这是新的 CLI/daemon 契约问题，D 保持 BLOCKED。
 - A 层 #549 已 APPROVE（head `1e5f18ee`），同 head CI 全绿，已转 Ready 并留言；**已由 owner 合入 dev**（`e6339c6`）。
 - B 层 #534 **已合入 dev**（merge `6b3bd04d`，2026-12-10 00:46Z），base `dev`；head `17b4823a` 承载 B+C；contract 零改动；B APPROVE `17b4823`、C APPROVE `25a61e1`/`2ce342e`；architecture-review aligned，pytest/static/gate/smoke 全绿。
 - C 层 #551 已于 18:18 合入 B 分支（base B），但 B 分支后又清理重写，C 代码现随 B head `696f0a8e`；C1-C4 与 C2' 已修，232 个相关测试通过；两台 daemon E2E 仍未做。
