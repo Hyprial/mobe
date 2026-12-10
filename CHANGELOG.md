@@ -27,6 +27,7 @@ All notable changes to mobe are documented here.
 ### Fixed
 
 - user-key 签发方的多行 challenge（以 `\n` 分隔）不再被 `IssuerClient.challenge` 误判为 `ISSUER_RESPONSE_INVALID`，其余控制字符与孤立代理项继续拒绝（#583）。
+- `mobe logout` 向 issuer 撤销 refresh token 的总期限（覆盖锁等待、discovery 与撤销请求）由 3 秒改为与登录侧相同的 30 秒；此前离 issuer 较远时撤销会超时，回执为 `issuerRevocation: unreachable`，本地凭据已删除而服务端 refresh token 留到过期（#592）。
 - 安装态 GUI 验收脚本 `scripts/verify/verify_installed_gui.py` 的落地页选择器更新为 `section.chat-view[data-page="chat"]`，对齐 #569 新壳已登录会话视图并避免误命中未登录页（#588）。
 - 〔待定 #586〕 onboarding 绑定 user-key 成功时 `ensure_login_binding` 直接产出 `code: null`（不再产出空串），三条完成投影统一传递 `str | None`，对齐 `auth.operation.get` 结果 schema。
 - 〔待定 自动升级〕自动升级与安装走同一 wheel 通道（读取对应 track 的 R2 清单、校验 SHA-256 后重装）、继承安装时的 track、PyPI 安装真正执行升级、移除 Forgejo 来源。
