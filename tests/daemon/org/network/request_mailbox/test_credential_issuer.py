@@ -61,14 +61,13 @@ BOB_PUB = key("device-bob-issuer")
 CAROL_SUB = "ba_user_carol_4xMn8pQ2"
 CAROL_USER = "carol"
 CAROL_PUB = key("device-carol-issuer")
-BASE_NOW = datetime.now(UTC).replace(microsecond=0)
 
 
 class _FakeSidecarMailbox:
-    def __init__(self, *, authority_member: dict[str, Any], clamp_ttl_ms: int | None = None) -> None:
+    def __init__(self, *, authority_member: dict[str, Any], max_expires_at_ms: int | None = None) -> None:
         self.authority_member = dict(authority_member)
         self.server_public = str(authority_member["serverPublic"])
-        self.clamp_ttl_ms = clamp_ttl_ms
+        self.max_expires_at_ms = max_expires_at_ms
         self.create_calls: list[dict[str, Any]] = []
         self.seal_calls: list[dict[str, Any]] = []
         self._by_op: dict[str, tuple[tuple[Any, ...], dict[str, Any]]] = {}
@@ -107,8 +106,8 @@ class _FakeSidecarMailbox:
                 raise OrgNetworkError("OPERATION_CONFLICT", "operationId reused with different binding")
             return {"invite": dict(prev_invite)}
         effective_exp = (
-            min(expires_at_ms, int(BASE_NOW.timestamp() * 1000) + self.clamp_ttl_ms)
-            if self.clamp_ttl_ms is not None
+            min(expires_at_ms, self.max_expires_at_ms)
+            if self.max_expires_at_ms is not None
             else expires_at_ms
         )
         digest = hashlib.sha256(operation_id.encode()).digest()
@@ -229,7 +228,8 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
         _require_orgfs_runtime=lambda: owner_rt,
     )
     try:
-        clock = {"now": BASE_NOW}
+        base_now = datetime.now(UTC).replace(microsecond=0)
+        clock = {"now": base_now}
         logs: list[tuple[str, str, str, dict[str, Any]]] = []
         grants = role_grants_from_document(default_role_grants_document())
         policy = CasbinOrgPolicy({ORG: {OWNER: ROLE_OWNER, "mallory": ROLE_MEMBER}}, grants)
@@ -311,7 +311,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
         assert sidecar.create_calls[0]["boundSubject"] == BOB_SUB
         assert sidecar.create_calls[0]["boundClientPublic"] == BOB_PUB
 
-        expected_exp_ms = int((BASE_NOW + timedelta(seconds=3600)).timestamp() * 1000)
+        expected_exp_ms = int((base_now + timedelta(seconds=3600)).timestamp() * 1000)
         assert reply.expires_at_ms == expected_exp_ms
 
         with pytest.raises(ValueError, match="MAILBOX_BOX_INVALID"):
@@ -376,7 +376,8 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
         assert conflict_err.value.code == "OPERATION_CONFLICT"
 
         clamped_sidecar = _FakeSidecarMailbox(
-            authority_member=authority.local, clamp_ttl_ms=600_000
+            authority_member=authority.local,
+            max_expires_at_ms=int((base_now + timedelta(minutes=10)).timestamp() * 1000),
         )
         clamped_issuer = OrgCredentialIssuer(
             service_factory=lambda: owner_svc,
@@ -393,7 +394,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             device_public_key=CAROL_PUB,
             request_id="req-clamped",
         )
-        expected_clamped_ms = int(BASE_NOW.timestamp() * 1000) + 600_000
+        expected_clamped_ms = int(base_now.timestamp() * 1000) + 600_000
         assert clamped_reply.expires_at_ms == expected_clamped_ms
         _, clamped_payload = clamped_sidecar.mailbox_open(
             ciphertext=clamped_reply.reply_ciphertext,
@@ -411,7 +412,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             expected_clamped_ms / 1000, tz=UTC
         ).isoformat().replace("+00:00", "Z")
 
-        clock["now"] = BASE_NOW - timedelta(seconds=7200)
+        clock["now"] = base_now - timedelta(seconds=7200)
         past_svc = make_svc(ttl_seconds=60.0)
         expired_sidecar = _FakeSidecarMailbox(authority_member=authority.local)
         expired_issuer = OrgCredentialIssuer(
@@ -441,7 +442,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
         with pytest.raises(InviteError) as exp_err:
             decode_invite(expired_payload)
         assert exp_err.value.code == "INVITE_EXPIRED"
-        clock["now"] = BASE_NOW
+        clock["now"] = base_now
 
         with pytest.raises(OrgNetworkError) as retry_exp_err:
             OrgCredentialIssuer(
@@ -538,7 +539,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
                 }
             ),
         )
-        now_ms = int(BASE_NOW.timestamp() * 1000)
+        now_ms = int(base_now.timestamp() * 1000)
         write_private_mailbox(
             owner_home,
             org=ORG,
