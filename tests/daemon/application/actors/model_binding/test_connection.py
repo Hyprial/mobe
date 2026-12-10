@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.domain.cells.kinds.agent.runtime import model_records
 from mobe.identity import SecretResolver, SecretSource
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from mobe.core.app.application.model_binding.admission import intent_digest, pin
@@ -100,7 +101,7 @@ def test_exact_connection_and_rotation_reuse_binding_revision(configured):
     assert launch.model_binding.model == "hy4-flash"
     assert launch.model_binding.provider_id == spec.model_provider
     assert "synthetic-bound-key" not in repr(launch)
-    resolver.write_user_provider("gateway", {"key": "synthetic-rotated-key"})
+    model_records.write(resolver.mobe_home / "secrets/providers/gateway.json", {"key": "synthetic-rotated-key"})
     rotated = compose(configured)
     assert rotated.model_binding.key == "synthetic-rotated-key"
     assert rotated.model_binding.snapshot() == launch.model_binding.snapshot()

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.domain.cells.kinds.agent.runtime import model_records
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.service_grants.consumer import GrantConsumer, keys
 from mobe.identity import SecretResolver, read_user_provider_value
@@ -90,7 +91,7 @@ class _World:
             self.resolver.mobe_home, ENTRY_ID, field_name="TOKEN", value="ordinary extra field", endpoint="https://sample.invalid/v1",
             protocol="openai-completions", vendor_id="deepseek",
         )
-        self.resolver.write_user_provider(ENTRY_ID, {"BASE_URL": "https://sample.invalid/test"})
+        model_records.write(self.path, {"BASE_URL": "https://sample.invalid/test"})
         initial = self.tick("owner metadata added")
         assert initial["events"] == initial["opens"] == []
         self.assert_owner(initial, BEFORE, "AA==")
@@ -216,7 +217,7 @@ def test_user_write_between_rotation_inspection_and_provider_lock_is_preserved(w
     user_writes = []
 
     def owner_write():
-        world.resolver.write_user_provider(ENTRY_ID, {"KEY": USER})
+        model_records.write(world.path, {"KEY": USER})
         user_writes.append(world.disk()["providerDigest"])
 
     world.before_open = owner_write
@@ -288,7 +289,7 @@ def test_rebuild_after_ledger_save_failure_keeps_a_later_user_write(world, monke
         attempts = world.fail_post_write_save(patch)
         failed = world.tick("provider updated, ledger save failed")
     assert attempts and failed["disk"]["fieldDigest"] == _digest(AFTER)
-    world.resolver.write_user_provider(ENTRY_ID, {"KEY": USER})
+    model_records.write(world.path, {"KEY": USER})
     owner_disk = world.disk()
     world.consumer = world.new_consumer()
     settled = world.tick("rebuild after owner writes")
@@ -313,7 +314,7 @@ def test_rebuild_after_ledger_save_failure_keeps_ownership_after_metadata_write(
     assert failed["events"] == [RECEIVED]
 
     new_url = "https://sample.invalid/user-updated-a-longer-base-url"
-    world.resolver.write_user_provider(ENTRY_ID, {"BASE_URL": new_url})
+    model_records.write(world.path, {"BASE_URL": new_url})
     owner_disk = world.disk()
     assert owner_disk["size"] != failed["disk"]["size"]
     assert owner_disk["inode"] != failed["disk"]["inode"]
@@ -360,7 +361,7 @@ def test_staged_only_rotation_does_not_claim_a_matching_user_value(world, monkey
     assert staged["eventSnapshots"][0]["fields"]["reason"] == "key-unavailable"
     world.record_property("staged_file_after_failure", json.dumps(attempts[0].exists()))
 
-    world.resolver.write_user_provider(ENTRY_ID, {"KEY": AFTER})
+    model_records.write(world.path, {"KEY": AFTER})
     owner_disk = world.disk()
     assert owner_disk["fieldDigest"] == _digest(AFTER)
     world.record_property("owner_writes_staged_value", json.dumps(owner_disk, sort_keys=True))

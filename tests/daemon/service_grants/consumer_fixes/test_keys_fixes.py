@@ -106,26 +106,26 @@ def test_a_user_entry_created_after_the_look_is_never_deleted_with_the_grant(
     assert not source.owns_entry(entry_id)
 
 
-def test_a_new_entry_never_goes_through_the_merging_writer(
+def test_a_new_entry_uses_the_create_only_writer(
     world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A first write is create-only; the merging writer is never the one that creates the entry."""
+    """A first receipt creates the entry identified by the grant."""
 
     from mobe.identity import SecretResolver
 
-    grant_key(world)
+    grant_id = grant_key(world)
     calls: list[str] = []
-    original = SecretResolver.write_user_provider
+    original = SecretResolver.create_user_provider
 
-    def recording(self: Any, entry_id: str, values: Any) -> Path:
+    def recording(self: Any, entry_id: str, values: Any, **kwargs: Any) -> Path:
         calls.append(entry_id)
-        return original(self, entry_id, values)
+        return original(self, entry_id, values, **kwargs)
 
-    monkeypatch.setattr(SecretResolver, "write_user_provider", recording)
+    monkeypatch.setattr(SecretResolver, "create_user_provider", recording)
 
     GrantConsumer(**consumer_arguments(world)).refresh()
 
-    assert calls == []
+    assert calls == [keys_module.entry_id_for_grant(ORG, "alice", grant_id)]
     assert len(list(providers_dir(world["bob_home"]).glob("*.json"))) == 1
 
 

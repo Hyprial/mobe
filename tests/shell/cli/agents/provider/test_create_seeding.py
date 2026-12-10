@@ -120,7 +120,7 @@ def test_with_a_default_create_seeds_the_new_agent(
     assert (sent["actor"], sent["provider"], sent["force"]) == ("fresh", "claude", False)
     seed = json.loads(result.stdout)["providerSeed"]
     assert seed["state"] == "seeded"
-    assert seed["revoke"] == "mobe agent provider logout claude --actor fresh"
+    assert "revoke" not in seed
     assert "test-only" not in result.stdout + result.stderr
 
 

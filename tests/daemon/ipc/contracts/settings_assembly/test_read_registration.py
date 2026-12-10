@@ -15,7 +15,7 @@ READS = (
 )
 WRITES = (
     "identity.users.add",
-    "agent.secret.provider-write", "agent.secret.grant",
+    "agent.secret.grant",
     "agent.secret.revoke",
 )
 

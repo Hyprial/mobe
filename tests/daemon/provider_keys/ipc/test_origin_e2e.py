@@ -115,7 +115,7 @@ def test_http_forwarded_requests_arrive_as_ipc_and_workers_cannot_reach_provider
             "daemon.catalog", {}, socket_path=isolation.socket_path, timeout=5
         )
         names = {item["name"] for item in catalog["methods"]}
-        assert PROBE in names and api.PROVIDER_KEY_METHODS <= names
+        assert PROBE in names and api.USER_PROVIDER_LIST in names
 
         assert daemon_request_once(
             PROBE, {}, socket_path=isolation.socket_path, timeout=5
@@ -128,7 +128,7 @@ def test_http_forwarded_requests_arrive_as_ipc_and_workers_cannot_reach_provider
             assert _code(isolation.socket_path, PROBE, {key: ACTOR}) == ipc_errors.CALLER_NOT_AUTHORIZED
         assert _code(isolation.socket_path, "user.provider.import", {}) == ipc_errors.METHOD_NOT_FOUND
 
-        for inner in (api.USER_PROVIDER_LIST, api.AGENT_PROVIDER_STATUS, PROBE):
+        for inner in (api.USER_PROVIDER_LIST, PROBE):
             envelope = {
                 "actor": "agent:h01-owner:h01-node:worker", "sessionRef": "synthetic-session", "daemonEpoch": "0",
                 "request": {"version": 1, "id": "w1", "method": inner, "params": {}},
@@ -153,12 +153,12 @@ def test_http_forwarded_requests_arrive_as_ipc_and_workers_cannot_reach_provider
             assert status == 200, catalog
             routed = {item["name"] for item in catalog["methods"]}
             assert PROBE in routed
-            assert api.PROVIDER_KEY_METHODS <= routed
+            assert api.USER_PROVIDER_LIST in routed
             status, _, payload = http.request(
                 "POST", f"/daemon/request/{api.USER_PROVIDER_LIST}", body={}
             )
             assert payload["code"] == ipc_errors.SERVICE_UNAVAILABLE, (status, payload)
-            for name in sorted(api.PROVIDER_KEY_METHODS - {api.USER_PROVIDER_LIST}):
+            for name in (api.USER_PROVIDER_LOGIN, api.USER_PROVIDER_LOGOUT):
                 status, _, payload = http.request("POST", f"/daemon/request/{name}", body={})
                 assert payload["code"] == ipc_errors.INVALID_ARGUMENT, (name, status, payload)
     finally:

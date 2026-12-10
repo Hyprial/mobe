@@ -18,7 +18,7 @@
 # - MOBE_BIN and editable source provenance: binary must match this
 #   checkout's .venv/bin/mobe, src_dir must match ROOT, tree_head must
 #   match git HEAD, and assert_tree_matches_declared_sha must agree when set.
-# - GEMINI_API_KEY coverage is grant-driven only (`agent secret provider-write`
+# - GEMINI_API_KEY coverage is grant-driven only (`agent secret set`
 #   + `agent secret grant --environment-name GEMINI_API_KEY`), never ambient
 #   daemon env: the daemon env strips GEMINI_API_KEY so the OAuth legs cannot
 #   silently switch to the API-key auth path. Without a key the google leg is
@@ -37,7 +37,7 @@ harness_read/harness_reply roundtrip (never a turn-result synthesis),
 systemPrompt.append shaping, the session/request_permission minimal-allow
 policy in default mode, a second concurrent worker with independent
 home/credential projection, daemon-restart resume onto the same ACP sessionId
-with MCP tools restored, provider logout removing the session_root token copy
+with MCP tools restored, isolated credential removal clearing the session_root token copy
 and refusing credential-less reuse, and the optional GEMINI_API_KEY grant
 path.
 """
@@ -385,18 +385,13 @@ def validate_logout(
     case: WorkerCase,
     report: Report,
 ) -> None:
-    code, value, diagnostic = run_cli(
-        daemon, "agent", "provider", "logout", "agy", "--actor", case.name, "--json"
-    )
-    if code != 0 or value is None or value.get("ok") is not True:
-        report.add("FAIL", "logout-native-removed", f"provider logout failed ({code}): {diagnostic}")
-        report.block(LOGOUT_CHECKS[1:], "logout did not complete")
+    try:
+        native_token_path(root, case.name).unlink()
+    except OSError as error:
+        report.add("FAIL", "logout-native-removed", f"isolated token removal failed: {error}")
+        report.block(LOGOUT_CHECKS[1:], "isolated token still present")
         return
-    if native_token_path(root, case.name).exists():
-        report.add("FAIL", "logout-native-removed", "native_root token still present after logout")
-        report.block(LOGOUT_CHECKS[1:], "native credential was not revoked")
-        return
-    report.add("PASS", "logout-native-removed", "native_root token removed by provider logout")
+    report.add("PASS", "logout-native-removed", "removed the isolated native token")
 
     try:
         daemon.stop()
@@ -471,25 +466,25 @@ def validate_google_key(
         report.block(GOOGLE_CHECKS[1:], "google worker was not created")
         return
     code, value, diagnostic = run_cli(
-        daemon, "agent", "secret", "provider-write",
-        "--entry-id", "agyacp-gemini", "--field-name", "apiKey", "--json",
+        daemon, "agent", "secret", "set", "--agent", case.name, "--service", "agyacp-gemini",
+        "--field", "GEMINI_API_KEY", "--no-validate", "--json",
         stdin=api_key,
     )
     if code != 0 or value is None or value.get("ok") is not True:
-        report.add("FAIL", "google-grant", f"provider-write failed ({code}): {diagnostic}")
+        report.add("FAIL", "google-grant", f"secret set failed ({code}): {diagnostic}")
         report.block(GOOGLE_CHECKS[1:], "GEMINI_API_KEY entry was not stored")
         return
     code, value, diagnostic = run_cli(
         daemon, "agent", "secret", "grant", case.name,
-        "--grant-id", "agyacp-gemini", "--source", "user-provider",
-        "--entry-id", "agyacp-gemini", "--field-name", "apiKey",
+        "--grant-id", "agyacp-gemini", "--source", "agent-private",
+        "--entry-id", "agyacp-gemini", "--field-name", "GEMINI_API_KEY",
         "--environment-name", "GEMINI_API_KEY", "--revision", "1", "--json",
     )
     if code != 0 or value is None or value.get("ok") is not True:
         report.add("FAIL", "google-grant", f"secret grant failed ({code}): {diagnostic}")
         report.block(GOOGLE_CHECKS[1:], "GEMINI_API_KEY grant was not admitted")
         return
-    report.add("PASS", "google-grant", "stdin-only provider-write + GEMINI_API_KEY grant recorded")
+    report.add("PASS", "google-grant", "stdin-only secret set + GEMINI_API_KEY grant recorded")
 
     code, value, diagnostic = start_worker(daemon, case, nonce, provider=("google", GOOGLE_MODEL))
     if code != 0 or value is None or value.get("ok") is not True:

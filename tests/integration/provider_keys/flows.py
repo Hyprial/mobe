@@ -1,6 +1,6 @@
 """The two end-to-end owner-key flows, each asserting its outcomes step by step.
 
-``cli_flow``: the operator CLI through the IPC registry into the real service and
+``owner_key_flow``: the owner-key service and
 the managed-worker launch composition. ``gui_flow``: the legacy GUI-style
 ``agent.secret.*`` calls through ``DaemonApplication._handle_agent``, a restart
 and the record-only recovery of the projected rows.
@@ -16,13 +16,15 @@ import pytest
 
 from mobe.identity import SecretResolutionError
 from mobe.kernel import ipc_errors
+from mobe.core.edge.adapters.provider.provider_key_management.context import service_for
+from mobe.identity import ProviderKeys
+
 from .support import (
     CLI_SECRET,
     ENV,
     GUI_SECRET,
     LEGACY_SECRET,
     close_daemon,
-    cli_json,
     compose,
     ipc_app,
     legacy_user_grant,
@@ -36,7 +38,7 @@ def _env(world: Any, app: Any) -> dict[str, str]:
     return dict(compose(world, app).environment.for_exec())
 
 
-def cli_flow(world: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+def owner_key_flow(world: Any) -> dict[str, Any]:
     """login -> list -> allow -> status ok -> launch injects -> revoke -> launch refuses -> logout."""
     app = ipc_app(world)
     legacy_user_grant(world, "deepseek", "deepseek")
@@ -46,14 +48,12 @@ def cli_flow(world: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     key = world.service().login(provider='deepseek', kind='api-key', secret=CLI_SECRET,
                                 label='e2e', environment_names=[ENV])['key']
 
-    allowed = cli_json(app, monkeypatch, ["agent", "provider", "allow", "--actor", "worker",
-                                          "--provider", "deepseek"])
-    assert allowed["_sent"] == [("agent.provider.allow", {"agent": "worker", "provider": "deepseek"})]
+    allowed = world.service().allow(agent=world.ref(), provider="deepseek")
     grant = allowed["grant"]
     assert allowed["changed"] is True and grant["state"] == "active" and grant["keyId"] == key["keyId"]
     assert grant["grantId"] == "deepseek" and grant["actor"] == world.agent.actor
 
-    status = cli_json(app, monkeypatch, ["agent", "provider", "status", "--actor", "worker"])
+    status = world.service().status(agent=world.ref())
     assert [(row["grantId"], row["state"], row["code"], row["unsealable"]) for row in status["grants"]] == \
         [("deepseek", "ok", None, True)]
 
@@ -63,8 +63,7 @@ def cli_flow(world: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     assert LEGACY_SECRET not in environment.values()
     assert launch.grants == (("deepseek", grant["seq"]),)
 
-    revoked = cli_json(app, monkeypatch, ["agent", "provider", "revoke", "--actor", "worker",
-                                          "--provider", "deepseek"])
+    revoked = world.service().revoke(agent=world.ref(), grant_id="deepseek")
     assert revoked["changed"] is True and revoked["grant"]["state"] == "revoked"
     with pytest.raises(SecretResolutionError) as refused:
         compose(world, app)
@@ -74,14 +73,13 @@ def cli_flow(world: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     assert world.service().logout(key_id=key['keyId'])['state'] == 'deleted'
 
-    final = cli_json(app, monkeypatch, ["agent", "provider", "status", "--actor", "worker",
-                                        "--provider", "deepseek"])
+    final = world.service().status(agent=world.ref(), provider="deepseek")
     assert [(row["state"], row["code"], row["keyId"], row["unsealable"]) for row in final["grants"]] == \
         [("revoked", ipc_errors.PROVIDER_GRANT_REVOKED, key["keyId"], False)]
     assert world.service().list_keys()["keys"] == []
-    again = cli_json(app, monkeypatch, ["agent", "provider", "allow", "--actor", "worker",
-                                        "--provider", "deepseek"], exit_code=1)
-    assert again["ok"] is False and again["code"] == ipc_errors.PROVIDER_KEY_NOT_FOUND
+    with pytest.raises(ProviderKeys.Error) as again:
+        world.service().allow(agent=world.ref(), provider="deepseek")
+    assert again.value.code == ipc_errors.PROVIDER_KEY_NOT_FOUND
     with pytest.raises(SecretResolutionError) as refused_after_logout:
         compose(world, app)
     assert refused_after_logout.value.category == ipc_errors.PROVIDER_GRANT_REVOKED
@@ -93,15 +91,14 @@ def _projection_bytes(listed: Any) -> bytes:
 
 
 def gui_flow(world: Any) -> dict[str, Any]:
-    """provider-write -> grant(expectedAgent) -> list -> restart -> identical list, single authority."""
+    """grant(expectedAgent) -> list -> restart -> identical list, single authority."""
     state_dir = world.tmp / "daemon-state"
     daemon = owner_daemon(world, state_dir)
     try:
         agent = daemon.agents.create("pi-deepseek")
         expected = {"uri": str(agent.uri), "createdAtMs": agent.created_at_ms}
-        written = daemon._handle_agent("agent.secret.provider-write",
-                                       {"entryId": "deepseek", "fieldName": "key", "value": GUI_SECRET})
-        assert written == {"ok": True, "entryId": "deepseek", "fieldNames": ["key"]}
+        service_for(daemon).login(provider="deepseek", kind="api-key", secret=GUI_SECRET,
+                                  legacy_ref={"entryId": "deepseek", "fieldName": "key"})
         granted = daemon._handle_agent("agent.secret.grant", {
             "actor": "pi-deepseek", "grantId": GRANT_ID, "source": "user-provider", "entryId": "deepseek",
             "fieldName": "key", "environmentNames": [ENV], "revision": 1, "expectedAgent": expected})

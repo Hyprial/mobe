@@ -6,6 +6,7 @@ internal callers. Incarnation mismatches keep their declared error across both r
 
 from __future__ import annotations
 
+from mobe.identity import create_user_provider
 import tempfile
 import uuid
 from collections.abc import Iterator
@@ -92,11 +93,9 @@ def _validate_list(result: Any) -> None:
 def test_a_closed_gate_keeps_every_legacy_handler(real_app: DaemonApplication) -> None:
     real_app.agents.create("alpha")
 
-    written = real_app._handle_agent("agent.secret.provider-write",
-                                     {"entryId": "deepseek", "fieldName": "key", "value": SENTINEL})
+    create_user_provider(real_app.mobe_home, "deepseek", {"key": SENTINEL})
     granted = real_app._handle_agent("agent.secret.grant", dict(USER_GRANT))
 
-    assert written == {"ok": True, "entryId": "deepseek", "fieldNames": ["key"]}
     assert (_providers_dir(real_app) / "deepseek.json").is_file()
     assert real_app._agent_registry.secret_grant("alpha", USER_GRANT["grantId"]) is not None
     listed = METHOD_REGISTRY.invoke(real_app, "agent.secret.list", {"actor": "alpha"})
@@ -115,12 +114,11 @@ def test_an_open_gate_routes_user_provider_calls_to_the_authority(
     service = new_service()
     _open_gate(real_app, service)
 
-    written = real_app._handle_agent("agent.secret.provider-write",
-                                     {"entryId": "deepseek", "fieldName": "key", "value": SENTINEL})
+    service.login(provider="deepseek", kind="api-key", secret=SENTINEL, label="legacy:deepseek/key",
+                  legacy_ref={"entryId": "deepseek", "fieldName": "key"})
     granted = real_app._handle_agent("agent.secret.grant", dict(USER_GRANT))
     private = real_app._handle_agent("agent.secret.grant", dict(PRIVATE_GRANT))
 
-    assert written == {"ok": True, "entryId": "deepseek", "fieldNames": ["key"]}
     assert not (_providers_dir(real_app) / "deepseek.json").exists()
     assert real_app._agent_registry.secret_grant("alpha", USER_GRANT["grantId"]) is None
     assert real_app._agent_registry.secret_grant("alpha", "routes") is not None
@@ -186,7 +184,6 @@ def test_an_open_gate_with_an_unavailable_store_writes_nothing_legacy(real_app: 
     real_app._provider_key_agent_resolver = _registry_resolver(real_app)  # type: ignore[attr-defined]
 
     for method, params in (
-        ("agent.secret.provider-write", {"entryId": "deepseek", "fieldName": "key", "value": SENTINEL}),
         ("agent.secret.grant", dict(USER_GRANT)),
         ("agent.secret.revoke", {"actor": "alpha", "grantId": USER_GRANT["grantId"]}),
     ):

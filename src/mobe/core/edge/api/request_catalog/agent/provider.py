@@ -1,11 +1,11 @@
 """``agent.provider.*`` declarations over the existing provider handler.
 
 Round-2 integration decision (implG2, 2026-11-01): H-03 (#2200, a03a2ef75)
-write admission is merged, so the read-only HTTP stopgap is gone and all three
+write admission is merged, so the read-only HTTP stopgap is gone and both
 methods ride the H-03 write profile over HTTP.  Reads over IPC are
 unchanged.
 
-Decision record (M-02, 2026-10-31): the three provider methods stay one wire
+Decision record (M-02, 2026-10-31): the methods stay one wire
 method each.  ``agent.provider.default`` keeps its read, legacy provider-write
 and ``clear`` branches in the same method because the CLI and the captured
 Claude default already share that handler; splitting a ``.get``/``.clear`` pair
@@ -15,11 +15,9 @@ declared ``mutates=True`` and ``retry="never"`` even when a GUI only reads it.
 ``agent.provider.login`` is the existing credential installation surface, not
 a new provider OAuth flow.  The CLI may read a host login file or a setup token
 before calling it; the daemon method receives only the already-collected
-documents or token and never returns them.  ``agent.provider.logout`` removes
-only the current agent's provider files and keeps the upstream-token semantics
-owned by the provider CLI.
+documents or token and never returns them.
 
-Round-2 write path (H-03 integration, 2026-11-01): all three methods here
+Round-2 write path (H-03 integration, 2026-11-01): both methods here
 are exposed over HTTP through H's write admission only — the transport admits
 a write solely under the never-retry profile with the bearer token, the
 Host/Origin allowlist and no Idempotency-Key (replays cannot be made safe).
@@ -45,10 +43,7 @@ domain instead of pre-empting the handler.  For ``default``, exact ``true``
 clears the legacy provider-name file; a truthy non-boolean ``clear`` still
 reaches the captured-Claude-default layer, which can clear that reference for
 the operator or refuse a non-operator.  The handler remains the authority for
-requiredness, coercion and validation order.  Logout keeps ``actor``
-structural and leaves ``provider`` requiredness to the handler; this preserves
-the legacy actor-first error for combinations such as ``{"actor": 5}`` with no
-provider.  Unknown keys remain ignored.
+requiredness, coercion and validation order.  Unknown keys remain ignored.
 """
 
 from __future__ import annotations
@@ -71,7 +66,6 @@ _STALE_AGENT_SECRET_GRANT = "STALE_AGENT_SECRET_GRANT"
 
 AGENT_PROVIDER_DEFAULT = "agent.provider.default"
 AGENT_PROVIDER_LOGIN = "agent.provider.login"
-AGENT_PROVIDER_LOGOUT = "agent.provider.logout"
 
 _STRING = {"type": "string", "minLength": 1}
 _NULLABLE_STRING = {"type": ["string", "null"], "minLength": 1}
@@ -206,35 +200,6 @@ _LOGIN_RESULT = {
     "additionalProperties": False,
 }
 
-_LOGOUT_PARAMS = {
-    "type": "object",
-    "properties": {
-        "actor": _STRING,
-        "provider": {
-            **_STRING,
-            "description": (
-                "The handler requires this after actor; keeping only actor "
-                "structurally preserves the legacy actor-first error order."
-            ),
-        },
-    },
-    "required": ["actor"],
-    "additionalProperties": _COMPAT_VALUE,
-}
-
-_LOGOUT_RESULT = {
-    "type": "object",
-    "properties": {
-        "ok": {"const": True},
-        "actor": _STRING,
-        "provider": _STRING,
-        "removed": {"type": "array", "items": _STRING},
-        "absent": {"type": "array", "items": _STRING},
-    },
-    "required": ["ok", "actor", "provider", "removed", "absent"],
-    "additionalProperties": False,
-}
-
 def _error(code: str) -> MethodError:
     return MethodError(code, description="No data: this error carries no data payload.")
 
@@ -256,12 +221,6 @@ _LOGIN_ERRORS = _WRITE_ERRORS + (
     _error(ipc_errors.PROVIDER_UNSAFE_PATH),
     _error(ipc_errors.UNSUPPORTED),
     _error(_STALE_AGENT_SECRET_GRANT),
-)
-
-_LOGOUT_ERRORS = _WRITE_ERRORS + (
-    _error(ipc_errors.PROVIDER_UNSUPPORTED),
-    _error(ipc_errors.PROVIDER_UNSAFE_PATH),
-    _error(ipc_errors.UNSUPPORTED),
 )
 
 AGENT_PROVIDER_DEFAULT_SPEC = MethodSpec(
@@ -296,26 +255,9 @@ AGENT_PROVIDER_LOGIN_SPEC = MethodSpec(
     idempotency=IdempotencySpec(mode="never", scope="provider-credential-install"),
 )
 
-AGENT_PROVIDER_LOGOUT_SPEC = MethodSpec(
-    name=AGENT_PROVIDER_LOGOUT,
-    owner="daemon.agents",
-    params_schema=_LOGOUT_PARAMS,
-    result_schema=_LOGOUT_RESULT,
-    errors=(*_LOGOUT_ERRORS, MethodError(ipc_errors.USER_AGENT_IMMUTABLE, description="The named agent is the owner's user agent, which is never administered; no data payload.")),
-    mode="unary",
-    mutates=True,
-    retry="never",
-    audience=("local-operator", "bound-agent"),
-    http_exposed=True,
-    http_binding=HttpBinding(IdentityBinding("none")),
-    confirmation="none",
-    idempotency=IdempotencySpec(mode="never", scope="provider-credential-revoke"),
-)
-
 AGENT_PROVIDER_SPECS = (
     AGENT_PROVIDER_DEFAULT_SPEC,
     AGENT_PROVIDER_LOGIN_SPEC,
-    AGENT_PROVIDER_LOGOUT_SPEC,
 )
 
 
@@ -340,19 +282,6 @@ def provider_login(
 ) -> Any:
     return app._handle_agent_provider_request(
         AGENT_PROVIDER_LOGIN,
-        dict(params),
-        trusted_message_origin=trusted_message_origin,
-    )
-
-
-def provider_logout(
-    app: Any,
-    params: Mapping[str, Any],
-    *,
-    trusted_message_origin: str | None = None,
-) -> Any:
-    return app._handle_agent_provider_request(
-        AGENT_PROVIDER_LOGOUT,
         dict(params),
         trusted_message_origin=trusted_message_origin,
     )
@@ -400,11 +329,6 @@ AGENT_PROVIDER_BINDINGS = (
         provider_login,
         partial(_param_error, AGENT_PROVIDER_LOGIN),
     ),
-    (
-        AGENT_PROVIDER_LOGOUT_SPEC,
-        provider_logout,
-        partial(_param_error, AGENT_PROVIDER_LOGOUT),
-    ),
 )
 
 __all__ = [
@@ -413,10 +337,7 @@ __all__ = [
     "AGENT_PROVIDER_DEFAULT_SPEC",
     "AGENT_PROVIDER_LOGIN",
     "AGENT_PROVIDER_LOGIN_SPEC",
-    "AGENT_PROVIDER_LOGOUT",
-    "AGENT_PROVIDER_LOGOUT_SPEC",
     "AGENT_PROVIDER_SPECS",
     "provider_default",
     "provider_login",
-    "provider_logout",
 ]

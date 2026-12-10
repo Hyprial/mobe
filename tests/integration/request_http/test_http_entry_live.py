@@ -20,7 +20,7 @@ ACTOR = "user:h01-owner"
 TARGET = "agent:h01-owner:h01-node:a.aaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 
-def test_agent_provider_logout_write_reaches_the_real_handler(http_server, isolation) -> None:
+def test_agent_provider_login_write_reaches_the_real_handler(http_server, isolation) -> None:
     """H-03 round-2 write path over a real daemon: admitted write, refused repeat."""
 
     created = daemon_request_once(
@@ -29,18 +29,6 @@ def test_agent_provider_logout_write_reaches_the_real_handler(http_server, isola
     )
     agent = created.get("agent") if isinstance(created, dict) else None
     actor = agent["uri"] if isinstance(agent, dict) else created.get("uri")
-    params = {"actor": actor, "provider": "claude"}
-    status, _, payload = http_server.request(
-        "POST", "/daemon/request/agent.provider.logout", body=params,
-    )
-    assert status == 200, payload
-    assert payload["dispatch"] == "dispatched"
-    assert payload["result"]["ok"] is True
-    assert payload["result"]["actor"].endswith("worker")
-    assert payload["result"]["provider"] == "claude"
-    assert payload["result"]["removed"] == []
-    assert isinstance(payload["result"]["absent"], list)
-
     login_params = {
         "actor": actor,
         "provider": "claude",
@@ -70,12 +58,6 @@ def test_agent_provider_logout_write_reaches_the_real_handler(http_server, isola
     assert payload["code"] == "PROVIDER_CREDENTIAL_EXISTS"
     assert "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs" not in json.dumps(payload)
 
-    status, _, payload = http_server.request(
-        "POST", "/daemon/request/agent.provider.logout", body=params,
-    )
-    assert status == 200, payload
-    assert payload["result"]["removed"] and payload["result"]["absent"] == []
-
 
 def test_health_ready_catalog_and_two_link_reads(http_server) -> None:
     status, headers, body = http_server.request("GET", "/healthz")
@@ -99,7 +81,6 @@ def test_health_ready_catalog_and_two_link_reads(http_server) -> None:
         "agent.secret.list",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
         "agent.create",
         "agent.stop",
         "agent.start",
@@ -142,7 +123,6 @@ def test_health_ready_catalog_and_two_link_reads(http_server) -> None:
         "agent.secret.list",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
         "agent.create",
         "agent.stop",
         "agent.start",
@@ -161,7 +141,7 @@ def test_health_ready_catalog_and_two_link_reads(http_server) -> None:
     } <= set(methods)
     for name in (
         "adapter.start", "adapter.stop", "adapter.reload",
-        "agent.provider.default", "agent.provider.login", "agent.provider.logout",
+        "agent.provider.default", "agent.provider.login",
         "agent.create", "agent.stop", "agent.start",
     ):
         assert methods[name]["mutates"] is True, name

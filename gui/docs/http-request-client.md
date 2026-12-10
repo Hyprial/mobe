@@ -87,7 +87,7 @@ const client = createGeneratedClient(transport);
 
 const agents = await client.agent.list({});
 const grants = await client.agent.secret.list({ actor: 'agent:alpha' });
-await client.agent.provider.logout({ actor: 'agent:alpha', provider: 'claude' });
+const defaults = await client.agent.provider.default({});
 ```
 
 - Auth is a transport concern. Components and the feature adapter pass business

@@ -198,7 +198,7 @@ def _seed_grant(harness: IsolatedHarness) -> None:
         registry.create(WORKER)
         registry.ensure_home(WORKER)
         resolver = SecretResolver(home, registry)
-        resolver.write_user_provider("deepseek", {"apiKey": SECRET_SENTINEL})
+        resolver.create_user_provider("deepseek", {"apiKey": SECRET_SENTINEL})
         registry.grant_secret(
             WORKER,
             grant_id="deepseek",

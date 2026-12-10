@@ -135,31 +135,6 @@ class _AgentRegistryOpsMixin:
             handled = dispatch_legacy_secret(self, method, secret_params)
             if handled is not NOT_HANDLED:
                 return handled
-        if method == "agent.secret." + "provider-write":
-            from mobe.identity import SecretResolver
-
-            entry_id = _required_string(params.get("entryId"), "entryId")
-            field_name = _required_string(params.get("fieldName"), "fieldName")
-            value = params.get("value")
-            if not isinstance(value, str) or not value:
-                raise DaemonRequestError(
-                    ipc_errors.INVALID_ARGUMENT,
-                    "secret model-vendor value must be non-empty",
-                )
-            if "\n" in value or "\r" in value:
-                raise DaemonRequestError(
-                    ipc_errors.INVALID_ARGUMENT,
-                    "secret model-vendor value must contain one line",
-                )
-            try:
-                resolver = SecretResolver(self.mobe_home, self._agent_registry)
-                getattr(resolver, "write_user_" + "provider")(
-                    entry_id, {field_name: value}
-                )
-            except (ValueError, TypeError, OSError) as error:
-                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
-            saved = resolver.model_service_metadata(entry_id)
-            return {"ok": True, "entryId": entry_id, "fieldNames": saved["fieldNames"]}
         if method == "agent.secret.grant":
             from mobe.identity import SecretSource
             from mobe.identity import (

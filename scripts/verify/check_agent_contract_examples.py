@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Three-state gate for the five Agent request-method examples.
+"""Three-state gate for the required Agent request-method examples.
 
 Decision record (M-03, 2026-10-31)
 - This script reads only the committed business OpenAPI projection.  It does
   not import the daemon, start a server, read a home or open a socket, so the
   mock/example artifact can be checked on a machine with no runtime.
-- PASS means all five methods are present and each has success, a legal
+- PASS means all required methods are present and each has success, a legal
   empty/unconfigured state or an explicit reason why it has none, a true
   schema-invalid parameters case, and a schema-valid handler/domain error or an
   explicit reason.  BLOCKED
@@ -37,7 +37,6 @@ REQUIRED_METHODS = (
     "agent.secret.list",
     "agent.provider.default",
     "agent.provider.login",
-    "agent.provider.logout",
 )
 EXIT_PASS = 0
 EXIT_FAIL = 1

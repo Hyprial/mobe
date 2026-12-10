@@ -548,7 +548,6 @@ describe('real projection', () => {
   });
 
   it.each([
-    'agent.provider.allow', 'agent.provider.revoke', 'agent.provider.status',
     'user.provider.list', 'user.provider.login', 'user.provider.logout', 'user.provider.login.status', 'user.provider.login.cancel', 'user.provider.login.callback',
   ])('serves the local-operator denial for %s', (method) => {
     const denied = createContractMock(table, { scenario: 'error', cases: { [method]: 'denied' } });

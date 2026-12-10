@@ -344,7 +344,6 @@ describe('agents write api mapping (implG2)', () => {
     'agent.secret.grant'?: (params: Record<string, unknown>) => unknown;
     'agent.secret.revoke'?: (params: Record<string, unknown>) => unknown;
     'agent.provider.login'?: (params: Record<string, unknown>) => unknown;
-    'agent.provider.logout'?: (params: Record<string, unknown>) => unknown;
   }) {
     const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
     return {
@@ -796,7 +795,7 @@ describe('agents write api mapping (implG2)', () => {
     expect(revoked.restartApplied).toBe(false);
   });
 
-  it('native login/logout send only filenames and base64 documents', async () => {
+  it('native login sends only filenames and base64 documents', async () => {
     const { port, calls } = portWithWrites({
       'agent.provider.login': () => ({
         ok: true,
@@ -804,19 +803,11 @@ describe('agents write api mapping (implG2)', () => {
         provider: 'claude',
         files: [{ path: '/agent/.credentials.json', bytes: 3, replaced: false, unchanged: false }],
       }),
-      'agent.provider.logout': () => ({
-        ok: true,
-        actor: 'worker',
-        provider: 'claude',
-        removed: ['.credentials.json'],
-        absent: [],
-      }),
     });
     const api = createAgentsApi(port);
     const outcome = await api.loginNative('worker', 'claude', [
       { filename: '.credentials.json', contentBase64: 'YWJj' },
     ]);
-    await api.logoutNative('worker', 'claude');
     expect(outcome.files).toHaveLength(1);
     expect(calls[0]).toEqual({
       method: 'agent.provider.login',
@@ -825,10 +816,6 @@ describe('agents write api mapping (implG2)', () => {
         provider: 'claude',
         files: [{ filename: '.credentials.json', contentBase64: 'YWJj' }],
       },
-    });
-    expect(calls[1]).toEqual({
-      method: 'agent.provider.logout',
-      params: { actor: 'worker', provider: 'claude' },
     });
   });
 });

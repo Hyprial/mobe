@@ -1,12 +1,15 @@
 """Saved model routes and connections stay visible, granted and preserved by the surviving methods."""
 
+import hashlib
 import json
 
 import pytest
 
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.identity import SecretResolver, SecretSource
-from mobe.kernel import DaemonRequestError
+from mobe.identity import (
+    SecretResolutionError, SecretResolver, SecretSource, update_user_provider_field_if_digest,
+)
+from mobe.kernel import write_private_file_atomic
 from tests.daemon.ipc.contracts.agent.test_read_specs import app as app
 from tests.support.identity.saved_models import seed_model_connection, seed_model_service
 
@@ -24,7 +27,7 @@ def route(app):
     seed_model_service(app.mobe_home, "gateway", field_name="key", value=VALUE, endpoint=ENDPOINT)
 
 
-def test_catalog_rotate_and_grant_use_one_saved_record(app):
+def test_catalog_and_grant_use_one_saved_record(app):
     route(app)
     saved = {"endpoint": ENDPOINT, "protocol": "openai-completions", "vendorId": "deepseek"}
     listed = invoke(app, "agent.secret.provider-list", {})
@@ -36,10 +39,8 @@ def test_catalog_rotate_and_grant_use_one_saved_record(app):
     invoke(app, "agent.secret.grant", params)
     resolver = SecretResolver(app.mobe_home, app._agent_registry)
     assert resolver.resolve("worker", "model").grant.route_required is True
-    changed = invoke(app, "agent.secret.provider-write", {"entryId": "gateway", "fieldName": "other", "value": "second"})
-    assert changed["fieldNames"] == ["key", "other"]
     assert resolver.resolve("worker", "model").route.endpoint == ENDPOINT
-    assert VALUE not in json.dumps([listed, changed])
+    assert VALUE not in json.dumps(listed)
 
 
 @pytest.mark.parametrize("configured", [True, False])
@@ -47,9 +48,7 @@ def test_internal_grant_derives_saved_route_and_resolves(app, configured):
     if configured:
         route(app)
     else:
-        invoke(app, "agent.secret.provider-write", {
-            "entryId": "gateway", "fieldName": "key", "value": VALUE,
-        })
+        SecretResolver(app.mobe_home, app._agent_registry).create_user_provider("gateway", {"key": VALUE})
     app._agent_registry.create("worker")
     grant = app.agents.grant_secret(
         "worker", grant_id="model", source=SecretSource.USER_PROVIDER,
@@ -84,7 +83,9 @@ def test_mixed_catalog_preserves_legacy_fields_without_exposing_generic_key(app)
     reference = json.loads(path.read_text())["routes"]["key"]["connectionRef"]
     seed_model_service(app.mobe_home, "legacy", field_name="key", value="synthetic",
                        endpoint="https://legacy.example/v1")
-    invoke(app, "agent.secret.provider-write", {"entryId": "custom", "fieldName": "plain", "value": "synthetic-other"})
+    document = json.loads(path.read_text())
+    document["values"]["plain"] = "synthetic-other"
+    write_private_file_atomic(path, json.dumps(document).encode())
     rows = {row["entryId"]: row for row in invoke(app, "agent.secret.provider-list", {})["entries"]}
     assert rows["legacy"]["routes"]["key"]["vendorId"] == "deepseek"
     assert rows["custom"]["fieldNames"] == ["plain"]
@@ -94,16 +95,19 @@ def test_mixed_catalog_preserves_legacy_fields_without_exposing_generic_key(app)
 
 
 @pytest.mark.parametrize("bad_key", ["tab\tkey", "非ASCII", "has space"])
-def test_provider_write_preserves_saved_connection_and_rejects_bad_key(app, bad_key):
+def test_field_rotation_preserves_saved_connection_and_rejects_bad_key(app, bad_key):
     seed_model_connection(app.mobe_home, "custom", field_name="key", value="synthetic", connection=CONNECTION)
     resolver = SecretResolver(app.mobe_home, app._agent_registry)
     before = resolver.model_service_metadata("custom")
-    invoke(app, "agent.secret.provider-write", {"entryId": "custom", "fieldName": "key", "value": "synthetic-rotated"})
+    digest = hashlib.sha256(b"synthetic").hexdigest()
+    outcome, _ = update_user_provider_field_if_digest(app.mobe_home, "custom", "key", digest, value="synthetic-rotated")
+    assert outcome == "updated"
     assert resolver.model_service_metadata("custom") == before
     path = app.mobe_home / "secrets/providers/custom.json"
     data = path.read_bytes()
-    with pytest.raises(DaemonRequestError):
-        invoke(app, "agent.secret.provider-write", {"entryId": "custom", "fieldName": "key", "value": bad_key})
+    rotated = hashlib.sha256(b"synthetic-rotated").hexdigest()
+    with pytest.raises(SecretResolutionError):
+        update_user_provider_field_if_digest(app.mobe_home, "custom", "key", rotated, value=bad_key)
     assert path.read_bytes() == data
 
 

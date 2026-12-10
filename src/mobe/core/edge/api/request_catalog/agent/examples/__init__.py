@@ -64,7 +64,6 @@ __all__ = ["REQUEST_EXAMPLES"]
 SYNTHETIC_CREDENTIAL = "example-not-a-credential"
 SYNTHETIC_CREDENTIAL_B64 = "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs"
 SYNTHETIC_AUTH_PATH = "/tmp/mobe-example/.credentials.json"
-SYNTHETIC_REMOVED_PATH = SYNTHETIC_AUTH_PATH
 _AGENT = "worker"
 _AGENT_URI = "agent:acme:node-1:worker"
 _PROVIDER = "claude"
@@ -333,62 +332,6 @@ _PROVIDER_LOGIN = MethodExampleSet(
                     {"filename": ".credentials.json", "contentBase64": SYNTHETIC_CREDENTIAL_B64}
                 ],
             },
-            error=MethodExampleError(
-                ipc_errors.TARGET_NOT_AUTHORIZED, "the target agent is not authorized"
-            ),
-        ),
-    ),
-)
-
-_PROVIDER_LOGOUT = MethodExampleSet(
-    method="agent.provider.logout",
-    cases=(
-        MethodExample(
-            name="removed",
-            kind="success",
-            description="the agent's synthetic provider file is removed",
-            params={"actor": _AGENT, "provider": _PROVIDER},
-            result={
-                "ok": True,
-                "actor": _AGENT,
-                "provider": _PROVIDER,
-                "removed": [SYNTHETIC_REMOVED_PATH],
-                "absent": [],
-            },
-        ),
-        MethodExample(
-            name="already-absent",
-            kind="empty",
-            description="the agent has no provider file to remove",
-            params={"actor": _AGENT, "provider": _PROVIDER},
-            result={
-                "ok": True,
-                "actor": _AGENT,
-                "provider": _PROVIDER,
-                "removed": [],
-                "absent": [SYNTHETIC_REMOVED_PATH],
-            },
-            reason="removing an already-absent credential is a legal empty removal",
-        ),
-        MethodExample(
-            name="actor-wrong-type",
-            kind="invalid-params",
-            description="the actor selector must be a string",
-            params={"actor": 5},
-            error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "actor must be a non-empty string"),
-        ),
-        MethodExample(
-            name="provider-missing",
-            kind="semantic-param-error",
-            description="the handler requires a provider after the actor",
-            params={"actor": _AGENT},
-            error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "provider must be a non-empty string"),
-        ),
-        MethodExample(
-            name="target-not-authorized",
-            kind="domain-error",
-            description="the caller may not revoke that agent's credential",
-            params={"actor": _AGENT, "provider": _PROVIDER},
             error=MethodExampleError(
                 ipc_errors.TARGET_NOT_AUTHORIZED, "the target agent is not authorized"
             ),
@@ -685,6 +628,6 @@ RESOLVE_EXAMPLES = MethodExampleSet(
 REQUEST_EXAMPLES: tuple[MethodExampleSet, ...] = (
     _AGENT_LIST, RESOLVE_EXAMPLES, _AGENT_SECRET_LIST, _AGENT_CREATE, _AGENT_STOP, _AGENT_START,
     *RELATIONS_EXAMPLES,
-    _PROVIDER_DEFAULT, _PROVIDER_LOGIN, _PROVIDER_LOGOUT, _AGENT_RENAME,
+    _PROVIDER_DEFAULT, _PROVIDER_LOGIN, _AGENT_RENAME,
     *DESTROY_EXAMPLES,
 )

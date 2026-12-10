@@ -7,6 +7,7 @@ import sqlite3
 
 import pytest
 
+from mobe.core.domain.cells.kinds.agent.runtime import model_records
 from mobe.identity import AgentRegistry, SecretResolutionError, SecretSource
 from .test_records import configure, grant, store as store
 
@@ -48,8 +49,8 @@ def test_concurrent_rotations_preserve_unrelated_fields_and_routes(store):
     _registry, resolver = store
     path = configure(resolver, value="synthetic-key")
     with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(lambda index: resolver.write_user_provider(
-            "gateway", {f"FIELD_{index}": "synthetic-value"},
+        list(pool.map(lambda index: model_records.write(
+            path, {f"FIELD_{index}": "synthetic-value"},
         ), range(8)))
     record = json.loads(path.read_bytes())
     assert set(record["values"]) == {"TOKEN", *(f"FIELD_{index}" for index in range(8))}

@@ -6,8 +6,8 @@ The daemon can read existing routes and connections in the user-provider Secret 
 `agent.secret.provider-list` returns field names and legacy route metadata. Pass
 `connectionVersion: 1` to include connection fields and their metadata. A legacy
 route maps a saved field to `{endpoint, protocol, vendorId}`. Reads omit secret
-values and private paths. `agent.secret.provider-write` rotates values and
-reports the field names saved in the record.
+values and private paths. The `agent.secret.provider-write` writer has been
+removed and returns `METHOD_NOT_FOUND`.
 
 Legacy route admission supports headless Pi with deepseek / deepseek-flash and
 `openai-completions`. Interactive launches refuse custom routed grants. Transfer

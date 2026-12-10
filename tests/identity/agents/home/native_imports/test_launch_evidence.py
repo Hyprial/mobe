@@ -3,7 +3,7 @@
 import pytest
 
 from tests.daemon.harnesses.providers.test_daemon_provider_login import (
-    ACTOR, _agent_home, provider_app as provider_app,
+    ACTOR, _agent_home, _target, provider_app as provider_app,
 )
 from tests.daemon.harnesses.providers.test_native_auth_imports import _login, _record, import_times
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
@@ -59,7 +59,7 @@ def test_stale_launch_cannot_confirm_new_or_changed_import(provider_app, monkeyp
     if change == "replace":
         _login(app, "codex", ["auth.json"], b"replacement", force=True)
     elif change == "remove-readd":
-        app.handle("agent.provider.logout", {"actor": ACTOR, "provider": "codex"})
+        _target(app, "codex", "auth.json").unlink()
         _login(app, "codex", ["auth.json"])
     elif change == "external":
         (_agent_home(app) / "secrets/native/codex/auth.json").write_bytes(b"external")

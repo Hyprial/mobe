@@ -53,8 +53,8 @@ def test_import_time_survives_read_reuse_and_changes_only_after_replacement(prov
     assert _record(app, harness)["importedAt"] == 1000
     _login(app, harness, names, b"test-only-replacement", force=True)
     assert _record(app, harness)["importedAt"] == 2000
-    app.handle("agent.provider.logout", {"actor": ACTOR, "provider": harness})
-    assert all(not _target(app, harness, name).exists() for name in names)
+    for name in names:
+        _target(app, harness, name).unlink()
     at[0] = 3000
     _login(app, harness, names)
     assert _record(app, harness)["importedAt"] == 3000

@@ -130,7 +130,7 @@ org 线已经完成，需要 cherry-pick 对方的 org 相关 fixture 替换掉�
 | 偏好设置 | `config set` | v1 |
 | 身份 profile | `profile list`、`profile show`、`profile use`、`profile create` | v1 |
 | 用户与设备绑定 | `user list`、`user bind`、`user unbind`、`user whois`、`user add`、`user show`、`user bindings audit`、`user bindings withdraw`、`user bindings publish` | v1 |
-| 模型服务凭据 | `agent provider login`、`agent provider default`、`agent provider logout`、`agent provider grant-key` | v1 |
+| 模型服务凭据 | `agent provider login`、`agent provider default` | v1 |
 | daemon 生命周期 | `daemon status`、`daemon start`、`daemon run`、`daemon stop`、`daemon restart`、`daemon service status`、`daemon service install`、`daemon service uninstall` | v1（安装/卸载可只给本机引导） |
 | daemon 升级 | `daemon upgrade`（组）、`daemon upgrade status`、`daemon upgrade apply` | v1 |
 | 诊断与日志 | `doctor`、`log` | v1 |
@@ -145,7 +145,7 @@ org 线已经完成，需要 cherry-pick 对方的 org 相关 fixture 替换掉�
 | Agent 运行管理 | `agent start`、`agent stop`、`agent unblock`、`agent restore`、`agent readiness` | v1（状态可判，动作按接线进度） |
 | Agent 删除 | `agent destroy` | 未接：无 MethodSpec/HTTP，按钮禁用并显示原因 |
 | 能力授权 | `agent grant`、`agent grants` | CLI 管理：无 MethodSpec/HTTP，GUI 不展示 |
-| Agent 服务秘钥 | `agent secret set`、`agent secret rotate`、`agent secret remove`、`agent secret history`、`agent secret provider-write`、`agent secret grant`、`agent secret ls`、`agent secret list`、`agent secret revoke` | v1（`ls`/`list` 只读优先） |
+| Agent 服务秘钥 | `agent secret set`、`agent secret rotate`、`agent secret remove`、`agent secret history`、`agent secret grant`、`agent secret ls`、`agent secret list`、`agent secret revoke` | v1（`ls`/`list` 只读优先） |
 | Agent 主机与迁移 | `agent home census`、`agent home migrate preflight`、`agent home migrate execute`、`agent home migrate rollback` | 后续：home/migrate 属多机运维，v1 只显示 owner · host 事实；home 准备由受管 `agent start --headless` 完成 |
 | harness 能力 | `agent tiers`（组）、`agent tiers probe` | 后续：创建表单先固定已验证 harness |
 | 高级配置 | `agent config rebind` | 后续：CLI 运维入口，GUI v1 无页面 |

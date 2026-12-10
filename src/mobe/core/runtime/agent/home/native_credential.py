@@ -182,43 +182,6 @@ def read_native_credential_set(agent_home: Path, harness: str) -> list[tuple[str
     return documents
 
 
-@serialized
-def remove_native_credentials(
-    agent_home: Path, harness: str, *, import_record: NativeImportRecord | None = None,
-) -> dict[str, object]:
-    """Delete the credential files ``harness`` reads; report which existed."""
-
-    allowed = _allowed(harness)
-    root = native_secrets_root(agent_home, harness)
-    directory = _open_private_chain(Path(agent_home), harness, create=False)
-    removed: list[str] = []
-    absent: list[str] = []
-    try:
-        if import_record is not None:
-            import_record.clear(harness)
-        if directory is None:
-            absent = [str(root / name) for name in sorted(allowed)]
-            return {"provider": harness, "removed": removed, "absent": absent}
-        for name in sorted(allowed):
-            _unlink_quietly(name + _STAGING_SUFFIX, directory)
-            _unlink_quietly(name + _PREVIOUS_SUFFIX, directory)
-            metadata = _lstat_at(name, directory)
-            if metadata is None:
-                absent.append(str(root / name))
-            else:
-                if stat.S_ISDIR(metadata.st_mode) and not stat.S_ISLNK(metadata.st_mode) and manysys.path_is_reparse(metadata):
-                    manysys.unlink_directory_link(directory / name)
-                else:
-                    (directory / name).unlink()
-                removed.append(str(root / name))
-    except OSError as error:
-        raise NativeCredentialError(
-            ipc_errors.DAEMON_ERROR,
-            f"cannot remove credentials under {root}: {error.strerror}",
-        ) from error
-    return {"provider": harness, "removed": removed, "absent": absent}
-
-
 def _allowed(harness: str) -> frozenset[str]:
     allowed = NATIVE_CREDENTIAL_FILES.get(harness)
     if allowed is None:
