@@ -490,7 +490,7 @@ def _catalog_methods(raw: Any) -> tuple[SessionMethod, ...]:
         ):
             raise _mismatch("a daemon catalog method is incomplete")
         deadline = method.get("timeoutSeconds")
-        if deadline is not None and (type(deadline) is not int or not 1 <= deadline <= 120):
+        if "timeoutSeconds" in method and (type(deadline) is not int or not 1 <= deadline <= 120):
             raise _mismatch("a daemon catalog method declares an invalid timeoutSeconds")
         methods.append(SessionMethod(method["name"], method["mutates"], method["callable"], method["state"], deadline))
     return tuple(methods)
