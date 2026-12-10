@@ -10,6 +10,37 @@ All notable changes to mobe are documented here.
 > 单版本详细发布说明归档于 [docs/notes/changelog/](docs/notes/changelog/)
 > （如 [CHANGELOG-v0.4.2.dev7.md](docs/notes/changelog/CHANGELOG-v0.4.2.dev7.md)）。
 
+## [0.5.6] - 2026-12-11
+
+### Added
+
+- 组织请求信箱（#547，KP-367、KP-368、KP-369）：支持成员通过公开组织地址向权威设备申请加入组织（地址只含公开信息，不含 PSK 或传输密钥）；新增 daemon 方法 `org.address`、`org.request_policy.set`、`org.request`，`org.network` 新增 `acceptRequests` 映射，新增错误码 `ORG_REQUEST_OWNER_UNSUPPORTED`；sidecar 新增 `mailbox-seal` / `mailbox-open` 与 `invite-create` 可选 `boundOwner`/`boundSubject`/`boundClientPublic` 字段；CLI 新增 `mobe org address`、`mobe org request`、`mobe org request-policy set --accept|--closed`；请求端持久保存恢复与已加入记录以支持跨重启与超时后重放（重做后 GUI 的地址、开关与申请界面另行跟进）。
+- 通讯录与组织邀请能力（#569）：新增通讯录共享目录与 `identity.users.add` 本机用户登记（#560、#563），以及不需要对方账号的组织邀请入口（#556）；`agent.cell.update` 声明 `responsibility` 参数（1–500 字符字符串，#482）。
+
+### Changed
+
+- GUI 替换为重做后的原型（#569，含新外壳、侧栏、主题、头像与路由 #486/#499/#504，组织入口与管理 #532，Agent 创建/编辑与模型绑定 #541/#558/#562/#566/#567，统一会话视图 #557/#561，通讯录 #560/#563，设备与设置 #508/#509，动态与通知界面 #507）；为新界面在请求目录中声明但尚未实现的方法调用返回 `METHOD_NOT_FOUND`（`data.reason=DECLARED_ONLY`，#482）。
+- 〔待定 #575〕 调用期限改由方法声明 `timeoutSeconds`（1–120 秒整数，OpenAPI 导出 `x-mobe-timeout-seconds`）决定，替换固定 15 秒上限：`request_http` 使用 `min(timeoutSeconds, 120)`，GUI 会话 host 使用 `timeoutSeconds + 5` 秒，生成客户端使用 `(timeoutSeconds + 10) * 1000` 毫秒；未声明方法保持原默认期限；`org.join` 声明 60 秒（`org.request` 随后续补声明）。
+- 〔待定 #578〕 IPC 客户端的 tty viewer 会话上限改为可通过 `MOBE_TTY_VIEWER_MAX_SECONDS` 配置（未设保持默认 28800 秒，`0` 表示不设期限，非法或负值回退默认）。
+- E2E 文档：记录共享 staging 测试账号与 IMAP 凭据说明（#587）。
+
+### Fixed
+
+- user-key 签发方的多行 challenge（以 `\n` 分隔）不再被 `IssuerClient.challenge` 误判为 `ISSUER_RESPONSE_INVALID`，其余控制字符与孤立代理项继续拒绝（#583）。
+- 安装态 GUI 验收脚本 `scripts/verify/verify_installed_gui.py` 的落地页选择器更新为 `section.chat-view[data-page="chat"]`，对齐 #569 新壳已登录会话视图并避免误命中未登录页（#588）。
+- 〔待定 #586〕 onboarding 绑定 user-key 成功时 `ensure_login_binding` 直接产出 `code: null`（不再产出空串），三条完成投影统一传递 `str | None`，对齐 `auth.operation.get` 结果 schema。
+- 〔待定 自动升级〕自动升级与安装走同一 wheel 通道（读取对应 track 的 R2 清单、校验 SHA-256 后重装）、继承安装时的 track、PyPI 安装真正执行升级、移除 Forgejo 来源。
+
+### Removed
+
+- GUI 退役旧 Agent 列表、详情、表单及逐 Agent 凭据页签，Key 改在设备页管理（#569 / #564）。
+- 〔待定 #589〕 退役 10 个旧 daemon 请求方法：`agent.provider.auth.list`、`message.history`（替代方法 `conversations.history`）、`agent.secret.provider-configure`、`agent.secret.provider-test`、`org.execute`（`org.join` 别名）、`onboarding.firstRun.begin`、`onboarding.firstRun.bind`、`onboarding.firstRun.cancel`、`onboarding.firstRun.confirm`、`onboarding.firstRun.skip`；保留 `onboarding.initialize`、`onboarding.device.ensure` 与 `onboarding.status` 的 `firstRun`/`firstRunAttempt` 字段。
+- 〔待定 #590〕 退役 5 个旧 provider-key 请求方法（`agent.provider.logout`、`agent.provider.allow`、`agent.provider.revoke`、`agent.provider.status`、`agent.secret.provider-write`）与 6 个 CLI 命令（`mobe agent provider grant-key`、`mobe agent provider allow`、`mobe agent provider revoke`、`mobe agent provider status`、`mobe agent provider logout`、`mobe agent secret provider-write`）；保留 `agent.provider.default`、`agent.provider.login` 与顶层 `mobe provider`。
+
+### Upgrade notes
+
+- 〔待定 #589、#590〕 已退役的旧请求方法现在返回 `METHOD_NOT_FOUND`，调用方改用替代方法（例如 `message.history` 改用 `conversations.history`，`org.execute` 改用 `org.join`）；已删除的 6 个 CLI 命令不再可用。
+
 ## [0.5.5.6] - 2026-12-10
 
 ### Added
