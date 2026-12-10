@@ -11,7 +11,7 @@
   - CLI provider-key 一族（`agent.provider.allow/revoke/status` + `agent.secret.provider-write`）不在本轮，随 provider-magpie 退役另立项。
   - 删除 PR 等 `#569` 合并且 0.5.6 发布后再开。
 
-本文只盘点，不删除任何方法。D1–D4 是已批准的删除任务；D5/D6 是记录项，不是本轮删除授权。
+本文只盘点，不删除任何方法。D1–D3 已批准；D4 另立项；D5/D6 是记录项，不是本轮删除授权。
 
 ## 基线与口径
 
