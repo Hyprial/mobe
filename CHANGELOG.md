@@ -14,8 +14,9 @@ All notable changes to mobe are documented here.
 
 ### Added
 
-- 组织请求信箱（#547，KP-367、KP-368、KP-369）：支持成员通过公开组织地址向权威设备申请加入组织（地址只含公开信息，不含 PSK 或传输密钥）；新增 daemon 方法 `org.address`、`org.request_policy.set`、`org.request`，`org.network` 新增 `acceptRequests` 映射，新增错误码 `ORG_REQUEST_OWNER_UNSUPPORTED`；sidecar 新增 `mailbox-seal` / `mailbox-open` 与 `invite-create` 可选 `boundOwner`/`boundSubject`/`boundClientPublic` 字段；CLI 新增 `mobe org address`、`mobe org request`、`mobe org request-policy set --accept|--closed`；请求端持久保存恢复与已加入记录以支持跨重启与超时后重放（重做后 GUI 的地址、开关与申请界面另行跟进）。
+- 组织请求信箱（#547，KP-367、KP-368、KP-369）：支持成员通过公开组织地址向权威设备申请加入组织（地址只含公开信息，不含 PSK 或传输密钥）；新增 daemon 方法 `org.address`、`org.request_policy.set`、`org.request`，`org.network` 新增 `acceptRequests` 映射，新增错误码 `ORG_REQUEST_OWNER_UNSUPPORTED`；sidecar 新增 `mailbox-seal` / `mailbox-open` 与 `invite-create` 可选 `boundOwner`/`boundSubject`/`boundClientPublic` 字段；CLI 新增 `mobe org address`、`mobe org request`、`mobe org request-policy set --accept|--closed`；请求端持久保存恢复与已加入记录以支持跨重启与超时后重放（重做后 GUI 的地址、开关与申请界面见 #591）。
 - 通讯录与组织邀请能力（#569）：新增通讯录共享目录与 `identity.users.add` 本机用户登记（#560、#563），以及不需要对方账号的组织邀请入口（#556）；`agent.cell.update` 声明 `responsibility` 参数（1–500 字符字符串，#482）。
+- 〔待定 #591〕 GUI 共享组织页恢复申请加入组织：管理页「基础信息」在有邀请权限时显示组织地址（可复制）与「接受申请」开关（经 `org.request_policy.set` 写入并回显）；「加入或创建组织」对话框新增「申请加入」页签，`REQUEST_PENDING` 显示倒计时，`ORG_REQUESTS_CLOSED` 显示说明且不提供重试，结果未知时保留地址并提供「再次查询」；`mobe gui` 与 `mobe gui dev` 复用同一实现。
 
 ### Changed
 
@@ -29,15 +30,18 @@ All notable changes to mobe are documented here.
 - `mobe logout` 向 issuer 撤销 refresh token 的总期限（覆盖锁等待、discovery 与撤销请求）由 3 秒改为与登录侧相同的 30 秒；此前离 issuer 较远时撤销会超时，回执为 `issuerRevocation: unreachable`，本地凭据已删除而服务端 refresh token 留到过期（#592）。
 - 安装态 GUI 验收脚本 `scripts/verify/verify_installed_gui.py` 的落地页选择器更新为 `section.chat-view[data-page="chat"]`，对齐 #569 新壳已登录会话视图并避免误命中未登录页（#588）。
 - user-key 绑定成功时 `mobe login` 不再以 `DAEMON_ERROR` 退出：`ensure_login_binding` 成功时直接产出 `code: null`（此前产出空串，不符合 `auth.operation.get` 结果 schema 对 `device.userKey.code`「非空字符串或 `null`」的要求），三条完成投影统一传递 `str | None`（#586）。
+- 〔待定 #594〕 GUI 会话 host 读取 daemon 方法目录时，显式的 `timeoutSeconds: null` 不再被当作未声明而沿用默认期限，改为以 `UPSTREAM_CONTRACT_MISMATCH` 拒绝；字段缺失仍用默认期限，给出的值须为 1–120 的整数。
 - 〔待定 #595〕 脚本安装（install.sh / install.ps1）不再被当作本地安装源而报 `UPGRADE_LOCAL_SOURCE`（KP-426）：手动升级与定时升级沿用安装时选定的轨道，从该轨道的 `SHA256SUMS` 选出本平台唯一的 wheel，校验 SHA-256 后交给 uv 安装并原子更新安装回执；`mobe config set updateTrack` 可切换轨道，向低版本切轨需显式 `--allow-downgrade`；定时升级默认开启，安装后在没有打开的 turn 与排队消息时才自动重启（交互式 Claude 成员的进行中回合不在判断内，见 KP-427）。开发者安装（PyPI 索引、git、本地 checkout 或 wheel）由自己的包管理器升级，`mobe daemon upgrade` 只返回提示（KP-253）。
 
 ### Removed
 
 - GUI 退役旧 Agent 列表、详情、表单及逐 Agent 凭据页签，Key 改在设备页管理（#569 / #564）。
+- 〔待定 #589〕 退役 10 个旧 daemon 请求方法：`agent.provider.auth.list`、`message.history`（替代方法 `conversations.history`）、`agent.secret.provider-configure`、`agent.secret.provider-test`、`org.execute`（`org.join` 别名）、`onboarding.firstRun.begin`、`onboarding.firstRun.bind`、`onboarding.firstRun.cancel`、`onboarding.firstRun.confirm`、`onboarding.firstRun.skip`；保留 `onboarding.initialize`、`onboarding.device.ensure` 与 `onboarding.status` 的 `firstRun`/`firstRunAttempt` 字段。
 - 〔待定 #595〕 `mobe daemon upgrade` 退役 Git 标签升级路径：删除 `--tag`、`--source`、`--ref` 选项与 `lsRemoteTimeoutSeconds` 配置项，`daemon upgrade status` 不再报告 `dependencyLock`。
 
 ### Upgrade notes
 
+- 〔待定 #589〕 已退役的 10 个旧请求方法现在返回 `METHOD_NOT_FOUND`，调用方改用替代方法（例如 `message.history` 改用 `conversations.history`，`org.execute` 改用 `org.join`）。
 - 〔待定 #595〕 0.5.5.6 及更早版本的脚本安装用户，需要按原轨道（`MOBE_TRACK`）重跑一次安装脚本；之后手动升级与定时升级才会沿用该轨道。
 
 ## [0.5.5.6] - 2026-12-10
