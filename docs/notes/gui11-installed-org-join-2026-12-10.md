@@ -24,8 +24,22 @@
 
 23:57 正式候选复测中，测试脚本观察到同一回跳，随后在同一浏览器重新打开原设备页。加入者成功批准。本条记录覆盖临时办法；修复部署后须关闭脚本的自动重开，用新的设备请求验证用户可以自然回到设备页。
 
-认证线确认成功回跳使用了登录页自身的地址。pi-betterauth 负责修订、合并与部署协调，cc-betterauth-review 为首审人。交接时修复尚未合并或部署。[认证调查 #29](https://code.hyprial.com/Infrastructure/hyprial-betterauth/issues/29) · [修复 PR #30](https://code.hyprial.com/Infrastructure/hyprial-betterauth/pulls/30)
+认证线确认成功回跳使用了登录页自身的地址。pi-betterauth 负责修订、合并与部署协调，cc-betterauth-review 为首审人。交接时修复尚未合并或部署。认证仓的调查单为 #29，修复 PR 为 #30，链接见本测试 PR 正文。
 
 ### 微信登录在二维码前出错
 
-12-10 22:59，加入者从 staging 设备页选微信。`open.weixin.qq.com/connect/qrconnect` 在二维码显示前拒绝回调域，操作者尚未扫码。认证线核对同一微信应用下生产回调正常，staging 回调域 `auth-staging.hyprial.com.cn` 未在微信开放平台白名单。此渠道为 BLOCKED；平台配置完成后，须复测出现二维码、登录返回设备页、批准后本地绑定。加入者可用另一个获准的 staging 身份继续验证组织流程。[微信配置工单 #31](https://code.hyprial.com/Infrastructure/hyprial-betterauth/issues/31)
+12-10 22:59，加入者从 staging 设备页选微信。`open.weixin.qq.com/connect/qrconnect` 在二维码显示前拒绝回调域，操作者尚未扫码。认证线核对同一微信应用下生产回调正常，staging 回调域 未在微信开放平台白名单。此渠道为 BLOCKED；平台配置完成后，须复测出现二维码、登录返回设备页、批准后本地绑定。加入者可用另一个获准的 staging 身份继续验证组织流程。认证仓配置工单为 #31，链接见本测试 PR 正文。
+
+
+## 12-11 00:01 正式候选包复核
+
+加入者批准后在原 GUI 看到了匹配的本机账号，进入聊天页并重载；重载后仍为同一 staging 主体。该席使用了上一节记录的 GitHub 临时办法。同时读取两个已登录 home，确认 issuer 相同、userId 均非空且不同。
+
+| 正式候选包操作 | 观察结果 |
+|---|---|
+| 用隔离网络创建测试组织并生成邀请 | 组织创建 HTTP 200，生成邀请返回 HTTP 500、`MEMBERSHIP_NOT_INITIALIZED`，GUI 明示组织网络尚未就绪。此项确认缺少组织网络时的呈现。 |
+| 保留两份绑定，切换 E2E-025 回环拓扑 | wheel 自带协议 v7 的 sidecar 连接 ops 提供的 labrelay；两个 daemon 均检验本地端点、sidecar 地址和已认证状态。 |
+| 原组织初始化网络，GUI 生成邀请并接受 | 初始化 HTTP 200，空间与原组织相符；邀请者生成邀请返回 HTTP 200；加入者接受返回 HTTP 200。 |
+| 双端重载成员页，另经隔离 IPC 独立读回 | 两边均看到选中的同一组织与两人；两份 `org.list` 都含该组织，两份 `orgfs.members` 都精确包含两个测试成员。 |
+
+正式候选 nightly 的 GUI11 入组验收通过。#604 为该卡实施 PR，评审、CI 与合并状态单独跟踪。两个社交登录问题继续由认证线处理；GitHub 的自然回跳须待修复部署后单验。
