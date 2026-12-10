@@ -6,7 +6,7 @@ import pytest
 
 from scripts.verify import gui_wiring_acceptance as matrix
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[4]
 
 
 def test_matrix_has_the_six_flows_and_expected_states() -> None:
