@@ -6,7 +6,9 @@ public JWKS; the action returns only signed binding/revocation documents.
 """
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable, Mapping
+import hashlib
 import logging
 from pathlib import Path
 import time
@@ -16,7 +18,7 @@ from mobe.core.app.identity.jwks import load_keys
 from mobe.core.app.user_key.login_key import ensure_login_user_key
 from mobe.identity import HttpTransport, IdentityCredentialPort
 
-from .client import IssuerClient
+from .client import IssuerClient, IssuerError
 from .login import ensure_login_user_key_and_binding
 
 _LOG = logging.getLogger(__name__)
@@ -24,6 +26,16 @@ _LOG = logging.getLogger(__name__)
 
 def _fallback(reason: object) -> None:
     _LOG.warning("user-key binding fallback: %s", type(reason).__name__)
+
+
+def _key_id(public_key: str) -> str:
+    try:
+        raw = base64.b64decode(public_key, validate=True)
+    except (ValueError, TypeError):
+        raise IssuerError("ISSUER_RESPONSE_INVALID") from None
+    if len(raw) != 32:
+        raise IssuerError("ISSUER_RESPONSE_INVALID")
+    return "ed25519:" + hashlib.sha256(raw).hexdigest()[:32]
 
 
 def user_key_binding(
@@ -51,7 +63,19 @@ def user_key_binding(
                    get_json: Callable[[str], Any]) -> Mapping[str, Any]:
             keys_holder["keys"] = load_keys(issuer, get_json)
             client = IssuerClient(issuer=issuer, post_json=post_json)
-            challenge = client.challenge(device_uid=device_uid, public_key=public_key)
+            try:
+                challenge = client.challenge(device_uid=device_uid, public_key=public_key)
+            except IssuerError as challenge_error:
+                try:
+                    lookup = client.lookup(subject=subject, key_id=_key_id(public_key))
+                except IssuerError:
+                    raise challenge_error from None
+                if lookup["binding"] is None:
+                    return {
+                        "binding": None,
+                        "revocations": lookup["revocations"],
+                    }
+                raise challenge_error from None
             binding = client.bind(
                 challenge_id=challenge["challengeId"],
                 proof=sign(challenge["challenge"]),

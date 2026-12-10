@@ -222,3 +222,36 @@ def test_bootstrap_gateway_passes_the_identity_lock_to_the_binding_step(
         lock.close()
 
     assert result["state"] == "bound"
+
+
+class _RevokedIdentity:
+    def with_access_token(self, home, *, issuer, client_id, transport, action, timeout, lock_held=False):
+        def post_json(url, document):
+            if url.endswith("/challenge"):
+                return 403, {"code": "KEY_REVOKED"}
+            if url.endswith("/lookup"):
+                return 200, {"binding": None, "revocations": "revocations-token"}
+            raise AssertionError(url)
+
+        return action(post_json, lambda url: {})
+
+
+def test_user_key_binding_fetches_revocations_when_challenge_is_revoked(monkeypatch):
+    monkeypatch.setattr(bridge, "load_keys", lambda issuer, get_json: {"kid": "key"})
+    identity = _RevokedIdentity()
+    issue, _keys = user_key_binding(
+        identity,
+        home=SimpleNamespace(),
+        issuer="https://issuer.example",
+        client_id="mobe",
+        transport=SimpleNamespace(),
+    )
+
+    result = issue(
+        device_uid="device-1",
+        public_key=base64.b64encode(b"x" * 32).decode(),
+        subject="subject-1",
+        sign=lambda challenge: "proof",
+    )
+
+    assert result == {"binding": None, "revocations": "revocations-token"}
