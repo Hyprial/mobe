@@ -53,10 +53,10 @@
 |---|---|---|---|
 | SLOT 1 / #1 | GUI01a playwright-cache | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b`（2026-12-09） |
 | SLOT 2 / #2 | GUI02 stable UID | #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` |
-| SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | **Ready**；wheel PASS + 复审 APPROVE；CI attempt4 全绿；已留言“可以合并” |
+| SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | **MERGED** `a995cddc1152255bf9706ed851dc509d51f45a27` |
 | 队列 #4 | GUI06a legacy 审计 | #554 | **WIP PR**；APPROVE + CI 全绿 @ `9ac912bc`；已转 WIP 请人审核；删除需 owner 覆盖 01 |
 | 队列 #5 | GUI06b legacy 删除 1–3 个 | 待开 | 审计获批后 |
-| 队列 #6 | GUI01b contract drift | #579 | Draft；已送复审 @ `4d4b6723` |
+| 队列 #6 | GUI01b contract drift | #579 | **MERGED** `7615e9ab31bd03ede30a2bc6caaa46771d7bcd4a` |
 | 队列 #7 | GUI04a ACC harness | #580 | Draft；已送复审 @ `07445d67` |
 | 队列 #8 | GUI07 GUI unit CI | 待开 | 等前序清零 |
 
@@ -137,9 +137,9 @@
 |---|---|---|
 | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b` | 已回填 merge SHA；PR 留言/CI/评审均已记录 |
 | #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` | 已回填 merge SHA |
-| #552 | **Ready**；wheel PASS（first-run）+ 复审 APPROVE @ `8a787b04`；CI attempt4 全绿 | 已留言“可以合并”；等 owner 批量合并 |
+| #552 | **MERGED** `a995cddc1152255bf9706ed851dc509d51f45a27` | 已回填 merge SHA |
 | #554 | **WIP PR**；APPROVE + CI 全绿 @ `9ac912bc` | 已转 WIP 请人审核；删除范围待 owner 批准 |
-| #579 | **Ready**；APPROVE + CI 全绿 @ `4d4b6723` | 已留言“可以合并”；槽位空出 |
+| #579 | **MERGED** `7615e9ab31bd03ede30a2bc6caaa46771d7bcd4a` | 已回填 merge SHA |
 | #580 | **Draft（WIP）**；ACC-1..6 矩阵，已送复审 @ `07445d67` | 评审 APPROVE 后跑 CI；绿后留言“可以合并”，再转 Ready |
 | #536 | 本 WIP doc，Draft；static 过，pytest 部分 pending | 本文更新；owner review |
 
