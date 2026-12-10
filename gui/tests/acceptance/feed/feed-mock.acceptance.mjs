@@ -22,6 +22,10 @@
  * - Landing on a share link is not driven here: no product control navigates with `shareLink` until P1's
  *   message reference opens it, so that leg reports NOT_RUN and the controller tests cover its outcomes.
  * - Screenshots go to MOBE_FEED_EVIDENCE_DIR when it is set.
+ * - TST-4 (2026-12-10): the device page keeps a hidden shell 「返回」 next to its
+ *   visible 「返回设备页」. `toSidebar` waits for the visible `.ui-shell-back` to
+ *   mount, then falls back to any visible `.app-main` back control; a role/name
+ *   locator alone could resolve the hidden button and time out.
  */
 
 import assert from 'node:assert/strict';
@@ -65,10 +69,25 @@ async function snap(page, name) {
   await page.screenshot({ path: join(directory, `${name}.png`), fullPage: true });
 }
 
+async function visibleBack(page) {
+  const shellBack = page.locator('.app-main .ui-shell-back:visible').first();
+  await shellBack.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => {});
+  if (await shellBack.count() > 0) {
+    const label = await shellBack.getAttribute('aria-label');
+    if (label !== null && BACK.test(label)) return { back: shellBack, label };
+  }
+  const candidates = page.locator('.app-main button[aria-label]:visible');
+  for (let index = 0; index < await candidates.count(); index += 1) {
+    const candidate = candidates.nth(index);
+    const label = await candidate.getAttribute('aria-label');
+    if (label !== null && BACK.test(label)) return { back: candidate, label };
+  }
+  throw new Error('no visible back control in .app-main');
+}
+
 async function toSidebar(page) {
   for (let level = 0; level < 3 && !(await sidebar(page).isVisible()); level += 1) {
-    const back = page.locator('.app-main').getByRole('button', { name: BACK }).filter({ visible: true }).first();
-    const label = await back.getAttribute('aria-label');
+    const { back, label } = await visibleBack(page);
     await back.click();
     const same = page.locator('.app-main').getByRole('button', { name: label, exact: true }).filter({ visible: true });
     await waitFor(async () => (await sidebar(page).isVisible()) || (await same.count()) === 0, `left the page behind ${label}`, 10_000);
