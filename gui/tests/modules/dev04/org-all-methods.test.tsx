@@ -24,7 +24,6 @@ const SPACE = 'space-x';
 // Opaque base64 version as the real daemon emits it; parseInt would collapse
 // it to 0, so this catches accidental numeric comparison in the adapter.
 const V3 = 'dGVzdC12ZXJzaW9uLTM=';
-const V4 = 'dGVzdC12ZXJzaW9uLTQ=';
 
 const node = (version: string) => ({
   node_id: 'n1',
@@ -42,22 +41,6 @@ const node = (version: string) => ({
   space_id: SPACE,
   uri: 'orgfs:owner:space-x:n1',
   version,
-});
-
-const trashNode = (
-  version: string,
-  nodeId: string,
-  path: string,
-  kind: 'dir' | 'doc',
-) => ({
-  ...node(version),
-  node_id: nodeId,
-  path,
-  name: path.split('/').at(-1) ?? path,
-  kind,
-  deleted: true,
-  doc_id: kind === 'doc' ? `doc-${nodeId}` : null,
-  uri: `orgfs:owner:space-x:${nodeId}`,
 });
 
 const REMOVAL = (confirmed: boolean) => ({
@@ -332,151 +315,12 @@ describe('org all-method gateway', () => {
     expect(confirmations).toBe(2);
   });
 
-  it('maps repair preview and apply to org.repair', async () => {
-    const port = fakePort({
-      'org.repair': (params: Record<string, unknown>) =>
-        params.apply === true
-          ? { apply: true, candidates: [], repaired: [] }
-          : {
-              apply: false,
-              candidates: [
-                { org: ORG, reason: 'missing-space', repairable: true, spaceId: SPACE },
-              ],
-              repaired: [],
-            },
-    });
-    const gateway = gatewayFor(port);
-    await expect(gateway.previewRepair(ORG)).resolves.toEqual({
-      kind: 'ok',
-      value: [{ org: ORG, reason: 'missing-space', repairable: true }],
-    });
-    // The daemon repaired nothing (repaired=[]); the gateway must preserve
-    // that result instead of reporting a blanket success.
-    await expect(gateway.repairOrg(ORG)).resolves.toEqual({ kind: 'ok', value: [] });
-    expect(port.calls.filter((call) => call.method === 'org.repair')).toEqual([
-      { method: 'org.repair', params: { apply: false, org: ORG } },
-      { method: 'org.repair', params: { apply: true, org: ORG } },
-    ]);
-  });
-
-  it('publishes local records for retryMachine and refreshes', async () => {
-    const port = fakePort({
-      'org.publish': { published: true, orgfsPublished: true },
-    });
-    const gateway = gatewayFor(port);
-    await expect(gateway.retryMachine(ORG, 'dev-1')).resolves.toEqual({
-      kind: 'ok',
-      value: undefined,
-    });
-    expect(port.calls.map((call) => call.method)[0]).toBe('org.publish');
-    expect(port.calls.some((call) => call.method === 'org.list')).toBe(true);
-  });
-
-  it('loads text content with the file listing and binds the opaque version', async () => {
+  it('lists files without requesting content or trash', async () => {
     const port = fakePort({});
     const { gateway, store } = storeAndGateway(port);
     await expect(gateway.refresh(ORG)).resolves.toMatchObject({ kind: 'ok' });
-    expect(store.get().details[ORG]?.files[SPACE]?.[0]).toMatchObject({
-      path: 'a.md',
-      content: 'hello',
-      version: 0,
-      versionKey: V3,
-    });
-  });
-
-  it('saves with the exact opaque version bound to the loaded content', async () => {
-    const port = fakePort({
-      'orgfs.write': { ...node(V4), deleted: false },
-    });
-    const gateway = gatewayFor(port);
-    await gateway.refresh(ORG);
-    await expect(gateway.saveFile(ORG, SPACE, 'a.md', 'hello', 0, V3)).resolves.toEqual({
-      kind: 'ok',
-      value: { version: 0, versionKey: V4 },
-    });
-    expect(port.calls).toContainEqual({
-      method: 'orgfs.write',
-      params: { spaceId: SPACE, path: 'a.md', text: 'hello', baseVersion: V3 },
-    });
-  });
-
-  it('refuses a save whose opaque version no longer matches the content', async () => {
-    const port = fakePort({});
-    const gateway = gatewayFor(port);
-    await gateway.refresh(ORG);
-    await expect(gateway.saveFile(ORG, SPACE, 'a.md', 'hello', 0, V4)).resolves.toMatchObject({
-      kind: 'failed',
-      code: 'ORG_VERSION_STALE',
-    });
-    expect(port.calls.some((call) => call.method === 'orgfs.write')).toBe(false);
-  });
-
-  it('creates a new file with createOnly so an existing body is never cleared', async () => {
-    const port = fakePort({
-      'orgfs.write': (params: Record<string, unknown>) => {
-        expect(params).toMatchObject({ createOnly: true, text: '' });
-        return { ...node(V4), deleted: false };
-      },
-    });
-    const gateway = gatewayFor(port);
-    await expect(gateway.createEntry(ORG, SPACE, 'new.md', 'file')).resolves.toEqual({
-      kind: 'ok',
-      value: undefined,
-    });
-    expect(port.calls).toContainEqual({
-      method: 'orgfs.write',
-      params: { spaceId: SPACE, path: 'new.md', text: '', createOnly: true },
-    });
-  });
-
-  it('restores a trash file by node only, without stat or a version', async () => {
-    const version = 'dGVzdC12ZXJzaW9uLTc=';
-    const port = fakePort({
-      'orgfs.trash': { nodes: [{ ...node(version), deleted: true }] },
-      'orgfs.restore': node('dGVzdC12ZXJzaW9uLTg='),
-    });
-    const { gateway } = storeAndGateway(port);
-    await gateway.refresh(ORG);
-    await expect(gateway.restoreEntry(ORG, SPACE, 'n1')).resolves.toEqual({
-      kind: 'ok',
-      value: undefined,
-    });
-    expect(port.calls.some((call) => call.method === 'orgfs.stat')).toBe(false);
-    expect(port.calls.filter((call) => call.method === 'orgfs.restore')).toEqual([
-      { method: 'orgfs.restore', params: { spaceId: SPACE, node: 'id:n1' } },
-    ]);
-  });
-
-  it('restores a folder with one orgfs.restore of the folder node; the daemon picks the children', async () => {
-    const post = 'post-delete';
-    const folder = trashNode(post, 'd1', 'dir', 'dir');
-    const child = trashNode(post, 'c1', 'dir/keep.md', 'doc');
-    const earlier = trashNode('earlier-delete', 'e1', 'dir/early.md', 'doc');
-    const port = fakePort({
-      'orgfs.trash': { nodes: [folder, child, earlier] },
-      'orgfs.restore': { ...folder, deleted: false, version: 'after-restore' },
-    });
-    const { gateway } = storeAndGateway(port);
-    await gateway.refresh(ORG);
-    await expect(gateway.restoreEntry(ORG, SPACE, 'd1')).resolves.toEqual({
-      kind: 'ok',
-      value: undefined,
-    });
-    expect(port.calls.some((call) => call.method === 'orgfs.stat')).toBe(false);
-    expect(port.calls.filter((call) => call.method === 'orgfs.restore')).toEqual([
-      { method: 'orgfs.restore', params: { spaceId: SPACE, node: 'id:d1' } },
-    ]);
-  });
-
-  it('does not call orgfs.restore for a trash id it has not listed', async () => {
-    const port = fakePort({});
-    const { gateway } = storeAndGateway(port);
-    await gateway.refresh(ORG);
-    await expect(gateway.restoreEntry(ORG, SPACE, 'gone')).resolves.toMatchObject({
-      kind: 'failed',
-      code: 'ORG_TRASH_UNKNOWN',
-    });
-    expect(port.calls.some((call) => call.method === 'orgfs.restore')).toBe(false);
+    expect(store.get().details[ORG]?.files[SPACE]?.[0]).toMatchObject({ path: 'a.md', version: 0 });
+    expect(port.calls.filter(({ method }) => method === 'orgfs.read' || method === 'orgfs.trash')).toEqual([]);
   });
 
   it('does not turn a failed file listing into an empty space', async () => {
@@ -573,14 +417,6 @@ describe('org all-method gateway', () => {
     releaseOld(networkFor(BETA, 'dev-beta-old'));
     await stale;
     expect(store.get().details[BETA]?.machines?.[0].id).toBe('dev-beta-new');
-  });
-
-  it('rejects a repaired entry without publish fields', async () => {
-    const port = fakePort({
-      'org.repair': { apply: true, candidates: [], repaired: [{ org: ORG }] },
-    });
-    const gateway = gatewayFor(port);
-    await expect(gateway.repairOrg(ORG)).resolves.toMatchObject({ kind: 'failed' });
   });
 
   it('keeps the machine list unknown when org.network fails', async () => {

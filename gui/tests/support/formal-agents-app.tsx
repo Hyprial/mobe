@@ -6,6 +6,10 @@
  *   before dispatch, exactly as the real host does.
  * - Handlers answer only the reads and writes the Agent surfaces use; an
  *   unexpected method fails the test instead of returning invented data.
+ * - Retired surfaces (GUI rework F-d1, 2026-12-08): the credential methods
+ *   (provider Auth inventory, provider list, secret grant, provider login and
+ *   logout) left the served catalog with the shared credentials capability
+ *   and the start-page entry (ruling Q2 = A).
  */
 import { render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -19,15 +23,14 @@ export interface FormalCall {
 }
 
 const READS = [
-  'onboarding.status', 'org.list', 'message.query', 'message.history', 'targets', 'hosts',
+  'onboarding.status', 'org.list', 'message.query', 'targets', 'hosts',
   'top.snapshot', 'agent.list', 'agent.provider.default',
-  'agent.provider.auth.list', 'agent.secret.list', 'agent.secret.provider-list',
+  'agent.secret.list',
   'adapter.list', 'agent.cell.get',
 ];
 
 const WRITES = [
-  'agent.create', 'agent.start', 'agent.stop', 'agent.rename', 'agent.secret.grant',
-  'agent.provider.login', 'agent.provider.logout', 'agent.cell.update',
+  'agent.create', 'agent.start', 'agent.stop', 'agent.rename', 'agent.cell.update',
 ];
 
 const DESCRIPTOR = {
@@ -54,22 +57,16 @@ function defaultResult(method: string, params: Record<string, unknown>): unknown
     };
     case 'org.list': return { orgs: [], leftOrgs: [] };
     case 'message.query': return { ok: true, view: params.view, actor: 'user:owner', entries: [] };
-    case 'message.history': return { ok: true, conversationId: params.conversationId, entries: [], nextCursor: null };
     case 'targets': return { targets: [] };
     case 'hosts': return { hosts: [] };
     case 'top.snapshot': return { daemon: {}, quota: {}, actors: [], stranded: [] };
     case 'agent.list': return { ok: true, agents: AGENTS_LIST_ROWS_DATA, agentsWithoutRoutine: [] };
     case 'agent.provider.default': return { provider: null };
-    case 'agent.provider.auth.list': return { ok: true, records: [] };
     case 'agent.secret.list': return { ok: true, grants: [] };
-    case 'agent.secret.provider-list': return { ok: true, entries: [{ entryId: 'test-key', fieldNames: ['ANTHROPIC_API_KEY'] }] };
     case 'adapter.list': return { ok: true, adapters: [] };
     case 'agent.stop': return { ok: true, removed: [] };
     case 'agent.start': return { ok: true, accepted: true, running: true, warnings: [] };
     case 'agent.rename': return { ok: true, agent: { ...AGENTS_LIST_ROWS_DATA[1], displayName: String(params.displayName) } };
-    case 'agent.secret.grant': return { ok: true, grant: { ...params, ownerActor: null, ownerEntityToken: null } };
-    case 'agent.provider.login': return { ok: true, actor: params.actor, provider: params.provider, files: [] };
-    case 'agent.provider.logout': return { ok: true };
     default: throw new Error(`unexpected method ${method}`);
   }
 }

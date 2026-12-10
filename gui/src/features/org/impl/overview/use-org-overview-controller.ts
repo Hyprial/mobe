@@ -1,0 +1,150 @@
+/*
+ * Decision record (GUI rework P3 layer B, 2026-12-09; P3-plan §1.3, §1.6, §2.2, F §8.10):
+ * - The viewed organisation is the route's `orgId`, else the shell's current organisation resolved against the
+ *   snapshot. Viewing an organisation does not change the shell's current one; only the switcher does.
+ * - Detail requests are scoped to the gateway and listed selection. Returning to an organisation without a
+ *   cached detail starts a new read, and superseded failures are ignored. A list error retries the list; a
+ *   detail-only error retries that organisation.
+ * - The tab lives in the route, so back and forward move between tabs and the plus menu can open 邀请 directly.
+ *   Changing tab keeps the route's `orgId` as it was: a page opened without one keeps following the current org.
+ * - Navigation targets are routes only: 发消息 hands `{page:'chat', targetUri}` to the chat slice (v2 §8.1), which
+ *   resolves or starts the conversation, and is offered only while the chat page is available. 编辑组织 opens
+ *   `org-manage` for an owner while that page is available.
+ * - Avatars come from the shared loader through the route's ports; no `avatar.*` request is made here.
+ */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { avatarKey, useAvatars, type AvatarKey, type AvatarPorts, type ResolvedAvatar } from '../../../avatar';
+import { useOrgDomain } from '../domain/context';
+import { resolveViewedOrgId } from '../domain/selectors';
+import { useJoinOrCreate, type OrgEntryShell } from '../entry/use-org-entry-controller';
+import type { OrgTab } from '../../../../state/routes';
+import { orgOverviewModel, type OrgOverviewModel } from './org-overview-view-model';
+
+export interface OrgOverviewRoute {
+  readonly orgId?: string;
+  readonly tab?: OrgTab;
+}
+
+export interface OrgPageAccess {
+  readonly chat: boolean;
+  readonly manage: boolean;
+}
+
+export interface OrgOverviewController {
+  readonly model: OrgOverviewModel;
+  readonly avatars: ReadonlyMap<AvatarKey, ResolvedAvatar>;
+  readonly inviteOpen: boolean;
+  readonly onTab: (tab: OrgTab) => void;
+  readonly onInvite?: () => void;
+  readonly onGenerateInvite?: () => void;
+  readonly onCloseInvite: () => void;
+  readonly onManage?: () => void;
+  readonly onMessage?: (targetUri: string) => void;
+  readonly onOpenOrg: (orgId: string, tab?: OrgTab) => void;
+  readonly onJoinOrCreate?: () => void;
+  readonly onRetry: () => void;
+}
+
+export function personAvatarKey(owner: string): AvatarKey {
+  return avatarKey({ kind: 'user', owner });
+}
+
+export function agentAvatarKey(agentId: string): AvatarKey {
+  return avatarKey({ kind: 'agent', agentId });
+}
+
+export interface ViewedOrgDetail {
+  readonly viewedId: string | null;
+  readonly detailError: string | null;
+  readonly retry: () => void;
+}
+
+/** Resolves the viewed organisation and reads its detail once; shared by the overview and manage pages. */
+export function useViewedOrgDetail(shell: Pick<OrgEntryShell, 'currentOrgId'>, routeOrgId: string | undefined): ViewedOrgDetail {
+  const { snapshot, gateway } = useOrgDomain();
+  const viewedId = routeOrgId ?? resolveViewedOrgId(shell.currentOrgId, snapshot);
+  const listed = viewedId !== null && snapshot.orgs?.some((org) => org.id === viewedId) === true;
+  const loaded = viewedId !== null && snapshot.details[viewedId] !== undefined;
+  const scope = useMemo(() => ({ gateway, viewedId, listed }), [gateway, viewedId, listed]);
+  const request = useRef<{ readonly scope: typeof scope } | null>(null);
+  const [failure, setFailure] = useState<{ readonly scope: typeof scope; readonly message: string } | null>(null);
+
+  useEffect(() => () => {
+    request.current = null;
+  }, [scope]);
+
+  const load = (orgId: string) => {
+    const attempt = { scope };
+    request.current = attempt;
+    setFailure(null);
+    void gateway.loadOrgDetail(orgId).then((result) => {
+      if (request.current === attempt && result.kind === 'failed') {
+        setFailure({ scope, message: result.message });
+      }
+    });
+  };
+  useEffect(() => {
+    if (!listed || loaded || snapshot.status !== 'ready' || viewedId === null || request.current?.scope === scope) return;
+    load(viewedId);
+  });
+
+  return {
+    viewedId,
+    detailError: failure?.scope === scope ? failure.message : null,
+    retry: () => {
+      if (snapshot.status === 'error' || !listed || viewedId === null) {
+        void gateway.refresh(listed ? viewedId : null);
+        return;
+      }
+      load(viewedId);
+    },
+  };
+}
+
+export function useOrgOverview(
+  shell: OrgEntryShell,
+  route: OrgOverviewRoute,
+  access: OrgPageAccess,
+  avatarPorts: AvatarPorts | undefined,
+): OrgOverviewController {
+  const domain = useOrgDomain();
+  const { snapshot } = domain;
+  const { viewedId, detailError, retry } = useViewedOrgDetail(shell, route.orgId);
+  const [inviteOpen, setInviteOpen] = useState(false);
+
+  const model = orgOverviewModel({
+    snapshot,
+    viewedId,
+    requestedTab: route.tab,
+    detailError,
+    inviteOffered: domain.refusal('createInvite') === null,
+    filesRefused: domain.tabRefusal('files') !== null,
+  });
+  const keys = [
+    ...(model.people ?? []).map((person) => personAvatarKey(person.owner)),
+    ...(model.agents ?? []).map((agent) => agentAvatarKey(agent.id)),
+  ];
+  const avatars = useAvatars(avatarPorts, keys);
+  const joinOrCreate = useJoinOrCreate(shell);
+  const pinned = route.orgId === undefined ? {} : { orgId: route.orgId };
+  const owner = model.org?.owner === true;
+
+  return {
+    model,
+    avatars,
+    inviteOpen: inviteOpen && model.invite === 'owner',
+    onTab: (tab) => shell.navigate({ page: 'org', ...pinned, tab }),
+    onInvite: owner && model.invite === 'owner'
+      ? () => shell.navigate({ page: 'org', ...pinned, tab: 'invites' })
+      : undefined,
+    onGenerateInvite: model.invite === 'owner' ? () => setInviteOpen(true) : undefined,
+    onCloseInvite: () => setInviteOpen(false),
+    onManage: owner && access.manage && model.org
+      ? () => shell.navigate({ page: 'org-manage', orgId: model.org!.id })
+      : undefined,
+    onMessage: access.chat ? (targetUri) => shell.navigate({ page: 'chat', targetUri }) : undefined,
+    onOpenOrg: (orgId, tab) => shell.navigate(tab === undefined ? { page: 'org', orgId } : { page: 'org', orgId, tab }),
+    onJoinOrCreate: joinOrCreate,
+    onRetry: retry,
+  };
+}

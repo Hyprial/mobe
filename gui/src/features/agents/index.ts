@@ -6,14 +6,16 @@
  *   styles from inside the implementation tree.
  * - impl/api/mock-style fixtures stay outside this entry; development
  *   compositions import them directly until phase C moves mocks into dev/.
+ * - GUI rework P2 layer 4 (2026-12-09): the edit page's view, controller and the module's ports are public here;
+ *   the composition in app/routes/agents.tsx is their only consumer.
+ * - GUI rework P2 layer 5 (2026-12-09): the Agent object panel's view and controller, and the delete dialog the edit
+ *   page shares with it, are public here for the same composition.
+ * - GUI rework P2 layer 6 (2026-12-09): the model binding port and state types are public (P2-plan §3.4); the factory
+ *   stays inside impl/ports.
  */
 
 import './impl/agents.css';
 
-export { AgentDetail } from './impl/AgentDetail';
-export { AgentForm, keyCompatibleWithHarness } from './impl/AgentForm';
-export { AgentList } from './impl/AgentList';
-export { CredentialsTab } from './impl/detail/CredentialsTab';
 export { OverviewTab } from './impl/detail/OverviewTab';
 export { PlatformBindingsTab } from './impl/detail/PlatformBindingsTab';
 export { RelationsTab } from './impl/detail/RelationsTab';
@@ -46,6 +48,36 @@ export {
   startFailureMessage,
   toAgentRequestError,
 } from './impl/api/agent-writes';
+export { AgentEditView, type AgentEditViewProps } from './impl/edit/AgentEditView';
+export type { AgentEditActions, AgentEditMode, AgentEditViewModel } from './impl/edit/agent-edit-view-model';
+export {
+  useAgentEditController,
+  type AgentEditAvatar,
+  type AgentEditController,
+  type AgentEditControllerInput,
+  type AgentEditPorts,
+  type AgentEditShell,
+} from './impl/edit/use-agent-edit-controller';
+export { createAgentPorts, type AgentPortInput, type AgentPorts } from './impl/ports/agent-ports';
+export { AgentPanelView, type AgentPanelViewProps } from './impl/panel/AgentPanelView';
+export type { AgentPanelActions, AgentPanelViewModel } from './impl/panel/agent-panel-view-model';
+export {
+  useAgentPanelController,
+  type AgentPanelController,
+  type AgentPanelControllerInput,
+  type AgentPanelPorts,
+  type AgentPanelShell,
+} from './impl/panel/use-agent-panel-controller';
+export { DeleteAgentDialog, type DeleteAgentDialogProps } from './impl/panel/DeleteAgentDialog';
+export type {
+  AgentModelBindingState,
+  AgentModelConfiguration,
+  AgentModelConfigureRequest,
+  AgentModelHarness,
+  AgentModelMode,
+  AgentModelStatus,
+  HarnessModelPorts,
+} from './impl/api/model-binding';
 export {
   getAgentExtension,
   type AgentExtensionSeed,

@@ -1,4 +1,7 @@
-import type { GuiPage } from '../state/gui-view-model';
+/**
+ * Decision record (GUI rework F-d1, 2026-12-08): the page-to-module table is deleted; pages are owned by the
+ * route modules under `app/routes`. Scope words of the retired pages are removed.
+ */
 
 export type DevModuleId =
   | 'dev-01'
@@ -18,9 +21,9 @@ export interface DevModuleDefinition {
 export const DEV_MODULES: readonly DevModuleDefinition[] = [
   {
     id: 'dev-01',
-    name: '账号与首次设置',
+    name: '账号',
     owner: 'dev-01',
-    scope: ['账号', '首次设置', '模型服务', 'Agent provider 参考样例', '本机初始化'],
+    scope: ['账号', '登录'],
   },
   {
     id: 'dev-02',
@@ -44,7 +47,7 @@ export const DEV_MODULES: readonly DevModuleDefinition[] = [
     id: 'dev-05',
     name: '设备与拓扑',
     owner: 'dev-05',
-    scope: ['第二台电脑', '机器列表', '组织拓扑', 'Inspect', 'Monitor'],
+    scope: ['本机设备', '设备恢复'],
   },
   {
     id: 'dev-06',
@@ -53,14 +56,3 @@ export const DEV_MODULES: readonly DevModuleDefinition[] = [
     scope: ['PAC 任务', 'show', 'publish', 'Routines'],
   },
 ] as const;
-
-export const DEV_MODULE_BY_PAGE: Readonly<Record<GuiPage, DevModuleId>> = {
-  start: 'dev-01',
-  settings: 'dev-01',
-  'first-run': 'dev-01',
-  contacts: 'dev-02',
-  chat: 'dev-03',
-  org: 'dev-04',
-  device: 'dev-05',
-  connections: 'dev-05',
-};

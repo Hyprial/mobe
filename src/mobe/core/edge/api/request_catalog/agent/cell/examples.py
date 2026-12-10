@@ -59,7 +59,10 @@ CELL_EXAMPLES = (
             MethodExample(
                 name="cas-updated",
                 kind="success",
-                description="Update cell members and params with matching expectedRevision.",
+                description=(
+                    "Update cell members and params with matching expectedRevision; "
+                    "the update also sets the agent's responsibility."
+                ),
                 params={
                     "name": _AGENT_NAME,
                     "expectedRevision": 7,
@@ -67,6 +70,7 @@ CELL_EXAMPLES = (
                     "params": {
                         "cell.entry": _AGENT_NAME,
                         "cell.members": {_AGENT_NAME: {"kind": "codex"}},
+                        "responsibility": "Reviews release pull requests and reports failing gates.",
                     },
                 },
                 result={
@@ -84,6 +88,20 @@ CELL_EXAMPLES = (
                 params={"name": _AGENT_NAME, "members": [], "params": {}},
                 error=MethodExampleError(
                     ipc_errors.INVALID_ARGUMENT, "expectedRevision is required"
+                ),
+            ),
+            MethodExample(
+                name="responsibility-too-long",
+                kind="invalid-params",
+                description="A responsibility longer than 500 characters is refused.",
+                params={
+                    "name": _AGENT_NAME,
+                    "expectedRevision": 7,
+                    "params": {"responsibility": "Reviews releases and reports failing gates. " * 12},
+                },
+                error=MethodExampleError(
+                    ipc_errors.INVALID_ARGUMENT,
+                    "agent.cell.update params do not match the declared schema at params/responsibility",
                 ),
             ),
             MethodExample(

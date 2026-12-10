@@ -23,9 +23,8 @@ import line, and the composition root is pinned to its exact registration lines.
 The migration registry allowance covers only frozen provider wire names as exact
 source lines, including their actual quoting; it does not authorize new provider terms.
 
-Native Auth inventory adds the user-approved agent.provider.auth.list wire
-name alongside the existing login/logout surface. Its declaration, example,
-registration and imports are admitted as exact lines, never a package bypass.
+The native Auth inventory wire name and its exact-line allowances were removed
+with agent.provider.auth.list on 2026-12-10.
 
 Startup failure observations compare the saved and current model-vendor values.
 The snapshot comparison is admitted as one exact line; it does not rename a harness.

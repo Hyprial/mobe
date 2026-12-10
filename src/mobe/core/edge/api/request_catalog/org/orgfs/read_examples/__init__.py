@@ -9,6 +9,11 @@ random ids, so the replay binds each distinct version to ``orgfs-version-N`` in
 first-seen order; the examples use those placeholders.
 Package F7 (2026-11-25, ruling 7): an error without an explanation shows only
 its code, so the default message is the code alone.
+Multi-org preview (2026-12-09): ``orgfs.members`` adds the members of the
+sub-org ``group-mobe-design`` from the org examples (same directory space id):
+owner alice, whose row carries the space's creation time, and bob, invited by
+alice with ``rw``.  Rows are sorted by user, as the facade returns them.  The
+case follows ``producer-success`` so that one stays the default.
 """
 
 from __future__ import annotations
@@ -46,6 +51,19 @@ _DOC = "daemon/impl/orgfs/document/"
 _BRIDGE = "daemon/impl/application/messaging/orgfs_bridge.py:_handle_orgfs/_orgfs_json"
 _UNKNOWN = MethodExampleError("unknown-space", "unknown-space", {"spaceId": "missing-space"})
 _INVALID = MethodExampleError(ipc_errors.INVALID_ARGUMENT, "body must be a JSON object")
+_SUB_ORG_SPACE_ID = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
+_SUB_ORG_CREATED_AT = "2026-11-03T09:05:00Z"
+_SUB_ORG_JOINED_AT = "2026-11-03T09:06:00Z"
+_SUB_ORG_MEMBERS = MethodExample(
+    name="sub-org-members", kind="success", params={"spaceId": _SUB_ORG_SPACE_ID},
+    result={"members": [
+        {"space_id": _SUB_ORG_SPACE_ID, "user": "user:alice", "mode": "rw",
+         "added_by": "user:alice", "added_at": _SUB_ORG_CREATED_AT},
+        {"space_id": _SUB_ORG_SPACE_ID, "user": "user:bob", "mode": "rw",
+         "added_by": "user:alice", "added_at": _SUB_ORG_JOINED_AT},
+    ]},
+    description=f"producer: {_DOC}operations/spaces.py:FacadeSpaces.members; the owner and one invited member",
+)
 
 
 def _error(name, params, code, data, producer, *, message=None, kind="semantic-param-error"):
@@ -57,12 +75,13 @@ def _error(name, params, code, data, producer, *, message=None, kind="semantic-p
 
 
 def _set(method, params, result, *, producer, empty=None, empty_params=None,
-         empty_reason="", gap="", errors=(), domain_gap=""):
+         empty_reason="", gap="", errors=(), domain_gap="", successes=()):
     cases = [
         MethodExample(
             name="producer-success", kind="success", params=params, result=result,
             description=f"producer: {producer}; serialized by {_BRIDGE}",
         ),
+        *successes,
         MethodExample(
             name="schema-invalid", kind="invalid-params", params=[], error=_INVALID,
             description="request_http/app.py:_read_params rejects a non-object before dispatch",
@@ -151,5 +170,6 @@ ORGFS_READ_EXAMPLES = (
         "orgfs.members", {"spaceId": _SPACE_ID}, {"members": [_MEMBER]},
         producer=f"{_DOC}operations/spaces.py:FacadeSpaces.members",
         gap="normal created/joined spaces retain their owner membership; remove_member refuses removing the owner, so this catalog does not invent a memberless space",
+        successes=(_SUB_ORG_MEMBERS,),
     ),
 )

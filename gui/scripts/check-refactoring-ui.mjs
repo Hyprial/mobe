@@ -25,7 +25,8 @@
  * - Unified notification (Allen, 2026-11-11): asked for a reminder, not a gate,
  *   that steers one-off action results to dispatch push-notice (toast) instead
  *   of page text. inline-feedback only applies to TSX in the composite and page
- *   layers and skips ToastHost, NotificationCenter and adapter/API paths
+ *   layers and skips ToastHost and adapter/API paths (the NotificationCenter it also skipped was
+ *   deleted in GUI rework F, 2026-12-09)
  *   (/impl/api/, /daemon-api/, /read-adapters/, src/adapters/). It reports
  *   (A) lowercase HTML tags carrying role=status|alert or aria-live and
  *   (B) local setters (setMessage, setResult, setNotice, setFeedback,
@@ -89,7 +90,7 @@ const FEEDBACK_SETTERS = /\b(?:setMessage|setResult|setNotice|setFeedback|setSta
 const RESULT_VOCAB = /已保存|已复制|已创建|已删除|已更新|已发送|已提交|已撤销|已移除|已添加|已启用|已停用|已刷新|已完成|成功/;
 const PROGRESS_VOCAB = /正在|读取中|处理中|加载中|提交中|保存中/;
 const INLINE_FEEDBACK_SKIP = ['/impl/api/', '/daemon-api/', '/read-adapters/', 'src/adapters/'];
-const NOTIFICATION_SURFACES = ['src/components/ToastHost.tsx', 'src/components/NotificationCenter.tsx'];
+const NOTIFICATION_SURFACES = ['src/components/ToastHost.tsx'];
 
 const JARGON = [
   /\bfixture\b/i,

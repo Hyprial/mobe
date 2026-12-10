@@ -2,6 +2,7 @@
 // Pin the approved HTTP surface, including Secret inventory and revocation.
 // 2026-12-10: count pins are explicit approved constants; bump them together
 // with the approved-method list when a new HTTP/MethodSpec exposure is reviewed.
+// 2026-12-10: the ten retired legacy methods leave both counts (160 -> 150, 220 -> 210).
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -21,8 +22,8 @@ const ids = new Set(operations.map(operation => operation.operationId));
 const declared = new Set(document['x-mobe-methods'].map(method => method.name));
 const httpExposed = new Set(document['x-mobe-methods']
   .filter(method => method.httpExposed === true).map(method => method.name));
-const APPROVED_HTTP_COUNT = 127;
-const APPROVED_METHOD_COUNT = 187;
+const APPROVED_HTTP_COUNT = 150;
+const APPROVED_METHOD_COUNT = 210;
 
 describe('daemon request HTTP projection gap', () => {
   // The count pin forces every new HTTP exposure through review: bump it only
@@ -94,7 +95,6 @@ describe('daemon request HTTP projection gap', () => {
       'agent.cell.get',
       'agent.cell.update',
       'agent.rename',
-      'message.history',
       'message.query',
       'message.send',
       'message.send.key_lookup',
@@ -105,6 +105,65 @@ describe('daemon request HTTP projection gap', () => {
       expect(ids.has(method), method).toBe(true);
     }
     for (const method of ['message.pending.batch', 'message.status', 'message.conversations']) {
+      expect(ids.has(method), method).toBe(false);
+    }
+  });
+
+  it('names every HTTP exposure and IPC-only declaration added since the 126/174 pin', () => {
+    for (const method of [
+      'agent.library.list',
+      'autoupdate.history',
+      'avatar.image.read',
+      'avatar.image.upload.append',
+      'avatar.image.upload.begin',
+      'avatar.image.upload.commit',
+      'avatar.list',
+      'avatar.set',
+      'conversations.find',
+      'conversations.read.mark',
+      'conversations.recap.request',
+      'conversations.recap.status',
+      'conversations.recap.tags.add',
+      'conversations.recaps.list',
+      'conversations.title.set',
+      'conversations.unread.list',
+      'daemon.restart',
+      'doctor.model-catalog',
+      'feed.get',
+      'feed.like.set',
+      'feed.list',
+      'feed.publish',
+      'feed.read',
+      'feed.ref.resolve',
+      'feed.related.list',
+      'feed.replies.list',
+      'feed.save.set',
+      'feed.status',
+      'notifications.list',
+      'notifications.seen',
+      'notifications.status',
+      'user.device.list',
+      'user.profile.get',
+      'user.profile.set',
+    ]) {
+      expect(ids.has(method), method).toBe(true);
+    }
+    for (const method of [
+      'message.member_delivery.retry',
+      'mobile.pair.confirm',
+      'mobile.pair.create',
+      'mobile.pair.revoke',
+      'mobile.pair.status',
+      'user.device.approve',
+      'user.device.pairing.confirm',
+      'user.device.pairing.join',
+      'user.device.pairing.propose',
+      'user.device.receiver.select',
+      'user.device.receiver.vote',
+      'user.device.registerLocal',
+      'user.device.status',
+    ]) {
+      expect(declared.has(method), method).toBe(true);
       expect(ids.has(method), method).toBe(false);
     }
   });
@@ -132,11 +191,8 @@ describe('daemon request HTTP projection gap', () => {
       'identity.users.add',
       'agent.secret.provider-write',
       'agent.secret.provider-list',
-      'agent.secret.provider-configure',
-      'agent.secret.provider-test',
       'agent.secret.grant',
       'agent.secret.revoke',
-      'agent.provider.auth.list',
     ]) {
       expect(ids.has(method), method).toBe(true);
     }
@@ -153,6 +209,7 @@ describe('daemon request HTTP projection gap', () => {
     }
     expect(document['x-mobe-methods']).toHaveLength(APPROVED_METHOD_COUNT);
     expect(declared.size).toBe(document['x-mobe-methods'].length);
+    expect(declared.has('session.turn.refresh')).toBe(false);
     expect(declared.has('org.personal.ensure')).toBe(false);
     expect(declared.has('agent.rename')).toBe(true);
     expect(declared.has('teleport.run')).toBe(true);

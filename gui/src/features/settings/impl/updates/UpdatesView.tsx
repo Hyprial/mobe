@@ -1,0 +1,124 @@
+/**
+ * Decision record (GUI rework P4 layer B, 2026-12-09; P4-plan §1.8):
+ * - Content only; the route wraps it in ShellPage 「服务更新与迁移记录」.
+ * - A history entry tied to a step offers 「查看迁移步骤」, which moves focus to that step's row; moving focus is
+ *   presentation, so it stays in the view.
+ */
+import type { ReactNode } from 'react';
+import { Button, InfoTip, Notice } from '../../../../components/primitives';
+import type { Problem, UpdatesActions, UpdatesViewModel } from './updates-view-model';
+
+export interface UpdatesViewProps {
+  readonly model: UpdatesViewModel;
+  readonly actions: UpdatesActions;
+}
+
+function Block({ title, busy, onRefresh, children }: {
+  readonly title: string;
+  readonly busy: boolean;
+  readonly onRefresh: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <section className="device-block" aria-label={title}>
+      <div className="device-block__header">
+        <h2>{title}</h2>
+        <Button variant="text" size="compact" aria-label={`刷新${title}`} disabled={busy} onClick={onRefresh}>刷新</Button>
+      </div>
+      <div aria-live="polite" aria-busy={busy}>{children}</div>
+    </section>
+  );
+}
+
+function ProblemNotice({ problem }: { readonly problem: Problem }) {
+  return <Notice tone="warning" title={problem.title}>{problem.text}</Notice>;
+}
+
+function focusStep(anchor: string): void {
+  const row = document.getElementById(anchor);
+  row?.scrollIntoView?.({ block: 'nearest' });
+  row?.focus();
+}
+
+export function UpdatesView({ model, actions }: UpdatesViewProps) {
+  const { autoupdate, steps, history } = model;
+  return (
+    <div className="device-page">
+      {autoupdate ? (
+        <Block title="自动更新" busy={autoupdate.kind === 'loading'} onRefresh={actions.onRefreshAutoupdate}>
+          {autoupdate.kind === 'loading' ? <p role="status">正在读取…</p> : null}
+          {autoupdate.kind === 'problem' ? <ProblemNotice problem={autoupdate.problem} /> : null}
+          {autoupdate.kind === 'ready' ? (
+            <>
+              <dl className="device-facts">
+                {autoupdate.rows.map((row) => (
+                  <div key={row.label}>
+                    <dt>{row.label}</dt>
+                    <dd>{row.value}</dd>
+                  </div>
+                ))}
+              </dl>
+              {autoupdate.warning ? <ProblemNotice problem={autoupdate.warning} /> : null}
+            </>
+          ) : null}
+        </Block>
+      ) : null}
+      {history ? (
+        <Block title="版本记录" busy={history.kind === 'loading'} onRefresh={actions.onRefreshHistory}>
+          {history.kind === 'loading' ? <p role="status">正在读取版本记录…</p> : null}
+          {history.kind === 'problem' ? <ProblemNotice problem={history.problem} /> : null}
+          {history.kind === 'ready' && history.rows.length === 0 ? <p>还没有版本记录。</p> : null}
+          {history.kind === 'ready' && history.rows.length > 0 ? (
+            <ul className="device-history" aria-label="版本记录列表">
+              {history.rows.map((row, index) => (
+                <li key={`${row.version}-${index}`} className="device-history__row">
+                  <span className="device-history__version">{row.version}</span>
+                  <span>{row.date}</span>
+                  <span>{row.kind}</span>
+                  {row.stepAnchor ? (
+                    <Button variant="text" size="compact" onClick={() => focusStep(row.stepAnchor!)}>查看迁移步骤</Button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </Block>
+      ) : null}
+      {steps ? (
+        <Block title="迁移记录" busy={steps.kind === 'loading'} onRefresh={actions.onRefreshSteps}>
+          {steps.kind === 'loading' ? <p role="status">正在读取迁移记录…</p> : null}
+          {steps.kind === 'problem' ? <ProblemNotice problem={steps.problem} /> : null}
+          {steps.kind === 'ready' ? (
+            <>
+              {steps.rows.length === 0 ? <p>还没有迁移记录。</p> : (
+                <div className="device-table-scroll">
+                  <table className="device-table">
+                    <thead>
+                      <tr><th scope="col">迁移项</th><th scope="col">状态</th><th scope="col">尝试次数</th><th scope="col">记录时间</th><th scope="col">版本</th></tr>
+                    </thead>
+                    <tbody>
+                      {steps.rows.map((step) => (
+                        <tr key={step.key} id={step.anchor} tabIndex={-1}>
+                          <th scope="row">{step.label}</th>
+                          <td>{step.state}</td>
+                          <td>{step.attempts}</td>
+                          <td>{step.updatedAt}</td>
+                          <td>{step.recordedIn ?? '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <dl className="device-facts">
+                <div><dt>旧启动配置文件数</dt><dd>{steps.legacyFiles}</dd></div>
+                <div><dt>系统范围旧进程数</dt><dd>{steps.legacyProcesses}</dd></div>
+              </dl>
+              <InfoTip label="迁移记录说明" content="迁移完成不表示已更新到最新版本；旧进程数是系统范围观测值。" />
+            </>
+          ) : null}
+        </Block>
+      ) : null}
+    </div>
+  );
+}

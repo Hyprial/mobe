@@ -9,11 +9,18 @@
 //   and the mock composition symbols belong to the dist-parity test artifact
 //   only; the release dist must never carry them, and this gate scans only the
 //   release dist, never dist-parity.
-// - `demo` as a backtick template literal is the surviving first-run demo
-//   scenario branch (measured in an integration release bundle at
-//   `firstRunScenario=D?`demo`:`live`` and `t===`demo``): the demo scenario is
-//   fixture composition and must be DCE'd out of the release. The backtick
-//   shape is required precisely so ordinary product words such as
+// - Retired input (GUI rework F, 2026-12-09): `mobeFirstRun` is no longer
+//   written by any source (the first-run wizard that read it is deleted), and
+//   `mobeFixture` was already retired. Both stay in the forbidden list on
+//   purpose: this gate is fail-closed, a retired development parameter that
+//   reappears in the release bundle is a defect, and keeping the markers needs
+//   no coordinated test change.
+// - `demo` as a backtick template literal was the shape of the first-run demo
+//   scenario branch (`firstRunScenario=D?`demo`:`live``), measured in an
+//   integration release bundle before that branch was deleted with the
+//   first-run wizard. The marker stays for the same fail-closed reason: the
+//   demo scenario was fixture composition and must never reach a release. The
+//   backtick shape is required precisely so ordinary product words such as
 //   "demonstration" or a plain quoted "demo" never trip the gate.
 // - Merge-forward (fix/gui-dev-merge-forward, 2026-11-10): the release dist
 //   also passes the dev-side production artifact gate before the copy scan:

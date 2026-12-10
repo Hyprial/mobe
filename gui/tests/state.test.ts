@@ -1,12 +1,17 @@
+/**
+ * Decision record (GUI rework P1 layer G, 2026-12-09): `select-target` is removed from the reducer with the old
+ * fixture chat page; the cases that switched the active target now use `open-chat`, which sets it the same way.
+ */
 import { appReducer } from '../src/state/appReducer';
+import { backToChatRoute } from '../src/state/routes';
 import { createFixtureState } from '../src/dev/fixtures/fixture-state';
-import type { ConversationMessage } from '../src/state/gui-view-model';
-import type { AppState } from '../src/state/types';
 import {
   mergeMessagesById,
   mergeReconnectSnapshot,
   reconcileLocalMessage,
-} from '../src/state/messages';
+  type ConversationMessage,
+} from '../src/state/gui-view-model';
+import type { AppState } from '../src/state/types';
 import {
   getActiveDraft,
   getActiveThread,
@@ -68,6 +73,7 @@ describe('fixture reducer', () => {
     });
 
     expect(state.page).toBe('chat');
+    expect(state.route).toEqual({ page: 'chat', targetUri: external });
     expect(state.activeTargetId).toBe(external);
     expect(state.chatIntentTargetId).toBe(external);
     expect(state.lastChatTargetId).toBe(external);
@@ -156,7 +162,7 @@ describe('fixture reducer', () => {
 
   it('refuses to send to an agent that needs a connection', () => {
     const selected = appReducer(createFixtureState(), {
-      type: 'select-target',
+      type: 'open-chat',
       targetId: 'agent-writer',
     });
     const drafted = appReducer(selected, {
@@ -203,11 +209,10 @@ describe('fixture reducer', () => {
     );
     const loggedOut = appReducer(dirty, { type: 'confirm-logout' });
 
-    expect(loggedOut.page).toBe('start');
+    expect(loggedOut.page).toBe('chat');
     expect(loggedOut.drafts).toEqual({});
     expect(loggedOut.logoutDialogOpen).toBe(false);
     expect(loggedOut.notice).toBe('已清空当前会话。账号登出暂不可用。');
-    expect(loggedOut.firstRun.status).toBe('complete');
     expect(loggedOut.targets).toEqual([]);
     expect(loggedOut.connections).toEqual([]);
     expect(loggedOut.threads).toEqual({});
@@ -223,7 +228,7 @@ describe('fixture reducer', () => {
       collapsed: true,
     });
     state = appReducer(state, {
-      type: 'select-target',
+      type: 'open-chat',
       targetId: 'agent-researcher',
     });
     state = appReducer(state, {
@@ -235,7 +240,7 @@ describe('fixture reducer', () => {
     expect(state.infoCollapsed).toBe(true);
 
     state = appReducer(state, {
-      type: 'select-target',
+      type: 'open-chat',
       targetId: 'agent-squire',
     });
     expect(getActiveDraft(state)).toBe('给 Squire 的草稿');
@@ -248,6 +253,20 @@ describe('fixture reducer', () => {
     });
     expect(getActiveDraft(sent)).toBe('');
     expect(sent.drafts['agent-researcher']).toBe('给研究者的草稿');
+  });
+
+  it('keeps the draft of a conversation across leaving the chat page and coming back', () => {
+    let state = appReducer(stateWithAvailableSquire(), { type: 'set-draft', value: '保留这段草稿' });
+    state = appReducer(state, { type: 'navigate', page: 'chat', conversationId: 'agent-squire' });
+
+    state = appReducer(state, { type: 'navigate', page: 'contacts' });
+    expect(state.page).toBe('contacts');
+    expect(state.shell?.lastChat).toEqual({ page: 'chat', conversationId: 'agent-squire' });
+
+    state = appReducer(state, { type: 'navigate', ...backToChatRoute(state.shell?.lastChat ?? null) });
+    expect(state.page).toBe('chat');
+    expect(state.activeTargetId).toBe('agent-squire');
+    expect(getActiveDraft(state)).toBe('保留这段草稿');
   });
 
   it('deduplicates replayed messages by authoritative id', () => {
@@ -380,7 +399,7 @@ describe('per-target selection and focus restoration intent', () => {
       },
     });
     state = appReducer(state, {
-      type: 'select-target',
+      type: 'open-chat',
       targetId: 'agent-researcher',
     });
     state = appReducer(state, {
@@ -388,10 +407,10 @@ describe('per-target selection and focus restoration intent', () => {
       targetId: 'agent-researcher',
       messageId: 'server-message-researcher-1',
     });
-    state = appReducer(state, { type: 'navigate', page: 'start' });
+    state = appReducer(state, { type: 'navigate', page: 'contacts' });
     state = appReducer(state, { type: 'navigate', page: 'chat' });
     state = appReducer(state, {
-      type: 'select-target',
+      type: 'open-chat',
       targetId: 'agent-squire',
     });
 

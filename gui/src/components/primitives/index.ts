@@ -9,6 +9,26 @@ export {
   type DialogAction,
   type DialogProps,
 } from './Dialog';
+export {
+  Chip,
+  IconButton,
+  ListRow,
+  Switch,
+  Tabs,
+  type ChipProps,
+  type IconButtonProps,
+  type ListRowProps,
+  type SwitchProps,
+  type TabItem,
+  type TabsProps,
+} from './Controls';
+export {
+  ConfirmDialog,
+  Menu,
+  type ConfirmDialogProps,
+  type MenuItem,
+  type MenuProps,
+} from './Menu';
 export { Field, type FieldProps } from './Field';
 export { Icon, type IconName, type IconProps, type IconSize } from './Icon';
 export { InfoTip, Tooltip, type InfoTipProps, type TooltipProps } from './Tooltip';

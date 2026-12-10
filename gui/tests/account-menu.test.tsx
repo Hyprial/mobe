@@ -1,18 +1,13 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from '../src/App';
-import { demoFixtureState, demoFixtureCapabilities } from './support/demo-baseline';
-import { createMockSharedCredentialsApi } from '../src/dev/mock/agent-settings';
+import { createFixtureAccountActions } from '../src/dev/fixtures/fixture-state';
 
-async function openAccountMenu(withConnectionPort = true) {
+async function openAccountMenu() {
   const user = userEvent.setup();
-  render(<App
-    capabilitiesFactory={dispatch => withConnectionPort
-      ? { ...demoFixtureCapabilities(dispatch), sharedCredentials: createMockSharedCredentialsApi() }
-      : demoFixtureCapabilities(dispatch)}
-    initialState={demoFixtureState()} />);
+  render(<App capabilities={{ account: createFixtureAccountActions() }} />);
   const trigger = screen.getByRole('button', {
-    name: '我的账号与 Agent 设置菜单',
+    name: '我的账号',
   });
   await user.click(trigger);
   return { user, trigger };
@@ -22,13 +17,9 @@ describe('account menu', () => {
   it('opens as a menu, moves focus and closes with Escape', async () => {
     const { user, trigger } = await openAccountMenu();
 
-    expect(screen.getByRole('menu', { name: '账号菜单' })).toBeInTheDocument();
-    expect(
-      screen.getByRole('menuitem', { name: '用户设置' }),
-    ).toHaveFocus();
-
-    await user.keyboard('{ArrowDown}');
-    expect(screen.getByRole('menuitem', { name: 'Agent 设置' })).toHaveFocus();
+    const menu = screen.getByRole('menu', { name: '账号' });
+    expect(menu).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: '退出本机登录' })).toHaveFocus();
 
     await user.keyboard('{Escape}');
 
@@ -37,17 +28,34 @@ describe('account menu', () => {
     expect(trigger).toHaveFocus();
   });
 
-  it('navigates to settings from the first account-menu item', async () => {
+  it('keeps 用户设置 in the menu head: it is a button, not a menu item', async () => {
     const { user } = await openAccountMenu();
 
-    const items = screen.getAllByRole('menuitem');
-    expect(items.map((item) => item.textContent)).toEqual([
-      '用户设置',
-      'Agent 设置',
-      '退出本机登录',
-    ]);
+    const head = within(screen.getByRole('menu', { name: '账号' }).closest('.app-account-menu') as HTMLElement);
+    expect(head.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['退出本机登录']);
+    expect(within(screen.getByRole('menu', { name: '账号' })).queryByRole('menuitem', { name: '用户设置' })).toBeNull();
+    expect(screen.getByRole('button', { name: '用户设置' })).toHaveTextContent('设置');
+    await user.click(screen.getByRole('button', { name: '用户设置' }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
 
-    await user.click(screen.getByRole('menuitem', { name: '用户设置' }));
+  it('moves to 退出本机登录 with the arrow keys and closes with Escape', async () => {
+    const { user, trigger } = await openAccountMenu();
+    const menu = screen.getByRole('menu', { name: '账号' });
+    await user.keyboard('{ArrowDown}');
+    expect(within(menu).getByRole('menuitem', { name: '退出本机登录' })).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveFocus();
+  });
+
+  it('navigates to settings from the menu head', async () => {
+    const { user } = await openAccountMenu();
+
+    await user.click(screen.getByRole('button', { name: '用户设置' }));
 
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(
@@ -55,34 +63,24 @@ describe('account menu', () => {
     ).toBeInTheDocument();
   });
 
-  it('omits Agent 设置 when the composition has no port for either of its sections', async () => {
-    await openAccountMenu(false);
-
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      '用户设置',
-      '退出本机登录',
-    ]);
-  });
-
-  it('navigates to connections from the menu', async () => {
-    const { user } = await openAccountMenu();
-
-    await user.click(screen.getByRole('menuitem', { name: 'Agent 设置' }));
-
-    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('heading', { level: 1, name: 'Agent 设置' }),
-    ).toBeInTheDocument();
-  });
-
-  it('routes logout through the shared account settings capability', async () => {
+  it('confirms 退出本机登录 in place and routes it through the shared account capability', async () => {
     const { user } = await openAccountMenu();
     await user.click(screen.getByRole('menuitem', { name: '退出本机登录' }));
-    expect(screen.getByRole('heading', { level: 1, name: '用户设置' })).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: '退出本机登录' });
+    expect(dialog).toHaveTextContent('退出后本机的 daemon 继续运行，Agent 不受影响；再次登录要用同一个账号。');
     expect(screen.queryByRole('dialog', { name: '登出此账号？' })).toBeNull();
-    await user.click(await screen.findByRole('button', { name: '退出本机登录' }));
-    await user.click(screen.getByRole('button', { name: '确认退出' }));
-    expect(await screen.findByRole('button', { name: '登录 mobe' })).toBeInTheDocument();
-    expect(screen.queryByText(/已清空当前会话/)).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: '我的账号' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '我的账号' }));
+    await user.click(screen.getByRole('menuitem', { name: '退出本机登录' }));
+    await user.click(within(await screen.findByRole('dialog', { name: '退出本机登录' })).getByRole('button', { name: '退出登录' }));
+    expect(await screen.findByText('请先登录')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '我的账号' }));
+    expect(screen.getByRole('menu', { name: '账号' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '退出本机登录' })).toBeNull();
+    await user.keyboard('{Escape}');
   });
 });

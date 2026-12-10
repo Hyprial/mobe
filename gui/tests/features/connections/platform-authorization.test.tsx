@@ -1,9 +1,23 @@
+/**
+ * Decision record (GUI rework P4 layer C, 2026-12-09):
+ * - Rebound authorization UI assertions from PlatformIntegrationsSection to
+ *   usePlatformsController + PlatformsView.
+ */
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpTransport } from '../../../src/client';
 import { createGeneratedClient } from '../../../src/client/generated';
-import { PlatformIntegrationsSection } from '../../../src/features/connections/PlatformIntegrationsSection';
-import { createPlatformIntegrationsApiFromClient } from '../../../src/features/connections/platform-integrations-api';
+import {
+  PlatformsView,
+  createPlatformIntegrationsApiFromClient,
+  usePlatformsController,
+  type PlatformIntegrationsApi,
+} from '../../../src/features/connections';
+
+function Harness({ api }: { readonly api: PlatformIntegrationsApi }) {
+  const { model, actions } = usePlatformsController(api);
+  return <PlatformsView model={model} actions={actions} />;
+}
 
 function setup() {
   const transport = new HttpTransport({ baseUrl: 'http://127.0.0.1:1', token: 'test-only' });
@@ -34,9 +48,9 @@ it('reads authorization independently of listing without applying scopes', async
 it('shows observed capability IDs and clears them when the next observation fails', async () => {
   const { api, invoke } = setup();
   const user = userEvent.setup();
-  render(<PlatformIntegrationsSection api={api} />);
+  render(<Harness api={api} />);
   const list = await screen.findByRole('list', { name: '平台接入列表' });
-  await user.click(within(list).getByRole('button', { name: '详情' }));
+  await user.click(within(list).getByRole('button', { name: /飞书 · demo/ }));
   expect(await screen.findByText('message-send')).toBeVisible();
   expect(screen.getByText('receive-group-mention')).toBeVisible();
   expect(screen.getByText('cli_test')).toBeVisible();

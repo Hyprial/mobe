@@ -15,6 +15,11 @@ Decision record (daemon-request examples, 2026-11-03)
   the tailnet unchanged, carries no revision, role, reason or target digests,
   and the pinned authority is refused with the transfer message.  It has its
   own example set; ``org.remove`` keeps the shared removal set unchanged.
+- Multi-org preview (2026-12-09): ``org.network`` ``sub-org-network`` views
+  the sub-org of the org examples' story (request_catalog/org/examples.py)
+  among the three joined organizations.  It is the projection the real
+  ``network_view`` returns for those directories, with bob's and carol's
+  devices both mapped by the sidecar, and it is reached by its ``org`` param.
 """
 
 from __future__ import annotations
@@ -110,6 +115,45 @@ _NETWORK_RESULT = {
         "directory": "orgfs",
         "mappedPeers": "forwarding-sidecar",
         "sidecar": "forwarding-sidecar",
+    },
+}
+
+_SUB_ORG = "group-mobe-design"
+_MULTI_ORGS = ["group-acme-lab", _SUB_ORG, _ORG]
+
+
+def _device_row(device_id: str, owner: str, digit: str) -> dict[str, object]:
+    return {
+        "deviceId": device_id,
+        "owner": owner,
+        "serverPublic": "nodekey:" + digit * 64,
+        "clientPublic": "nodekey:" + str(int(digit) + 1) * 64,
+        "clientPublicByServer": {},
+        "addressPresent": True,
+        "keyGeneration": 1,
+        "updatedAt": "2026-11-03T00:00:00+00:00",
+        "presence": "unknown",
+    }
+
+
+_PEER_ENDPOINTS = {"node-2": "tcp/127.0.0.1:41002", "node-3": "tcp/127.0.0.1:41003"}
+_SUB_ORG_NETWORK_RESULT = {
+    **_NETWORK_RESULT,
+    "orgs": _MULTI_ORGS,
+    "directory": {
+        "group-acme-lab": [_device_row("node-1", "alice", "1"), _device_row("node-3", "carol", "5")],
+        _SUB_ORG: [_device_row("node-1", "alice", "1"), _device_row("node-2", "bob", "3")],
+        _ORG: [_device_row("node-1", "alice", "1"), _device_row("node-2", "bob", "3")],
+    },
+    "directoryPending": {name: {"contentPending": []} for name in _MULTI_ORGS},
+    "mappedPeers": [
+        {"peer": peer, "endpoint": endpoint, "dialed": False}
+        for peer, endpoint in _PEER_ENDPOINTS.items()
+    ],
+    "sidecar": {
+        **_NETWORK_RESULT["sidecar"],
+        "endpoints": list(_PEER_ENDPOINTS.values()),
+        "lastPoll": {**_NETWORK_RESULT["sidecar"]["lastPoll"], "peerCount": 2},
     },
 }
 
@@ -351,6 +395,16 @@ _ORG_NETWORK = MethodExampleSet(
             description="the network producer returns a complete configured three-pane projection",
             params={"org": _ORG},
             result=_NETWORK_RESULT,
+        ),
+        MethodExample(
+            name="sub-org-network",
+            kind="success",
+            description=(
+                "the sub-org selected among two root organizations and the sub-org, "
+                "with two mapped peers"
+            ),
+            params={"org": _SUB_ORG},
+            result=_SUB_ORG_NETWORK_RESULT,
         ),
         MethodExample(
             name="no-organizations",

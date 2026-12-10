@@ -1,0 +1,102 @@
+/*
+ * Decision record (GUI rework P4 layer D, 2026-12-09): 用户设置 list and sub-pages; tokens only. ShellPage owns the
+ * page padding, so the root adds none.
+ */
+
+.user-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-6);
+  width: 100%;
+  max-width: var(--ui-measure-content);
+  min-width: 0;
+}
+
+.user-settings__group {
+  display: grid;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.user-settings__group h2 {
+  margin: 0;
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-sm);
+  font-weight: var(--ui-weight-semibold);
+  line-height: var(--ui-leading-tight);
+}
+
+.user-settings__rows {
+  display: grid;
+  gap: var(--ui-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+}
+
+.user-settings__value {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-sm);
+}
+
+.user-settings__form {
+  display: grid;
+  gap: var(--ui-space-4);
+  max-width: var(--ui-measure-form);
+}
+
+.user-settings__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+
+.user-settings__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+
+.user-settings__choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-height: var(--ui-control-height-md);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
+  cursor: pointer;
+}
+
+.user-settings__choice:has(input:checked) {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-selected);
+}
+
+.user-settings__facts {
+  display: grid;
+  gap: var(--ui-space-3);
+  margin: 0;
+}
+
+.user-settings__facts > div {
+  display: grid;
+  gap: var(--ui-space-1);
+}
+
+.user-settings__facts dt {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+}
+
+.user-settings__facts dd {
+  margin: 0;
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
+  overflow-wrap: anywhere;
+}

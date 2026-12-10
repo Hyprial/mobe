@@ -1,15 +1,11 @@
 /**
- * Test-environment wiring only: unit tests exercise fixture chat through App,
- * so the mock port factory is registered here. Product compositions register
- * their own fixture factory in the dev composition (never in product code).
+ * Test-environment wiring only. The fixture chat mock port that used to be
+ * registered here is deleted with the old chat pages (GUI rework P1 layer G,
+ * 2026-12-09): chat is tested through capabilities and the one chat view.
  */
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach } from 'vitest';
-import { createAgentChatMock } from '../src/dev/mock/agent-chat';
-import { registerAgentChatMockPort } from '../src/dev/mock/use-contract-runtime';
-
-registerAgentChatMockPort(createAgentChatMock);
 
 afterEach(() => {
   cleanup();

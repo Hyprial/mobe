@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createGeneratedClient } from '../../src/client/generated';
-import { createDiagnosticApiFromClient } from '../../src/features/settings';
+import { createDeviceApis } from '../../src/features/settings';
 
 describe('settings adapters consume one injected generated client', () => {
   it('preserves readonly requests and cancellation through the shared instance', async () => {
@@ -10,7 +10,7 @@ describe('settings adapters consume one injected generated client', () => {
     });
     const client = createGeneratedClient({ invoke });
     const signal = new AbortController().signal;
-    expect(await createDiagnosticApiFromClient(client).read(signal)).toEqual({ observedAtMs: 42, actorCount: 0, strandedCount: 0 });
+    expect(await createDeviceApis({ client }).diagnostic!(signal)).toEqual({ observedAtMs: 42, actorCount: 0, strandedCount: 0 });
     expect(invoke.mock.calls).toEqual([
       ['top.snapshot', {}, { signal, retry: 'safe' }],
     ]);
@@ -20,7 +20,7 @@ describe('settings adapters consume one injected generated client', () => {
     const failure = new Error('HTTP_NOT_READY');
     const invoke = vi.fn().mockRejectedValue(failure);
     const client = createGeneratedClient({ invoke });
-    await expect(createDiagnosticApiFromClient(client).read()).rejects.toBe(failure);
+    await expect(createDeviceApis({ client }).diagnostic!()).rejects.toBe(failure);
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 });

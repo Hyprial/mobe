@@ -1,0 +1,126 @@
+/*
+ * Decision record (GUI rework P3 layer A, 2026-12-09): organisation entry styles consume only `--ui-*` tokens.
+ * A switcher row is indented by its depth through `--org-depth`; the viewed row uses the selected surface.
+ */
+
+.org-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  max-width: 100%;
+  border-radius: var(--ui-radius-pill);
+}
+
+.org-pill__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--ui-weight-medium);
+}
+
+.org-pill__caret {
+  color: var(--ui-ink-3);
+}
+
+.org-pill--loading {
+  display: inline-block;
+  width: calc(var(--ui-space-24) + var(--ui-space-8));
+  height: var(--ui-space-6);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-muted);
+}
+
+.org-switcher__heading {
+  margin: 0 0 var(--ui-space-2);
+  font-size: var(--ui-text-xs);
+  font-weight: var(--ui-weight-semibold);
+  color: var(--ui-ink-3);
+}
+
+.org-switcher__list {
+  display: grid;
+  gap: var(--ui-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.org-switcher__row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin-inline-start: calc(var(--org-depth, 0) * var(--ui-space-5));
+  border-radius: var(--ui-radius-md);
+}
+
+.org-switcher__row--current {
+  background: var(--ui-surface-selected);
+}
+
+.org-switcher__select {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--ui-space-2);
+  justify-content: flex-start;
+  min-width: 0;
+  height: auto;
+  padding: var(--ui-space-2);
+  border-radius: var(--ui-radius-md);
+  text-align: start;
+}
+
+.org-switcher__text {
+  display: grid;
+  min-width: 0;
+}
+
+.org-switcher__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
+}
+
+.org-switcher__role {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+}
+
+.org-dialog__form {
+  display: grid;
+  gap: var(--ui-space-3);
+  margin-top: var(--ui-space-3);
+}
+
+.org-dialog__input {
+  width: 100%;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
+}
+
+.org-dialog__reason,
+.org-dialog__next {
+  display: block;
+}
+
+.org-dialog__next {
+  color: var(--ui-ink-2);
+}
+
+.org-object-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  border-radius: var(--ui-radius-pill);
+}
+
+.org-object-pill__more {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+}

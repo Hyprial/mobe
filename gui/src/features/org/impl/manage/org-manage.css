@@ -1,0 +1,114 @@
+/*
+ * Decision record (GUI rework P3 layer C, 2026-12-09; P3-plan §1.4): the manage page lays its list and the open
+ * sheet side by side on a wide screen; at 820px and below the tabs scroll sideways and the sheet covers the page.
+ * Values are `--ui-*` tokens only.
+ */
+.org-manage__body {
+  display: grid;
+  gap: var(--ui-space-4);
+}
+
+.org-manage__tabs {
+  overflow-x: auto;
+}
+
+.org-manage__split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--ui-space-4);
+  align-items: start;
+}
+
+.org-manage__panel {
+  display: grid;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.org-manage__lead,
+.org-manage__hint {
+  margin: 0;
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-sm);
+}
+
+.org-manage__actions {
+  display: flex;
+  gap: var(--ui-space-2);
+}
+
+.org-manage__list {
+  display: grid;
+  gap: var(--ui-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.org-manage__facts {
+  display: grid;
+  gap: var(--ui-space-3);
+  margin: 0;
+}
+
+.org-manage__facts dt {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+}
+
+.org-manage__facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.org-manage__devices {
+  display: grid;
+  gap: var(--ui-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.org-manage__sheet {
+  display: grid;
+  gap: var(--ui-space-4);
+  width: min(320px, 32vw);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+}
+
+.org-manage__sheet-head {
+  display: flex;
+  gap: var(--ui-space-3);
+  align-items: center;
+}
+
+.org-manage__sheet-title {
+  flex: 1;
+  margin: 0;
+  font-size: var(--ui-text-md);
+}
+
+.org-manage__sheet-actions {
+  display: grid;
+  gap: var(--ui-space-2);
+  justify-items: start;
+}
+
+@media (max-width: 820px) {
+  .org-manage__split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .org-manage__sheet {
+    position: fixed;
+    inset: 0;
+    z-index: var(--ui-z-overlay);
+    width: auto;
+    border: 0;
+    border-radius: 0;
+    overflow-y: auto;
+  }
+}
