@@ -11,6 +11,7 @@ from __future__ import annotations
 from mobe.core.app.application.onboarding.account_lifecycle import (
     ServingOnboardingGateway,
 )
+from mobe.core.app.application.onboarding.lifecycle.recovery import _relogin_device_block
 from mobe.identity import IdentityTransactionLock
 
 from tests.daemon.onboarding.application.test_serving_recovery import (
@@ -131,3 +132,11 @@ def test_a_user_key_failure_never_blocks_the_initialize_receipt(tmp_path):
 
     assert recovering.run() == "resumed"
     assert home.initialize_states() == [(OWNER, "completed")]
+
+
+def test_relogin_device_block_projects_an_empty_code_as_null():
+    record = type("Record", (), {"device_id": "device-0001", "key_generation": 1})()
+    block = _relogin_device_block(
+        ready=True, record=record, user_key={"state": "bound", "code": ""}
+    )
+    assert block["userKey"] == {"state": "bound", "code": None}

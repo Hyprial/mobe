@@ -102,7 +102,7 @@ def _user_key_block(state: Mapping[str, Any] | None) -> dict[str, Any]:
     code = state.get("code")
     return {
         "state": str(state.get("state")),
-        "code": code if isinstance(code, str) else None,
+        "code": code if isinstance(code, str) and code else None,
     }
 
 
