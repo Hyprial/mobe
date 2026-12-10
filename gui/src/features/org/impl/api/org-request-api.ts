@@ -38,8 +38,7 @@
  *   deviceIds，`REMOVAL_CONFIRMATION_STALE` 映射为 `OrgRemovalStaleError`。
  * - org.remove 的预览、修订号比对与 `revision-confirmation` 分支保持原样；两者的预览
  *   状态分开保存，互不覆盖。
- * - `org.execute` 与 `org.join` 是同一 handler 的别名；GUI 只用 `org.join`，不重复
- *   暴露两个动作。
+ * - 加入组织只用 `org.join`；`org.execute` 别名已于 2026-12-10 删除。
  *
  * 决策（组织与通讯录重做，2026-12-09）
  * - `org.create` 接受可选 `parent`，新建子组织；根组织不发送该字段。返回的摘要以

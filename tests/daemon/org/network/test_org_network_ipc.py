@@ -27,7 +27,6 @@ from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectorySto
 from mobe.core.domain.cells.kinds.org.network.ipc import (
     ipc_org_create,
     ipc_org_delete,
-    ipc_org_execute,
     ipc_org_invite,
     ipc_org_join,
     ipc_org_leave,
@@ -453,13 +452,7 @@ def test_ipc_org_join_rejects_a_malformed_link(app: _FakeApp) -> None:
     assert raised.value.code == "INVITE_MALFORMED"
 
 
-@pytest.mark.parametrize(
-    ("handler", "service_method"),
-    [(ipc_org_join, "join"), (ipc_org_execute, "execute")],
-)
-def test_ipc_org_join_and_execute_publish_no_identity_binding(
-    app: _FakeApp, handler: Any, service_method: str
-) -> None:
+def test_ipc_org_join_publishes_no_identity_binding(app: _FakeApp) -> None:
     def publish() -> None:
         raise AssertionError("a join no longer publishes an identity binding")
 
@@ -468,12 +461,12 @@ def test_ipc_org_join_and_execute_publish_no_identity_binding(
     with patch(
         "mobe.core.domain.cells.kinds.org.network.ipc._build_service"
     ) as build_service:
-        getattr(build_service.return_value, service_method).return_value = {
+        build_service.return_value.join.return_value = {
             "org": "group-acme",
             "spaceId": "space-1",
             "steps": [],
         }
-        result = handler(app, {"link": "v1.payload"})
+        result = ipc_org_join(app, {"link": "v1.payload"})
 
     assert result["org"] == "group-acme"
 

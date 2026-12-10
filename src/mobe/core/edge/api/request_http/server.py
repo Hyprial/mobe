@@ -58,8 +58,7 @@ without a hook is the behaviour described above.
 Decision: declared-call-deadline-20261210.  A route whose daemon catalog entry
 declares ``timeoutSeconds`` gets ``min(timeoutSeconds, 120)`` as its request
 budget instead of ``budgets.request_timeout``; undeclared routes keep the
-configured default.  The secret probe method keeps its parameter-derived budget,
-which a static declaration cannot express.
+configured default.
 """
 
 from __future__ import annotations
@@ -818,8 +817,6 @@ class RequestHttpServer:
         request_budget = admitted.config.budgets.request_timeout
         if route.timeout_seconds is not None:
             request_budget = min(route.timeout_seconds, CALL_TIMEOUT_RANGE[1])
-        if name == "agent.secret.provider-test" and "timeoutSeconds" in params:
-            request_budget = min(65, params["timeoutSeconds"] + 5)
         timeout = request_budget - (time.monotonic() - started)
         if timeout <= 0:
             failure = HttpFailure(

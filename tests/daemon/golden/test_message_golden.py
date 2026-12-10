@@ -3,7 +3,7 @@
 Recorded against the real application, custody inbox authority and link
 service: the agent, ``user:`` and ``route:`` send branches, the consumer
 reads (list, batch, wait, read_body), reply/ack/status, the non-consuming
-query and history reads, the send lookup and the settle hint.  S2 (envelope),
+query read, the send lookup and the settle hint.  S2 (envelope),
 S4 (thread stamping), S5 (delivery split) and S6 (history hydration) must
 reproduce every recorded step byte for byte.
 
@@ -114,22 +114,6 @@ def _roundtrip(
         golden.call("message.ack", {**_session("alpha"), "messageId": reply_id}, label="repeat")
     golden.call("message.ack", {**_session("beta"), "messageId": request}, label="request")
     golden.call("message.pending.list", {**_session("beta")}, label="after-ack")
-    for name in ("alpha", "beta"):
-        golden.call(
-            "message.history",
-            {**_session(name), "conversationId": "conv-request"},
-            label=name,
-        )
-    golden.call(
-        "message.history",
-        {**_session("gamma"), "conversationId": "conv-request"},
-        label="non-participant",
-    )
-    golden.call(
-        "message.history",
-        {**_session("alpha"), "conversationId": "conv-request", "limit": 1},
-        label="limit-1",
-    )
     golden.call("message.status", {**_session("alpha")}, label="all")
     golden.call("message.query", {"from": BETA, "view": "inbox"}, label="peer-inbox-after")
     golden.call("outbox.list", {})
@@ -182,10 +166,6 @@ def scenario_operator(daemon: GoldenDaemon) -> Golden:
         golden.call(
             "message.ack", {"from": OWNER_USER, "onBehalfOf": BETA, "messageId": message_id}
         )
-    golden.call(
-        "message.history",
-        {"from": OWNER_USER, "onBehalfOf": ALPHA, "conversationId": "conv-operator"},
-    )
     golden.call("message.send", {"from": "alpha", "to": [BETA], "summary": "s", "message": "m",
                                  "conversationId": "conv-bare", "idempotencyKey": "key-bare"},
                 label="bare-claim-without-session")
@@ -281,12 +261,6 @@ def scenario_refusals(daemon: GoldenDaemon) -> Golden:
     golden.call("message.read_body", {**_session("beta"), "messageId": "no-such-message"}, label="unknown")
     golden.call("message.read_body", {"from": BETA, "messageId": "no-such-message"}, label="unfenced")
     golden.call("message.status", {**_session("alpha"), "messageId": "no-such-message"}, label="unknown")
-    golden.call("message.history", {**_session("alpha")}, label="missing-conversation")
-    golden.call(
-        "message.history",
-        {**_session("alpha"), "conversationId": "conv-r", "cursor": "not-a-cursor"},
-        label="bad-cursor",
-    )
     golden.call(
         "message.pending.wait", {**_session("beta"), "holdMs": -1}, label="negative-hold"
     )

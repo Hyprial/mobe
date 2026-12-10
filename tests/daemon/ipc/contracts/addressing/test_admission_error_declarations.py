@@ -13,7 +13,7 @@ the session fence) raises RETIRED and SUPERSEDED; the send boundary adds
 UNRESOLVED.  ``org.acl.*`` swallows the caller error and
 ``routine.*``/``workflow.list`` fold the fence into CALLER_NOT_AUTHORIZED, so
 they are not listed.  threads.* and conversations.* resolve their caller with
-message.history's rule (cell model re-sync after #2547).  The declared-only
+the conversation reads' rule (cell model re-sync after #2547).  The declared-only
 conversations.* methods of the GUI rework declare the same two codes for
 the handler they will get, so they are in the table already.
 
@@ -50,7 +50,6 @@ ADMISSION_CODES: dict[str, frozenset[str]] = {
     "message.send": frozenset({RETIRED, UNRESOLVED, SUPERSEDED}),
     "message.send.key_lookup": frozenset({RETIRED, SUPERSEDED}),
     "message.send.lookup": frozenset({RETIRED, SUPERSEDED}),
-    "message.history": frozenset({RETIRED, SUPERSEDED}),
     "message.status": frozenset({RETIRED, SUPERSEDED}),
     "message.pending.batch": frozenset({RETIRED, SUPERSEDED}),
     "progress.list": frozenset({RETIRED, SUPERSEDED}),
@@ -175,7 +174,6 @@ _USER = f"user:{OWNER}"
 @pytest.mark.parametrize(
     ("method", "params"),
     [
-        ("message.history", {"conversationId": "c1"}),
         ("message.status", {"messageId": "m1"}),
         ("progress.list", {"deliveryId": "d1"}),
         ("message.pending.batch", {}),
@@ -213,8 +211,8 @@ def test_a_session_at_a_dead_id_is_superseded_without_data(flipped) -> None:
     dead = _name_uri("a.aaaaaaaaaaaaaaaaaaaaaaaaaa")
     error = _refused(
         flipped,
-        "message.history",
-        {"actor": dead, "sessionRef": "s-dead", "conversationId": "c1"},
+        "conversations.history",
+        {"actor": dead, "sessionRef": "s-dead", "conversationId": "c." + "a" * 26},
     )
     assert error.code == SUPERSEDED
     assert error.data is None

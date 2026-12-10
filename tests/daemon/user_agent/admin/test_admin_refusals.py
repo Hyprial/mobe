@@ -15,13 +15,14 @@ non-``agent.*`` method: ``REFUSED_OTHER`` refuse the user agent
 as the target of administration in their handlers; ``OTHER_NOT_A_TARGET``
 take no agent to administer (the param is the caller, an adapter, a user, a
 host or a graph actor) or are covered elsewhere (the name gate, the work
-refusals of ``test_work_refusals``, the harness requirement of
-``onboarding.firstRun.begin`` in ``test_first_run_refusal``).  A new method in that shape fails the
+refusals of ``test_work_refusals``).  A new method in that shape fails the
 guard until it is classified.
 
 Widening the match to any depth and to those names (PR 2941 second review)
 surfaced no new method; it surfaced these params of methods already
-classified, each with its reason in ``DEEP_PARAMS``.
+classified, each with its reason in ``DEEP_PARAMS``.  Its only entry, the
+``agentUri`` of ``onboarding.firstRun.begin``, left with that method
+(2026-12-10), so the map is empty and any newly matched param fails.
 
 Decision (S9-A, 2026-12-08): the seven legacy interactive-session methods
 left the router and ``scripts/ci/legacy-method-baseline.json``, so the
@@ -83,10 +84,9 @@ ALLOWED = REVOKES | frozenset({
     "agent.destroy",
     "agent.get", "agent.grant.check", "agent.grant.visibility", "agent.grants",
     "agent.harness-args.get", "agent.harness-args.validate", "agent.home-census",
-    "agent.library.list", "agent.list", "agent.provider.auth.list", "agent.provider.default",
+    "agent.library.list", "agent.list", "agent.provider.default",
     "agent.provider.status", "agent.readiness", "agent.resolve", "agent.restore-threshold",
-    "agent.secret.list", "agent.secret.provider-configure",
-    "agent.secret.provider-list", "agent.secret.provider-test",
+    "agent.secret.list", "agent.secret.provider-list",
     "agent.secret." + "provider-write",
 }) | admin.CELL_DOCUMENT_EXEMPT
 REFUSED_OTHER = frozenset({
@@ -135,7 +135,7 @@ OTHER_NOT_A_TARGET = frozenset({
     "adapter.start", "adapter.status", "adapter.stop",
     "conversations.history", "conversations.list", "identity.users.add",
     "identity.whoami", "management.adapter.remove.preview",
-    "message.history", "message.member_delivery.retry", "message.pending.batch", "message.query",
+    "message.member_delivery.retry", "message.pending.batch", "message.query",
     "message.send", "message.send.key_lookup", "message.send.lookup", "message.status",
     "network.expose", "org.acl.ls", "org.acl.revoke", "orgfs.checkout", "orgfs.create", "orgfs.export",
     "orgfs.import", "orgfs.invite", "orgfs.join", "orgfs.ls",
@@ -148,7 +148,7 @@ OTHER_NOT_A_TARGET = frozenset({
     "targets", "userKey.sign", "workflow.history.list",
     "workflow.list", "workflow.node.context",
     "autoupdate.trigger", "dispatch.matrix.resolve", "down",
-    "message.ack", "message.pending.list", "onboarding.firstRun.begin",
+    "message.ack", "message.pending.list",
     "message.pending.wait", "message.read_body", "message.reply", "message.settle_hint",
     "outbox.prune", "pac.actor.stop", "pac.flag.reset", "pac.flag.set",
     "pac.graph.activate", "pac.graph.close", "ping", "ps", "routine.add",
@@ -166,11 +166,7 @@ ALLOWED_TARGETS = {
 """``OTHER_NOT_A_TARGET`` methods that do name an agent and are allowed on purpose."""
 _TARGET_KEYS = frozenset({"agent", "actor", "name", "target", "owner", "to", "recipient"})
 _TARGET_SUFFIX = re.compile(r"(?:Agent|Actor|Uri|URI)$")
-DEEP_PARAMS = {
-    ("onboarding.firstRun.begin", "agentUri"): "the first-run agent must have a harness and "
-    "one credential; the user agent has neither and is refused before any write "
-    "(``test_first_run_refusal``)",
-}
+DEEP_PARAMS: dict[tuple[str, str], str] = {}
 """Params the depth/name widening matched beyond the top-level six, and why each is fine."""
 
 

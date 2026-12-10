@@ -36,7 +36,6 @@ from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable
 from uuid import uuid4
 
 import anyio
-import asyncio
 from fastapi import Depends, FastAPI, Request, Response, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -52,8 +51,6 @@ from mobe.kernel import (
     daemon_request_declarations,
     daemon_request_examples,
     ipc_errors,
-    RequestCancellation,
-    request_cancellation,
 )
 from mobe.core.edge.api.http_contract import project_catalog
 
@@ -739,31 +736,10 @@ def build_app(server: RequestHttpServer) -> FastAPI:
     def method_endpoint(name: str) -> Callable[[Request], Awaitable[Response]]:
         async def endpoint(request: Request) -> Response:
             params = await _read_params(server, request)
-            async def invoke():
-                return await run_in_threadpool(
-                    server._invoke, name, _request_id(request), _started(request), params,
-                    _first_header(list(request.scope["headers"]), b"x-mobe-catalog-digest"),
-                )
-
-            if name == "agent.secret.provider-test":
-                cancellation = RequestCancellation()
-
-                async def watch_disconnect():
-                    while True:
-                        if (await request.receive())["type"] == "http.disconnect":
-                            cancellation.cancel()
-                            return
-
-                with request_cancellation(cancellation):
-                    watcher = asyncio.create_task(watch_disconnect())
-                    try:
-                        envelope = await invoke()
-                    finally:
-                        cancellation.cancel()
-                        watcher.cancel()
-                        await asyncio.gather(watcher, return_exceptions=True)
-            else:
-                envelope = await invoke()
+            envelope = await run_in_threadpool(
+                server._invoke, name, _request_id(request), _started(request), params,
+                _first_header(list(request.scope["headers"]), b"x-mobe-catalog-digest"),
+            )
             return _render(server, envelope, _request_id(request), name)
 
         return endpoint

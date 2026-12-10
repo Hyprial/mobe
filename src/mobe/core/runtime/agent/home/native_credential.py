@@ -183,53 +183,6 @@ def read_native_credential_set(agent_home: Path, harness: str) -> list[tuple[str
 
 
 @serialized
-def inspect_native_credentials(
-    agent_home: Path, harness: str, *, import_record: NativeImportRecord | None = None,
-) -> dict[str, object]:
-    """Observe allowlisted private files and bounded import provenance.
-
-    File timestamps do not establish import provenance or authentication.
-    A supplied registry record permits internal digest reads up to 1 MiB per
-    file. Only basenames, completeness and an observed import time are returned;
-    unsafe paths raise rather than being reported as an empty inventory.
-    """
-
-    allowed = _allowed(harness)
-    directory = _open_private_chain(Path(agent_home), harness, create=False)
-    present: list[str] = []
-    imported_at = None
-    confirmed_at = None
-    if directory is not None:
-        for name in sorted(allowed):
-            metadata = _lstat_at(name, directory)
-            if metadata is None:
-                continue
-            if _is_link_or_non_regular(metadata):
-                raise NativeCredentialError(ipc_errors.PROVIDER_UNSAFE_PATH, "native credential file is not private")
-            if metadata.st_size > 0:
-                present.append(name)
-        incomplete = any(
-            _lstat_at(name + suffix, directory) is not None
-            for name in allowed for suffix in (_STAGING_SUFFIX, _PREVIOUS_SUFFIX)
-        )
-        exists = any(_lstat_at(name, directory) is not None for name in allowed)
-        if (import_record is not None and not incomplete and set(present) == allowed
-                and import_record.exists(harness)):
-            manifest = observe(directory, allowed)
-            imported_at = import_record.read(harness, manifest)
-            confirmed_at = import_record.confirmed_at(harness, manifest)
-    else:
-        incomplete = exists = False
-    missing = sorted(allowed.difference(present))
-    state = "partial" if incomplete or (exists and missing) else "stored" if present else "absent"
-    result: dict[str, object] = {"state": state, "files": present, "missingFiles": missing}
-    if import_record is not None:
-        result["importedAt"] = imported_at
-        result["startupConfirmedAt"] = confirmed_at
-    return result
-
-
-@serialized
 def remove_native_credentials(
     agent_home: Path, harness: str, *, import_record: NativeImportRecord | None = None,
 ) -> dict[str, object]:

@@ -10,7 +10,7 @@ gui/tests/acceptance/
     home.mjs        Isolated temp roots (`withRoot`), `cleanEnvironment`, `prepareDaemonHome`, `withSourceWorktree`, driver filter (`MOBE_ACCEPTANCE_DRIVERS`)
     ipc-proxy.mjs   Minimal network helper: `freePort` and `startIpcDropProxy` (fault-injection proxy on daemon AF_UNIX socket)
     cli.mjs         `mobe gui` / `mobe gui dev` launcher, startup JSON / private `launch.url` handoff checks, process-group cleanup (`terminateGuiAndCheck`, `stopChild`)
-    daemon.mjs      Isolated `mobe daemon run` startup, `ipcCall`, readiness polling, `onboarding.firstRun.skip`
+    daemon.mjs      Isolated `mobe daemon run` startup, `ipcCall`, readiness polling
     browser.mjs     Playwright Chromium launcher, HTTP `probe`, chat layout capture, ordinary App & dev-tools browser flows, and the shell navigation helpers (`openFromPlus`, `openContacts`, `openOrganisation`, `openChatPage`)
     assertions.mjs  Built dev-tools path enumeration and Settings read-only catalog assertions
   shell/

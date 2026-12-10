@@ -176,7 +176,7 @@
 # the roundtrip budget (0.5.5.1 hotfix, 2026-10-28).
 #
 # >>> FORWARDING_RECONCILE_TIMEOUT
-# A join/execute bootstrap step waits (bounded by the request path) for the
+# A join bootstrap step waits (bounded by the request path) for the
 # forwarding reconcile it requested; the cadence did not finish one in time,
 # or the run it waited on failed without a code of its own.
 #

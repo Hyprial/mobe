@@ -13,6 +13,7 @@ from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 from mobe.cli.runtime import entry as cli
 from tests.daemon.harnesses.providers.test_daemon_provider_login import provider_app as provider_app
+from tests.daemon.harnesses.providers.test_native_auth_imports import import_times
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 FIELD = "CLAUDE_CODE_OAUTH_TOKEN"
@@ -76,7 +77,9 @@ def test_native_default_seeds_pac_and_cli(provider_app, monkeypatch, payload):
         root = Path(app._agent_registry.home_receipt(actor).path)
         assert (root / "secrets/native/claude/.credentials.json").read_bytes() == payload
         assert not app._agent_registry.secret_inventory(actor)
-        record, = app.handle("agent.provider.auth.list", {"actor": actor, "harness": "claude"})["records"]
+        record = import_times(
+            root, "claude", app._agent_registry.native_credential_import_record(actor),
+        )
         assert record["importedAt"] == (2000 if len(payload) <= 1024 * 1024 else None)
         assert record["startupConfirmedAt"] is None
 

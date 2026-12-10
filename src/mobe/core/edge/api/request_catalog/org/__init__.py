@@ -150,7 +150,6 @@ from .view_specs import BATCH5_VIEW_BINDINGS
 from .removal_specs import (
     BATCH1_ORG_BINDINGS,
     ORG_DELETE_SPEC,
-    ORG_EXECUTE_SPEC,
     ORG_LEAVE_SPEC,
     ORG_REMOVE_SPEC,
 )
@@ -885,7 +884,6 @@ __all__ = [
     "ORG_BINDINGS",
     "ORG_CREATE_SPEC",
     "ORG_DELETE_SPEC",
-    "ORG_EXECUTE_SPEC",
     "ORG_FETCH_SPEC",
     "ORG_INVITE_SPEC",
     "ORG_JOIN_SPEC",

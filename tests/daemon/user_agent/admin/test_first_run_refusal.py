@@ -1,13 +1,12 @@
-"""``onboarding.firstRun.begin`` never makes the user agent the first-run agent.
+"""The first-run attempt service never makes the user agent the first-run agent.
 
-The method records which agent the first message goes to.  It reads that
-agent through the daemon's agent registry and accepts only an agent with a
-harness and exactly one credential; the user agent has no harness, so the
-existing check answers ``FIRST_RUN_CONFIGURATION_CHANGED`` before the attempt
-store is touched.  No dedicated code is needed (``OTHER_NOT_A_TARGET`` in
-``test_admin_refusals``).  The tests run the attempt service over the real
-registry of an application whose user agent was ensured, because the request
-handler needs a logged-in onboarding subject.
+``FirstRunAttemptService.begin`` records which agent the first message goes
+to.  It reads that agent through the daemon's agent registry and accepts only
+an agent with a harness and exactly one credential; the user agent has no
+harness, so the existing check answers ``FIRST_RUN_CONFIGURATION_CHANGED``
+before the attempt store is touched.  No dedicated code is needed.  The tests
+run the attempt service over the real registry of an application whose user
+agent was ensured.
 """
 
 from __future__ import annotations

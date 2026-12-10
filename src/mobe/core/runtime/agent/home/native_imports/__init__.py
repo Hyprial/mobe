@@ -96,13 +96,6 @@ class NativeImportRecord:
         ).fetchone()
         return row[0] if row is not None and _valid_timestamp(row[0]) else None
 
-    def exists(self, harness: str) -> bool:
-        return self._registry._db.execute(
-            "SELECT 1 FROM native_auth_imports WHERE actor=? AND entity_token=? "
-            "AND resource_token=? AND harness=?",
-            (self._home.actor, self._home.entity_token, self._home.resource_token, harness),
-        ).fetchone() is not None
-
     def snapshot(self, harness: str, manifest: str | None) -> tuple[str, str] | None:
         if manifest is None:
             return None

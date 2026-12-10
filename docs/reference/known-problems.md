@@ -756,7 +756,7 @@
 - 原始现象：`ContactsPage.tsx::startCreatedAgent` 对 Claude/Codex 提交空 model，mobe provider 却要求 vendor/model；Codex 默认 file 凭据模式要求 agent-owned auth.json，共享 Key 环境授权不会安装该文件；Pi 文件导入只验文件集合、不转换 Claude/Codex 格式。
 - 影响：创建记录成功或兼容 provider 可选，不能保证凭据可用、启动就绪和真实回复。共享 Key 正式装配另受 KP-030 阻断。隔离启动探针还观察到 Claude 泛化 HARNESS_START_FAILED、Codex 不兼容 provider 请求 15 秒超时；后者根因及最终启动结果 UNKNOWN，不归因于厂商认证。
 - 规避：当前真实 HTTP 已验证创建记录和各自原生文件安装；完整运行尚不作为可用结论。预览可继续整理，禁止合成成功回执掩盖正式失败；启动结果未知时不重发写操作。
-- 进展：已取消创建时自动启动；配置后显式保存并启动；Hyprial/Codex DeepSeek 参数预检、自定义入口禁用、Codex 共享 OpenAI Key 排除、Key store 不可用时阻止写入均已加入。2026-11-14 原生 Auth 清单已通过 `agent.provider.auth.list` 接线并独立审核。Pi 新增显式 cwd/approve 后，真实 HTTP 与 Chrome 启动通过，身份/模型服务受控；基础对话因隔离用户无回复路由仍未通过，厂商认证未知。不合成 Auth 版本关联启动状态。
+- 进展：已取消创建时自动启动；配置后显式保存并启动；Hyprial/Codex DeepSeek 参数预检、自定义入口禁用、Codex 共享 OpenAI Key 排除、Key store 不可用时阻止写入均已加入。2026-11-14 原生 Auth 清单已通过 `agent.provider.auth.list` 接线并独立审核。Pi 新增显式 cwd/approve 后，真实 HTTP 与 Chrome 启动通过，身份/模型服务受控；基础对话因隔离用户无回复路由仍未通过，厂商认证未知。不合成 Auth 版本关联启动状态。 2026-12-10：`agent.provider.auth.list` 已删除，原生 Auth 清单随之退役（调用返回 `METHOD_NOT_FOUND`）。
 - 决定：保持部分修复；正式 Key 装配、真实模型响应和失败恢复仍需独立验收，不走环境变量或 CLI 旁路。前端及 mock 通过不关闭后端缺口。
 
 ## KP-053 GUI legacy live 测试偶发等待查询按钮超时

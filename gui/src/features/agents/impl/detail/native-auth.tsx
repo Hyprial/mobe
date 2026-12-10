@@ -1,5 +1,6 @@
 /**
- * Native Auth metadata comes from agent.provider.auth.list independently from Key grants.
+ * Native Auth metadata came from agent.provider.auth.list independently from Key grants; that
+ * method was removed on 2026-12-10, so the component has no live reader (P2 delete list).
  * Missing provenance remains null; file timestamps are not import or launch evidence.
  * Startup evidence is not vendor authentication. Removing files never stops an Agent or removes Key grants.
  * 2026-11-14: beforeRemove runs before the confirmation opens; a caller that already knows the

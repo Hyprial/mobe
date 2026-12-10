@@ -29,7 +29,6 @@ _EXPECTED = (
     "org.address",
     "org.create",
     "org.delete",
-    "org.execute",
     "org.fetch",
     "org.invite",
     "org.join",

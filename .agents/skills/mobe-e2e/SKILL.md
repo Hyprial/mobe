@@ -766,7 +766,7 @@ Operator envs and defaults for local message bodies in `inbox.sqlite3`:
   acked (inbox) or settled (sender copy), and `delivery.bodyRetentionMs`
   has passed. That value comes from owner-authored agent cells
   (min-combined, clamped 1 h..365 d), and defaults to 7 days.
-  `message.read_body` and `message.history` answer byte-identically after
+  `message.read_body` and `conversations.history` answer byte-identically after
   the release, because they read the body back from the record.
   `message.send.lookup` never reads the body: it compares the stored
   `body_text_sha256`, which the release keeps, so it answers the same too.

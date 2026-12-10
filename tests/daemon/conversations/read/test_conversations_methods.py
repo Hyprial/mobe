@@ -1,10 +1,9 @@
 """S6-read: ``conversations.list`` / ``conversations.history`` on a real daemon.
 
 The methods run through the request registry of a golden daemon (custody
-facade, link service, the real send/reply paths).  ``conversations.history``
-shares the paging engine of ``message.history`` (the read behind the GUI's
-``sessions.history``); the parity tests pin that the old answer equals the
-new one wherever one conversation cell spans the whole legacy conversation.
+facade, link service, the real send/reply paths).  ``message.history`` is
+retired (2026-12-10); the tests that compared the two reads now pin the
+``conversations.history`` pages, modes and thread split on their own.
 No OrgFS runtime is attached unless a test attaches one, so every read here
 also proves the read side works while OrgFS is unavailable.
 """
@@ -143,57 +142,35 @@ def test_list_pages_and_rejects_thread_filter(golden_daemon) -> None:
     assert raised.value.code == "INVALID_ARGUMENT"
 
 
-def _project(page: dict[str, Any]) -> dict[str, Any]:
-    return {
-        key: page[key]
-        for key in page
-        if key not in {"conversationId", "legacyConversationId", "recordAvailable"}
-    }
-
-
-def _unclassed(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _entry_ids(entries: list[dict[str, Any]]) -> list[str]:
     assert all(entry["messageClass"] == "interaction" for entry in entries)
-    return [{key: value for key, value in entry.items() if key != "messageClass"} for entry in entries]
+    return [entry["messageId"] for entry in entries]
 
 
 @pytest.mark.parametrize("caller", [ALPHA, BETA])
-def test_history_equals_message_history_for_a_one_thread_conversation(golden_daemon, caller) -> None:
+def test_history_pages_a_one_thread_conversation_in_every_mode(golden_daemon, caller) -> None:
     daemon = golden_daemon()
     cells = _traffic(daemon)
     app = daemon.app
-    old_params = {**_session(caller), "conversationId": "conv-2", "limit": 2}
-    new_params = {"conversationId": cells["ab2"], "limit": 2}
-    for mode in (None, "tail"):
-        extra = {} if mode is None else {"mode": mode}
-        old = app.handle("message.history", {**old_params, **extra})
-        new = _history(app, _session(caller), **new_params, **extra)
-        assert new["conversationId"] == cells["ab2"]
-        assert new["legacyConversationId"] == "conv-2"
-        assert "threadId" not in new
-        assert old["conversationId"] == "conv-2"
-        if mode is None:
-            assert _unclassed(new["entries"]) == old["entries"]
-        else:
-            assert new["entries"] == old["entries"]
-        assert set(_project(new)) == set(_project(old))
-    old_pages, new_pages = [], []
-    old_cursor = new_cursor = None
+    params = {"conversationId": cells["ab2"], "limit": 2}
+    full = _history(app, _session(caller), conversationId=cells["ab2"], limit=50)
+    everything = _entry_ids(full["entries"])
+    assert len(everything) == 5 and full["nextCursor"] is None
+    assert full["legacyConversationId"] == "conv-2" and "threadId" not in full
+    pages, cursor = [], None
     while True:
-        old = app.handle("message.history", {**old_params, **({"cursor": old_cursor} if old_cursor else {})})
-        new = _history(app, _session(caller), **new_params, **({"cursor": new_cursor} if new_cursor else {}))
-        old_pages.append(old["entries"])
-        new_pages.append(_unclassed(new["entries"]))
-        assert (old["nextCursor"] is None) == (new["nextCursor"] is None)
-        if old["nextCursor"] is None:
+        page = _history(app, _session(caller), **params, **({"cursor": cursor} if cursor else {}))
+        assert page["conversationId"] == cells["ab2"]
+        pages.append(_entry_ids(page["entries"]))
+        cursor = page["nextCursor"]
+        if cursor is None:
             break
-        old_cursor, new_cursor = old["nextCursor"], new["nextCursor"]
-    assert new_pages == old_pages and len(new_pages) == 3
-    tail = _history(app, _session(caller), **new_params, mode="tail")
-    older = _history(app, _session(caller), **new_params, mode="older", cursor=tail["nextOlderCursor"])
-    old_tail = app.handle("message.history", {**old_params, "mode": "tail"})
-    old_older = app.handle("message.history", {**old_params, "mode": "older", "cursor": old_tail["nextOlderCursor"]})
-    assert older["entries"] == old_older["entries"]
-    after = _history(app, _session(caller), **new_params, mode="after", cursor=older["headCursor"])
+    assert [entry for page in pages for entry in page] == everything and len(pages) == 3
+    tail = _history(app, _session(caller), **params, mode="tail")
+    assert _entry_ids(tail["entries"]) == everything[-2:]
+    older = _history(app, _session(caller), **params, mode="older", cursor=tail["nextOlderCursor"])
+    assert _entry_ids(older["entries"]) == everything[-4:-2]
+    after = _history(app, _session(caller), **params, mode="after", cursor=older["headCursor"])
     assert after["entries"] == [] and after["nextCursor"] is None
 
 
@@ -201,15 +178,15 @@ def test_history_keeps_only_the_thread_of_a_shared_legacy_id(golden_daemon) -> N
     daemon = golden_daemon()
     cells = _traffic(daemon)
     app = daemon.app
-    legacy = app.handle("message.history", {**_session(ALPHA), "conversationId": "conv-1"})
-    assert {entry["to"] for entry in legacy["entries"]} == {BETA, GAMMA, ALPHA}
     beta = _history(app, _session(ALPHA), conversationId=cells["ab1"], limit=1)
     pages = [beta["entries"]]
     while beta["nextCursor"] is not None:
         beta = _history(app, _session(ALPHA), conversationId=cells["ab1"], limit=1, cursor=beta["nextCursor"])
         pages.append(beta["entries"])
-    walked = _unclassed([entry for page in pages for entry in page])
-    assert walked == [entry for entry in legacy["entries"] if GAMMA not in (entry["from"], entry["to"])]
+    walked = [entry for page in pages for entry in page]
+    assert len(walked) == 2
+    assert all({entry["from"], entry["to"]} == {ALPHA, BETA} for entry in walked)
+    assert all(entry["conversationId"] == "conv-1" for entry in walked)
     gamma = _history(app, _session(ALPHA), conversationId=cells["ag1"], mode="tail")
     assert [entry["to"] for entry in gamma["entries"]] == [GAMMA]
 
@@ -230,7 +207,7 @@ def test_history_of_a_foreign_or_unknown_conversation_is_an_empty_page(golden_da
     assert foreign["entries"] == [] and "threadId" not in foreign
 
 
-def test_identity_rules_match_message_history(golden_daemon) -> None:
+def test_identity_rules_match_across_conversation_reads(golden_daemon) -> None:
     daemon = golden_daemon()
     cells = _traffic(daemon)
     app = daemon.app
@@ -242,7 +219,6 @@ def test_identity_rules_match_message_history(golden_daemon) -> None:
     for caller, origin in cases:
         codes = []
         for method, params in (
-            ("message.history", {**caller, "conversationId": "conv-2"}),
             ("conversations.history", {**caller, "conversationId": cells["ab2"]}),
             ("conversations.list", dict(caller)),
         ):
@@ -271,7 +247,7 @@ def test_schema_refuses_malformed_ids_and_unknown_params(golden_daemon) -> None:
         assert raised.value.code == "INVALID_ARGUMENT", (method, params)
 
 
-def test_history_hydrates_dropped_bodies_like_message_history(golden_daemon, monkeypatch) -> None:
+def test_history_hydrates_dropped_bodies_and_leaves_residue(golden_daemon, monkeypatch) -> None:
     daemon = golden_daemon()
     app = daemon.app
     fs = LocalOrgFs(author=OWNER_PRINCIPAL)
@@ -293,8 +269,7 @@ def test_history_hydrates_dropped_bodies_like_message_history(golden_daemon, mon
     assert sorted(entry["message"] for entry in before["entries"]) == ["body h", "reply h"]
     app._inbox.bind_body_retention(resolver=None)
     residue = _history(app, _session(ALPHA), conversationId=cell)
-    old = app.handle("message.history", {**_session(ALPHA), "conversationId": "conv-h"})
-    assert _unclassed(residue["entries"]) == old["entries"]
+    assert _entry_ids(residue["entries"]) == _entry_ids(before["entries"])
     assert [entry["message"] for entry in residue["entries"]] == ["", ""]
 
 

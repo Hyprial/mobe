@@ -63,11 +63,6 @@ def test_the_history_shows_the_queue_body_while_the_queue_holds_it(
         "body before", "body a secret", "body after",
     ]
     assert all("bodyOmitted" not in entry for entry in page["entries"])
-    legacy = booted.app.handle(
-        "message.history", {"from": BETA, "sessionRef": "session-beta",
-                            "conversationId": CONV, "mode": "tail"},
-    )
-    assert all("bodyOmitted" not in entry for entry in legacy["entries"])
 
 
 def test_the_marker_shows_once_the_queue_no_longer_holds_the_message(

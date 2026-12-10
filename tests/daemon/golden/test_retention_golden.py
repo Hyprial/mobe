@@ -4,8 +4,8 @@ An INTERACTION request and reply between two agents is delivered and acked
 on a golden daemon whose S6 conversation recorder writes into an isolated
 ``LocalOrgFs`` owner-home space.  The recorder grants both bodies, the clock
 moves past ``DEFAULT_BODY_RETENTION_MS`` and the sweep runs: the local queue
-then holds only residue (observed), and ``message.read_body``,
-``message.history`` and ``message.pending.*`` answer exactly as they did
+then holds only residue (observed), and ``message.read_body`` and
+``message.pending.*`` answer exactly as they did
 just before the drop.  The test asserts that equality step by step and then
 pins the whole scenario as ``retention/interaction-after-drop``.
 
@@ -98,10 +98,6 @@ READS: tuple[tuple[str, str, Callable[[str, str], dict[str, Any]]], ...] = (
      lambda request, _reply: {**_session("beta"), "messageId": request}),
     ("message.read_body", "reply",
      lambda _request, reply: {**_session("alpha"), "messageId": reply}),
-    ("message.history", "alpha",
-     lambda _request, _reply: {**_session("alpha"), "conversationId": CONVERSATION}),
-    ("message.history", "beta",
-     lambda _request, _reply: {**_session("beta"), "conversationId": CONVERSATION}),
     ("message.pending.list", "beta", lambda _request, _reply: _session("beta")),
     ("message.pending.batch", "beta", lambda _request, _reply: _session("beta")),
     ("message.pending.wait", "beta",

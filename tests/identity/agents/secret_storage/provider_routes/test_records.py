@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from mobe.identity import AgentRegistry, SecretResolver, SecretResolutionError, SecretSource
+from tests.support.identity.saved_models import seed_model_service
 
 
 @pytest.fixture
@@ -22,8 +23,8 @@ def store(tmp_path):
 
 
 def configure(resolver, **kwargs):
-    return resolver.configure_model_service(
-        "gateway", field_name="TOKEN", endpoint="https://model.example/v1",
+    return seed_model_service(
+        resolver.mobe_home, "gateway", field_name="TOKEN", endpoint="https://model.example/v1",
         protocol="openai-completions", vendor_id="deepseek", **kwargs,
     )
 

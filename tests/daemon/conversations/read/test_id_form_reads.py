@@ -12,8 +12,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from mobe.core.domain.messaging.conversations import conversation_cell_id
+from mobe.core.domain.messaging.conversations.keys import direct_key
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
 from mobe.kernel import canonical_agent_uri, is_agent_id_segment, parse_agent_uri
+from tests.daemon.conversations.conversation_support import OWNER_PRINCIPAL
 from tests.support.golden.app import SESSIONS, golden_daemon as golden_daemon
 
 
@@ -94,7 +97,11 @@ def test_reads_never_list_a_row_at_the_agents_name_uri(golden_daemon) -> None:
     assert listed["participant"] == beta
     heads = {head["legacyConversationId"]: head for head in listed["conversations"]}
     assert sorted(heads) == ["conv-post-flip"]
-    history = app.handle(
-        "message.history", {**reader, "conversationId": "conv-pre-flip"}
-    )
-    assert history["entries"] == []
+    for peer in (alpha, frozen):
+        cell = conversation_cell_id(
+            OWNER_PRINCIPAL, direct_key(alpha, peer).id, "conv-pre-flip"
+        )
+        history = app.handle(
+            "conversations.history", {**reader, "conversationId": cell}
+        )
+        assert history["entries"] == [], peer

@@ -20,12 +20,13 @@ The same release removes `casdoorGroup` from `org.create` and `pending` from
 `mobe login --json`.
 
 Native Auth import provenance uses the existing `agent.provider.login/logout`
-and `agent.provider.auth.list` methods. `importedAt` is a Unix millisecond value
+methods; the `agent.provider.auth.list` inventory was removed on 2026-12-10 and
+returns `METHOD_NOT_FOUND`. `importedAt` is a Unix millisecond value
 from the registry clock, recorded after the complete native file set is installed.
 The record stays in the existing Agent registry, outside the harness projection,
 and binds the Agent entity token, home resource token, harness and file-set digest.
-Inventory internally hashes at most 1 MiB per file when a record exists; it never
-returns credential contents, paths or digests. Files larger than 1 MiB retain the
+The daemon hashes at most 1 MiB per file and never returns credential contents,
+paths or digests. Files larger than 1 MiB retain the
 existing import behavior without provenance; a successful replacement clears any
 old record and returns a null import time. Existing transport limits still apply.
 Legacy files without a record, changed files, incomplete sets and crash residue
@@ -77,7 +78,7 @@ No undeclared error is accepted.
 
 ### Interrupted explicit organization join
 
-If `org.join` or its alias `org.execute` joins the directory space and is
+If `org.join` joins the directory space and is
 interrupted during the ACL space join, retry the same unexpired invitation
 on the same device. The daemon checks the invitation payload and device
 against the saved attempt and verifies that the original directory membership
@@ -88,7 +89,7 @@ invitation requires a saved matching attempt to be eligible for this retry.
 
 ### Organization actor wait timeout
 
-`org.create`, `org.delete`, `org.execute`, `org.invite`, `org.join`,
+`org.create`, `org.delete`, `org.invite`, `org.join`,
 `org.leave`, `org.network`, `org.remove`, and `org.repair` can return
 `ORG_ACTOR_TIMEOUT` when an organization actor accepts a command but does not
 complete it within the caller's wait budget. The error data is

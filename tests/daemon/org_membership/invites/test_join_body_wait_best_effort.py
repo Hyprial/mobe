@@ -12,7 +12,7 @@
 #   the wait at once with an ``org.join.body-wait-ended`` log and the next
 #   steps give the baseline result.  Wire tests go through ``METHOD_REGISTRY``
 #   and a real ``ActorHostRegistry`` so the closed error schemas are checked;
-#   raising had turned all six ``org.join`` / ``org.execute`` cases into
+#   raising had turned the ``org.join`` early-exit cases into
 #   ``DAEMON_ERROR`` (F10b review).  A close is injected on a thread and the
 #   join is held at the wait's end until it finishes, as in the baseline where
 #   the close completes before the next step.  They are RED on F10b
@@ -287,11 +287,10 @@ def test_wait_ends_quietly_on_early_exits(
         invitee.close()
 
 
-@pytest.mark.parametrize("method", ["org.join", "org.execute"])
 @pytest.mark.parametrize(("event", "code", "reason"), EARLY_EXITS)
 def test_join_rpc_keeps_baseline_outcome_when_wait_ends_early(
     tmp_path: Path, owner_org: OwnerOrg, monkeypatch: pytest.MonkeyPatch,
-    method: str, event: str, code: str, reason: str | None,
+    event: str, code: str, reason: str | None,
 ) -> None:
     """F10c: through ``METHOD_REGISTRY`` the outcome is the baseline's, never ``DAEMON_ERROR``.
 
@@ -305,7 +304,7 @@ def test_join_rpc_keeps_baseline_outcome_when_wait_ends_early(
     invitee = InviteeNode(tmp_path, owner_org, gates=(acl_gate,))
     try:
         box, log, elapsed = _ended_during_wait(
-            lambda: invitee.invoke(method, {"link": owner_org.link}),
+            lambda: invitee.invoke("org.join", {"link": owner_org.link}),
             event, invitee, owner_org, acl_gate,
         )
         assert elapsed < 5.0

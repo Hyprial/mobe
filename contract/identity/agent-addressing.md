@@ -133,7 +133,7 @@ registration methods.
 ## Read side (integrator decision D9)
 
 A live agent's consumer reads take its id URI only: message fetch and
-pending lists, the headless pull, the dormant wake, `message.history` and the
+pending lists, the headless pull, the dormant wake, `conversations.history` and the
 reply-reminder lane. The read-only actor-name alias of decision D4 was
 removed on 2026-11-19, so rows queued at a name-form URI before the id-form
 flip are not read by any agent; no row is rewritten. `workflow.list` with an

@@ -6,8 +6,8 @@ gain no key and the frame is unchanged.
 
 from __future__ import annotations
 
-from tests.daemon.delivery.message import test_message_history as history
-from tests.daemon.delivery.message.test_message_history import (
+from tests.daemon.delivery.message import history_support as history
+from tests.daemon.delivery.message.history_support import (
     READER_SESSION,
     SESSION,
     _deliver,

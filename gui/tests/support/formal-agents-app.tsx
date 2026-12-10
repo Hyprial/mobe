@@ -23,7 +23,7 @@ export interface FormalCall {
 }
 
 const READS = [
-  'onboarding.status', 'org.list', 'message.query', 'message.history', 'targets', 'hosts',
+  'onboarding.status', 'org.list', 'message.query', 'targets', 'hosts',
   'top.snapshot', 'agent.list', 'agent.provider.default',
   'agent.secret.list',
   'adapter.list', 'agent.cell.get',
@@ -57,7 +57,6 @@ function defaultResult(method: string, params: Record<string, unknown>): unknown
     };
     case 'org.list': return { orgs: [], leftOrgs: [] };
     case 'message.query': return { ok: true, view: params.view, actor: 'user:owner', entries: [] };
-    case 'message.history': return { ok: true, conversationId: params.conversationId, entries: [], nextCursor: null };
     case 'targets': return { targets: [] };
     case 'hosts': return { hosts: [] };
     case 'top.snapshot': return { daemon: {}, quota: {}, actors: [], stranded: [] };

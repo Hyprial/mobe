@@ -50,8 +50,8 @@ def test_export_is_independent_of_declaration_order() -> None:
     assert _dump(forward) == _dump(reverse)
 
 
-def test_isolated_onboarding_export_declares_thirteen_paths_with_phases_and_examples() -> None:
-    """A1 fixes the isolated contract; generating the snapshot is the A1b mechanical commit."""
+def test_isolated_onboarding_export_declares_retained_paths_with_phases_and_examples() -> None:
+    """The isolated and production exports share the onboarding contract."""
 
     from mobe.core.edge.api.request_catalog.onboarding import (
         ONBOARDING_EXAMPLES,
@@ -59,14 +59,21 @@ def test_isolated_onboarding_export_declares_thirteen_paths_with_phases_and_exam
     )
 
     document = export_openapi(ONBOARDING_SPECS, example_sets=ONBOARDING_EXAMPLES)
-    expected = {f"/daemon/request/{spec.name}" for spec in ONBOARDING_SPECS}
+    retained = {
+        "auth.login.begin",
+        "auth.logout",
+        "auth.operation.cancel",
+        "auth.operation.get",
+        "auth.relogin",
+        "onboarding.device.ensure",
+        "onboarding.initialize",
+        "onboarding.status",
+    }
+    expected = {f"/daemon/request/{name}" for name in retained}
     assert set(document["paths"]) == expected
-    assert len(document["paths"]) == 13
     for operation in document["paths"].values():
         assert operation["post"]["x-mobe-phase-caller"]
         assert operation["post"]["x-mobe-examples"]
-    # The isolated declaration must agree with how the registered production
-    # registry projects these same thirteen methods.
     production = daemon_openapi()
     assert expected <= set(production["paths"])
     isolated_methods = {

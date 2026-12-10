@@ -6,9 +6,7 @@ reply and can take longer than the 15 s request_http default (S4 crossed it in
 request_http's own budget range (1..120), exported as ``timeoutSeconds`` in the
 catalog entry and ``x-mobe-timeout-seconds`` on the OpenAPI operation, and is
 absent for a method that does not declare it, so undeclared methods keep their
-existing projection and digests. ``agent.secret.provider-test`` derives its
-budget from a request parameter, which a static declaration cannot express, so
-it keeps its own rule and declares nothing.
+existing projection and digests.
 """
 
 from __future__ import annotations
@@ -46,8 +44,7 @@ def test_a_deadline_outside_the_request_budget_range_is_rejected(value) -> None:
         export_catalog([_exposed(call_timeout_seconds=value)])
 
 
-def test_the_join_methods_declare_sixty_seconds_and_the_probe_keeps_its_own_rule() -> None:
+def test_the_join_methods_declare_sixty_seconds() -> None:
     entries = {entry["name"]: entry for entry in export_catalog(METHOD_REGISTRY.specs, metaschema=False)["methods"]}
     assert entries["org.join"]["timeoutSeconds"] == 60
     assert entries["org.request"]["timeoutSeconds"] == 60
-    assert "timeoutSeconds" not in entries["agent.secret.provider-test"]

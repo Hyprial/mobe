@@ -33,7 +33,7 @@
 #   no node or path) and the wait returns, so the next steps succeed or fail as
 #   on the baseline ``8a38c910a8``.  Raising them had turned baseline successes
 #   (detach, removal) into failures and put undeclared fields on the closed
-#   ``org.join`` / ``org.execute`` error schemas (``DAEMON_ERROR``).  OrgFS
+#   ``org.join`` error schema (``DAEMON_ERROR``).  OrgFS
 #   still ends ``await_content`` at once on close / detach / removal.  Other
 #   exceptions are programming errors and propagate.
 """Resolve an org's daemon-owned ACL space from its durable ID binding."""

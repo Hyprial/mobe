@@ -215,12 +215,18 @@ def _read(app, message_id: str) -> dict:
                           "data": error.data}}
 
 
+def _history(app) -> dict:
+    heads = app.handle("conversations.list", dict(SESSION))["conversations"]
+    cells = [head["conversationId"] for head in heads
+             if head["legacyConversationId"] == "conversation-1"]
+    assert len(cells) == 1, cells
+    return app.handle("conversations.history", {**SESSION, "conversationId": cells[0]})
+
+
 def _surface(app, message_id: str) -> dict:
     return {
         "read": _read(app, message_id),
-        "history": app.handle(
-            "message.history", {**SESSION, "conversationId": "conversation-1"}
-        ),
+        "history": _history(app),
         "pending": app.handle("message.pending.list", dict(SESSION)),
     }
 

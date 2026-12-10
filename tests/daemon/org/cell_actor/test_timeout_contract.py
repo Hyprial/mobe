@@ -27,7 +27,6 @@ _REQUESTS = (
     ("org.repair", {"org": _ORG}),
     ("org.repair", {"apply": True}),
     ("org.invite", {"org": _ORG}),
-    ("org.execute", {}),
     ("org.join", {}),
     ("org.leave", {"org": _ORG}),
     ("org.remove", {"org": _ORG, "user": "user:bob@example.test"}),
@@ -104,7 +103,6 @@ def org_ipc(tmp_path, monkeypatch):
         create=settle,
         repair=settle,
         invite=settle,
-        execute=settle,
         join=settle,
         leave=settle,
         leave_prepare=lambda *args, **kwargs: (settle(), False),
@@ -143,7 +141,7 @@ def org_ipc(tmp_path, monkeypatch):
 def test_actor_timeout_survives_ipc_rendering(org_ipc, monkeypatch, method, params):
     app, actor, commands = org_ipc
     monkeypatch.setattr(actor, "_call_timeout_s", _TIMEOUT_SECONDS)
-    if method in {"org.execute", "org.join"}:
+    if method == "org.join":
         params = {"link": _join_link()}
 
     entered, release = Event(), Event()

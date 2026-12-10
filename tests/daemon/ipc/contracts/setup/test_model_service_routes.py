@@ -1,4 +1,4 @@
-"""Only an operator can save model routing; grants derive their own metadata."""
+"""Saved model routes and connections stay visible, granted and preserved by the surviving methods."""
 
 import json
 
@@ -8,25 +8,27 @@ from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.identity import SecretResolver, SecretSource
 from mobe.kernel import DaemonRequestError
 from tests.daemon.ipc.contracts.agent.test_read_specs import app as app
+from tests.support.identity.saved_models import seed_model_connection, seed_model_service
 
-METHOD = "agent.secret.provider-configure"
 VALUE = "synthetic-routing-key-never-returned"
-PARAMS = {"entryId": "gateway", "fieldName": "key", "value": VALUE,
-          "endpoint": "https://model.example/v1", "protocol": "openai-completions",
-          "modelProvider": "deepseek"}
+ENDPOINT = "https://model.example/v1"
+CONNECTION = {"version": 1, "endpoint": ENDPOINT, "protocol": "openai-completions",
+              "profile": "openai-chat-completions/v1"}
 
 
-def invoke(app, method=METHOD, params=None, origin="ipc"):
-    return METHOD_REGISTRY.invoke(app, method, PARAMS if params is None else params,
-                                  trusted_message_origin=origin)
+def invoke(app, method, params, origin="ipc"):
+    return METHOD_REGISTRY.invoke(app, method, params, trusted_message_origin=origin)
 
 
-def test_configure_catalog_rotate_and_grant_use_one_saved_record(app):
-    result = invoke(app)
-    route = {"endpoint": PARAMS["endpoint"], "protocol": PARAMS["protocol"], "vendorId": "deepseek"}
-    assert result == {"ok": True, "entryId": "gateway", "fieldNames": ["key"], "routes": {"key": route}}
+def route(app):
+    seed_model_service(app.mobe_home, "gateway", field_name="key", value=VALUE, endpoint=ENDPOINT)
+
+
+def test_catalog_rotate_and_grant_use_one_saved_record(app):
+    route(app)
+    saved = {"endpoint": ENDPOINT, "protocol": "openai-completions", "vendorId": "deepseek"}
     listed = invoke(app, "agent.secret.provider-list", {})
-    assert listed == {"ok": True, "entries": [{"entryId": "gateway", "fieldNames": ["key"], "routes": {"key": route}}]}
+    assert listed == {"ok": True, "entries": [{"entryId": "gateway", "fieldNames": ["key"], "routes": {"key": saved}}]}
     app._agent_registry.create("worker")
     params = {"actor": "worker", "grantId": "model", "source": "user-provider",
               "entryId": "gateway", "fieldName": "key", "environmentNames": ["DEEPSEEK_API_KEY"],
@@ -36,14 +38,14 @@ def test_configure_catalog_rotate_and_grant_use_one_saved_record(app):
     assert resolver.resolve("worker", "model").grant.route_required is True
     changed = invoke(app, "agent.secret.provider-write", {"entryId": "gateway", "fieldName": "other", "value": "second"})
     assert changed["fieldNames"] == ["key", "other"]
-    assert resolver.resolve("worker", "model").route.endpoint == PARAMS["endpoint"]
-    assert VALUE not in json.dumps([result, listed, changed])
+    assert resolver.resolve("worker", "model").route.endpoint == ENDPOINT
+    assert VALUE not in json.dumps([listed, changed])
 
 
 @pytest.mark.parametrize("configured", [True, False])
 def test_internal_grant_derives_saved_route_and_resolves(app, configured):
     if configured:
-        invoke(app)
+        route(app)
     else:
         invoke(app, "agent.secret.provider-write", {
             "entryId": "gateway", "fieldName": "key", "value": VALUE,
@@ -60,79 +62,55 @@ def test_internal_grant_derives_saved_route_and_resolves(app, configured):
     resolved = SecretResolver(app.mobe_home, app._agent_registry).resolve("worker", "model")
     assert resolved.value == VALUE
     if configured:
-        assert resolved.route.endpoint == PARAMS["endpoint"]
+        assert resolved.route.endpoint == ENDPOINT
     else:
         assert resolved.route is None
 
 
-@pytest.mark.parametrize("extra", [{"routeRequired": True}, {"unexpected": VALUE}, {"value": "bad\nkey"},
-                                   {"endpoint": "https://name:password@model.example/v1"},
-                                   {"protocol": "anthropic-messages"}, {"modelProvider": "other"}])
-def test_invalid_configure_is_refused_without_values_or_paths(app, extra):
-    with pytest.raises(DaemonRequestError) as caught:
-        invoke(app, params={**PARAMS, **extra})
-    assert caught.value.code == "INVALID_ARGUMENT"
-    assert VALUE not in str(caught.value)
-    assert str(app.mobe_home) not in str(caught.value)
-    assert not (app.mobe_home / "secrets").exists()
+def test_catalog_opt_in_does_not_project_generic_connections_as_legacy_keys(app):
+    path = seed_model_connection(app.mobe_home, "custom", field_name="key", value=VALUE, connection=CONNECTION)
+    reference = json.loads(path.read_text())["routes"]["key"]["connectionRef"]
+    method = "agent.secret.provider-list"
+    assert invoke(app, method, {}) == {"ok": True, "entries": []}
+    result = invoke(app, method, {"connectionVersion": 1})
+    row = result["entries"][0]
+    assert row["connections"]["key"]["connectionRef"] == reference
+    assert "routes" not in row
+    assert VALUE not in str(result)
 
 
-@pytest.mark.parametrize("origin,extra", [(None, {}), ("worker", {}), ("ipc", {"actor": "worker"}),
-                                          ("ipc", {"sessionRef": "fake"})])
-def test_operator_admission_precedes_schema_validation(app, origin, extra):
-    with pytest.raises(DaemonRequestError) as caught:
-        invoke(app, params={"unexpected": VALUE, **extra}, origin=origin)
-    assert caught.value.code == "CALLER_NOT_AUTHORIZED"
-    assert not (app.mobe_home / "secrets").exists()
+def test_mixed_catalog_preserves_legacy_fields_without_exposing_generic_key(app):
+    path = seed_model_connection(app.mobe_home, "custom", field_name="key", value=VALUE, connection=CONNECTION)
+    reference = json.loads(path.read_text())["routes"]["key"]["connectionRef"]
+    seed_model_service(app.mobe_home, "legacy", field_name="key", value="synthetic",
+                       endpoint="https://legacy.example/v1")
+    invoke(app, "agent.secret.provider-write", {"entryId": "custom", "fieldName": "plain", "value": "synthetic-other"})
+    rows = {row["entryId"]: row for row in invoke(app, "agent.secret.provider-list", {})["entries"]}
+    assert rows["legacy"]["routes"]["key"]["vendorId"] == "deepseek"
+    assert rows["custom"]["fieldNames"] == ["plain"]
+    assert "key" not in rows["custom"].get("routes", {})
+    modern = {row["entryId"]: row for row in invoke(app, "agent.secret.provider-list", {"connectionVersion": 1})["entries"]}
+    assert modern["custom"]["connections"]["key"]["connectionRef"] == reference
 
 
-@pytest.mark.parametrize("gate", ["owner-keys", "damaged"])
-def test_configure_does_not_bypass_another_authority(app, gate):
-    (app.mobe_home / "settings.json").write_text(json.dumps({"providerKeys": {"authority": gate}}))
-    with pytest.raises(DaemonRequestError) as caught:
-        invoke(app)
-    assert caught.value.code == "AGENT_SECRET_RESOLUTION_FAILED"
-    assert not (app.mobe_home / "secrets").exists()
+@pytest.mark.parametrize("bad_key", ["tab\tkey", "非ASCII", "has space"])
+def test_provider_write_preserves_saved_connection_and_rejects_bad_key(app, bad_key):
+    seed_model_connection(app.mobe_home, "custom", field_name="key", value="synthetic", connection=CONNECTION)
+    resolver = SecretResolver(app.mobe_home, app._agent_registry)
+    before = resolver.model_service_metadata("custom")
+    invoke(app, "agent.secret.provider-write", {"entryId": "custom", "fieldName": "key", "value": "synthetic-rotated"})
+    assert resolver.model_service_metadata("custom") == before
+    path = app.mobe_home / "secrets/providers/custom.json"
+    data = path.read_bytes()
+    with pytest.raises(DaemonRequestError):
+        invoke(app, "agent.secret.provider-write", {"entryId": "custom", "fieldName": "key", "value": bad_key})
+    assert path.read_bytes() == data
 
 
-def test_configure_existing_route_can_preserve_value(app):
-    invoke(app)
-    params = {key: value for key, value in PARAMS.items() if key != "value"}
-    result = invoke(app, params={**params, "endpoint": "https://other.example/v1"})
-    assert result["routes"]["key"]["endpoint"] == "https://other.example/v1"
-    path = app.mobe_home / "secrets/providers/gateway.json"
-    assert json.loads(path.read_text())["values"]["key"] == VALUE
+def test_connection_errors_have_http_status():
+    from mobe.core.edge.api.request_http.errors import status_for
+    from mobe.kernel import ipc_errors
 
-
-@pytest.mark.parametrize("existing", ["none", "ordinary", "configured"])
-def test_create_only_configure_never_replaces_an_existing_entry(app, existing):
-    if existing == "ordinary":
-        invoke(app, "agent.secret.provider-write", {
-            "entryId": "gateway", "fieldName": "other", "value": "original",
-        })
-    elif existing == "configured":
-        invoke(app)
-    path = app.mobe_home / "secrets/providers/gateway.json"
-    before = path.read_bytes() if path.exists() else None
-    params = {**PARAMS, "createOnly": True, "value": "replacement"}
-    if existing == "none":
-        assert invoke(app, params=params)["entryId"] == "gateway"
-        assert json.loads(path.read_text())["values"]["key"] == "replacement"
-    else:
-        with pytest.raises(DaemonRequestError) as caught:
-            invoke(app, params=params)
-        assert caught.value.code == "INVALID_ARGUMENT"
-        assert path.read_bytes() == before
-        assert "replacement" not in str(caught.value)
-        assert str(app.mobe_home) not in str(caught.value)
-
-
-def test_new_method_contract_is_closed_and_write_only():
-    binding = METHOD_REGISTRY.get(METHOD)
-    assert binding is not None
-    assert binding.preauthorize is not None
-    spec = binding.spec
-    assert spec.params_schema["additionalProperties"] is False
-    assert spec.params_schema["properties"]["value"]["writeOnly"] is True
-    assert spec.http_exposed and spec.mutates and spec.retry == "never"
-    assert spec.audience == ("local-operator",)
+    assert status_for(ipc_errors.MODEL_CONFIGURATION_CONFLICT) == 409
+    assert status_for(ipc_errors.MODEL_AUTH_UNAVAILABLE) == 403
+    assert status_for(ipc_errors.MODEL_CONFIGURATION_INVALID) == 400

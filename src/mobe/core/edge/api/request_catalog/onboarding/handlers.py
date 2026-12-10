@@ -34,11 +34,6 @@ from .specs import (
     AUTH_OPERATION_GET_SPEC,
     AUTH_RELOGIN_SPEC,
     DEVICE_ENSURE_SPEC,
-    FIRST_RUN_BEGIN_SPEC,
-    FIRST_RUN_BIND_SPEC,
-    FIRST_RUN_CANCEL_SPEC,
-    FIRST_RUN_CONFIRM_SPEC,
-    FIRST_RUN_SKIP_SPEC,
     INITIALIZE_SPEC,
     LOGIN_BEGIN_SPEC,
     STATUS_SPEC,
@@ -398,112 +393,6 @@ def auth_relogin(
     )
 
 
-def _first_run(port: Any) -> Any:
-    attempt = getattr(port, "first_run_attempt", None)
-    if attempt is None:
-        raise DaemonRequestError(
-            ipc_errors.DAEMON_NOT_READY,
-            "the first-run attempt port is not assembled",
-        )
-    return attempt
-
-
-def onboarding_first_run_begin(
-    app: Any,
-    params: Mapping[str, Any],
-    *,
-    trusted_message_origin: str | None = None,
-) -> dict[str, Any]:
-    return _invoke(
-        app,
-        FIRST_RUN_BEGIN_SPEC,
-        lambda port, context: _first_run(port).begin(
-            context,
-            operation_key=params["operationKey"],
-            agent_uri=params["agentUri"],
-        ),
-        trusted_message_origin,
-    )
-
-
-def onboarding_first_run_bind(
-    app: Any,
-    params: Mapping[str, Any],
-    *,
-    trusted_message_origin: str | None = None,
-) -> dict[str, Any]:
-    return _invoke(
-        app,
-        FIRST_RUN_BIND_SPEC,
-        lambda port, context: _first_run(port).bind(
-            context,
-            attempt_id=params["attemptId"],
-            expected_revision=params["expectedRevision"],
-            operation_key=params["operationKey"],
-            conversation_id=params["conversationId"],
-            request_message_id=params["requestMessageId"],
-        ),
-        trusted_message_origin,
-    )
-
-
-def onboarding_first_run_confirm(
-    app: Any,
-    params: Mapping[str, Any],
-    *,
-    trusted_message_origin: str | None = None,
-) -> dict[str, Any]:
-    return _invoke(
-        app,
-        FIRST_RUN_CONFIRM_SPEC,
-        lambda port, context: _first_run(port).confirm(
-            context,
-            attempt_id=params["attemptId"],
-            expected_attempt_revision=params["expectedAttemptRevision"],
-            expected_receipt_revision=params["expectedReceiptRevision"],
-            operation_key=params["operationKey"],
-        ),
-        trusted_message_origin,
-    )
-
-
-def onboarding_first_run_cancel(
-    app: Any,
-    params: Mapping[str, Any],
-    *,
-    trusted_message_origin: str | None = None,
-) -> dict[str, Any]:
-    return _invoke(
-        app,
-        FIRST_RUN_CANCEL_SPEC,
-        lambda port, context: _first_run(port).cancel(
-            context,
-            attempt_id=params["attemptId"],
-            expected_revision=params["expectedRevision"],
-            operation_key=params["operationKey"],
-        ),
-        trusted_message_origin,
-    )
-
-
-def onboarding_first_run_skip(
-    app: Any,
-    params: Mapping[str, Any],
-    *,
-    trusted_message_origin: str | None = None,
-) -> dict[str, Any]:
-    return _invoke(
-        app,
-        FIRST_RUN_SKIP_SPEC,
-        lambda port, context: _first_run(port).skip(
-            context,
-            expected_revision=params["expectedRevision"],
-            operation_key=params["operationKey"],
-        ),
-        trusted_message_origin,
-    )
-
-
 ONBOARDING_BINDINGS = (
     (STATUS_SPEC, onboarding_status),
     (LOGIN_BEGIN_SPEC, auth_login_begin),
@@ -513,11 +402,6 @@ ONBOARDING_BINDINGS = (
     (INITIALIZE_SPEC, onboarding_initialize),
     (AUTH_LOGOUT_SPEC, auth_logout),
     (AUTH_RELOGIN_SPEC, auth_relogin),
-    (FIRST_RUN_BEGIN_SPEC, onboarding_first_run_begin),
-    (FIRST_RUN_BIND_SPEC, onboarding_first_run_bind),
-    (FIRST_RUN_CONFIRM_SPEC, onboarding_first_run_confirm),
-    (FIRST_RUN_CANCEL_SPEC, onboarding_first_run_cancel),
-    (FIRST_RUN_SKIP_SPEC, onboarding_first_run_skip),
 )
 
 __all__ = [
@@ -528,11 +412,6 @@ __all__ = [
     "auth_operation_get",
     "auth_relogin",
     "onboarding_device_ensure",
-    "onboarding_first_run_begin",
-    "onboarding_first_run_bind",
-    "onboarding_first_run_cancel",
-    "onboarding_first_run_confirm",
-    "onboarding_first_run_skip",
     "onboarding_initialize",
     "onboarding_status",
 ]

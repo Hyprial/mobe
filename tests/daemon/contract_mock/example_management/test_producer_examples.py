@@ -98,34 +98,6 @@ def test_network_example_matches_real_three_pane_producer():
     assert actual["paneStatus"]["mappedPeers"] == actual["paneStatus"]["sidecar"]
 
 
-def test_execute_success_link_is_decodable_and_has_matching_workflow():
-    from mobe.identity import decode_invite, parse_bootstrap_yaml
-
-    case = example("org.execute", "bootstrap-complete")
-    link = decode_invite(case.params["link"])
-    assert (link.org, link.space_id) == (case.result["org"], case.result["spaceId"])
-    assert link.inviter == link.tailnet["authority"]["owner"] == "alice"
-    assert link.inviter_device == link.tailnet["authority"]["deviceId"]
-    assert link.inviter_address == link.tailnet["authority"]["address"]
-    assert link.space_id == link.tailnet["tailnetId"]
-    assert [step.kind for step in parse_bootstrap_yaml(link.workflow_yaml)] == [
-        step["kind"] for step in case.result["steps"]
-    ]
-
-
-def test_execute_expired_link_reaches_expiry_producer():
-    import pytest
-    from mobe.identity import InviteError, decode_invite
-
-    case = example("org.execute", "expired-invite")
-    with pytest.raises(InviteError) as caught:
-        decode_invite(case.params["link"])
-    assert (caught.value.code, str(caught.value)) == (
-        case.error.code,
-        case.error.message,
-    )
-
-
 def test_removal_examples_match_real_journal(tmp_path, monkeypatch):
     import uuid
 

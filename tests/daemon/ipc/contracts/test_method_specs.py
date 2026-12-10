@@ -186,7 +186,6 @@ def test_registered_reads_have_no_legacy_dispatch_shadow() -> None:
     router = (Path(__file__).resolve().parents[4] / "src/mobe/core/edge/api/ipc/router.py").read_text()
     for name in (
         "message.query",
-        "message.history",
         "adapter.list",
         "adapter.status",
         "adapter.reload",
@@ -210,7 +209,7 @@ def test_agent_family_stays_partially_migrated() -> None:
         "agent.model.configure", "agent.model.status", "agent.model.cancel",
         "agent.grant.check", "agent.grant.visibility",
         "agent.library.list",
-        "agent.provider.allow", "agent.provider.auth.list",
+        "agent.provider.allow",
         "agent.provider.default",
         "agent.provider.login",
         "agent.provider.logout",
@@ -219,8 +218,6 @@ def test_agent_family_stays_partially_migrated() -> None:
         "agent.secret.grant",
         "agent.secret.provider-write",
         "agent.secret.provider-list",
-        "agent.secret.provider-configure",
-        "agent.secret.provider-test",
         "agent.secret.revoke",
         "agent.create",
         "agent.destroy.preview",

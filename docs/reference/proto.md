@@ -107,7 +107,7 @@ mobe 目前有三个**互相独立、版本空间互不重叠**的协议面。�
 
 - 只写入内层 schema 的 payload:JSON 对象、`message` 为字符串、没有 `envelope` 键、字节以 `{` 开头以 `}` 结尾、intent 为 `request`/`reply`/`system`。其余(进度事件、notice、任意字节)原样不动。
 - 对象用 §2.3 canonical JSON 追加为最后一个键:`<原 payload 去掉末尾 }>,"envelope":<canonical>}`。接收方去掉该后缀即得发送方原始字节;其它形态的 `envelope` 键(不在末尾、不是对象、非 canonical、重复)视为正文,不剥离。
-- 接收方在落库前剥离,逐字段采纳:格式正确的 `t.`/`c.` id、已知 class;格式错误的字段丢弃并回落本地推断,绝不因 envelope 让投递失败。与本地推断相同的 class 不存成 stamp(列保持 NULL)。新节点上存储的 payload、`message.read_body`、`message.history` 与不带 envelope 的消息逐字节相同;发送方 outbox、sender copy 与提交 digest 从不包含它。
+- 接收方在落库前剥离,逐字段采纳:格式正确的 `t.`/`c.` id、已知 class;格式错误的字段丢弃并回落本地推断,绝不因 envelope 让投递失败。与本地推断相同的 class 不存成 stamp(列保持 NULL)。新节点上存储的 payload、`message.read_body`、`conversations.history` 与不带 envelope 的消息逐字节相同;发送方 outbox、sender copy 与提交 digest 从不包含它。
 - 0.5.5.3.3 节点:按名读取 `message`/`origin`/`replyTo`,忽略未知键,`read_body` 结果与未带 envelope 时相同;它把 payload 原样落库(含该对象)。0.5.5.3.3 发来的帧没有该对象,新节点走本地推断。双向由 `tests/daemon/inbox/envelope/payload/test_payload_cross_version.py` 对照已安装的 0.5.5.3.3 wheel 实测。
 - 信任边界(已知问题,Allen 2026-11-07 决定不加限制,见下方裁决):接收方不校验 `threadId` 是否属于 (sender, recipient) 这一对。thread id 按对确定性生成,诚实发送方的值总等于本地推断;对端可以写入另一对的 thread,该值会进入 conversation 记录,并经 `inherit_envelope` 进入接收方的回复再发回。现状由 `tests/daemon/inbox/envelope/payload/test_payload_trust.py` 钉住。
 - **标签:EXPERIMENTAL**(additive,符合 §5.1 全部五条)。

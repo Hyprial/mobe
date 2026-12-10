@@ -21,7 +21,7 @@
  *   verifies legacy `conversationId` listing, reading, and reply preservation.
  * - Test 3 stops the daemon with `SIGTERM` (`stopChild`), verifies polling
  *   failure preserves loaded messages, unlinks stale `daemon.sock`, restarts
- *   daemon on the same root (`prepareHome: false, skipFirstRun: false`), and
+ *   daemon on the same root (`prepareHome: false`), and
  *   verifies history resumes with 0 post-restart 5xx errors.
  */
 
@@ -434,7 +434,7 @@ test('real-daemon 1:1 chat survives daemon SIGTERM stop and recovers cleanly aft
       );
 
       await rm(join(root, 'state', 'daemon.sock'), { force: true });
-      daemon = await startRealDaemon(root, { env: DAEMON_ENV, prepareHome: false, skipFirstRun: false });
+      daemon = await startRealDaemon(root, { env: DAEMON_ENV, prepareHome: false });
       const restartAt = Date.now();
       await delay(2_000);
 

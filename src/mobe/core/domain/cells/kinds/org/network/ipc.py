@@ -1,4 +1,4 @@
-"""The ``org.*`` IPC family: create/invite/execute/network (§4.3).
+"""The ``org.*`` IPC family: create/invite/join/network (§4.3).
 
 The handlers are module-level functions over the application object
 (``app``), mirroring how ``orgfs_bridge`` reaches the OrgFS facade
@@ -378,27 +378,6 @@ def ipc_org_invite(app: Any, params: JsonObject) -> dict:
         actors.prune_if_unowned(org)
 
 
-def ipc_org_execute(app: Any, params: JsonObject) -> dict:
-    link = _required_string(params.get("link"), "link")
-    org = _org_from_link(link)
-    actors = _org_actors(app)
-    try:
-        if org is not None:
-            with actors.use_org(org) as actor:
-                result = actor.org_execute(link)
-        else:
-            service = _request_service(app)
-            result = service.execute(link)
-        return _access_changed(app, "org-execute", result, org=result.get("org"))
-    except OrgFsError as error:
-        raise _translate(error) from error
-    except (InviteError, OrgNetworkError, ValueError) as error:
-        raise _translate(error) from error
-    finally:
-        if org is not None:
-            actors.prune_if_unowned(org)
-
-
 def _join_and_settle(app: Any, link: str) -> dict:
     """One join: the org service and the reconcile request."""
 
@@ -418,7 +397,7 @@ def _join_and_settle(app: Any, link: str) -> dict:
 
 
 def ipc_org_join(app: Any, params: JsonObject) -> dict:
-    """``org.join``: the §5.1 alias of execute, all three link forms."""
+    """``org.join``: all three link forms, over the service execute path (§5.1)."""
 
     link = _required_string(params.get("link"), "link")
     try:
@@ -822,7 +801,6 @@ __all__ = [
     "ipc_org_acl_revoke",
     "ipc_org_create",
     "ipc_org_delete",
-    "ipc_org_execute",
     "ipc_org_invite",
     "ipc_org_join",
     "ipc_org_leave",

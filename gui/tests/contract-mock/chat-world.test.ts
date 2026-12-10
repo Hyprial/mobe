@@ -76,9 +76,6 @@ describe('chat reads', () => {
     const query = answer(mock, 'message.query', { view: 'inbox' });
     const conversation = query.entries[0].conversationId;
     const messageId = query.entries[0].messageId;
-    const history = answer(mock, 'message.history', { conversationId: conversation });
-    expect(history.conversationId).toBe(conversation);
-    expect(history.entries.map((entry: Obj) => entry.messageId)).toEqual([messageId]);
     const lookup = answer(mock, 'message.send.key_lookup', { operationKey: 'a'.repeat(43) });
     expect(lookup.status).toBe('accepted');
     expect(lookup.conversationId).toBe(conversation);
@@ -102,14 +99,14 @@ describe('chat reads', () => {
   });
 
   it.each(['success', 'empty'] as const)('never answer an unknown conversation with another in %s', (scenario) => {
-    const reply = mockFor(scenario).handle('message.history', { conversationId: 'some-other-conversation' });
+    const reply = mockFor(scenario).handle('conversations.history', { conversationId: 'c.someotherconversationaaaaa' });
     expect(reply.status).toBe(409);
     expect(reply.payload.ok).toBe(false);
     expect(reply.payload.code).toBe(MOCK_EXAMPLE_MISSING);
     expect(reply.payload.dispatch).toBe('not-dispatched');
-    expect(reply.payload.method).toBe('message.history');
+    expect(reply.payload.method).toBe('conversations.history');
     expect(reply.payload).not.toHaveProperty('result');
-    expect(reply.payload.message).toContain('message.history');
+    expect(reply.payload.message).toContain('conversations.history');
     expect(reply.payload.message).toContain('conversationId');
     expect(JSON.stringify(reply.payload)).not.toContain('message-1');
   });

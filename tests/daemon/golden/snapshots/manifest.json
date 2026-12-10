@@ -20,16 +20,16 @@
   "control/workflows.json": "56d0ec6a9f40b9130aeee6be5605d23908cd0353b36d762f3de977f93e8b9bcf",
   "convergence/top-inspect.json": "4482bbf6a4679c413e67c5080380aba09c25d2ba3159e586db3415e80e43c368",
   "convergence/workflow-node-context.json": "32abb293bf5f5b3374a84b58b4d7d4937322774c63bef95d3454a318d22d43f4",
-  "message/agent-roundtrip-enforced.json": "d032ea7838cb0635a9c51b3466eafc3334c6433e3858d650c54d51f8e3be4d3b",
-  "message/agent-roundtrip.json": "90a5cc96249d4e523d76b7a577243c4dbea06143fec3a94a1ce16dd6339d4837",
-  "message/operator.json": "d28ba33d8b9b69155ff01265fd5f04de2753ceaebd07cc2d3c9c9b4b5b3840ba",
-  "message/refusals.json": "0b7f7642184257d65e9bee53c2542295a08b5d0f8110843c9b76e4c341810be2",
+  "message/agent-roundtrip-enforced.json": "4869a8c48a3db5c3ff210b89010ce7d111bbe8b685ee206b5ba33a377955c744",
+  "message/agent-roundtrip.json": "de78c2e9dbc6c00cd09bff4f94e2306b0f9a80979a99dabc9613cf8dbe0c3da2",
+  "message/operator.json": "a307f73cd4bde62ff4a73ee7f4a76b0a193afe5b58c6a1a5f98edc79c2480e07",
+  "message/refusals.json": "303faf5bad43cf840681f57b02998690e7e0f75f10df6727bc3cb1eed295ae22",
   "message/user-and-route.json": "fad405b264e239dbd6a2cdaa5103055c3033150c123c9dbb9892808daffee93d",
   "request_methods/grant-simulations.json": "89241b36264bd0fc711129aa3c3085b464a83a61d581fcf4ecb7c77f88c0d271",
   "request_methods/pac-gc-preview.json": "540c5aa1dcc38af91c9a38199b485e90e3719290d6e2d3c234fc21f730633c93",
   "request_methods/routine-plan.json": "c587a0a79491b514ab55e1faee9132ea059324c8d7ef51907bf7c96b7f4dfde6",
   "request_methods/workflow-history-list.json": "41b8b49b4f23786520998fbb610fe4eeecf0c5a832ad87cdb3f5c81e79097902",
-  "retention/interaction-after-drop.json": "83f6dffb0cde5eb251046f558d79c06de5d2d5179b56d153cb6f3466cb86e165"
+  "retention/interaction-after-drop.json": "e5f607199bd40e915dc357d36fe01ca22566258b10a2a119c36118698604ddba"
  },
  "methods": {
   "adapter.authorization.begin": {
@@ -261,10 +261,6 @@
    "covered": false,
    "reason": "Agent provider lifecycle was added after the G0 scenario set; no provider runtime is present in the isolated golden harness."
   },
-  "agent.provider.auth.list": {
-   "covered": false,
-   "reason": "Native file inventory has no G0 snapshot scenario. tests/daemon/harnesses/providers/test_native_auth_inventory.py covers owner scope, private file metadata, partial/unsafe states and HTTP import/list/remove; those assertions are not golden coverage."
-  },
   "agent.provider.default": {
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
@@ -321,17 +317,9 @@
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
   },
-  "agent.secret.provider-configure": {
-   "covered": false,
-   "reason": "Configured model services are covered by isolated storage, launch admission and real request-http tests; this golden harness has no configured model service."
-  },
   "agent.secret.provider-list": {
    "covered": false,
    "reason": "No golden scenario yet; private-store metadata and refusal boundaries are covered by tests/daemon/ipc/contracts/setup/test_secret_catalog.py and the real HTTP setup secret scenario."
-  },
-  "agent.secret.provider-test": {
-   "covered": false,
-   "reason": "Temporary model probes have no durable golden; protocol, redaction and operator refusals are covered by tests/daemon/model_probe and real HTTP to controlled loopback upstreams in tests/integration/request_http/setup/test_credential_probe_http.py."
   },
   "agent.secret.provider-write": {
    "covered": false,
@@ -427,11 +415,11 @@
   },
   "conversations.history": {
    "covered": false,
-   "reason": "phase B S6-read new read method (no pre-change behaviour to record); pinned by tests/daemon/conversations/read, including parity with message.history"
+   "reason": "phase B S6-read new read method (no pre-change behaviour to record); pinned by tests/daemon/conversations/read"
   },
   "conversations.list": {
    "covered": false,
-   "reason": "phase B S6-read new read method (no pre-change behaviour to record); pinned by tests/daemon/conversations/read, including parity with message.history"
+   "reason": "phase B S6-read new read method (no pre-change behaviour to record); pinned by tests/daemon/conversations/read"
   },
   "conversations.members.add": {
    "covered": false,
@@ -576,20 +564,6 @@
     "retention/interaction-after-drop"
    ],
    "errorCodes": []
-  },
-  "message.history": {
-   "covered": true,
-   "coverage": "result",
-   "scenarios": [
-    "message/agent-roundtrip",
-    "message/agent-roundtrip-enforced",
-    "message/operator",
-    "message/refusals",
-    "retention/interaction-after-drop"
-   ],
-   "errorCodes": [
-    "INVALID_ARGUMENT"
-   ]
   },
   "message.member_delivery.retry": {
    "covered": false,
@@ -788,26 +762,6 @@
    "covered": false,
    "reason": "First-run onboarding was added after G0; the golden harness begins with an already constructed daemon home."
   },
-  "onboarding.firstRun.begin": {
-   "covered": false,
-   "reason": "P3 first-run reply confirmation runs after login on a serving daemon; the golden harness starts with an already constructed home and does not exercise the GUI attempt lifecycle."
-  },
-  "onboarding.firstRun.bind": {
-   "covered": false,
-   "reason": "P3 first-run reply confirmation runs after login on a serving daemon; the golden harness starts with an already constructed home and does not exercise the GUI attempt lifecycle."
-  },
-  "onboarding.firstRun.cancel": {
-   "covered": false,
-   "reason": "P3 first-run reply confirmation runs after login on a serving daemon; the golden harness starts with an already constructed home and does not exercise the GUI attempt lifecycle."
-  },
-  "onboarding.firstRun.confirm": {
-   "covered": false,
-   "reason": "P3 first-run reply confirmation runs after login on a serving daemon; the golden harness starts with an already constructed home and does not exercise the GUI attempt lifecycle."
-  },
-  "onboarding.firstRun.skip": {
-   "covered": false,
-   "reason": "P3 first-run skip is a GUI shortcut on a serving daemon; the golden harness starts with an already constructed home and does not exercise the GUI attempt lifecycle."
-  },
   "onboarding.initialize": {
    "covered": false,
    "reason": "First-run onboarding was added after G0; the golden harness begins with an already constructed daemon home."
@@ -837,10 +791,6 @@
    "reason": "Org lifecycle on OrgFS directory spaces; phase A leaves link/<actor>.json and the org directory unchanged (plan section 3). Needs the real OrgFS runtime."
   },
   "org.delete": {
-   "covered": false,
-   "reason": "Org lifecycle on OrgFS directory spaces; phase A leaves link/<actor>.json and the org directory unchanged (plan section 3). Needs the real OrgFS runtime."
-  },
-  "org.execute": {
    "covered": false,
    "reason": "Org lifecycle on OrgFS directory spaces; phase A leaves link/<actor>.json and the org directory unchanged (plan section 3). Needs the real OrgFS runtime."
   },

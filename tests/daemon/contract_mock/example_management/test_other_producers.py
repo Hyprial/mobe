@@ -116,36 +116,6 @@ def test_delete_error_is_actual_authorized_service_refusal(tmp_path):
     )
 
 
-def test_execute_steps_match_actual_bootstrap_producer(tmp_path, monkeypatch):
-    from mobe.core.domain.cells.kinds.org.network import join
-    from mobe.identity import parse_bootstrap_yaml
-
-    def attempt(service, link, _device):
-        return nullcontext(join.JoinAttempt(service, link, tmp_path / "attempt.json", "digest"))
-
-    monkeypatch.setattr(join, "_join_attempt", attempt)
-    service = object.__new__(OrgNetworkService)
-    from mobe.core.domain.cells.kinds.org.network.service import JoinTokenLedger
-
-    service._home = tmp_path
-    service._join_tokens = JoinTokenLedger(tmp_path / "join-consumed.json")
-    service._log = lambda *args, **kwargs: None
-    service._redeem_tailnet = lambda parsed: None
-    service._announce_tailnet = lambda space: None
-    service._tailnet_candidates = lambda space: {
-        "node-2": "tcp://127.0.0.1:7447#synthetic"
-    }
-    service._directory_peers_of = lambda org: service._tailnet_candidates(None)
-    service._map_peer = lambda peer, address: 41002
-    service._request_redial = None
-    service._validate_join = lambda parsed: (parse_bootstrap_yaml(parsed.workflow_yaml), None)
-    service._join_with_retry = lambda space: None
-    service._fs = SimpleNamespace(spaces=tuple)
-    service._publish_into = lambda org: True
-    case = example("org.execute", "bootstrap-complete")
-    assert service.execute(case.params["link"]) == example_to_json(case)["result"]
-
-
 def test_repair_examples_match_real_recovery_and_create(tmp_path):
     from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
     from tests.daemon.org.network.test_org_network_service import FakeFs

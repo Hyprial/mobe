@@ -838,7 +838,7 @@ def test_openapi_exposes_the_lifecycle_operations_as_writes(http_server) -> None
 def test_batch_one_member_lifecycle_methods_are_http_routed(
     org_http_server: HttpProcess,
 ) -> None:
-    """execute/leave/remove/delete have real HTTP routes and real outcomes."""
+    """Leave, remove and delete have real HTTP routes and real outcomes."""
 
     org = "group-removal-http"
     created = _create_org(org_http_server, org)
@@ -888,21 +888,12 @@ def test_batch_one_member_lifecycle_methods_are_http_routed(
     assert status == 200, payload
     assert org not in {entry["org"] for entry in payload["result"]["orgs"]}
 
-    status, _, payload = org_http_server.request(
-        "POST", "/daemon/request/org.execute", body={"link": "not-an-invite"}
-    )
-    assert (status, payload["code"], payload["dispatch"]) == (
-        500,
-        "INVITE_MALFORMED",
-        "dispatched",
-    )
-
 
 def test_batch_one_openapi_profiles(org_http_server: HttpProcess) -> None:
     status, _, document = org_http_server.request("GET", "/openapi.json")
     assert status == 200
     paths = document["paths"]
-    for name in ("org.delete", "org.execute", "org.leave", "org.remove"):
+    for name in ("org.delete", "org.leave", "org.remove"):
         path = f"/daemon/request/{name}"
         assert path in paths, name
         operation = paths[path]["post"]

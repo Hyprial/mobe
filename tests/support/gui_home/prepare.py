@@ -18,9 +18,7 @@ Decision record (S2, 2026-11-21):
   ``device_uid`` is used because ``read_onboarding_subject`` requires a non-null
   issuer, userId, and deviceUid, while ``write_settings_identity`` rejects
   ``local-usage`` when an issuer is provided.
-- First-run state is intentionally NOT written here: callers send a real
-  ``onboarding.firstRun.skip`` (or run the first-run flow) over IPC/HTTP after
-  starting the daemon.
+- First-run state is intentionally NOT written here.
 - Real HOME protection (fail closed, err on over-rejection):
   Pytest's autouse ``_isolated_mobe_home`` fixture rewrites ``HOME`` in
   ``os.environ`` to a temporary ``operating-home`` directory. Checking only

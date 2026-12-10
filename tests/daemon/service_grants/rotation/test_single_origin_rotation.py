@@ -12,6 +12,7 @@ from mobe.core.domain.cells.service_grants.consumer import GrantConsumer, keys
 from mobe.identity import SecretResolver, read_user_provider_value
 from mobe.kernel import ProcessFileLock
 from tests.daemon.service_grants.consumer.support import device_row
+from tests.support.identity.saved_models import seed_model_service
 from tests.daemon.service_grants.fixes.test_reader_hardening import _GrantDocumentFacade, envelope_shape
 
 ORG = "group-sample"
@@ -85,8 +86,8 @@ class _World:
         assert first["events"] == [RECEIVED]
         assert self.events[0]["disk"]["key"] == BEFORE
         assert self.events[0]["fields"]["entryId"] == ENTRY_ID
-        self.resolver.configure_model_service(
-            ENTRY_ID, field_name="TOKEN", value="ordinary extra field", endpoint="https://sample.invalid/v1",
+        seed_model_service(
+            self.resolver.mobe_home, ENTRY_ID, field_name="TOKEN", value="ordinary extra field", endpoint="https://sample.invalid/v1",
             protocol="openai-completions", vendor_id="deepseek",
         )
         self.resolver.write_user_provider(ENTRY_ID, {"BASE_URL": "https://sample.invalid/test"})

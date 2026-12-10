@@ -3,10 +3,9 @@
  * - Starts an isolated `mobe daemon run` (or `tests.support.tailnet_daemon`
  *   when `membershipDouble` is requested) under `MOBE_NETWORK_ISOLATED=1`.
  * - Waits until `ping` reports `serving`/`reconciled` with `restorePending !== true`
- *   and an `epoch` matching `daemon.catalog`, then calls
- *   `onboarding.firstRun.skip` over IPC when `skipFirstRun` is enabled and
- *   `onboarding.status` does not already report `firstRun.skipped === true`,
- *   so restarts on an existing root succeed without `expectedRevision: 0` conflict.
+ *   and an `epoch` matching `daemon.catalog`.
+ * - 2026-12-10: `onboarding.firstRun.skip` was removed from the daemon and the
+ *   GUI no longer gates on the first-run state, so startup no longer skips it.
  * - When `throughProxy` is enabled, moves `daemon.sock` to
  *   `daemon-upstream.sock` and mounts `startIpcDropProxy` on `daemon.sock`.
  * - `startRealDaemon` cleans up any started proxy and child process via
@@ -111,7 +110,6 @@ export async function startRealDaemon(root, {
   throughProxy = false,
   membershipDouble = false,
   prepareHome = true,
-  skipFirstRun = true,
   dropMethod = 'agent.create',
   armAfterMethod = null,
   onDrop = null,
@@ -136,16 +134,6 @@ export async function startRealDaemon(root, {
   try {
     await waitForPath(child, socketPath, capture);
     await waitForDaemonServing(child, socketPath, capture);
-    if (skipFirstRun) {
-      const status = await ipcCall(socketPath, 'onboarding.status', {});
-      if (status?.firstRun?.skipped !== true) {
-        const revision = typeof status?.firstRun?.revision === 'number' ? status.firstRun.revision : 0;
-        await ipcCall(socketPath, 'onboarding.firstRun.skip', {
-          expectedRevision: revision,
-          operationKey: `acceptance-first-run-skip-${process.pid}-${Date.now()}`,
-        });
-      }
-    }
     if (!throughProxy) return { child, capture, socketPath, upstreamPath: socketPath, proxy: null };
     const upstreamPath = join(root, 'state', 'daemon-upstream.sock');
     await rename(socketPath, upstreamPath);

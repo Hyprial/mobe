@@ -6,18 +6,16 @@ Decision notes (cell model phase B, S6-read; design §9.3, §9.5, §10.0):
   recorder writes the conversation's interaction records into, keyed by the
   local owner, the thread and the legacy ``conversationId``.  The answers
   also name the legacy id, so an old client can map it.
-- ``conversations.history`` is the conversation-cell read of the GUI's
-  ``sessions.history`` (whose daemon call is ``message.history``): both run
-  the one ``history_answer`` engine (modes, cursors, limits, entry shape)
-  over the delivery facade's hydrating read, so a body the queue dropped
-  after ack and retention is restored from its record (S5 semantics) and an
+- ``conversations.history`` is the conversation-cell read: it runs the
+  ``history_answer`` engine (modes, cursors, limits, entry shape) over the
+  delivery facade's hydrating read, so a body the queue dropped after ack
+  and retention is restored from its record (S5 semantics) and an
   unreadable record leaves the same residue.  The queue rows are the legacy
   conversation's rows restricted to the cell's thread; since RM1 the record
-  is read first (see below), and for a legacy conversation with one
-  counterpart whose record matches the queue the entries equal
-  ``message.history``'s plus ``messageClass``.
-- Identity is ``message.history``'s: the authenticated message caller under
-  the consumer-plane rule, the operator form ``user:<owner>`` with
+  is read first (see below).
+- Identity is the conversation reads' caller rule: the authenticated
+  message caller under the consumer-plane rule, the operator form
+  ``user:<owner>`` with
   ``onBehalfOf``, and an IPC request with no session, operator or adapter
   identity refused.  The participant is never a selector.
 - The HTTP entry binds the ``local-owner-user-selector`` identity: the
@@ -334,8 +332,6 @@ CALLER_ERRORS = (
         description="params, cursor or caller selector rejected",
     ),
     MethodError(ipc_errors.SENDER_UNRESOLVED, _data(sender=_STRING)),
-    # Release (UUID addressing §2.3): the caller rule refuses a retired name
-    # URI with the id address in data, as message.history declares it.
     AGENT_ADDRESS_RETIRED_ERROR,
     MethodError(ipc_errors.SENDER_NOT_AUTHENTICATED, _data(claimedIdentity=_STRING)),
     MethodError(ipc_errors.AMBIGUOUS_TARGET, _data(
@@ -346,7 +342,11 @@ CALLER_ERRORS = (
     MethodError(ipc_errors.SESSION_SUPERSEDED),
     MethodError(ipc_errors.INVALID_SESSION_SOURCE),
 )
-"""The refusals of ``message.history``'s caller rule."""
+"""The refusals of the conversation reads' caller rule.
+
+A retired name URI is refused with the id address in data (release, UUID
+addressing §2.3).
+"""
 
 _ERRORS = (
     *CALLER_ERRORS,

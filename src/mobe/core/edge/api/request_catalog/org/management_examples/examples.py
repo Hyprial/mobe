@@ -27,7 +27,7 @@ Decision record (daemon-request examples, 2026-11-03)
 
 from __future__ import annotations
 
-from .values import delete_complete, delete_preview, invite_link, removal_receipt
+from .values import delete_complete, delete_preview, removal_receipt
 
 from mobe.kernel import (
     MethodExample,
@@ -279,56 +279,6 @@ _TOP = MethodExampleSet(
 )
 
 
-_ORG_EXECUTE = MethodExampleSet(
-    method="org.execute",
-    empty_not_applicable="an execute either returns the four bootstrap steps or a typed error",
-    cases=(
-        MethodExample(
-            name="bootstrap-complete",
-            kind="success",
-            description="the real join producer reports each completed bootstrap step",
-            params={"link": invite_link(expired=False)},
-            result={
-                "org": _ORG,
-                "spaceId": _SPACE,
-                "steps": [
-                    {
-                        "kind": "connect-inviter",
-                        "ok": True,
-                        "detail": "tailnet redeemed; selected roster candidates mapped",
-                    },
-                    {
-                        "kind": "join-org",
-                        "ok": True,
-                        "detail": "joined the org directory and ACL spaces",
-                    },
-                    {
-                        "kind": "register-device",
-                        "ok": True,
-                        "detail": "registered this device in the org directory",
-                    },
-                    {
-                        "kind": "connect-members",
-                        "ok": True,
-                        "detail": "mapped 1 member device(s)",
-                    },
-                ],
-            },
-        ),
-        _invalid("org.execute", {"link": 3}),
-        MethodExample(
-            name="expired-invite",
-            kind="domain-error",
-            description="the invite producer rejects an expired link",
-            params={"link": invite_link(expired=True)},
-            error=MethodExampleError(
-                "INVITE_EXPIRED", "invite expired at 2000-01-01T00:00:00Z"
-            ),
-        ),
-    ),
-)
-
-
 def _removal_set(method: str, *, user: str | None = None) -> MethodExampleSet:
     params = {"org": _ORG} | ({"user": user} if user is not None else {})
     return MethodExampleSet(
@@ -560,7 +510,6 @@ ORG_MANAGEMENT_EXAMPLES = (
     _HOSTS,
     _TOP,
     _ORG_DELETE,
-    _ORG_EXECUTE,
     _LEAVE_SET,
     _ORG_NETWORK,
     _ORG_PUBLISH,
