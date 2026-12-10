@@ -266,6 +266,12 @@ def test_the_call_margin_covers_every_sidecar_reply_wait_and_the_daemon_answer()
     assert budget.CALL_MARGIN_SECONDS == (len(budget.SIDECAR_STEPS) + 1) * MEMBERSHIP_REPLY_MARGIN_SECONDS
 
 
+def test_the_slowest_call_stays_inside_the_declared_deadline() -> None:
+    """A call that spends the full cap on every step still answers before the caller's deadline."""
+    total = budget.call_budget_seconds(ORG_REQUEST_SPEC.call_timeout_seconds)
+    assert sum(budget.DEFAULT_STEP_CAPS_SECONDS.values()) < total
+
+
 def test_step_caps_are_runtime_data_that_a_profile_can_override() -> None:
     overridden = budget.step_caps({"MOBE_ORG_REQUEST_MAILBOX_POST_SECONDS": "7.5"})
     assert overridden["mailbox-post"] == 7.5

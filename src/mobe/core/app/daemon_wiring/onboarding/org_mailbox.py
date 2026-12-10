@@ -1,6 +1,6 @@
 """Compose the local operator's org mailbox operations with the bound daemon home.
 
-Decision (2026-12-10, owner and t1rd rulings): the time budget of one
+Decision (2026-12-10, org.request time budget): the time budget of one
 ``org.request`` is derived here, where the request enters the daemon, and is
 not written down in the requester.
 

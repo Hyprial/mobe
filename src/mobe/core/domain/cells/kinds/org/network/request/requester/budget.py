@@ -1,11 +1,13 @@
 """Per-call time budget for ``org.request``: one deadline, a cap per external step.
 
-Decision (2026-12-10, owner and t1rd rulings): the requester handed every
+Decision (2026-12-10, org.request time budget): the requester handed every
 mailbox call a hard-coded 5 s that had to cover discovery, the token POST and
-the mailbox request together.  A real staging issuer answered each request in
-2.6 to 3.9 s, so the budget ran out before the mailbox POST was sent and
-``org.request`` failed nine times out of nine.  A timeout that is written down
-cannot follow the issuer or the method, so the budget is derived at runtime:
+the mailbox request together.  A staging run measured before this change
+reported 2.6 to 3.9 s per issuer request and nine failures out of nine, which
+is consistent with the budget running out before the mailbox POST was sent
+(reproduced here with a stub issuer that delays 3 s per request, not measured
+against the real issuer).  A timeout that is written down cannot follow the
+issuer or the method, so the budget is derived at runtime:
 
 * Total = the method's declared ``call_timeout_seconds`` minus
   ``CALL_MARGIN_SECONDS``.  The margin is ``(sidecar calls + 1) *
@@ -22,11 +24,11 @@ cannot follow the issuer or the method, so the budget is derived at runtime:
   definition, and ``step_caps`` overlays ``MOBE_ORG_REQUEST_*_SECONDS`` from
   the environment, so a slow issuer or a profile can raise one step without a
   release.  An unusable override is refused before anything is sent.
-* The caps do not add up to the total on purpose.  They are ceilings under one
-  deadline: a call that needs every step can still spend the whole total on
-  any of them, and a call that spends the full cap on one step leaves the rest
-  for the others.  The caps only say how long one step may take when the
-  others have been quick.
+* The caps do not divide the total and no step can have the total.  A step
+  never gets more than its own cap, whatever is left; the total only bounds
+  the sum.  With the default caps the slowest possible call spends 5 + 20 +
+  20 + 5 = 50 s on external steps, inside 57 s, and a step that used its whole
+  cap leaves the later steps that much less time.
 * Time is counted from the moment the request enters the daemon (``started``
   is taken by the caller that first receives it), not from the first external
   step, so local work before the first step spends the same budget.  Each

@@ -9,7 +9,7 @@
 #   query starts a new request, as with every other ended resume record.
 # - Background join with a "joining" phase and rebuilding the pooled transport
 #   client after a peer restart are separate follow-ups for after 0.5.6.
-# - Time budget (owner and t1rd rulings, 2026-12-10): every external step
+# - Time budget (2026-12-10, org.request time budget): every external step
 #   (derive key, mailbox post, mailbox read, open reply) is given
 #   min(its cap, what remains of the call) instead of a written-down 5 s.  The
 #   call's total is the declared org.request deadline minus a margin; budget.py

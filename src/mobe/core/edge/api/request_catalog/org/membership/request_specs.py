@@ -1,6 +1,6 @@
 """Local operator declarations for mailbox-mediated organization admission.
 
-Decision (2026-12-10, owner and t1rd rulings): ``org.request`` answers a
+Decision (2026-12-10, org.request cause): ``org.request`` answers a
 membership request that could not complete as ``SERVICE_UNAVAILABLE`` with
 ``{phase, reason}``.  ``phase`` names the step that failed and ``reason`` how
 (``timeout``, ``refused``, or ``invalid`` for an unusable step cap).  The data
