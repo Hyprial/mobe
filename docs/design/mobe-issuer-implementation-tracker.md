@@ -25,6 +25,8 @@ owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务�
 - staging 签发端验收主路径已过；`displayUsername != username` 时 `binding.name` 仍取 displayUsername，已复现为已知问题。
 - mobe #534 已 merge 最新 dev、解决 native inventory 冲突；本地相关测试 92 passed。architecture-review 仍报 `split-required`，指出 contract/implementation 混合、state 运行期新鲜度未闭合、quarantine 恢复与契约不符。
 - 容量 4096 只在自动化测试覆盖；Worker 精确 version 待 infra-ops 从 deploy task #368 补。
+- BetterAuth #26 已合入 dev（`57133bb`），staging deploy task #391 成功；username 修复已在 staging 生效（mismatched display 注册返回 400 USERNAME_DISPLAY_MISMATCH）。main 仍为 `3447db5`，production flag false、issuer 路由 404，0007 未在生产应用。
+- D（独立 E2E PR）前置已满足：A/B/C 均已进 mobe dev（B merge `6b3bd04d`），staging issuer 与 username 修复在线；可以开始两台真实 daemon 的 E2E，base dev，不进入 stack。
 - A 层 #549 已 APPROVE（head `1e5f18ee`），同 head CI 全绿，已转 Ready 并留言；**已由 owner 合入 dev**（`e6339c6`）。
 - B 层 #534 **已合入 dev**（merge `6b3bd04d`，2026-12-10 00:46Z），base `dev`；head `17b4823a` 承载 B+C；contract 零改动；B APPROVE `17b4823`、C APPROVE `25a61e1`/`2ce342e`；architecture-review aligned，pytest/static/gate/smoke 全绿。
 - C 层 #551 已于 18:18 合入 B 分支（base B），但 B 分支后又清理重写，C 代码现随 B head `696f0a8e`；C1-C4 与 C2' 已修，232 个相关测试通过；两台 daemon E2E 仍未做。
