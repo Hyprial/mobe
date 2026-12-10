@@ -20,7 +20,7 @@ All notable changes to mobe are documented here.
 ### Changed
 
 - GUI 替换为重做后的原型（#569，含新外壳、侧栏、主题、头像与路由 #486/#499/#504，组织入口与管理 #532，Agent 创建/编辑与模型绑定 #541/#558/#562/#566/#567，统一会话视图 #557/#561，通讯录 #560/#563，设备与设置 #508/#509，动态与通知界面 #507）；为新界面在请求目录中声明但尚未实现的方法调用返回 `METHOD_NOT_FOUND`（`data.reason=DECLARED_ONLY`，#482）。
-- 〔待定 #575〕 调用期限改由方法声明 `timeoutSeconds`（1–120 秒整数，OpenAPI 导出 `x-mobe-timeout-seconds`）决定，替换固定 15 秒上限：`request_http` 使用 `min(timeoutSeconds, 120)`，GUI 会话 host 使用 `timeoutSeconds + 5` 秒，生成客户端使用 `(timeoutSeconds + 10) * 1000` 毫秒；未声明方法保持原默认期限；`org.join` 声明 60 秒（`org.request` 随后续补声明）。
+- 调用期限改由方法声明 `timeoutSeconds`（1–120 秒整数，OpenAPI 导出 `x-mobe-timeout-seconds`）决定，替换固定 15 秒上限：`request_http` 使用 `min(timeoutSeconds, 120)`，GUI 会话 host 使用 `timeoutSeconds + 5` 秒，生成客户端使用 `(timeoutSeconds + 10) * 1000` 毫秒；未声明方法保持原默认期限；`org.join` 与 `org.request` 均声明 60 秒。
 - 〔待定 #578〕 IPC 客户端的 tty viewer 会话上限改为可通过 `MOBE_TTY_VIEWER_MAX_SECONDS` 配置（未设保持默认 28800 秒，`0` 表示不设期限，非法或负值回退默认）。
 - E2E 文档：记录共享 staging 测试账号与 IMAP 凭据说明（#587）。
 
