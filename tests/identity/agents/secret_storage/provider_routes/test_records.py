@@ -1,11 +1,14 @@
 """Changing a Key must not silently discard its owner-selected service."""
 
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
-from mobe.identity import AgentRegistry, SecretResolver, SecretResolutionError, SecretSource
+from mobe.identity import (
+    AgentRegistry, SecretResolver, SecretResolutionError, SecretSource, update_user_provider_field_if_digest,
+)
 from tests.support.identity.saved_models import seed_model_service
 
 
@@ -27,6 +30,13 @@ def configure(resolver, **kwargs):
         resolver.mobe_home, "gateway", field_name="TOKEN", endpoint="https://model.example/v1",
         protocol="openai-completions", vendor_id="deepseek", **kwargs,
     )
+
+
+def rotate(resolver, previous, value):
+    outcome, _ = update_user_provider_field_if_digest(
+        resolver.mobe_home, "gateway", "TOKEN", hashlib.sha256(previous.encode()).hexdigest(), value=value,
+    )
+    assert outcome == "updated"
 
 
 def grant(registry, *, revision=1, field_name="TOKEN"):
@@ -72,7 +82,7 @@ def test_configure_rotate_and_reopen_preserve_route_and_other_fields(store):
     assert resolver.list_user_providers() == (("gateway", ("OTHER", "TOKEN")),)
     row = grant(registry)
     assert row.route_required is True
-    configure(resolver, value="synthetic-second")
+    rotate(resolver, "synthetic-first", "synthetic-second")
     reopened = SecretResolver(resolver.mobe_home, registry)
     result = reopened.resolve("worker", "model")
     assert result.route.endpoint == "https://model.example/v1"
@@ -130,7 +140,7 @@ def test_invalid_record_cannot_be_repaired_by_rotation(store, damage, tmp_path):
         path.write_text(json.dumps(document))
     before = path.read_bytes()
     with pytest.raises(SecretResolutionError):
-        configure(resolver, value="synthetic-rotation")
+        rotate(resolver, "synthetic-new", "synthetic-rotation")
     assert path.read_bytes() == before
     with pytest.raises(SecretResolutionError):
         resolver.list_user_providers()
@@ -153,7 +163,7 @@ def test_failed_replace_preserves_complete_old_record(store, monkeypatch):
 
     monkeypatch.setattr(os, "replace", fail)
     with pytest.raises(SecretResolutionError) as error:
-        configure(resolver, value="synthetic-second")
+        rotate(resolver, "synthetic-first", "synthetic-second")
     assert attempted == [path]
     assert "synthetic-private-error" not in str(error.value)
     resolved = resolver.resolve("worker", "model")
@@ -165,8 +175,9 @@ def test_plain_provider_keeps_legacy_behavior(store):
     registry, resolver = store
     resolver.create_user_provider("gateway", {"TOKEN": "synthetic-first"})
     grant(registry)
+    rotate(resolver, "synthetic-first", "synthetic-second")
     result = resolver.resolve("worker", "model")
-    assert result.value == "synthetic-first"
+    assert result.value == "synthetic-second"
     assert result.route is None
 
 
