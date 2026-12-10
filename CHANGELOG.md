@@ -10,7 +10,7 @@ All notable changes to mobe are documented here.
 > 单版本详细发布说明归档于 [docs/notes/changelog/](docs/notes/changelog/)
 > （如 [CHANGELOG-v0.4.2.dev7.md](docs/notes/changelog/CHANGELOG-v0.4.2.dev7.md)）。
 
-## [0.5.6] - 2026-12-11
+## [0.5.5.7] - 2026-12-10
 
 ### Added
 
@@ -21,7 +21,6 @@ All notable changes to mobe are documented here.
 
 - GUI 替换为重做后的原型（#569，含新外壳、侧栏、主题、头像与路由 #486/#499/#504，组织入口与管理 #532，Agent 创建/编辑与模型绑定 #541/#558/#562/#566/#567，统一会话视图 #557/#561，通讯录 #560/#563，设备与设置 #508/#509，动态与通知界面 #507）；为新界面在请求目录中声明但尚未实现的方法调用返回 `METHOD_NOT_FOUND`（`data.reason=DECLARED_ONLY`，#482）。
 - 调用期限改由方法声明 `timeoutSeconds`（1–120 秒整数，OpenAPI 导出 `x-mobe-timeout-seconds`）决定，替换固定 15 秒上限：`request_http` 使用 `min(timeoutSeconds, 120)`，GUI 会话 host 使用 `timeoutSeconds + 5` 秒，生成客户端使用 `(timeoutSeconds + 10) * 1000` 毫秒；未声明方法保持原默认期限；`org.join` 与 `org.request` 均声明 60 秒。
-- 〔待定 #578〕 IPC 客户端的 tty viewer 会话上限改为可通过 `MOBE_TTY_VIEWER_MAX_SECONDS` 配置（未设保持默认 28800 秒，`0` 表示不设期限，非法或负值回退默认）。
 - E2E 文档：记录共享 staging 测试账号与 IMAP 凭据说明（#587）。
 
 ### Fixed
@@ -35,14 +34,11 @@ All notable changes to mobe are documented here.
 ### Removed
 
 - GUI 退役旧 Agent 列表、详情、表单及逐 Agent 凭据页签，Key 改在设备页管理（#569 / #564）。
-- 〔待定 #589〕 退役 10 个旧 daemon 请求方法：`agent.provider.auth.list`、`message.history`（替代方法 `conversations.history`）、`agent.secret.provider-configure`、`agent.secret.provider-test`、`org.execute`（`org.join` 别名）、`onboarding.firstRun.begin`、`onboarding.firstRun.bind`、`onboarding.firstRun.cancel`、`onboarding.firstRun.confirm`、`onboarding.firstRun.skip`；保留 `onboarding.initialize`、`onboarding.device.ensure` 与 `onboarding.status` 的 `firstRun`/`firstRunAttempt` 字段。
-- 〔待定 #590〕 退役 5 个旧 provider-key 请求方法（`agent.provider.logout`、`agent.provider.allow`、`agent.provider.revoke`、`agent.provider.status`、`agent.secret.provider-write`）与 6 个 CLI 命令（`mobe agent provider grant-key`、`mobe agent provider allow`、`mobe agent provider revoke`、`mobe agent provider status`、`mobe agent provider logout`、`mobe agent secret provider-write`）；保留 `agent.provider.default`、`agent.provider.login` 与顶层 `mobe provider`。
 - 〔待定 #595〕 `mobe daemon upgrade` 退役 Git 标签升级路径：删除 `--tag`、`--source`、`--ref` 选项与 `lsRemoteTimeoutSeconds` 配置项，`daemon upgrade status` 不再报告 `dependencyLock`。
 
 ### Upgrade notes
 
-- 〔待定 #589、#590〕 已退役的旧请求方法现在返回 `METHOD_NOT_FOUND`，调用方改用替代方法（例如 `message.history` 改用 `conversations.history`，`org.execute` 改用 `org.join`）；已删除的 6 个 CLI 命令不再可用。
-- 〔待定 #595〕 已用安装脚本装了 0.5.5.6 的用户，需要按原轨道重跑一次安装脚本，之后手动与定时升级才会沿用该轨道。
+- 〔待定 #595〕 0.5.5.6 及更早版本的脚本安装用户，需要按原轨道（`MOBE_TRACK`）重跑一次安装脚本；之后手动升级与定时升级才会沿用该轨道。
 
 ## [0.5.5.6] - 2026-12-10
 
