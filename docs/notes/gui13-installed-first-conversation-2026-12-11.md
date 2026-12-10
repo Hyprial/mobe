@@ -35,3 +35,16 @@
 在通讯录按该 Agent 行的「发消息」，在自己的 1:1 会话发送另一个新随机标记。GUI 的 message.send 返回 HTTP 200，原窗口与 conversations.history 都读到该目标 Agent 回复相同正文。原消息和回复具有不同作者及不同的持久化 ID。此轮的前置是正常 GUI 启动。上文「普通 GUI 仍失败」只对应早先新增 Pi 成员的轮次，#607 继续跟踪那条路径。
 
 从当前测试账号的菜单退出，auth.logout HTTP 200 返回有效回执，原聊天消息消失。此次原窗显示「本机服务连接超时」，对应测试 socket 暂时不存在。使用相同邀请者 profile、状态目录与原测试网络重新启动其 daemon 后，onboarding.status 为 bootstrap、未认证。加入者席位保持原状。本轮后续的设备页查询触发 staging HTTP 429；认证线确认该 GET 限额为每 IP 10 分钟 5 次。保留既有授权浏览器，按限额等待恢复。第一次 Pi 轮次的退出与重登读回已单独通过。
+
+## 同账号恢复后的最终读回（01:03）
+
+过了服务端返回的冷却时间，旧设备码也已到期。原 GUI 点登录后只读取旧的 auth.operation.get (200)，未发起新请求。该回执为 unknown、completion.stage=stopped。保持原窗口、原 home 和两个 staging 浏览器配置，在邀请者测试环境运行同一候选安装的 `mobe login --no-open --json`。通过原浏览器确认当前 staging 主体与此 home 绑定相同，批准匹配的新设备请求（HTTP 200）。CLI 退出 0。原 GUI 刷新账号状态并重载后，显示原本机账号。邀请者与加入者由各自的 daemon 独立读回 serving、authenticated=true、deviceReady=true，两个 userId 仍不同。
+
+从通讯录打开先前的 Claude Code 对话，重登前后的规范 conversationId 与收、发 messageId 逐项相等。两个作者不同，回复来自所选 Agent，正文精确匹配本次新标记。两份消息在独立 conversations.history 中各出现一次。
+
+| 同一候选安装的旅程 | 最终判定 |
+| --- | --- |
+| 首次登录 → 两个不同账号入组 → GUI 配置并启用自身成员 → 发送并收到真实模型回复 | PASS。使用 Claude Code、已授权模型及专用本机回环中继。首次冷启动 504 后在线另见 #610。 |
+| 退出 → 原账号重登 → 原窗口和持久化历史读回 | Pi 对照轮的 GUI 直接重登 PASS。Claude Code 轮的历史读回在重启测试 daemon、经 CLI 发起同账号授权后 PASS；**该轮完全由 GUI 自行恢复的路径受 #611 阻塞**。额外 Pi 成员快捷启动的问题仍在 #607。 |
+
+以上为两轮实测的最终口径，取代较早「待普通 GUI 首聊」和「等待冷却」的临时结论。修复 #611 后，应用新的候选安装重走第二轮，核对原窗口独立完成重登、两个原消息 ID 及内容均保持。本记录供发布线判断。
