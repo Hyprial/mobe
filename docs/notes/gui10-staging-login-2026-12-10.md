@@ -30,3 +30,14 @@ GUI10 整体为 **BLOCKED**。发布候选与本地 dev 相差七个提交。待
 这次本地 dev 安装包完成了首次登录验收。上述原窗口验证经过一次显式刷新账号状态。发布线 nightly 的验收仍按该候选包自身的证据记录。
 
 当前判定以 23:21 的记录为准：本地 dev 安装包首次登录及原窗口刷新 **PASS**。21:51 那轮的 PASS 仅覆盖绑定及重开读回，原窗口 UNKNOWN 仅描述该次运行。GUI10 整体仍为 **BLOCKED**，剩余验收项为发布候选包自身的首次授权、原窗口账号和刷新读回。
+
+## 12-10 23:55–23:58 正式候选包首次登录
+
+重新核对发布线 macOS arm64 nightly wheel 的 SHA-256 为 `7c76c978c4239fb8644fd7760edb6b966103b934f3e17fa7b88b1cd6278b2205`，在新的 uv venv 安装。GUI 启动记录的 sourceCommit 为 `01f81b0ec12c3183e1c22963bdc8f9b3f1a87dee`，installed 为 true，backend_driver 为 daemon。两个空 home 各用独立 Chrome 配置和 daemon，依次启动 `mobe gui --json --port 0 --no-open --stdin-stop`。
+
+| 角色 | 批准 | 在原 GUI 中操作与读回 |
+|---|---|---|
+| 邀请者 | 23:55:39，设备批准 HTTP 200，匹配该席发出的请求 | staging 绑定写入；本机账号显示匹配，进入原窗口聊天页；页面重载后账号、issuer、userId 一致。PASS。 |
+| 加入者 | 23:57:53，设备批准 HTTP 200，匹配独立请求 | 本机账号显示匹配，原窗口进入聊天并刷新读回同一主体；两个 home 的 userId 确认不同。GitHub 批准前，测试脚本在社交登录回到登录页后重新打开原设备页。此操作单列在 GUI11 测试 PR #604。 |
+
+GUI10 的正式候选包首次登录通过。先前 nightly 的 BLOCKED 描述较早运行。GitHub 自动回到设备页和微信登录的修复验证，分别按 #604 所链接的认证工单独立跟踪。两个测试 home 保留给同一安装的后续 GUI11–13。
