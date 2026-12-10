@@ -31,7 +31,7 @@ All notable changes to mobe are documented here.
 - 安装态 GUI 验收脚本 `scripts/verify/verify_installed_gui.py` 的落地页选择器更新为 `section.chat-view[data-page="chat"]`，对齐 #569 新壳已登录会话视图并避免误命中未登录页（#588）。
 - user-key 绑定成功时 `mobe login` 不再以 `DAEMON_ERROR` 退出：`ensure_login_binding` 成功时直接产出 `code: null`（此前产出空串，不符合 `auth.operation.get` 结果 schema 对 `device.userKey.code`「非空字符串或 `null`」的要求），三条完成投影统一传递 `str | None`（#586）。
 - 签发方撤销当前 user-key 后，`mobe login` 不再一直停在未绑定、本地 key 仍记为 `bound`：challenge 因吊销失败时改为查询一次绑定，确认绑定已不存在后保存签发方的撤销文档并把当前 key 记为已退役，下一次登录换新 key 重新绑定；查询失败或仍有绑定时照旧报告原错误（#596）。
-- 〔待定 #594〕 GUI 会话 host 读取 daemon 方法目录时，显式的 `timeoutSeconds: null` 不再被当作未声明而沿用默认期限，改为以 `UPSTREAM_CONTRACT_MISMATCH` 拒绝；字段缺失仍用默认期限，给出的值须为 1–120 的整数。
+- GUI 会话 host 读取 daemon 方法目录时，显式的 `timeoutSeconds: null` 不再被当作未声明而沿用默认期限，改为以 `UPSTREAM_CONTRACT_MISMATCH` 拒绝；字段缺失仍用默认期限，给出的值须为 1–120 的整数（#594）。
 - 〔待定 #595〕 脚本安装（install.sh / install.ps1）不再被当作本地安装源而报 `UPGRADE_LOCAL_SOURCE`（KP-426）：手动升级与定时升级沿用安装时选定的轨道，从该轨道的 `SHA256SUMS` 选出本平台唯一的 wheel，校验 SHA-256 后交给 uv 安装并原子更新安装回执；`mobe config set updateTrack` 可切换轨道，向低版本切轨需显式 `--allow-downgrade`；定时升级默认开启，安装后在没有打开的 turn 与排队消息时才自动重启（交互式 Claude 成员的进行中回合不在判断内，见 KP-427）。开发者安装（PyPI 索引、git、本地 checkout 或 wheel）由自己的包管理器升级，`mobe daemon upgrade` 只返回提示（KP-253）。
 
 ### Removed
