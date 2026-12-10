@@ -55,7 +55,9 @@
 | SLOT 2 / #2 | GUI02 stable UID | #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` |
 | SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | **MERGED** `a995cddc1152255bf9706ed851dc509d51f45a27` |
 | 队列 #4 | GUI06a legacy 审计 | #554 | **MERGED** `72ef75b824970faa6560898582cf40622a663a31`；范围 A 批准 |
-| 队列 #5 | GUI06b legacy 删除 A | 待开 | 等 #569/#547/#575 合并且 0.5.6（12-11）发布后再开；只删 4 个旧 GUI-only |
+| 队列 #5 | GUI06b 删除 A | 待开 | 4 个旧 GUI-only；等 #569/#547/#575 合并且 0.5.6（12-11）发布后再开 |
+| 队列 #5b | GUI06b org.execute | 待开 | 单独 PR；同样等三个契约 PR + 发布 |
+| 队列 #5c | GUI06b firstRun / 结构原语 / IPC-only | 待盘 | firstRun 等 GUI 合并；结构原语和 60 IPC-only 等版本稳定后再盘点 |
 | 队列 #6 | GUI01b contract drift | #579 | **MERGED** `7615e9ab31bd03ede30a2bc6caaa46771d7bcd4a` |
 | 队列 #7 | GUI04a ACC harness | #580 | Draft；复审 APPROVE @ `07445d67`；CI attempt2 rerun 中 |
 | 队列 #8 | GUI07 GUI unit CI | 待开 | 等 intg→dev；dev 全量 3086 passed / 2 failed；intg 已含修复 |
@@ -156,9 +158,29 @@
 |---|---|---|---|---|
 | 1 | #580 ACC 04a | dev | 无 | CI attempt2 rerun；绿后留言 + Ready |
 | 2 | TST-4 feed locator 修复 | `intg/gui-rework` | 确认 intg 线不修 | test-only；intg@ef320aa 实跑在 device 页返回时 FAIL，选到隐藏「返回」；修 `toSidebar` 只点可见返回 |
-| 3 | WIR-4 删除 A | dev | #569/#547/#575 合并且 0.5.6 发布 | 只删 `agent.provider.auth.list`、`message.history`、`agent.secret.provider-configure`、`agent.secret.provider-test` |
+| 3 | WIR-4 删除 A | dev | #569/#547/#575 合并且 0.5.6 发布 | 只删 4 个旧 GUI-only；org.execute 另开一个 PR |
+| 3b | WIR-4 org.execute | dev | 同 A | alias 单独 PR |
+| 5b | firstRun / 结构原语 / 60 IPC-only | dev | firstRun 等 GUI 合并；其余等版本稳定 | 先盘点，不标记完成 |
 | 4 | GUI07 GUI unit CI | dev | #569 合并 + TST-5 | 复跑 GUI unit 清零后改 `gate.yml` |
 | 5 | GUI04b / WIR-3 | dev（最终） | #569 合并 | 先在 intg 跑证据；最终验收在 dev 重跑 |
 
 - 04b：要跑就必须基于 intg 的页面；但不建议在 #569 冲突/发版窗口再开 intg 代码 PR。先跑证据，必须进 0.5.6 才开 test-only intg PR，否则等合并后在 dev 开。
 - ACC：可基于 intg 跑早期证据；发版验收必须在 intg→dev 后的 dev head 重跑。
+
+
+## 10. 删除任务拆解（2026-12-10 owner 决定）
+
+“暂不纳入 WIR-4”不等于“永不删除”。以下都是任务，**除已合并的审计 #554 外均未完成**；不要因为未开 PR 就当成已完成。
+
+| ID | 任务 | 范围 | 状态 | 前置 |
+|---|---|---|---|---|
+| D1 | 旧 GUI-only 删除 | 4 个：`agent.provider.auth.list`、`message.history`、`agent.secret.provider-configure`、`agent.secret.provider-test` | 已批准，未开 PR | #569/#547/#575 合并且 0.5.6 发布后 |
+| D2 | `org.execute` alias 删除 | 1 个；单独 PR | 已批准，未开 PR | 同 D1 |
+| D3 | `onboarding.firstRun.*` 删除 | 5 个：begin/bind/cancel/confirm/skip；连 daemon handler | 未批准执行，等 GUI 合并 | GUI 合并后确认首次运行向导退役 |
+| D4 | CLI provider-key 退役 | `agent.provider.allow/revoke/status` | 不进 D1；随 Magpie 退役 | provider-magpie 迁移 |
+| D5 | 结构原语/冗余盘点 | 10 个 `orgfs.*` + `adapter.status`、`progress.list` | 记录，等版本稳定后盘点 | 有 CLI/MCP/OrgFS/worker 消费者 |
+| D6 | 60 个 IPC-only 盘点 | 见单独盘点文档 | 记录，等版本稳定后盘点 | 有 CLI/daemon/维护入口 |
+
+明确保留、不删：`agent.secret.provider-write`（CLI）、`onboarding.initialize` / `onboarding.device.ensure`（bootstrap）。
+
+完整名单与逐项说明见单独的删除任务盘点 PR（创建后在此补链接）。
