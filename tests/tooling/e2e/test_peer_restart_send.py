@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.kernel import RequestPortError
-from tests.daemon.delivery.message.test_message_history import SESSION, harness as harness
+from tests.daemon.delivery.message.history_support import SESSION, harness as harness
 from tests.support.actor_hosts import new_actor_host
 
 

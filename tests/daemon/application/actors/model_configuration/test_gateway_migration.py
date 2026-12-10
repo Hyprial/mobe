@@ -17,6 +17,7 @@ from mobe.identity import AgentRegistry, AgentSecretStore, SecretResolver, Secre
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from .test_coordinator import setup as setup
 from .test_gateway import Provider
+from tests.support.identity.saved_models import seed_model_service
 
 
 @pytest.fixture
@@ -53,8 +54,8 @@ def test_only_explicit_service_grants_reach_logical_worker(case, routed, caplog)
     _, agent, home, registry, _, _, _, launch = case
     resolver = SecretResolver(home, registry)
     if routed:
-        resolver.configure_model_service('old', field_name='KEY', value='synthetic-model',
-                                         endpoint='https://model.example/v1', protocol='openai-completions', vendor_id='deepseek')
+        seed_model_service(home, 'old', field_name='KEY', value='synthetic-model',
+                           endpoint='https://model.example/v1', protocol='openai-completions', vendor_id='deepseek')
     else:
         resolver.write_user_provider('old', {'KEY': 'synthetic-model'})
     resolver.write_user_provider('unclassified', {'KEY': 'synthetic-unknown'})

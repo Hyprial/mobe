@@ -3,7 +3,7 @@
 #   on the daemon's `ActorHostRegistry.host_for("org-cell")` and stopped when
 #   left, deleted, unknown or detached on shutdown.
 # - Wraps existing `OrgNetworkService` operations (create, repair, invite, join,
-#   execute, leave, remove, delete, network,
+#   leave, remove, delete, network,
 #   publish_self, process_leave_requests) without changing external payloads or
 #   error codes.
 # - Uses non-blocking `actor.tell(...)` plus bounded `Event.wait(timeout=...)`

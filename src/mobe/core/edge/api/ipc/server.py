@@ -5,7 +5,10 @@
 # - The account sign-in status read joins auth.operation.get as a parked read:
 #   its deadline is waitSeconds + 15 for 0 < waitSeconds <= 900, else the default.
 # - It also runs under a request cancellation, so a client that disconnects
-#   ends the daemon's wait, as for the bounded credential probe.
+#   ends the daemon's wait.
+# Decision record (2026-12-10):
+# - The credential probe request was removed, so the sign-in status read is
+#   the only cancellable request.
 """The Unix-socket IPC server: accept loop, client workers, response framing and timed handling."""
 
 from __future__ import annotations

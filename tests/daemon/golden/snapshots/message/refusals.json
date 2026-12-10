@@ -326,36 +326,6 @@
   },
   {
    "step": 16,
-   "method": "message.history",
-   "label": "missing-conversation",
-   "origin": "ipc",
-   "params": {
-    "from": "agent:op:node-1:alpha",
-    "sessionRef": "session-alpha"
-   },
-   "error": {
-    "code": "INVALID_ARGUMENT",
-    "message": "message.history params do not match the declared schema at <root>"
-   }
-  },
-  {
-   "step": 17,
-   "method": "message.history",
-   "label": "bad-cursor",
-   "origin": "ipc",
-   "params": {
-    "from": "agent:op:node-1:alpha",
-    "sessionRef": "session-alpha",
-    "conversationId": "conv-r",
-    "cursor": "not-a-cursor"
-   },
-   "error": {
-    "code": "INVALID_ARGUMENT",
-    "message": "cursor is not a history page cursor issued for this conversation and caller"
-   }
-  },
-  {
-   "step": 18,
    "method": "message.pending.wait",
    "label": "negative-hold",
    "origin": "ipc",
@@ -370,7 +340,7 @@
    }
   },
   {
-   "step": 19,
+   "step": 17,
    "method": "message.pending.wait",
    "label": "bad-known",
    "origin": "ipc",
@@ -385,7 +355,7 @@
    }
   },
   {
-   "step": 20,
+   "step": 18,
    "method": "message.pending.batch",
    "label": "cursor-and-after",
    "origin": "ipc",
@@ -401,7 +371,7 @@
    }
   },
   {
-   "step": 21,
+   "step": 19,
    "method": "message.pending.batch",
    "label": "unknown-cursor",
    "origin": "ipc",
@@ -416,7 +386,7 @@
    }
   },
   {
-   "step": 22,
+   "step": 20,
    "method": "message.pending.list",
    "label": "fetched-marker",
    "origin": "ipc",
@@ -432,7 +402,7 @@
    }
   },
   {
-   "step": 23,
+   "step": 21,
    "method": "message.pending.list",
    "label": "unfenced-fetch",
    "origin": "ipc",
@@ -449,7 +419,7 @@
    }
   },
   {
-   "step": 24,
+   "step": 22,
    "method": "message.query",
    "label": "bad-view",
    "origin": "ipc",
@@ -463,7 +433,7 @@
    }
   },
   {
-   "step": 25,
+   "step": 23,
    "method": "message.query",
    "label": "missing-view",
    "origin": "ipc",
@@ -476,7 +446,7 @@
    }
   },
   {
-   "step": 26,
+   "step": 24,
    "method": "message.send.lookup",
    "label": "schema",
    "origin": "ipc",
@@ -491,7 +461,7 @@
    }
   },
   {
-   "step": 27,
+   "step": 25,
    "method": "message.settle_hint",
    "label": "missing-id",
    "origin": "ipc",

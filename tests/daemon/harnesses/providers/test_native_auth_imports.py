@@ -5,9 +5,10 @@ import os
 
 import pytest
 
+from mobe.identity import AgentHomeError, capture_native_auth_launch
 from mobe.kernel import DaemonRequestError
 from tests.daemon.harnesses.providers.test_daemon_provider_login import (
-    ACTOR, _files, _target, provider_app as provider_app,
+    ACTOR, _agent_home, _files, _target, provider_app as provider_app,
 )
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
@@ -19,8 +20,15 @@ def _login(app, harness, names, content=b"test-only-original", **params):
     })
 
 
+def import_times(home, harness, record):
+    proof = capture_native_auth_launch(home, harness, import_record=record)
+    manifest = proof.snapshot[1] if proof else None
+    return {"importedAt": record.read(harness, manifest),
+            "startupConfirmedAt": record.confirmed_at(harness, manifest)}
+
+
 def _record(app, harness):
-    return app.handle("agent.provider.auth.list", {"actor": ACTOR, "harness": harness})["records"][0]
+    return import_times(_agent_home(app), harness, app._agent_registry.native_credential_import_record(ACTOR))
 
 
 @pytest.mark.parametrize("harness,names", [
@@ -46,7 +54,7 @@ def test_import_time_survives_read_reuse_and_changes_only_after_replacement(prov
     _login(app, harness, names, b"test-only-replacement", force=True)
     assert _record(app, harness)["importedAt"] == 2000
     app.handle("agent.provider.logout", {"actor": ACTOR, "provider": harness})
-    assert app.handle("agent.provider.auth.list", {"harness": harness})["records"] == []
+    assert all(not _target(app, harness, name).exists() for name in names)
     at[0] = 3000
     _login(app, harness, names)
     assert _record(app, harness)["importedAt"] == 3000
@@ -62,7 +70,6 @@ def test_same_size_external_change_cannot_reuse_an_import_receipt(provider_app, 
     target.write_bytes(b"new-secret")
     os.utime(target, ns=(old.st_atime_ns, old.st_mtime_ns))
     row = _record(app, "codex")
-    assert row["state"] == "stored"
     assert row["importedAt"] is None
     assert row["startupConfirmedAt"] is None
     assert "secret" not in json.dumps(row)
@@ -77,17 +84,14 @@ def test_partial_write_residue_never_reuses_import_receipt(provider_app, monkeyp
     target.write_bytes(b"old-secret")
     target.chmod(0o600)
     row = _record(app, "pi")
-    assert row["state"] == "partial"
     assert row["importedAt"] is None
 
 
 def test_preexisting_native_files_do_not_gain_provenance_from_mtime(provider_app, monkeypatch):
     app = provider_app
     from mobe.identity import install_native_credential_set
-    from tests.daemon.harnesses.providers.test_daemon_provider_login import _agent_home
 
     install_native_credential_set(_agent_home(app), "codex", [("auth.json", b"legacy")])
-    assert _record(app, "codex")["state"] == "stored"
     assert _record(app, "codex")["importedAt"] is None
     monkeypatch.setattr(app._agent_registry, "_clock", lambda: 2000)
     _login(app, "codex", ["auth.json"], b"legacy")
@@ -95,8 +99,7 @@ def test_preexisting_native_files_do_not_gain_provenance_from_mtime(provider_app
 
 
 def test_record_persists_in_registry_and_not_in_agent_home(provider_app, monkeypatch):
-    from mobe.identity import AgentRegistry, inspect_native_credentials
-    from tests.daemon.harnesses.providers.test_daemon_provider_login import _agent_home
+    from mobe.identity import AgentRegistry
 
     app = provider_app
     monkeypatch.setattr(app._agent_registry, "_clock", lambda: 1000)
@@ -106,8 +109,7 @@ def test_record_persists_in_registry_and_not_in_agent_home(provider_app, monkeyp
     registry = AgentRegistry(app._agent_registry.database, owner=app.owner, machine=app.node_id,
                              mobe_home=app.mobe_home)
     try:
-        row = inspect_native_credentials(_agent_home(app), "codex",
-            import_record=registry.native_credential_import_record(ACTOR))
+        row = import_times(_agent_home(app), "codex", registry.native_credential_import_record(ACTOR))
         assert row["importedAt"] == 1000
     finally:
         registry.close()
@@ -193,7 +195,6 @@ def test_large_replacement_preserves_login_without_reusing_import_time(provider_
     result = _login(app, harness, names, payload, force=True)
     assert all(item["bytes"] == len(payload) for item in result["files"])
     assert all(_target(app, harness, name).read_bytes() == payload for name in names)
-    assert _record(app, harness)["state"] == "stored"
     assert _record(app, harness)["importedAt"] is None
     assert app._agent_registry._db.execute("SELECT count(*) FROM native_auth_imports").fetchone()[0] == 0
 
@@ -223,7 +224,8 @@ def test_authority_rotation_revokes_import_receipt_but_alias_changes_preserve_it
     assert rotated.entity_token != original.entity_token
     assert registry._db.execute("SELECT count(*) FROM native_auth_imports WHERE actor=?", (ACTOR,)).fetchone()[0] == 0
     assert registry._db.execute("PRAGMA foreign_key_check").fetchall() == []
-    assert _record(app, harness)["importedAt"] is None
+    with pytest.raises(AgentHomeError, match="receipt-mismatch"):
+        registry.native_credential_import_record(ACTOR)
 
 
 def test_failed_authority_rotation_rolls_back_import_receipt_revocation(provider_app, monkeypatch):
@@ -260,7 +262,6 @@ def test_registry_record_cannot_be_applied_to_another_home(provider_app, tmp_pat
 def test_old_record_context_refuses_a_changed_home_resource_before_writing(provider_app, monkeypatch):
     from dataclasses import replace
     from mobe.identity import NativeCredentialError, install_native_credential_set
-    from tests.daemon.harnesses.providers.test_daemon_provider_login import _agent_home
 
     app = provider_app
     _login(app, "codex", ["auth.json"])

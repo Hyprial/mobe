@@ -93,7 +93,6 @@ def test_health_ready_catalog_and_two_link_reads(http_server) -> None:
         "adapter.stop",
         "adapter.reload",
         "message.send.lookup",
-        "message.history",
         "message.query",
         "progress.list",
         "agent.list",
@@ -137,7 +136,6 @@ def test_health_ready_catalog_and_two_link_reads(http_server) -> None:
         "adapter.stop",
         "adapter.reload",
         "message.send.lookup",
-        "message.history",
         "message.query",
         "progress.list",
         "agent.list",
@@ -179,7 +177,7 @@ def test_health_ready_catalog_and_two_link_reads(http_server) -> None:
     assert methods["progress.list"]["state"] == "available"
     assert methods["adapter.list"]["httpBinding"]["identity"] == {"mode": "none", "param": None}
     assert methods["message.send.lookup"]["httpBinding"]["identity"] == {"mode": "local-owner-user-selector", "param": "actor"}
-    assert methods["message.history"]["httpBinding"]["identity"] == {"mode": "local-owner-user-selector", "param": "actor"}
+    assert methods["conversations.history"]["httpBinding"]["identity"] == {"mode": "local-owner-user-selector", "param": "from"}
     assert methods["message.query"]["httpBinding"]["identity"] == {"mode": "local-owner-user-selector", "param": "actor"}
     assert "orgfs.export" in methods and "daemon.catalog" not in methods
     assert methods["orgfs.export"]["httpBinding"]["identity"] == {
@@ -789,7 +787,7 @@ def test_orgfs_spaces_accepts_the_mcp_session_envelope_over_real_ipc(
 
 def test_message_http_rejects_session_impersonation_before_dispatch(http_server) -> None:
     for method, required in (
-        ("message.history", {"conversationId": "private"}),
+        ("conversations.history", {"conversationId": "c." + "a" * 26}),
         ("message.query", {"view": "inbox"}),
         ("message.send.lookup", {"target": "agent:h01-owner:h01-node:worker", "text": "x",
                                  "conversationId": "private", "idempotencyKey": "lookup"}),
@@ -811,21 +809,29 @@ def test_http_owner_cannot_read_nonempty_private_agent_conversation(http_server,
     )
     agent = created.get("agent") if isinstance(created, dict) else None
     actor = agent["uri"] if isinstance(agent, dict) else created["uri"]
-    conversation_id = "private-channel-agent-conversation"
+    writer = daemon_request_once(
+        "agent.create", {"name": "private-writer"}, socket_path=isolation.socket_path, timeout=10,
+    )
+    writer = writer["agent"]["uri"] if isinstance(writer.get("agent"), dict) else writer["uri"]
+    conversation_id = "private-agent-conversation"
     daemon_request_once(
         "message.send",
-        {"from": "channel:lark:main", "to": [actor], "message": "private marker", "summary": "private marker",
+        {"from": writer, "to": [actor], "message": "private marker", "summary": "private marker",
          "conversationId": conversation_id},
         socket_path=isolation.socket_path, timeout=10,
     )
+    reader = {"actor": f"user:{OWNER}", "onBehalfOf": actor}
+    heads = daemon_request_once(
+        "conversations.list", reader, socket_path=isolation.socket_path, timeout=10,
+    )["conversations"]
+    [cell] = [head["conversationId"] for head in heads if head["legacyConversationId"] == conversation_id]
     private = daemon_request_once(
-        "message.history", {"actor": f"user:{OWNER}", "onBehalfOf": actor,
-                            "conversationId": conversation_id},
+        "conversations.history", {**reader, "conversationId": cell},
         socket_path=isolation.socket_path, timeout=10,
     )
     assert any(row["message"] == "private marker" for row in private["entries"])
     for method, params in (
-        ("message.history", {"conversationId": conversation_id}),
+        ("conversations.history", {"conversationId": cell}),
         ("message.query", {"view": "inbox"}),
     ):
         status, _, body = http_server.request("POST", f"/daemon/request/{method}", body=params)

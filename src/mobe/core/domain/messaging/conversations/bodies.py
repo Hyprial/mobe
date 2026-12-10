@@ -3,7 +3,7 @@
 Decision notes (phase A, S6; plan §1.1, §2.0 "Body hydration"):
 
 - Delivery calls ``resolve(BodyRef)`` for a dropped row while it hydrates
-  ``message.read_body`` and ``message.history``.  The ref is the
+  ``message.read_body`` and ``conversations.history``.  The ref is the
   ``RecordRef`` the recorder granted, so the resolver reads exactly one
   segment of one space and returns the recorded body bytes.
 - A body is returned only when the entry is unredacted and both the entry's

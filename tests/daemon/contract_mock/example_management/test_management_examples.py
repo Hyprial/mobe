@@ -18,7 +18,6 @@ from mobe.core.edge.api.request_catalog.org.network_specs import (
 )
 from mobe.core.edge.api.request_catalog.org.removal_specs import (
     ORG_DELETE_SPEC,
-    ORG_EXECUTE_SPEC,
     ORG_LEAVE_SPEC,
     ORG_REMOVE_SPEC,
 )
@@ -33,7 +32,6 @@ SPECS = (
     HOSTS_SPEC,
     TOP_SNAPSHOT_SPEC,
     ORG_DELETE_SPEC,
-    ORG_EXECUTE_SPEC,
     ORG_LEAVE_SPEC,
     ORG_NETWORK_SPEC,
     ORG_PUBLISH_SPEC,

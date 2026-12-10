@@ -153,7 +153,6 @@ def test_the_three_lifecycle_methods_are_declared_and_bound_one_to_one() -> None
         "org.acl.revoke",
         "org.create",
         "org.delete",
-        "org.execute",
         "org.fetch",
         "org.invite",
         "org.join",
@@ -811,7 +810,6 @@ def test_the_legacy_router_does_not_shadow_the_lifecycle_methods() -> None:
     for name in (
         "org.create",
         "org.delete",
-        "org.execute",
         "org.invite",
         "org.join",
         "org.leave",

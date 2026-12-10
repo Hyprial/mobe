@@ -1,4 +1,4 @@
-"""The ``org.*`` IPC family: create/invite/execute/network (§4.3).
+"""The ``org.*`` IPC family: create/invite/join/network (§4.3).
 
 The handlers are module-level functions over the application object
 (``app``), mirroring how ``orgfs_bridge`` reaches the OrgFS facade
@@ -394,7 +394,7 @@ def _join_and_settle(app: Any, link: str) -> dict:
 
 
 def ipc_org_join(app: Any, params: JsonObject) -> dict:
-    """``org.join``: the §5.1 alias of execute, all three link forms."""
+    """``org.join``: all three link forms, over the service execute path (§5.1)."""
 
     link = _required_string(params.get("link"), "link")
     try:

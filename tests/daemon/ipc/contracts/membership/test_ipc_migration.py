@@ -59,7 +59,6 @@ def test_identical_declared_schemas_are_metaschema_checked_once(monkeypatch) -> 
 
 def test_new_methods_can_be_declared_without_migrating_their_whole_family() -> None:
     assert "message.send.lookup" in METHOD_REGISTRY
-    assert "message.history" in METHOD_REGISTRY
     assert "message.conversations" not in METHOD_REGISTRY
     assert "outbox.list" in METHOD_REGISTRY
     assert "outbox" not in MIGRATED_FAMILIES

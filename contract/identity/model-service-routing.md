@@ -1,52 +1,26 @@
 # Owner-selected model service routing
 
-An explicit local operator can save a Key with its model service address through
-`agent.secret.provider-configure`. This extends the existing user-provider Secret
-store; it does not create an identity issuer, owner-key authority or OrgFS record.
-The production owner-key authority is not supported by this operation.
+## Existing routes
 
-## Save and inspect
+The daemon can read existing routes and connections in the user-provider Secret store.
+`agent.secret.provider-list` returns field names and legacy route metadata. Pass
+`connectionVersion: 1` to include connection fields and their metadata. A legacy
+route maps a saved field to `{endpoint, protocol, vendorId}`. Reads omit secret
+values and private paths. `agent.secret.provider-write` rotates values and
+reports the field names saved in the record.
 
-The HTTP-exposed unary write requires `entryId`, `fieldName`, `endpoint`,
-`protocol` and `modelProvider`; optional write-only `value` replaces that field.
-Omitting `value` requires an already saved nonempty field. Unknown parameters
-are rejected. Origin must be trusted local IPC and the peer must not be an
-interactive Agent; browser-supplied actor/session identity is not accepted.
-The existing HTTP operator bearer and admission boundary remain required.
-
-Optional boolean `createOnly` defaults to false, preserving explicit updates.
-When true, any existing entry is rejected with `INVALID_ARGUMENT` before writing,
-including an entry containing a different field. The existing store lock and
-exclusive atomic publication enforce this condition; concurrent creates cannot
-replace one another. GUI creation uses this option in one request, without a
-client-side catalog-read/write sequence. Rejection does not reveal the old value.
-
-The first supported selection is Pi / deepseek / deepseek-flash with protocol
-`openai-completions`. Configuration admits only `modelProvider=deepseek` and
-that protocol. It does not infer model compatibility from a successful probe.
-Other models, vendors, harnesses and interactive custom-route launch are not
-supported. The interactive launch path explicitly refuses custom routed grants.
-Transfer export marks routed credentials as requiring reauthentication without
-exporting their values: the existing transfer envelope cannot carry their route.
-The target owner must configure and grant the service again before startup.
+Legacy route admission supports headless Pi with deepseek / deepseek-flash and
+`openai-completions`. Interactive launches refuse custom routed grants. Transfer
+export marks routed credentials as requiring reauthentication and omits their
+values. The transfer envelope cannot carry the route.
 
 An endpoint is an absolute HTTPS base URL without userinfo, query, fragment,
-backslash, whitespace or control characters. Literal loopback HTTP is allowed
-for explicitly configured local services; this does not grant remote callers
-access to the local operator API. Credentials belong in `value`, never the URL.
-The save operation does not connect to the endpoint or test the Key.
-
-Successful configuration returns only `ok`, `entryId`, `fieldNames` and `routes`.
-The existing catalog adds optional `routes` for configured entries; ordinary
-entry receipts retain their shape. A route maps a saved field name to
-`{endpoint, protocol, vendorId}`. Reads do not return values, private paths or
-Agent authorization. The ordinary writer's `fieldNames` reflects the saved
-record, including preserved fields after rotation.
+backslash, whitespace or control characters. Local loopback services can use HTTP.
 
 ## One atomic record
 
-Ordinary files stay flat JSON string dictionaries. Explicit configuration writes
-one private record at the existing `H/secrets/providers/<entryId>.json`:
+Ordinary files are flat JSON string dictionaries. Existing v1 routed records
+at `H/secrets/providers/<entryId>.json` have this shape.
 
 ```json
 {
@@ -83,8 +57,8 @@ cannot set or unset it. The registry persists it in the existing transaction
 and retains incarnation/revision/revocation checks.
 
 A routed field with a false grant, or a true grant with a flat/missing route,
-refuses resolution. Configuring an already granted plain Key therefore requires
-explicit re-grant with the next revision. This never silently changes grants on
+refuses resolution. A previously plain Key with saved routing metadata requires
+an explicit re-grant at the next revision. This never silently changes grants on
 other Agents. Later Key rotation preserves the existing true grant. If an older
 writer replaces the record with flat data, the true grant refuses startup until
 the owner reconciles it; explicitly re-granting flat data adopts ordinary
@@ -104,4 +78,3 @@ This binds one read snapshot, not an authorization lease. Rotation/revocation
 after resolution does not erase values already held by a running child. The
 contract does not defend against the same OS owner modifying all private state,
 promise rollback protection, or make an older binary understand the new schema.
-GUI editing and an installed browser-to-model reply require separate evidence.

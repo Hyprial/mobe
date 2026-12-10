@@ -61,6 +61,14 @@ daemon_link.py to free a file slot for the worker face (boundary slice B2, 2026-
 """
 HISTORICAL_ROWS = frozenset(
     {
+        "daemon/impl/model_probe/__init__.py",
+        "daemon/impl/model_probe/network.py",
+        "daemon/impl/model_probe/request.py",
+        "daemon/impl/request_catalog/agent/provider_auth/__init__.py",
+        "daemon/impl/request_catalog/message/history.py",
+        "daemon/impl/request_catalog/onboarding/first_run_examples/__init__.py",
+        "daemon/impl/request_catalog/setup/probe.py",
+        "daemon/impl/request_catalog/setup/routes.py",
         "daemon/impl/adapters/user_delivery/actor.py",
         "daemon/impl/adapters/user_delivery/ledger_actor.py",
         "daemon/impl/adapters/user_delivery/receiver.py",

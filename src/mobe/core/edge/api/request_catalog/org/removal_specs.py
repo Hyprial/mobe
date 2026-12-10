@@ -1,7 +1,8 @@
-"""Org removal/execute MethodSpecs (org-lifecycle batch 1).
+"""Org removal MethodSpecs (org-lifecycle batch 1).
 
 This batch declares the member lifecycle methods that really exist in the
-legacy IPC router: execute (join alias), leave, remove and delete.  Each
+legacy IPC router: leave, remove and delete; the ``org.execute`` join alias
+was removed on 2026-12-10 and ``org.join`` is declared with the other org writes.  Each
 handler forwards to the existing ``ipc_org_*`` entry point; no lifecycle or
 authorization logic is copied.  ``org.delete`` is the OC7 two-phase deletion:
 a preview call binds a durable journal operation, and only the confirmation
@@ -109,22 +110,6 @@ _UNAVAILABLE_DATA = {
     "additionalProperties": False,
 }
 
-#: ``no-holder-online`` and ``not-a-member`` producers disagree: the orgfs
-#: facade emits ``{}`` or ``{spaceId}``, while the network sync timeout adds
-#: transfer metrics.  Declaring the union keeps the code/data intact.
-_NO_HOLDER_DATA = {
-    "type": "object",
-    "properties": {
-        "spaceId": _STRING,
-        "reason": _STRING,
-        "pages": {"type": "integer", "minimum": 0},
-        "requestBytes": {"type": "integer", "minimum": 0},
-        "responseBytes": {"type": "integer", "minimum": 0},
-        "elapsedMs": {"type": "integer", "minimum": 0},
-    },
-    "additionalProperties": False,
-}
-
 _NOT_A_MEMBER_DATA = {
     "type": "object",
     "properties": {"spaceId": _STRING, "reason": _STRING},
@@ -134,28 +119,6 @@ _NOT_A_MEMBER_DATA = {
 _SPACE_ONLY_DATA = {
     "type": "object",
     "properties": {"spaceId": _STRING},
-    "additionalProperties": False,
-}
-
-_JOIN_STEP = {
-    "type": "object",
-    "properties": {
-        "kind": {"type": "string", "enum": ["connect-inviter", "join-org", "register-device", "connect-members"]},
-        "ok": {"const": True},
-        "detail": _STRING,
-    },
-    "required": ["kind", "ok", "detail"],
-    "additionalProperties": False,
-}
-
-_JOIN_RESULT = {
-    "type": "object",
-    "properties": {
-        "org": _ORG,
-        "spaceId": _ORG,
-        "steps": {"type": "array", "items": _JOIN_STEP},
-    },
-    "required": ["org", "spaceId", "steps"],
     "additionalProperties": False,
 }
 
@@ -308,38 +271,6 @@ _DELETE_RESULT = {
 def _error(code: str, data: Mapping[str, Any] | None = None, description: str = "") -> MethodError:
     return MethodError(code, data, description)
 
-
-_INVITE_ERRORS = (
-    _error(ipc_errors.INVALID_ARGUMENT, description="no data"),
-    ORG_ACTOR_TIMEOUT_ERROR,
-    _error("INVITE_MALFORMED", description="not an accepted invite form"),
-    _error("INVITE_VERSION_UNSUPPORTED", description="the link carries a v1 invitation"),
-    _error("INVITE_DIGEST_MISMATCH", description="the embedded workflow digest does not match"),
-    _error("INVITE_EXPIRED", description="the invitation expired"),
-    _error("INVITE_INVALID", description="the invitation is invalid or was issued with a recipient on v2"),
-    _error("MEMBER_CONFLICT", description="the claimed user already belongs to the organization"),
-    _error("INVITE_CONSUMED", description="the invitation was already consumed locally or redeemed by another device"),
-    _error("MEMBERSHIP_NOT_INITIALIZED", description="the tailnet is not initialized"),
-    _error(ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT, description="the sidecar missed the request budget"),
-    _error("DEVICE_RECORD_MISSING", description="no local device record exists"),
-    _error("AUTHORITY_PIN_MISMATCH", description="the invite names an unpinned authority"),
-    _error("FORWARDING_UNAVAILABLE", description="forwarding is not configured"),
-    _error(
-        "no-holder-online",
-        _NO_HOLDER_DATA,
-        "no other device holding a space answered within the join budget",
-    ),
-    _error(
-        "not-a-member",
-        _NOT_A_MEMBER_DATA,
-        "the supplier is not an online member of the space",
-    ),
-    _error("unknown-space", _UNKNOWN_SPACE_DATA, "the invited space does not exist here"),
-    _error("unavailable", _UNAVAILABLE_DATA, "orgfs is closing"),
-    _error("ORG_ACTION_NOT_AUTHORIZED", description="joining or accepting requires confirmed parent membership"),
-    _error(ipc_errors.IDENTITY_CONFLICT, description="the local device identity is unreadable or does not match the signed-in identity"),
-    _error("ORG_NETWORK_ERROR", description="an unexpected org-network failure"),
-)
 
 _REMOVAL_ERRORS = (
     _error(ipc_errors.INVALID_ARGUMENT, description="no data"),

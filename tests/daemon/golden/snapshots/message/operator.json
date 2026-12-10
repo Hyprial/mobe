@@ -225,22 +225,6 @@
   },
   {
    "step": 8,
-   "method": "message.history",
-   "origin": "ipc",
-   "params": {
-    "from": "user:op",
-    "onBehalfOf": "agent:op:node-1:alpha",
-    "conversationId": "conv-operator"
-   },
-   "result": {
-    "ok": true,
-    "conversationId": "conv-operator",
-    "entries": [],
-    "nextCursor": null
-   }
-  },
-  {
-   "step": 9,
    "method": "message.send",
    "label": "bare-claim-without-session",
    "origin": "ipc",

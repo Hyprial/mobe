@@ -200,31 +200,9 @@ mobe agent provider grant-key --actor <agent-a> --actor <agent-b> \
 - 不要手工改这个 provider：改了以后 daemon 判为 `conflict` 并放手，授权失效时也不会替你删。手工删掉的，授权仍有效时下一周期会重建（**读代码推断**）。
 - 这个 provider 的模型在本机 Magpie 模型目录里叫什么、agent 怎样选用它，以及整条链路在两端真实 Magpie 上是否如上运行，都还没有实测：UNKNOWN，由 E2E-033 模型分支验收。
 
-#### 3b. 授权没有 `kind`，但指向的是模型网关：手工建一条模型连接
+#### 3b. 模型网关按普通服务授权时怎样使用
 
-授权人暴露端口时没有带 `--kind model-gateway`，这份授权就是普通授权，daemon 不会替你建模型 provider。要让 agent 经由它调用模型，需要自己建一条指向本机映射端口的模型连接。也可以请授权人先 `unexpose`，再带 `--proxy-protocol none --kind model-gateway` 重新暴露并重新授权，改走 3a。
-
-**这一步目前没有 CLI 命令。** 能力在 daemon 方法 `agent.secret.provider-configure`（本地操作员权限；GUI 的凭据管理功能经它保存自定义连接）。已核实 `mobe agent provider` 下只有 `login` / `default` / `logout` / `grant-key`，没有任何子命令调用这个方法（**读代码推断**；GUI 的这一条路径也未实测）。它需要的参数是：
-
-```json
-{
-  "entryId": "<从 service grants 复制的条目名>",
-  "fieldName": "KEY",
-  "connection": {
-    "version": 1,
-    "endpoint": "http://127.0.0.1:<本机映射端口>/v1",
-    "protocol": "openai-completions",
-    "profile": "openai-chat-completions/v1"
-  },
-  "expectedRevision": 0
-}
-```
-
-- `endpoint` 用 `http://` 时只允许 `localhost`、`127.0.0.1`、`::1`（**读代码推断**：identity 的连接校验对其它 http 主机名报 `insecure model service endpoint`）。
-- 不传 `value`：沿用条目里已有的 Key。
-- `expectedRevision` 必须等于这个条目当前的连接版本：从未配置过时是 `0`，每次保存后加 1；对不上时拒绝（`MODEL_CONFIGURATION_CONFLICT`），不会覆盖（**读代码推断**）。
-- 保存的 Key 必须是 1 到 16384 个可见 ASCII 字符（不含空格和换行），否则这一步被拒绝（**读代码推断**：identity 的 Key 校验）。
-- 这一步会**改写同一个条目文件**（在 Key 旁边加上路由元数据）。daemon 认的是“`KEY` 的值仍是授权给的那个”，所以改写之后条目仍然受管，撤销授权时照样收回（**实测**：`tests/daemon/service_grants/consumer/test_keys.py`）。
+没有 `kind=model-gateway` 的授权按普通服务处理。若要在本机 Magpie 使用这台模型网关，请授权人先 `unexpose`，再带 `--proxy-protocol none --kind model-gateway` 重新暴露并重新授权，按 3a 连接。已有 Key 条目带模型连接元数据时，daemon 仍会按授权管理其中的 `KEY`（`tests/daemon/service_grants/consumer/test_keys.py`）。
 
 ## 4. 收回
 

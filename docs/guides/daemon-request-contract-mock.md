@@ -118,8 +118,8 @@ A declared param that the published result also speaks about is a **selector**
 (`conversationId` and `view` for the chat reads, `spaceId`, `actor`, `name`
 elsewhere). When the request's selector disagrees with every case for the
 selected scenario the mock returns 409 `MOCK_EXAMPLE_MISSING` and no `result`.
-It never answers `message.history(conversationId=unknown)` with
-`conversation-1`'s messages. A method with no case at all for the scenario stays
+It never answers `conversations.history` for an unknown `conversationId` with
+another conversation's messages. A method with no case at all for the scenario stays
 `MOCK_SCENARIO_MISSING`.
 
 Caller-minted identity keys (`idempotencyKey`, `operationKey`) are never

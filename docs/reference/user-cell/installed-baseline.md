@@ -12,7 +12,7 @@ UC09 人工演练需要分别核对已投递、本机或远端无法确认推送
 | [推送结果未知](../../../tests/fixtures/user_cell/uc01/unknown.json) | 跨 owner 接收机上的单个推送目标为 unknown。按原消息 ID 或幂等键重开持久回执都能查到原结果；同一请求重放仍只尝试一次外发。 |
 | [访客](../../../tests/fixtures/user_cell/uc01/guest.json) | 本地访客与已知 owner 同名。重开用户目录后，访客仍只有独立的随机键，owner 与永久绑定均为空。样本将易变的八位十六进制后缀记为占位符。 |
 
-复演命令：`uv run --locked --extra test pytest -q tests/integration/upgrades/user_cell`。已投递用例不让新 daemon 向旧地址 `user:op` 发送消息。它先从[切换前的冷启动输入](../../../tests/fixtures/user_cell/uc01/delivered-install/)还原两份 SQLite 库和原记录段，再用当前 daemon 的 `message.history`、`message.status` 按原 ID 查询。冷备和回退后，按 inbox 与发送方副本各自的引用，核对原正文、摘要、发送方、收件地址和回执。`fetched / ACK_RECEIVED` 是本机收件回执；外部推送结果取自旧版隔离 gateway 的记录。
+复演命令：`uv run --locked --extra test pytest -q tests/integration/upgrades/user_cell`。已投递用例不让新 daemon 向旧地址 `user:op` 发送消息。它先从[切换前的冷启动输入](../../../tests/fixtures/user_cell/uc01/delivered-install/)还原两份 SQLite 库和原记录段，再用当前 daemon 的 `conversations.list` 按原会话 ID 找到会话单元，以 `conversations.history`、`message.status` 按原 ID 查询。冷备和回退后，按 inbox 与发送方副本各自的引用，核对原正文、摘要、发送方、收件地址和回执。`fetched / ACK_RECEIVED` 是本机收件回执；外部推送结果取自旧版隔离 gateway 的记录。
 
 冷启动输入取自未修改的 `1e91582f9b3c20c103618b2604c24b144ee24fbd`，只含合成消息及其对照消息。要复取，先设置 `EXPORTER` 为本版 `tests/integration/upgrades/user_cell/historical_delivery.py` 的绝对路径，在该旧提交的干净 checkout 中运行 `PYTHONPATH="$PWD" uv run --locked --extra test python "$EXPORTER" /tmp/uc01-new-sample`（输出目录须不存在）。导出器先重跑旧版断言；单次运行的内部关联 ID 不作为跨次验收字段。
 

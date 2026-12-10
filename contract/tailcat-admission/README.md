@@ -254,7 +254,7 @@ then announcing device and bootstrapping OrgFS. This is a plan, not fabricated
 live sidecar telemetry. JSON stdout remains one unchanged result/error object,
 except for the additional timeout error data.
 
-`org.invite` / `org.join` / `org.execute` / `org.remove` / `org.leave` /
+`org.invite` / `org.join` / `org.remove` / `org.leave` /
 `org.create` / `org.delete` reply once their OrgFS write is
 durable. The forwarding reconcile that follows (`membership-status` plus slot
 rebinding) runs on the daemon's `forwarding-reconcile` cadence, never on the
@@ -266,14 +266,14 @@ operation that no supervisor can reconcile logs `org.reconcile.unscheduled`.
 That cadence is the only reconcile owner. The maintenance tick submits to it
 too, and creates it if no supervisor existed when maintenance started. It never
 reconciles inline, so at most one forwarding reconcile runs at a time, whatever
-mix of ticks, org requests and join/execute bootstrap steps asks for one.
+mix of ticks, org requests and join bootstrap steps asks for one.
 Submits that arrive while a run is active coalesce into exactly one follow-up
 run. Ticks and requests take their observation times from one strictly
 increasing source. So a request recorded while a run is active is never
 settled by that run, even within the same millisecond. Only a run that started
 after the request settles it.
 
-The join/execute bootstrap steps `connect-inviter` and `connect-members` need
+The join bootstrap steps `connect-inviter` and `connect-members` need
 the redial finished before the next step. They submit an `org-join` request to
 the cadence and wait for the run that settles it, at most 10 seconds
 (`REQUEST_MEMBERSHIP_WAIT_SECONDS`). They never reconcile on the IPC thread.
@@ -296,7 +296,7 @@ including timeout and authority-unreachable errors. Invalid diagnostic objects
 are discarded; a local wait timeout never invents a byte count.
 
 The daemon IPC transport selects the typed `join-ipc` budget (110s) for
-`org.join` and `org.execute`, above the 105s shared join deadline and below the
+`org.join`, above the 105s shared join deadline and below the
 120s explicit CLI wait. Other methods retain their finite 90s transport bound.
 Explicit join, pending pickup and login pickup pass that 120s wait through the
 kernel client to the socket; the generic 15s `MOBE_IPC_ROUNDTRIP_SECONDS`
@@ -304,7 +304,7 @@ default (or its environment override) applies only when no timeout is supplied.
 A domain timeout at 105s therefore reaches the caller with its membership error
 data instead of being replaced by an earlier transport timeout.
 
-Join/execute use the remaining shared deadline for redial and slot-map actor
+Join uses the remaining shared deadline for redial and slot-map actor
 waits, as well as membership requests. Each of the two OrgFS joins receives the
 smaller of its 30s retry allowance and the remaining shared time; retries and
 sleeps do not restart the shared clock. Bootstrap checks the deadline before
@@ -330,7 +330,7 @@ Reconcile request events (log-only):
 
 | Domain / event | Level | Fields | Meaning |
 | --- | --- | --- | --- |
-| `org` / `org.<op>.reconcile` | info on success, warn on failure | `ok:bool`, `code:string\|null`, `durationMs:int`, `org`; `user` for invite/remove | The cadence run that covered this request finished. `<op>` is the IPC op without the `org-` prefix (`invite`, `join`, `execute`, `remove`, `leave`, `create`, `delete`). A run settles every request recorded at or before its observation time. Later requests wait for the next run. |
+| `org` / `org.<op>.reconcile` | info on success, warn on failure | `ok:bool`, `code:string\|null`, `durationMs:int`, `org`; `user` for invite/remove | The cadence run that covered this request finished. `<op>` is the IPC op without the `org-` prefix (`invite`, `join`, `remove`, `leave`, `create`, `delete`). A run settles every request recorded at or before its observation time. Later requests wait for the next run. |
 | `org` / `org.reconcile.unscheduled` | warn | `reason:"org-<op>"`, plus the same `org` / `user` fields | No forwarding supervisor exists. Nothing was recorded or scheduled. Every `org.*` handler reaches this through `_access_changed`. The reply is unaffected. |
 | `org` / `org.reconcile.requests_overflow` | warn | `capacity:int` (64), `dropped:{reason, org, user?}` | More than 64 requests were pending, so the oldest was evicted. Only its per-operation attribution is lost: it gets no `org.<op>.reconcile` event. The reconcile itself still runs on the next cadence run, and that run covers every state change up to that point. |
 | `daemon` / `forwarding.reconcile_request_deferred` | warn | `reason:"org-<op>"`, `admission:"overloaded"\|"closed"` | The cadence mailbox refused this request's tick (the `AdmissionResult` value). The request stays recorded. The maintenance tick resubmits within about one second, and that run settles the request. `closed` happens only while the daemon is stopping; in that case the request can remain unsettled. |

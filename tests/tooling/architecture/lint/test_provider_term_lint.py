@@ -198,21 +198,10 @@ _SETUP_SECRET_WIRE_LINES = (
 # least one rule matches both the path and the matched line content.
 _ADAPTER_PROVIDER_LINES += ADAPTER_SOURCE_PROVIDER_LINES
 
-_NATIVE_AUTH_WIRE_LINES: tuple[tuple[str, str], ...] = (
-    ("agent/provider_auth/__init__.py", "Imports and removal retain agent.provider.login/logout. No timestamp or launch"),
-    ("agent/provider_auth/__init__.py", '    name="agent.provider.auth.list", owner="daemon.agents",'),
-    ("agent/provider_auth/__init__.py", '    method="agent.provider.auth.list",'),
-    ("agent/examples/__init__.py", "from ..provider_auth import EXAMPLES as NATIVE_AUTH_EXAMPLES"),
-    ("registry.py", "    from .agent.provider_auth import BINDINGS as NATIVE_AUTH_BINDINGS"),
-    ("migration.py", "        'agent.provider.auth.list',"),
-)
-
 _MODEL_ROUTE_LINES = (
     ("core/runtime/agent/model_routes/__init__.py", "from ...harness.model_provider import DEEPSEEK_API_KEY_ENV, DEEPSEEK_MODEL, DEEPSEEK_PROVIDER, OPENAI_BASE_URL_ENV"),
     ("core/runtime/agent/model_routes/__init__.py", '    if (spec.harness != "pi" or spec.model_provider != DEEPSEEK_PROVIDER'),
     ("core/runtime/agent/model_routes/__init__.py", '            or route.vendor_id != spec.model_provider or route.protocol != "openai-completions"):'),
-    ("core/edge/api/request_catalog/migration.py", "        'agent.secret.provider-configure',"),
-    ("core/edge/api/request_catalog/setup/routes.py", 'METHOD = "agent.secret.provider-configure"'),
     ("core/domain/cells/kinds/agent/secret_store/defaults.py", '            "CHECK (route_required IN (0,1) AND (route_required=0 OR source=\'user-provider\'))"'),
 )
 
@@ -240,8 +229,6 @@ _RULES: tuple[tuple[str, str], ...] = (
         r"^    from mobe\.core\.edge\.adapters\.provider\.provider_keys import ProviderKeys as ProviderKeys$",
     ),
     *((r"^src/mobe/core/edge/api/request_catalog/setup/specs\.py$", f"^{re.escape(line)}$") for line in _SETUP_SECRET_WIRE_LINES),
-    (r"^src/mobe/core/edge/api/request_catalog/setup/probe\.py$",
-     r'^METHOD = "agent\.secret\.provider-test"$'),
     (r"^src/mobe/core/domain/cells/observability/model\.py$", r"^    provider_block: bool = False$"),
     (r"^src/mobe/core/domain/cells/observability/reducer\.py$", r"^        elif facts\.provider_block:$"),
     (r"^src/mobe/core/app/composition/cell_observation/run_states\.py$", r"^\s+provider_block=bool\(blocks\.get\(entity\.uri, entity\.block is not None\)\)\)$"),
@@ -250,7 +237,6 @@ _RULES: tuple[tuple[str, str], ...] = (
     *((f"^{re.escape(path)}$", f"^{re.escape(line)}$") for path, line in _ADAPTER_PROVIDER_LINES),
     *((f"^{re.escape('src/mobe/' + path)}$", f"^{re.escape(line)}$")
       for path, line in SERVICE_GRANT_PROVIDER_LINES + PROVIDER_KEY_IMPORT_LINES),
-    *((f"^{re.escape('src/mobe/core/edge/api/request_catalog/' + path)}$", f"^{re.escape(line)}$") for path, line in _NATIVE_AUTH_WIRE_LINES),
     *(
         (r"^src/mobe/core/edge/api/request_catalog/agent/provider\.py$", f"^{re.escape(line)}$")
         for line in _AGENT_PROVIDER_WIRE_LINES
@@ -281,7 +267,7 @@ _RULES: tuple[tuple[str, str], ...] = (
     (
         r"^src/mobe/core/edge/api/request_catalog/migration\.py$",
         r"^        '(?:agent\.provider\.(?:allow|revoke|status|default|login|logout)"
-        r"|agent\.secret\.provider-(?:write|list|test)|user\.provider\.(?:list|login|logout|rotate))',$",
+        r"|agent\.secret\.provider-(?:write|list)|user\.provider\.(?:list|login|logout|rotate))',$",
     ),
     (r"^src/mobe/core/domain/cells/user_agent/admin\.py$", r'^    "agent\.provider\.(?:login|logout)",$'),
     (r"^src/mobe/core/domain/cells/user_agent/admin\.py$", r'^    "agent\.provider\.revoke",$'),
@@ -694,13 +680,6 @@ _RULES: tuple[tuple[str, str], ...] = (
 )
 
 
-_PROBE_TRANSPORT_LINES = (
-    ('src/mobe/kernel/impl/ipc/client.py', '    cancellation = current_request_cancellation() if method == "agent.secret.provider-test" else None'),
-    ('src/mobe/core/edge/api/request_http/app.py', '            if name == "agent.secret.provider-test":'),
-    ('src/mobe/core/edge/api/request_http/server.py', '        if name == "agent.secret.provider-test" and "timeoutSeconds" in params:'),
-)
-_RULES += tuple(("^" + re.escape(path) + "$", "^" + re.escape(line) + "$")
-                for path, line in _PROBE_TRANSPORT_LINES)
 _HISTORICAL_RULES = _RULES
 _RULES += A2_PROVIDER_RULES
 
@@ -708,16 +687,6 @@ _RULES += A2_PROVIDER_RULES
 @pytest.mark.parametrize(("path", "line", "allowed"), A2_PROVIDER_CASES)
 def test_a2_provider_term_scope(path: str, line: str, allowed: bool) -> None:
     assert any(re.search(p, path) and re.search(c, line) for p, c in _RULES) is allowed
-
-
-@pytest.mark.parametrize(('path', 'line'), _PROBE_TRANSPORT_LINES)
-def test_probe_transport_wire_allowance_is_exact(path, line):
-    def allowed(candidate_path, candidate_line):
-        return any(re.search(p, candidate_path) and re.search(c, candidate_line) for p, c in _RULES)
-    assert allowed(path, line)
-    assert not allowed(path, line.replace('provider-test', 'provider-unregistered'))
-    assert not allowed(path, line + ' provider = legacy_harness')
-    assert not allowed('src/mobe/unregistered.py', line)
 
 
 def test_start_failure_model_vendor_comparison_is_exact() -> None:
@@ -888,32 +857,6 @@ def test_agent_provider_allowance_is_exact_path_and_line(tmp_path: Path) -> None
             and re.search(line_pattern, "provider = legacy_harness")
             for path_pattern, line_pattern in _RULES
         )
-
-
-@pytest.mark.parametrize(("relative", "line"), [
-    ("agent/provider_auth/__init__.py", "Imports and removal retain agent.provider.login/logout. No timestamp or launch"),
-    ("agent/provider_auth/__init__.py", '    name="agent.provider.auth.list", owner="daemon.agents",'),
-    ("agent/provider_auth/__init__.py", '    method="agent.provider.auth.list",'),
-    ("agent/examples/__init__.py", "from ..provider_auth import EXAMPLES as NATIVE_AUTH_EXAMPLES"),
-    ("registry.py", "    from .agent.provider_auth import BINDINGS as NATIVE_AUTH_BINDINGS"),
-    ("migration.py", "        'agent.provider.auth.list',"),
-    ("migration.py", "        'agent.secret.provider-test',"),
-    ("setup/probe.py", 'METHOD = "agent.secret.provider-test"'),
-])
-def test_catalog_wire_allowance_is_exact(relative: str, line: str) -> None:
-    path = "src/mobe/core/edge/api/request_catalog/" + relative
-
-    def allowed(candidate_path: str, candidate_line: str) -> bool:
-        return any(re.search(p, candidate_path) and re.search(c, candidate_line) for p, c in _RULES)
-
-    assert allowed(path, line)
-    assert not allowed(path, line + " provider = legacy_harness")
-    if "auth.list" in line:
-        assert not allowed(path, line.replace("auth.list", "auth.unregistered"))
-    if "provider-test" in line:
-        assert not allowed(path, line.replace("provider-test", "provider-unregistered"))
-    assert not allowed(path, "provider = legacy_harness")
-    assert not allowed("src/mobe/core/edge/api/request_catalog/unregistered.py", line)
 
 
 @pytest.mark.parametrize("path", [

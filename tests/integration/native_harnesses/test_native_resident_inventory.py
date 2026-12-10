@@ -265,7 +265,6 @@ def test_gui_resident_modules_reject_login_credential_reads():
         'daemon/impl/request_catalog/adapter/registration.py',
         'daemon/impl/request_catalog/adapter/routes/__init__.py',
         'daemon/impl/request_catalog/adapter/routes/examples.py',
-        'daemon/impl/request_catalog/agent/provider_auth/__init__.py',
     ):
         assert _scan_sources({path: "value = read_login_credential()\n"}, _LOGIN_PATTERN) == {path: [1]}
 
@@ -323,7 +322,6 @@ def test_unknown_pac_gc_catalog_module_is_not_exempt():
 
 @pytest.mark.parametrize("path,origin", [
     ("daemon/impl/harnesses/model_routes/__init__.py", "new-module: configured model service launch admission"),
-    ("daemon/impl/request_catalog/setup/routes.py", "new-module: configured model service operator requests"),
 ])
 def test_model_service_modules_remain_resident(path, origin):
     assert NATIVE_ORIGINS[path] == ("resident", (origin,))
@@ -334,23 +332,6 @@ def test_model_service_modules_remain_resident(path, origin):
 @pytest.mark.parametrize("module", ["harnesses/model_routes", "request_catalog/setup"])
 def test_unknown_model_service_neighbors_are_not_exempt(module):
     path = f"daemon/impl/{module}/unreviewed.py"
-    assert _scan_sources({path: "value = 1\n"}, _LOGIN_PATTERN) == {path: [1]}
-
-
-@pytest.mark.parametrize("path", [
-    "daemon/impl/model_probe/__init__.py",
-    "daemon/impl/model_probe/network.py",
-    "daemon/impl/model_probe/request.py",
-    "daemon/impl/request_catalog/setup/probe.py",
-])
-def test_temporary_model_probe_modules_are_resident_and_cannot_read_login(path):
-    assert NATIVE_ORIGINS[path] == ("resident", ("new-module: temporary model credential probe",))
-    assert _scan_sources({path: "value = 1\n"}, _LOGIN_PATTERN) == {}
-    assert _scan_sources({path: "value = read_login_credential()\n"}, _LOGIN_PATTERN) == {path: [1]}
-
-
-def test_unknown_model_probe_module_remains_fail_closed():
-    path = "daemon/impl/model_probe/unreviewed.py"
     assert _scan_sources({path: "value = 1\n"}, _LOGIN_PATTERN) == {path: [1]}
 
 

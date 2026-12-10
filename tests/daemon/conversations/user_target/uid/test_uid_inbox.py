@@ -13,7 +13,8 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.acceptance.acceptance_support import boot_like_services, session
 from tests.daemon.conversations.bypass.bypass_support import QUEUE_TABLES, boot, queue_rows, settle, stored
 from tests.daemon.conversations.user_target.user_target_support import (
-    BOUND_TARGET as TARGET, boot_with_bound_owner, bound_sender as bound_sender, pin_owner, send_bound_ipc,
+    BOUND_TARGET as TARGET, boot_with_bound_owner, bound_sender as bound_sender, conversation_entries,
+    pin_owner, send_bound_ipc,
 )
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER, OWNER_UID, golden_daemon as golden_daemon
 
@@ -43,10 +44,7 @@ def test_same_subject_homes_read_the_same_default_conversation_in_both_direction
     ):
         assert sent["deliveries"][0]["accepted"]
         assert not recorder.run_once().failed
-        history = daemon.app.handle("message.history", {
-            "from": TARGET, "conversationId": sent["conversationId"],
-        }, _trusted_message_origin=origin)
-        entry, = history["entries"]
+        entry, = conversation_entries(daemon.app, TARGET, sent["conversationId"], origin=origin)
         assert (entry["messageId"], entry["from"], entry["to"]) == (sent["messageId"], sender, recipient)
 
 
@@ -189,8 +187,7 @@ def test_local_socket_history_requires_the_current_bound_uid(golden_daemon, monk
     settle(booted)
 
     def history(participant):
-        return app.handle("message.history", {"from": participant, "conversationId": sent["conversationId"]},
-                          _trusted_message_origin="ipc")
+        return {"entries": conversation_entries(app, participant, sent["conversationId"])}
 
     entry, = history(TARGET)["entries"]
     assert (entry["messageId"], entry["to"]) == (sent["messageId"], TARGET)
@@ -243,12 +240,11 @@ def test_operator_reads_before_and_after_binding_with_original_endpoints(golden_
     assert http_principal_actor(operator, OWNER).encode() == b"user:op"
     expected_senders = {old["messageId"]: operator, new["messageId"]: TARGET}
     for reader in (operator, TARGET):
-        page = app.handle("message.history", {"from": reader, "conversationId": params["conversationId"]},
-                          _trusted_message_origin="ipc")
+        entries = conversation_entries(app, reader, params["conversationId"])
         expected = {message_id: sender for message_id, sender in expected_senders.items()
                     if reader == operator or sender == reader}
-        assert {row["messageId"]: row["from"] for row in page["entries"]} == expected
-        assert len(page["entries"]) == len(expected)
+        assert {row["messageId"]: row["from"] for row in entries} == expected
+        assert len(entries) == len(expected)
 
 
 @pytest.mark.parametrize("legacy_agent", [False, True])

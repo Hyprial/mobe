@@ -6,7 +6,9 @@ import pytest
 
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.bypass.bypass_support import boot, settle
-from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
+from tests.daemon.conversations.user_target.user_target_support import (
+    BOUND_TARGET, conversation_entries, pin_owner,
+)
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
 
 
@@ -25,9 +27,8 @@ def test_operator_can_inspect_bound_deliveries_and_separate_legacy_records(golde
     settle(booted)
 
     def history(participant):
-        page = app.handle("message.history", {"from": participant, "conversationId": body["conversationId"]},
-                          _trusted_message_origin="ipc")
-        return {row["messageId"]: (row["from"], row["to"]) for row in page["entries"]}
+        entries = conversation_entries(app, participant, body["conversationId"])
+        return {row["messageId"]: (row["from"], row["to"]) for row in entries}
 
     def delivery_status(participant):
         return app.handle("message.status", {"from": participant, "messageId": bound["messageId"]},

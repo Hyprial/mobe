@@ -2,7 +2,7 @@
 
 Every ingress of a delivery frame (``receive`` and ``accept_custody``) strips
 the sender form of the payload envelope before anything is stored, so the
-stored payload, ``message.read_body`` and ``message.history`` are
+stored payload, ``message.read_body`` and the history row read are
 byte-identical to an unstamped message, while the envelope columns carry the
 sender's values.  A malformed envelope never fails a delivery.  A custody
 holder hands the envelope on when it forwards.

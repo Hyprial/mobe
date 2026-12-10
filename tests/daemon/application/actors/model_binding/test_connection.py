@@ -18,17 +18,18 @@ from tests.identity.agents.home.roots.lifecycle.support import (
     _isolated_environment as _isolated_environment,
 )
 from tests.daemon.cells.runtime.cell_runtime_support import authority_for
+from tests.support.identity.saved_models import seed_model_connection
 
 
 @pytest.fixture
 def configured(app, monkeypatch):
     agent = app.agents.require("worker")
     resolver = SecretResolver(app.mobe_home, app._agent_registry)
-    resolver.configure_model_connection(
+    seed_model_connection(
+        app.mobe_home,
         "gateway",
         field_name="key",
         value="synthetic-bound-key",
-        expected_revision=0,
         connection={
             "version": 1,
             "endpoint": "https://gateway.example/v1",
@@ -116,10 +117,11 @@ def test_revoked_grant_never_falls_back(configured):
 
 def test_changed_endpoint_requires_explicit_binding_update(configured):
     _, resolver, _, _, _ = configured
-    resolver.configure_model_connection(
+    seed_model_connection(
+        resolver.mobe_home,
         "gateway",
         field_name="key",
-        expected_revision=1,
+        revision=2,
         connection={
             "version": 1,
             "endpoint": "https://other.example/v1",

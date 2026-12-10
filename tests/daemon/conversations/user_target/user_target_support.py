@@ -20,6 +20,7 @@ __all__ = [
     "BOUND_TARGET",
     "boot_with_bound_owner",
     "boot_with_user_agent",
+    "conversation_entries",
     "pin_owner",
     "operator_send",
     "record_ends",
@@ -103,3 +104,30 @@ def record_ends(app: Any, message_id: str) -> set[tuple[str, str, str]]:
         for line in recorded(app)
         if line.get("messageId") == message_id
     }
+
+
+def conversation_entries(
+    app: Any, participant: str, legacy: str, *, origin: str | None = "ipc"
+) -> list[dict[str, Any]]:
+    """Every entry of *participant*'s conversations under the send-side id *legacy*.
+
+    ``message.history`` (retired 2026-12-10) read one send-side conversation
+    whole; ``conversations.history`` reads one cell per pair of ends, so this
+    reads each listed cell of that id and merges them in page order.
+    """
+
+    caller = {"from": participant}
+    heads = app.handle(
+        "conversations.list", caller, _trusted_message_origin=origin
+    )["conversations"]
+    entries = [
+        entry
+        for head in heads
+        if head["legacyConversationId"] == legacy
+        for entry in app.handle(
+            "conversations.history",
+            {**caller, "conversationId": head["conversationId"], "limit": 200},
+            _trusted_message_origin=origin,
+        )["entries"]
+    ]
+    return sorted(entries, key=lambda entry: (entry["createdAtMs"], entry["messageId"]))

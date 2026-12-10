@@ -80,7 +80,6 @@ _CONSUMER_METHODS = frozenset(
         "conversations.history",
         "conversations.list",
         "message.ack",
-        "message.history",
         "message.pending.batch",
         "message.pending.list",
         "message.pending.wait",

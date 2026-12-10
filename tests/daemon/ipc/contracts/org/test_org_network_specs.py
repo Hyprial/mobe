@@ -28,7 +28,6 @@ _EXPECTED = (
     "org.acl.revoke",
     "org.create",
     "org.delete",
-    "org.execute",
     "org.fetch",
     "org.invite",
     "org.join",

@@ -5,7 +5,7 @@ import pytest
 from tests.daemon.harnesses.providers.test_daemon_provider_login import (
     ACTOR, _agent_home, provider_app as provider_app,
 )
-from tests.daemon.harnesses.providers.test_native_auth_imports import _login, _record
+from tests.daemon.harnesses.providers.test_native_auth_imports import _login, _record, import_times
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 
@@ -37,15 +37,13 @@ def test_success_requires_actual_native_selection_and_persists(provider_app, har
     proof.confirm(2000)
     proof.confirm(1500)
     assert _record(app, harness)["startupConfirmedAt"] == 2000
-    from mobe.identity import AgentRegistry, inspect_native_credentials
+    from mobe.identity import AgentRegistry
 
     registry = AgentRegistry(app._agent_registry.database, owner=app.owner, machine=app.node_id,
                              mobe_home=app.mobe_home)
     try:
-        observed = inspect_native_credentials(_agent_home(app), harness,
-            import_record=registry.native_credential_import_record(ACTOR))
+        observed = import_times(_agent_home(app), harness, registry.native_credential_import_record(ACTOR))
         assert observed["startupConfirmedAt"] == 2000
-        assert set(observed) == {"state", "files", "missingFiles", "importedAt", "startupConfirmedAt"}
     finally:
         registry.close()
 
@@ -68,7 +66,10 @@ def test_stale_launch_cannot_confirm_new_or_changed_import(provider_app, monkeyp
     else:
         app._agent_registry.rotate_secret_authority(ACTOR)
     proof.confirm(3000)
-    assert _record(app, "codex")["startupConfirmedAt"] is None
+    if change == "incarnation":
+        assert app._agent_registry._db.execute("SELECT count(*) FROM native_auth_imports").fetchone()[0] == 0
+    else:
+        assert _record(app, "codex")["startupConfirmedAt"] is None
 
 
 def test_noop_import_preserves_generation_but_non_native_reconnect_cannot_confirm(provider_app):

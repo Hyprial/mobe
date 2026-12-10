@@ -71,7 +71,7 @@ _ACCOUNT_TERMS = {
     _ACCOUNT_EXAMPLES: ('"No providers configured.",', '"user.provider." + action,'),
     "src/mobe/core/edge/api/ipc/server.py": (
         '_PARKED_READS = frozenset({"auth.operation.get", "user.provider.login.status"})',
-        '{"agent.secret.provider-test", "user.provider.login.status"}',
+        '_CANCELLABLE_REQUESTS = frozenset({"user.provider.login.status"})',
     ),
 }
 A2_PROVIDER_RULES += tuple(

@@ -8,7 +8,7 @@ message are delivered, read and acked; the recorder writes them into their
 conversation cells in the owner-home OrgFS space; the retention sweep then
 drops every body from ``inbox.sqlite3`` (inbox rows and sender copies).
 The local rows keep only residue (no body text anywhere in the row), while
-``message.read_body`` and ``message.history`` answer byte for byte as
+``message.read_body`` and ``conversations.history`` answer byte for byte as
 before, hydrated from the cell records.  With the conversation resolver
 unbound, the same read is ``MESSAGE_BODY_UNAVAILABLE``: the body really comes
 from the cell, not from a local copy.
@@ -27,6 +27,8 @@ from typing import Any
 
 import pytest
 
+from mobe.core.domain.messaging.conversations import conversation_cell_id
+from mobe.core.domain.messaging.conversations.keys import direct_key
 from mobe.core.domain.messaging.delivery import DEFAULT_BODY_RETENTION_MS
 from mobe.kernel import DaemonRequestError
 from tests.daemon.acceptance.acceptance_support import (
@@ -37,7 +39,11 @@ from tests.daemon.acceptance.acceptance_support import (
     send,
     session,
 )
-from tests.daemon.conversations.conversation_support import home_space, record_lines
+from tests.daemon.conversations.conversation_support import (
+    OWNER_PRINCIPAL,
+    home_space,
+    record_lines,
+)
 from tests.support.golden.app import (
     ALPHA,
     BETA,
@@ -48,6 +54,9 @@ from tests.support.golden.app import (
 REQUEST_TEXT = "what is the answer? ☃"
 REPLY_TEXT = "42 ☃"
 OWNER_TEXT = "operator note ☃"
+
+
+_CELL = conversation_cell_id(OWNER_PRINCIPAL, direct_key(ALPHA, BETA).id, "conv-e2e")
 
 
 def _converse(app: Any) -> dict[str, str]:
@@ -82,10 +91,10 @@ def _reads(app: Any, ids: dict[str, str]) -> dict[str, Any]:
             "message.read_body", {**session(BETA), "messageId": ids["owner"]}
         ),
         "history-alpha": app.handle(
-            "message.history", {**session(ALPHA), "conversationId": "conv-e2e"}
+            "conversations.history", {**session(ALPHA), "conversationId": _CELL}
         ),
         "history-beta": app.handle(
-            "message.history", {**session(BETA), "conversationId": "conv-e2e"}
+            "conversations.history", {**session(BETA), "conversationId": _CELL}
         ),
     }
 
@@ -124,6 +133,8 @@ def test_acked_bodies_leave_the_queue_and_history_reads_them_from_the_cell(
     assert before["request"]["message"] == REQUEST_TEXT
     assert before["reply"]["message"] == REPLY_TEXT
     assert before["owner"]["message"] == OWNER_TEXT
+    for key in ("history-alpha", "history-beta"):
+        assert [entry["message"] for entry in before[key]["entries"]] == [REQUEST_TEXT, REPLY_TEXT]
 
     recorded = recorder.run_once()
     assert recorded.failed is False and recorded.granted >= 3

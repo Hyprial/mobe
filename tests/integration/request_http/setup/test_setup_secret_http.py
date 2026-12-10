@@ -3,6 +3,7 @@ import json
 
 from mobe.kernel import daemon_request_once
 from tests.integration.request_http.conftest import DaemonProcess, running_http
+from tests.support.identity.saved_models import seed_model_service
 
 def test_setup_secret_authority_and_unsupported_fence_over_http(isolation):
     daemon = DaemonProcess(isolation)
@@ -60,32 +61,15 @@ def test_setup_secret_authority_and_unsupported_fence_over_http(isolation):
         daemon.stop()
 
 
-def test_model_service_configuration_and_rotation_over_real_http(isolation):
+def test_saved_model_service_grant_and_rotation_over_real_http(isolation):
     daemon = DaemonProcess(isolation)
     daemon.start()
     try:
         with running_http(isolation) as http:
             key = "synthetic-route-key"
-            params = {"entryId": "route-http", "fieldName": "key", "value": key,
-                      "modelProvider": "deepseek", "protocol": "openai-completions",
-                      "endpoint": "https://model.example/v1"}
-            path = "/daemon/request/agent.secret.provider-configure"
-            destination = isolation.home / "secrets/providers/route-http.json"
-            status, _, denied = http.request("POST", path, body=params, token="wrong-token")
-            assert (status, denied["dispatch"]) == (401, "not-dispatched")
-            assert not destination.exists()
-            status, _, refused = http.request("POST", path, body={**params, "routeRequired": False})
-            assert (status, refused["dispatch"]) == (400, "not-dispatched")
-            assert not destination.exists()
-            status, _, saved = http.request("POST", path, body={**params, "createOnly": True})
-            assert (status, saved["dispatch"]) == (200, "dispatched"), saved
-            route = saved["result"]["routes"]["key"]
-            assert route == {"endpoint": params["endpoint"], "protocol": "openai-completions", "vendorId": "deepseek"}
-            original = destination.read_bytes()
-            status, _, collision = http.request("POST", path,
-                body={**params, "createOnly": True, "value": "must-not-overwrite"})
-            assert (status, collision["code"]) == (400, "INVALID_ARGUMENT")
-            assert destination.read_bytes() == original
+            route = {"endpoint": "https://model.example/v1", "protocol": "openai-completions", "vendorId": "deepseek"}
+            destination = seed_model_service(isolation.home, "route-http", field_name="key", value=key,
+                                             endpoint=route["endpoint"], protocol=route["protocol"], vendor_id=route["vendorId"])
             daemon_request_once("agent.create", {"name": "route-worker"}, socket_path=isolation.socket_path, timeout=10)
             grant = {"actor": "route-worker", "grantId": "route-http", "source": "user-provider",
                      "entryId": "route-http", "fieldName": "key", "environmentNames": ["DEEPSEEK_API_KEY"], "revision": 1}
@@ -98,7 +82,7 @@ def test_model_service_configuration_and_rotation_over_real_http(isolation):
             status, _, listed = http.request("POST", "/daemon/request/agent.secret.provider-list", body={})
             assert status == 200, listed
             assert listed["result"]["entries"] == [{"entryId": "route-http", "fieldNames": ["key"], "routes": {"key": route}}]
-            assert key not in json.dumps([saved, granted, rotated, listed])
+            assert key not in json.dumps([granted, rotated, listed])
             assert key not in http.log_path.read_text()
     finally:
         daemon.stop()

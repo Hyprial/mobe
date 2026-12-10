@@ -318,7 +318,7 @@ if TYPE_CHECKING:
     from mobe.core.runtime.agent.home.environment import resolve_agent_secrets as resolve_agent_secrets
     from mobe.core.runtime.agent.home.native_credential import (
         NativeCredentialError as NativeCredentialError, NATIVE_CREDENTIAL_FILES as NATIVE_CREDENTIAL_FILES, install_native_credential as install_native_credential, install_native_credential_set as
-        install_native_credential_set, inspect_native_credentials as inspect_native_credentials, remove_native_credentials as remove_native_credentials, native_secrets_root as native_secrets_root, prepare_legacy_claude_native_root as
+        install_native_credential_set, remove_native_credentials as remove_native_credentials, native_secrets_root as native_secrets_root, prepare_legacy_claude_native_root as
         prepare_legacy_claude_native_root,
     )
     from mobe.core.domain.cells.kinds.org.org_directory import bootstrap_yaml as bootstrap_yaml
@@ -416,7 +416,7 @@ __all__ = [
     'bootstrap_yaml', 'check_org_context', 'check_shared_path', 'compose_worker_child_launch', 'consume_rotation_event',
     'decode_invite', 'default_bootstrap', 'default_role_grants_document', 'create_user_provider', 'delete_user_provider', 'derived_proxy_environment', 'desired_generation', 'device_key_path', 'device_record_path',
     'directory_device_path', 'directory_owner_principal', 'encode_invite', 'explain', 'explain_target', 'id_form_minting', 'identity_credential_path', 'identity_slug', 'inspect_logout_artifacts',
-    'install_native_credential', 'install_native_credential_set', 'inspect_native_credentials', 'invite_deep_link', 'is_inactive', 'is_org_acl_space', 'is_org_directory_space', 'JoinIdentityError', 'JoinTokenLedger',
+    'install_native_credential', 'install_native_credential_set', 'invite_deep_link', 'is_inactive', 'is_org_acl_space', 'is_org_directory_space', 'JoinIdentityError', 'JoinTokenLedger',
     'load_packaged_support_matrix', 'machine_binding_path', 'machine_fingerprint', 'mark_first_published', 'may_send', 'migrate_legacy_agent_keep_list', 'name_taken_remedy', 'native_secrets_root', 'node_owner_or_none',
     'home_account_conflict_message', 'legacy_business_data_present', 'normalize_capabilities', 'normalize_harness_args', 'normalize_issuer', 'official_agent_uri', 'option_value', 'org_from_space_name', 'org_space_name', 'parse_bootstrap_yaml', 'parse_principal', 'parse_protected_directory_doc_id',
     'parse_protected_directory_node_id', 'parse_tool_declaration', 'preflight_codex_credential', 'prepare_legacy_claude_native_root', 'principal_kind', 'principal_matches_local_actor',

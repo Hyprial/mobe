@@ -8,15 +8,13 @@ ack resolves it.  A browser can neither choose nor widen that identity.
 Decision notes (cell model phase B, S6-read):
 
 - ``history_answer`` is the one paging engine (modes, cursors, limits and the
-  entry projection).  ``message.history`` (the daemon read behind the GUI's
-  ``sessions.history``) feeds it the delivery facade's hydrating read of one
-  legacy conversation; ``conversations.history`` feeds it the same read
-  restricted to one conversation cell's thread.  Cursors are bound to the id
-  the caller named, so a legacy cursor never pages a cell or the reverse.
+  entry projection).  ``conversations.history`` feeds it the delivery
+  facade's hydrating read of one legacy conversation restricted to one
+  conversation cell's thread.  Cursors are bound to the id the caller named.
 - ``conversations.list`` and ``conversations.history`` resolve their caller
-  with ``_history_caller``, the rule ``message.history`` uses.  They never
-  compose the cell runtime; since plan slice RM1 they read the conversation
-  record (``records``) and merge it with the local queue.
+  with ``_history_caller``.  They never compose the cell runtime; since plan
+  slice RM1 they read the conversation record (``records``) and merge it with
+  the local queue.
 - ``_queue_threads`` is the caller's thread set as the queue records it
   (stored ``thread_id`` or the inferred one, the recorder's rule).
   ``threads.*`` merge it into the authority's projection only for a reader
@@ -35,21 +33,18 @@ Decision notes (plan slice RM1, R13, R15):
   (``merge_head_sets``).  Both publish ``recordAvailable``: false when the
   record could not be read and the answer is the queue alone.
 - ``conversations.history`` entries carry ``messageClass`` in every mode,
-  the no-mode page included (``classed``).  ``message.history``'s no-mode
-  page keeps its pinned shape (golden snapshots) and gains nothing.
+  the no-mode page included (``classed``).
 - (plan slice S2) A record placeholder whose body the queue no longer
   holds carries ``bodyOmitted`` with the reason and an empty ``message``.
-  Only ``conversations.history`` reads record messages, so a
-  ``message.history`` entry never carries it.
 
 Integrator decision D9 (release/v0.5.5.4): a registered agent's history is
 read under every consumer read key (``_consumer_read_keys``), like fetch, pull
 and wake.  Since the name-form read alias was removed (owner decision
 2026-11-19) that is the agent's own address alone.  The pages merge by the
 keyset order ``(created_at_ms, message_id)`` and cursors stay bound to the
-authenticated subject.  ``message.history`` and
-``conversations.history`` both read their rows through ``_aliased_read``,
-and the heads behind ``conversations.list``, ``conversations.history`` and
+authenticated subject.  ``conversations.history`` reads its rows through
+``_aliased_read``, and the heads behind ``conversations.list``,
+``conversations.history`` and
 ``threads.*`` (``_conversation_heads``, ``_queue_threads``) are built from
 the same keys, one head set per key with that key as its participant.  A
 row keeps the thread its own ends infer (rows are not rewritten), so it is
@@ -70,10 +65,13 @@ same page engine; ``history_answer`` takes the group entry projection as
 Decision notes (slice GC4, draft §4.6): a delivered group row carries the
 group id as its conversation id, and the group document is its copy.  The
 queue heads and queue threads (``_direct_groups``) leave such rows out, so
-they never surface as a direct conversation or a thread, and
-``message.history`` refuses a group id (``INVALID_ARGUMENT``) and points to
-``conversations.history``.  The pending reads still serve the rows: that
-is how a member agent sees them.
+they never surface as a direct conversation or a thread.  The pending
+reads still serve the rows: that is how a member agent sees them.
+
+Decision (owner, 2026-12-10): ``message.history`` is retired without a
+compatibility path; its handler and its own field check are deleted.
+``conversations.history`` refuses unknown fields through its declared
+params schema.
 """
 
 from __future__ import annotations
@@ -108,18 +106,6 @@ _HISTORY_CURSOR_VERSION_V2 = 2
 #: A cursor is a small JSON token; anything larger is not one this method
 #: issued and is refused before any decode work.
 _HISTORY_CURSOR_MAX_CHARS = 4096
-_HISTORY_REQUEST_KEYS = frozenset(
-    {
-        "from",
-        "actor",
-        "sessionRef",
-        "onBehalfOf",
-        "conversationId",
-        "cursor",
-        "limit",
-        "mode",
-    }
-)
 _HISTORY_CURSOR_KEYS = frozenset(
     {"v", "conversationId", "participant", "createdAtMs", "messageId"}
 )
@@ -140,38 +126,6 @@ _HISTORY_KIND_BEFORE = "before"
 
 class _MessageHistoryMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
-
-    def _ipc_message_history(
-        self,
-        method: str,
-        params: JsonObject,
-        _trusted_message_origin: str | None = None,
-    ) -> JsonObject:
-        caller = self._history_caller(method, params, _trusted_message_origin)
-        unexpected = set(params) - _HISTORY_REQUEST_KEYS
-        if unexpected:
-            raise DaemonRequestError(
-                ipc_errors.INVALID_ARGUMENT,
-                "message.history accepts from/actor, sessionRef, onBehalfOf, "
-                "conversationId, cursor, limit and mode only",
-                {"unexpectedFields": sorted(unexpected)},
-            )
-
-        conversation_id = _required_string(
-            params.get("conversationId"), "conversationId"
-        )
-        if is_group_id_segment(conversation_id):
-            raise DaemonRequestError(
-                ipc_errors.INVALID_ARGUMENT,
-                "message.history reads direct conversations; read a group "
-                "with conversations.history",
-            )
-        return history_answer(
-            params,
-            read=self._aliased_read(caller.subject, conversation_id),
-            participant=caller.subject,
-            conversation_id=conversation_id,
-        )
 
     def _aliased_read(self, participant: str, conversation_id: str) -> HistoryRead:
         """One conversation's rows under every consumer read key (D9)."""
@@ -266,10 +220,10 @@ class _MessageHistoryMixin:
     ) -> JsonObject:
         """``conversations.history``: one page of one conversation cell.
 
-        The page engine is ``message.history``'s; the rows are the cell's
+        The page engine is ``history_answer``; the rows are the cell's
         record messages plus the legacy conversation's queue rows restricted
         to the cell's thread that the record lacks, the queue rows hydrated
-        by the delivery facade exactly as ``message.history`` hydrates them.
+        by the delivery facade.
         A conversation the caller has no message of answers an empty page.
         If the daemon has no record placement, the queue-only response
         keeps its legacy shape. An omitted completeness field means unknown.
@@ -434,7 +388,7 @@ def history_answer(
 ) -> JsonObject:
     """One history page over *read*, bound to the caller and conversation.
 
-    ``message.history`` and ``conversations.history`` share this engine:
+    ``conversations.history`` (direct and group) runs on this engine:
     *read* takes ``after``, ``before``, ``limit`` and ``newest_first`` and
     returns the conversation's rows in that direction; ``conversation_id``
     is the id the cursors are bound to.  *classed* adds ``messageClass`` to

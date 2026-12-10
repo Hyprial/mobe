@@ -62,7 +62,6 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
     view = _view()
     assert view.routes["adapter.list"].http_binding["identity"] == {"mode": "none", "param": None}
     assert view.routes["message.send.lookup"].http_binding["identity"] == {"mode": "local-owner-user-selector", "param": "actor"}
-    assert view.routes["message.history"].http_binding["identity"] == {"mode": "local-owner-user-selector", "param": "actor"}
     assert view.routes["message.query"].http_binding["identity"] == {"mode": "local-owner-user-selector", "param": "actor"}
     assert set(view.routes) == {
         "agent.model.configure", "agent.model.status", "agent.model.cancel",
@@ -70,9 +69,6 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "onboarding.status", "auth.login.begin", "auth.operation.get",
         "auth.operation.cancel", "onboarding.device.ensure", "onboarding.initialize",
         "auth.logout", "auth.relogin",
-        "onboarding.firstRun.begin", "onboarding.firstRun.bind",
-        "onboarding.firstRun.confirm", "onboarding.firstRun.cancel",
-        "onboarding.firstRun.skip",
         "adapter.list",
         "adapter.identities.list",
         "adapter.identities.sync",
@@ -99,7 +95,6 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "agent.home-census",
         "agent.list",
         "agent.provider.allow",
-        "agent.provider.auth.list",
         "agent.provider.revoke",
         "agent.provider.status",
         "user.provider.login",
@@ -113,8 +108,6 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "agent.secret.grant",
         "agent.secret.provider-write",
         "agent.secret.provider-list",
-        "agent.secret.provider-configure",
-        "agent.secret.provider-test",
         "agent.secret.revoke",
         "agent.create",
         "agent.destroy.preview",
@@ -135,13 +128,11 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "message.send",
         "message.send.key_lookup",
         "message.send.lookup",
-        "message.history",
         "message.query",
         "progress.list",
         "targets",
         "org.create",
         "org.delete",
-        "org.execute",
         "org.fetch",
         "org.invite",
         "org.join",

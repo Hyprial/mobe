@@ -279,7 +279,6 @@ def test_portable_operations_succeed_without_posix_dir_fd_primitives(
 ) -> None:
     from types import SimpleNamespace
     from mobe.core.runtime.agent.home.native_credential import (
-        inspect_native_credentials,
         install_native_credential_set,
         prepare_legacy_claude_native_root,
         read_native_credential_set,
@@ -308,15 +307,12 @@ def test_portable_operations_succeed_without_posix_dir_fd_primitives(
 
     install_native_credential_set(home, "claude", [(".credentials.json", PAYLOAD)])
     assert read_native_credential_set(home, "claude") == [(".credentials.json", PAYLOAD)]
-    observed = inspect_native_credentials(home, "claude")
-    assert observed["state"] == "stored"
-    assert observed["files"] == [".credentials.json"]
     _, still_provisioned = prepare_legacy_claude_native_root(home)
     assert still_provisioned is False
 
     removed = remove_native_credentials(home, "claude")
     assert removed["removed"] == [str(root / ".credentials.json")]
-    assert inspect_native_credentials(home, "claude")["state"] == "absent"
+    assert not (root / ".credentials.json").exists()
 
 
 def test_refuses_windows_reparse_point_entries(
@@ -324,7 +320,6 @@ def test_refuses_windows_reparse_point_entries(
 ) -> None:
     from types import SimpleNamespace
     from mobe.core.runtime.agent.home.native_credential import (
-        inspect_native_credentials,
         install_native_credential_set,
         read_native_credential_set,
     )
@@ -348,7 +343,6 @@ def test_refuses_windows_reparse_point_entries(
     for operation in (
         lambda: install_native_credential_set(home, "claude", [(".credentials.json", PAYLOAD)], force=True),
         lambda: read_native_credential_set(home, "claude"),
-        lambda: inspect_native_credentials(home, "claude"),
     ):
         with pytest.raises(NativeCredentialError) as refused:
             operation()
@@ -361,10 +355,10 @@ def test_previous_cleanup_oserror_raises_daemon_error_and_clears_provenance(
     import errno
     import sqlite3
     from threading import RLock
+    from tests.daemon.harnesses.providers.test_native_auth_imports import import_times
     from types import SimpleNamespace
     from mobe.core.runtime.agent.home import native_imports
     from mobe.core.runtime.agent.home.native_credential import (
-        inspect_native_credentials,
         install_native_credential_set,
     )
     from mobe.core.runtime.agent.home.native_imports import NativeImportRecord
@@ -396,7 +390,7 @@ def test_previous_cleanup_oserror_raises_daemon_error_and_clears_provenance(
     initial = [("auth.json", b'{"auth": "old-secret"}'), ("models-store.json", b'{"store": "old-secret"}')]
     replacement = [("auth.json", b'{"auth": "new-secret"}'), ("models-store.json", b'{"store": "new-secret"}')]
     install_native_credential_set(home, "pi", initial, import_record=record)
-    assert inspect_native_credentials(home, "pi", import_record=record)["importedAt"] == 1000
+    assert import_times(home, "pi", record)["importedAt"] == 1000
 
     root = native_secrets_root(home, "pi")
     locked_backup = root / "models-store.json.previous"
@@ -428,16 +422,14 @@ def test_previous_cleanup_oserror_raises_daemon_error_and_clears_provenance(
     assert promoted_store.read_bytes() == b'{"store": "new-secret"}'
     assert not (root / "auth.json.previous").exists()
     assert locked_backup.read_bytes() == b'{"store": "old-secret"}'
-    observed = inspect_native_credentials(home, "pi", import_record=record)
-    assert observed["state"] == "partial"
+    observed = import_times(home, "pi", record)
     assert observed["importedAt"] is None
 
     clock[0] = 3000
     install_native_credential_set(
         home, "pi", replacement, force=True, import_record=record
     )
-    recovered = inspect_native_credentials(home, "pi", import_record=record)
-    assert recovered["state"] == "stored"
+    recovered = import_times(home, "pi", record)
     assert recovered["importedAt"] == 3000
     assert not locked_backup.exists()
     connection.close()

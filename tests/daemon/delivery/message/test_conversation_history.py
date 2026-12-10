@@ -1,332 +1,66 @@
-"""``message.history``: a participant-scoped, read-only durable conversation read.
+"""``conversations.history`` over a real daemon and durable inbox.
 
 The gap this pins: consumed inbox rows are retained by the store but no IPC
-read exposed them, so a GUI transcript lost every request once answered and
-every reply once consumed.  ``message.history`` reads the retained inbox rows
-(both directions) plus undelivered outbox rows, under the same authenticated
-caller chain as the other message methods.
-
-The remote-delivery tests below use a second durable inbox as the peer node:
-the sender's own store receives no inbox row and the delivered outbox row is
-deleted, exactly the cross-node shape that used to erase the sender's copy.
+read exposed them, so a transcript lost every request once answered and
+every reply once consumed.  The read returns the retained inbox rows (both
+directions) plus undelivered outbox rows and sender copies, under the same
+authenticated caller chain as the other message methods, paged without a
+mode (version-1 cursor) or with ``mode=tail|older|after`` (version-2 cursor
+bound to the conversation cell and the authenticated participant).
 
 Decisions:
 - S9-A: every participant is a daemon-launched member.  Another participant's
-  session ref presented for the actor is refused with ``STALE_SESSION``; the
-  ``SESSION_SUPERSEDED`` answer that case used to get came from the actor's
-  legacy interactive-session row, which members do not have.
+  session ref presented for the actor is refused with ``STALE_SESSION``.
+- 2026-12-10: ``message.history`` is retired; these tests moved from it to
+  ``conversations.history``, whose conversation is one pair of ends.
 """
 
 from __future__ import annotations
 
 import base64
 import json
-import sqlite3
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-
-from mobe.core.app.application import DaemonApplication, DaemonRequestError
-from mobe.core.domain.messaging.inbox import (
-    DeliveryLifecycle,
-    InboxMessage,
-    InboxService,
-    MemoryDeliveryTransport,
-)
+from mobe.core.app.application import DaemonRequestError
+from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.authority.read import InboxReadProjection
-from tests.support.members import bring_member_online
-from mobe.core.app.daemon_wiring import (
-    daemon_dependencies as _deep_module_daemon_dependencies,
+from tests.daemon.delivery.message.history_support import (
+    CONVERSATION,
+    NODE,
+    OTHER_CONVERSATION,
+    OTHER_SESSION,
+    OWNER,
+    READER_SESSION,
+    REMOTE_READER,
+    SESSION,
+    _cell,
+    _count,
+    _deliver,
+    _HistoryHarness,
+    _history,
+    _ids,
+    _remote_delivery,
+    _send_remote,
+    _submit_remote,
+    harness as harness,
 )
-
-OWNER = "op"
-NODE = "node-1"
-ACTOR_NAME = "worker-b"
-SESSION = "session-worker-b"
-READER_NAME = "reader"
-READER_SESSION = "session-reader"
-OTHER_NAME = "other"
-OTHER_SESSION = "session-other"
-REMOTE_READER = f"agent:{OWNER}:node-2:{READER_NAME}"
-CONVERSATION = "conversation-history"
-OTHER_CONVERSATION = "conversation-other"
-
-
-class _Presence:
-    def online_actors(self) -> tuple[str, ...]:
-        return ()
-
-    def actor_online(self, _actor: str) -> bool:
-        return False
-
-    def online_mailboxes(self) -> tuple[str, ...]:
-        return ()
-
-
-class _Harnesses:
-    def status(self) -> tuple[object, ...]:
-        return ()
-
-
-class _LoopbackTransport(MemoryDeliveryTransport):
-    """Direct ``receive`` for online recipients; anything else stays queued."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.service: InboxService | None = None
-        self.offline: set[str] = set()
-
-    def is_online(self, recipient: str) -> bool:
-        return recipient not in self.offline
-
-    def deliver(self, message: InboxMessage) -> bool:
-        assert self.service is not None
-        return self.service.receive(message).accepted
-
-
-class _RemoteNodeTransport(MemoryDeliveryTransport):
-    """A receipt from a peer node's own durable store.
-
-    The message is committed to the peer's inbox only; the sender's store
-    never receives a row for it.  This is the cross-node shape, not the
-    same-daemon loopback above.
-    """
-
-    def __init__(self, remote: InboxService) -> None:
-        super().__init__()
-        self.remote = remote
-        self.deliveries = 0
-        self.offline: set[str] = set()
-
-    def is_online(self, recipient: str) -> bool:
-        return recipient not in self.offline
-
-    def deliver(self, message: InboxMessage) -> bool:
-        self.deliveries += 1
-        result = self.remote.receive(message)
-        # A duplicate means the peer already committed this message id; the
-        # transport's "acknowledged" answer is a successful delivery.
-        return result.accepted or result.acknowledged
-
-
-@dataclass
-class _HistoryHarness:
-    """The daemon under test, its inbox and the participants' addresses.
-
-    The participants are registered agents, so each is addressed at its
-    official address (the ``a.`` id URI its record stores), never at its
-    retired name URI.
-    """
-
-    app: DaemonApplication
-    inbox: InboxService
-    transport: _LoopbackTransport
-    database: Path
-    peers: list[InboxService]
-
-    def address(self, name: str) -> str:
-        agent = self.app.agents.get(name)
-        assert agent is not None, name
-        return agent.uri
-
-    @property
-    def actor(self) -> str:
-        return self.address(ACTOR_NAME)
-
-    @property
-    def reader(self) -> str:
-        return self.address(READER_NAME)
-
-    @property
-    def other(self) -> str:
-        return self.address(OTHER_NAME)
-
-
-@pytest.fixture
-def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _HistoryHarness:
-    yield from _harness(tmp_path, monkeypatch)
-
-
-def _harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("MOBE_SENDER_AUTH_MODE", "enforce")
-    state = tmp_path / "state"
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    app = DaemonApplication(
-        state_dir=state,
-        socket_path=state / "daemon.sock",
-        node_id=NODE,
-        owner=OWNER,
-        **_deep_module_daemon_dependencies(),
-    )
-    database = tmp_path / "inbox.sqlite3"
-    transport = _LoopbackTransport()
-    # History tests assume admitted peers; link policy is tested separately.
-    inbox = InboxService(database, transport)
-    transport.service = inbox
-    app._inbox = inbox
-    app._presence = _Presence()  # type: ignore[assignment]
-    app._harnesses = _Harnesses()  # type: ignore[assignment]
-    harness = _HistoryHarness(app, inbox, transport, database, [])
-    try:
-        app.handle("agent.create", {"name": ACTOR_NAME})
-        app.handle("agent.create", {"name": READER_NAME})
-        app.handle("agent.create", {"name": OTHER_NAME})
-        for name, session in (
-            (ACTOR_NAME, SESSION),
-            (READER_NAME, READER_SESSION),
-            (OTHER_NAME, OTHER_SESSION),
-        ):
-            bring_member_online(app, name, session, cwd=workspace)
-        yield harness
-    finally:
-        for peer in harness.peers:
-            peer.close()
-        app._harnesses = None
-        try:
-            app._close()
-        finally:
-            app._close_home_lease()
-
-
-def _deliver(
-    harness: _HistoryHarness,
-    message_id: str,
-    *,
-    sender: str | None = None,
-    recipient: str | None = None,
-    conversation: str = CONVERSATION,
-    intent: str = "request",
-    text: str | None = None,
-    created_at_ms: int = 1000,
-) -> InboxMessage:
-    message = InboxMessage(
-        message_id=message_id,
-        conversation_id=conversation,
-        sender=sender or harness.reader,
-        recipient=recipient or harness.actor,
-        payload=json.dumps(
-            {"message": text if text is not None else message_id},
-            separators=(",", ":"),
-        ).encode(),
-        intent=intent,
-        lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
-        created_at_ms=created_at_ms,
-    )
-    result = harness.inbox.receive(message)
-    assert result.accepted, result
-    return message
-
-
-def _history(
-    harness: _HistoryHarness,
-    *,
-    actor: str | None = None,
-    session: str | None = SESSION,
-    conversation: str = CONVERSATION,
-    **params: object,
-) -> dict:
-    request: dict[str, object] = {
-        "from": actor or harness.actor,
-        "conversationId": conversation,
-        **params,
-    }
-    if session is not None:
-        request["sessionRef"] = session
-    return harness.app.handle(
-        "message.history", request, _trusted_message_origin="ipc"
-    )
-
-
-def _ids(page: dict) -> list[str]:
-    return [entry["messageId"] for entry in page["entries"]]
 
 
 def _ids_in_full(harness: _HistoryHarness, **params: object) -> list[str]:
     return _ids(_history(harness, limit=200, **params))
 
 
-def _remote_delivery(
-    harness: _HistoryHarness, tmp_path: Path
-) -> _RemoteNodeTransport:
-    """Wire the sender's inbox to a separate durable peer node."""
-
-    peer = InboxService(
-        tmp_path / "peer-inbox.sqlite3", MemoryDeliveryTransport(),
-    )
-    harness.peers.append(peer)
-    transport = _RemoteNodeTransport(peer)
-    harness.inbox._transport = transport
-    return transport
+def _decode(cursor: str) -> dict:
+    padded = cursor + "=" * (-len(cursor) % 4)
+    return json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
 
 
-def _count(database: Path, table: str) -> int:
-    connection = sqlite3.connect(database)
-    try:
-        return int(
-            connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-        )
-    finally:
-        connection.close()
-
-
-def _submit_remote(
-    harness: _HistoryHarness,
-    message_id: str,
-    *,
-    intent: str = "request",
-    created_at_ms: int,
-    text: str | None = None,
-    queued: bool = False,
-) -> InboxMessage:
-    message = InboxMessage(
-        message_id=message_id,
-        conversation_id=CONVERSATION,
-        sender=harness.actor,
-        recipient=REMOTE_READER,
-        payload=json.dumps(
-            {"message": text if text is not None else message_id},
-            separators=(",", ":"),
-        ).encode(),
-        intent=intent,
-        lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
-        created_at_ms=created_at_ms,
-    )
-    result = harness.inbox.submit(message, now_ms=created_at_ms)
-    assert result.accepted and result.queued is queued, result
-    return message
-
-
-def _send_remote(
-    harness: _HistoryHarness,
-    *,
-    text: str,
-    idempotency_key: str,
-    to: str = REMOTE_READER,
-) -> dict:
-    result = harness.app.handle(
-        "message.send",
-        {
-            "from": harness.actor,
-            "sessionRef": SESSION,
-            "to": [to],
-            "message": text,
-            "summary": text,
-            "conversationId": CONVERSATION,
-            "idempotencyKey": idempotency_key,
-        },
-        _trusted_message_origin="ipc",
-    )
-    assert result["ok"] is True, result
-    return result
-
-
-def _forge_cursor(participant: str, **overrides: object) -> str:
-    payload = {
+def _forge(participant: str, conversation_id: str, **overrides: object) -> str:
+    payload: dict[str, object] = {
         "v": 1,
-        "conversationId": CONVERSATION,
+        "conversationId": conversation_id,
         "participant": participant,
         "createdAtMs": 2000,
         "messageId": "m-2",
@@ -334,6 +68,19 @@ def _forge_cursor(participant: str, **overrides: object) -> str:
     payload.update(overrides)
     raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _forge_v2(participant: str, conversation_id: str, **overrides: object) -> str:
+    return _forge(participant, conversation_id, **{"v": 2, "kind": "before", **overrides})
+
+
+def _deliver_series(harness: _HistoryHarness, count: int) -> None:
+    for index in range(1, count + 1):
+        _deliver(harness, f"m-{index}", created_at_ms=index * 1000)
+
+
+def _actor_cell(harness: _HistoryHarness, conversation: str = CONVERSATION) -> str:
+    return _cell(harness.actor, harness.reader, conversation)
 
 
 def test_history_keeps_consumed_requests_and_real_replies(
@@ -379,7 +126,6 @@ def test_history_keeps_consumed_requests_and_real_replies(
     page = _history(harness, limit=200)
 
     by_id = {entry["messageId"]: entry for entry in page["entries"]}
-    # Both consumed rows survive: the answered request and the acknowledged one.
     assert {"m-request", "m-acked", "m-pending", reply_id} <= set(by_id)
     assert "n-1" not in by_id
     assert by_id["m-request"]["message"] == "please answer"
@@ -393,7 +139,6 @@ def test_history_keeps_consumed_requests_and_real_replies(
     assert [entry["createdAtMs"] for entry in page["entries"]] == sorted(
         entry["createdAtMs"] for entry in page["entries"]
     )
-    # Reading consumed nothing and drained nothing.
     assert harness.inbox.pending_count(harness.actor) == pending_before
     assert harness.inbox.outbox_count() == outbox_before
     assert [notice.message_id for notice in harness.inbox.system_notices(harness.actor)] == [
@@ -420,22 +165,28 @@ def test_history_is_scoped_to_the_authenticated_participant_and_conversation(
 
     actor_page = _history(harness, limit=200)
     assert _ids(actor_page) == ["m-for-actor"]
-
-    reader_page = _history(
-        harness, actor=harness.reader, session=READER_SESSION, limit=200
-    )
-    # The sender's copy lives in the recipient's local inbox: a second client
-    # in the same conversation sees the same two messages.
-    assert set(_ids(reader_page)) == {"m-for-actor", "m-between-reader-and-other"}
-
-    other_page = _history(
-        harness, actor=harness.other, session=OTHER_SESSION, limit=200
-    )
-    assert _ids(other_page) == ["m-between-reader-and-other"]
-
+    assert actor_page["legacyConversationId"] == CONVERSATION
     assert all(
         entry["conversationId"] == CONVERSATION for entry in actor_page["entries"]
     )
+    assert _ids(
+        _history(harness, conversation=OTHER_CONVERSATION, limit=200)
+    ) == ["m-other-conversation"]
+
+    reader_cell = _cell(harness.reader, harness.other)
+    reader_page = _history(
+        harness, actor=harness.reader, session=READER_SESSION, cell=reader_cell, limit=200
+    )
+    assert _ids(reader_page) == ["m-between-reader-and-other"]
+    assert _ids(
+        _history(harness, actor=harness.reader, session=READER_SESSION, limit=200)
+    ) == ["m-for-actor"]
+
+    other_page = _history(
+        harness, actor=harness.other, session=OTHER_SESSION, cell=reader_cell, limit=200
+    )
+    assert _ids(other_page) == ["m-between-reader-and-other"]
+    assert _history(harness, cell=reader_cell, limit=200)["entries"] == []
 
 
 def test_history_cursor_is_opaque_and_bound_to_conversation_and_participant(
@@ -443,39 +194,30 @@ def test_history_cursor_is_opaque_and_bound_to_conversation_and_participant(
 ) -> None:
     for index in range(1, 5):
         _deliver(harness, f"m-{index}", created_at_ms=index * 1000)
+    cell = _actor_cell(harness)
+    other_cell = _actor_cell(harness, OTHER_CONVERSATION)
 
     first = _history(harness, limit=2)
     assert _ids(first) == ["m-1", "m-2"]
     cursor = first["nextCursor"]
     assert isinstance(cursor, str) and cursor
-    assert cursor != "2000/m-2"  # not the adapter's old local page key
+    assert cursor != "2000/m-2"
 
     rest = _history(harness, cursor=cursor, limit=2)
     assert _ids(rest) == ["m-3", "m-4"]
     assert rest["nextCursor"] is None
 
     with pytest.raises(DaemonRequestError) as wrong_conversation:
-        harness.app.handle(
-            "message.history",
-            {
-                "from": harness.actor,
-                "sessionRef": SESSION,
-                "conversationId": OTHER_CONVERSATION,
-                "cursor": cursor,
-            },
-            _trusted_message_origin="ipc",
-        )
+        _history(harness, cell=other_cell, cursor=cursor)
     assert wrong_conversation.value.code == "INVALID_ARGUMENT"
 
-    # The same cursor replayed by another participant is refused, even though
-    # that participant can read this conversation.
     with pytest.raises(DaemonRequestError) as wrong_participant:
         harness.app.handle(
-            "message.history",
+            "conversations.history",
             {
                 "from": f"user:{OWNER}",
                 "onBehalfOf": harness.reader,
-                "conversationId": CONVERSATION,
+                "conversationId": cell,
                 "cursor": cursor,
             },
             _trusted_message_origin="ipc",
@@ -483,14 +225,15 @@ def test_history_cursor_is_opaque_and_bound_to_conversation_and_participant(
     assert wrong_participant.value.code == "INVALID_ARGUMENT"
 
     for forged in (
-        _forge_cursor(harness.reader),
-        _forge_cursor(harness.actor, conversationId=OTHER_CONVERSATION),
-        _forge_cursor(harness.actor, v=2),
-        _forge_cursor(harness.actor, createdAtMs=0),
-        _forge_cursor(harness.actor, createdAtMs=2**63),
-        _forge_cursor(harness.actor, createdAtMs=-1),
-        _forge_cursor(harness.actor, createdAtMs=True),
-        _forge_cursor(harness.actor, messageId=""),
+        _forge(harness.reader, cell),
+        _forge(harness.actor, other_cell),
+        _forge(harness.actor, CONVERSATION),
+        _forge(harness.actor, cell, v=2),
+        _forge(harness.actor, cell, createdAtMs=0),
+        _forge(harness.actor, cell, createdAtMs=2**63),
+        _forge(harness.actor, cell, createdAtMs=-1),
+        _forge(harness.actor, cell, createdAtMs=True),
+        _forge(harness.actor, cell, messageId=""),
         "not-a-cursor",
         "",
     ):
@@ -502,8 +245,6 @@ def test_history_cursor_is_opaque_and_bound_to_conversation_and_participant(
 def test_history_paginates_without_duplicates_or_gaps(
     harness: _HistoryHarness,
 ) -> None:
-    # Arrival order deliberately differs from the stamped ordering; two rows
-    # share a stamp so the message-id tie-break is exercised.
     for message_id, stamp in (
         ("m-5", 5000),
         ("m-2b", 2000),
@@ -520,7 +261,7 @@ def test_history_paginates_without_duplicates_or_gaps(
     seen: list[str] = []
     cursor: str | None = None
     while True:
-        page = _history(harness, cursor=cursor, limit=2)
+        page = _history(harness, limit=2, **({"cursor": cursor} if cursor else {}))
         seen.extend(_ids(page))
         cursor = page["nextCursor"]
         if cursor is None:
@@ -558,25 +299,25 @@ def test_history_defaults_to_fifty_and_bounds_the_page(
         {
             "from": harness.actor,
             "sessionRef": SESSION,
-            "conversationId": CONVERSATION,
+            "conversationId": _actor_cell(harness),
             "participants": [harness.reader],
         },
         {
             "from": harness.actor,
             "sessionRef": SESSION,
-            "conversationId": CONVERSATION,
+            "conversationId": _actor_cell(harness),
             "sender": harness.reader,
         },
         {
             "from": harness.actor,
             "sessionRef": SESSION,
-            "conversationId": CONVERSATION,
+            "conversationId": _actor_cell(harness),
             "cursor": 7,
         },
     ):
         with pytest.raises(DaemonRequestError) as refused:
             harness.app.handle(
-                "message.history", request, _trusted_message_origin="ipc"
+                "conversations.history", request, _trusted_message_origin="ipc"
             )
         assert refused.value.code == "INVALID_ARGUMENT"
 
@@ -585,6 +326,7 @@ def test_history_requires_an_authenticated_ipc_caller_even_in_observe_mode(
     harness: _HistoryHarness,
 ) -> None:
     _deliver(harness, "m-1", created_at_ms=1000)
+    cell = _actor_cell(harness)
     records: list[tuple[str, dict[str, object]]] = []
     harness.app._sender_auth_enforced = False  # type: ignore[attr-defined]
     harness.app._log = (  # type: ignore[method-assign]
@@ -593,57 +335,43 @@ def test_history_requires_an_authenticated_ipc_caller_even_in_observe_mode(
 
     with pytest.raises(DaemonRequestError) as unauthenticated:
         harness.app.handle(
-            "message.history",
-            {"from": harness.actor, "conversationId": CONVERSATION},
+            "conversations.history",
+            {"from": harness.actor, "conversationId": cell},
             _trusted_message_origin="ipc",
         )
     assert unauthenticated.value.code == "SENDER_NOT_AUTHENTICATED"
     assert any(
         event == "send.sender_unauthenticated"
-        and fields["method"] == "message.history"
+        and fields["method"] == "conversations.history"
         for event, fields in records
     )
 
     with pytest.raises(DaemonRequestError) as foreign:
         harness.app.handle(
-            "message.history",
-            {
-                "from": harness.actor,
-                "sessionRef": READER_SESSION,
-                "conversationId": CONVERSATION,
-            },
+            "conversations.history",
+            {"from": harness.actor, "sessionRef": READER_SESSION, "conversationId": cell},
             _trusted_message_origin="ipc",
         )
     assert foreign.value.code == "STALE_SESSION"
 
     with pytest.raises(DaemonRequestError) as unresolved:
         harness.app.handle(
-            "message.history",
-            {
-                "from": f"user:{OWNER}",
-                "onBehalfOf": "ghost",
-                "conversationId": CONVERSATION,
-            },
+            "conversations.history",
+            {"from": f"user:{OWNER}", "onBehalfOf": "ghost", "conversationId": cell},
             _trusted_message_origin="ipc",
         )
     assert unresolved.value.code == "SENDER_UNRESOLVED"
 
-    # The operator relay is an authenticated principal and reads as the actor.
     page = harness.app.handle(
-        "message.history",
-        {
-            "from": f"user:{OWNER}",
-            "onBehalfOf": harness.actor,
-            "conversationId": CONVERSATION,
-        },
+        "conversations.history",
+        {"from": f"user:{OWNER}", "onBehalfOf": harness.actor, "conversationId": cell},
         _trusted_message_origin="ipc",
     )
     assert _ids(page) == ["m-1"]
 
-    # The operator's own principal is not a participant of that row.
     own = harness.app.handle(
-        "message.history",
-        {"from": f"user:{OWNER}", "conversationId": CONVERSATION},
+        "conversations.history",
+        {"from": f"user:{OWNER}", "conversationId": cell},
         _trusted_message_origin="ipc",
     )
     assert own["entries"] == []
@@ -652,36 +380,24 @@ def test_history_requires_an_authenticated_ipc_caller_even_in_observe_mode(
 def test_history_projects_sent_and_undelivered_sender_rows(
     harness: _HistoryHarness,
 ) -> None:
-    delivered = harness.app.handle(
-        "message.send",
-        {
-            "from": harness.actor,
-            "sessionRef": SESSION,
-            "to": [harness.reader],
-            "message": "hello reader",
-            "summary": "hello reader",
-            "conversationId": CONVERSATION,
-            "idempotencyKey": "history-send-1",
-        },
-        _trusted_message_origin="ipc",
-    )
-    assert delivered["ok"] is True
+    def send(text: str, key: str) -> dict:
+        return harness.app.handle(
+            "message.send",
+            {
+                "from": harness.actor,
+                "sessionRef": SESSION,
+                "to": [harness.reader],
+                "message": text,
+                "summary": text,
+                "conversationId": CONVERSATION,
+                "idempotencyKey": key,
+            },
+            _trusted_message_origin="ipc",
+        )
 
+    assert send("hello reader", "history-send-1")["ok"] is True
     harness.transport.offline.add(harness.reader)
-    queued = harness.app.handle(
-        "message.send",
-        {
-            "from": harness.actor,
-            "sessionRef": SESSION,
-            "to": [harness.reader],
-            "message": "still queued",
-            "summary": "still queued",
-            "conversationId": CONVERSATION,
-            "idempotencyKey": "history-send-2",
-        },
-        _trusted_message_origin="ipc",
-    )
-    assert queued["ok"] is True
+    assert send("still queued", "history-send-2")["ok"] is True
     assert harness.inbox.outbox_count() == 1
 
     page = _history(harness, limit=200)
@@ -711,7 +427,6 @@ def test_history_projects_one_copy_when_inbox_and_outbox_hold_the_same_id(
         _trusted_message_origin="ipc",
     )
     message_id = sent["messageId"]
-    # The delivery arrives while the sender's outbox row still exists.
     _deliver(
         harness,
         message_id,
@@ -731,7 +446,6 @@ def test_history_projects_one_copy_when_inbox_and_outbox_hold_the_same_id(
             entry for entry in page["entries"] if entry["messageId"] == message_id
         ]
         assert len(matching) == 1
-        # The retained inbox copy names both ends and is the stored fact.
         assert matching[0]["message"] == "inbox copy"
 
 
@@ -751,11 +465,14 @@ def test_history_reads_through_the_read_only_projection(
     assert all(isinstance(row, InboxMessage) for row in rows)
     assert rows[0].intent == "request"
 
-    after = (1000, "m-1")
     tail = projection.conversation_messages(
-        harness.actor, CONVERSATION, after=after, limit=50
+        harness.actor, CONVERSATION, after=(1000, "m-1"), limit=50
     )
     assert [row.message_id for row in tail] == ["m-2"]
+
+
+def _remote(harness: _HistoryHarness, **params: object) -> dict:
+    return _history(harness, peer=REMOTE_READER, **params)
 
 
 def test_remote_delivered_send_stays_in_the_senders_history(
@@ -769,13 +486,11 @@ def test_remote_delivered_send_stays_in_the_senders_history(
     assert sent["deliveries"][0]["queued"] is False
     assert transport.deliveries == 1
 
-    # The peer's durable store committed it; the sender's store has neither an
-    # inbox row nor the (now delivered and deleted) outbox row.
     assert _count(tmp_path / "peer-inbox.sqlite3", "inbox") == 1
     assert _count(harness.database, "inbox") == 0
     assert harness.inbox.outbox_count() == 0
 
-    page = _history(harness, limit=200)
+    page = _remote(harness, limit=200)
     assert _ids(page) == [message_id]
     entry = page["entries"][0]
     assert entry["from"] == harness.actor
@@ -799,8 +514,6 @@ def test_remote_sender_copy_is_not_readable_by_other_participants(
             harness.actor, CONVERSATION, limit=50
         )
     ] == [message_id]
-    # The peer named as recipient, and an uninvolved local actor, read their
-    # own mailbox only; a sender-owned copy is not part of it.
     assert (
         projection.conversation_messages(
             REMOTE_READER, CONVERSATION, limit=50
@@ -810,18 +523,17 @@ def test_remote_sender_copy_is_not_readable_by_other_participants(
     assert (
         projection.conversation_messages(harness.reader, CONVERSATION, limit=50) == ()
     )
-    assert (
-        _history(
-            harness, actor=harness.reader, session=READER_SESSION, limit=200
-        )["entries"]
-        == []
-    )
-    assert (
-        _history(harness, actor=harness.other, session=OTHER_SESSION, limit=200)[
-            "entries"
-        ]
-        == []
-    )
+    cell = _cell(harness.actor, REMOTE_READER)
+    assert _ids(_history(harness, cell=cell, limit=200)) == [message_id]
+    for actor, session in (
+        (harness.reader, READER_SESSION),
+        (harness.other, OTHER_SESSION),
+    ):
+        assert (
+            _history(harness, actor=actor, session=session, cell=cell, limit=200)["entries"]
+            == []
+        )
+        assert _history(harness, actor=actor, session=session, limit=200)["entries"] == []
 
 
 def test_remote_history_reads_do_not_redeliver_or_mutate_state(
@@ -832,7 +544,7 @@ def test_remote_history_reads_do_not_redeliver_or_mutate_state(
         harness, text="read only", idempotency_key="remote-send-3"
     )
     message_id = sent["messageId"]
-    assert _ids(_history(harness, limit=200)) == [message_id]
+    assert _ids(_remote(harness, limit=200)) == [message_id]
 
     tables = ("inbox", "outbox", "sender_copies", "dlq", "custody", "dedup")
     before = {table: _count(harness.database, table) for table in tables}
@@ -840,19 +552,17 @@ def test_remote_history_reads_do_not_redeliver_or_mutate_state(
     assert _count(peer_database, "inbox") == 1
 
     for limit in (1, 5, 200):
-        assert _ids(_history(harness, limit=limit)) == [message_id]
+        assert _ids(_remote(harness, limit=limit)) == [message_id]
 
     assert {table: _count(harness.database, table) for table in tables} == before
     assert transport.deliveries == 1
     assert _count(peer_database, "inbox") == 1
 
-    # The delivery pump has no work: nothing is re-offered, drained or
-    # re-inserted by the read or by the next sweep.
     harness.inbox.retry_due(now_ms=10**18)
     assert harness.inbox.outbox_count() == 0
     assert transport.deliveries == 1
     assert _count(peer_database, "inbox") == 1
-    assert _ids(_history(harness, limit=200)) == [message_id]
+    assert _ids(_remote(harness, limit=200)) == [message_id]
 
 
 def test_remote_sent_copies_paginate_in_order_with_received_replies(
@@ -878,22 +588,16 @@ def test_remote_sent_copies_paginate_in_order_with_received_replies(
         params: dict[str, object] = {"limit": 2}
         if cursor is not None:
             params["cursor"] = cursor
-        page = _history(harness, **params)
+        page = _remote(harness, **params)
         seen.extend(_ids(page))
         cursor = page["nextCursor"]
         if cursor is None:
             break
 
-    expected = [
-        "m-remote-1",
-        "m-remote-2",
-        "m-inbound-reply",
-        "m-remote-3",
-    ]
-    assert seen == expected
+    assert seen == ["m-remote-1", "m-remote-2", "m-inbound-reply", "m-remote-3"]
     assert len(seen) == len(set(seen))
 
-    full = _history(harness, limit=200)
+    full = _remote(harness, limit=200)
     created = [entry["createdAtMs"] for entry in full["entries"]]
     assert created == sorted(created)
 
@@ -911,16 +615,14 @@ def test_remote_sender_copy_is_idempotent_across_replayed_sends(
     message_id = first["messageId"]
     assert second["messageId"] == message_id
 
-    # The proxy replay is re-offered to the peer, whose durable dedup answers
-    # it; neither side gains a second row.
     assert transport.deliveries == 2
     assert _count(tmp_path / "peer-inbox.sqlite3", "inbox") == 1
     assert _count(harness.database, "sender_copies") == 1
-    assert _ids(_history(harness, limit=200)) == [message_id]
+    assert _ids(_remote(harness, limit=200)) == [message_id]
 
     harness.inbox.retry_due(now_ms=10**18)
     assert harness.inbox.outbox_count() == 0
-    assert _ids(_history(harness, limit=200)) == [message_id]
+    assert _ids(_remote(harness, limit=200)) == [message_id]
 
 
 def test_remote_sender_copies_do_not_consume_the_outbox_hold_cap(
@@ -949,9 +651,284 @@ def test_remote_sender_copies_do_not_consume_the_outbox_hold_cap(
     assert _count(harness.database, "dlq") == 0
     assert _count(harness.database, "sender_copies") == 6
 
-    history_ids = _ids(_history(harness, limit=200))
+    history_ids = _ids(_remote(harness, limit=200))
     assert len(history_ids) == 6
     for index in range(4):
         assert f"m-delivered-{index}" in history_ids
     for index in range(2):
         assert f"m-queued-{index}" in history_ids
+
+
+def test_tail_returns_the_newest_page_oldest_first_then_pages_older(
+    harness: _HistoryHarness,
+) -> None:
+    _deliver_series(harness, 5)
+
+    tail = _history(harness, mode="tail", limit=2)
+    assert tail["mode"] == "tail"
+    assert set(tail) >= {
+        "ok",
+        "conversationId",
+        "mode",
+        "entries",
+        "headCursor",
+        "nextOlderCursor",
+    }
+    assert _ids(tail) == ["m-4", "m-5"]
+    assert tail["nextCursor"] is None
+    head = _decode(tail["headCursor"])
+    assert (head["messageId"], head["kind"], head["v"]) == ("m-5", "after", 2)
+    older_cursor = tail["nextOlderCursor"]
+    assert (_decode(older_cursor)["messageId"], _decode(older_cursor)["kind"]) == (
+        "m-4",
+        "before",
+    )
+
+    older = _history(harness, mode="older", cursor=older_cursor, limit=2)
+    assert older["mode"] == "older"
+    assert _ids(older) == ["m-2", "m-3"]
+    assert _decode(older["headCursor"])["messageId"] == "m-5"
+    assert _decode(older["nextOlderCursor"])["messageId"] == "m-2"
+
+    oldest = _history(
+        harness, mode="older", cursor=older["nextOlderCursor"], limit=2
+    )
+    assert _ids(oldest) == ["m-1"]
+    assert oldest["nextOlderCursor"] is None
+    assert _decode(oldest["headCursor"])["messageId"] == "m-5"
+
+
+def test_tail_empty_page_and_limit_boundaries(
+    harness: _HistoryHarness,
+) -> None:
+    empty = _history(harness, mode="tail")
+    assert empty["mode"] == "tail"
+    assert empty["entries"] == []
+    assert empty["headCursor"] is None
+    assert empty["nextCursor"] is None
+    assert empty["nextOlderCursor"] is None
+
+    for bad_limit in (0, 201, True, "5", 1.5):
+        with pytest.raises(DaemonRequestError) as refused:
+            _history(harness, mode="tail", limit=bad_limit)
+        assert refused.value.code == "INVALID_ARGUMENT"
+
+    for index in range(51):
+        _deliver(harness, f"m-{index:02d}", created_at_ms=1000 + index)
+
+    default_page = _history(harness, mode="tail")
+    assert len(default_page["entries"]) == 50
+    assert _ids(default_page) == [f"m-{index:02d}" for index in range(1, 51)]
+    assert default_page["nextOlderCursor"] is not None
+
+    full = _history(harness, mode="tail", limit=200)
+    assert len(full["entries"]) == 51
+    assert full["nextOlderCursor"] is None
+
+
+@pytest.mark.parametrize("bad_mode", ["newest", "TAIL", "", 1, True, ["tail"]])
+def test_unknown_mode_is_refused(
+    harness: _HistoryHarness, bad_mode: object
+) -> None:
+    with pytest.raises(DaemonRequestError) as refused:
+        _history(harness, mode=bad_mode)
+    assert refused.value.code == "INVALID_ARGUMENT"
+
+
+def test_tail_refuses_a_cursor_and_older_after_require_one(
+    harness: _HistoryHarness,
+) -> None:
+    _deliver_series(harness, 2)
+    head = _history(harness, mode="tail")["headCursor"]
+
+    with pytest.raises(DaemonRequestError) as tail_cursor:
+        _history(harness, mode="tail", cursor=head)
+    assert tail_cursor.value.code == "INVALID_ARGUMENT"
+
+    for mode in ("older", "after"):
+        with pytest.raises(DaemonRequestError) as missing:
+            _history(harness, mode=mode)
+        assert missing.value.code == "INVALID_ARGUMENT"
+
+    with pytest.raises(DaemonRequestError) as malformed:
+        _history(harness, mode="older", cursor="not-a-cursor")
+    assert malformed.value.code == "INVALID_ARGUMENT"
+
+
+def test_v2_cursor_is_bound_to_conversation_and_participant(
+    harness: _HistoryHarness,
+) -> None:
+    _deliver_series(harness, 2)
+    cell = _actor_cell(harness)
+    other_cell = _actor_cell(harness, OTHER_CONVERSATION)
+    cursor = _history(harness, mode="tail", limit=1)["nextOlderCursor"]
+    assert cursor is not None
+
+    with pytest.raises(DaemonRequestError) as wrong_conversation:
+        _history(harness, mode="older", cursor=cursor, cell=other_cell)
+    assert wrong_conversation.value.code == "INVALID_ARGUMENT"
+
+    with pytest.raises(DaemonRequestError) as wrong_participant:
+        harness.app.handle(
+            "conversations.history",
+            {
+                "from": f"user:{OWNER}",
+                "onBehalfOf": harness.reader,
+                "conversationId": cell,
+                "mode": "older",
+                "cursor": cursor,
+            },
+            _trusted_message_origin="ipc",
+        )
+    assert wrong_participant.value.code == "INVALID_ARGUMENT"
+
+    for forged in (
+        _forge_v2(harness.actor, cell, kind="after"),
+        _forge_v2(harness.actor, cell, kind="sideways"),
+        _forge_v2(harness.actor, cell, v=3),
+        _forge_v2(harness.actor, other_cell),
+        _forge_v2(harness.reader, cell),
+        _forge_v2(harness.actor, cell, createdAtMs=0),
+        _forge_v2(harness.actor, cell, messageId=""),
+        _forge_v2(harness.actor, cell, extra="field"),
+    ):
+        with pytest.raises(DaemonRequestError) as refused:
+            _history(harness, mode="older", cursor=forged)
+        assert refused.value.code == "INVALID_ARGUMENT"
+
+
+def test_after_reads_only_newer_rows_and_pages_forward(
+    harness: _HistoryHarness,
+) -> None:
+    _deliver_series(harness, 5)
+
+    v1_page = _history(harness, limit=1)
+    assert _ids(v1_page) == ["m-1"]
+    after = _history(harness, mode="after", cursor=v1_page["nextCursor"], limit=2)
+    assert after["mode"] == "after"
+    assert _ids(after) == ["m-2", "m-3"]
+    assert after["nextOlderCursor"] is None
+    assert _decode(after["headCursor"])["messageId"] == "m-5"
+    assert _decode(after["headCursor"])["kind"] == "after"
+    next_cursor = after["nextCursor"]
+    assert (_decode(next_cursor)["messageId"], _decode(next_cursor)["kind"]) == (
+        "m-3",
+        "after",
+    )
+
+    rest = _history(harness, mode="after", cursor=next_cursor, limit=2)
+    assert _ids(rest) == ["m-4", "m-5"]
+    assert rest["nextCursor"] is None
+    assert _decode(rest["headCursor"])["messageId"] == "m-5"
+
+    at_head = _history(
+        harness, mode="after", cursor=rest["headCursor"], limit=2
+    )
+    assert at_head["entries"] == []
+    assert at_head["nextCursor"] is None
+    assert at_head["nextOlderCursor"] is None
+    assert _decode(at_head["headCursor"])["messageId"] == "m-5"
+
+    before_cursor = _history(harness, mode="tail", limit=2)["nextOlderCursor"]
+    with pytest.raises(DaemonRequestError) as wrong_kind:
+        _history(harness, mode="after", cursor=before_cursor)
+    assert wrong_kind.value.code == "INVALID_ARGUMENT"
+
+    with pytest.raises(DaemonRequestError) as v1_backwards:
+        _history(harness, mode="older", cursor=v1_page["nextCursor"])
+    assert v1_backwards.value.code == "INVALID_ARGUMENT"
+
+
+def test_default_read_keeps_the_v1_cursor(
+    harness: _HistoryHarness,
+) -> None:
+    _deliver_series(harness, 3)
+
+    page = _history(harness, limit=2)
+    assert set(page) == {
+        "ok",
+        "conversationId",
+        "entries",
+        "nextCursor",
+        "legacyConversationId",
+        "recordAvailable",
+    }
+    assert page["conversationId"] == _actor_cell(harness)
+    assert _ids(page) == ["m-1", "m-2"]
+    decoded = _decode(page["nextCursor"])
+    assert decoded["v"] == 1
+    assert set(decoded) == {
+        "v",
+        "conversationId",
+        "participant",
+        "createdAtMs",
+        "messageId",
+    }
+    assert decoded["participant"] == harness.actor
+    assert decoded["conversationId"] == _actor_cell(harness)
+
+    rest = _history(harness, cursor=page["nextCursor"], limit=2)
+    assert _ids(rest) == ["m-3"]
+    assert rest["nextCursor"] is None
+
+
+def test_all_modes_are_scoped_to_the_authenticated_participant(
+    harness: _HistoryHarness,
+) -> None:
+    _deliver_series(harness, 3)
+    _deliver(
+        harness,
+        "m-unrelated",
+        sender=harness.other,
+        recipient=harness.actor,
+        created_at_ms=4000,
+    )
+    unrelated_cell = _cell(harness.actor, harness.other)
+
+    assert _ids(_history(harness, cell=unrelated_cell, mode="tail", limit=10)) == [
+        "m-unrelated"
+    ]
+    assert "m-unrelated" not in _ids(_history(harness, mode="tail", limit=10))
+    assert _history(
+        harness, actor=harness.reader, session=READER_SESSION,
+        cell=unrelated_cell, mode="tail",
+    )["entries"] == []
+
+    reader_tail = _history(
+        harness, actor=harness.reader, session=READER_SESSION, mode="tail", limit=2
+    )
+    assert _ids(reader_tail) == ["m-2", "m-3"]
+    reader_older = _history(
+        harness,
+        actor=harness.reader,
+        session=READER_SESSION,
+        mode="older",
+        cursor=reader_tail["nextOlderCursor"],
+        limit=200,
+    )
+    assert _ids(reader_older) == ["m-1"]
+
+    reader_v1 = _history(
+        harness, actor=harness.reader, session=READER_SESSION, limit=1
+    )
+    reader_after = _history(
+        harness,
+        actor=harness.reader,
+        session=READER_SESSION,
+        mode="after",
+        cursor=reader_v1["nextCursor"],
+        limit=200,
+    )
+    assert _ids(reader_after) == ["m-2", "m-3"]
+    for page in (reader_tail, reader_older, reader_after):
+        assert "m-unrelated" not in _ids(page)
+
+
+def test_system_class_comes_from_daemon_envelope_not_message_text(harness):
+    _deliver(harness, 'workflow-generated', created_at_ms=1000)
+    _deliver(harness, 'ordinary-user', created_at_ms=2000)
+    page = _history(harness, mode='tail')
+    assert [row['messageClass'] for row in page['entries']] == ['system', 'interaction']
+    assert [row['messageClass'] for row in _history(harness)['entries']] == [
+        'system', 'interaction',
+    ]

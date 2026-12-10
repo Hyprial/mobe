@@ -57,13 +57,13 @@ def test_concurrent_rotations_preserve_unrelated_fields_and_routes(store):
     assert len(tuple(path.parent.glob("*.json"))) == 1
 
 
-def test_concurrent_create_only_configurations_have_one_winner(store):
+def test_concurrent_provider_creates_have_one_winner(store):
     _registry, resolver = store
 
     def save(index):
         value = f"synthetic-{index}"
         try:
-            configure(resolver, value=value, create_only=True)
+            resolver.create_user_provider("gateway", {"TOKEN": value})
         except SecretResolutionError as error:
             assert error.category == "exists"
             return None
@@ -74,8 +74,7 @@ def test_concurrent_create_only_configurations_have_one_winner(store):
     assert len(winners) == 1
     path = resolver.mobe_home / "secrets/providers/gateway.json"
     record = json.loads(path.read_bytes())
-    assert record["values"]["TOKEN"] == winners[0]
-    assert record["routes"]["TOKEN"]["endpoint"] == "https://model.example/v1"
+    assert record == {"TOKEN": winners[0]}
 
 
 @pytest.mark.parametrize("parent", ["secrets", "secrets/providers"])
@@ -104,11 +103,11 @@ def test_concurrent_parent_creation_requires_a_private_real_directory(store, mon
 
     monkeypatch.setattr(Path, "mkdir", race)
     if kind == "private":
-        saved = configure(resolver, value="synthetic-key", create_only=True)
-        assert json.loads(saved.read_bytes())["values"]["TOKEN"] == "synthetic-key"
+        saved = resolver.create_user_provider("gateway", {"TOKEN": "synthetic-key"})
+        assert json.loads(saved.read_bytes())["TOKEN"] == "synthetic-key"
     else:
         with pytest.raises(SecretResolutionError) as failure:
-            configure(resolver, value="synthetic-key", create_only=True)
+            resolver.create_user_provider("gateway", {"TOKEN": "synthetic-key"})
         assert failure.value.category == ("unsafe-mode" if kind == "public" else "unsafe-path")
         assert not (target / "gateway.json").exists()
         if kind == "public":
@@ -129,10 +128,8 @@ def test_private_grant_cannot_claim_user_route(store):
     "https://user:password@example.com/v1", "https://example.com/v1?key=secret",
     "http://example.com/v1", "https://example.com/\nkey", "https://example.com/#secret",
 ])
-def test_endpoint_rejects_credential_components_and_insecure_remote(store, endpoint):
-    _registry, resolver = store
+def test_endpoint_rejects_credential_components_and_insecure_remote(endpoint):
+    from mobe.core.domain.cells.kinds.agent.runtime.model_records import ModelServiceRoute
+
     with pytest.raises(ValueError):
-        resolver.configure_model_service("bad", field_name="TOKEN", value="synthetic",
-                                         vendor_id="deepseek", endpoint=endpoint,
-                                         protocol="openai-completions")
-    assert not (resolver.mobe_home / "secrets/providers/bad.json").exists()
+        ModelServiceRoute(endpoint, "openai-completions", "deepseek")
