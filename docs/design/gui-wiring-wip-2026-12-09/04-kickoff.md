@@ -54,18 +54,17 @@
 | SLOT 1 / #1 | GUI01a playwright-cache | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b`（2026-12-09） |
 | SLOT 2 / #2 | GUI02 stable UID | #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` |
 | SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | **MERGED** `a995cddc1152255bf9706ed851dc509d51f45a27` |
-| 队列 #4 | GUI06a legacy 审计 | #554 | **MERGED** `72ef75b824970faa6560898582cf40622a663a31`；范围 A 批准 |
-| 队列 #5 | GUI06b 删除 A | 待开 | 4 个旧 GUI-only；等 #569 合入 dev 且 0.5.6 发布（12-11）后再开 |
-| 队列 #5b | GUI06b org.execute | 待开 | 单独 PR；同样等三个契约 PR + 发布 |
-| 队列 #5c | GUI06b firstRun / 结构原语 / IPC-only | 待开/记录 | firstRun 已批准，等 GUI 合并；结构原语/60 IPC-only 当前保留，仅记录，不本轮删除 |
+| 队列 #4 | GUI06a legacy 审计 | #554 | **MERGED** `72ef75b824970faa6560898582cf40622a663a31` |
+| 队列 #5 | GUI06b 删除 | #589 | **转 t2k2 执行**；10 个方法；本线不再开删除 PR |
 | 队列 #6 | GUI01b contract drift | #579 | **MERGED** `7615e9ab31bd03ede30a2bc6caaa46771d7bcd4a` |
 | 队列 #7 | GUI04a ACC harness | #580 | **MERGED** `7b9fcb908656c2617e0baa8db8403354db554b0d` |
-| 队列 #8 | GUI07 GUI unit CI | 待开 | 等 intg→dev；dev 全量 3086 passed / 2 failed；intg 已含修复 |
+| 队列 #7b | GUI03 TST-4 feed locator | #585 | **MERGED** `4f241cf88e51abb24c5c2ca53833cd68dbb98818` |
+| 队列 #8 | GUI07 GUI unit CI | 待开 | #569 已合并；现在可复跑 GUI unit，清零后加 gate job |
 
 不在队列：
 
-- GUI03（feed locator）、GUI04b（declared-only 实跑）：Allen 明确列给本线，但 dev 上没有页面/测试；等 Allen 定 base/归属。
 - GUI08、GUI09：不在 Allen 清单，已移除。
+- GUI04b 已随 #569 进入 dev，下一步直接做 dev 验收，不再等 base/归属。
 
 ## 4. PR 计划
 
@@ -91,9 +90,9 @@
 | 卡 | 事实 | 需要 Allen 定 |
 |---|---|---|
 | GUI03 feed/通知 locator（TST-4） | `dev` 上没有 `gui/tests/acceptance/feed/`，也没有 `gui/src/features/feed/`；这两样只在 intg（P5 #507）。owner 2026-12-10 确认可做；#585 以 intg 为 base，test-only。 | **MERGED** `4f241cf88e51abb24c5c2ca53833cd68dbb98818`；TST-4 完成。 |
-| GUI04b declared-only 实跑 | `dev` 上没有 feed/notification/avatar/device 等新页面，也没有对应的页面验收；只有 catalog 级声明。 | 同上；如果只是“声明层核对”，可以在 dev 做，但不是页面实跑。 |
+| GUI04b declared-only 实跑 | `dev` 已随 #569 合入新页面和验收；“声明层核对”与页面实跑现在都可以在 dev 做。 | 下一步在 dev 跑 ACC-6 / WIR-3，不再需要 intg base。 |
 
-这两项按“dev 为 base”无法直接开 PR，因此不放进当前 8–10 个 PR。
+GUI03 已由 #585 完成；GUI04b 现在转为 dev 验收任务。
 
 ### 4.3 不属于本线/未分配
 
@@ -124,13 +123,13 @@
 | 卡 | UUID | 当前状态 |
 |---|---|---|
 | GUI00 队列与槽位 | `e0a1f11a-e99e-456e-802e-ddbce9c278ee` | todo（队列规则卡） |
-| GUI01 验收基线 | `424a0e2c-8cac-452c-8960-f749f0456fe9` | doing，SLOT 1（#539 Draft，评审中） |
-| GUI02 1:1 会话 | `604d3f43-358c-49df-a012-80c1e0b38e9b` | doing，SLOT 2（#542 Draft，rerun 排队） |
-| GUI03 feed/通知 | `7a03db7f-0304-492f-b7ec-88f0cd9a551d` | maybe，待 Allen 定 base/归属 |
-| GUI04 ACC/declared-only | `c21ccbde-b96b-416f-87b9-b03478457956` | todo；04a 可做，04b 待 Allen 定 |
-| GUI05 wheel 冒烟 | `8c9f42b5-8ee3-4803-b0c2-86d59e11bce4` | SLOT 3；#552 Draft，实际 wheel PASS，复审中 |
-| GUI06 legacy 方法 | `f0e59e6d-9891-4e41-84cd-f09c0379a42f` | doing，队列 #4；#554 审计 Draft/评审 |
-| GUI07 GUI unit CI | `4d98e84a-cc8a-4124-b1c2-c9e5f6bf4c04` | todo；等 #539/#542/GUI01b + P2 文案 + dev-agent-journey 归属 |
+| GUI01 验收基线 | `424a0e2c-8cac-452c-8960-f749f0456fe9` | done |
+| GUI02 1:1 会话 | `604d3f43-358c-49df-a012-80c1e0b38e9b` | done |
+| GUI03 feed/通知 | `7a03db7f-0304-492f-b7ec-88f0cd9a551d` | done；#585 已合并 |
+| GUI04 ACC/declared-only | `c21ccbde-b96b-416f-87b9-b03478457956` | doing；04a #580 已合并，04b 现在 dev 可做 |
+| GUI05 wheel 冒烟 | `8c9f42b5-8ee3-4803-b0c2-86d59e11bce4` | done |
+| GUI06 legacy 方法 | `f0e59e6d-9891-4e41-84cd-f09c0379a42f` | 审计完成；删除转 #589/t2k2，本线不再开 |
+| GUI07 GUI unit CI | `4d98e84a-cc8a-4124-b1c2-c9e5f6bf4c04` | todo；#569 已合并，下一步复跑 |
 
 ## 7. 当前进度
 
@@ -139,9 +138,11 @@
 | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b` | 已回填 merge SHA；PR 留言/CI/评审均已记录 |
 | #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` | 已回填 merge SHA |
 | #552 | **MERGED** `a995cddc1152255bf9706ed851dc509d51f45a27` | 已回填 merge SHA |
-| #554 | **MERGED** `72ef75b824970faa6560898582cf40622a663a31` | 范围 A 批准；删除 PR 等 #569 合入 dev 且 0.5.6 发布 |
+| #554 | **MERGED** `72ef75b824970faa6560898582cf40622a663a31` | 审计记录；删除转 #589 |
 | #579 | **MERGED** `7615e9ab31bd03ede30a2bc6caaa46771d7bcd4a` | 已回填 merge SHA |
-| #580 | **MERGED** `7b9fcb908656c2617e0baa8db8403354db554b0d` | 04a 完成；04b 等 intg |
+| #580 | **MERGED** `7b9fcb908656c2617e0baa8db8403354db554b0d` | 04a 完成；04b 现在 dev 可做 |
+| #585 | **MERGED** `4f241cf88e51abb24c5c2ca53833cd68dbb98818` | TST-4 完成，已随 #569 进 dev |
+| #589 | OPEN，t2k2 | 外部删除线；本线不重复 |
 | #536 | 本 WIP doc，Draft；static 过，pytest 部分 pending | 本文更新；owner review |
 
 ## 8. 完成定义
@@ -158,29 +159,41 @@
 |---|---|---|---|---|
 | 1 | #580 ACC 04a | dev | 无 | **MERGED** `7b9fcb908656c2617e0baa8db8403354db554b0d` |
 | 2 | TST-4 feed locator 修复 | `intg/gui-rework` | 无 | **MERGED** `4f241cf88e51abb24c5c2ca53833cd68dbb98818` |
-| 3 | WIR-4 删除 A | dev | #569 合入 dev 且 0.5.6 发布 | 只删 4 个旧 GUI-only；org.execute 另开一个 PR |
-| 3b | WIR-4 org.execute | dev | 同 A | alias 单独 PR |
-| 5b | firstRun / 结构原语 / 60 IPC-only | dev | firstRun 等 #569/0.5.6；其余当前保留 | 60 IPC-only 不纳入 WIR-4；结构原语版本稳定后再盘点 |
-| 4 | GUI07 GUI unit CI | dev | #569 合并 + TST-5 | 复跑 GUI unit 清零后改 `gate.yml` |
-| 5 | GUI04b / WIR-3 | dev（最终） | #569 合并 | 先在 intg 跑证据；最终验收在 dev 重跑 |
+| 3 | WIR-4 删除 | #589 | 已转 t2k2 | 本线不再开删除 PR；只记录 |
+| 4 | GUI07 GUI unit CI | dev | #569 已合并 | 复跑 GUI unit 清零后改 `gate.yml` |
+| 5 | GUI04b / WIR-3 | dev | #569 已合并 | 在 dev 跑 ACC-6 / declared-only 页面验收 |
 
-- 04b：要跑就必须基于 intg 的页面；但不建议在 #569 冲突/发版窗口再开 intg 代码 PR。先跑证据，必须进 0.5.6 才开 test-only intg PR，否则等合并后在 dev 开。
-- ACC：可基于 intg 跑早期证据；发版验收必须在 intg→dev 后的 dev head 重跑。
+- 04b：页面已随 #569 进 dev；直接在 dev 做 ACC-6 / declared-only 验收。
+- ACC：最终验收在 dev head 重跑；不再需要 intg base。
 
 
 ## 10. 删除任务拆解（2026-12-10 owner 决定）
 
-owner 2026-12-10 最终口径：删除范围 D1+D2+D3=10（4 个旧 GUI-only + `org.execute` + firstRun 5）；D4=4 另立项；D5/D6 当前保留/记录，**不是本轮删除授权**。除已合并的审计 #554 外均未完成。当前实现拆 D1/D2/D3 三个 PR，范围合计一致；如需合并成一个 PR，再按 owner 指示调整。
+2026-12-10 14:22 owner 决定：删除工作已转给 powerstation 退役删除线 t2k2，草稿 PR #589；**本线不再另开删除 PR**。D1+D2+D3=10 由 #589 第一批执行；D4=4 排第二批；D5/D6 当前保留/记录。
+
+本节保留为记录；不要把“本线未开 PR”误记为“删除未执行”。
 
 | ID | 任务 | 范围 | 状态 | 前置 |
 |---|---|---|---|---|
-| D1 | 旧 GUI-only 删除 | 4 个：`agent.provider.auth.list`、`message.history`、`agent.secret.provider-configure`、`agent.secret.provider-test` | 已批准，未开 PR | #569 合入 dev 且 0.5.6 发布后 |
-| D2 | `org.execute` alias 删除 | 1 个；单独 PR | 已批准，未开 PR | 同 D1 |
-| D3 | `onboarding.firstRun.*` 删除 | 5 个：begin/bind/cancel/confirm/skip；连 daemon handler | 已批准；未开 PR | #569 合并 + 0.5.6 发布后 |
-| D4 | CLI provider-key 退役 | `agent.provider.allow/revoke/status` + `agent.secret.provider-write` | 不进 D1；随 Magpie 退役 | provider-magpie 迁移 |
+| D1 | 旧 GUI-only 删除 | 4 个：`agent.provider.auth.list`、`message.history`、`agent.secret.provider-configure`、`agent.secret.provider-test` | **转 #589** | t2k2 第一批 |
+| D2 | `org.execute` alias 删除 | 1 个 | **转 #589** | t2k2 第一批 |
+| D3 | `onboarding.firstRun.*` 删除 | 5 个：begin/bind/cancel/confirm/skip；连 daemon handler | **转 #589** | t2k2 第一批 |
+| D4 | CLI provider-key 退役 | `agent.provider.allow/revoke/status` + `agent.secret.provider-write` | **转 t2k2 第二批** | provider-magpie 迁移 |
 | D5 | 结构原语/冗余盘点 | 10 个 `orgfs.*` + `adapter.status`、`progress.list` | 记录，当前不删；版本稳定后盘点 | 有 CLI/MCP/OrgFS/worker 消费者；本次无删除授权 |
 | D6 | 60 个 IPC-only 盘点 | 见单独盘点文档 | **保留，不纳入 WIR-4**；清单仅记录 | CLI/daemon/运维入口，无删除理由 |
 
 明确保留、不删：`agent.secret.provider-write`（CLI）、`onboarding.initialize` / `onboarding.device.ensure`（bootstrap）。
 
 完整名单与逐项说明见同目录 [05-retirement-inventory.md](05-retirement-inventory.md)。
+
+
+## 11. 2026-12-10 14:22 状态同步
+
+- `#569`（intg→dev）**MERGED** `4b66b90d70ba2944ddd7ad05e8f8ec17617b5534`。
+- `#547` **MERGED** `2b36943de1819c107f36718fc43943c0f0ffb53b`；`#575` **MERGED** `ca8bef5860f7dc29fadb1281c4419e4eaef9eb9f`。
+- `#585` TST-4 **MERGED** `4f241cf88e51abb24c5c2ca53833cd68dbb98818`，已随 #569 进 dev。
+- 删除工作转 t2k2：**#589** `refactor(request): retire ten legacy request methods`，OPEN，第一批 10 个；本线只记录，不再开删除 PR。第二批旧凭据方法也已批准，排在 #589 后。
+- `#554` 审计文档合入时用的是追加评论前的版本；第 7 节“已决”和 2.1 节“真实缺口”状态未进去；#589 会一并更新。
+- 0.5.5.6 stable：发布线在预演；复用 nightly 构建文件；PyPI 走到审批步骤后需要 owner 在 GitHub 点批准。
+- 其他并行：jjkysy 手上是 `#586`（登录引导）、`#578`（终端查看器上限）、`#347`/`#350`（模型绑定）；不属于本 WIP 的 GUI 接线队列。
+- GUI 接线下一步：GUI07（GUI unit 进 CI）、GUI04b/WIR-3（declared-only 页面验收）。
