@@ -16,6 +16,7 @@ import time
 
 import pytest
 
+from mobe.core.app.application.onboarding.first_login.driver import _device_block
 from mobe.core.app.onboarding.operations import journal
 from mobe.kernel import DaemonRequestError, RequestPortError, ipc_errors
 from tests.daemon.onboarding.first_login.first_login_support import (
@@ -408,3 +409,12 @@ def test_a_gui_initialize_that_wins_leaves_the_driven_run_serving_not_stopped(op
     assert completed == [True]
     assert run.stage == "serving"
     assert run.completion()["failure"] is None
+
+
+def test_bound_user_key_projects_an_empty_code_as_null():
+    block = _device_block(
+        ready=True,
+        record=type("Record", (), {"device_id": "device-0001", "key_generation": 1})(),
+        user_key={"state": "bound", "code": ""},
+    )
+    assert block["userKey"] == {"state": "bound", "code": None}

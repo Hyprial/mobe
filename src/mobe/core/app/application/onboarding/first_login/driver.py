@@ -443,4 +443,7 @@ def _user_key(state: Mapping[str, Any] | None) -> dict[str, Any]:
     if state is None:
         return {"state": "unavailable", "code": ipc_errors.USER_KEY_ABSENT}
     code = state.get("code")
-    return {"state": str(state.get("state")), "code": code if isinstance(code, str) else None}
+    return {
+        "state": str(state.get("state")),
+        "code": code if isinstance(code, str) and code else None,
+    }

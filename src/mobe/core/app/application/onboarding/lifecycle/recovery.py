@@ -555,7 +555,10 @@ def _relogin_device_block(
             "userKey": (
                 {"state": "unavailable", "code": ipc_errors.USER_KEY_ABSENT}
                 if user_key is None
-                else {"state": str(user_key.get("state")), "code": code if isinstance(code, str) else None}
+                else {
+                    "state": str(user_key.get("state")),
+                    "code": code if isinstance(code, str) and code else None,
+                }
             ),
             "error": None,
             "retry": None,
