@@ -106,6 +106,7 @@ export const orgModule = defineRouteModule<OrgPorts>({
   popovers: {
     'org-switcher': ({ shell }) => <OrgSwitcherRoute shell={shell} />,
     'org-dialog': ({ shell }) => <OrgDialogScreen shell={shell} />,
+    'org-request-dialog': ({ shell }) => <OrgDialogScreen shell={shell} initialMode="request" />,
   },
   objectOrgPill: ({ shell, subject }) => <ObjectOrgPillScreen shell={shell} subject={subject} />,
   sidebar: {

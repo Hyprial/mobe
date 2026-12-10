@@ -108,7 +108,7 @@ describe('an unavailable result is one notification and nothing else', () => {
   it('a join refused at dispatch gives the typed link back', async () => {
     const { user } = renderPreview(previewSource('owner', { override: { joinByLink: unavailable } }));
     const dialog = await openJoinOrCreate(user);
-    await user.click(within(dialog).getByRole('tab', { name: '加入' }));
+    await user.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
     await user.type(within(dialog).getByRole('textbox', { name: '邀请码或邀请链接' }), 'mobe://join#v2.example-only');
     await user.click(within(dialog).getByRole('button', { name: '加入组织' }));
 

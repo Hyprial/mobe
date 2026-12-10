@@ -189,7 +189,7 @@ export interface OrgShellOptions {
   readonly hiddenPages?: readonly GuiPage[];
 }
 
-export async function renderOrgShell(port: OrgPortDouble, options: OrgShellOptions = {}) {
+export function mountOrgShell(port: OrgPortDouble, options: OrgShellOptions = {}) {
   probeShell = undefined;
   probeGateway = undefined;
   routeNow = null;
@@ -214,6 +214,11 @@ export async function renderOrgShell(port: OrgPortDouble, options: OrgShellOptio
       <Harness />
     </GuiCapabilitiesProvider>,
   );
+  return view;
+}
+
+export async function renderOrgShell(port: OrgPortDouble, options: OrgShellOptions = {}) {
+  const view = mountOrgShell(port, options);
   await screen.findByRole('heading', { level: 1, name: '探针页' });
   return view;
 }

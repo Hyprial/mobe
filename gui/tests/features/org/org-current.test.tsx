@@ -197,7 +197,7 @@ describe('the shell organisation follows the list', () => {
     act(() => harnessShell().openPopover('org-dialog'));
     const dialog = await screen.findByRole('dialog', { name: '加入或创建组织' });
 
-    fireEvent.click(within(dialog).getByRole('tab', { name: '加入' }));
+    fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
     fireEvent.change(within(dialog).getByLabelText('邀请码或邀请链接'), { target: { value: 'mobe-invite:v2:abc' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '加入组织' }));
 

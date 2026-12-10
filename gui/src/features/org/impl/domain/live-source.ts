@@ -76,6 +76,14 @@
  * - createOrg 带可选 parent 新建子组织；名字规则与根组织相同。
  * - `currentOrgId` 只取 daemon 标记的行，缺省取第一行；指定刷新目标只决定读取哪个组织的明细。
  * - 明细重读与列表刷新共享每个组织的读取代次，过期结果与过期失败都不再生效。
+ *
+ * 决策（组织地址、申请加入与接受申请开关，2026-12-09）
+ * - `org.network` 的 `acceptRequests[org]` 映射到 `OrgDetail.acceptRequests`；
+ *   键缺失或读取失败且无已确认值时保持 `null`（状态未知）。
+ * - `getOrgAddress` / `requestJoin` / `setRequestPolicy` 分别调用 `org.address` /
+ *   `org.request` / `org.request_policy.set`；`DomainError.data` 中的 `requestId` 与
+ *   `retryAfterMs` 透传到失败结果供 `REQUEST_PENDING` 与 `RATE_LIMITED` 展示。
+ * - `setRequestPolicy` 以返回的 `accept` 更新策略；在途明细仍发布，策略字段保留更新后的值。
  */
 import {
   ClientError,
@@ -121,6 +129,11 @@ import {
   type OrgJoinOutcome,
 } from '../api/org-request-api';
 import type { OrgBackendClient } from '../api/backend';
+import {
+  createOrgRequestActions,
+  errorMetadata,
+  readAcceptRequests,
+} from '../request/request-actions';
 
 function roleOf(value: string | null): OrgRole | null {
   return value === 'owner' || value === 'member' ? value : null;
@@ -181,6 +194,7 @@ function failed(error: unknown): OrgFailure {
     message: reasonFor(error),
     ...(code === undefined ? {} : { code }),
     ...(unknown ? { unknown: true as const } : {}),
+    ...errorMetadata(error),
   };
 }
 
@@ -285,6 +299,7 @@ function detailFor(
   nodes: readonly OrgfsNodeView[],
   filesStatus: 'ready' | 'error',
   healthy: boolean,
+  acceptRequests: boolean | null,
 ): OrgDetail {
   const hostStatus = new Map(hosts.map((host) => [host.nodeId, host.status]));
   const rows = network?.directory?.[org] ?? [];
@@ -333,6 +348,7 @@ function detailFor(
     agents: placedAgents,
     machines,
     network: networkViewFor(org, network),
+    acceptRequests,
     spaces: orgSpace === null ? [] : [orgSpace],
     files:
       spaceId === null || filesStatus === 'error'
@@ -360,6 +376,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       const spaceByOrg = new Map<string, string>();
       const agentsByOrg = new Map<string, readonly OrgAgentRecord[] | null>();
       const detailLoadGeneration = new Map<string, symbol>();
+      const confirmedPolicyByOrg = new Map<string, { accept: boolean; write: symbol | undefined }>();
+      type DetailRead = { detail: OrgDetail; policyWrite: symbol | undefined };
 
       function beginDetailRead(orgId: string): symbol {
         const generation = Symbol();
@@ -367,8 +385,18 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         return generation;
       }
 
+      function withConfirmedPolicy(orgId: string, read: DetailRead): OrgDetail {
+        const confirmed = confirmedPolicyByOrg.get(orgId);
+        const write = confirmed?.write;
+        const readValue = read.policyWrite === write ? read.detail.acceptRequests : null;
+        const acceptRequests = readValue ?? confirmed?.accept ?? null;
+        if (acceptRequests !== null) confirmedPolicyByOrg.set(orgId, { accept: acceptRequests, write });
+        return { ...read.detail, acceptRequests };
+      }
+
       /** 当前组织的只读明细；单项失败保持 null/空，由页面显示“状态未确认”。 */
-      async function loadDetail(org: string, agents: readonly OrgAgentRecord[] | null): Promise<OrgDetail> {
+      async function loadDetail(org: string, agents: readonly OrgAgentRecord[] | null): Promise<DetailRead> {
+        const policyWrite = confirmedPolicyByOrg.get(org)?.write;
         const spaceId = spaceByOrg.get(org) ?? null;
         const [networkR, hostsR, spacesR, membersR, statusR, nodesR] =
           await Promise.allSettled([
@@ -381,10 +409,11 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           ]);
         const healthy = statusR.status === 'fulfilled' && statusR.value !== null &&
           spacesR.status === 'fulfilled' && nodesR.status === 'fulfilled';
-        return detailFor(
+        const network = networkR.status === 'fulfilled' ? networkR.value : null;
+        const detail = detailFor(
           org,
           spaceId,
-          networkR.status === 'fulfilled' ? networkR.value : null,
+          network,
           hostsR.status === 'fulfilled' ? hostsR.value.hosts : [],
           spacesR.status === 'fulfilled' ? spacesR.value : [],
           membersR.status === 'fulfilled' ? membersR.value : null,
@@ -392,7 +421,9 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           nodesR.status === 'fulfilled' ? nodesR.value : [],
           nodesR.status === 'fulfilled' ? 'ready' : 'error',
           healthy,
+          readAcceptRequests(org, network),
         );
+        return { detail, policyWrite };
       }
 
       async function refresh(orgId: string | null): Promise<OrgResult> {
@@ -455,7 +486,10 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           for (const id of detailLoadGeneration.keys()) {
             if (!listed.has(id)) detailLoadGeneration.delete(id);
           }
-          let accepted: OrgDetail | null = null;
+          for (const id of confirmedPolicyByOrg.keys()) {
+            if (!listed.has(id)) confirmedPolicyByOrg.delete(id);
+          }
+          let accepted: DetailRead | null = null;
           if (target !== null) {
             const generation = beginDetailRead(target);
             const read = await loadDetail(target, agentsByOrg.get(target) ?? null);
@@ -466,7 +500,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             for (const key of Object.keys(details)) {
               if (!listed.has(key)) delete details[key];
             }
-            if (accepted !== null && target !== null) details[target] = accepted;
+            if (accepted !== null && target !== null) details[target] = withConfirmedPolicy(target, accepted);
             return {
               ...state,
               status: 'ready',
@@ -526,8 +560,29 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         }
       }
 
+      const requestActions = createOrgRequestActions({
+        api,
+        commitPolicy(orgId, accept) {
+          confirmedPolicyByOrg.set(orgId, { accept, write: Symbol() });
+          store.update((state) => {
+            const detail = state.details[orgId];
+            if (!detail) return state;
+            return {
+              ...state,
+              details: { ...state.details, [orgId]: { ...detail, acceptRequests: accept } },
+            };
+          });
+        },
+        failed,
+        unknownOutcome,
+        unknownFailure,
+        refresh,
+        listedOrg,
+      });
+
       return {
         refresh,
+        ...requestActions,
         async loadOrgDetail(orgId) {
           const generation = beginDetailRead(orgId);
           try {
@@ -537,7 +592,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             }
             store.update((state) => ({
               ...state,
-              details: { ...state.details, [orgId]: read },
+              details: { ...state.details, [orgId]: withConfirmedPolicy(orgId, read) },
             }));
             return { kind: 'ok', value: undefined };
           } catch (error) {

@@ -89,10 +89,15 @@ function Body({ controller }: { readonly controller: OrgOverviewController }): R
       );
     case 'empty':
       return (
-        <EmptyState
-          title="先加入或创建一个组织，才能邀请成员"
-          action={controller.onJoinOrCreate ? { label: '加入或创建组织', onClick: controller.onJoinOrCreate } : undefined}
-        />
+        <div className="org-overview__empty">
+          <EmptyState
+            title="先加入或创建一个组织，才能邀请成员"
+            action={controller.onJoinOrCreate ? { label: '加入或创建组织', onClick: controller.onJoinOrCreate } : undefined}
+          />
+          {controller.onRequestJoin ? (
+            <Button variant="secondary" onClick={controller.onRequestJoin}>申请加入组织</Button>
+          ) : null}
+        </div>
       );
     case 'missing':
       return <EmptyState title="这个组织不在你的组织列表里" description="它可能已被删除，或你已离开。" />;
