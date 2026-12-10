@@ -114,7 +114,7 @@ def test_upgrade_restart_failure_is_loud_without_hiding_completed_install(
     payload = json.loads(result.stdout)
     assert payload["ok"] is False
     assert payload["code"] == "UPGRADE_RESTART_FAILED"
-    assert "upgrade completed" in payload["error"]
+    assert "wheel 0.4.0.dev2 installed, but daemon restart failed" in payload["error"]
     assert "fake daemon would not start" in payload["error"]
     assert payload["data"]["upgradeCompleted"] is True
     assert payload["data"]["upgraded"] is True
