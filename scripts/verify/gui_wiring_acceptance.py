@@ -58,7 +58,10 @@ FLOWS = (
         ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "shell/settings.acceptance.mjs")),
         ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "agents/lark-unbind.acceptance.mjs")),
     ), "provider 真实 Magpie 联调未包含，单独 BLOCKED"),
-    Flow("ACC-6", "declared-only 页面不可用", "BLOCKED", "需要新 GUI 页面；dev 上没有 feed/notification/avatar 等新页面"),
+    Flow("ACC-6", "declared-only 页面不可用（全部 33 项）", "BLOCKED", "动态与通知 13 项运行 ACC-6-feed，其余 20 项由 GUI15 验收"),
+    Flow("ACC-6-feed", "动态与通知 13 项不可用能力", "RUNNABLE", "", (
+        ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "feed/feed-unavailable.acceptance.mjs")),
+    )),
 )
 
 

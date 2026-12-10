@@ -19,8 +19,7 @@
  * - Share copies with clipboard permission granted and reads the clipboard back. The refused leg revokes the
  *   permission; when the headless browser still allows the write, the leg reports which way it went instead of
  *   faking a refusal.
- * - Landing on a share link is not driven here: no product control navigates with `shareLink` until P1's
- *   message reference opens it, so that leg reports NOT_RUN and the controller tests cover its outcomes.
+ * - Pasting a whole feed reference into the sidebar search opens its post through the shared feed route.
  * - Screenshots go to MOBE_FEED_EVIDENCE_DIR when it is set.
  * - TST-4 (2026-12-10): the device page keeps a hidden shell 「返回」 next to its
  *   visible 「返回设备页」. `toSidebar` waits for the visible `.ui-shell-back` to
@@ -228,6 +227,21 @@ async function runViewport(page, context, origin, requests, viewport) {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.reload({ waitUntil: 'networkidle' });
   await page.locator(CONNECTED_READY).waitFor();
+  await toSidebar(page);
+  await sidebar(page).getByRole('button', { name: '搜索', exact: true }).click();
+  const search = page.getByRole('searchbox', { name: '搜索对话', exact: true });
+  await search.focus();
+  const resolved = page.waitForResponse(response => response.url() === origin + '/daemon/request/feed.ref.resolve');
+  await search.evaluate((input, ref) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', ref);
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  }, RELEASE_REF);
+  const resolution = await resolved;
+  assert.equal(resolution.status(), 200);
+  assert.equal((await resolution.json()).result.postId, RELEASE);
+  assert.deepEqual(requests.of('feed.ref.resolve').at(-1), { ref: RELEASE_REF });
+  await feedPage(page).locator(`[data-post-id="${RELEASE}"].feed-card--target`).waitFor();
   const feed = await feedFlows(page, requests, viewport.name);
   const notifications = await notificationFlows(page, viewport.name);
   const share = await shareFlows(page, context, origin, viewport.name);
@@ -260,7 +274,6 @@ test('actual CLI Contract Mock feed and notifications at 1440 and 390', { timeou
     recordNotRun('actual-cli feed-mock', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
     return;
   }
-  recordNotRun('actual-cli feed-mock share-link landing', 'no product control navigates with shareLink before P1');
   await withRoot('mobe-gui-feed-mock-', async (root) => {
     let gui = null;
     try {
