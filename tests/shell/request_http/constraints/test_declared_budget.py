@@ -19,6 +19,8 @@ from tests.shell.request_http.test_server import _config, _entries, _fake
 
 _JOINED = {"org": "group-test", "spaceId": "space-test",
            "steps": [{"kind": "join-org", "ok": True, "detail": "joined"}]}
+_LOGGED_OUT = {"ok": True, "operationId": "operation-0001", "receiptId": "receipt-0001", "state": "completed",
+               "loggedOut": True, "removed": [], "issuerRevocation": "revoked", "nextAction": "login"}
 
 
 def _observe(entries, method):
@@ -29,7 +31,7 @@ def _observe(entries, method):
         if name != method:
             return handshake(name, params, **kwargs)
         observed.append(kwargs["timeout"])
-        return _JOINED
+        return _LOGGED_OUT if method == "auth.logout" else _JOINED
 
     return request, observed
 
@@ -74,7 +76,16 @@ def test_the_declared_deadline_is_taken_as_declared_within_the_range(tmp_path, m
         assert result.status == 200 and observed == [expected]
 
 
-def test_an_undeclared_method_keeps_the_carrier_default_and_its_digest_fields(tmp_path, monkeypatch):
+def test_logout_is_called_with_the_deadline_its_real_declaration_carries(tmp_path, monkeypatch):
+    result, observed, server = _invoke(
+        tmp_path, monkeypatch, _entries(), "auth.logout", {"confirm": True, "operationKey": "opkey-0123456789abcdef"}
+    )
+    assert result.status == 200, result.payload
+    assert observed == [43.0]
+    assert server._view.routes["auth.logout"].public_json()["timeoutSeconds"] == 45
+
+
+def test_an_undeclared_method_keeps_the_carrier_default_and_its_digest_fields():
     entries = _entries()
     plain = [entry for entry in entries if entry["httpExposed"] and "timeoutSeconds" not in entry]
     assert plain
@@ -82,6 +93,15 @@ def test_an_undeclared_method_keeps_the_carrier_default_and_its_digest_fields(tm
     assert all("timeoutSeconds" not in method for method in document["methods"])
     declared = [entry for entry in entries if entry["name"] == "org.join"]
     assert declaration_document(declared)["methods"][0]["timeoutSeconds"] == 60
+
+
+def test_exactly_three_methods_declare_a_deadline():
+    declared = {
+        method["name"]: method["timeoutSeconds"]
+        for method in declaration_document(_entries())["methods"]
+        if "timeoutSeconds" in method
+    }
+    assert declared == {"auth.logout": 45, "org.join": 60, "org.request": 60}
 
 
 @pytest.mark.parametrize("value", [0, 121, 1.5, "60", True, None])

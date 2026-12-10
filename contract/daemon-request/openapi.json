@@ -26994,7 +26994,8 @@
             }
           ]
         },
-        "x-mobe-retry": "never"
+        "x-mobe-retry": "never",
+        "x-mobe-timeout-seconds": 45
       }
     },
     "/daemon/request/auth.operation.cancel": {
@@ -119921,6 +119922,7 @@
         "type": "object"
       },
       "retry": "never",
+      "timeoutSeconds": 45,
       "x-mobe-examples": [
         {
           "description": "logout accepted",

@@ -30291,7 +30291,8 @@
     ],
     "type": "object"
    },
-   "retry": "never"
+   "retry": "never",
+   "timeoutSeconds": 45
   },
   {
    "audience": [
