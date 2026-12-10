@@ -39,9 +39,15 @@ def _challenge_text(value: object) -> bool:
     """Validate the issuer's newline-separated challenge text.
 
     The issuer joins the version and five fields with newlines (see
-    ``challengeText`` in the issuer repository). This client signs the text
-    verbatim and never parses it, so newlines are allowed while every other
-    control character is refused.
+    ``challengeText`` in the issuer repository); this client signs the text
+    verbatim and never parses it. The accepted rule is ``char == "\n"`` or
+    ``char.isprintable()``. That is deliberately stricter than the issuer's
+    ``isSafeText``: it also rejects DEL/C1, separators, format characters,
+    private-use and unassigned characters. This is safe for today's format
+    because the client-controlled ``deviceUid`` is a 32-character lowercase
+    hexadecimal UUID4 and the other fields are the issuer's base64/base64url,
+    UUID and constant values. Re-evaluate this rule if any field's character
+    set is widened beyond ASCII.
     """
     return (
         isinstance(value, str)
