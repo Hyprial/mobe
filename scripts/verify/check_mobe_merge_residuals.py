@@ -63,6 +63,14 @@ Decision record (owner Allen, 2026-12-03, scripts/rename/README.md, deliverable 
   (fixed organization name and path prefix, no wildcard; comments, non-import
   code, other paths, lowercase organization spelling, and non-``.go`` files
   still fail). Existing ``.go`` allowlist counts are shrunk accordingly.
+- Per the 2026-12-10 coordinator ruling under the same 2026-12-05 owner policy
+  (the gate retires product names, not the company name), exempt the exact
+  public download host ``dl.<company>.com``: the install scripts install from it
+  and, from 0.5.6, upgrades read the same channel. The host is matched exactly
+  and in lower case, with strict boundaries on both sides; a longer host
+  (``dl.<company>.com.evil``, ``xdl.<company>.com``), any other subdomain of the
+  company domain and the bare spelling still fail. Allowlist rows that only
+  held this host are removed in the same change.
 - Binary is whatever holds a NUL byte and is skipped, counted, and never
   matched; any other file must decode as UTF-8, or the gate fails. A file it
   cannot read is not a file it has checked.
@@ -109,6 +117,9 @@ _ORGANIZATION_SHARED_SECRET = re.compile(
     rf"(?<!\w){re.escape(_STEM.upper())}_DEEPSEEK_API_KEY(?!\w)"
 )
 _ISSUER_DEVICE_CLIENT = re.compile(rf"(?<![\w.-]){re.escape(_STEM)}-cli(?![\w.-])")
+_PUBLIC_DOWNLOAD_HOST = re.compile(
+    rf"(?<![\w.-])dl\.(?P<name>{re.escape(_STEM)})\.com(?![\w-]|\.[\w-])"
+)
 _SKILLS_ADD_REPOSITORY = re.compile(
     rf"(?m)^[ \t]*npx[ \t]+skills[ \t]+add[ \t]+(?P<quote>['\"]?)"
     rf"(?P<repo>{re.escape(_STEM.capitalize())}/mobe)(?P=quote)(?=[ \t]|\r?$)"
@@ -531,6 +542,7 @@ def scan(
         released = allowlist["released"].get(relative, {})
         exempt = _is_lock(relative)
         skills_repositories = {match.start("repo") for match in _SKILLS_ADD_REPOSITORY.finditer(text)}
+        download_hosts = {match.start("name") for match in _PUBLIC_DOWNLOAD_HOST.finditer(text)}
         go_sidecar_imports = (
             _go_sidecar_import_org_positions(text) if relative.endswith(".go") else set()
         )
@@ -553,6 +565,7 @@ def scan(
                 is_organization_shared_secret_at(text, match.start())
                 or _ISSUER_DEVICE_CLIENT.match(text, match.start())
                 or match.start() in skills_repositories
+                or match.start() in download_hosts
                 or match.start() in go_sidecar_imports
             ):
                 continue

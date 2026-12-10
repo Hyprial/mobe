@@ -100,7 +100,7 @@
           "company_domain",
           "glossary_company_entry"
         ],
-        "count": 2
+        "count": 1
       }
     },
     "LICENSE": {
@@ -130,7 +130,7 @@
         "categories": [
           "company_domain"
         ],
-        "count": 9
+        "count": 5
       }
     },
     "ROADMAP.md": {
@@ -818,7 +818,7 @@
           "company_domain",
           "forgejo_hosts"
         ],
-        "count": 4
+        "count": 3
       }
     },
     "docs/design/design-user-proxy-harness.md": {
@@ -1535,13 +1535,6 @@
           "github_org"
         ],
         "count": 2
-      },
-      "hyprial": {
-        "categories": [
-          "company_domain",
-          "forgejo_hosts"
-        ],
-        "count": 4
       }
     },
     "docs/i18n/README.zh-CN.md": {
@@ -1563,7 +1556,7 @@
         "categories": [
           "company_domain"
         ],
-        "count": 9
+        "count": 6
       }
     },
     "docs/reference/ci-native-conformance-routing.md": {
@@ -1621,37 +1614,13 @@
         "count": 1
       }
     },
-    "edge/mobe-dl/README.md": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 4
-      }
-    },
-    "edge/mobe-dl/src/index.ts": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
-    "edge/mobe-dl/test/index.test.ts": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 23
-      }
-    },
     "edge/mobe-dl/wrangler.toml": {
       "hyprial": {
         "categories": [
           "company_domain",
           "deployed_infrastructure"
         ],
-        "count": 4
+        "count": 2
       }
     },
     "gui/docs/org/prd.zh-CN.md": {
@@ -1676,22 +1645,6 @@
           "company_domain"
         ],
         "count": 3
-      }
-    },
-    "install.ps1": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
-    "install.sh": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
       }
     },
     "packaging/clients/README.md": {
@@ -1803,14 +1756,6 @@
           "company_domain"
         ],
         "count": 2
-      }
-    },
-    "scripts/ci/r2_upload.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
       }
     },
     "scripts/ops/README.md": {
@@ -2665,7 +2610,7 @@
         "categories": [
           "company_domain"
         ],
-        "count": 5
+        "count": 2
       }
     },
     "tests/tooling/ops/macos/test_macos_native_actor.py": {
@@ -2712,22 +2657,6 @@
           "forgejo_hosts"
         ],
         "count": 6
-      }
-    },
-    "tests/tooling/release/install/test_installers.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
-    "tests/tooling/release/install/test_transport.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
       }
     },
     "tests/tooling/release/install/test_wheels.py": {
