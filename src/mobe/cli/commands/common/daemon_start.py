@@ -326,13 +326,6 @@ def _launch_process_error(
     return error
 
 
-def scheduler_child_markers() -> tuple[str, str]:
-    """Environment keys that belong to the scheduler child, not its successors."""
-    from mobe.daemon import AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV
-
-    return AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV
-
-
 def _daemon_autostart_disabled() -> bool:
     return os.environ.get("MOBE_DAEMON_AUTOSTART") == "0"
 
@@ -665,8 +658,13 @@ def _launch_daemon_process_locked(
             # These markers select the scheduler child path only.  A restarted
             # daemon inherits every operator variable (especially PATH), but
             # must not mistake itself for the one-shot updater child.
-            for marker in scheduler_child_markers():
-                environment.pop(marker, None)
+            from mobe.daemon import (
+                AUTOUPDATE_CHILD_ENV,
+                AUTOUPDATE_TRIGGER_ENV,
+            )
+
+            environment.pop(AUTOUPDATE_CHILD_ENV, None)
+            environment.pop(AUTOUPDATE_TRIGGER_ENV, None)
             set_launch_generation(environment, expected_identity_generation)
             # This launch's identity for the readiness fence, on every
             # platform: ``Popen.pid`` is not the daemon's pid behind a venv /

@@ -11,7 +11,6 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
-from mobe.daemon import AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV
 from mobe.kernel import ipc_errors
 
 import mobe.core.app.updates as updates
@@ -275,8 +274,10 @@ def test_autoupdate_run_restarts_onto_the_install_when_idle(
         },
     )
 
-    def when_idle(*, drop_env: tuple[str, ...]) -> dict[str, object]:
-        assert drop_env == (AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV)
+    monkeypatch.setattr(updates, "spawn_pending_restart", lambda state: 4321)
+
+    def when_idle(spawn_apply) -> dict[str, object]:
+        assert spawn_apply() == 4321
         order.append("restart")
         assert _last_run(tmp_path)["upgraded"] is True
         return {"scheduled": True, "pid": 4321, "via": "mobe daemon upgrade apply"}

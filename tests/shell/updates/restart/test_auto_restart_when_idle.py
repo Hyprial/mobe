@@ -18,6 +18,8 @@ from typing import Any
 
 import pytest
 
+from mobe.core.app.updates import installation
+
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 from mobe.cli.commands.upgrade import auto_restart
@@ -25,9 +27,6 @@ from mobe.daemon import AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV
 from mobe.kernel import ipc_errors
 import mobe.cli.commands.common.pending_restart as _pending_module
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
-
-_MARKERS = (AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV)
-
 
 def _row(name: str, *, open_turn: int | None = None, pending: int = 0) -> dict[str, Any]:
     return {
@@ -106,16 +105,9 @@ def _answer_top(monkeypatch: pytest.MonkeyPatch, answer: object) -> list[tuple[s
     return calls
 
 
-def _record_spawn(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    spawned: list[str] = []
-
-    def spawn(*, drop_env: tuple[str, ...]) -> int:
-        assert drop_env == _MARKERS
-        spawned.append("apply")
-        return 4321
-
-    monkeypatch.setattr(auto_restart, "_spawn_detached_apply", spawn)
-    return spawned
+def _record_spawn(spawned: list[str]) -> int:
+    spawned.append("apply")
+    return 4321
 
 
 def test_nothing_pending_schedules_nothing_and_asks_nobody(
@@ -123,9 +115,9 @@ def test_nothing_pending_schedules_nothing_and_asks_nobody(
 ) -> None:
     monkeypatch.setattr(_cli_get_services(), "_state_dir", lambda: tmp_path / "state")
     calls = _answer_top(monkeypatch, _snapshot())
-    spawned = _record_spawn(monkeypatch)
+    spawned = []
 
-    assert auto_restart.apply_pending_restart_when_idle(drop_env=_MARKERS) == {
+    assert auto_restart.apply_pending_restart_when_idle(lambda: _record_spawn(spawned)) == {
         "scheduled": False,
         "reason": "no pending restart",
     }
@@ -138,9 +130,9 @@ def test_an_idle_daemon_starts_the_apply(
 ) -> None:
     _with_pending(monkeypatch, tmp_path)
     calls = _answer_top(monkeypatch, _snapshot(_row("a"), _row("b")))
-    spawned = _record_spawn(monkeypatch)
+    spawned = []
 
-    result = auto_restart.apply_pending_restart_when_idle(drop_env=_MARKERS)
+    result = auto_restart.apply_pending_restart_when_idle(lambda: _record_spawn(spawned))
 
     assert result == {"scheduled": True, "pid": 4321, "via": "mobe daemon upgrade apply"}
     assert spawned == ["apply"]
@@ -161,9 +153,9 @@ def test_a_working_agent_keeps_the_restart_pending(
 ) -> None:
     _with_pending(monkeypatch, tmp_path)
     _answer_top(monkeypatch, _snapshot(*rows))
-    spawned = _record_spawn(monkeypatch)
+    spawned = []
 
-    result = auto_restart.apply_pending_restart_when_idle(drop_env=_MARKERS)
+    result = auto_restart.apply_pending_restart_when_idle(lambda: _record_spawn(spawned))
 
     assert result["scheduled"] is False
     assert "the restart stays pending" in result["reason"]
@@ -175,9 +167,9 @@ def test_a_working_agent_keeps_the_restart_pending(
 def test_the_busy_list_is_capped(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _with_pending(monkeypatch, tmp_path)
     _answer_top(monkeypatch, _snapshot(*(_row(f"a{i}", pending=1) for i in range(30))))
-    _record_spawn(monkeypatch)
+    spawned = []
 
-    result = auto_restart.apply_pending_restart_when_idle(drop_env=_MARKERS)
+    result = auto_restart.apply_pending_restart_when_idle(lambda: _record_spawn(spawned))
 
     assert result["reason"].startswith("30 agent(s)")
     assert len(result["busy"]) == 20
@@ -197,9 +189,9 @@ def test_unreadable_activity_keeps_the_restart_pending(
 ) -> None:
     _with_pending(monkeypatch, tmp_path)
     _answer_top(monkeypatch, answer)
-    spawned = _record_spawn(monkeypatch)
+    spawned = []
 
-    result = auto_restart.apply_pending_restart_when_idle(drop_env=_MARKERS)
+    result = auto_restart.apply_pending_restart_when_idle(lambda: _record_spawn(spawned))
 
     assert result["scheduled"] is False
     assert result["reason"].startswith("agent activity unreadable")
@@ -212,12 +204,10 @@ def test_a_failed_spawn_is_reported_not_raised(
     _with_pending(monkeypatch, tmp_path)
     _answer_top(monkeypatch, _snapshot())
 
-    def refuse(*, drop_env: tuple[str, ...]) -> int:
+    def refuse() -> int:
         raise OSError("fork refused")
 
-    monkeypatch.setattr(auto_restart, "_spawn_detached_apply", refuse)
-
-    result = auto_restart.apply_pending_restart_when_idle(drop_env=_MARKERS)
+    result = auto_restart.apply_pending_restart_when_idle(refuse)
 
     assert result == {"scheduled": False, "reason": "could not start the restart: fork refused"}
 
@@ -241,9 +231,9 @@ def test_the_apply_runs_detached_without_the_child_markers(
             seen["argv"] = argv
             seen["kwargs"] = kwargs
 
-    monkeypatch.setattr(auto_restart.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(subprocess, "Popen", FakePopen)
 
-    assert auto_restart._spawn_detached_apply(drop_env=_MARKERS) == 5150
+    assert installation.spawn_pending_restart(state) == 5150
 
     assert seen["argv"] == [
         sys.executable, "-m", "mobe.cli", "daemon", "upgrade", "apply", "--json"
@@ -254,5 +244,5 @@ def test_the_apply_runs_detached_without_the_child_markers(
     assert kwargs["stderr"] is subprocess.STDOUT
     assert AUTOUPDATE_CHILD_ENV not in kwargs["env"]
     assert AUTOUPDATE_TRIGGER_ENV not in kwargs["env"]
-    log = state / auto_restart.APPLY_LOG_FILENAME
+    log = state / installation.APPLY_LOG_FILENAME
     assert stat.S_IMODE(log.stat().st_mode) == 0o600

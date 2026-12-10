@@ -6,7 +6,6 @@ from __future__ import annotations
 from mobe.cli.output import CliResult
 
 from mobe.cli.commands.common.services import get_services
-from mobe.cli.commands.common.daemon_start import scheduler_child_markers
 from pathlib import Path
 
 from datetime import datetime
@@ -468,7 +467,7 @@ def autoupdate_run(
         record["upgradeSteps"] = _run_upgrade_steps(services)
         write_last_run(services._state_dir(), record)
         record["autoRestart"] = apply_pending_restart_when_idle(
-            drop_env=scheduler_child_markers()
+            lambda: updates.spawn_pending_restart(services._state_dir())
         )
         write_last_run(services._state_dir(), record)
         return record

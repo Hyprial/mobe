@@ -41,6 +41,7 @@ from .installation import (  # noqa: F401
     locate_uv,
     read_installation,
     resolve_uv_tool_dir,
+    spawn_pending_restart,
     uv_tool_dir_guard,
     write_auto_upgrade,
 )

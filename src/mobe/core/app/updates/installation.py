@@ -316,3 +316,28 @@ def uv_tool_dir_guard(
         "toolDirSource": resolution["toolDirSource"],
         "sysPrefix": prefix,
     }
+
+
+APPLY_LOG_FILENAME = "autoupdate-apply.log"
+
+
+def spawn_pending_restart(state_dir: Path) -> int:
+    """Launch the installed CLI to apply a scheduler restart outside its parent session."""
+    from ..autoupdate import AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV
+    from mobe.kernel import harden_private_path, spawn_detached_daemon
+
+    environment = dict(os.environ)
+    for name in (AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV):
+        environment.pop(name, None)
+    state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    log_path = state_dir / APPLY_LOG_FILENAME
+    with log_path.open("a", encoding="utf-8") as stream:
+        harden_private_path(log_path, mode=0o600)
+        process = spawn_detached_daemon(
+            [sys.executable, "-m", "mobe.cli", "daemon", "upgrade", "apply", "--json"],
+            stdin=subprocess.DEVNULL,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            env=environment,
+        )
+    return process.pid

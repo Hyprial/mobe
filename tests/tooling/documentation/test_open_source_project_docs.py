@@ -104,8 +104,8 @@ def test_operator_details_are_preserved_in_the_linked_runbook() -> None:
     for heading in (
         "首次启动:放行 macOS 防火墙",
         "意外发现旧 TS 安装时：先删除旧版，再安装",
-        "tag-only 升级与排序规则",
-        "自动更新 loop(每天两次，按轨道或最新 tag)",
+        "升级与轨道（2026-12-10 起）",
+        "自动更新(每天两次，按安装轨道)",
         # 3d4ffa91 (2026-10-04) aligned the guide with Tailcat: the first two
         # were renamed, and the tsnet join section ("入网(mobe login
         # U3b:网络段)") was retired with tsnet itself -- its successor is

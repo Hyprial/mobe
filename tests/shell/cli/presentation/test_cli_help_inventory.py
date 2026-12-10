@@ -497,19 +497,20 @@ def test_mutually_exclusive_batch_cursors_fail_before_any_daemon_request() -> No
         message_batch(source="probe", cursor="before", after_cursor="after", json_output=True)
 
 
-def test_upgrade_help_hides_one_shot_source_options() -> None:
-    """R5 hides the internal one-shot source flags from help; they stay usable."""
+def test_upgrade_removes_git_source_options() -> None:
+    """The script track replaces all one-shot Git source options."""
 
     result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "--help"])
 
     assert result.exit_code == 0
     assert "--source" not in result.output
     assert "--ref" not in result.output
-    # Hiding is a help change, not a deletion: the option objects still parse.
+    assert "--tag" not in result.output
     upgrade_group = get_command(_cli_root_app).commands["daemon"].commands["upgrade"]
     option_names = {
         option
         for param in upgrade_group.params
         for option in getattr(param, "opts", ())
     }
-    assert {"--source", "--ref"} <= option_names
+    assert {"--source", "--ref", "--tag"}.isdisjoint(option_names)
+    assert "--allow-downgrade" in option_names
