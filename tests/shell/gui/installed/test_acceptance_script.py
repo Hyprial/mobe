@@ -26,10 +26,21 @@ def _args(tmp_path: Path, **overrides: object) -> argparse.Namespace:
     return argparse.Namespace(**values)
 
 
-def test_landing_page_accepts_start_chat_and_first_run() -> None:
-    assert '[data-page="start"]' in acceptance.LANDING_PAGE
-    assert '[data-page="chat"]' in acceptance.LANDING_PAGE
-    assert '[data-page="first-run"]' in acceptance.LANDING_PAGE
+GUI_SOURCE = Path(__file__).resolve().parents[4] / "gui" / "src"
+
+
+def test_landing_page_is_the_signed_in_chat_view_only() -> None:
+    assert acceptance.LANDING_PAGE == 'section.chat-view[data-page="chat"]'
+    assert "start" not in acceptance.LANDING_PAGE
+    assert "first-run" not in acceptance.LANDING_PAGE
+
+
+def test_landing_page_selector_matches_the_chat_view_and_not_the_signed_out_page() -> None:
+    chat_view = (GUI_SOURCE / "features" / "chat" / "impl" / "ChatView.tsx").read_text(encoding="utf-8")
+    signed_out = (GUI_SOURCE / "app" / "LoginRequiredPage.tsx").read_text(encoding="utf-8")
+    assert '<section className="chat-view" data-page="chat"' in chat_view
+    assert "data-page={page}" in signed_out
+    assert "chat-view" not in signed_out
 
 
 class _Handle:

@@ -283,7 +283,7 @@ func TestRemoteControlBootstrapInviteAndTransportBinding(t *testing.T) {
 	var created struct {
 		Invite InviteV3 `json:"invite"`
 	}
-	json.Unmarshal(invoke(t, authority, "invite-create", CreateParams{"invite", "tn", "tn", time.Now().Add(time.Hour - time.Second).UnixMilli()}), &created)
+	json.Unmarshal(invoke(t, authority, "invite-create", CreateParams{OperationID: "invite", TailnetID: "tn", SpaceID: "tn", ExpiresAtMs: time.Now().Add(time.Hour - time.Second).UnixMilli()}), &created)
 	c := identity("c")
 	wrongResp := sendControlRedeem(t, authority, c, "wrong-peer", RedeemParams{OperationID: "redeem", Invite: created.Invite, ClientPublicByServer: map[string]string{a.ServerPublic: key.NewNode().Public().String()}})
 	if wrongResp.Event != "error" || wrongResp.Code != "MEMBER_CONFLICT" {
@@ -308,7 +308,7 @@ func TestRedeemedInviteCannotRenewRevokedMember(t *testing.T) {
 	var out struct {
 		Invite InviteV3 `json:"invite"`
 	}
-	json.Unmarshal(invoke(t, m, "invite-create", CreateParams{"invite", "tn", "tn", time.Now().Add(time.Minute).UnixMilli()}), &out)
+	json.Unmarshal(invoke(t, m, "invite-create", CreateParams{OperationID: "invite", TailnetID: "tn", SpaceID: "tn", ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()}), &out)
 	derived := key.NewNode().Public().String()
 	if resp := sendControlRedeem(t, m, b, derived, RedeemParams{"redeem", out.Invite, map[string]string{a.ServerPublic: derived}}); resp.Event != "membership-result" {
 		t.Fatal(resp)

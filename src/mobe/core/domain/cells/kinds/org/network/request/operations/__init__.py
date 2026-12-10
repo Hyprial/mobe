@@ -1,0 +1,100 @@
+"""Daemon-bound org mailbox operations used by the onboarding composition root."""
+
+from pathlib import Path
+from typing import Any
+
+from mobe.kernel import DaemonRequestError, ipc_errors
+from ..address import validate_org_name
+from ..issuer import build_org_credential_issuer
+from ..policy import (
+    execute_mailbox_close, execute_mailbox_create, notify_request_policy_enabled, org_address,
+    policy_operation_lock,
+)
+
+
+def _require_exact_params(params: Any, expected: frozenset[str], method: str) -> dict[str, Any]:
+    if not isinstance(params, dict) or set(params) != expected:
+        raise DaemonRequestError(
+            ipc_errors.INVALID_ARGUMENT,
+            f"{method} expects exact fields {sorted(expected)}",
+        )
+    return params
+
+
+def _text_param(params: dict[str, Any], label: str) -> str:
+    value = params.get(label)
+    if not isinstance(value, str) or not value:
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, f"{label} must be a non-empty string")
+    return value
+
+
+def _bool_param(params: dict[str, Any], label: str) -> bool:
+    value = params.get(label)
+    if type(value) is not bool:
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, f"{label} must be a boolean")
+    return value
+
+
+def ipc_org_address(app: Any, params: Any) -> dict[str, Any]:
+    """``org.address``: read-only shareable address for ``params.org``."""
+    from ... import ipc
+
+    body = _require_exact_params(params, frozenset({"org"}), "org.address")
+    org = _text_param(body, "org")
+    try:
+        return org_address(ipc._request_service(app), org)
+    except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
+        raise ipc._translate(error) from error
+
+
+def ipc_org_request_policy_set(app: Any, params: Any) -> dict[str, Any]:
+    """``org.request_policy.set``: serialized toggle with sidecar and port I/O outside actor turns."""
+    from ... import ipc
+
+    body = _require_exact_params(params, frozenset({"org", "accept"}), "org.request_policy.set")
+    org = _text_param(body, "org")
+    accept = _bool_param(body, "accept")
+    actors = ipc._org_actors(app)
+    try:
+        validate_org_name(org)
+        service = ipc._request_service(app)
+        lock_home = Path(getattr(app, "mobe_home", None) or service._home)
+        with policy_operation_lock(lock_home, org):
+            with actors.use_org(org) as actor:
+                plan = actor.org_request_policy_prepare(accept)
+            if accept:
+                issuer, mailbox_id = execute_mailbox_create(service, plan)
+                with actors.use_org(org) as actor:
+                    result = actor.org_request_policy_commit(
+                        True, issuer=issuer, mailbox_id=mailbox_id
+                    )
+                notify_request_policy_enabled(service, plan.org, plan.space_id)
+                return result
+            execute_mailbox_close(service, plan)
+            with actors.use_org(org) as actor:
+                return actor.org_request_policy_commit(False)
+    except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
+        raise ipc._translate(error) from error
+    except Exception as error:  # noqa: BLE001
+        raise ipc._translate(error) from error
+    finally:
+        actors.prune_if_unowned(org)
+
+
+def join_approved_request(app: Any, link: str) -> dict:
+    """Join through an approved BetterAuth mailbox reply, as ``org.join`` does."""
+
+    from ... import ipc
+
+    return ipc.ipc_org_join(app, {"link": link})
+
+
+def org_credential_issuer_for_app(app: Any):
+    """The authority-side credential issuer bound to this daemon's org network service."""
+
+    from ... import ipc
+
+    return build_org_credential_issuer(app, service_factory=lambda: ipc._request_service(app))
+
+
+__all__ = ["ipc_org_address", "ipc_org_request_policy_set", "join_approved_request", "org_credential_issuer_for_app"]

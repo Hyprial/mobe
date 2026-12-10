@@ -556,6 +556,12 @@ func (m *Manager) serveInviteRedeem(ctx context.Context, r Request, peer string)
 			m.mu.Unlock()
 			return nil, fail("MEMBER_CONFLICT")
 		}
+		if invite.BoundClientPublic != "" || invite.BoundOwner != "" || invite.BoundSubject != "" {
+			if invite.BoundClientPublic == "" || invite.BoundOwner == "" || invite.BoundSubject == "" || peer == "" || peer != invite.BoundClientPublic || s.Owner != invite.BoundOwner {
+				m.mu.Unlock()
+				return nil, fail("INVITE_INVALID")
+			}
+		}
 
 		switch invite.State {
 		case "redeemed":

@@ -1,0 +1,435 @@
+# Decision record (P2 BetterAuth authority CredentialIssuerPort, 2026-12-09):
+# - Reuses P1 org.invite workflow (default_bootstrap, bootstrap_yaml,
+#   InviteLink, encode_invite, store_org_invite), authorization
+#   (ACTION_INVITE / RESOURCE_ORG_MEMBERS), deleted/unbound/sub-org parent
+#   checks, and <=3600s inner/outer TTL cap.
+# - Outer token, digest, and timestamps are persisted privately under
+#   <MOBE_HOME>/state/org/request-mailbox/issuances/ keyed by deterministic
+#   operationId before sidecar create_bound_invite so retries (including crash
+#   after OrgFS store_org_invite but before mailbox_seal) reuse the exact same
+#   outer token/digest and inner InviteV3 without emitting duplicate invites.
+# - Enforces dual-field identity separation: preferred_username is passed
+#   as P1 bound_owner and envelope owner; verified_sub is passed as
+#   bound_subject and envelope uid.  Output is strictly IssuedCredentialReply;
+#   tokens, invite links, addresses, and ciphertexts are never logged.
+"""Authority-side P2 BetterAuth CredentialIssuerPort implementation."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
+import hashlib
+import threading
+from typing import Any, Protocol
+
+from mobe.identity import (
+    ACTION_INVITE,
+    RESOURCE_ORG_MEMBERS,
+    InviteLink,
+    bootstrap_yaml,
+    default_bootstrap,
+    encode_invite,
+)
+
+from ..binding import store_org_invite
+from ..create.sub_org import sub_org_binding, walk_parent_chain
+from ..lifecycle.binding import refuse_deleted_or_unbound
+from .ports import IssuedCredentialReply
+from .store import (
+    MailboxStoreError,
+    mailbox_space_lock,
+    read_issuance_state,
+    write_issuance_state,
+)
+
+_MAX_INVITE_TTL_SECONDS = 3600.0
+MIN_REPLY_CIPHERTEXT_CHARS = 16
+MAX_REPLY_CIPHERTEXT_CHARS = 32_768
+
+
+class SidecarMailboxPort(Protocol):
+    """Sidecar boundary matching ``SidecarMailboxAdapter`` (dual-field contract)."""
+
+    def create_bound_invite(
+        self,
+        *,
+        operation_id: str,
+        tailnet_id: str,
+        space_id: str,
+        expires_at_ms: int,
+        bound_owner: str,
+        bound_subject: str,
+        bound_client_public: str,
+        timeout: float | None = None,
+        cancel: threading.Event | None = None,
+    ) -> Mapping[str, Any]: ...
+
+    def mailbox_seal(
+        self,
+        *,
+        binding: Mapping[str, Any],
+        payload: str,
+        timeout: float | None = None,
+        cancel: threading.Event | None = None,
+    ) -> Mapping[str, Any]: ...
+
+
+def _iso_utc_from_ms(ts_ms: int) -> str:
+    return datetime.fromtimestamp(ts_ms / 1000, tz=UTC).isoformat().replace("+00:00", "Z")
+
+
+def _resolve_sidecar_mailbox(
+    app: Any,
+    override: SidecarMailboxPort | Callable[[], SidecarMailboxPort] | None,
+) -> SidecarMailboxPort:
+    from ..service import OrgNetworkError
+
+    if override is not None:
+        return override() if callable(override) else override
+    configured = getattr(app, "_sidecar_mailbox", None)
+    if configured is not None:
+        return configured() if callable(configured) else configured
+    starter = getattr(app, "_start_forwarding_supervisor", None)
+    if callable(starter):
+        starter()
+    supervisor = getattr(app, "_forwarding_supervisor", None)
+    if supervisor is not None:
+        if callable(getattr(supervisor, "create_bound_invite", None)) and callable(
+            getattr(supervisor, "mailbox_seal", None)
+        ):
+            return supervisor
+        nested = getattr(supervisor, "mailbox", None)
+        if nested is not None and callable(getattr(nested, "create_bound_invite", None)):
+            return nested
+    raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar mailbox adapter unavailable.")
+
+
+def _validate_saved_binding(
+    saved: Mapping[str, Any],
+    *,
+    org: str,
+    space_id: str,
+    acl_space_id: str,
+    tailnet_id: str,
+    mailbox_id: str,
+    request_id: str,
+    verified_sub: str,
+    preferred_username: str,
+    device_public_key: str,
+) -> None:
+    from ..service import OrgNetworkError
+
+    expected = {
+        "org": org,
+        "spaceId": space_id,
+        "aclSpaceId": acl_space_id,
+        "tailnetId": tailnet_id,
+        "mailboxId": mailbox_id,
+        "requestId": request_id,
+        "sub": verified_sub,
+        "preferredUsername": preferred_username,
+        "devicePublicKey": device_public_key,
+    }
+    for key, value in expected.items():
+        if saved.get(key) != value:
+            raise OrgNetworkError("OPERATION_CONFLICT", f"operationId binding mismatch on {key}")
+
+
+def _validate_tailnet_invite(
+    created: Any,
+    *,
+    tailnet_id: str,
+    space_id: str,
+    preferred_username: str,
+    verified_sub: str,
+    device_public_key: str,
+) -> dict[str, Any]:
+    from ..service import OrgNetworkError
+
+    raw = created.get("invite") if isinstance(created, Mapping) else None
+    if not isinstance(raw, Mapping):
+        raise OrgNetworkError("AUTHORITY_UNREACHABLE", "sidecar create_bound_invite returned no invite")
+    invite = dict(raw)
+    invite_id = invite.get("inviteId")
+    exp_ms = invite.get("expiresAtMs")
+    if not isinstance(invite_id, str) or not invite_id or type(exp_ms) is not int or exp_ms <= 0:
+        raise OrgNetworkError("AUTHORITY_UNREACHABLE", "sidecar bound invite metadata invalid")
+    if invite.get("tailnetId") not in (None, tailnet_id) or invite.get("spaceId") not in (None, space_id):
+        raise OrgNetworkError("INVITE_INVALID", "sidecar bound invite scope mismatch")
+    for field, expected in (
+        ("boundOwner", preferred_username),
+        ("boundSubject", verified_sub),
+        ("boundClientPublic", device_public_key),
+    ):
+        actual = invite.get(field)
+        if actual is not None and actual != expected:
+            raise OrgNetworkError("OPERATION_CONFLICT", f"sidecar bound invite {field} mismatch")
+    return invite
+
+
+def issue_bound_credential(
+    service: Any,
+    *,
+    sidecar_mailbox: SidecarMailboxPort,
+    operation_id: str,
+    org: str,
+    space_id: str,
+    tailnet_id: str,
+    mailbox_id: str,
+    verified_sub: str,
+    preferred_username: str,
+    device_public_key: str,
+    request_id: str,
+) -> IssuedCredentialReply:
+    """Issue a P1 org invite bound to ``(preferred_username, verified_sub, device_public_key)`` and seal it."""
+
+    from ..service import OrgNetworkError
+
+    if getattr(service, "_network_isolated", False):
+        raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable.")
+    service._require_allows(org=org, action=ACTION_INVITE, resource=RESOURCE_ORG_MEMBERS)
+    space = service._require_space(org)
+    if space.space_id != space_id:
+        raise OrgNetworkError("INVITE_INVALID", "org directory space mismatch")
+    record = service._require_device_record()
+    address = service._own_address()
+    if address is None:
+        raise OrgNetworkError(
+            "DEVICE_ADDRESS_UNAVAILABLE",
+            "the forwarding sidecar has not written this device's Tailcat address yet",
+        )
+    acl_space = service._require_acl_space(org)
+    refuse_deleted_or_unbound(service, org, space.space_id)
+    sub_parent, _ = sub_org_binding(service._fs, service._home, org, space_id=space.space_id)
+    if sub_parent is not None:
+        sub_ctx = walk_parent_chain(service, child_org=org, parent_org=sub_parent)
+        expected_tailnet_id = sub_ctx.tailnet_id
+    else:
+        expected_tailnet_id = space.space_id
+    if expected_tailnet_id != tailnet_id:
+        raise OrgNetworkError("INVITE_INVALID", "tailnet scope mismatch")
+
+    workflow_yaml = bootstrap_yaml(default_bootstrap())
+    workflow_sha256 = hashlib.sha256(workflow_yaml.encode("utf-8")).hexdigest()
+    now_dt = service._now()
+    now_ms = int(now_dt.timestamp() * 1000)
+
+    try:
+        with mailbox_space_lock(service._home, space.space_id):
+            saved = read_issuance_state(service._home, space.space_id, operation_id)
+            if saved is not None:
+                _validate_saved_binding(
+                    saved,
+                    org=org,
+                    space_id=space.space_id,
+                    acl_space_id=acl_space.space_id,
+                    tailnet_id=tailnet_id,
+                    mailbox_id=mailbox_id,
+                    request_id=request_id,
+                    verified_sub=verified_sub,
+                    preferred_username=preferred_username,
+                    device_public_key=device_public_key,
+                )
+            else:
+                ttl_seconds = min(_MAX_INVITE_TTL_SECONDS, float(service._invite_ttl_seconds))
+                expires_at_ms = int((now_dt + timedelta(seconds=ttl_seconds)).timestamp() * 1000)
+                token = service._new_token()
+                token_digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+                saved = write_issuance_state(
+                    service._home,
+                    {
+                        "operationId": operation_id,
+                        "org": org,
+                        "spaceId": space.space_id,
+                        "aclSpaceId": acl_space.space_id,
+                        "tailnetId": tailnet_id,
+                        "mailboxId": mailbox_id,
+                        "requestId": request_id,
+                        "sub": verified_sub,
+                        "preferredUsername": preferred_username,
+                        "devicePublicKey": device_public_key,
+                        "token": token,
+                        "tokenDigest": token_digest,
+                        "issuedAtIso": now_dt.isoformat(),
+                        "expiresAtIso": _iso_utc_from_ms(expires_at_ms),
+                        "expiresAtMs": expires_at_ms,
+                        "workflowSha256": workflow_sha256,
+                        "inviteStored": False,
+                        "storedInviteId": None,
+                    },
+                )
+    except MailboxStoreError as error:
+        raise OrgNetworkError("AUTHORITY_UNREACHABLE", str(error)) from error
+
+    created = sidecar_mailbox.create_bound_invite(
+        operation_id=operation_id,
+        tailnet_id=tailnet_id,
+        space_id=space.space_id,
+        expires_at_ms=int(saved["expiresAtMs"]),
+        bound_owner=preferred_username,
+        bound_subject=verified_sub,
+        bound_client_public=device_public_key,
+    )
+    tailnet_invite = _validate_tailnet_invite(
+        created,
+        tailnet_id=tailnet_id,
+        space_id=space.space_id,
+        preferred_username=preferred_username,
+        verified_sub=verified_sub,
+        device_public_key=device_public_key,
+    )
+
+    effective_expires_at_ms = min(int(saved["expiresAtMs"]), int(tailnet_invite["expiresAtMs"]))
+    if effective_expires_at_ms <= now_ms:
+        raise OrgNetworkError("INVITE_EXPIRED", "bound invite has expired")
+    effective_expires_at_iso = _iso_utc_from_ms(effective_expires_at_ms)
+
+    token = str(saved["token"])
+    token_digest = str(saved["tokenDigest"])
+    link = InviteLink(
+        org=org,
+        space_id=space.space_id,
+        acl_space_id=acl_space.space_id,
+        inviter=record.owner,
+        inviter_device=record.device_id,
+        inviter_address=address,
+        token=token,
+        workflow_yaml=workflow_yaml,
+        workflow_sha256=workflow_sha256,
+        expires_at=effective_expires_at_iso,
+        tailnet=tailnet_invite,
+        parent_org=sub_parent,
+    )
+
+    invite_id = str(tailnet_invite["inviteId"])
+    if not (
+        saved.get("inviteStored") is True
+        and saved.get("storedInviteId") == invite_id
+        and saved.get("expiresAtMs") == effective_expires_at_ms
+    ):
+        store_org_invite(
+            service,
+            org,
+            token_digest,
+            {
+                "org": org,
+                "inviteId": invite_id,
+                "inviter": record.owner,
+                "inviterDevice": record.device_id,
+                "tokenDigest": token_digest,
+                "workflowSha256": workflow_sha256,
+                "createdAt": str(saved["issuedAtIso"]),
+                "expiresAt": effective_expires_at_iso,
+            },
+        )
+        try:
+            with mailbox_space_lock(service._home, space.space_id):
+                write_issuance_state(
+                    service._home,
+                    {
+                        **saved,
+                        "expiresAtMs": effective_expires_at_ms,
+                        "expiresAtIso": effective_expires_at_iso,
+                        "inviteStored": True,
+                        "storedInviteId": invite_id,
+                    },
+                )
+        except MailboxStoreError as error:
+            raise OrgNetworkError("AUTHORITY_UNREACHABLE", str(error)) from error
+
+    payload = encode_invite(link)
+    sealed = sidecar_mailbox.mailbox_seal(
+        binding={
+            "requestId": request_id,
+            "mailboxId": mailbox_id,
+            "org": org,
+            "uid": verified_sub,
+            "owner": preferred_username,
+            "devicePublicKey": device_public_key,
+            "expiresAtMs": effective_expires_at_ms,
+        },
+        payload=payload,
+    )
+    ciphertext = sealed.get("ciphertext") if isinstance(sealed, Mapping) else None
+    if (
+        not isinstance(ciphertext, str)
+        or len(ciphertext) < MIN_REPLY_CIPHERTEXT_CHARS
+        or len(ciphertext) > MAX_REPLY_CIPHERTEXT_CHARS
+    ):
+        raise OrgNetworkError(
+            "AUTHORITY_UNREACHABLE",
+            "sidecar mailbox_seal returned invalid or oversized ciphertext",
+        )
+
+    service._log("info", "org", "org.request.invite_issued", org=org, spaceId=space.space_id)
+    return IssuedCredentialReply(
+        reply_ciphertext=ciphertext,
+        expires_at_ms=effective_expires_at_ms,
+    )
+
+
+class OrgCredentialIssuer:
+    """Concrete ``CredentialIssuerPort`` bridging ``OrgNetworkService`` and ``SidecarMailboxPort``."""
+
+    def __init__(
+        self,
+        *,
+        service_factory: Callable[[], Any],
+        sidecar_mailbox: SidecarMailboxPort | Callable[[], SidecarMailboxPort],
+    ) -> None:
+        self._service_factory = service_factory
+        self._sidecar_mailbox = sidecar_mailbox
+
+    def issue_and_encrypt(
+        self,
+        *,
+        operation_id: str,
+        org: str,
+        space_id: str,
+        tailnet_id: str,
+        mailbox_id: str,
+        verified_sub: str,
+        preferred_username: str,
+        device_public_key: str,
+        request_id: str,
+    ) -> IssuedCredentialReply:
+        service = self._service_factory()
+        sidecar = self._sidecar_mailbox() if callable(self._sidecar_mailbox) else self._sidecar_mailbox
+        return issue_bound_credential(
+            service,
+            sidecar_mailbox=sidecar,
+            operation_id=operation_id,
+            org=org,
+            space_id=space_id,
+            tailnet_id=tailnet_id,
+            mailbox_id=mailbox_id,
+            verified_sub=verified_sub,
+            preferred_username=preferred_username,
+            device_public_key=device_public_key,
+            request_id=request_id,
+        )
+
+
+def build_org_credential_issuer(
+    app: Any,
+    *,
+    sidecar_mailbox: SidecarMailboxPort | Callable[[], SidecarMailboxPort] | None = None,
+    service_factory: Callable[[], Any],
+) -> OrgCredentialIssuer:
+    """Composition-root factory for the authority-side BetterAuth ``CredentialIssuerPort``."""
+
+    def resolve_sidecar() -> SidecarMailboxPort:
+        return _resolve_sidecar_mailbox(app, sidecar_mailbox)
+
+    return OrgCredentialIssuer(
+        service_factory=service_factory,
+        sidecar_mailbox=resolve_sidecar,
+    )
+
+
+__all__ = [
+    "OrgCredentialIssuer",
+    "SidecarMailboxPort",
+    "build_org_credential_issuer",
+    "issue_bound_credential",
+]

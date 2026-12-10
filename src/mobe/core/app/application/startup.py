@@ -315,6 +315,9 @@ class _StartupMixin:
                 identity_transaction_stream = None
             if endpoint := getattr(self, "_owner_device_endpoint", None):
                 endpoint.restore_selected()
+            from mobe.core.domain.cells.kinds.org.interface import start_org_request_mailbox_worker_for_app
+
+            start_org_request_mailbox_worker_for_app(self)
             self._serve()
             # A restore step that escapes its own recovery must still fail the
             # daemon, as it did when restore ran inline -- just through the

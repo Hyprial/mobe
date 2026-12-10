@@ -1,0 +1,313 @@
+"""Credential-layer access-token acquisition, bound-issuer verification, and generation/uid checks.
+
+Decisions recorded here instead of inline:
+
+* Mirrors ``mint_org_join_proof``: ``IdentityTransactionLock`` is acquired only
+  during the short refresh flight and never held across polling waits or
+  mailbox HTTP requests.
+* Valid ``mobe`` access tokens are reused solely inside the credential layer's
+  private in-memory cache keyed by
+  ``(home, normalized_issuer, uid, generation)`` with an expiry skew; resident
+  code never caches or observes any token.
+* Every authenticated user-plane request verifies bound deployment/home
+  ``(issuer, uid)`` and ``identityGeneration`` both BEFORE sending and AFTER
+  receiving the HTTP response; any logout or relogin mid-flight fails closed.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+import http.client
+from pathlib import Path
+import threading
+import time
+from typing import Any
+
+from ...home_binding import normalize_issuer, read_home_binding
+from ...identity_record import read_identity_snapshot
+from ....interface import (
+    MailboxError,
+    MailboxNotLoggedIn,
+    MailboxPrincipal,
+    MailboxPrincipalMismatch,
+    MailboxUnavailable,
+    MailboxWireContract,
+)
+from ...ports import AuthProfile, HttpTransport, IdentityError, IdentityRecordError
+from ..credential_store import (
+    read_login_credential,
+    read_login_generation,
+    write_login_credential,
+)
+from ..oidc import OidcClient
+from ..refresh import TokenSet, refresh_intent_pending, refresh_locked
+from .errors import map_refresh_error
+
+MAILBOX_CLIENT_AUDIENCE = "mobe"
+_DEFAULT_CACHE_TTL_S = 60.0
+_MAX_CACHE_TTL_S = 300.0
+_EXPIRY_SKEW_S = 15.0
+
+
+@dataclass(frozen=True, slots=True)
+class BoundSession:
+    """Verified local identity coordinates for one mailbox operation."""
+
+    issuer: str
+    uid: str
+    owner: str
+    generation: int
+
+
+@dataclass(frozen=True, slots=True)
+class _CachedAccessToken:
+    token: str = field(repr=False)
+    expires_at: float
+
+
+def _canonical_uid(value: str) -> str:
+    stripped = value.strip()
+    return stripped[2:] if stripped.startswith("u.") else stripped
+
+
+def verify_bound_home_session(
+    home: Path,
+    principal: MailboxPrincipal,
+    *,
+    require_generation: bool = True,
+) -> BoundSession:
+    """Verify deployment/resolved principal agrees with ``settings.json`` and ``homeAccount``."""
+
+    try:
+        expected_issuer = normalize_issuer(principal.issuer)
+    except ValueError:
+        raise MailboxPrincipalMismatch("issuer-invalid") from None
+    expected_uid = _canonical_uid(principal.uid)
+    if not expected_uid:
+        raise MailboxPrincipalMismatch("uid-invalid")
+
+    generation = read_login_generation(home)
+    if require_generation and generation is None:
+        raise MailboxNotLoggedIn("no-login")
+    if principal.generation is not None and generation != principal.generation:
+        if generation is None:
+            raise MailboxNotLoggedIn("no-login")
+        raise MailboxPrincipalMismatch("identity-changed")
+
+    try:
+        snapshot = read_identity_snapshot(home)
+    except IdentityRecordError:
+        raise MailboxNotLoggedIn("identity-record-unusable") from None
+    if not (snapshot.is_oidc and snapshot.owner and snapshot.user_id and snapshot.issuer):
+        raise MailboxNotLoggedIn("identity-incomplete")
+
+    try:
+        snapshot_issuer = normalize_issuer(snapshot.issuer)
+        pinned = read_home_binding(home, pinned_only=True)
+    except (IdentityRecordError, ValueError):
+        raise MailboxPrincipalMismatch("home-binding-unusable") from None
+    if pinned is None:
+        raise MailboxPrincipalMismatch("home-binding-missing")
+    if (pinned.owner, pinned.user_id) != (snapshot.owner, snapshot.user_id):
+        raise MailboxPrincipalMismatch("home-binding-differs")
+    if snapshot_issuer != pinned.issuer:
+        raise MailboxPrincipalMismatch("issuer-differs")
+    if expected_issuer != pinned.issuer:
+        raise MailboxPrincipalMismatch("issuer-differs")
+    if _canonical_uid(pinned.user_id) != expected_uid:
+        raise MailboxPrincipalMismatch("home-binding-differs")
+    if principal.owner != pinned.owner:
+        raise MailboxPrincipalMismatch("owner-differs")
+
+    return BoundSession(
+        issuer=expected_issuer,
+        uid=pinned.user_id,
+        owner=pinned.owner,
+        generation=generation if generation is not None else 0,
+    )
+
+
+def recheck_bound_session(home: Path, expected: BoundSession) -> None:
+    """Re-verify login generation, owner, uid, and issuer before or after a wire call."""
+
+    current_gen = read_login_generation(home)
+    if current_gen is None:
+        raise MailboxNotLoggedIn("relogin-required")
+    if current_gen != expected.generation:
+        raise MailboxPrincipalMismatch("identity-changed")
+    refreshed = verify_bound_home_session(
+        home,
+        MailboxPrincipal(
+            issuer=expected.issuer,
+            uid=expected.uid,
+            owner=expected.owner,
+            generation=expected.generation,
+        ),
+        require_generation=True,
+    )
+    if refreshed.generation != expected.generation:
+        raise MailboxPrincipalMismatch("identity-changed")
+
+
+class MailboxAccessTokenProvider:
+    """Credential-layer token manager with in-memory reuse and single-flight refresh."""
+
+    def __init__(
+        self,
+        home: Path,
+        *,
+        transport: HttpTransport,
+        acquire_lock: Callable[[float | None], AbstractContextManager[Any]],
+        busy: type[BaseException],
+        wire_contract: MailboxWireContract,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._home = Path(home)
+        self._transport = transport
+        self._acquire_lock = acquire_lock
+        self._busy = busy
+        self._wire_contract = wire_contract
+        self._clock = clock
+        self._guard = threading.Lock()
+        self._cache: dict[tuple[str, str, str, int], _CachedAccessToken] = {}
+
+    def invalidate(self, session: BoundSession) -> None:
+        with self._guard:
+            self._cache.pop(
+                (session.issuer, session.uid, session.owner, session.generation), None
+            )
+
+    def access_token_for(
+        self,
+        session: BoundSession,
+        *,
+        remaining: Callable[[], float],
+        force_refresh: bool = False,
+    ) -> str:
+        """Return a valid credential-layer ``mobe`` access token for ``session``."""
+
+        key = (session.issuer, session.uid, session.owner, session.generation)
+        if not force_refresh:
+            with self._guard:
+                cached = self._cache.get(key)
+                if cached is not None and self._clock() < cached.expires_at:
+                    recheck_bound_session(self._home, session)
+                    return cached.token
+                self._cache.pop(key, None)
+
+        tokens = self._refresh_under_lock(session, remaining=remaining)
+        try:
+            self._wire_contract.verify_access_token_claims(
+                tokens.access_token,
+                expected_issuer=session.issuer,
+                expected_uid=session.uid,
+                expected_owner=session.owner,
+            )
+        except MailboxError:
+            raise
+        except Exception:
+            raise MailboxPrincipalMismatch("token-claims-invalid") from None
+
+        recheck_bound_session(self._home, session)
+        ttl = _compute_cache_ttl(tokens.expires_in)
+        if ttl > 0:
+            with self._guard:
+                self._cache[key] = _CachedAccessToken(
+                    token=tokens.access_token,
+                    expires_at=self._clock() + ttl,
+                )
+        return tokens.access_token
+
+    def _refresh_under_lock(
+        self,
+        session: BoundSession,
+        *,
+        remaining: Callable[[], float],
+    ) -> TokenSet:
+        tokens: TokenSet | None = None
+        error: MailboxError = MailboxUnavailable("refresh-incomplete")
+        intent_kept = False
+        wait_budget = remaining()
+        if wait_budget <= 0:
+            raise MailboxUnavailable("timeout")
+        try:
+            with self._acquire_lock(wait_budget):
+                credential = read_login_credential(mobe_home=self._home)
+                if credential.identity_generation is None:
+                    raise MailboxNotLoggedIn("relogin-required")
+                if credential.identity_generation != session.generation:
+                    raise MailboxPrincipalMismatch("identity-changed")
+                try:
+                    cred_issuer = normalize_issuer(credential.issuer)
+                except ValueError:
+                    raise MailboxPrincipalMismatch("credential-issuer-differs") from None
+                if cred_issuer != session.issuer:
+                    raise MailboxPrincipalMismatch("credential-issuer-differs")
+                client = OidcClient(self._transport)
+                profile = AuthProfile(
+                    issuer=session.issuer, client_id=MAILBOX_CLIENT_AUDIENCE
+                )
+                try:
+                    tokens = refresh_locked(
+                        self._home,
+                        issuer=session.issuer,
+                        client_id=MAILBOX_CLIENT_AUDIENCE,
+                        fetch_endpoints=lambda wait: client.fetch_endpoints(
+                            profile, timeout=wait
+                        ),
+                        post_token=lambda url, data, wait: client.request_json(
+                            url, data=data, timeout=wait
+                        ),
+                        write_credential=write_login_credential,
+                        now=lambda: datetime.now(UTC),
+                        remaining=remaining,
+                    )
+                except Exception:
+                    intent_kept = refresh_intent_pending(self._home)
+                    raise
+        except self._busy:
+            error = MailboxUnavailable("identity-busy")
+        except MailboxError as failure:
+            error = failure
+        except IdentityError as failure:
+            error = map_refresh_error(failure, intent_kept=intent_kept)
+        except TimeoutError:
+            error = (
+                MailboxNotLoggedIn("relogin-required")
+                if intent_kept
+                else MailboxUnavailable("timeout")
+            )
+        except OSError:
+            error = (
+                MailboxNotLoggedIn("relogin-required")
+                if intent_kept
+                else MailboxUnavailable("credential-io")
+            )
+        except http.client.HTTPException:
+            error = (
+                MailboxNotLoggedIn("relogin-required")
+                if intent_kept
+                else MailboxUnavailable("issuer-answer-malformed")
+            )
+        if tokens is None:
+            raise error from None
+        return tokens
+
+
+def _compute_cache_ttl(expires_in: int | None) -> float:
+    if expires_in is None:
+        return _DEFAULT_CACHE_TTL_S
+    capped = min(float(expires_in), _MAX_CACHE_TTL_S)
+    return max(0.0, capped - _EXPIRY_SKEW_S)
+
+
+__all__ = [
+    "BoundSession",
+    "MAILBOX_CLIENT_AUDIENCE",
+    "MailboxAccessTokenProvider",
+    "recheck_bound_session",
+    "verify_bound_home_session",
+]

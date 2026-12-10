@@ -14,6 +14,9 @@ Decision notes (GUI rework C-P3-1, 2026-12-09):
   out because the harness publishes one device, not the story's two.
 - ``org.network`` is replayed through the real ``network_view`` with the
   story's directories and sidecar peers, like ``configured-network``.
+  Each directory's ``directory/org.json`` opens join requests only for the
+  root ``group-mobe-dev``, so ``acceptRequests`` is read per org as the real
+  view reads it (merge with the org request mailbox, 2026-12-09).
 - Selection uses ``_select`` from the declared-only selection test, the
   Python statement of the JavaScript ``selectCase`` rule, on the generated
   table the mock loads.  ``BY_NAME_ONLY`` lists the cases of these five
@@ -187,7 +190,8 @@ def test_the_sub_org_network_example_is_the_real_projection() -> None:
     }
     devices = {"group-acme-lab": [alice, carol], SUB_ORG: [alice, bob], ROOT: [alice, bob]}
     fs = SimpleNamespace(
-        spaces=lambda: tuple(SimpleNamespace(name=name, space_id=space) for name, space in spaces.items())
+        spaces=lambda: tuple(SimpleNamespace(name=name, space_id=space) for name, space in spaces.items()),
+        read_text=lambda space_id, path: json.dumps({"acceptRequests": space_id == spaces[ROOT]}),
     )
     store = SimpleNamespace(
         org_state=lambda name: "active",

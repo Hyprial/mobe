@@ -178,6 +178,9 @@ class OrgNetworkService(TailnetLifecycle):
         leave_authority_pin: Callable[[str], str | None] | None = None,
         leave_clear_redemption: Callable[[str], None] | None = None,
         leave_notice: Callable[[str, str], None] | None = None,
+        request_mailbox_ports: Any | None = None,
+        deployed_issuer: Callable[[], str | None] | None = None,
+        on_request_policy_changed: Callable[[str, str, bool], None] | None = None,
     ) -> None:
         self._fs = fs
         self._home = Path(home)
@@ -226,6 +229,9 @@ class OrgNetworkService(TailnetLifecycle):
         self._leave_authority_pin = leave_authority_pin
         self._leave_clear_redemption = leave_clear_redemption
         self._leave_notice = leave_notice
+        self._request_mailbox_ports = request_mailbox_ports
+        self._deployed_issuer = deployed_issuer
+        self._on_request_policy_changed = on_request_policy_changed
         self._join_tokens = JoinTokenLedger(self._home / "org" / "join-consumed.json")
 
     @serialized_create
@@ -451,6 +457,38 @@ class OrgNetworkService(TailnetLifecycle):
     def join(self, link: str) -> dict[str, Any]:
         """Join via a bare token, HTTPS URL, or deep link (§5.1)."""
         return self.execute(link)
+
+    def address(self, org: str) -> dict[str, Any]:
+        """Return the shareable public BetterAuth mailbox address of ``org``."""
+        from .request import org_address
+
+        return org_address(self, org)
+
+    def prepare_request_policy_set(self, org: str, accept: bool) -> Any:
+        """Local pre-check for ``org.request_policy.set`` (safe inside an actor turn)."""
+        from .request import prepare_request_policy_set
+
+        return prepare_request_policy_set(self, org, accept)
+
+    def commit_request_policy_set(
+        self, org: str, accept: bool, *, issuer: str | None = None, mailbox_id: str | None = None
+    ) -> dict[str, Any]:
+        """Local OrgFS commit for ``org.request_policy.set`` (safe inside an actor turn)."""
+        from .request import commit_request_policy_set
+
+        return commit_request_policy_set(self, org, accept, issuer=issuer, mailbox_id=mailbox_id)
+
+    def set_request_policy(self, org: str, accept: bool) -> dict[str, Any]:
+        """Enable or disable BetterAuth mailbox join requests for ``org``."""
+        from .request import set_request_policy
+
+        return set_request_policy(self, org, accept)
+
+    def issue_bound_invite(self, *, sidecar_mailbox: Any, **kwargs: Any) -> Any:
+        """Issue and seal one P1 bound invite for a BetterAuth mailbox request."""
+        from .request import issue_bound_credential
+
+        return issue_bound_credential(self, sidecar_mailbox=sidecar_mailbox, **kwargs)
 
     def _validate_join(self, parsed: InviteLink) -> tuple[tuple[BootstrapStep, ...], DeviceRecord]:
         require_settled_departure(self, parsed.org)

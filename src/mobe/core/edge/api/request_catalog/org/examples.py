@@ -38,6 +38,9 @@ Decision record (multi-org preview, 2026-12-09)
 
 from __future__ import annotations
 
+import base64
+import json
+
 from mobe.kernel import (
     MethodExample,
     MethodExampleError,
@@ -559,10 +562,45 @@ _ORG_JOIN = MethodExampleSet(
     ),
 )
 
+def _mailbox_examples() -> tuple[MethodExampleSet, ...]:
+    organization = {"org": "group-mobe-dev"}
+    public = {**organization, "issuer": "https://issuer.example.invalid", "mailboxId": "AQEBAQEBAQEBAQEBAQEBAQ",
+              "authorityServerPublic": "nodekey:" + "12" * 32}
+    encoded = base64.urlsafe_b64encode(json.dumps(public, sort_keys=True, separators=(",", ":")).encode()).rstrip(b"=")
+    address = {"address": "mobe-org:v1:" + encoded.decode("ascii")}
+    enabled = {**organization, "accept": True}
+    disabled = {**organization, "accept": False}
+    invalid = MethodExample("missing-fields", "invalid-params", "required input is missing", {},
+                            error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "missing required fields"))
+    closed = MethodExampleError(ipc_errors.ORG_REQUESTS_CLOSED, "membership requests are closed")
+    return (
+        MethodExampleSet("org.address", (
+            MethodExample("public-address", "success", "share the organization's mailbox address", organization,
+                          result={**public, **address}),
+            invalid, MethodExample("closed", "domain-error", "requests are disabled", organization, error=closed),
+        ), empty_not_applicable="an enabled mailbox has a public address"),
+        MethodExampleSet("org.request_policy.set", (
+            MethodExample("enabled", "success", "the authority accepts requests", enabled, result=enabled),
+            MethodExample("disabled", "success", "the authority closes membership requests", disabled, result=disabled),
+            invalid, MethodExample("denied", "domain-error", "the principal lacks invitation permission", enabled,
+                                   error=MethodExampleError("ORG_ACTION_NOT_AUTHORIZED", "permission denied")),
+        ), empty_not_applicable="setting the policy returns its state"),
+        MethodExampleSet("org.request", (
+            MethodExample("joined", "success", "the approved device completed the join", address,
+                          result=_ORG_JOIN.cases[0].result),
+            invalid, MethodExample("pending", "domain-error", "use the same address to resume", address,
+                                   error=MethodExampleError(ipc_errors.REQUEST_PENDING, "awaiting authority reply",
+                                                            {"requestId": "AgICAgICAgICAgICAgICAg", "retryAfterMs": 5000})),
+            MethodExample("closed", "domain-error", "the mailbox is closed", address, error=closed),
+        ), empty_not_applicable="admission completes with the executed join steps"),
+    )
+
+
 ORG_REQUEST_EXAMPLES: tuple[MethodExampleSet, ...] = (
     _ORG_CREATE,
     _ORG_LIST,
     _ORG_FETCH,
     _ORG_INVITE,
     _ORG_JOIN,
+    *_mailbox_examples(),
 )

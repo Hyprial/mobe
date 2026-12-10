@@ -8237,6 +8237,45 @@
     "params": {}
    }
   ],
+  "org.address": [
+   {
+    "description": "share the organization's mailbox address",
+    "kind": "success",
+    "name": "public-address",
+    "params": {
+     "org": "group-mobe-dev"
+    },
+    "result": {
+     "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ",
+     "authorityServerPublic": "nodekey:1212121212121212121212121212121212121212121212121212121212121212",
+     "issuer": "https://issuer.example.invalid",
+     "mailboxId": "AQEBAQEBAQEBAQEBAQEBAQ",
+     "org": "group-mobe-dev"
+    }
+   },
+   {
+    "description": "required input is missing",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "missing required fields"
+    },
+    "kind": "invalid-params",
+    "name": "missing-fields",
+    "params": {}
+   },
+   {
+    "description": "requests are disabled",
+    "error": {
+     "code": "ORG_REQUESTS_CLOSED",
+     "message": "membership requests are closed"
+    },
+    "kind": "domain-error",
+    "name": "closed",
+    "params": {
+     "org": "group-mobe-dev"
+    }
+   }
+  ],
   "org.create": [
    {
     "description": "a first create with a current device row",
@@ -8937,6 +8976,9 @@
      "org": "group-mobe-dev"
     },
     "result": {
+     "acceptRequests": {
+      "group-mobe-dev": true
+     },
      "dataProblems": [],
      "directory": {
       "group-mobe-dev": [
@@ -9029,6 +9071,11 @@
      "org": "group-mobe-design"
     },
     "result": {
+     "acceptRequests": {
+      "group-acme-lab": false,
+      "group-mobe-design": false,
+      "group-mobe-dev": true
+     },
      "dataProblems": [],
      "directory": {
       "group-acme-lab": [
@@ -9193,6 +9240,7 @@
     "params": {},
     "reason": "a provisioned device may belong to no organization",
     "result": {
+     "acceptRequests": {},
      "dataProblems": [],
      "directory": {},
      "directoryPending": {},
@@ -9446,6 +9494,131 @@
     "name": "orgfs-closing",
     "params": {
      "apply": false
+    }
+   }
+  ],
+  "org.request": [
+   {
+    "description": "the approved device completed the join",
+    "kind": "success",
+    "name": "joined",
+    "params": {
+     "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+    },
+    "result": {
+     "org": "group-mobe-dev",
+     "spaceId": "space-mobe-dev",
+     "steps": [
+      {
+       "detail": "tailnet redeemed; selected roster candidates mapped",
+       "kind": "connect-inviter",
+       "ok": true
+      },
+      {
+       "detail": "joined the org directory and ACL spaces",
+       "kind": "join-org",
+       "ok": true
+      },
+      {
+       "detail": "registered this device in the org directory",
+       "kind": "register-device",
+       "ok": true
+      },
+      {
+       "detail": "mapped 2 member device(s)",
+       "kind": "connect-members",
+       "ok": true
+      }
+     ]
+    }
+   },
+   {
+    "description": "required input is missing",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "missing required fields"
+    },
+    "kind": "invalid-params",
+    "name": "missing-fields",
+    "params": {}
+   },
+   {
+    "description": "use the same address to resume",
+    "error": {
+     "code": "REQUEST_PENDING",
+     "data": {
+      "requestId": "AgICAgICAgICAgICAgICAg",
+      "retryAfterMs": 5000
+     },
+     "message": "awaiting authority reply"
+    },
+    "kind": "domain-error",
+    "name": "pending",
+    "params": {
+     "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+    }
+   },
+   {
+    "description": "the mailbox is closed",
+    "error": {
+     "code": "ORG_REQUESTS_CLOSED",
+     "message": "membership requests are closed"
+    },
+    "kind": "domain-error",
+    "name": "closed",
+    "params": {
+     "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+    }
+   }
+  ],
+  "org.request_policy.set": [
+   {
+    "description": "the authority accepts requests",
+    "kind": "success",
+    "name": "enabled",
+    "params": {
+     "accept": true,
+     "org": "group-mobe-dev"
+    },
+    "result": {
+     "accept": true,
+     "org": "group-mobe-dev"
+    }
+   },
+   {
+    "description": "the authority closes membership requests",
+    "kind": "success",
+    "name": "disabled",
+    "params": {
+     "accept": false,
+     "org": "group-mobe-dev"
+    },
+    "result": {
+     "accept": false,
+     "org": "group-mobe-dev"
+    }
+   },
+   {
+    "description": "required input is missing",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "missing required fields"
+    },
+    "kind": "invalid-params",
+    "name": "missing-fields",
+    "params": {}
+   },
+   {
+    "description": "the principal lacks invitation permission",
+    "error": {
+     "code": "ORG_ACTION_NOT_AUTHORIZED",
+     "message": "permission denied"
+    },
+    "kind": "domain-error",
+    "name": "denied",
+    "params": {
+     "accept": true,
+     "org": "group-mobe-dev"
     }
    }
   ],
@@ -49372,6 +49545,152 @@
     {
      "code": "INVALID_ARGUMENT",
      "dataSchema": null,
+     "description": "invalid organization or request policy"
+    },
+    {
+     "code": "unknown-space",
+     "dataSchema": {
+      "additionalProperties": false,
+      "anyOf": [
+       {
+        "required": [
+         "spaceId"
+        ],
+        "type": "object"
+       },
+       {
+        "required": [
+         "org",
+         "space"
+        ],
+        "type": "object"
+       },
+       {
+        "required": [
+         "org",
+         "reason"
+        ],
+        "type": "object"
+       }
+      ],
+      "properties": {
+       "org": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "space": {
+        "type": "string"
+       },
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": "the organization has no local directory"
+    },
+    {
+     "code": "ORG_ACTION_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "the principal cannot perform this action"
+    },
+    {
+     "code": "AUTHORITY_UNREACHABLE",
+     "dataSchema": null,
+     "description": "the organization authority is unavailable"
+    },
+    {
+     "code": "IDENTITY_CONFLICT",
+     "dataSchema": null,
+     "description": "the deployment issuer or local identity changed"
+    },
+    {
+     "code": "IDENTITY_UNBOUND",
+     "dataSchema": null,
+     "description": "sign in to the deployment that issued the address"
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the mailbox service is unavailable"
+    },
+    {
+     "code": "ORG_REQUESTS_CLOSED",
+     "dataSchema": null,
+     "description": "membership requests are closed"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "org.address",
+   "owner": "daemon.org",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "org"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "address": {
+      "pattern": "^mobe-org:v1:[A-Za-z0-9_-]+$",
+      "type": "string"
+     },
+     "authorityServerPublic": {
+      "pattern": "^nodekey:[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "issuer": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "mailboxId": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "org",
+     "issuer",
+     "mailboxId",
+     "authorityServerPublic",
+     "address"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
      "description": "no data"
     },
     {
@@ -51900,6 +52219,12 @@
      }
     ],
     "properties": {
+     "acceptRequests": {
+      "additionalProperties": {
+       "type": "boolean"
+      },
+      "type": "object"
+     },
      "dataProblems": {
       "items": {
        "additionalProperties": false,
@@ -53431,6 +53756,602 @@
      "apply",
      "candidates",
      "repaired"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": "no data"
+    },
+    {
+     "code": "invalid-argument",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "doc_id": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": "the link or a joined space's snapshot is invalid; the wire data is an empty object or names the rejected document id"
+    },
+    {
+     "code": "MEMBER_CONFLICT",
+     "dataSchema": null,
+     "description": "the claimed user already belongs to the organization"
+    },
+    {
+     "code": "MEMBERSHIP_NOT_INITIALIZED",
+     "dataSchema": null,
+     "description": "the membership sidecar or its store is not initialized"
+    },
+    {
+     "code": "MEMBERSHIP_SIDECAR_TIMEOUT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "attempts": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "cause": {
+           "enum": [
+            "proxy-rejected",
+            "connection-refused",
+            "dns-failed",
+            "tls-failed",
+            "deadline-exceeded",
+            "transport-failed",
+            "response-timeout"
+           ]
+          },
+          "node": {
+           "type": "string"
+          },
+          "source": {
+           "const": "diagnostic-probe"
+          }
+         },
+         "required": [
+          "node",
+          "cause"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "budgetSeconds": {
+        "type": "number"
+       },
+       "bytesReceived": {
+        "minimum": 0,
+        "type": "integer"
+       },
+       "cause": {
+        "enum": [
+         "proxy-rejected",
+         "connection-refused",
+         "dns-failed",
+         "tls-failed",
+         "deadline-exceeded",
+         "transport-failed",
+         "response-timeout"
+        ]
+       },
+       "leg": {
+        "type": "string"
+       },
+       "operation": {
+        "type": "string"
+       },
+       "proxy": {
+        "enum": [
+         "configured",
+         "not-configured"
+        ]
+       },
+       "stage": {
+        "enum": [
+         "control",
+         "derp",
+         "sidecar"
+        ]
+       }
+      },
+      "required": [
+       "operation",
+       "leg",
+       "budgetSeconds"
+      ],
+      "type": "object"
+     },
+     "description": "invite redemption or membership lookup exceeded the request-path budget; the wire data names the leg and the closed transport diagnostic classification"
+    },
+    {
+     "code": "DEVICE_RECORD_MISSING",
+     "dataSchema": null,
+     "description": "no device record exists to redeem the invite or map candidates"
+    },
+    {
+     "code": "AUTHORITY_PIN_MISMATCH",
+     "dataSchema": null,
+     "description": "the invite names an authority this node has not pinned"
+    },
+    {
+     "code": "AUTHORITY_UNREACHABLE",
+     "dataSchema": null,
+     "description": "the membership authority is unavailable while joining"
+    },
+    {
+     "code": "FORWARDING_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "forwarding is not configured, so bootstrap peers cannot be mapped"
+    },
+    {
+     "code": "no-holder-online",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "elapsedMs": {
+        "minimum": 0,
+        "type": "integer"
+       },
+       "inviteId": {
+        "type": "string"
+       },
+       "missingStep": {
+        "type": "string"
+       },
+       "pages": {
+        "minimum": 0,
+        "type": "integer"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "requestBytes": {
+        "minimum": 0,
+        "type": "integer"
+       },
+       "responseBytes": {
+        "minimum": 0,
+        "type": "integer"
+       },
+       "spaceId": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": "no other device holding a space answered within the join budget"
+    },
+    {
+     "code": "not-a-member",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "inviteId": {
+        "type": "string"
+       },
+       "missingStep": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "spaceId": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": "the supplier is not an online member of the space"
+    },
+    {
+     "code": "unknown-space",
+     "dataSchema": {
+      "additionalProperties": false,
+      "anyOf": [
+       {
+        "required": [
+         "spaceId"
+        ],
+        "type": "object"
+       },
+       {
+        "required": [
+         "org",
+         "space"
+        ],
+        "type": "object"
+       },
+       {
+        "required": [
+         "org",
+         "reason"
+        ],
+        "type": "object"
+       }
+      ],
+      "properties": {
+       "org": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "space": {
+        "type": "string"
+       },
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": "a space named by the invite does not exist on this node yet"
+    },
+    {
+     "code": "unavailable",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "budgetSeconds": {
+        "type": "number"
+       },
+       "leg": {
+        "type": "string"
+       },
+       "message": {
+        "type": "string"
+       },
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": "orgfs is closing while the join steps run"
+    },
+    {
+     "code": "ORG_ACTION_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "joining this sub-org requires confirmed parent membership"
+    },
+    {
+     "code": "IDENTITY_CONFLICT",
+     "dataSchema": null,
+     "description": "the local device identity is unreadable or does not match the signed-in identity"
+    },
+    {
+     "code": "ORG_REQUESTS_CLOSED",
+     "dataSchema": null,
+     "description": "membership requests are closed"
+    },
+    {
+     "code": "ORG_REQUEST_AUTHORITY_CHANGED",
+     "dataSchema": null,
+     "description": "obtain a new organization address"
+    },
+    {
+     "code": "IDENTITY_UNBOUND",
+     "dataSchema": null,
+     "description": "sign in to the deployment that issued the address"
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the mailbox service is unavailable"
+    },
+    {
+     "code": "RATE_LIMITED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "retryAfterMs": {
+        "minimum": 1,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "retryAfterMs"
+      ],
+      "type": "object"
+     },
+     "description": "retry after the indicated delay"
+    },
+    {
+     "code": "ORG_REQUEST_OWNER_UNSUPPORTED",
+     "dataSchema": null,
+     "description": "the signed owner name cannot be represented as a membership principal"
+    },
+    {
+     "code": "REQUEST_PENDING",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "requestId": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "retryAfterMs": {
+        "minimum": 1,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "requestId",
+       "retryAfterMs"
+      ],
+      "type": "object"
+     },
+     "description": "repeat org.request with the same address after the indicated delay"
+    },
+    {
+     "code": "REQUEST_EXPIRED",
+     "dataSchema": null,
+     "description": "the membership request or approved invitation expired"
+    },
+    {
+     "code": "MEMBER_REVOKED",
+     "dataSchema": null,
+     "description": "the requesting device's membership was revoked"
+    },
+    {
+     "code": "MEMBER_UNKNOWN",
+     "dataSchema": null,
+     "description": "joining the child organization requires active parent membership"
+    },
+    {
+     "code": "ORG_ACTOR_TIMEOUT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "timeoutSeconds": {
+        "exclusiveMinimum": 0,
+        "type": "number"
+       }
+      },
+      "required": [
+       "timeoutSeconds"
+      ],
+      "type": "object"
+     },
+     "description": "The organization actor did not finish within the wait budget. The operation outcome is unknown."
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "org.request",
+   "owner": "daemon.org",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "address": {
+      "pattern": "^mobe-org:v1:[A-Za-z0-9_-]+$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "address"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "spaceId": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "steps": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "detail": {
+         "type": "string"
+        },
+        "kind": {
+         "enum": [
+          "connect-inviter",
+          "join-org",
+          "register-device",
+          "connect-members"
+         ],
+         "type": "string"
+        },
+        "ok": {
+         "const": true
+        }
+       },
+       "required": [
+        "kind",
+        "ok",
+        "detail"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "required": [
+     "org",
+     "spaceId",
+     "steps"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": "invalid organization or request policy"
+    },
+    {
+     "code": "unknown-space",
+     "dataSchema": {
+      "additionalProperties": false,
+      "anyOf": [
+       {
+        "required": [
+         "spaceId"
+        ],
+        "type": "object"
+       },
+       {
+        "required": [
+         "org",
+         "space"
+        ],
+        "type": "object"
+       },
+       {
+        "required": [
+         "org",
+         "reason"
+        ],
+        "type": "object"
+       }
+      ],
+      "properties": {
+       "org": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "space": {
+        "type": "string"
+       },
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": "the organization has no local directory"
+    },
+    {
+     "code": "ORG_ACTION_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "the principal cannot perform this action"
+    },
+    {
+     "code": "AUTHORITY_UNREACHABLE",
+     "dataSchema": null,
+     "description": "the organization authority is unavailable"
+    },
+    {
+     "code": "IDENTITY_CONFLICT",
+     "dataSchema": null,
+     "description": "the deployment issuer or local identity changed"
+    },
+    {
+     "code": "IDENTITY_UNBOUND",
+     "dataSchema": null,
+     "description": "sign in to the deployment that issued the address"
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the mailbox service is unavailable"
+    },
+    {
+     "code": "RATE_LIMITED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "retryAfterMs": {
+        "minimum": 1,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "retryAfterMs"
+      ],
+      "type": "object"
+     },
+     "description": "retry after the indicated delay"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "org.request_policy.set",
+   "owner": "daemon.org",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "accept": {
+      "type": "boolean"
+     },
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "org",
+     "accept"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "accept": {
+      "type": "boolean"
+     },
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "org",
+     "accept"
     ],
     "type": "object"
    },
