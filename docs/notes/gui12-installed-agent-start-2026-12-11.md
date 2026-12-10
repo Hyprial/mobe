@@ -39,3 +39,11 @@ PY
 ```
 
 GUI13 沿用此安装与聊天历史。该测试结束后用同一 profile 的 `mobe agent stop <测试名>` 停止工作进程；待所有复测结束后由设备负责人回收测试网关授权，关闭测试 GUI，按 GUI10 指南清理专用测试目录。
+
+## 同一候选包的另一条 GUI 路径
+
+随后在同一组织、同一安装和同一受限模型上新建另一个 Agent。先提交只有名字与测试 Git 工作目录的草稿，打开此 Agent 的成员页，选中创建时登记的自身成员，将它配置为 Claude Code、headless 及相同模型。运行时的 CLI 已安装，位于测试 daemon 可执行搜索路径。检查并发布后，通过与创建回执匹配的主体读取配置，harness 为 claude、模型名匹配、intentMatches=true，cell 的入口就是该成员。
+
+- 通讯录「启用」首次冷启动返回 HTTP 504 IPC_TIMEOUT。未重复点击；稍后从 GUI 刷新并独立读取该 Agent，状态为 online，正常 GUI 发消息得到该 Agent 的模型回复。超时阶段只能标结果未知，后续状态由读回确认。
+- 等上一回合结束，再从同一 GUI 正常关闭该 Agent，等待开关和状态回到停止，再显式打开。实际 `agent.stop` HTTP 200，`agent.start` HTTP 200、accepted=true、running=true。刷新页面重新进入，开关为开、显示「运行中 · 本机」，独立 `agent.list` 显示 online，模型与入口保持一致。此轮从创建、保存到启动均经共享 GUI。
+- **GUI12 配置与显式启动达到验收条件**，适用以上已测单一自身成员和模型。冷启动 504、另加 Pi 成员时缺 harness 属于仍可复现的路径。对 Pi 自身成员单独配置模型后，通讯录启用还会返回 HARNESS_LAUNCH_UNTRUSTED，因其需要对指定 Git 工作目录显式确认；见 #607。另试将同一模型交给 Jev，配置被 MODEL_CONFIGURATION_INVALID 拒绝。以上结果分别保留。
