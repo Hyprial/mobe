@@ -62,9 +62,7 @@ _IPC_REQUEST_TIMEOUT = 90.0
 
 _PARKED_READS = frozenset({"auth.operation.get", "user.provider.login.status"})
 
-_CANCELLABLE_REQUESTS = frozenset(
-    {"agent.secret.provider-test", "user.provider.login.status"}
-)
+_CANCELLABLE_REQUESTS = frozenset({"user.provider.login.status"})
 
 _IPC_RESPONSE_WRITE_TIMEOUT = 15.0
 
@@ -660,7 +658,7 @@ class _IpcServerMixin:
             wait_timeout
             if wait_timeout is not None
             else MEMBERSHIP_BUDGETS["join-ipc"].seconds
-            if method in {"org.join", "org.execute"}
+            if method == "org.join"
             else TELEPORT_BUDGET.ipc_seconds
             if method == "teleport.run"
             else _IPC_REQUEST_TIMEOUT

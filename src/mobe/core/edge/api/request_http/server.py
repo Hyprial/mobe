@@ -809,8 +809,6 @@ class RequestHttpServer:
                 return _Envelope(403, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
 
         request_budget = admitted.config.budgets.request_timeout
-        if name == "agent.secret.provider-test" and "timeoutSeconds" in params:
-            request_budget = min(65, params["timeoutSeconds"] + 5)
         timeout = request_budget - (time.monotonic() - started)
         if timeout <= 0:
             failure = HttpFailure(

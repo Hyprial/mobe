@@ -27,7 +27,6 @@ import errno
 import json
 import math
 import os
-import socket
 from pathlib import Path
 import time
 from typing import Any, TYPE_CHECKING
@@ -35,7 +34,6 @@ from uuid import uuid4 as _stdlib_uuid4
 
 from mobe.kernel.impl.contracts.daemon import ipc_errors
 from mobe.kernel.impl.contracts.ports import RequestPortError
-from .cancellation import current_request_cancellation
 
 if TYPE_CHECKING:
     from mobe.kernel.impl.manysys.interface import LocalIpcStream
@@ -233,11 +231,7 @@ def daemon_request_once(
     if params is not None:
         frame["params"] = params
     client: "LocalIpcStream | None" = None
-    cancellation = current_request_cancellation() if method == "agent.secret.provider-test" else None
-    unsubscribe = None
     try:
-        if cancellation is not None and cancellation.cancelled:
-            raise ipc_errors.DaemonDisconnectedError("credential probe cancelled before dispatch")
         try:
             client = _connect_daemon_socket(socket_path, timeout, clock=clock)
         except OSError as error:
@@ -250,14 +244,6 @@ def daemon_request_once(
                 f"cannot connect to the Harness daemon socket "
                 f"{socket_path}: {error}"
             ) from error
-        if cancellation is not None:
-            def disconnect() -> None:
-                try:
-                    client.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
-
-            unsubscribe = cancellation.subscribe(disconnect)
         try:
             client.sendall(json.dumps(frame, separators=(",", ":")).encode() + b"\n")
         except OSError as error:
@@ -362,8 +348,6 @@ def daemon_request_once(
             f"{socket_path} to answer method {method!r}",
         ) from error
     finally:
-        if unsubscribe is not None:
-            unsubscribe()
         try:
             if client is not None:
                 client.close()

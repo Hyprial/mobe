@@ -343,15 +343,6 @@ class OrgCellActor:
 
         return self._dispatch(_op)
 
-    def org_execute(self, link: str) -> dict[str, Any]:
-        def _op() -> dict[str, Any]:
-            service = self._service_factory()
-            result = service.execute(link)
-            self._refresh_snapshot(retired=False)
-            return result
-
-        return self._dispatch(_op)
-
     def org_leave(
         self,
         *,

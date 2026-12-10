@@ -363,7 +363,6 @@ def _build_registry() -> MethodRegistry:
     from .agent.grant_simulation import BINDINGS as GRANT_SIMULATION_BINDINGS
     from .agent.lifecycle import AGENT_LIFECYCLE_BINDINGS
     from .agent.provider import AGENT_PROVIDER_BINDINGS
-    from .agent.provider_auth import BINDINGS as NATIVE_AUTH_BINDINGS
     from .agent.relations import RELATIONS_BINDINGS
     from .agent.rename import AGENT_RENAME_BINDINGS
     from .agent.destroy import BINDINGS as AGENT_DESTROY_BINDINGS, admit as destroy_admit
@@ -373,7 +372,7 @@ def _build_registry() -> MethodRegistry:
     from .identity import IDENTITY_PRODUCTION_READ_BINDINGS
     from .identity.writes import IDENTITY_WRITE_BINDINGS
     from .identity.binding import BINDINGS as IDENTITY_BINDING_METHODS
-    from .message import MESSAGE_STATUS_BINDING, MESSAGE_HISTORY_BINDING, MESSAGE_QUERY_BINDING, PENDING_BATCH_BINDING
+    from .message import MESSAGE_STATUS_BINDING, MESSAGE_QUERY_BINDING, PENDING_BATCH_BINDING
     from .message.query import OUTBOX_LIST_BINDING
     from .message.recovery import BINDING as MEMBER_DELIVERY_RETRY_BINDING
     from .message.directory import CHAT_DIRECTORY_BINDINGS
@@ -393,8 +392,6 @@ def _build_registry() -> MethodRegistry:
     from .pac_gc import BINDINGS as PAC_GC_BINDINGS
     from .setup import SETUP_BINDINGS
     from .model import BINDINGS as MODEL_BINDINGS, admit as model_admit
-    from .setup.routes import SPEC as ROUTE_SPEC, handle as route_handle, admit as route_admit
-    from .setup.probe import SPEC as PROBE_SPEC, handle as probe_handle, admit as probe_admit
     from .teleport import TELEPORT_BINDINGS
     from .conversations import CONVERSATION_BINDINGS
     from .conversations.groups import GROUP_BINDINGS
@@ -424,16 +421,15 @@ def _build_registry() -> MethodRegistry:
         *MOBILE_BINDINGS,
         *NETWORK_BINDINGS, *MESSAGE_LOOKUP_BINDINGS,
         *MAINTENANCE_BINDINGS, *IDENTITY_PRODUCTION_READ_BINDINGS,
-        MESSAGE_STATUS_BINDING, MESSAGE_HISTORY_BINDING, MESSAGE_QUERY_BINDING,
+        MESSAGE_STATUS_BINDING, MESSAGE_QUERY_BINDING,
         OUTBOX_LIST_BINDING, MEMBER_DELIVERY_RETRY_BINDING,
         PENDING_BATCH_BINDING, *CHAT_DIRECTORY_BINDINGS, *CHAT_PROGRESS_BINDINGS,
         *MESSAGE_SEND_BINDINGS, *MESSAGE_SEND_KEY_LOOKUP_BINDINGS,
         TUI_ATTACH_BINDING, *AGENT_BINDINGS, *AGENT_LIFECYCLE_BINDINGS,
-        *AGENT_PROVIDER_BINDINGS, *NATIVE_AUTH_BINDINGS, *AGENT_ATTACH_BINDINGS, *AGENT_RENAME_BINDINGS,
+        *AGENT_PROVIDER_BINDINGS, *AGENT_ATTACH_BINDINGS, *AGENT_RENAME_BINDINGS,
         *(BoundMethod(spec, handler, preauthorize=destroy_admit) for spec, handler in AGENT_DESTROY_BINDINGS),
         *RELATIONS_BINDINGS, *WORKFLOW_HISTORY_BINDINGS, *GRANT_SIMULATION_BINDINGS,
         *IDENTITY_WRITE_BINDINGS, *IDENTITY_BINDING_METHODS, *SETUP_BINDINGS, *ORG_BINDINGS,
-        BoundMethod(ROUTE_SPEC, route_handle, preauthorize=route_admit),
         *ONBOARDING_BINDINGS, *SERVICE_BINDINGS, *ROUTINE_BINDINGS, *ROUTINE_PLAN_BINDINGS, *WORKFLOW_CONTEXT_BINDINGS, *PAC_GC_BINDINGS,
         *CONVERSATION_BINDINGS, *GROUP_BINDINGS, *UPGRADE_BINDINGS, *TELEPORT_BINDINGS,
         *user_keys, *owner_keys,
@@ -441,7 +437,6 @@ def _build_registry() -> MethodRegistry:
           for spec in (owner_device.APPROVE_DEVICE, owner_device.DEVICE_STATUS, owner_device.REGISTER_LOCAL_DEVICE)),
         *(BoundMethod(spec, handler, preauthorize=owner_device.admit)
           for spec, handler in (*owner_device.PAIRING_BINDINGS, *owner_device.RECEIVER_BINDINGS)),
-        BoundMethod(PROBE_SPEC, probe_handle, preauthorize=probe_admit),
         *(BoundMethod(spec, handler, preauthorize=model_admit) for spec, handler in MODEL_BINDINGS),
     ))
 
@@ -529,8 +524,6 @@ def daemon_openapi() -> JsonObject:
     from .workflow.examples import EXAMPLES as WORKFLOW_CONTEXT_EXAMPLES
     from .setup import SETUP_EXAMPLES
     from .model.examples import EXAMPLES as MODEL_EXAMPLES
-    from .setup.routes import EXAMPLES as ROUTE_EXAMPLES
-    from .setup.probe import EXAMPLES as PROBE_EXAMPLES
     from .conversations.examples import CONVERSATION_EXAMPLES
 
     return export_openapi(
@@ -543,7 +536,7 @@ def daemon_openapi() -> JsonObject:
             *NETWORK_EXAMPLES, *MESSAGE_EXAMPLES, *OUTBOX_EXAMPLES, MESSAGE_SEND_EXAMPLES,
             *IDENTITY_EXAMPLES, *IDENTITY_BINDING_EXAMPLES, *MAINTENANCE_EXAMPLES,
             MESSAGE_SEND_KEY_LOOKUP_EXAMPLES, TARGETS_EXAMPLES,
-            PROGRESS_LIST_EXAMPLES, *IDENTITY_WRITE_EXAMPLES, *SETUP_EXAMPLES, *ROUTE_EXAMPLES, PROBE_EXAMPLES,
+            PROGRESS_LIST_EXAMPLES, *IDENTITY_WRITE_EXAMPLES, *SETUP_EXAMPLES,
             *ORG_REQUEST_EXAMPLES, *ORG_MANAGEMENT_EXAMPLES, *TOP_INSPECT_EXAMPLES, *ORGFS_READ_EXAMPLES, *ORGFS_WRITE_EXAMPLES,
             *ONBOARDING_EXAMPLES, *SERVICE_EXAMPLES, *ROUTINE_EXAMPLES, *ROUTINE_PLAN_EXAMPLES, *WORKFLOW_CONTEXT_EXAMPLES,
             *PAC_GC_EXAMPLES, *WORKFLOW_HISTORY_EXAMPLES,

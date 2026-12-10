@@ -37,13 +37,6 @@ _EMPTY_PARAMS = {
     "additionalProperties": False,
 }
 
-_EXECUTE_PARAMS = {
-    "type": "object",
-    "properties": {"link": _ORG},
-    "required": ["link"],
-    "additionalProperties": False,
-}
-
 _LEAVE_PARAMS = {
     "type": "object",
     "properties": {
@@ -389,17 +382,6 @@ _REMOVAL_ERRORS = (
     _error("ORG_NETWORK_ERROR", description="an unexpected org-network failure"),
 )
 
-def org_execute(
-    app: Any,
-    params: Mapping[str, Any],
-    *,
-    trusted_message_origin: str | None = None,
-) -> JsonObject:
-    from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_execute
-
-    return ipc_org_execute(app, dict(params))
-
-
 def org_leave(
     app: Any,
     params: Mapping[str, Any],
@@ -432,22 +414,6 @@ def org_delete(
 
     return ipc_org_delete(app, dict(params))
 
-
-ORG_EXECUTE_SPEC = MethodSpec(
-    name="org.execute",
-    owner="daemon.org",
-    params_schema=_EXECUTE_PARAMS,
-    result_schema=_JOIN_RESULT,
-    errors=_INVITE_ERRORS,
-    mode="unary",
-    mutates=True,
-    retry="never",
-    audience=("local-operator",),
-    http_exposed=True,
-    http_binding=HttpBinding(IdentityBinding("none")),
-    confirmation="none",
-    idempotency=IdempotencySpec(mode="never", scope="org-execute"),
-)
 
 ORG_LEAVE_SPEC = MethodSpec(
     name="org.leave",
@@ -531,7 +497,6 @@ ORG_DELETE_SPEC = MethodSpec(
 
 BATCH1_ORG_BINDINGS = (
     (ORG_DELETE_SPEC, org_delete),
-    (ORG_EXECUTE_SPEC, org_execute),
     (ORG_LEAVE_SPEC, org_leave),
     (ORG_REMOVE_SPEC, org_remove),
 )
@@ -539,11 +504,9 @@ BATCH1_ORG_BINDINGS = (
 __all__ = [
     "BATCH1_ORG_BINDINGS",
     "ORG_DELETE_SPEC",
-    "ORG_EXECUTE_SPEC",
     "ORG_LEAVE_SPEC",
     "ORG_REMOVE_SPEC",
     "org_delete",
-    "org_execute",
     "org_leave",
     "org_remove",
 ]
