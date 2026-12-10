@@ -2007,7 +2007,8 @@
                 "worker": {
                   "kind": "codex"
                 }
-              }
+              },
+              "responsibility": "Reviews release pull requests and reports failing gates."
             }
           },
           {
@@ -2065,6 +2066,14 @@
                 "object"
               ]
             },
+            "properties": {
+              "responsibility": {
+                "description": "What the agent is responsible for, in the owner's words; shown on its card.",
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
             "type": "object"
           }
         },
@@ -2082,7 +2091,7 @@
       },
       "examples": [
         {
-          "description": "Update cell members and params with matching expectedRevision.",
+          "description": "Update cell members and params with matching expectedRevision; the update also sets the agent's responsibility.",
           "kind": "success",
           "name": "cas-updated",
           "params": {
@@ -2100,7 +2109,8 @@
                 "worker": {
                   "kind": "codex"
                 }
-              }
+              },
+              "responsibility": "Reviews release pull requests and reports failing gates."
             }
           },
           "result": {
@@ -2123,6 +2133,22 @@
             "members": [],
             "name": "worker",
             "params": {}
+          }
+        },
+        {
+          "description": "A responsibility longer than 500 characters is refused.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "agent.cell.update params do not match the declared schema at params/responsibility"
+          },
+          "kind": "invalid-params",
+          "name": "responsibility-too-long",
+          "params": {
+            "expectedRevision": 7,
+            "name": "worker",
+            "params": {
+              "responsibility": "Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. "
+            }
           }
         },
         {
@@ -2845,6 +2871,149 @@
           "name": "unknown-agent",
           "params": {
             "actor": "missing-agent"
+          }
+        }
+      ]
+    },
+    "agent.library.list": {
+      "path": "/daemon/request/agent.library.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "limit": 20,
+            "name": "worker"
+          },
+          {
+            "limit": 1,
+            "name": "worker"
+          },
+          {
+            "name": "reviewer"
+          },
+          {
+            "name": "release-bot"
+          }
+        ],
+        "properties": {
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "a file, a folder and a link, newest first",
+          "kind": "success",
+          "name": "three-items",
+          "params": {
+            "limit": 20,
+            "name": "worker"
+          },
+          "result": {
+            "items": [
+              {
+                "id": "library-notes",
+                "kind": "file",
+                "locator": "space-mobe-dev/docs/release-notes-v1.4.0.md",
+                "source": "orgfs",
+                "title": "release notes v1.4.0",
+                "updatedAtMs": 1790000600000
+              },
+              {
+                "id": "library-scripts",
+                "kind": "folder",
+                "locator": "scripts/release",
+                "source": "workspace",
+                "title": "release scripts",
+                "updatedAtMs": 1789997000000
+              },
+              {
+                "id": "library-changelog",
+                "kind": "link",
+                "locator": "https://example.com/changelog",
+                "source": "web",
+                "title": "changelog",
+                "updatedAtMs": 1789914200000
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "one at a time",
+          "kind": "success",
+          "name": "first-page",
+          "params": {
+            "limit": 1,
+            "name": "worker"
+          },
+          "result": {
+            "items": [
+              {
+                "id": "library-notes",
+                "kind": "file",
+                "locator": "space-mobe-dev/docs/release-notes-v1.4.0.md",
+                "source": "orgfs",
+                "title": "release notes v1.4.0",
+                "updatedAtMs": 1790000600000
+              }
+            ],
+            "nextCursor": "library-after-1"
+          }
+        },
+        {
+          "description": "reviewer has no library yet",
+          "kind": "empty",
+          "name": "no-items",
+          "params": {
+            "name": "reviewer"
+          },
+          "reason": "nothing added to this agent's library",
+          "result": {
+            "items": [],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "name is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "name is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-name",
+          "params": {}
+        },
+        {
+          "description": "no agent has this name",
+          "error": {
+            "code": "AGENT_NOT_FOUND",
+            "message": "no agent named release-bot"
+          },
+          "kind": "domain-error",
+          "name": "unknown-agent",
+          "params": {
+            "name": "release-bot"
           }
         }
       ]
@@ -7243,6 +7412,108 @@
         }
       ]
     },
+    "autoupdate.history": {
+      "path": "/daemon/request/autoupdate.history",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "limit": 20
+          },
+          {
+            "limit": 1
+          },
+          {}
+        ],
+        "properties": {
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "domainErrors": "the daemon answers its own state; there is no domain refusal"
+      },
+      "examples": [
+        {
+          "description": "newest first, twenty a page",
+          "kind": "success",
+          "name": "install-update-migration",
+          "params": {
+            "limit": 20
+          },
+          "result": {
+            "entries": [
+              {
+                "atMs": 1789914005000,
+                "kind": "migration",
+                "stepId": "settings-account-binding",
+                "version": "2026.12.2"
+              },
+              {
+                "atMs": 1789914000000,
+                "kind": "auto-update",
+                "stepId": null,
+                "version": "2026.12.2"
+              },
+              {
+                "atMs": 1789395600000,
+                "kind": "install",
+                "stepId": null,
+                "version": "2026.12.1"
+              }
+            ]
+          }
+        },
+        {
+          "description": "only the newest entry",
+          "kind": "success",
+          "name": "latest",
+          "params": {
+            "limit": 1
+          },
+          "result": {
+            "entries": [
+              {
+                "atMs": 1789914000000,
+                "kind": "auto-update",
+                "stepId": null,
+                "version": "2026.12.2"
+              }
+            ]
+          }
+        },
+        {
+          "description": "a home installed before history was kept",
+          "kind": "empty",
+          "name": "no-history",
+          "params": {},
+          "reason": "nothing recorded yet",
+          "result": {
+            "entries": []
+          }
+        },
+        {
+          "description": "limit is at least 1",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "limit is less than 1"
+          },
+          "kind": "invalid-params",
+          "name": "zero-limit",
+          "params": {
+            "limit": 0
+          }
+        }
+      ]
+    },
     "autoupdate.status": {
       "path": "/daemon/request/autoupdate.status",
       "paramsSchema": {
@@ -7317,6 +7588,808 @@
           "kind": "domain-error",
           "name": "unavailable",
           "params": {}
+        }
+      ]
+    },
+    "avatar.image.read": {
+      "path": "/daemon/request/avatar.image.read",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa"
+          },
+          {
+            "imageId": "im.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "imageId": {
+            "pattern": "^im\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "length": {
+            "maximum": 65536,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "imageId"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "offset"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "a read answers a slice or is refused"
+      },
+      "examples": [
+        {
+          "description": "the picture fits one slice",
+          "kind": "success",
+          "name": "whole-picture",
+          "params": {
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "contentType": "image/png",
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 0,
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "totalBytes": 24
+          }
+        },
+        {
+          "description": "a slice is 1-65536 bytes",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "length is less than 1"
+          },
+          "kind": "invalid-params",
+          "name": "zero-length",
+          "params": {
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+            "length": 0
+          }
+        },
+        {
+          "description": "no committed image has this id",
+          "error": {
+            "code": "IMAGE_NOT_FOUND",
+            "data": {
+              "imageId": "im.unknownaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "no committed image has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-image",
+          "params": {
+            "imageId": "im.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "avatar.image.upload.append": {
+      "path": "/daemon/request/avatar.image.upload.append",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 0,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          },
+          {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 64,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          },
+          {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 0,
+            "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "dataBase64": {
+            "maxLength": 87384,
+            "minLength": 4,
+            "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+            "type": "string"
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "uploadId": {
+            "pattern": "^up\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataBase64",
+          "offset",
+          "uploadId"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "an append answers the bytes received"
+      },
+      "examples": [
+        {
+          "description": "the whole picture in one chunk",
+          "kind": "success",
+          "name": "one-chunk",
+          "params": {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 0,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "received": 24
+          }
+        },
+        {
+          "description": "an offset is at least 0",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "offset is less than 0"
+          },
+          "kind": "invalid-params",
+          "name": "negative-offset",
+          "params": {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": -1,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "the upload holds 24 bytes; a chunk at 64 does not follow it",
+          "error": {
+            "code": "UPLOAD_OFFSET_MISMATCH",
+            "data": {
+              "received": 24
+            },
+            "message": "the chunk does not start where the upload ends"
+          },
+          "kind": "domain-error",
+          "name": "offset-mismatch",
+          "params": {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 64,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "the upload expired",
+          "error": {
+            "code": "UPLOAD_NOT_FOUND",
+            "data": {
+              "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "no open upload has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-upload",
+          "params": {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 0,
+            "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "avatar.image.upload.begin": {
+      "path": "/daemon/request/avatar.image.upload.begin",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "bytes": 24,
+            "contentType": "image/png",
+            "idempotencyKey": "example-avatar-upload-alice-01",
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+          },
+          {
+            "bytes": 6000000,
+            "contentType": "image/png",
+            "idempotencyKey": "example-avatar-upload-alice-02",
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+          }
+        ],
+        "properties": {
+          "bytes": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "contentType": {
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "image/gif"
+            ]
+          },
+          "idempotencyKey": {
+            "description": "Makes a retry of this call answer the first call.",
+            "maxLength": 128,
+            "minLength": 22,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bytes",
+          "contentType",
+          "idempotencyKey",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {
+        "idempotencyKey": "operationId"
+      },
+      "mutates": true,
+      "gaps": {
+        "empty": "a begin opens an upload or is refused"
+      },
+      "examples": [
+        {
+          "description": "alice announces a 24-byte PNG",
+          "kind": "success",
+          "name": "begin",
+          "params": {
+            "bytes": 24,
+            "contentType": "image/png",
+            "idempotencyKey": "example-avatar-upload-alice-01",
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+          },
+          "result": {
+            "chunkBytes": 65536,
+            "expiresAtMs": 1790001100000,
+            "operationId": "example-avatar-upload-alice-01",
+            "replayed": false,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "pictures are JPEG, PNG, WebP or GIF",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "contentType is not one of the declared values"
+          },
+          "kind": "invalid-params",
+          "name": "svg",
+          "params": {
+            "bytes": 24,
+            "contentType": "image/svg+xml",
+            "idempotencyKey": "example-avatar-upload-alice-01",
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+          }
+        },
+        {
+          "description": "a picture is at most 5 MB",
+          "error": {
+            "code": "PAYLOAD_TOO_LARGE",
+            "data": {
+              "maxBytes": 5242880
+            },
+            "message": "the picture is larger than 5 MB"
+          },
+          "kind": "domain-error",
+          "name": "too-large",
+          "params": {
+            "bytes": 6000000,
+            "contentType": "image/png",
+            "idempotencyKey": "example-avatar-upload-alice-02",
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+          }
+        }
+      ]
+    },
+    "avatar.image.upload.commit": {
+      "path": "/daemon/request/avatar.image.upload.commit",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          },
+          {
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          },
+          {
+            "uploadId": "up.alicegifaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "uploadId": {
+            "pattern": "^up\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uploadId"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "a commit answers the image id or is refused"
+      },
+      "examples": [
+        {
+          "description": "the digest and the PNG magic match",
+          "kind": "success",
+          "name": "commit",
+          "params": {
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "uploadId is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "uploadId is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-upload",
+          "params": {}
+        },
+        {
+          "description": "the bytes do not have the announced digest",
+          "error": {
+            "code": "UPLOAD_DIGEST_MISMATCH",
+            "data": {
+              "actual": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+              "expected": "b9d31a5e951e7342d974a2491e41fe4e04624c0a685364d94412e43c4b31f878"
+            },
+            "message": "the bytes received do not have the announced digest"
+          },
+          "kind": "domain-error",
+          "name": "digest-mismatch",
+          "params": {
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "announced as a GIF but the bytes are a PNG",
+          "error": {
+            "code": "AVATAR_IMAGE_INVALID",
+            "data": {
+              "contentType": "image/gif"
+            },
+            "message": "the bytes are not a picture of the announced type"
+          },
+          "kind": "domain-error",
+          "name": "not-a-picture",
+          "params": {
+            "uploadId": "up.alicegifaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "the upload expired",
+          "error": {
+            "code": "UPLOAD_NOT_FOUND",
+            "data": {
+              "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "no open upload has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-upload",
+          "params": {
+            "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "avatar.list": {
+      "path": "/daemon/request/avatar.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "subjects": [
+              "user:alice",
+              "a.workeraaaaaaaaaaaaaaaaaaaa",
+              "a.revieweraaaaaaaaaaaaaaaaaa"
+            ]
+          },
+          {
+            "subjects": [
+              "a.revieweraaaaaaaaaaaaaaaaaa"
+            ]
+          }
+        ],
+        "properties": {
+          "subjects": {
+            "items": {
+              "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+              "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "subjects"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "domainErrors": "every well-formed subject has an avatar, the default one included"
+      },
+      "examples": [
+        {
+          "description": "a picture, a look only and nothing set",
+          "kind": "success",
+          "name": "three-subjects",
+          "params": {
+            "subjects": [
+              "user:alice",
+              "a.workeraaaaaaaaaaaaaaaaaaaa",
+              "a.revieweraaaaaaaaaaaaaaaaaa"
+            ]
+          },
+          "result": {
+            "avatars": [
+              {
+                "image": {
+                  "bytes": 24,
+                  "contentType": "image/png",
+                  "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+                  "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                  "updatedAtMs": 1790000500000
+                },
+                "look": null,
+                "revision": 3,
+                "subject": "user:alice"
+              },
+              {
+                "image": null,
+                "look": {
+                  "hue": "blue",
+                  "shape": "bean"
+                },
+                "revision": 1,
+                "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+              },
+              {
+                "image": null,
+                "look": null,
+                "revision": 0,
+                "subject": "a.revieweraaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        },
+        {
+          "description": "reviewer has no avatar; the GUI derives the default look",
+          "kind": "empty",
+          "name": "never-set",
+          "params": {
+            "subjects": [
+              "a.revieweraaaaaaaaaaaaaaaaaa"
+            ]
+          },
+          "reason": "a subject never set has no look and no picture",
+          "result": {
+            "avatars": [
+              {
+                "image": null,
+                "look": null,
+                "revision": 0,
+                "subject": "a.revieweraaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        },
+        {
+          "description": "the list names 1-100 subjects",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "subjects is too short"
+          },
+          "kind": "invalid-params",
+          "name": "no-subjects",
+          "params": {
+            "subjects": []
+          }
+        }
+      ]
+    },
+    "avatar.set": {
+      "path": "/daemon/request/avatar.set",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "expectedRevision": 1,
+            "look": {
+              "hue": "amber",
+              "shape": "droplet"
+            },
+            "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "expectedRevision": 2,
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+            "subject": "user:alice"
+          },
+          {
+            "expectedRevision": 3,
+            "imageId": null,
+            "subject": "user:alice"
+          },
+          {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "a.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "expectedRevision": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "imageId": {
+            "oneOf": [
+              {
+                "pattern": "^im\\.[a-z2-7]{26}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "look": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "hue": {
+                    "enum": [
+                      "amber",
+                      "blue",
+                      "purple",
+                      "pink"
+                    ]
+                  },
+                  "shape": {
+                    "enum": [
+                      "oval",
+                      "triangle",
+                      "bean",
+                      "droplet"
+                    ]
+                  }
+                },
+                "required": [
+                  "hue",
+                  "shape"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subject": {
+            "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+            "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedRevision",
+          "subject"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "imageId",
+        "look",
+        "subject"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "a set answers the stored avatar"
+      },
+      "examples": [
+        {
+          "description": "alice gives worker an amber droplet",
+          "kind": "success",
+          "name": "set-look",
+          "params": {
+            "expectedRevision": 1,
+            "look": {
+              "hue": "amber",
+              "shape": "droplet"
+            },
+            "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "avatar": {
+              "image": null,
+              "look": {
+                "hue": "amber",
+                "shape": "droplet"
+              },
+              "revision": 2,
+              "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        },
+        {
+          "description": "alice uses her uploaded picture",
+          "kind": "success",
+          "name": "set-picture",
+          "params": {
+            "expectedRevision": 2,
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+            "subject": "user:alice"
+          },
+          "result": {
+            "avatar": {
+              "image": {
+                "bytes": 24,
+                "contentType": "image/png",
+                "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+                "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                "updatedAtMs": 1790000500000
+              },
+              "look": null,
+              "revision": 3,
+              "subject": "user:alice"
+            }
+          }
+        },
+        {
+          "description": "alice removes her picture and keeps the default look",
+          "kind": "success",
+          "name": "remove-picture",
+          "params": {
+            "expectedRevision": 3,
+            "imageId": null,
+            "subject": "user:alice"
+          },
+          "result": {
+            "avatar": {
+              "image": null,
+              "look": null,
+              "revision": 4,
+              "subject": "user:alice"
+            }
+          }
+        },
+        {
+          "description": "a set is a compare-and-set",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "expectedRevision is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-revision",
+          "params": {
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+            "subject": "user:alice"
+          }
+        },
+        {
+          "description": "another device changed worker's avatar first",
+          "error": {
+            "code": "AVATAR_REVISION_CONFLICT",
+            "data": {
+              "avatar": {
+                "image": null,
+                "look": {
+                  "hue": "blue",
+                  "shape": "bean"
+                },
+                "revision": 1,
+                "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+              }
+            },
+            "message": "the avatar changed since revision 0"
+          },
+          "kind": "domain-error",
+          "name": "stale-revision",
+          "params": {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "bob manages the release group",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "only a group's manager sets its avatar"
+          },
+          "kind": "domain-error",
+          "name": "not-group-manager",
+          "params": {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
+        },
+        {
+          "description": "no agent has this id",
+          "error": {
+            "code": "AGENT_NOT_FOUND",
+            "message": "no agent has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-agent",
+          "params": {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "a.unknownaaaaaaaaaaaaaaaaaaa"
+          }
         }
       ]
     },
@@ -7485,6 +8558,104 @@
               "agent:bob:node:a.bobagentaaaaaaaaaaaaaaaaaa"
             ],
             "title": "release"
+          }
+        }
+      ]
+    },
+    "conversations.find": {
+      "path": "/daemon/request/conversations.find",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "target": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "target": "agent:alice:node:worker"
+          },
+          {
+            "target": "a.revieweraaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "target": "release-notes"
+          }
+        ],
+        "properties": {
+          "target": {
+            "description": "An agent's address or a.<id>, or a person's user:<owner>.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "alice's default conversation with worker",
+          "kind": "success",
+          "name": "worker-by-id",
+          "params": {
+            "target": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "conversationId": "c.defaultconversationaaaaaaa"
+          }
+        },
+        {
+          "description": "the name-form address finds the same conversation",
+          "kind": "success",
+          "name": "worker-by-name",
+          "params": {
+            "target": "agent:alice:node:worker"
+          },
+          "result": {
+            "conversationId": "c.defaultconversationaaaaaaa"
+          }
+        },
+        {
+          "description": "alice never wrote to reviewer",
+          "kind": "empty",
+          "name": "no-conversation-yet",
+          "params": {
+            "target": "a.revieweraaaaaaaaaaaaaaaaaa"
+          },
+          "reason": "the GUI starts the first conversation with message.send",
+          "result": {
+            "conversationId": null
+          }
+        },
+        {
+          "description": "target is a non-empty string",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "target is too short"
+          },
+          "kind": "invalid-params",
+          "name": "empty-target",
+          "params": {
+            "target": ""
+          }
+        },
+        {
+          "description": "a target that names neither an agent nor a person",
+          "error": {
+            "code": "UNSUPPORTED_TARGET",
+            "data": {
+              "target": "release-notes"
+            },
+            "message": "the target is not an agent or a person"
+          },
+          "kind": "domain-error",
+          "name": "not-an-actor",
+          "params": {
+            "target": "release-notes"
           }
         }
       ]
@@ -8645,6 +9816,955 @@
         }
       ]
     },
+    "conversations.read.mark": {
+      "path": "/daemon/request/conversations.read.mark",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "throughMessageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa"
+          },
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "throughMessageId": "msg-conversation-1-reply"
+          }
+        ],
+        "properties": {
+          "conversationId": {
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "throughMessageId": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversationId",
+          "throughMessageId"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "conversationId"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "a mark answers the conversation's new count; there is no empty answer"
+      },
+      "examples": [
+        {
+          "description": "alice reads the group through worker's answer",
+          "kind": "success",
+          "name": "read-through-answer",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "throughMessageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa"
+          },
+          "result": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "lastReadMessageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
+            "unreadCount": 0
+          }
+        },
+        {
+          "description": "throughMessageId is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "throughMessageId is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-message",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
+        },
+        {
+          "description": "the message belongs to another conversation",
+          "error": {
+            "code": "MESSAGE_NOT_IN_CONVERSATION",
+            "data": {
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+              "messageId": "msg-conversation-1-reply"
+            },
+            "message": "the message does not belong to this conversation"
+          },
+          "kind": "domain-error",
+          "name": "foreign-message",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "throughMessageId": "msg-conversation-1-reply"
+          }
+        }
+      ]
+    },
+    "conversations.recap.request": {
+      "path": "/daemon/request/conversations.recap.request",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-recap-release-0001"
+          },
+          {
+            "conversationId": "c.defaultconversationaaaaaaa",
+            "idempotencyKey": "example-recap-default-0002"
+          },
+          {
+            "conversationId": "c.conversationoneaaaaaaaaaaa",
+            "idempotencyKey": "example-recap-direct-00001"
+          }
+        ],
+        "properties": {
+          "conversationId": {
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Makes a retry of this call answer the first call.",
+            "maxLength": 128,
+            "minLength": 22,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversationId",
+          "idempotencyKey"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {
+        "idempotencyKey": "operationId"
+      },
+      "mutates": true,
+      "gaps": {
+        "empty": "a request is accepted, joined or refused; there is no empty answer"
+      },
+      "examples": [
+        {
+          "description": "the daemon asks an agent of the group for a recap",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-recap-release-0001"
+          },
+          "result": {
+            "operationId": "example-recap-release-0001",
+            "replayed": false,
+            "state": "accepted"
+          }
+        },
+        {
+          "description": "a recap is already being written; the request joins it",
+          "kind": "success",
+          "name": "joins-running",
+          "params": {
+            "conversationId": "c.defaultconversationaaaaaaa",
+            "idempotencyKey": "example-recap-default-0002"
+          },
+          "result": {
+            "operationId": "example-recap-default-0002",
+            "replayed": false,
+            "state": "running"
+          }
+        },
+        {
+          "description": "an idempotencyKey has at least 22 characters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "idempotencyKey is too short"
+          },
+          "kind": "invalid-params",
+          "name": "short-key",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "short"
+          }
+        },
+        {
+          "description": "one new message is below the daemon's threshold",
+          "error": {
+            "code": "RECAP_NOT_READY",
+            "data": {
+              "reason": "too-few-new-messages"
+            },
+            "message": "the conversation cannot be summarised now"
+          },
+          "kind": "domain-error",
+          "name": "too-few-new-messages",
+          "params": {
+            "conversationId": "c.conversationoneaaaaaaaaaaa",
+            "idempotencyKey": "example-recap-direct-00001"
+          }
+        }
+      ]
+    },
+    "conversations.recap.status": {
+      "path": "/daemon/request/conversations.recap.status",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          {
+            "conversationId": "c.conversationoneaaaaaaaaaaa"
+          },
+          {
+            "conversationId": "c.defaultconversationaaaaaaa"
+          },
+          {
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "conversationId": {
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversationId"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "status always describes the conversation; there is no empty answer"
+      },
+      "examples": [
+        {
+          "description": "three valid messages arrived since the last recap",
+          "kind": "success",
+          "name": "can-summarize",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          "result": {
+            "canSummarize": true,
+            "newMessageCount": 3,
+            "reason": null,
+            "running": null
+          }
+        },
+        {
+          "description": "one new message is below the daemon's threshold",
+          "kind": "success",
+          "name": "too-few-new-messages",
+          "params": {
+            "conversationId": "c.conversationoneaaaaaaaaaaa"
+          },
+          "result": {
+            "canSummarize": false,
+            "newMessageCount": 1,
+            "reason": "too-few-new-messages",
+            "running": null
+          }
+        },
+        {
+          "description": "worker is writing a recap that another request started",
+          "kind": "success",
+          "name": "running",
+          "params": {
+            "conversationId": "c.defaultconversationaaaaaaa"
+          },
+          "result": {
+            "canSummarize": false,
+            "newMessageCount": 4,
+            "reason": "running",
+            "running": {
+              "agent": {
+                "displayName": "worker",
+                "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "kind": "agent"
+              },
+              "operationId": "example-recap-default-0001"
+            }
+          }
+        },
+        {
+          "description": "conversationId is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "conversationId is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-conversation",
+          "params": {}
+        },
+        {
+          "description": "no readable chat space holds this group",
+          "error": {
+            "code": "CONVERSATION_NOT_FOUND",
+            "data": {
+              "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+            },
+            "message": "no readable conversation has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-group",
+          "params": {
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "conversations.recap.tags.add": {
+      "path": "/daemon/request/conversations.recap.tags.add",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "expectedRevision": 1,
+            "recapId": "r.releasedraftaaaaaaaaaaaaaa",
+            "tags": [
+              "#release",
+              "members"
+            ]
+          },
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "expectedRevision": 3,
+            "recapId": "r.releasesharedaaaaaaaaaaaaa",
+            "tags": [
+              "later"
+            ]
+          },
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "expectedRevision": 1,
+            "recapId": "r.releasefirstaaaaaaaaaaaaaa",
+            "tags": [
+              "release"
+            ]
+          },
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "expectedRevision": 0,
+            "recapId": "r.releasedraftaaaaaaaaaaaaaa",
+            "tags": [
+              "release"
+            ]
+          }
+        ],
+        "properties": {
+          "conversationId": {
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "expectedRevision": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "recapId": {
+            "pattern": "^r\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "conversationId",
+          "expectedRevision",
+          "recapId",
+          "tags"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "conversationId",
+        "recapId",
+        "tags"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "a tag call answers the recap it changed; there is no empty answer"
+      },
+      "examples": [
+        {
+          "description": "alice tags the newest draft; the daemon drops the # and keeps the order",
+          "kind": "success",
+          "name": "tag-draft",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "expectedRevision": 1,
+            "recapId": "r.releasedraftaaaaaaaaaaaaaa",
+            "tags": [
+              "#release",
+              "members"
+            ]
+          },
+          "result": {
+            "recap": {
+              "anchorMessageId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+              "author": {
+                "displayName": "worker",
+                "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "kind": "agent"
+              },
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+              "createdAtMs": 1790000480000,
+              "publishedBy": null,
+              "publishedPostId": null,
+              "recapId": "r.releasedraftaaaaaaaaaaaaaa",
+              "revision": 2,
+              "state": "draft",
+              "summary": "reviewer was removed and added back to the release group.",
+              "supersededBy": null,
+              "tags": [
+                "release",
+                "members"
+              ],
+              "throughMessageId": "3e5a7c9b-1d2f-5a4c-8e6b-0f1a2b3c4d5e"
+            }
+          }
+        },
+        {
+          "description": "at least one tag is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "tags is too short"
+          },
+          "kind": "invalid-params",
+          "name": "no-tags",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "expectedRevision": 1,
+            "recapId": "r.releasedraftaaaaaaaaaaaaaa",
+            "tags": []
+          }
+        },
+        {
+          "description": "a shared recap's tags are fixed",
+          "error": {
+            "code": "RECAP_ALREADY_SHARED",
+            "data": {
+              "publishedPostId": "p.releasesharedaaaaaaaaaaaaa",
+              "recapId": "r.releasesharedaaaaaaaaaaaaa"
+            },
+            "message": "the recap is shared; its tags are fixed"
+          },
+          "kind": "domain-error",
+          "name": "already-shared",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "expectedRevision": 3,
+            "recapId": "r.releasesharedaaaaaaaaaaaaa",
+            "tags": [
+              "later"
+            ]
+          }
+        },
+        {
+          "description": "only the newest recap can be tagged",
+          "error": {
+            "code": "RECAP_SUPERSEDED",
+            "data": {
+              "recapId": "r.releasefirstaaaaaaaaaaaaaa",
+              "supersededBy": "r.releasesharedaaaaaaaaaaaaa"
+            },
+            "message": "a newer recap replaced this one"
+          },
+          "kind": "domain-error",
+          "name": "superseded",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "expectedRevision": 1,
+            "recapId": "r.releasefirstaaaaaaaaaaaaaa",
+            "tags": [
+              "release"
+            ]
+          }
+        },
+        {
+          "description": "someone tagged the draft since the caller read it",
+          "error": {
+            "code": "RECAP_REVISION_CONFLICT",
+            "data": {
+              "recap": {
+                "anchorMessageId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000480000,
+                "publishedBy": null,
+                "publishedPostId": null,
+                "recapId": "r.releasedraftaaaaaaaaaaaaaa",
+                "revision": 1,
+                "state": "draft",
+                "summary": "reviewer was removed and added back to the release group.",
+                "supersededBy": null,
+                "tags": [],
+                "throughMessageId": "3e5a7c9b-1d2f-5a4c-8e6b-0f1a2b3c4d5e"
+              }
+            },
+            "message": "the recap changed since expectedRevision"
+          },
+          "kind": "domain-error",
+          "name": "stale-revision",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "expectedRevision": 0,
+            "recapId": "r.releasedraftaaaaaaaaaaaaaa",
+            "tags": [
+              "release"
+            ]
+          }
+        }
+      ]
+    },
+    "conversations.recaps.list": {
+      "path": "/daemon/request/conversations.recaps.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          {
+            "conversationId": "c.conversationoneaaaaaaaaaaa"
+          },
+          {
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "conversationId": {
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversationId"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "conversationId"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "the release group's recaps, newest first: a draft, the shared one and the draft it replaced",
+          "kind": "success",
+          "name": "release-recaps",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          "result": {
+            "nextCursor": null,
+            "recaps": [
+              {
+                "anchorMessageId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000480000,
+                "publishedBy": null,
+                "publishedPostId": null,
+                "recapId": "r.releasedraftaaaaaaaaaaaaaa",
+                "revision": 1,
+                "state": "draft",
+                "summary": "reviewer was removed and added back to the release group.",
+                "supersededBy": null,
+                "tags": [],
+                "throughMessageId": "3e5a7c9b-1d2f-5a4c-8e6b-0f1a2b3c4d5e"
+              },
+              {
+                "anchorMessageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000360000,
+                "publishedBy": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "self": true
+                },
+                "publishedPostId": "p.releasesharedaaaaaaaaaaaaa",
+                "recapId": "r.releasesharedaaaaaaaaaaaaa",
+                "revision": 3,
+                "state": "shared",
+                "summary": "worker cut the release branch and is tagging it at alice's request.",
+                "supersededBy": null,
+                "tags": [
+                  "release",
+                  "tagging"
+                ],
+                "throughMessageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa"
+              },
+              {
+                "anchorMessageId": "0c7e9a2b-4d1f-5e3a-8b6c-1f2e3d4c5b6a",
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000210000,
+                "publishedBy": null,
+                "publishedPostId": null,
+                "recapId": "r.releasefirstaaaaaaaaaaaaaa",
+                "revision": 1,
+                "state": "superseded",
+                "summary": "alice asked worker to cut the release branch.",
+                "supersededBy": "r.releasesharedaaaaaaaaaaaaa",
+                "tags": [],
+                "throughMessageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44"
+              }
+            ]
+          }
+        },
+        {
+          "description": "nobody asked for a recap in this conversation",
+          "kind": "empty",
+          "name": "no-recaps",
+          "params": {
+            "conversationId": "c.conversationoneaaaaaaaaaaa"
+          },
+          "reason": "a conversation nobody asked to summarise has no recap",
+          "result": {
+            "nextCursor": null,
+            "recaps": []
+          }
+        },
+        {
+          "description": "the id is neither a c. nor a g. id",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "conversationId does not match the declared pattern"
+          },
+          "kind": "invalid-params",
+          "name": "not-a-conversation-id",
+          "params": {
+            "conversationId": "release"
+          }
+        },
+        {
+          "description": "no readable chat space holds this group",
+          "error": {
+            "code": "CONVERSATION_NOT_FOUND",
+            "data": {
+              "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+            },
+            "message": "no readable conversation has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-group",
+          "params": {
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "conversations.title.set": {
+      "path": "/daemon/request/conversations.title.set",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-title-release-0001",
+            "title": "release 1.4"
+          },
+          {
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa",
+            "idempotencyKey": "example-title-unknown-0001",
+            "title": "release 1.4"
+          }
+        ],
+        "properties": {
+          "conversationId": {
+            "description": "The group conversation: its g. id, also the id message.send takes.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Makes a retry of this call answer the first call.",
+            "maxLength": 128,
+            "minLength": 22,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversationId",
+          "idempotencyKey",
+          "title"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "conversationId",
+        "title"
+      ],
+      "echo": {
+        "idempotencyKey": "operationId"
+      },
+      "mutates": true,
+      "gaps": {
+        "empty": "a rename answers the title it set; there is no empty answer"
+      },
+      "examples": [
+        {
+          "description": "alice renames the release group",
+          "kind": "success",
+          "name": "rename-group",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-title-release-0001",
+            "title": "release 1.4"
+          },
+          "result": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "operationId": "example-title-release-0001",
+            "replayed": false,
+            "title": "release 1.4"
+          }
+        },
+        {
+          "description": "a title has at least one character",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "title is too short"
+          },
+          "kind": "invalid-params",
+          "name": "empty-title",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-title-release-0001",
+            "title": ""
+          }
+        },
+        {
+          "description": "no readable chat space holds this group",
+          "error": {
+            "code": "CONVERSATION_NOT_FOUND",
+            "data": {
+              "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+            },
+            "message": "no readable conversation has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-group",
+          "params": {
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa",
+            "idempotencyKey": "example-title-unknown-0001",
+            "title": "release 1.4"
+          }
+        }
+      ]
+    },
+    "conversations.unread.list": {
+      "path": "/daemon/request/conversations.unread.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conversationIds": [
+              "g.5nwm5tv7i6fkxiryphjufinzvu",
+              "c.conversationoneaaaaaaaaaaa"
+            ]
+          },
+          {}
+        ],
+        "properties": {
+          "conversationIds": {
+            "items": {
+              "pattern": "^[cg]\\.[a-z2-7]{26}$",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "domainErrors": "ids the caller cannot read are left out of the answer, not refused"
+      },
+      "examples": [
+        {
+          "description": "worker's answer in the group is unread; the direct conversation is read",
+          "kind": "success",
+          "name": "group-and-direct",
+          "params": {
+            "conversationIds": [
+              "g.5nwm5tv7i6fkxiryphjufinzvu",
+              "c.conversationoneaaaaaaaaaaa"
+            ]
+          },
+          "result": {
+            "items": [
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "lastReadMessageId": "177b169b-10bc-5b64-b466-385489614053",
+                "preview": {
+                  "bodyOmitted": false,
+                  "excerpt": "tagged the release",
+                  "fromDisplayName": "worker",
+                  "messageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa"
+                },
+                "unreadCount": 1
+              },
+              {
+                "conversationId": "c.conversationoneaaaaaaaaaaa",
+                "lastReadMessageId": "msg-conversation-1-reply",
+                "preview": null,
+                "unreadCount": 0
+              }
+            ]
+          }
+        },
+        {
+          "description": "the caller has no conversation yet",
+          "kind": "empty",
+          "name": "no-conversations",
+          "params": {},
+          "reason": "a new owner has no conversation to count",
+          "result": {
+            "items": []
+          }
+        },
+        {
+          "description": "conversationIds is a list",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "conversationIds is not of type 'array'"
+          },
+          "kind": "invalid-params",
+          "name": "ids-not-a-list",
+          "params": {
+            "conversationIds": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
+        }
+      ]
+    },
+    "daemon.restart": {
+      "path": "/daemon/request/daemon.restart",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "idempotencyKey": "example-daemon-restart-0001"
+          },
+          {
+            "idempotencyKey": "example-daemon-restart-0001"
+          }
+        ],
+        "properties": {
+          "idempotencyKey": {
+            "description": "Makes a retry of this call answer the first call.",
+            "maxLength": 128,
+            "minLength": 22,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotencyKey"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {
+        "idempotencyKey": "operationId"
+      },
+      "mutates": true,
+      "gaps": {
+        "domainErrors": "the shape only is declared; the refusals are daemon design work",
+        "empty": "a restart is accepted or refused"
+      },
+      "examples": [
+        {
+          "description": "the daemon accepts a restart",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "idempotencyKey": "example-daemon-restart-0001"
+          },
+          "result": {
+            "operationId": "example-daemon-restart-0001",
+            "replayed": false,
+            "state": "accepted"
+          }
+        },
+        {
+          "description": "the same key answers the first call",
+          "kind": "success",
+          "name": "replayed",
+          "params": {
+            "idempotencyKey": "example-daemon-restart-0001"
+          },
+          "result": {
+            "operationId": "example-daemon-restart-0001",
+            "replayed": true,
+            "state": "accepted"
+          }
+        },
+        {
+          "description": "a key is 22-128 characters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "idempotencyKey is too short"
+          },
+          "kind": "invalid-params",
+          "name": "short-key",
+          "params": {
+            "idempotencyKey": "restart"
+          }
+        }
+      ]
+    },
     "daemon.status": {
       "path": "/daemon/request/daemon.status",
       "paramsSchema": {
@@ -8753,6 +10873,1574 @@
           "kind": "domain-error",
           "name": "unavailable",
           "params": {}
+        }
+      ]
+    },
+    "feed.get": {
+      "path": "/daemon/request/feed.get",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "postId": "p.releasesharedaaaaaaaaaaaaa"
+          },
+          {
+            "postId": "p.unknownaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "postId": "p.hiddenaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "org": {
+            "description": "The organisation name; omitted, the daemon's current organisation.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "postId": {
+            "pattern": "^p\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "postId"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "org",
+        "postId"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "a read of one post answers it or refuses"
+      },
+      "examples": [
+        {
+          "description": "one post",
+          "kind": "success",
+          "name": "release-post",
+          "params": {
+            "postId": "p.releasesharedaaaaaaaaaaaaa"
+          },
+          "result": {
+            "post": {
+              "createdAtMs": 1790000365000,
+              "likeCount": 2,
+              "liked": true,
+              "org": "group-mobe-dev",
+              "parent": null,
+              "postId": "p.releasesharedaaaaaaaaaaaaa",
+              "publisher": {
+                "displayName": "alice",
+                "id": "user:alice",
+                "kind": "user"
+              },
+              "ref": "mobe://space-mobe-dev/feed/p.releasesharedaaaaaaaaaaaaa",
+              "replyCount": 1,
+              "saved": false,
+              "source": {
+                "canReply": true,
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "kind": "group",
+                "openable": true,
+                "recapId": "r.releasesharedaaaaaaaaaaaaa",
+                "recapMessageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "title": "release"
+              },
+              "spaceId": "space-mobe-dev",
+              "summary": "worker cut the release branch and is tagging it at alice's request.",
+              "tags": [
+                "release",
+                "tagging"
+              ],
+              "unread": false
+            }
+          }
+        },
+        {
+          "description": "a post id is p. and 26 base32 characters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "postId does not match the declared pattern"
+          },
+          "kind": "invalid-params",
+          "name": "not-a-post-id",
+          "params": {
+            "postId": "post-1"
+          }
+        },
+        {
+          "description": "no readable post has this id",
+          "error": {
+            "code": "FEED_POST_NOT_FOUND",
+            "data": {
+              "postId": "p.unknownaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "no readable post has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-post",
+          "params": {
+            "postId": "p.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "the post's space is one alice cannot read",
+          "error": {
+            "code": "FEED_POST_FORBIDDEN",
+            "data": {
+              "postId": "p.hiddenaaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "the caller cannot read this post"
+          },
+          "kind": "domain-error",
+          "name": "hidden-post",
+          "params": {
+            "postId": "p.hiddenaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "feed.like.set": {
+      "path": "/daemon/request/feed.like.set",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "liked": true,
+            "postId": "p.bobdesignaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "liked": false,
+            "postId": "p.releasesharedaaaaaaaaaaaaa"
+          },
+          {
+            "liked": true,
+            "postId": "p.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "liked": {
+            "type": "boolean"
+          },
+          "postId": {
+            "pattern": "^p\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "liked",
+          "postId"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "liked",
+        "postId"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "a like answers the post's new state"
+      },
+      "examples": [
+        {
+          "description": "alice likes bob's post",
+          "kind": "success",
+          "name": "like",
+          "params": {
+            "liked": true,
+            "postId": "p.bobdesignaaaaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "likeCount": 1,
+            "liked": true,
+            "postId": "p.bobdesignaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "alice takes back her like",
+          "kind": "success",
+          "name": "unlike",
+          "params": {
+            "liked": false,
+            "postId": "p.releasesharedaaaaaaaaaaaaa"
+          },
+          "result": {
+            "likeCount": 1,
+            "liked": false,
+            "postId": "p.releasesharedaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "liked is true or false",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "liked is not of type 'boolean'"
+          },
+          "kind": "invalid-params",
+          "name": "not-a-boolean",
+          "params": {
+            "liked": "yes",
+            "postId": "p.bobdesignaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "no readable post has this id",
+          "error": {
+            "code": "FEED_POST_NOT_FOUND",
+            "data": {
+              "postId": "p.unknownaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "no readable post has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-post",
+          "params": {
+            "liked": true,
+            "postId": "p.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "feed.list": {
+      "path": "/daemon/request/feed.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "limit": 20,
+            "list": "all"
+          },
+          {
+            "list": "liked"
+          },
+          {
+            "list": "saved"
+          },
+          {
+            "limit": 10,
+            "list": "all",
+            "tag": "design"
+          },
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "limit": 5,
+            "list": "all"
+          },
+          {
+            "org": "group-mobe-context"
+          },
+          {
+            "org": "group-other"
+          },
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "org": "group-mobe-dev",
+            "tag": "design"
+          }
+        ],
+        "properties": {
+          "conversationId": {
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "list": {
+            "enum": [
+              "all",
+              "liked",
+              "saved"
+            ]
+          },
+          "org": {
+            "description": "The organisation name; omitted, the daemon's current organisation.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "tag": {
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[^#\\s]+$",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [
+        "conversationId",
+        "org"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "every post of the current organisation, newest first",
+          "kind": "success",
+          "name": "all-posts",
+          "params": {
+            "limit": 20,
+            "list": "all"
+          },
+          "result": {
+            "nextCursor": null,
+            "posts": [
+              {
+                "createdAtMs": 1790000965000,
+                "likeCount": 0,
+                "liked": false,
+                "org": "group-mobe-dev",
+                "parent": {
+                  "postId": "p.bobdesignaaaaaaaaaaaaaaaaa",
+                  "summary": "bob's agent drafted the settings page layout."
+                },
+                "postId": "p.bobdesignnextaaaaaaaaaaaaa",
+                "publisher": {
+                  "displayName": "bob",
+                  "id": "user:bob",
+                  "kind": "user"
+                },
+                "ref": "mobe://space-mobe-dev/feed/p.bobdesignnextaaaaaaaaaaaaa",
+                "replyCount": 0,
+                "saved": false,
+                "source": {
+                  "canReply": false,
+                  "conversationId": "c.bobdesignaaaaaaaaaaaaaaaaa",
+                  "kind": "direct",
+                  "openable": false,
+                  "recapId": "r.bobdesignnextaaaaaaaaaaaaa",
+                  "recapMessageId": "card-bobdesignnext",
+                  "title": null
+                },
+                "spaceId": "space-mobe-dev",
+                "summary": "bob's agent split the settings page into three sections.",
+                "tags": [
+                  "design"
+                ],
+                "unread": true
+              },
+              {
+                "createdAtMs": 1790000365000,
+                "likeCount": 2,
+                "liked": true,
+                "org": "group-mobe-dev",
+                "parent": null,
+                "postId": "p.releasesharedaaaaaaaaaaaaa",
+                "publisher": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://space-mobe-dev/feed/p.releasesharedaaaaaaaaaaaaa",
+                "replyCount": 1,
+                "saved": false,
+                "source": {
+                  "canReply": true,
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "kind": "group",
+                  "openable": true,
+                  "recapId": "r.releasesharedaaaaaaaaaaaaa",
+                  "recapMessageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                  "title": "release"
+                },
+                "spaceId": "space-mobe-dev",
+                "summary": "worker cut the release branch and is tagging it at alice's request.",
+                "tags": [
+                  "release",
+                  "tagging"
+                ],
+                "unread": false
+              },
+              {
+                "createdAtMs": 1789999765000,
+                "likeCount": 0,
+                "liked": false,
+                "org": "group-mobe-dev",
+                "parent": null,
+                "postId": "p.bobdesignaaaaaaaaaaaaaaaaa",
+                "publisher": {
+                  "displayName": "bob",
+                  "id": "user:bob",
+                  "kind": "user"
+                },
+                "ref": "mobe://space-mobe-dev/feed/p.bobdesignaaaaaaaaaaaaaaaaa",
+                "replyCount": 0,
+                "saved": true,
+                "source": {
+                  "canReply": false,
+                  "conversationId": "c.bobdesignaaaaaaaaaaaaaaaaa",
+                  "kind": "direct",
+                  "openable": false,
+                  "recapId": "r.bobdesignaaaaaaaaaaaaaaaaa",
+                  "recapMessageId": "card-bobdesign",
+                  "title": null
+                },
+                "spaceId": "space-mobe-dev",
+                "summary": "bob's agent drafted the settings page layout.",
+                "tags": [
+                  "design"
+                ],
+                "unread": true
+              }
+            ],
+            "total": 3
+          }
+        },
+        {
+          "description": "the posts alice likes",
+          "kind": "success",
+          "name": "liked",
+          "params": {
+            "list": "liked"
+          },
+          "result": {
+            "nextCursor": null,
+            "posts": [
+              {
+                "createdAtMs": 1790000365000,
+                "likeCount": 2,
+                "liked": true,
+                "org": "group-mobe-dev",
+                "parent": null,
+                "postId": "p.releasesharedaaaaaaaaaaaaa",
+                "publisher": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://space-mobe-dev/feed/p.releasesharedaaaaaaaaaaaaa",
+                "replyCount": 1,
+                "saved": false,
+                "source": {
+                  "canReply": true,
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "kind": "group",
+                  "openable": true,
+                  "recapId": "r.releasesharedaaaaaaaaaaaaa",
+                  "recapMessageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                  "title": "release"
+                },
+                "spaceId": "space-mobe-dev",
+                "summary": "worker cut the release branch and is tagging it at alice's request.",
+                "tags": [
+                  "release",
+                  "tagging"
+                ],
+                "unread": false
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "description": "the posts alice saved",
+          "kind": "success",
+          "name": "saved",
+          "params": {
+            "list": "saved"
+          },
+          "result": {
+            "nextCursor": null,
+            "posts": [
+              {
+                "createdAtMs": 1789999765000,
+                "likeCount": 0,
+                "liked": false,
+                "org": "group-mobe-dev",
+                "parent": null,
+                "postId": "p.bobdesignaaaaaaaaaaaaaaaaa",
+                "publisher": {
+                  "displayName": "bob",
+                  "id": "user:bob",
+                  "kind": "user"
+                },
+                "ref": "mobe://space-mobe-dev/feed/p.bobdesignaaaaaaaaaaaaaaaaa",
+                "replyCount": 0,
+                "saved": true,
+                "source": {
+                  "canReply": false,
+                  "conversationId": "c.bobdesignaaaaaaaaaaaaaaaaa",
+                  "kind": "direct",
+                  "openable": false,
+                  "recapId": "r.bobdesignaaaaaaaaaaaaaaaaa",
+                  "recapMessageId": "card-bobdesign",
+                  "title": null
+                },
+                "spaceId": "space-mobe-dev",
+                "summary": "bob's agent drafted the settings page layout.",
+                "tags": [
+                  "design"
+                ],
+                "unread": true
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "description": "the posts tagged design, ten a page",
+          "kind": "success",
+          "name": "by-tag",
+          "params": {
+            "limit": 10,
+            "list": "all",
+            "tag": "design"
+          },
+          "result": {
+            "nextCursor": null,
+            "posts": [
+              {
+                "createdAtMs": 1790000965000,
+                "likeCount": 0,
+                "liked": false,
+                "org": "group-mobe-dev",
+                "parent": {
+                  "postId": "p.bobdesignaaaaaaaaaaaaaaaaa",
+                  "summary": "bob's agent drafted the settings page layout."
+                },
+                "postId": "p.bobdesignnextaaaaaaaaaaaaa",
+                "publisher": {
+                  "displayName": "bob",
+                  "id": "user:bob",
+                  "kind": "user"
+                },
+                "ref": "mobe://space-mobe-dev/feed/p.bobdesignnextaaaaaaaaaaaaa",
+                "replyCount": 0,
+                "saved": false,
+                "source": {
+                  "canReply": false,
+                  "conversationId": "c.bobdesignaaaaaaaaaaaaaaaaa",
+                  "kind": "direct",
+                  "openable": false,
+                  "recapId": "r.bobdesignnextaaaaaaaaaaaaa",
+                  "recapMessageId": "card-bobdesignnext",
+                  "title": null
+                },
+                "spaceId": "space-mobe-dev",
+                "summary": "bob's agent split the settings page into three sections.",
+                "tags": [
+                  "design"
+                ],
+                "unread": true
+              },
+              {
+                "createdAtMs": 1789999765000,
+                "likeCount": 0,
+                "liked": false,
+                "org": "group-mobe-dev",
+                "parent": null,
+                "postId": "p.bobdesignaaaaaaaaaaaaaaaaa",
+                "publisher": {
+                  "displayName": "bob",
+                  "id": "user:bob",
+                  "kind": "user"
+                },
+                "ref": "mobe://space-mobe-dev/feed/p.bobdesignaaaaaaaaaaaaaaaaa",
+                "replyCount": 0,
+                "saved": true,
+                "source": {
+                  "canReply": false,
+                  "conversationId": "c.bobdesignaaaaaaaaaaaaaaaaa",
+                  "kind": "direct",
+                  "openable": false,
+                  "recapId": "r.bobdesignaaaaaaaaaaaaaaaaa",
+                  "recapMessageId": "card-bobdesign",
+                  "title": null
+                },
+                "spaceId": "space-mobe-dev",
+                "summary": "bob's agent drafted the settings page layout.",
+                "tags": [
+                  "design"
+                ],
+                "unread": true
+              }
+            ],
+            "total": 2
+          }
+        },
+        {
+          "description": "the posts shared from the release group, five a page",
+          "kind": "success",
+          "name": "by-conversation",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "limit": 5,
+            "list": "all"
+          },
+          "result": {
+            "nextCursor": null,
+            "posts": [
+              {
+                "createdAtMs": 1790000365000,
+                "likeCount": 2,
+                "liked": true,
+                "org": "group-mobe-dev",
+                "parent": null,
+                "postId": "p.releasesharedaaaaaaaaaaaaa",
+                "publisher": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://space-mobe-dev/feed/p.releasesharedaaaaaaaaaaaaa",
+                "replyCount": 1,
+                "saved": false,
+                "source": {
+                  "canReply": true,
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "kind": "group",
+                  "openable": true,
+                  "recapId": "r.releasesharedaaaaaaaaaaaaa",
+                  "recapMessageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                  "title": "release"
+                },
+                "spaceId": "space-mobe-dev",
+                "summary": "worker cut the release branch and is tagging it at alice's request.",
+                "tags": [
+                  "release",
+                  "tagging"
+                ],
+                "unread": false
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "description": "nobody shared to this organisation yet",
+          "kind": "empty",
+          "name": "no-posts",
+          "params": {
+            "org": "group-mobe-context"
+          },
+          "reason": "a new organisation has no post",
+          "result": {
+            "nextCursor": null,
+            "posts": [],
+            "total": 0
+          }
+        },
+        {
+          "description": "list is all, liked or saved",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "list is not one of the declared values"
+          },
+          "kind": "invalid-params",
+          "name": "unknown-list",
+          "params": {
+            "list": "mine"
+          }
+        },
+        {
+          "description": "the organisation's space is not joined on this device",
+          "error": {
+            "code": "ORG_SPACE_NOT_JOINED",
+            "data": {
+              "org": "group-other"
+            },
+            "message": "this device has not joined the organisation's space"
+          },
+          "kind": "domain-error",
+          "name": "not-joined",
+          "params": {
+            "org": "group-other"
+          }
+        },
+        {
+          "description": "tag and conversationId cannot be combined",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "data": {
+              "field": "conversationId",
+              "reason": "exclusive with tag"
+            },
+            "message": "tag and conversationId are exclusive"
+          },
+          "kind": "domain-error",
+          "name": "tag-and-conversation",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "org": "group-mobe-dev",
+            "tag": "design"
+          }
+        }
+      ]
+    },
+    "feed.publish": {
+      "path": "/daemon/request/feed.publish",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-feed-publish-release-01",
+            "recapId": "r.releasesharedaaaaaaaaaaaaa"
+          },
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-feed-publish-release-02",
+            "org": "group-mobe-dev",
+            "recapId": "r.releasesharedaaaaaaaaaaaaa"
+          },
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-feed-publish-release-03",
+            "recapId": "r.releasefirstaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "conversationId": {
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Makes a retry of this call answer the first call.",
+            "maxLength": 128,
+            "minLength": 22,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "org": {
+            "description": "The organisation name; omitted, the daemon's current organisation.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "recapId": {
+            "pattern": "^r\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversationId",
+          "idempotencyKey",
+          "recapId"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "conversationId",
+        "org",
+        "recapId"
+      ],
+      "echo": {
+        "idempotencyKey": "operationId"
+      },
+      "mutates": true,
+      "gaps": {
+        "empty": "a share answers the post; there is no empty answer"
+      },
+      "examples": [
+        {
+          "description": "alice shares worker's newest recap of the release group",
+          "kind": "success",
+          "name": "share-recap",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-feed-publish-release-01",
+            "recapId": "r.releasesharedaaaaaaaaaaaaa"
+          },
+          "result": {
+            "alreadyPublished": false,
+            "operationId": "example-feed-publish-release-01",
+            "post": {
+              "createdAtMs": 1790000365000,
+              "likeCount": 0,
+              "liked": false,
+              "org": "group-mobe-dev",
+              "parent": null,
+              "postId": "p.releasesharedaaaaaaaaaaaaa",
+              "publisher": {
+                "displayName": "alice",
+                "id": "user:alice",
+                "kind": "user"
+              },
+              "ref": "mobe://space-mobe-dev/feed/p.releasesharedaaaaaaaaaaaaa",
+              "replyCount": 0,
+              "saved": false,
+              "source": {
+                "canReply": true,
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "kind": "group",
+                "openable": true,
+                "recapId": "r.releasesharedaaaaaaaaaaaaa",
+                "recapMessageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "title": "release"
+              },
+              "spaceId": "space-mobe-dev",
+              "summary": "worker cut the release branch and is tagging it at alice's request.",
+              "tags": [
+                "release",
+                "tagging"
+              ],
+              "unread": false
+            },
+            "replayed": false
+          }
+        },
+        {
+          "description": "the recap was shared before; the answer is that post",
+          "kind": "success",
+          "name": "already-shared",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-feed-publish-release-02",
+            "org": "group-mobe-dev",
+            "recapId": "r.releasesharedaaaaaaaaaaaaa"
+          },
+          "result": {
+            "alreadyPublished": true,
+            "operationId": "example-feed-publish-release-02",
+            "post": {
+              "createdAtMs": 1790000365000,
+              "likeCount": 2,
+              "liked": true,
+              "org": "group-mobe-dev",
+              "parent": null,
+              "postId": "p.releasesharedaaaaaaaaaaaaa",
+              "publisher": {
+                "displayName": "alice",
+                "id": "user:alice",
+                "kind": "user"
+              },
+              "ref": "mobe://space-mobe-dev/feed/p.releasesharedaaaaaaaaaaaaa",
+              "replyCount": 1,
+              "saved": false,
+              "source": {
+                "canReply": true,
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "kind": "group",
+                "openable": true,
+                "recapId": "r.releasesharedaaaaaaaaaaaaa",
+                "recapMessageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "title": "release"
+              },
+              "spaceId": "space-mobe-dev",
+              "summary": "worker cut the release branch and is tagging it at alice's request.",
+              "tags": [
+                "release",
+                "tagging"
+              ],
+              "unread": false
+            },
+            "replayed": false
+          }
+        },
+        {
+          "description": "a share is keyed",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "idempotencyKey is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-key",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "recapId": "r.releasesharedaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "only the newest recap can be shared",
+          "error": {
+            "code": "RECAP_SUPERSEDED",
+            "data": {
+              "recapId": "r.releasefirstaaaaaaaaaaaaaa",
+              "supersededBy": "r.releasesharedaaaaaaaaaaaaa"
+            },
+            "message": "a newer recap replaced this one"
+          },
+          "kind": "domain-error",
+          "name": "superseded",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-feed-publish-release-03",
+            "recapId": "r.releasefirstaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "feed.read": {
+      "path": "/daemon/request/feed.read",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "postIds": [
+              "p.bobdesignnextaaaaaaaaaaaaa",
+              "p.bobdesignaaaaaaaaaaaaaaaaa"
+            ]
+          },
+          {
+            "messageIds": [
+              "2b4d6f8a-0c1e-5a3b-9d7f-4e6a8c0b2d1f"
+            ],
+            "postIds": [
+              "p.releasesharedaaaaaaaaaaaaa"
+            ]
+          },
+          {
+            "postIds": [
+              "p.releasesharedaaaaaaaaaaaaa"
+            ]
+          },
+          {}
+        ],
+        "properties": {
+          "messageIds": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          },
+          "postIds": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": true,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "alice opens the feed and sees bob's two posts",
+          "kind": "success",
+          "name": "read-posts",
+          "params": {
+            "postIds": [
+              "p.bobdesignnextaaaaaaaaaaaaa",
+              "p.bobdesignaaaaaaaaaaaaaaaaa"
+            ]
+          },
+          "result": {
+            "clearedMessageIds": [],
+            "clearedPostIds": [
+              "p.bobdesignnextaaaaaaaaaaaaa",
+              "p.bobdesignaaaaaaaaaaaaaaaaa"
+            ]
+          }
+        },
+        {
+          "description": "the release post, read before, and worker's comment on it",
+          "kind": "success",
+          "name": "read-comment",
+          "params": {
+            "messageIds": [
+              "2b4d6f8a-0c1e-5a3b-9d7f-4e6a8c0b2d1f"
+            ],
+            "postIds": [
+              "p.releasesharedaaaaaaaaaaaaa"
+            ]
+          },
+          "result": {
+            "clearedMessageIds": [
+              "2b4d6f8a-0c1e-5a3b-9d7f-4e6a8c0b2d1f"
+            ],
+            "clearedPostIds": []
+          }
+        },
+        {
+          "description": "the release post was read before",
+          "kind": "empty",
+          "name": "already-read",
+          "params": {
+            "postIds": [
+              "p.releasesharedaaaaaaaaaaaaa"
+            ]
+          },
+          "reason": "reading what is already read clears nothing",
+          "result": {
+            "clearedMessageIds": [],
+            "clearedPostIds": []
+          }
+        },
+        {
+          "description": "a list holds at least one id",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "postIds is too short"
+          },
+          "kind": "invalid-params",
+          "name": "empty-list",
+          "params": {
+            "postIds": []
+          }
+        },
+        {
+          "description": "a read names at least one post or message",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "data": {
+              "field": "postIds",
+              "reason": "postIds or messageIds is required"
+            },
+            "message": "postIds or messageIds is required"
+          },
+          "kind": "domain-error",
+          "name": "no-ids",
+          "params": {}
+        }
+      ]
+    },
+    "feed.ref.resolve": {
+      "path": "/daemon/request/feed.ref.resolve",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "ref": "mobe://space-mobe-dev/feed/p.releasesharedaaaaaaaaaaaaa"
+          },
+          {
+            "ref": "mobe://space-other-dev/feed/p.elsewhereaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "ref": "https://example.com/post/1"
+          },
+          {
+            "ref": "mobe://space-mobe-dev/feed/p.hiddenaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "ref": {
+            "description": "A reference as FeedPost.ref spells it.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "a reference resolves to one post or is refused"
+      },
+      "examples": [
+        {
+          "description": "a link to the release post",
+          "kind": "success",
+          "name": "same-organisation",
+          "params": {
+            "ref": "mobe://space-mobe-dev/feed/p.releasesharedaaaaaaaaaaaaa"
+          },
+          "result": {
+            "org": "group-mobe-dev",
+            "postId": "p.releasesharedaaaaaaaaaaaaa",
+            "spaceId": "space-mobe-dev"
+          }
+        },
+        {
+          "description": "a link to a post of group-other-dev, another organisation of alice's",
+          "kind": "success",
+          "name": "other-organisation",
+          "params": {
+            "ref": "mobe://space-other-dev/feed/p.elsewhereaaaaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "org": "group-other-dev",
+            "postId": "p.elsewhereaaaaaaaaaaaaaaaaa",
+            "spaceId": "space-other-dev"
+          }
+        },
+        {
+          "description": "ref is a non-empty string",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "ref is too short"
+          },
+          "kind": "invalid-params",
+          "name": "empty-ref",
+          "params": {
+            "ref": ""
+          }
+        },
+        {
+          "description": "a web address is not a mobe feed reference",
+          "error": {
+            "code": "FEED_REF_INVALID",
+            "data": {
+              "ref": "https://example.com/post/1"
+            },
+            "message": "the reference is not a mobe feed reference"
+          },
+          "kind": "domain-error",
+          "name": "not-a-feed-ref",
+          "params": {
+            "ref": "https://example.com/post/1"
+          }
+        },
+        {
+          "description": "the referenced post's space is one alice cannot read",
+          "error": {
+            "code": "FEED_POST_FORBIDDEN",
+            "data": {
+              "postId": "p.hiddenaaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "the caller cannot read this post"
+          },
+          "kind": "domain-error",
+          "name": "hidden-post",
+          "params": {
+            "ref": "mobe://space-mobe-dev/feed/p.hiddenaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "feed.related.list": {
+      "path": "/daemon/request/feed.related.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {
+            "org": "group-mobe-context"
+          },
+          {
+            "org": "group-other"
+          }
+        ],
+        "properties": {
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "org": {
+            "description": "The organisation name; omitted, the daemon's current organisation.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "worker answered alice's post and mentioned her",
+          "kind": "success",
+          "name": "replies-and-mentions",
+          "params": {},
+          "result": {
+            "items": [
+              {
+                "atMs": 1790000425000,
+                "eventId": "related-answer",
+                "excerpt": "the v1.4.0 tag is pushed",
+                "from": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "kind": "reply",
+                "messageId": "2b4d6f8a-0c1e-5a3b-9d7f-4e6a8c0b2d1f",
+                "post": {
+                  "postId": "p.releasesharedaaaaaaaaaaaaa",
+                  "summary": "worker cut the release branch and is tagging it at alice's request."
+                },
+                "unread": true
+              },
+              {
+                "atMs": 1790000395000,
+                "eventId": "related-mention",
+                "excerpt": "@alice the notes are drafted",
+                "from": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "kind": "mention",
+                "messageId": "8c0e2a4b-6d1f-5b3c-8e5a-7f9b1d3c5e0a",
+                "post": {
+                  "postId": "p.releasesharedaaaaaaaaaaaaa",
+                  "summary": "worker cut the release branch and is tagging it at alice's request."
+                },
+                "unread": false
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "nobody answered or mentioned alice here",
+          "kind": "empty",
+          "name": "nothing-related",
+          "params": {
+            "org": "group-mobe-context"
+          },
+          "reason": "an organisation with no post has no related event",
+          "result": {
+            "items": [],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "limit is at least 1",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "limit is less than 1"
+          },
+          "kind": "invalid-params",
+          "name": "zero-limit",
+          "params": {
+            "limit": 0
+          }
+        },
+        {
+          "description": "the organisation's space is not joined on this device",
+          "error": {
+            "code": "ORG_SPACE_NOT_JOINED",
+            "data": {
+              "org": "group-other"
+            },
+            "message": "this device has not joined the organisation's space"
+          },
+          "kind": "domain-error",
+          "name": "not-joined",
+          "params": {
+            "org": "group-other"
+          }
+        }
+      ]
+    },
+    "feed.replies.list": {
+      "path": "/daemon/request/feed.replies.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "postId": "p.releasesharedaaaaaaaaaaaaa"
+          },
+          {
+            "postId": "p.releasesharedaaaaaaaaaaaaa"
+          },
+          {
+            "postId": "p.hiddenaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "postId": "p.bobdesignaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "postId": {
+            "pattern": "^p\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "postId"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "worker's answer to the card",
+          "kind": "success",
+          "name": "release-comments",
+          "params": {
+            "postId": "p.releasesharedaaaaaaaaaaaaa"
+          },
+          "result": {
+            "nextCursor": null,
+            "replies": [
+              {
+                "createdAtMs": 1790000425000,
+                "from": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "message": "the v1.4.0 tag is pushed",
+                "messageId": "2b4d6f8a-0c1e-5a3b-9d7f-4e6a8c0b2d1f",
+                "replyTo": {
+                  "authorName": "worker",
+                  "excerpt": "worker cut the release branch and is tagging it at alice's request.",
+                  "messageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "description": "the release post just after alice shared it",
+          "kind": "empty",
+          "name": "no-comments",
+          "params": {
+            "postId": "p.releasesharedaaaaaaaaaaaaa"
+          },
+          "reason": "a post nobody answered has no comment",
+          "result": {
+            "nextCursor": null,
+            "replies": []
+          }
+        },
+        {
+          "description": "postId is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "postId is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-post",
+          "params": {}
+        },
+        {
+          "description": "the post's space is one alice cannot read",
+          "error": {
+            "code": "FEED_POST_FORBIDDEN",
+            "data": {
+              "postId": "p.hiddenaaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "the caller cannot read this post"
+          },
+          "kind": "domain-error",
+          "name": "hidden-post",
+          "params": {
+            "postId": "p.hiddenaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "alice reads bob's post but is not in the conversation it came from",
+          "error": {
+            "code": "CONVERSATION_NOT_MEMBER",
+            "data": {
+              "conversationId": "c.bobdesignaaaaaaaaaaaaaaaaa"
+            },
+            "message": "the caller is not a current member of this conversation"
+          },
+          "kind": "domain-error",
+          "name": "not-member",
+          "params": {
+            "postId": "p.bobdesignaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "feed.save.set": {
+      "path": "/daemon/request/feed.save.set",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "postId": "p.releasesharedaaaaaaaaaaaaa",
+            "saved": true
+          },
+          {
+            "postId": "p.bobdesignaaaaaaaaaaaaaaaaa",
+            "saved": false
+          },
+          {
+            "postId": "p.unknownaaaaaaaaaaaaaaaaaaa",
+            "saved": true
+          }
+        ],
+        "properties": {
+          "postId": {
+            "pattern": "^p\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "saved": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "postId",
+          "saved"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "postId",
+        "saved"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "a save answers the post's new state"
+      },
+      "examples": [
+        {
+          "description": "alice saves the release post",
+          "kind": "success",
+          "name": "save",
+          "params": {
+            "postId": "p.releasesharedaaaaaaaaaaaaa",
+            "saved": true
+          },
+          "result": {
+            "postId": "p.releasesharedaaaaaaaaaaaaa",
+            "saved": true
+          }
+        },
+        {
+          "description": "alice drops bob's post from her saved list",
+          "kind": "success",
+          "name": "unsave",
+          "params": {
+            "postId": "p.bobdesignaaaaaaaaaaaaaaaaa",
+            "saved": false
+          },
+          "result": {
+            "postId": "p.bobdesignaaaaaaaaaaaaaaaaa",
+            "saved": false
+          }
+        },
+        {
+          "description": "saved is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "saved is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-saved",
+          "params": {
+            "postId": "p.releasesharedaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "no readable post has this id",
+          "error": {
+            "code": "FEED_POST_NOT_FOUND",
+            "data": {
+              "postId": "p.unknownaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "no readable post has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-post",
+          "params": {
+            "postId": "p.unknownaaaaaaaaaaaaaaaaaaa",
+            "saved": true
+          }
+        }
+      ]
+    },
+    "feed.status": {
+      "path": "/daemon/request/feed.status",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {
+            "org": "group-mobe-context"
+          },
+          {
+            "org": "group-other"
+          }
+        ],
+        "properties": {
+          "org": {
+            "description": "The organisation name; omitted, the daemon's current organisation.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "one unread related event and unread posts",
+          "kind": "success",
+          "name": "news",
+          "params": {},
+          "result": {
+            "hasUnreadPosts": true,
+            "relatedUnread": 1
+          }
+        },
+        {
+          "description": "nothing new in this organisation",
+          "kind": "empty",
+          "name": "quiet",
+          "params": {
+            "org": "group-mobe-context"
+          },
+          "reason": "an organisation with no post is quiet",
+          "result": {
+            "hasUnreadPosts": false,
+            "relatedUnread": 0
+          }
+        },
+        {
+          "description": "org is a non-empty name",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "org is too short"
+          },
+          "kind": "invalid-params",
+          "name": "empty-org",
+          "params": {
+            "org": ""
+          }
+        },
+        {
+          "description": "the organisation's space is not joined on this device",
+          "error": {
+            "code": "ORG_SPACE_NOT_JOINED",
+            "data": {
+              "org": "group-other"
+            },
+            "message": "this device has not joined the organisation's space"
+          },
+          "kind": "domain-error",
+          "name": "not-joined",
+          "params": {
+            "org": "group-other"
+          }
         }
       ]
     },
@@ -10048,6 +13736,278 @@
         }
       ]
     },
+    "notifications.list": {
+      "path": "/daemon/request/notifications.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "limit": 20
+          },
+          {
+            "limit": 2
+          },
+          {
+            "limit": 50
+          }
+        ],
+        "properties": {
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "domainErrors": "notifications raise no domain error; the daemon answers the person's own list"
+      },
+      "examples": [
+        {
+          "description": "one notification of each first kind, newest first",
+          "kind": "success",
+          "name": "three-kinds",
+          "params": {
+            "limit": 20
+          },
+          "result": {
+            "items": [
+              {
+                "atMs": 1790000400000,
+                "id": "notification-0003",
+                "kind": "platform-reauth",
+                "seq": 3,
+                "target": {
+                  "deviceId": "host-studio-0001",
+                  "kind": "device",
+                  "section": "platforms"
+                },
+                "text": "Lark on studio needs authorizing again.",
+                "unseen": true
+              },
+              {
+                "atMs": 1789996800000,
+                "id": "notification-0002",
+                "kind": "device-offline",
+                "seq": 2,
+                "target": {
+                  "deviceId": "host-laptop-0002",
+                  "kind": "device"
+                },
+                "text": "laptop has been offline since 09:12.",
+                "unseen": true
+              },
+              {
+                "atMs": 1789993200000,
+                "id": "notification-0001",
+                "kind": "org-member-joined",
+                "seq": 1,
+                "target": {
+                  "kind": "org",
+                  "org": "group-mobe-dev",
+                  "tab": "members"
+                },
+                "text": "bob joined group-mobe-dev.",
+                "unseen": false
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "two at a time",
+          "kind": "success",
+          "name": "first-page",
+          "params": {
+            "limit": 2
+          },
+          "result": {
+            "items": [
+              {
+                "atMs": 1790000400000,
+                "id": "notification-0003",
+                "kind": "platform-reauth",
+                "seq": 3,
+                "target": {
+                  "deviceId": "host-studio-0001",
+                  "kind": "device",
+                  "section": "platforms"
+                },
+                "text": "Lark on studio needs authorizing again.",
+                "unseen": true
+              },
+              {
+                "atMs": 1789996800000,
+                "id": "notification-0002",
+                "kind": "device-offline",
+                "seq": 2,
+                "target": {
+                  "deviceId": "host-laptop-0002",
+                  "kind": "device"
+                },
+                "text": "laptop has been offline since 09:12.",
+                "unseen": true
+              }
+            ],
+            "nextCursor": "notifications-after-2"
+          }
+        },
+        {
+          "description": "a new home has no notification",
+          "kind": "empty",
+          "name": "no-notifications",
+          "params": {
+            "limit": 50
+          },
+          "reason": "nothing happened yet",
+          "result": {
+            "items": [],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "limit is at least 1",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "limit is less than 1"
+          },
+          "kind": "invalid-params",
+          "name": "zero-limit",
+          "params": {
+            "limit": 0
+          }
+        }
+      ]
+    },
+    "notifications.seen": {
+      "path": "/daemon/request/notifications.seen",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "throughSeq": 3
+          },
+          {
+            "throughSeq": 2
+          }
+        ],
+        "properties": {
+          "throughSeq": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "throughSeq"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "domainErrors": "notifications raise no domain error; the daemon answers the person's own list",
+        "empty": "a seen mark answers the unseen count left"
+      },
+      "examples": [
+        {
+          "description": "alice opens the bell; everything up to seq 3 is seen",
+          "kind": "success",
+          "name": "see-all",
+          "params": {
+            "throughSeq": 3
+          },
+          "result": {
+            "unseenCount": 0
+          }
+        },
+        {
+          "description": "a mark at seq 2 leaves the newest unseen",
+          "kind": "success",
+          "name": "see-some",
+          "params": {
+            "throughSeq": 2
+          },
+          "result": {
+            "unseenCount": 1
+          }
+        },
+        {
+          "description": "seq starts at 1",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "throughSeq is less than 1"
+          },
+          "kind": "invalid-params",
+          "name": "zero-seq",
+          "params": {
+            "throughSeq": 0
+          }
+        }
+      ]
+    },
+    "notifications.status": {
+      "path": "/daemon/request/notifications.status",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {}
+        ],
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "domainErrors": "notifications raise no domain error; the daemon answers the person's own list"
+      },
+      "examples": [
+        {
+          "description": "the bell shows two",
+          "kind": "success",
+          "name": "two-unseen",
+          "params": {},
+          "result": {
+            "unseenCount": 2
+          }
+        },
+        {
+          "description": "nothing unseen",
+          "kind": "empty",
+          "name": "all-seen",
+          "params": {},
+          "reason": "every notification is seen",
+          "result": {
+            "unseenCount": 0
+          }
+        },
+        {
+          "description": "status takes no params",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "unexpected field org"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-field",
+          "params": {
+            "org": "group-mobe-dev"
+          }
+        }
+      ]
+    },
     "onboarding.device.ensure": {
       "path": "/daemon/request/onboarding.device.ensure",
       "paramsSchema": {
@@ -11083,6 +15043,77 @@
         }
       ]
     },
+    "org.address": {
+      "path": "/daemon/request/org.address",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "org": "group-mobe-dev"
+          },
+          {
+            "org": "group-mobe-dev"
+          }
+        ],
+        "properties": {
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "org"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "org"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "an enabled mailbox has a public address"
+      },
+      "examples": [
+        {
+          "description": "share the organization's mailbox address",
+          "kind": "success",
+          "name": "public-address",
+          "params": {
+            "org": "group-mobe-dev"
+          },
+          "result": {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ",
+            "authorityServerPublic": "nodekey:1212121212121212121212121212121212121212121212121212121212121212",
+            "issuer": "https://issuer.example.invalid",
+            "mailboxId": "AQEBAQEBAQEBAQEBAQEBAQ",
+            "org": "group-mobe-dev"
+          }
+        },
+        {
+          "description": "required input is missing",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "missing required fields"
+          },
+          "kind": "invalid-params",
+          "name": "missing-fields",
+          "params": {}
+        },
+        {
+          "description": "requests are disabled",
+          "error": {
+            "code": "ORG_REQUESTS_CLOSED",
+            "message": "membership requests are closed"
+          },
+          "kind": "domain-error",
+          "name": "closed",
+          "params": {
+            "org": "group-mobe-dev"
+          }
+        }
+      ]
+    },
     "org.create": {
       "path": "/daemon/request/org.create",
       "paramsSchema": {
@@ -11093,6 +15124,10 @@
           },
           {
             "org": "group-mobe-dev"
+          },
+          {
+            "org": "group-mobe-design",
+            "parent": "group-mobe-dev"
           },
           {
             "org": "Not A Name"
@@ -11186,6 +15221,40 @@
               "spaceId": "space-mobe-dev"
             },
             "spaceId": "space-mobe-dev",
+            "tailnetInitialized": true
+          }
+        },
+        {
+          "description": "a sub-org created under a parent: its own directory and ACL spaces, and the parent's tailnet",
+          "kind": "success",
+          "name": "sub-org-created",
+          "params": {
+            "org": "group-mobe-design",
+            "parent": "group-mobe-dev"
+          },
+          "result": {
+            "aclExisted": false,
+            "aclSpace": {
+              "createdAt": "2026-11-03T09:05:00Z",
+              "name": "group-mobe-design-acl",
+              "owner": "user:alice",
+              "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c"
+            },
+            "aclSpaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c",
+            "devicePublished": true,
+            "existed": false,
+            "org": "group-mobe-design",
+            "parent": "group-mobe-dev",
+            "parentSpaceId": "space-mobe-dev",
+            "published": true,
+            "space": {
+              "createdAt": "2026-11-03T09:05:00Z",
+              "name": "group-mobe-design",
+              "owner": "user:alice",
+              "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
+            },
+            "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+            "tailnetId": "space-mobe-dev",
             "tailnetInitialized": true
           }
         },
@@ -11991,6 +16060,7 @@
           {},
           {},
           {},
+          {},
           {}
         ],
         "properties": {},
@@ -12015,6 +16085,51 @@
                 "authorityDevice": true,
                 "current": false,
                 "devices": 3,
+                "kind": "work",
+                "org": "group-mobe-dev",
+                "role": "owner",
+                "spaceId": "space-mobe-dev",
+                "state": "active"
+              }
+            ]
+          }
+        },
+        {
+          "description": "two root organizations, a member row, and a sub-org that inherits its parent's tailnet",
+          "kind": "success",
+          "name": "multi-org-with-sub-org",
+          "params": {},
+          "result": {
+            "leftOrgs": [],
+            "notices": [],
+            "ok": true,
+            "orgs": [
+              {
+                "authorityDevice": false,
+                "current": false,
+                "devices": 2,
+                "kind": "work",
+                "org": "group-acme-lab",
+                "role": "member",
+                "spaceId": "space-acme-lab",
+                "state": "active"
+              },
+              {
+                "authorityDevice": true,
+                "current": false,
+                "devices": 2,
+                "kind": "work",
+                "org": "group-mobe-design",
+                "parent": "group-mobe-dev",
+                "role": "owner",
+                "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                "state": "active",
+                "tailnetId": "space-mobe-dev"
+              },
+              {
+                "authorityDevice": true,
+                "current": true,
+                "devices": 2,
                 "kind": "work",
                 "org": "group-mobe-dev",
                 "role": "owner",
@@ -12083,6 +16198,9 @@
           {
             "org": "group-mobe-dev"
           },
+          {
+            "org": "group-mobe-design"
+          },
           {},
           {
             "org": "group-mobe-dev"
@@ -12115,6 +16233,9 @@
             "org": "group-mobe-dev"
           },
           "result": {
+            "acceptRequests": {
+              "group-mobe-dev": true
+            },
             "dataProblems": [],
             "directory": {
               "group-mobe-dev": [
@@ -12200,12 +16321,183 @@
           }
         },
         {
+          "description": "the sub-org selected among two root organizations and the sub-org, with two mapped peers",
+          "kind": "success",
+          "name": "sub-org-network",
+          "params": {
+            "org": "group-mobe-design"
+          },
+          "result": {
+            "acceptRequests": {
+              "group-acme-lab": false,
+              "group-mobe-design": false,
+              "group-mobe-dev": true
+            },
+            "dataProblems": [],
+            "directory": {
+              "group-acme-lab": [
+                {
+                  "addressPresent": true,
+                  "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
+                  "clientPublicByServer": {},
+                  "deviceId": "node-1",
+                  "keyGeneration": 1,
+                  "owner": "alice",
+                  "presence": "unknown",
+                  "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
+                  "updatedAt": "2026-11-03T00:00:00+00:00"
+                },
+                {
+                  "addressPresent": true,
+                  "clientPublic": "nodekey:6666666666666666666666666666666666666666666666666666666666666666",
+                  "clientPublicByServer": {},
+                  "deviceId": "node-3",
+                  "keyGeneration": 1,
+                  "owner": "carol",
+                  "presence": "unknown",
+                  "serverPublic": "nodekey:5555555555555555555555555555555555555555555555555555555555555555",
+                  "updatedAt": "2026-11-03T00:00:00+00:00"
+                }
+              ],
+              "group-mobe-design": [
+                {
+                  "addressPresent": true,
+                  "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
+                  "clientPublicByServer": {},
+                  "deviceId": "node-1",
+                  "keyGeneration": 1,
+                  "owner": "alice",
+                  "presence": "unknown",
+                  "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
+                  "updatedAt": "2026-11-03T00:00:00+00:00"
+                },
+                {
+                  "addressPresent": true,
+                  "clientPublic": "nodekey:4444444444444444444444444444444444444444444444444444444444444444",
+                  "clientPublicByServer": {},
+                  "deviceId": "node-2",
+                  "keyGeneration": 1,
+                  "owner": "bob",
+                  "presence": "unknown",
+                  "serverPublic": "nodekey:3333333333333333333333333333333333333333333333333333333333333333",
+                  "updatedAt": "2026-11-03T00:00:00+00:00"
+                }
+              ],
+              "group-mobe-dev": [
+                {
+                  "addressPresent": true,
+                  "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
+                  "clientPublicByServer": {},
+                  "deviceId": "node-1",
+                  "keyGeneration": 1,
+                  "owner": "alice",
+                  "presence": "unknown",
+                  "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
+                  "updatedAt": "2026-11-03T00:00:00+00:00"
+                },
+                {
+                  "addressPresent": true,
+                  "clientPublic": "nodekey:4444444444444444444444444444444444444444444444444444444444444444",
+                  "clientPublicByServer": {},
+                  "deviceId": "node-2",
+                  "keyGeneration": 1,
+                  "owner": "bob",
+                  "presence": "unknown",
+                  "serverPublic": "nodekey:3333333333333333333333333333333333333333333333333333333333333333",
+                  "updatedAt": "2026-11-03T00:00:00+00:00"
+                }
+              ]
+            },
+            "directoryPending": {
+              "group-acme-lab": {
+                "contentPending": []
+              },
+              "group-mobe-design": {
+                "contentPending": []
+              },
+              "group-mobe-dev": {
+                "contentPending": []
+              }
+            },
+            "mappedPeers": [
+              {
+                "dialed": false,
+                "endpoint": "tcp/127.0.0.1:41002",
+                "peer": "node-2"
+              },
+              {
+                "dialed": false,
+                "endpoint": "tcp/127.0.0.1:41003",
+                "peer": "node-3"
+              }
+            ],
+            "orgs": [
+              "group-acme-lab",
+              "group-mobe-design",
+              "group-mobe-dev"
+            ],
+            "paneStatus": {
+              "directory": {
+                "available": true
+              },
+              "mappedPeers": {
+                "available": true
+              },
+              "sidecar": {
+                "available": true
+              }
+            },
+            "self": {
+              "addressPresent": true,
+              "deviceId": "node-1",
+              "deviceUid": null,
+              "owner": "alice",
+              "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111"
+            },
+            "sidecar": {
+              "connectionTelemetry": {
+                "reason": "capability-absent",
+                "state": "unavailable"
+              },
+              "derpMapSource": null,
+              "derpMapURL": null,
+              "dialed": [],
+              "endpoints": [
+                "tcp/127.0.0.1:41002",
+                "tcp/127.0.0.1:41003"
+              ],
+              "lastPoll": {
+                "atMs": 1762075800000,
+                "derpMapSource": null,
+                "derpMapURL": null,
+                "error": null,
+                "ok": true,
+                "peerCount": 2,
+                "peersReported": true
+              },
+              "policy": {
+                "mode": "auto",
+                "source": "default"
+              },
+              "restartRequired": true,
+              "slots": null
+            },
+            "sources": {
+              "directory": "orgfs",
+              "mappedPeers": "forwarding-sidecar",
+              "sidecar": "forwarding-sidecar"
+            },
+            "unavailableOrgs": []
+          }
+        },
+        {
           "description": "the directory has no organizations and forwarding is off",
           "kind": "empty",
           "name": "no-organizations",
           "params": {},
           "reason": "a provisioned device may belong to no organization",
           "result": {
+            "acceptRequests": {},
             "dataProblems": [],
             "directory": {},
             "directoryPending": {},
@@ -12568,6 +16860,207 @@
           "name": "orgfs-closing",
           "params": {
             "apply": false
+          }
+        }
+      ]
+    },
+    "org.request": {
+      "path": "/daemon/request/org.request",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+          },
+          {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+          },
+          {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+          }
+        ],
+        "properties": {
+          "address": {
+            "pattern": "^mobe-org:v1:[A-Za-z0-9_-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "admission completes with the executed join steps"
+      },
+      "examples": [
+        {
+          "description": "the approved device completed the join",
+          "kind": "success",
+          "name": "joined",
+          "params": {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+          },
+          "result": {
+            "org": "group-mobe-dev",
+            "spaceId": "space-mobe-dev",
+            "steps": [
+              {
+                "detail": "tailnet redeemed; selected roster candidates mapped",
+                "kind": "connect-inviter",
+                "ok": true
+              },
+              {
+                "detail": "joined the org directory and ACL spaces",
+                "kind": "join-org",
+                "ok": true
+              },
+              {
+                "detail": "registered this device in the org directory",
+                "kind": "register-device",
+                "ok": true
+              },
+              {
+                "detail": "mapped 2 member device(s)",
+                "kind": "connect-members",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "description": "required input is missing",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "missing required fields"
+          },
+          "kind": "invalid-params",
+          "name": "missing-fields",
+          "params": {}
+        },
+        {
+          "description": "use the same address to resume",
+          "error": {
+            "code": "REQUEST_PENDING",
+            "data": {
+              "requestId": "AgICAgICAgICAgICAgICAg",
+              "retryAfterMs": 5000
+            },
+            "message": "awaiting authority reply"
+          },
+          "kind": "domain-error",
+          "name": "pending",
+          "params": {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+          }
+        },
+        {
+          "description": "the mailbox is closed",
+          "error": {
+            "code": "ORG_REQUESTS_CLOSED",
+            "message": "membership requests are closed"
+          },
+          "kind": "domain-error",
+          "name": "closed",
+          "params": {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+          }
+        }
+      ]
+    },
+    "org.request_policy.set": {
+      "path": "/daemon/request/org.request_policy.set",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "accept": true,
+            "org": "group-mobe-dev"
+          },
+          {
+            "accept": false,
+            "org": "group-mobe-dev"
+          },
+          {
+            "accept": true,
+            "org": "group-mobe-dev"
+          }
+        ],
+        "properties": {
+          "accept": {
+            "type": "boolean"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "org",
+          "accept"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "accept",
+        "org"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "setting the policy returns its state"
+      },
+      "examples": [
+        {
+          "description": "the authority accepts requests",
+          "kind": "success",
+          "name": "enabled",
+          "params": {
+            "accept": true,
+            "org": "group-mobe-dev"
+          },
+          "result": {
+            "accept": true,
+            "org": "group-mobe-dev"
+          }
+        },
+        {
+          "description": "the authority closes membership requests",
+          "kind": "success",
+          "name": "disabled",
+          "params": {
+            "accept": false,
+            "org": "group-mobe-dev"
+          },
+          "result": {
+            "accept": false,
+            "org": "group-mobe-dev"
+          }
+        },
+        {
+          "description": "required input is missing",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "missing required fields"
+          },
+          "kind": "invalid-params",
+          "name": "missing-fields",
+          "params": {}
+        },
+        {
+          "description": "the principal lacks invitation permission",
+          "error": {
+            "code": "ORG_ACTION_NOT_AUTHORIZED",
+            "message": "permission denied"
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "accept": true,
+            "org": "group-mobe-dev"
           }
         }
       ]
@@ -13363,6 +17856,9 @@
             "spaceId": "b363d762-a06e-496d-94d0-e4695b66e206"
           },
           {
+            "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
+          },
+          {
             "spaceId": "missing-space"
           }
         ],
@@ -13399,6 +17895,32 @@
                 "mode": "rw",
                 "space_id": "b363d762-a06e-496d-94d0-e4695b66e206",
                 "user": "user:example"
+              }
+            ]
+          }
+        },
+        {
+          "description": "producer: daemon/impl/orgfs/document/operations/spaces.py:FacadeSpaces.members; the owner and one invited member",
+          "kind": "success",
+          "name": "sub-org-members",
+          "params": {
+            "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
+          },
+          "result": {
+            "members": [
+              {
+                "added_at": "2026-11-03T09:05:00Z",
+                "added_by": "user:alice",
+                "mode": "rw",
+                "space_id": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                "user": "user:alice"
+              },
+              {
+                "added_at": "2026-11-03T09:06:00Z",
+                "added_by": "user:alice",
+                "mode": "rw",
+                "space_id": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                "user": "user:bob"
               }
             ]
           }
@@ -15676,6 +20198,9 @@
             "kind": "agent"
           },
           {
+            "kind": "agent"
+          },
+          {
             "kind": "user"
           },
           {
@@ -15757,6 +20282,79 @@
                 "status": "unknown",
                 "targetKind": "agent",
                 "targetUri": "agent:bob:node:a.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+              }
+            ]
+          }
+        },
+        {
+          "description": "agents across two root organizations and a sub-org, each listing the organizations that publish it",
+          "kind": "success",
+          "name": "multi-org-directory",
+          "params": {
+            "kind": "agent"
+          },
+          "result": {
+            "orgDirectoryStatus": {
+              "group-acme-lab": "ok",
+              "group-mobe-design": "ok",
+              "group-mobe-dev": "ok"
+            },
+            "targets": [
+              {
+                "actor": "agent:alice:node:reviewer",
+                "agentId": "a.revieweraaaaaaaaaaaaaaaaaa",
+                "deliverable": true,
+                "displayName": "reviewer",
+                "hosted": false,
+                "hostedBy": null,
+                "orgs": [
+                  "group-mobe-design",
+                  "group-mobe-dev"
+                ],
+                "status": "online",
+                "targetKind": "agent",
+                "targetUri": "agent:alice:node:reviewer"
+              },
+              {
+                "actor": "agent:alice:node:worker",
+                "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "deliverable": true,
+                "displayName": "worker",
+                "hosted": false,
+                "hostedBy": null,
+                "orgs": [
+                  "group-acme-lab",
+                  "group-mobe-design",
+                  "group-mobe-dev"
+                ],
+                "status": "online",
+                "targetKind": "agent",
+                "targetUri": "agent:alice:node:worker"
+              },
+              {
+                "actor": "agent:bob:node:a.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "agentId": "a.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "deliverable": true,
+                "displayName": "designer",
+                "orgs": [
+                  "group-mobe-design",
+                  "group-mobe-dev"
+                ],
+                "status": "unknown",
+                "targetKind": "agent",
+                "targetUri": "agent:bob:node:a.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+              },
+              {
+                "actor": "agent:carol:node:a.cccccccccccccccccccccccccc",
+                "agentId": "a.cccccccccccccccccccccccccc",
+                "deliverable": true,
+                "displayName": "lab-assistant",
+                "orgs": [
+                  "group-acme-lab"
+                ],
+                "status": "unknown",
+                "targetKind": "agent",
+                "targetUri": "agent:carol:node:a.cccccccccccccccccccccccccc"
               }
             ]
           }
@@ -15959,6 +20557,243 @@
           "kind": "domain-error",
           "name": "restoring",
           "params": {}
+        }
+      ]
+    },
+    "user.device.list": {
+      "path": "/daemon/request/user.device.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {}
+        ],
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "domainErrors": "the daemon answers its own state; there is no domain refusal",
+        "empty": "the current device is always in the list"
+      },
+      "examples": [
+        {
+          "description": "this device, one online and one offline",
+          "kind": "success",
+          "name": "three-devices",
+          "params": {},
+          "result": {
+            "devices": [
+              {
+                "agentCount": 3,
+                "current": true,
+                "deviceId": "host-studio-0001",
+                "lastSeenAtMs": 1790000400000,
+                "name": "studio",
+                "platform": "macos",
+                "presence": "online",
+                "startedAtMs": 1789914000000,
+                "version": "2026.12.2"
+              },
+              {
+                "agentCount": 1,
+                "current": false,
+                "deviceId": "host-desktop-0003",
+                "lastSeenAtMs": 1790000370000,
+                "name": "desktop",
+                "platform": "windows",
+                "presence": "online",
+                "startedAtMs": 1789993200000,
+                "version": "2026.12.2"
+              },
+              {
+                "agentCount": null,
+                "current": false,
+                "deviceId": "host-laptop-0002",
+                "lastSeenAtMs": 1789996800000,
+                "name": "laptop",
+                "platform": "linux",
+                "presence": "offline",
+                "startedAtMs": null,
+                "version": null
+              }
+            ]
+          }
+        },
+        {
+          "description": "an account with one device",
+          "kind": "success",
+          "name": "only-this-device",
+          "params": {},
+          "result": {
+            "devices": [
+              {
+                "agentCount": 3,
+                "current": true,
+                "deviceId": "host-studio-0001",
+                "lastSeenAtMs": 1790000400000,
+                "name": "studio",
+                "platform": "macos",
+                "presence": "online",
+                "startedAtMs": 1789914000000,
+                "version": "2026.12.2"
+              }
+            ]
+          }
+        },
+        {
+          "description": "the list takes no params",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "unexpected field all"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-field",
+          "params": {
+            "all": true
+          }
+        }
+      ]
+    },
+    "user.profile.get": {
+      "path": "/daemon/request/user.profile.get",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {}
+        ],
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "domainErrors": "the daemon answers its own state; there is no domain refusal"
+      },
+      "examples": [
+        {
+          "description": "alice set her display name",
+          "kind": "success",
+          "name": "named",
+          "params": {},
+          "result": {
+            "displayName": "Alice Chen",
+            "revision": 2
+          }
+        },
+        {
+          "description": "no display name yet",
+          "kind": "empty",
+          "name": "unnamed",
+          "params": {},
+          "reason": "a new account has no display name",
+          "result": {
+            "displayName": null,
+            "revision": 0
+          }
+        },
+        {
+          "description": "the read takes no params",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "unexpected field user"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-field",
+          "params": {
+            "user": "alice"
+          }
+        }
+      ]
+    },
+    "user.profile.set": {
+      "path": "/daemon/request/user.profile.set",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "displayName": "Alice C.",
+            "expectedRevision": 2
+          },
+          {
+            "displayName": "Alice C.",
+            "expectedRevision": 1
+          }
+        ],
+        "properties": {
+          "displayName": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "expectedRevision": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "displayName",
+          "expectedRevision"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "displayName"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "a set answers the stored profile"
+      },
+      "examples": [
+        {
+          "description": "alice changes her display name",
+          "kind": "success",
+          "name": "rename",
+          "params": {
+            "displayName": "Alice C.",
+            "expectedRevision": 2
+          },
+          "result": {
+            "displayName": "Alice C.",
+            "revision": 3
+          }
+        },
+        {
+          "description": "a display name is 1-64 characters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "displayName is too short"
+          },
+          "kind": "invalid-params",
+          "name": "empty-name",
+          "params": {
+            "displayName": "",
+            "expectedRevision": 2
+          }
+        },
+        {
+          "description": "another device renamed her first",
+          "error": {
+            "code": "PROFILE_REVISION_CONFLICT",
+            "data": {
+              "displayName": "Alice Chen",
+              "revision": 2
+            },
+            "message": "the profile changed since revision 1"
+          },
+          "kind": "domain-error",
+          "name": "stale-revision",
+          "params": {
+            "displayName": "Alice C.",
+            "expectedRevision": 1
+          }
         }
       ]
     },

@@ -1,0 +1,327 @@
+/* Platform integrations view styles (GUI rework P4 layer C, 2026-12-09).
+   Decisions:
+   - Consume only --ui-* tokens; no literal colour, shadow, or font-family values.
+   - Compact phone layout is driven by .platforms-view--compact (from useShellLayout().compact)
+     rather than component-local media-query breakpoints. */
+
+.platforms-view {
+  display: grid;
+  gap: var(--ui-space-4);
+  min-width: 0;
+}
+
+.platforms-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.platform-row {
+  min-width: 0;
+  padding: var(--ui-space-3) 0;
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.platform-row:last-child {
+  border-bottom: 0;
+}
+
+.platform-row__trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  width: 100%;
+  min-width: 0;
+  padding: var(--ui-space-2);
+  border: 0;
+  border-radius: var(--ui-radius-md);
+  background: transparent;
+  color: var(--ui-ink-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.platform-row__trigger:hover {
+  background: var(--ui-surface-hover);
+}
+
+.platform-row__trigger:focus-visible {
+  outline: var(--ui-focus-width) solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+.platform-row__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-width: 0;
+}
+
+.platform-row__title {
+  font-size: var(--ui-text-md);
+  font-weight: var(--ui-weight-semibold);
+  color: var(--ui-ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.platform-row__subtitle {
+  font-size: var(--ui-text-xs);
+  color: var(--ui-ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.platform-row__end {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--ui-space-2);
+  color: var(--ui-ink-3);
+  white-space: nowrap;
+}
+
+.platform-row__runtime {
+  font-size: var(--ui-text-xs);
+  color: var(--ui-ink-3);
+}
+
+.platform-row__runtime--available {
+  color: var(--ui-positive-ink);
+}
+
+.platforms-view--compact .platform-row__trigger {
+  flex-wrap: nowrap;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2) var(--ui-space-1);
+}
+
+.platforms-view--compact .platform-row__facts {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.platform-row__detail {
+  display: grid;
+  gap: var(--ui-space-4);
+  margin-top: var(--ui-space-2);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-ground-2);
+  min-width: 0;
+}
+
+.platform-row__detail p {
+  margin: 0;
+}
+
+.platform-row__facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-space-3) var(--ui-space-5);
+  margin: 0;
+}
+
+.platform-row__facts dt,
+.platforms-hint {
+  font-size: var(--ui-text-sm);
+  line-height: var(--ui-leading-relaxed);
+  color: var(--ui-ink-3);
+  overflow-wrap: anywhere;
+}
+
+.platform-row__facts dd {
+  margin: var(--ui-space-1) 0 0;
+  font-size: var(--ui-text-md);
+  color: var(--ui-ink-1);
+  overflow-wrap: anywhere;
+}
+
+.platform-row__section {
+  display: grid;
+  gap: var(--ui-space-3);
+  border-top: 1px solid var(--ui-border);
+  padding-top: var(--ui-space-3);
+  min-width: 0;
+}
+
+.platform-row__section h4 {
+  margin: 0;
+  font-size: var(--ui-text-md);
+  font-weight: var(--ui-weight-semibold);
+  color: var(--ui-ink-1);
+}
+
+.platform-row__section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.platforms-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.platforms-permissions {
+  display: grid;
+  gap: var(--ui-space-2);
+}
+
+.platforms-permissions ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--ui-text-sm);
+}
+
+.platforms-permissions li {
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-surface);
+  overflow-wrap: anywhere;
+}
+
+.platforms-operation {
+  display: grid;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  font-size: var(--ui-text-sm);
+  line-height: var(--ui-leading-relaxed);
+  overflow-wrap: anywhere;
+}
+
+.platforms-operation p {
+  margin: 0;
+}
+
+.platforms-operation__title {
+  font-weight: var(--ui-weight-semibold);
+  color: var(--ui-ink-1);
+}
+
+.platforms-operation__link {
+  color: var(--ui-accent);
+  justify-self: start;
+  padding-block: var(--ui-space-2);
+}
+
+.platforms-identities__scroll {
+  overflow: auto;
+  max-width: 100%;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-surface);
+}
+
+.platforms-identities {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: var(--ui-text-sm);
+}
+
+.platforms-identities :is(th, td) {
+  padding: var(--ui-space-3);
+  border-bottom: 1px solid var(--ui-border);
+  min-width: 6rem;
+  max-width: 16rem;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.platforms-identities th {
+  color: var(--ui-ink-3);
+  background: var(--ui-ground-2);
+  white-space: nowrap;
+}
+
+.platforms-identities tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.platforms-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  padding-top: var(--ui-space-2);
+}
+
+.platforms-footer__primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.platforms-add-form {
+  display: grid;
+  gap: var(--ui-space-5);
+  min-width: 0;
+}
+
+.platforms-add-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-3);
+}
+
+.platforms-add-mode label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-width: 9rem;
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-xs);
+  cursor: pointer;
+}
+
+.platforms-add-mode label:has(:checked) {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-wash);
+}
+
+.platforms-add-mode input[type="radio"] {
+  width: 1rem;
+  height: 1rem;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--ui-accent);
+}
+
+.platforms-remove-body {
+  display: grid;
+  gap: var(--ui-space-2);
+}
+
+.platforms-remove-body p {
+  margin: 0;
+}
+
+.platforms-error {
+  color: var(--ui-danger-ink);
+  font-size: var(--ui-text-sm);
+  overflow-wrap: anywhere;
+}

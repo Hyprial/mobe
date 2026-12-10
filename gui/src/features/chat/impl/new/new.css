@@ -1,0 +1,126 @@
+/*
+ * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.2, §1.12, §2.2, layer E):
+ * Layout and form styling for `chat-new` and `group-new` using `--ui-*` tokens only.
+ */
+.chat-entry-page {
+  min-height: 100%;
+}
+
+.chat-entry-page__content {
+  max-width: var(--ui-width-form);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+}
+
+.chat-new__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+.chat-new__heading,
+.group-new__section-title {
+  margin: 0;
+  padding: 0 var(--ui-space-2);
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+  font-weight: var(--ui-weight-medium);
+}
+
+.chat-new__list,
+.group-new__list {
+  list-style: none;
+  margin: 0;
+  padding: var(--ui-space-1);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-muted);
+  display: flex;
+  flex-direction: column;
+}
+
+.group-new__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+}
+
+.group-new__name-card {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-muted);
+}
+
+.group-new__name-label {
+  flex: none;
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-md);
+  font-weight: var(--ui-weight-medium);
+}
+
+.group-new__name-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink-1);
+  font: inherit;
+  text-align: right;
+}
+
+.group-new__name-input::placeholder {
+  color: var(--ui-ink-4);
+}
+
+.group-new__name-input:focus {
+  outline: none;
+}
+
+.group-new__members {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+.group-new__card {
+  padding: var(--ui-space-3);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-muted);
+}
+
+.group-new__member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-2) var(--ui-space-3);
+}
+
+.group-new__member-row + .group-new__member-row {
+  border-top: 1px solid var(--ui-border);
+}
+
+.group-new__member-info {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.group-new__member-label {
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-md);
+  overflow-wrap: anywhere;
+}
+
+.group-new__actions {
+  display: flex;
+  justify-content: flex-start;
+}

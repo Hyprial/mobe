@@ -1,5 +1,4 @@
 import { CHAT_FIXTURE_DIRECTORY, CHAT_FIXTURE_TARGET } from './fixtures/chat-channels/directory';
-import type { AgentChatScenario } from './mock/agent-chat';
 import type { ChatSeed } from '../state/types';
 
 /**
@@ -15,27 +14,9 @@ export const J3_SCENARIOS = [
   { value: 'm07', label: 'M-07 发送失败' },
   { value: 'm08', label: 'M-08 无消息' },
   { value: 'm23', label: 'M-23 对话完成' },
-  { value: 'contract-success', label: '聊天契约 · 成功' },
-  { value: 'contract-empty', label: '聊天契约 · 空数据' },
-  { value: 'contract-error', label: '聊天契约 · 读取错误' },
-  { value: 'contract-unconfigured', label: '聊天契约 · 未配置' },
-  { value: 'contract-unknown', label: '聊天契约 · 发送结果未知' },
-  { value: 'contract-failure', label: '聊天契约 · 发送明确失败' },
 ] as const;
 
 export type J3Scenario = (typeof J3_SCENARIOS)[number]['value'];
-
-export function chatContractScenarioForJ3(scenario: J3Scenario): AgentChatScenario | undefined {
-  switch (scenario) {
-    case 'contract-success': return 'success';
-    case 'contract-empty': return 'empty';
-    case 'contract-error': return 'error';
-    case 'contract-unconfigured': return 'unconfigured';
-    case 'contract-unknown': return 'unknown';
-    case 'contract-failure': return 'failure';
-    default: return undefined;
-  }
-}
 
 export function isJ3Scenario(value: string): value is J3Scenario {
   return J3_SCENARIOS.some((option) => option.value === value);

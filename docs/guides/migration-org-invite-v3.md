@@ -2,6 +2,12 @@
 
 管理员运行 `mobe org invite <org>`，把输出中的链接私下交给加入者。加入者运行 `mobe org join -`，从标准输入提供链接。签发时不会新增空间成员。首个成功兑换的设备取得目录空间的 `rw` 和 ACL 空间的 `ro` 成员资格，authority 将兑换记录绑定到该设备的派生公钥。链接最多有效一小时。
 
+## 使用组织地址申请加入
+
+在组织的 authority 设备上，拥有邀请权限的管理员运行 `mobe org request-policy set <org> --accept`，然后用 `mobe org address <org>` 取得可公开分享的组织地址。申请方登录同一身份服务后运行 `mobe org request -`，从标准输入提供地址。成功时命令会返回加入步骤，设备取得成员资格。
+
+如果 authority 暂时离线，`REQUEST_PENDING` 返回 `requestId` 和 `retryAfterMs`。等待指定时间后，在原设备上用同一地址再次运行申请命令。申请有效期为 24 小时。`MEMBER_CONFLICT` 表示该账号已有成员资格。管理员可用 `mobe org request-policy set <org> --closed` 关闭后续申请。
+
 ## 更新客户端和脚本
 
 先升级组织 authority 和加入方。守护进程方法 `org.invite` 只接受 `{org}`。删除 CLI 的 `--user`、请求的 `user` 字段，以及读取结果中 `user`、`member`、`aclMember` 的逻辑。`link`、`deepLink`、`command`、`invite` 和 `expiresAt` 仍可用于交付邀请。兑换后的成员资格可以通过 `orgfs.members` 查看。

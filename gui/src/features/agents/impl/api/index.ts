@@ -36,11 +36,21 @@
  *   （agent.rename 写入），缺省使用明确的本机创建名 actor（2026-11-15 用户修正）；
  *   不从 URI 截取名称。id、avatar 与全部操作仍以不可变的
  *   actor 为键，改名不改变操作对象。
+ * - GUI rework P2 (2026-12-09, P2-plan §3.1)：加 agent.cell.get / agent.cell.update 薄封装
+ *   cellGet / cellUpdate，原样返回契约结果，错误归一为 AgentRequestError，冲突与文案由
+ *   agent-writes.ts 判断。create 的 provider / model / preferredHarness 改为可省略：
+ *   新创建页只传名字与工作目录（空 cell），省略的键不发送；旧调用方照旧传入。
  */
 
 import { secretProviderActions } from './secret-keys';
 import { callAgentMethod, withPresentHandlers, type AgentsClient } from './client';
-import type { AgentDestroyPreviewResult, AgentDestroyResult } from '../../../../client/generated/types';
+import type {
+  AgentCellGetResult,
+  AgentCellUpdateParams,
+  AgentCellUpdateResult,
+  AgentDestroyPreviewResult,
+  AgentDestroyResult,
+} from '../../../../client/generated/types';
 import type { MethodAccess } from '../../../../client';
 export { AGENTS_CLIENT_METHODS, type AgentsClient } from './client';
 import {
@@ -279,6 +289,8 @@ export interface AgentsApi {
   stop?(name: string): Promise<AgentStopOutcome>;
   start?(name: string, options?: AgentStartOptions): Promise<AgentStartOutcome>;
   rename?(actor: string, displayName: string): Promise<AgentDirectoryRow>;
+  cellGet?(name: string): Promise<AgentCellGetResult>;
+  cellUpdate?(params: AgentCellUpdateParams): Promise<AgentCellUpdateResult>;
   providerStatus?(
     actor: string,
     expectedAgent?: AgentExpected | null,
@@ -390,6 +402,8 @@ function avatarToneOf(actor: string): ManagedAgentView['avatarTone'] {
   return AVATAR_TONES[sum % AVATAR_TONES.length];
 }
 
+export const UNKNOWN_AGENT_HOST = '未提供';
+
 function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
   const row = raw as Record<string, unknown>;
   const actor = asString(row.actor, '');
@@ -409,7 +423,7 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
     uri,
     displayName: asString(row.displayName, '').trim() || actor,
     owner: asString(row.owner, '') || '未提供',
-    host: asString(row.machine, '') || '未提供',
+    host: asString(row.machine, '') || UNKNOWN_AGENT_HOST,
     provider: asNullableString(row.provider),
     model: asNullableString(row.model),
     harness: asNullableString(row.harness),
@@ -656,9 +670,9 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
         const result = await callAgentMethod('agent.create', client?.agent?.create, {
           name: input.name,
           ...(input.cwd ? { cwd: input.cwd } : {}),
-          provider: input.provider,
-          model: input.model,
-          preferredHarness: input.preferredHarness,
+          ...(input.provider !== undefined ? { provider: input.provider } : {}),
+          ...(input.model !== undefined ? { model: input.model } : {}),
+          ...(input.preferredHarness !== undefined ? { preferredHarness: input.preferredHarness } : {}),
         }, access);
         const entity = rowOfAgentEntity(result.agent);
         return {
@@ -713,6 +727,12 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
       } catch (error) {
         throw toAgentRequestError(error);
       }
+    },
+    async cellGet(name: string) {
+      return callAgentMethod('agent.cell.get', client?.agent?.cell?.get, { name }, access);
+    },
+    async cellUpdate(params: AgentCellUpdateParams) {
+      return callAgentMethod('agent.cell.update', client?.agent?.cell?.update, params, access);
     },
     ...secretProviderActions(client, access),
     async loginNative(

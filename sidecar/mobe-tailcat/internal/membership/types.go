@@ -115,16 +115,19 @@ type Migration struct {
 	Completed    bool   `json:"completed"`
 }
 type Invite struct {
-	InviteID     string `json:"inviteId"`
-	Token        string `json:"token"`
-	SpaceID      string `json:"spaceId,omitempty"`
-	Owner        string `json:"owner,omitempty"`
-	ExpiresAtMs  int64  `json:"expiresAtMs"`
-	State        string `json:"state"`
-	DeviceID     string `json:"deviceId,omitempty"`
-	Peer         string `json:"peer,omitempty"`
-	MasterPublic string `json:"masterPublic,omitempty"`
-	ServerPublic string `json:"serverPublic,omitempty"`
+	InviteID          string `json:"inviteId"`
+	Token             string `json:"token"`
+	SpaceID           string `json:"spaceId,omitempty"`
+	Owner             string `json:"owner,omitempty"`
+	BoundOwner        string `json:"boundOwner,omitempty"`
+	BoundSubject      string `json:"boundSubject,omitempty"`
+	BoundClientPublic string `json:"boundClientPublic,omitempty"`
+	ExpiresAtMs       int64  `json:"expiresAtMs"`
+	State             string `json:"state"`
+	DeviceID          string `json:"deviceId,omitempty"`
+	Peer              string `json:"peer,omitempty"`
+	MasterPublic      string `json:"masterPublic,omitempty"`
+	ServerPublic      string `json:"serverPublic,omitempty"`
 }
 type InviteV3 struct {
 	Version     int       `json:"version"`
@@ -197,10 +200,13 @@ type RevokeParams struct {
 	Reason           string   `json:"reason"`
 }
 type CreateParams struct {
-	OperationID string `json:"operationId"`
-	TailnetID   string `json:"tailnetId"`
-	SpaceID     string `json:"spaceId"`
-	ExpiresAtMs int64  `json:"expiresAtMs"`
+	OperationID       string `json:"operationId"`
+	TailnetID         string `json:"tailnetId"`
+	SpaceID           string `json:"spaceId"`
+	ExpiresAtMs       int64  `json:"expiresAtMs"`
+	BoundOwner        string `json:"boundOwner,omitempty"`
+	BoundSubject      string `json:"boundSubject,omitempty"`
+	BoundClientPublic string `json:"boundClientPublic,omitempty"`
 }
 type RedeemParams struct {
 	OperationID          string            `json:"operationId"`

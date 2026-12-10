@@ -48,7 +48,6 @@ def test_a_deadline_outside_the_request_budget_range_is_rejected(value) -> None:
 
 def test_the_join_methods_declare_sixty_seconds_and_the_probe_keeps_its_own_rule() -> None:
     entries = {entry["name"]: entry for entry in export_catalog(METHOD_REGISTRY.specs, metaschema=False)["methods"]}
-    joins = [name for name in ("org.join", "org.request") if name in entries]
-    assert "org.join" in joins
-    assert {name: entries[name].get("timeoutSeconds") for name in joins} == {name: 60 for name in joins}
+    assert entries["org.join"]["timeoutSeconds"] == 60
+    assert entries["org.request"]["timeoutSeconds"] == 60
     assert "timeoutSeconds" not in entries["agent.secret.provider-test"]

@@ -5,6 +5,10 @@ from __future__ import annotations
 import pytest
 
 from mobe import __version__
+from mobe.core.edge.api.request_catalog.daemon.declared import (
+    DECLARED_ONLY_REASON,
+    declared_only_names,
+)
 from mobe.daemon import daemon_catalog as local_catalog
 from mobe.core.edge.api.request_http.catalog import (
     CatalogProblem,
@@ -25,13 +29,19 @@ PING = {
 
 
 def _entries(**states: str) -> list[dict]:
+    declared_only = declared_only_names()
     entries = []
     for entry in local_catalog()["methods"]:
         item = dict(entry)
         item["declared"] = True
-        item["state"] = states.get(entry["name"], "disabled" if not entry["httpExposed"] else "available")
+        default = "disabled" if not entry["httpExposed"] else "available"
+        if entry["name"] in declared_only:
+            default = "unsupported"
+        item["state"] = states.get(entry["name"], default)
         item["callable"] = item["state"] == "available"
         item["reason"] = None if item["state"] != "not-ready" else "SERVICE_NOT_READY"
+        if entry["name"] in declared_only and item["state"] == "unsupported":
+            item["reason"] = DECLARED_ONLY_REASON
         entries.append(item)
     return entries
 
@@ -151,6 +161,9 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "org.publish",
         "org.remove",
         "org.repair",
+        "org.address",
+        "org.request",
+        "org.request_policy.set",
         "orgfs.checkout",
         "orgfs.create",
         "orgfs.export",
@@ -189,6 +202,7 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "param": "from",
     }
     assert "daemon.catalog" not in view.routes
+    assert not declared_only_names() & set(view.routes)
     # Internal owner-gated org methods are never routable from the browser.
     for name in ("org.acl.grant", "org.acl.ls", "org.acl.revoke"):
         assert name not in view.routes

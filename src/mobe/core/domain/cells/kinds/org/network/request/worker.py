@@ -1,0 +1,960 @@
+# Decision record (P2 BetterAuth mailbox processor & worker, v1.1, 2026-12-09):
+# - All network I/O runs strictly outside any ``OrgCellActor`` turn.
+# - JWT validation follows HTTP contract v1.1 §8:
+#   ``iss``, ``requestId``, ``mailboxId``, ``sub``, ``preferred_username``,
+#   ``devicePublicKey``, ``iat``, ``exp``; ``org`` and authority context come
+#   from local mailbox binding, never from BetterAuth or JWT claims.  Missing
+#   ``sub`` or ``preferred_username`` is rejected; ``preferred_username`` is
+#   treated as an opaque non-empty string verbatim for P1 membership owner /
+#   precheck, while ``sub`` is used for durable records and sealed binding.
+# - ``network_isolated`` disables worker startup and outbound polling completely;
+#   non-authority replicas never poll even when ``acceptRequests`` replicates.
+# - Shutdown and logout invalidate queued and in-flight calls immediately via
+#   ``cancel_event`` and account-generation checks.
+# - Missing ``ports.precheck`` always fails closed (deferred, zero issuance).
+# - BetterAuth v1.1 enforces uniqueness over live (pending+replied) requests
+#   and ends delivered replies in ``completed``.  Authority keeps only
+#   single-requestId crash-recovery (no cross-requestId active-grant dedup).
+# - Freshly-minted 5-minute proof JWT expiry or >30s skew defers for a fresh
+#   poll instead of permanently refusing a live 24h pending request.
+# - Reply 409/410 terminal handling matches explicit ``request_not_pending``,
+#   ``request_expired``, or ``mailbox_closed`` codes only (other 409s defer).
+# - Close-vs-issue races are closed by re-checking private mailbox ``state ==
+#   "active"`` under ``mailbox_space_lock`` both before issuing and before
+#   replying.
+# - Worker observes account generation (owner, uid, issuer, login generation):
+#   any change cancels the in-flight pass immediately; same-account relogin
+#   recovers cleanly under the new login generation while logout or principal
+#   mismatch halts polling until re-started.
+"""Authority-side BetterAuth mailbox processor, worker, and daemon lifecycle hooks."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from pathlib import Path
+import re
+import threading
+import time
+from typing import Any
+
+from mobe.identity import normalize_issuer
+from mobe.kernel import ipc_errors
+
+from .address import validate_issuer, validate_mailbox_id, validate_nodekey
+from .policy import read_accept_requests, read_request_mailbox_ref
+from .ports import (
+    MailboxReplyTerminal,
+    MailboxRequestInvalid,
+    MailboxRequestItem,
+    MailboxVerifierUnavailable,
+    RequestMailboxPorts,
+    VerifiedMailboxRequest,
+)
+from .store import (
+    MailboxStoreError,
+    check_24h_quota,
+    deterministic_operation_id,
+    mailbox_space_lock,
+    read_private_mailbox,
+    read_request_record,
+    record_24h_approval,
+    write_private_mailbox,
+    write_request_record,
+)
+
+_MAX_FIELD_LEN = 1024
+_REFUSE_REASON_RE = re.compile(r"[^a-z0-9_]+")
+_TERMINAL_REPLY_CODES = frozenset({"request_not_pending", "request_expired", "mailbox_closed"})
+_STALE_PROOF_CODES = frozenset({"request_expired", "proof_expired", "proof_stale"})
+
+
+def _normalize_refuse_reason(code: str) -> str:
+    cleaned = _REFUSE_REASON_RE.sub("_", code.strip().lower()).strip("_")[:64]
+    return cleaned or "invalid_request"
+
+
+def _terminal_reply_code(error: BaseException) -> str | None:
+    if isinstance(error, MailboxReplyTerminal):
+        normalized = _normalize_refuse_reason(error.code)
+        return normalized if normalized in _TERMINAL_REPLY_CODES else None
+    if hasattr(error, "remote_error"):
+        remote = getattr(error, "remote_error", None)
+        if isinstance(remote, str) and remote.strip():
+            normalized = remote.strip().lower()
+            return normalized if normalized in _TERMINAL_REPLY_CODES else None
+        return None
+    candidates: list[object] = [
+        getattr(error, "code", None),
+        getattr(error, "error", None),
+    ]
+    data = getattr(error, "data", None)
+    if isinstance(data, Mapping):
+        candidates.extend((data.get("error"), data.get("serverError")))
+    for candidate in candidates:
+        if isinstance(candidate, str) and candidate.strip():
+            normalized = candidate.strip().lower()
+            if normalized in _TERMINAL_REPLY_CODES:
+                return normalized
+    return None
+
+
+def _now_ms(override: int | None) -> int:
+    return int(time.time() * 1000) if override is None else override
+
+
+def _valid_trimmed(value: object, max_len: int = _MAX_FIELD_LEN) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and value.strip() == value
+        and len(value.encode("utf-8")) <= max_len
+    )
+
+
+def _valid_claim_token(value: object) -> str | None:
+    if not _valid_trimmed(value, 256):
+        return None
+    assert isinstance(value, str)
+    if ":" in value or any(
+        ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value
+    ):
+        return None
+    return value
+
+
+def _valid_preferred_username(value: object) -> str | None:
+    if not isinstance(value, str) or not value or len(value.encode("utf-8")) > _MAX_FIELD_LEN:
+        return None
+    return value
+
+
+def _is_mailbox_active(home: Path, space_id: str, mailbox_id: str, issuer: str) -> bool:
+    private = read_private_mailbox(home, space_id)
+    return (
+        private is not None
+        and private["state"] == "active"
+        and private["mailboxId"] == mailbox_id
+        and private["issuer"] == issuer
+    )
+
+
+def _validate_verified(
+    verified: VerifiedMailboxRequest,
+    *,
+    item: MailboxRequestItem,
+    expected_issuer: str,
+    expected_mailbox_id: str,
+    now_ms: int,
+    clock_skew_ms: int,
+) -> tuple[str | None, bool]:
+    try:
+        if validate_issuer(verified.issuer) != expected_issuer:
+            return "invalid_request", False
+        if validate_mailbox_id(verified.mailbox_id) != expected_mailbox_id:
+            return "invalid_request", False
+        validate_nodekey(verified.device_public_key, "devicePublicKey")
+    except ValueError:
+        return "invalid_request", False
+    if (
+        verified.request_id != item.request_id
+        or not _valid_trimmed(verified.request_id, 128)
+        or _valid_claim_token(verified.sub) is None
+        or _valid_preferred_username(verified.preferred_username) is None
+    ):
+        return "invalid_request", False
+    if item.uid is not None and verified.sub != item.uid:
+        return "invalid_request", False
+    if item.nonce is not None and verified.nonce is not None and verified.nonce != item.nonce:
+        return "invalid_request", False
+    if (
+        type(verified.iat_ms) is not int
+        or type(verified.exp_ms) is not int
+        or verified.iat_ms <= 0
+        or verified.exp_ms <= verified.iat_ms
+    ):
+        return "invalid_request", False
+    if verified.iat_ms > now_ms + clock_skew_ms or verified.exp_ms <= now_ms:
+        return "proof_stale", True
+    return None, False
+
+
+def _is_authenticated_generation(gen: object | None) -> bool:
+    if gen is None:
+        return False
+    if isinstance(gen, tuple) and len(gen) == 4:
+        owner, uid, issuer, login_gen = gen
+        return bool(owner) and bool(uid) and bool(issuer) and login_gen is not None
+    return bool(gen)
+
+
+def _is_cancelled(
+    cancel_event: threading.Event | None,
+    expected_generation: object | None,
+    generation_reader: Callable[[], object | None] | None,
+) -> bool:
+    if cancel_event is not None and cancel_event.is_set():
+        return True
+    if generation_reader is not None:
+        current = generation_reader()
+        if not _is_authenticated_generation(current):
+            return True
+        if expected_generation is not None and current != expected_generation:
+            return True
+    return False
+
+
+def _send_and_mark_replied(
+    home: Path,
+    ports: RequestMailboxPorts,
+    *,
+    space_id: str,
+    mailbox_id: str,
+    issuer: str,
+    record: dict[str, Any],
+    now_ms: int,
+    expected_generation: object | None = None,
+    generation_reader: Callable[[], object | None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> bool:
+    if _is_cancelled(cancel_event, expected_generation, generation_reader):
+        return False
+    with mailbox_space_lock(home, space_id):
+        if not _is_mailbox_active(home, space_id, mailbox_id, issuer):
+            return False
+    decision = "approve" if record["decision"] in {"approve", "approved"} else "refuse"
+    reason = _normalize_refuse_reason(record["errorCode"]) if record.get("errorCode") else None
+    try:
+        ports.mailbox.reply_request(
+            mailbox_id,
+            record["requestId"],
+            decision=decision,
+            reply_ciphertext=record.get("replyCiphertext") if decision == "approve" else None,
+            error_code=reason if decision == "refuse" else None,
+        )
+    except Exception as error:  # noqa: BLE001
+        terminal = _terminal_reply_code(error)
+        if terminal is None:
+            return False
+        with mailbox_space_lock(home, space_id):
+            write_request_record(
+                home,
+                {**record, "state": "replied", "terminalCode": terminal, "updatedAtMs": now_ms},
+            )
+        return terminal == "request_not_pending"
+    with mailbox_space_lock(home, space_id):
+        write_request_record(home, {**record, "state": "replied", "updatedAtMs": now_ms})
+    return True
+
+
+def _request_record(
+    *, space_id: str, mailbox_id: str, request_id: str, state: str, decision: str, now_ms: int,
+    operation_id: str = "", sub: str = "", preferred_username: str = "", device_public_key: str = "",
+    reply_ciphertext: str | None = None, grant_expires_at_ms: int | None = None,
+    error_code: str | None = None, retry_after_ms: int | None = None,
+) -> dict[str, Any]:
+    return {
+        "spaceId": space_id, "mailboxId": mailbox_id, "requestId": request_id,
+        "operationId": operation_id, "sub": sub, "preferredUsername": preferred_username,
+        "devicePublicKey": device_public_key, "state": state, "decision": decision,
+        "replyCiphertext": reply_ciphertext, "grantExpiresAtMs": grant_expires_at_ms,
+        "errorCode": error_code, "retryAfterMs": retry_after_ms,
+        "createdAtMs": now_ms, "updatedAtMs": now_ms,
+    }
+
+
+def _process_one_item(
+    *, home: Path, org: str, space_id: str, tailnet_id: str, issuer: str, mailbox_id: str,
+    item: MailboxRequestItem, ports: RequestMailboxPorts, now_ms: int,
+    expected_generation: object | None, generation_reader: Callable[[], object | None] | None,
+    cancel_event: threading.Event | None, log: Callable[..., None],
+) -> str:
+    def cancelled() -> bool:
+        return _is_cancelled(cancel_event, expected_generation, generation_reader)
+
+    def send_reply(record: dict[str, Any]) -> bool:
+        return _send_and_mark_replied(
+            home, ports, space_id=space_id, mailbox_id=mailbox_id, issuer=issuer, record=record,
+            now_ms=now_ms, expected_generation=expected_generation,
+            generation_reader=generation_reader, cancel_event=cancel_event,
+        )
+
+    def reject(
+        error_code: str, *, sub: str = "", preferred_username: str = "", device_public_key: str = "",
+    ) -> str:
+        if cancelled():
+            return "deferred"
+        with mailbox_space_lock(home, space_id):
+            if not _is_mailbox_active(home, space_id, mailbox_id, issuer):
+                return "deferred"
+            record = write_request_record(
+                home,
+                _request_record(
+                    space_id=space_id, mailbox_id=mailbox_id, request_id=item.request_id,
+                    state="rejected", decision="refuse", now_ms=now_ms, sub=sub,
+                    preferred_username=preferred_username, device_public_key=device_public_key,
+                    error_code=_normalize_refuse_reason(error_code),
+                ),
+            )
+        send_reply(record)
+        return "rejected"
+
+    if not _valid_trimmed(item.request_id, 128):
+        return "deferred"
+    if item.status != "pending":
+        return "skipped"
+    if item.expires_at_ms is not None and (
+        type(item.expires_at_ms) is not int or item.expires_at_ms <= now_ms
+    ):
+        return "skipped"
+    if cancelled():
+        return "deferred"
+    with mailbox_space_lock(home, space_id):
+        if not _is_mailbox_active(home, space_id, mailbox_id, issuer):
+            return "deferred"
+        existing = read_request_record(home, space_id, mailbox_id, item.request_id)
+    if existing is not None:
+        if existing["state"] == "replied":
+            return "skipped"
+        if existing["state"] in {"issued", "rejected"}:
+            if not send_reply(existing):
+                return "deferred"
+            return "approved" if existing["decision"] in {"approve", "approved"} else "rejected"
+    if not isinstance(item.request_jwt, str) or not item.request_jwt.strip():
+        return "deferred"
+
+    try:
+        item_mailbox = validate_mailbox_id(item.mailbox_id)
+    except ValueError:
+        return reject(ipc_errors.INVALID_REQUEST)
+    if item_mailbox != mailbox_id:
+        return reject(ipc_errors.INVALID_REQUEST)
+
+    if cancelled():
+        return "deferred"
+    try:
+        verified = ports.verifier.verify_request(
+            item,
+            expected_issuer=issuer,
+            expected_mailbox_id=mailbox_id,
+            now_ms=now_ms,
+        )
+    except MailboxVerifierUnavailable as error:
+        log("warn", "org", "org.request.verifier_unavailable", org=org, reason=error.label)
+        return "deferred"
+    except MailboxRequestInvalid as error:
+        if _normalize_refuse_reason(error.code) in _STALE_PROOF_CODES:
+            log("warn", "org", "org.request.proof_stale", org=org, spaceId=space_id)
+            return "deferred"
+        return reject(error.code)
+    except Exception:  # noqa: BLE001
+        return "deferred"
+
+    if cancelled():
+        return "deferred"
+    bad_code, is_stale_proof = _validate_verified(
+        verified,
+        item=item,
+        expected_issuer=issuer,
+        expected_mailbox_id=mailbox_id,
+        now_ms=now_ms,
+        clock_skew_ms=ports.clock_skew_ms,
+    )
+    if bad_code is not None:
+        if is_stale_proof:
+            log("warn", "org", "org.request.proof_stale", org=org, spaceId=space_id)
+            return "deferred"
+        return reject(bad_code)
+
+    operation_id = deterministic_operation_id(space_id, mailbox_id, item.request_id)
+    with mailbox_space_lock(home, space_id):
+        if not _is_mailbox_active(home, space_id, mailbox_id, issuer):
+            return "deferred"
+        existing = read_request_record(home, space_id, mailbox_id, item.request_id)
+        if existing is not None and existing["state"] == "issuing":
+            operation_id = str(existing["operationId"])
+
+    if ports.precheck is None:
+        log("warn", "org", "org.request.precheck_unconfigured", org=org, spaceId=space_id)
+        return "deferred"
+
+    if existing is None or existing["state"] != "issuing":
+        if cancelled():
+            return "deferred"
+        try:
+            precheck_code = ports.precheck.precheck_admission(
+                org=org,
+                space_id=space_id,
+                tailnet_id=tailnet_id,
+                owner=verified.preferred_username,
+                verified_sub=verified.sub,
+            )
+        except Exception:  # noqa: BLE001
+            log("warn", "org", "org.request.precheck_failed", org=org, spaceId=space_id)
+            return "deferred"
+        if cancelled():
+            return "deferred"
+        if precheck_code == "AUTHORITY_UNREACHABLE":
+            log("warn", "org", "org.request.precheck_unreachable", org=org, spaceId=space_id)
+            return "deferred"
+        if precheck_code:
+            return reject(
+                precheck_code,
+                sub=verified.sub,
+                preferred_username=verified.preferred_username,
+                device_public_key=verified.device_public_key,
+            )
+
+        with mailbox_space_lock(home, space_id):
+            if not _is_mailbox_active(home, space_id, mailbox_id, issuer):
+                return "deferred"
+            allowed, retry_after_ms = check_24h_quota(
+                home, space_id, now_ms=now_ms, limit=ports.max_approvals_per_24h
+            )
+            if not allowed:
+                quota_rec = write_request_record(
+                    home,
+                    _request_record(
+                        space_id=space_id,
+                        mailbox_id=mailbox_id,
+                        request_id=item.request_id,
+                        state="rejected",
+                        decision="refuse",
+                        now_ms=now_ms,
+                        sub=verified.sub,
+                        preferred_username=verified.preferred_username,
+                        device_public_key=verified.device_public_key,
+                        error_code="rate_limited",
+                        retry_after_ms=retry_after_ms,
+                    ),
+                )
+            else:
+                quota_rec = None
+                write_request_record(
+                    home,
+                    _request_record(
+                        space_id=space_id,
+                        mailbox_id=mailbox_id,
+                        request_id=item.request_id,
+                        state="issuing",
+                        decision="approve",
+                        now_ms=now_ms,
+                        operation_id=operation_id,
+                        sub=verified.sub,
+                        preferred_username=verified.preferred_username,
+                        device_public_key=verified.device_public_key,
+                    ),
+                )
+        if quota_rec is not None:
+            send_reply(quota_rec)
+            log("info", "org", "org.request.rate_limited", org=org, spaceId=space_id, retryAfterMs=retry_after_ms)
+            return "rejected"
+
+    if cancelled():
+        return "deferred"
+    try:
+        issued = ports.issuer.issue_and_encrypt(
+            operation_id=operation_id,
+            org=org,
+            space_id=space_id,
+            tailnet_id=tailnet_id,
+            mailbox_id=mailbox_id,
+            verified_sub=verified.sub,
+            preferred_username=verified.preferred_username,
+            device_public_key=verified.device_public_key,
+            request_id=item.request_id,
+        )
+    except Exception:  # noqa: BLE001
+        log("warn", "org", "org.request.issue_deferred", org=org, spaceId=space_id)
+        return "deferred"
+
+    with mailbox_space_lock(home, space_id):
+        still_active = _is_mailbox_active(home, space_id, mailbox_id, issuer)
+        issued_record = write_request_record(
+            home,
+            _request_record(
+                space_id=space_id,
+                mailbox_id=mailbox_id,
+                request_id=item.request_id,
+                state="issued",
+                decision="approve",
+                now_ms=now_ms,
+                operation_id=operation_id,
+                sub=verified.sub,
+                preferred_username=verified.preferred_username,
+                device_public_key=verified.device_public_key,
+                reply_ciphertext=issued.reply_ciphertext,
+                grant_expires_at_ms=issued.expires_at_ms,
+            ),
+        )
+        if not still_active:
+            return "deferred"
+        record_24h_approval(home, space_id, request_id=item.request_id, now_ms=now_ms)
+
+    if send_reply(issued_record):
+        log("info", "org", "org.request.approved", org=org, spaceId=space_id)
+        return "approved"
+    return "deferred"
+
+
+def process_org_mailbox_once(
+    *,
+    home: Path,
+    fs: Any,
+    org: str,
+    space_id: str,
+    tailnet_id: str,
+    ports: RequestMailboxPorts,
+    now_ms: int | None = None,
+    account_generation: Callable[[], object | None] | None = None,
+    cancel_event: threading.Event | None = None,
+    logger: Callable[..., None] | None = None,
+) -> dict[str, int]:
+    """Run one non-actor poll pass for one org mailbox."""
+
+    log = logger or (lambda *_a, **_k: None)
+    counts = {"approved": 0, "rejected": 0, "deferred": 0, "skipped": 0}
+    ts_ms = _now_ms(now_ms)
+    gen_reader = account_generation or ports.account_generation
+    expected_gen = gen_reader() if gen_reader is not None else None
+    if _is_cancelled(cancel_event, expected_gen, gen_reader):
+        return counts
+    if not read_accept_requests(fs, space_id):
+        return counts
+    public_ref = read_request_mailbox_ref(fs, space_id)
+    if public_ref is None:
+        return counts
+    public_issuer, public_mailbox_id = public_ref
+    deployed = ports.deployed_issuer() if ports.deployed_issuer is not None else None
+    try:
+        expected_issuer = validate_issuer(deployed)
+    except ValueError:
+        return counts
+    if public_issuer != expected_issuer:
+        return counts
+
+    try:
+        with mailbox_space_lock(home, space_id):
+            private = read_private_mailbox(home, space_id)
+    except MailboxStoreError:
+        return counts
+    if (
+        private is None
+        or private["state"] != "active"
+        or private["mailboxId"] != public_mailbox_id
+        or private["issuer"] != expected_issuer
+    ):
+        return counts
+
+    if _is_cancelled(cancel_event, expected_gen, gen_reader):
+        return counts
+    cursor = private.get("cursor")
+    try:
+        page = ports.mailbox.list_requests(public_mailbox_id, cursor=cursor)
+    except Exception:  # noqa: BLE001
+        log("warn", "org", "org.request.list_failed", org=org, spaceId=space_id)
+        counts["list_failed"] = 1
+        return counts
+
+    for item in page.items:
+        if _is_cancelled(cancel_event, expected_gen, gen_reader):
+            break
+        outcome = _process_one_item(
+            home=home,
+            org=org,
+            space_id=space_id,
+            tailnet_id=tailnet_id,
+            issuer=expected_issuer,
+            mailbox_id=public_mailbox_id,
+            item=item,
+            ports=ports,
+            now_ms=ts_ms,
+            expected_generation=expected_gen,
+            generation_reader=gen_reader,
+            cancel_event=cancel_event,
+            log=log,
+        )
+        counts[outcome] = counts.get(outcome, 0) + 1
+
+    if (
+        page.next_cursor != cursor
+        and counts["deferred"] == 0
+        and not _is_cancelled(cancel_event, expected_gen, gen_reader)
+    ):
+        try:
+            with mailbox_space_lock(home, space_id):
+                latest = read_private_mailbox(home, space_id)
+                if latest is not None and latest["state"] == "active" and latest["mailboxId"] == public_mailbox_id:
+                    write_private_mailbox(
+                        home,
+                        org=org,
+                        space_id=space_id,
+                        issuer=expected_issuer,
+                        mailbox_id=public_mailbox_id,
+                        state="active",
+                        now_ms=ts_ms,
+                        cursor=page.next_cursor,
+                    )
+        except MailboxStoreError:
+            pass
+    return counts
+
+
+class OrgRequestMailboxWorker:
+    """Bounded background poll worker strictly outside OrgCellActor turns."""
+
+    def __init__(
+        self,
+        *,
+        poll_org: Callable[[str], bool | None],
+        poll_interval_seconds: float = 5.0,
+        account_generation: Callable[[], object | None] | None = None,
+        can_recover_generation: Callable[[object | None, object | None], bool] | None = None,
+        refresh_spaces: Callable[[], set[str]] | None = None,
+        logger: Callable[..., None] | None = None,
+    ) -> None:
+        self._poll_org = poll_org
+        self._interval = max(0.01, float(poll_interval_seconds))
+        self._account_generation = account_generation
+        self._can_recover_generation = can_recover_generation
+        self._refresh_spaces = refresh_spaces
+        self._expected_generation: object | None = None
+        self._log = logger or (lambda *_a, **_k: None)
+        self._guard = threading.Lock()
+        self._active_spaces: set[str] = set()
+        self._stop_event = threading.Event()
+        self._wake_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.cancelled_by_generation = False
+        self.generation_cancels = 0
+        self.generation_recoveries = 0
+
+    def is_running(self) -> bool:
+        with self._guard:
+            return self._thread is not None and self._thread.is_alive()
+
+    def resume_org(self, space_id: str) -> None:
+        with self._guard:
+            self._active_spaces.add(space_id)
+        self._wake_event.set()
+
+    def pause_org(self, space_id: str) -> None:
+        with self._guard:
+            self._active_spaces.discard(space_id)
+
+    def start(self) -> None:
+        with self._guard:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self.cancelled_by_generation = False
+            self._expected_generation = (
+                self._account_generation() if self._account_generation is not None else None
+            )
+            self._stop_event.clear()
+            self._thread = threading.Thread(
+                target=self._loop,
+                name="org-request-mailbox-worker",
+                daemon=True,
+            )
+            self._thread.start()
+
+    @property
+    def stop_event(self) -> threading.Event:
+        return self._stop_event
+
+    def stop(self, *, timeout: float = 5.0) -> None:
+        self._stop_event.set()
+        with self._guard:
+            self._active_spaces.clear()
+            thread = self._thread
+        self._wake_event.set()
+        if thread is not None:
+            thread.join(timeout=timeout)
+
+    def _generation_changed(self) -> bool:
+        if self._account_generation is None:
+            return False
+        return self._account_generation() != self._expected_generation
+
+    def _handle_generation_change(self) -> bool:
+        current = self._account_generation() if self._account_generation is not None else None
+        if current == self._expected_generation:
+            return True
+        previous = self._expected_generation
+        self.cancelled_by_generation = True
+        self.generation_cancels += 1
+        self._log("info", "org", "org.request.worker_cancelled_generation_change")
+        if self._can_recover_generation is not None and self._can_recover_generation(previous, current):
+            self._expected_generation = current
+            self.generation_recoveries += 1
+            if self._refresh_spaces is not None:
+                try:
+                    refreshed = self._refresh_spaces()
+                    with self._guard:
+                        self._active_spaces = set(refreshed)
+                except Exception:  # noqa: BLE001
+                    pass
+            self._log("info", "org", "org.request.worker_recovered_generation_change")
+            return True
+        self._stop_event.set()
+        return False
+
+    def _loop(self) -> None:
+        next_poll: dict[str, float] = {}
+        retry_delay: dict[str, float] = {}
+        while not self._stop_event.is_set():
+            if self._generation_changed():
+                next_poll.clear()
+                retry_delay.clear()
+                if not self._handle_generation_change():
+                    return
+                continue
+            self._wake_event.clear()
+            with self._guard:
+                spaces = sorted(self._active_spaces)
+            for inactive in next_poll.keys() - spaces:
+                del next_poll[inactive]
+                retry_delay.pop(inactive, None)
+            for space_id in spaces:
+                if self._stop_event.is_set():
+                    return
+                if self._generation_changed():
+                    if not self._handle_generation_change():
+                        return
+                    break
+                with self._guard:
+                    if space_id not in self._active_spaces:
+                        continue
+                if time.monotonic() < next_poll.get(space_id, 0):
+                    continue
+                try:
+                    failed = self._poll_org(space_id) is False
+                except Exception:  # noqa: BLE001
+                    self._log("warn", "org", "org.request.worker_poll_failed", spaceId=space_id)
+                    failed = True
+                if failed:
+                    delay = retry_delay.get(space_id, self._interval)
+                    retry_delay[space_id] = min(2 * delay, 3 * self._interval)
+                else:
+                    retry_delay.pop(space_id, None)
+                    delay = self._interval
+                next_poll[space_id] = time.monotonic() + delay
+            self._wake_event.wait(timeout=self._interval)
+
+
+def _app_account_generation(app: Any) -> tuple[object, object, object, object]:
+    from mobe.identity import read_login_generation
+
+    raw_issuer = getattr(app, "user_issuer", None)
+    issuer = normalize_issuer(raw_issuer) if isinstance(raw_issuer, str) and raw_issuer else None
+    home = getattr(app, "mobe_home", None)
+    login_gen = read_login_generation(Path(home)) if home else None
+    return (getattr(app, "owner", None), getattr(app, "user_id", None), issuer, login_gen)
+
+
+def _same_account_relogin(old_gen: object | None, new_gen: object | None) -> bool:
+    if not (
+        isinstance(old_gen, tuple)
+        and isinstance(new_gen, tuple)
+        and len(old_gen) == 4
+        and len(new_gen) == 4
+    ):
+        return False
+    old_owner, old_uid, old_issuer, _ = old_gen
+    new_owner, new_uid, new_issuer, new_login = new_gen
+    return (
+        bool(old_owner)
+        and bool(old_uid)
+        and bool(old_issuer)
+        and (old_owner, old_uid, old_issuer) == (new_owner, new_uid, new_issuer)
+        and new_login is not None
+    )
+
+
+def _local_owner_matches(app: Any, space_owner: object) -> bool:
+    if not isinstance(space_owner, str) or not space_owner:
+        return False
+    bare = space_owner.removeprefix("user:")
+    candidates: set[str] = set()
+    owner = getattr(app, "owner", None)
+    if isinstance(owner, str) and owner:
+        candidates.add(owner.removeprefix("user:"))
+    user_id = getattr(app, "user_id", None)
+    if isinstance(user_id, str) and user_id:
+        candidates.add(user_id if user_id.startswith("u.") else f"u.{user_id}")
+    return bare in candidates
+
+
+def _is_local_authority_space(app: Any, fs: Any, home: Path, space: Any) -> bool:
+    if not _local_owner_matches(app, getattr(space, "owner", None)):
+        return False
+    if not read_accept_requests(fs, space.space_id):
+        return False
+    ref = read_request_mailbox_ref(fs, space.space_id)
+    if ref is None:
+        return False
+    try:
+        with mailbox_space_lock(home, space.space_id):
+            return _is_mailbox_active(home, space.space_id, ref[1], ref[0])
+    except MailboxStoreError:
+        return False
+
+
+def _is_live_tailnet_authority(app: Any, tailnet_id: str) -> bool:
+    supervisor = getattr(app, "_forwarding_supervisor", None)
+    requester = getattr(supervisor, "membership_request", None) if supervisor is not None else None
+    if not callable(requester):
+        return False
+    node_id = getattr(app, "node_id", None)
+    if not isinstance(node_id, str) or not node_id:
+        return False
+    try:
+        status = requester("membership-status", {"tailnetId": tailnet_id}, timeout=2.0)
+    except Exception:  # noqa: BLE001
+        return False
+    rows = status.get("tailnets") if isinstance(status, Mapping) else None
+    if not isinstance(rows, list):
+        return False
+    table = next(
+        (r for r in rows if isinstance(r, Mapping) and r.get("tailnetId") == tailnet_id),
+        None,
+    )
+    return (
+        table is not None
+        and table.get("closed") is not True
+        and table.get("role") == "authority"
+        and table.get("authorityDeviceId") == node_id
+    )
+
+
+def _discover_active_spaces(app: Any) -> set[str]:
+    if getattr(app, "network_isolated", False) or getattr(app, "_org_request_mailbox_closed", False):
+        return set()
+    runtime = getattr(app, "_orgfs_runtime", None)
+    fs = getattr(runtime, "facade", None) if runtime is not None else None
+    home = getattr(app, "mobe_home", None)
+    if fs is None or not home:
+        return set()
+    active: set[str] = set()
+    try:
+        for space in fs.spaces():
+            if _is_local_authority_space(app, fs, Path(home), space):
+                active.add(space.space_id)
+    except Exception:  # noqa: BLE001
+        return set()
+    return active
+
+
+def _poll_space_for_app(
+    app: Any, space_id: str, *, cancel_event: threading.Event | None = None
+) -> bool | None:
+    from ..create.sub_org import effective_tailnet_id
+    from mobe.identity import org_from_space_name
+
+    if (
+        getattr(app, "network_isolated", False)
+        or getattr(app, "_org_request_mailbox_closed", False)
+        or (cancel_event is not None and cancel_event.is_set())
+    ):
+        return
+    ports = getattr(app, "_request_mailbox_ports", None)
+    runtime = getattr(app, "_orgfs_runtime", None)
+    home = getattr(app, "mobe_home", None)
+    if ports is None or runtime is None or not home:
+        return
+    fs = getattr(runtime, "facade", None)
+    if fs is None:
+        return
+    space = next((s for s in fs.spaces() if s.space_id == space_id), None)
+    if space is None or not _is_local_authority_space(app, fs, Path(home), space):
+        return
+    org = org_from_space_name(space.name)
+    if org is None:
+        return
+    tailnet_id = effective_tailnet_id(fs, Path(home), org, space_id=space_id)
+    if not _is_live_tailnet_authority(app, tailnet_id):
+        return
+    gen_fn = ports.account_generation or (lambda: _app_account_generation(app))
+    counts = process_org_mailbox_once(
+        home=Path(home),
+        fs=fs,
+        org=org,
+        space_id=space_id,
+        tailnet_id=tailnet_id,
+        ports=ports,
+        account_generation=gen_fn,
+        cancel_event=cancel_event,
+        logger=getattr(app, "_log", None),
+    )
+    return not counts.get("list_failed")
+
+
+def start_org_request_mailbox_worker_for_app(
+    app: Any, *, poll_interval_seconds: float = 5.0
+) -> OrgRequestMailboxWorker | None:
+    """Start the daemon's non-actor BetterAuth mailbox worker when ports are configured."""
+
+    app._org_request_mailbox_closed = False
+    if getattr(app, "network_isolated", False):
+        return None
+    ports = getattr(app, "_request_mailbox_ports", None)
+    if ports is None:
+        return None
+    gen_fn = ports.account_generation or (lambda: _app_account_generation(app))
+    if not _is_authenticated_generation(gen_fn()):
+        return None
+    existing = getattr(app, "_org_request_mailbox_worker", None)
+    if isinstance(existing, OrgRequestMailboxWorker) and existing.is_running():
+        return existing
+    worker_holder: list[OrgRequestMailboxWorker] = []
+
+    def poll_one(space_id: str) -> bool | None:
+        ev = worker_holder[0].stop_event if worker_holder else None
+        return _poll_space_for_app(app, space_id, cancel_event=ev)
+
+    worker = OrgRequestMailboxWorker(
+        poll_org=poll_one,
+        poll_interval_seconds=poll_interval_seconds,
+        account_generation=gen_fn,
+        can_recover_generation=_same_account_relogin,
+        refresh_spaces=lambda: _discover_active_spaces(app),
+        logger=getattr(app, "_log", None),
+    )
+    worker_holder.append(worker)
+    for space_id in _discover_active_spaces(app):
+        worker.resume_org(space_id)
+    app._org_request_mailbox_worker = worker
+    worker.start()
+    return worker
+
+
+def stop_org_request_mailbox_worker_for_app(app: Any, *, timeout: float = 5.0) -> None:
+    """Stop the daemon's BetterAuth mailbox worker cleanly on close or rebind."""
+
+    app._org_request_mailbox_closed = True
+    worker = getattr(app, "_org_request_mailbox_worker", None)
+    app._org_request_mailbox_worker = None
+    if isinstance(worker, OrgRequestMailboxWorker):
+        worker.stop(timeout=timeout)
+
+
+def notify_org_request_policy_changed_for_app(app: Any, _org: str, space_id: str, accept: bool) -> None:
+    if getattr(app, "network_isolated", False) or getattr(app, "_org_request_mailbox_closed", False):
+        return
+    worker = getattr(app, "_org_request_mailbox_worker", None)
+    if accept:
+        if not isinstance(worker, OrgRequestMailboxWorker) or not worker.is_running():
+            worker = start_org_request_mailbox_worker_for_app(app)
+        if isinstance(worker, OrgRequestMailboxWorker):
+            worker.resume_org(space_id)
+        return
+    if isinstance(worker, OrgRequestMailboxWorker):
+        worker.pause_org(space_id)
+
+
+__all__ = [
+    "OrgRequestMailboxWorker",
+    "notify_org_request_policy_changed_for_app",
+    "process_org_mailbox_once",
+    "start_org_request_mailbox_worker_for_app",
+    "stop_org_request_mailbox_worker_for_app",
+]

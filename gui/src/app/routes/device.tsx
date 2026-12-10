@@ -1,0 +1,254 @@
+/**
+ * Decision record (GUI rework P4 layer D, 2026-12-09; P4-plan §1, §2.1, §2.1a):
+ * - Pages device and settings, popovers devices and logout-confirm, sidebar deviceLabel and accountIdentity.
+ *   This module is the composition layer: it builds P4's ports in createPorts and hands each view its
+ *   controller's {model, actions}; no view imports app/.
+ * - Ports: device reads and restart, provider Keys, platform integrations, the profile and the shared avatar
+ *   loader, each built from the same connection the capabilities use. A port the catalog refuses is absent and
+ *   its control is not rendered.
+ * - The device page exists for a signed-in account whose catalog serves at least one device read; its blocks hide
+ *   by port. Signed out, or with no device read, the destination is absent and its route falls back. The four
+ *   sections open only for this machine; a section named for another device, or whose port is absent, shows the
+ *   device page. A route that names this machine by its id (a P5 deep link) is this machine: its section opens
+ *   once the device list confirms the id is current, and nothing is drawn while that list is read. Section rows
+ *   only exist for this machine, so they always navigate to the id-less section route (critic-509 M1, 2026-12-09).
+ * - The devices popover declares `gatedBy: 'device'` (the shell's popover gate, P5 2026-12-09): its trigger is
+ *   offered only while the device page is, so signed out or with no device read there is no trigger.
+ * - 用户设置 is always available (the shell falls back to it), unconnected it offers only 外观.
+ * - Every page and sub-page is a ShellPage. Top-level pages use the shell's back to the chat; sub-pages go back
+ *   one level with their own label (返回设备页 / 返回用户设置).
+ * - The sidebar name prefers the profile's display name, then the account's username or owner; the avatar comes
+ *   from the shared loader under `user:<owner>`. Signed out or reading, there is no identity.
+ */
+import type { ReactNode } from 'react';
+import { ShellPage } from '../../components/shell';
+import {
+  LogoutConfirmView,
+  UserSettingsView,
+  createUserProfileApis,
+  useAccountSettings,
+  useDisplayName,
+  useLogoutConfirm,
+  useUserSettingsController,
+  type UserProfileApis,
+  type UserSettingsSection,
+} from '../../features/account';
+import { avatarKey, createAvatarPorts, useAvatar, type AvatarPorts } from '../../features/avatar';
+import {
+  PlatformsView,
+  createPlatformIntegrationsApiFromClient,
+  usePlatformsController,
+  type PlatformIntegrationsApi,
+} from '../../features/connections';
+import {
+  ProviderKeysView,
+  createProviderAccountsApi,
+  useProviderKeysController,
+  type ProviderAccountsApi,
+} from '../../features/model';
+import {
+  DevicePageView,
+  DevicesPopoverView,
+  DiagnosticsView,
+  UpdatesView,
+  createDeviceApis,
+  useCurrentDeviceMatch,
+  useDeviceLabel,
+  useDevicePageController,
+  useDevicesController,
+  useDiagnosticsController,
+  useUpdatesController,
+  type DeviceApis,
+  type DeviceSectionLink,
+} from '../../features/settings';
+import type { DeviceSection, GuiRoute } from '../../state/routes';
+import { usePageAvailable } from '../page-availability';
+import { useTheme } from '../theme';
+import { defineRouteModule, type RouteContext } from './types';
+
+interface DevicePorts {
+  readonly device: DeviceApis;
+  readonly providers: ProviderAccountsApi | undefined;
+  readonly platforms: PlatformIntegrationsApi;
+  readonly profile: UserProfileApis;
+  readonly avatar: AvatarPorts;
+}
+
+type Ctx = RouteContext<DevicePorts>;
+type DeviceRoute = Extract<GuiRoute, { page: 'device' }>;
+type SettingsRoute = Extract<GuiRoute, { page: 'settings' }>;
+
+const SECTION_TITLES: Readonly<Record<DeviceSectionLink, string>> = {
+  'provider-keys': '模型服务商 Key',
+  platforms: '平台接入',
+  diagnostics: '运行诊断',
+  updates: '服务更新与迁移记录',
+};
+
+function sectionsOf(ctx: Ctx, ports: DevicePorts): Record<DeviceSectionLink, boolean> {
+  const device = ports.device;
+  return {
+    'provider-keys': Boolean(ports.providers),
+    platforms: ctx.canCall('adapter.list'),
+    diagnostics: Boolean(device.diagnostic || device.logs),
+    updates: Boolean(device.autoupdate || device.steps || device.history),
+  };
+}
+
+function hasDeviceRead(apis: DeviceApis): boolean {
+  return Boolean(apis.devices || apis.status || apis.agents || apis.autoupdate || apis.steps || apis.history
+    || apis.diagnostic || apis.logs);
+}
+
+function deviceRoute(deviceId: string | null, section?: DeviceSection): GuiRoute {
+  return { page: 'device', ...(deviceId ? { deviceId } : {}), ...(section ? { section } : {}) };
+}
+
+function ProviderKeysSection({ api }: { readonly api: ProviderAccountsApi }) {
+  const { model, actions } = useProviderKeysController(api);
+  return <ProviderKeysView model={model} actions={actions} />;
+}
+
+function PlatformsSection({ api }: { readonly api: PlatformIntegrationsApi }) {
+  const { model, actions } = usePlatformsController(api);
+  return <PlatformsView model={model} actions={actions} />;
+}
+
+function DiagnosticsSection({ apis }: { readonly apis: DeviceApis }) {
+  const { model, actions } = useDiagnosticsController(apis);
+  return <DiagnosticsView model={model} actions={actions} />;
+}
+
+function UpdatesSection({ apis }: { readonly apis: DeviceApis }) {
+  const { model, actions } = useUpdatesController(apis);
+  return <UpdatesView model={model} actions={actions} />;
+}
+
+function sectionBody(section: DeviceSectionLink, ports: DevicePorts): ReactNode {
+  if (section === 'provider-keys') return ports.providers ? <ProviderKeysSection api={ports.providers} /> : null;
+  if (section === 'platforms') return <PlatformsSection api={ports.platforms} />;
+  if (section === 'diagnostics') return <DiagnosticsSection apis={ports.device} />;
+  return <UpdatesSection apis={ports.device} />;
+}
+
+function DeviceOverview({ ctx, ports, route }: { readonly ctx: Ctx; readonly ports: DevicePorts; readonly route: DeviceRoute }) {
+  const deviceId = route.deviceId ?? null;
+  const { model, actions } = useDevicePageController({
+    apis: ports.device,
+    deviceId,
+    sections: sectionsOf(ctx, ports),
+    ...(ctx.shell.beginTransition ? { beginTransition: ctx.shell.beginTransition } : {}),
+    onOpenSection: (section) => ctx.shell.navigate(deviceRoute(null, section)),
+    onOpenAgent: (agentId) => ctx.shell.openPanel({ kind: 'agent', agentId }),
+    onBackToDevices: () => ctx.shell.openPopover('devices'),
+  });
+  return (
+    <ShellPage title={model.title}>
+      <DevicePageView model={model} actions={actions} />
+    </ShellPage>
+  );
+}
+
+function DevicePageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: DeviceRoute }) {
+  const ports = ctx.ports;
+  const section = route.section;
+  const wanted = ports && section && section !== 'overview' && sectionsOf(ctx, ports)[section] ? section : null;
+  const match = useCurrentDeviceMatch(ports?.device, wanted ? route.deviceId ?? null : null);
+  if (!ports) return null;
+  if (wanted && match === 'reading') return null;
+  const open = match === 'current' ? wanted : null;
+  if (!open) return <DeviceOverview key={route.deviceId ?? 'current'} ctx={ctx} ports={ports} route={route} />;
+  return (
+    <ShellPage title={SECTION_TITLES[open]} onBack={() => ctx.shell.navigate(deviceRoute(null))} backLabel="返回设备页">
+      {sectionBody(open, ports)}
+    </ShellPage>
+  );
+}
+
+function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: SettingsRoute }) {
+  const theme = useTheme();
+  const avatarShown = usePageAvailable('avatar');
+  const session = useAccountSettings(ctx.capabilities.account);
+  const account = session.snapshot.account;
+  const owner = account.status === 'authenticated' ? account.owner ?? account.username ?? '' : '';
+  const avatar = useAvatar(ctx.ports?.avatar, avatarKey({ kind: 'user', owner }));
+  const deviceName = useDeviceLabel(ctx.ports?.device);
+  const { model, actions } = useUserSettingsController({
+    section: route.section,
+    accountActions: ctx.capabilities.account,
+    connected: ctx.ports !== undefined,
+    profile: ctx.ports?.profile,
+    theme: theme.preference,
+    onChooseTheme: theme.setPreference,
+    deviceName,
+    onOpenSection: (section: UserSettingsSection) => ctx.shell.navigate({ page: 'settings', section }),
+    ...(avatarShown && ctx.authenticated ? {
+      onOpenAvatar: () => ctx.shell.navigate({ page: 'avatar', subject: { kind: 'user' } }),
+      avatar: { look: avatar.look, image: avatar.image },
+    } : {}),
+    onAskLogout: () => ctx.shell.openPopover('logout-confirm'),
+  });
+  const sub = model.section !== 'list';
+  return (
+    <ShellPage
+      title={model.title}
+      {...(sub ? { onBack: () => ctx.shell.navigate({ page: 'settings' }), backLabel: '返回用户设置' } : {})}
+    >
+      <UserSettingsView model={model} actions={actions} />
+    </ShellPage>
+  );
+}
+
+function DevicesPopoverRoute({ ctx, ports }: { readonly ctx: Ctx; readonly ports: DevicePorts }) {
+  const { model, actions } = useDevicesController(ports.device, (deviceId) => {
+    ctx.shell.closePopover();
+    ctx.shell.navigate(deviceRoute(deviceId));
+  });
+  return <DevicesPopoverView model={model} actions={actions} />;
+}
+
+function LogoutConfirmRoute({ ctx }: { readonly ctx: Ctx }) {
+  const { available, model, actions } = useLogoutConfirm(ctx.capabilities.account, ctx.shell.closePopover);
+  return available ? <LogoutConfirmView model={model} actions={actions} /> : null;
+}
+
+function useAccountIdentity(ctx: Ctx) {
+  const session = useAccountSettings(ctx.capabilities.account);
+  const displayName = useDisplayName(ctx.ports?.profile);
+  const account = session.snapshot.account;
+  const owner = account.status === 'authenticated' ? account.owner ?? account.username ?? '' : '';
+  const avatar = useAvatar(ctx.ports?.avatar, avatarKey({ kind: 'user', owner }));
+  if (account.status !== 'authenticated') return null;
+  const name = displayName || account.username || account.owner;
+  return name ? { name, look: avatar.look, image: avatar.image } : null;
+}
+
+export const deviceModule = defineRouteModule<DevicePorts>({
+  id: 'device',
+  createPorts: (input) => ({
+    device: createDeviceApis(input),
+    providers: createProviderAccountsApi(input),
+    platforms: createPlatformIntegrationsApiFromClient(input.client, input.methodAccess),
+    profile: createUserProfileApis(input),
+    avatar: createAvatarPorts(input),
+  }),
+  pages: {
+    device: (ctx) => <DevicePageRoute ctx={ctx} route={ctx.route} />,
+    settings: (ctx) => <SettingsPageRoute ctx={ctx} route={ctx.route} />,
+  },
+  available: {
+    device: (ctx) => ctx.authenticated && ctx.ports !== undefined && hasDeviceRead(ctx.ports.device),
+    settings: () => true,
+  },
+  popovers: {
+    devices: {
+      render: (ctx) => (ctx.ports ? <DevicesPopoverRoute ctx={ctx} ports={ctx.ports} /> : null),
+      gatedBy: 'device',
+    },
+    'logout-confirm': (ctx) => <LogoutConfirmRoute ctx={ctx} />,
+  },
+  sidebar: {
+    deviceLabel: (ctx) => useDeviceLabel(ctx.ports?.device),
+    accountIdentity: (ctx) => useAccountIdentity(ctx),
+  },
+});

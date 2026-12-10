@@ -1,24 +1,85 @@
 /**
- * Decision record (combined group chat send + admin page test, slices GC5-2 + GC5-3, 2026-11-21):
- * - Verifies that on ConnectedChatPage with both `groupPost` and `groupAdmin`
- *   wired, opening a group renders both the composer and the 「成员」 button.
- * - Clicking 「成员」 issues exactly 1 `conversations.get` call and 0
- *   `conversations.post` calls; sending a message issues exactly 1
- *   `conversations.post` call and 0 `conversations.get` calls.
+ * Decision record (P1 layer G, 2026-12-09):
+ * - Verifies that with both `groupPost` and `groupAdmin` wired, opening a group on `ChatView` renders both the
+ *   composer and the subject pill (`打开对象面板`) without calling `conversations.get` or `conversations.post`.
+ * - Opening `GroupPanel` issues exactly 1 `conversations.get` call and 0 `conversations.post` calls; sending a
+ *   message issues exactly 1 `conversations.post` call and 0 additional `conversations.get` calls.
+ * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
-import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
+import { useState } from 'react';
+import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
+import {
+  ChatView,
+  ConnectedRecents,
+  GroupPanel,
+  useChatController,
+  useGroupPanel,
+} from '../../src/features/chat';
 import type { GroupAdminApi, GroupPostApi } from '../../src/features/chat-channels';
-import { ConnectedChatPage } from '../../src/pages/ConnectedChatPage';
+import type { GuiRoute, ObjectPanelSubject } from '../../src/state/routes';
 
 const OWNER = 'user:alice';
 const GROUP_ID = 'g.5nwm5tv7i6fkxiryphjufinzvu';
 const WORKER_ID = 'a.workeraaaaaaaaaaaaaaaaaaaa';
 
-describe('ConnectedChatPage combined group send and admin', () => {
-  it('shows both composer and 成员 button in a group and keeps conversations.get and conversations.post isolated 1:1', async () => {
+function PanelSlot({
+  conversationId,
+  capabilities,
+  onClose,
+}: {
+  readonly conversationId: string;
+  readonly capabilities: GuiCapabilities;
+  readonly onClose: () => void;
+}) {
+  const view = useGroupPanel({
+    conversationId,
+    capabilities,
+    ports: undefined,
+    canCall: () => true,
+    canChangeAvatar: false,
+    navigate: vi.fn(),
+    openPanel: (next) => { if (!next) onClose(); },
+    notify: vi.fn(),
+  });
+  return <GroupPanel {...view} />;
+}
+
+function CombinedShell({ capabilities }: { readonly capabilities: GuiCapabilities }) {
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [panel, setPanel] = useState<ObjectPanelSubject | null>(null);
+  const navigate = (route: GuiRoute) => {
+    if (route.page === 'chat') setConversationId(route.conversationId ?? null);
+  };
+  const chat = useChatController({
+    capabilities,
+    route: conversationId ? { conversationId } : {},
+    navigate,
+    openPanel: (subject) => setPanel(subject),
+  });
+  return (
+    <>
+      <ConnectedRecents
+        capabilities={capabilities}
+        ports={{ avatar: {} }}
+        selectedId={conversationId}
+        onOpen={(id) => setConversationId(id)}
+      />
+      <ChatView {...chat} />
+      {panel?.kind === 'group' && (
+        <PanelSlot
+          conversationId={panel.conversationId}
+          capabilities={capabilities}
+          onClose={() => setPanel(null)}
+        />
+      )}
+    </>
+  );
+}
+
+describe('ChatView and GroupPanel combined group send and admin', () => {
+  it('shows both composer and object panel entry in a group and keeps conversations.get and conversations.post isolated 1:1', async () => {
     const user = userEvent.setup();
     const getGroupSpy = vi.fn<GroupAdminApi['getGroup']>(async (conversationId) => ({
       conversationId,
@@ -70,23 +131,25 @@ describe('ConnectedChatPage combined group send and admin', () => {
       chatSession: { actor: OWNER, generation: 'g-1' },
     };
 
-    render(<GuiCapabilitiesProvider value={capabilities}><ConnectedChatPage /></GuiCapabilitiesProvider>);
+    render(<CombinedShell capabilities={capabilities} />);
 
-    const groupRegion = await screen.findByRole('group', { name: '群聊' });
-    await user.click(within(groupRegion).getByRole('button', { name: /release/ }));
+    const nav = await screen.findByRole('navigation', { name: '最近对话' });
+    await user.click(within(nav).getByRole('button', { name: /release/ }));
 
-    const membersButton = await screen.findByRole('button', { name: '成员' });
-    const composerInput = screen.getByLabelText('给 release 的消息');
-    expect(membersButton).toBeVisible();
+    const panelButton = await screen.findByRole('button', { name: '打开对象面板' });
+    const composerInput = screen.getByRole('textbox', { name: '发消息' });
+    expect(panelButton).toBeVisible();
     expect(composerInput).toBeVisible();
     expect(getGroupSpy).not.toHaveBeenCalled();
     expect(postSpy).not.toHaveBeenCalled();
 
-    await user.click(membersButton);
+    await user.click(panelButton);
     expect(getGroupSpy).toHaveBeenCalledTimes(1);
     expect(getGroupSpy).toHaveBeenCalledWith(GROUP_ID);
     expect(postSpy).not.toHaveBeenCalled();
-    expect(await screen.findByRole('region', { name: '群成员管理' })).toBeVisible();
+    const membersList = await screen.findByRole('list', { name: '群聊成员' });
+    expect(within(membersList).getByText('alice')).toBeVisible();
+    expect(within(membersList).getByText('worker')).toBeVisible();
 
     await user.type(composerInput, 'hello merged group');
     await user.click(screen.getByRole('button', { name: '发送' }));

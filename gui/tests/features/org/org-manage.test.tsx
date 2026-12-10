@@ -1,0 +1,397 @@
+/**
+ * 管理组织页（P3-plan §1.4、§6.1）：真实外壳 + 产品 org 路由模块，数据经 createOrgLiveSource 与生成客户端。
+ * 断言没有「检查并发布」、名称与角色只读、只有所有者有写入口、返回组织；移出成员预览 → 输入组织名 → 确认只带预览的
+ * operationId / deviceIds，预览换版时重新预览并再次确认；新建子组织 `org.create {org, parent}` 与 AUTHORITY_REQUIRED；
+ * 删除子组织预览 → 确认、OPERATION_CONFLICT，删除外壳当前查看的子组织时清空外壳的当前组织。
+ */
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import type { GuiRoute } from '../../../src/state/routes';
+import { createUnwiredGateway, OrgDomainProvider, UNWIRED_SNAPSHOT } from '../../../src/features/org';
+import { NewSubOrgDialog } from '../../../src/features/org/impl/dialogs/NewSubOrgDialog';
+import { orgManageModel } from '../../../src/features/org/impl/manage/org-manage-view-model';
+import {
+  createResult,
+  domainError,
+  harnessRoute,
+  harnessShell,
+  harnessViewedOrg,
+  notServed,
+  orgList,
+  orgPortDouble,
+  refreshOrgList,
+  renderOrgShell,
+  type OrgHandler,
+} from '../../support/org/shell-harness';
+
+const ORGS = orgList([
+  { org: 'group-acme', role: 'owner', current: true },
+  { org: 'group-design', role: 'owner', parent: 'group-acme' },
+  { org: 'group-beta', role: 'member' },
+]);
+
+function removalPreview(operationId: string, deviceIds: readonly string[], expectedRevision: number) {
+  return {
+    phase: 'pending-confirmation',
+    operationId,
+    deviceIds: [...deviceIds],
+    expectedRevision,
+    tailnetId: 'tn',
+    authorityDeviceId: 'dev-a',
+  };
+}
+
+function backend(overrides: Partial<Record<string, OrgHandler>> = {}) {
+  return orgPortDouble((method, params) => {
+    const override = overrides[method];
+    if (override) return override(method, params);
+    switch (method) {
+      case 'org.list':
+        return ORGS;
+      case 'targets':
+        return { targets: [] };
+      case 'org.network':
+        return {
+          orgs: [params.org],
+          unavailableOrgs: [],
+          dataProblems: [],
+          directory: {
+            [String(params.org)]: [
+              { deviceId: 'dev-a', owner: 'user:me', presence: 'online', updatedAt: '2026-12-09T09:30:00Z' },
+              { deviceId: 'dev-b', owner: 'user:bob', presence: 'offline', updatedAt: '2026-12-09T09:30:00Z' },
+            ],
+          },
+          self: { deviceId: 'dev-a', owner: 'user:me' },
+        };
+      case 'hosts':
+        return { hosts: [] };
+      case 'orgfs.spaces':
+        return {
+          spaces: ['group-acme', 'group-design', 'group-beta'].map((org) => ({
+            space_id: `space-${org}`,
+            name: org.replace('group-', ''),
+            owner: org === 'group-beta' ? 'user:carol' : 'user:me',
+            created_at: '2026-12-09T09:30:00Z',
+          })),
+        };
+      case 'orgfs.status':
+        return { space_id: params.spaceId };
+      case 'orgfs.ls':
+      case 'orgfs.trash':
+        return { nodes: [] };
+      case 'orgfs.members':
+        return {
+          members: [
+            { space_id: params.spaceId, user: 'user:me', mode: 'rw', added_by: 'user:me', added_at: '2026-12-09T09:30:00Z' },
+            { space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2026-12-09T09:31:00Z' },
+          ],
+        };
+      default:
+        return notServed(method);
+    }
+  });
+}
+
+type Port = ReturnType<typeof backend>;
+
+function writes(port: Port, method: string) {
+  return port.calls.filter((call) => call.method === method).map((call) => call.params);
+}
+
+async function openManage(port: Port, route: GuiRoute = { page: 'org-manage', orgId: 'group-acme' }): Promise<HTMLElement> {
+  await renderOrgShell(port);
+  await waitFor(() => expect(port.calls.some((call) => call.method === 'org.list')).toBe(true));
+  act(() => harnessShell().navigate(route));
+  const body = await waitFor(() => {
+    const root = document.querySelector<HTMLElement>('[data-page="org-manage"]');
+    expect(root).not.toBeNull();
+    return root!;
+  });
+  await within(body).findByRole('tab', { name: '成员名册' });
+  return body.closest<HTMLElement>('.ui-shell-page')!;
+}
+
+function toastText(): string {
+  return Array.from(document.querySelectorAll('.toast')).map((node) => node.textContent ?? '').join('\n');
+}
+
+async function openMember(page: HTMLElement, name: string) {
+  fireEvent.click(within(page).getByRole('tab', { name: '成员名册' }));
+  fireEvent.click(await within(page).findByRole('button', { name: new RegExp(`^${name}`) }));
+  return within(page).getByRole('complementary', { name: `成员 ${name}` });
+}
+
+describe('organisation manage page', () => {
+  it('keeps the cached page visible and retries the list after a failed re-read', async () => {
+    let fail = false;
+    const port = backend({ 'org.list': () => {
+      if (fail) throw domainError('INTERNAL', 'org.list', 'dispatched');
+      return ORGS;
+    } });
+    const page = await openManage(port);
+    await within(page).findByRole('tablist');
+    fail = true;
+    await act(async () => { await refreshOrgList(); });
+    expect(within(page).getByText('组织读取失败')).toBeInTheDocument();
+    expect(within(page).getByRole('tablist')).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(within(page).getByRole('button', { name: '重新读取' }));
+    await waitFor(() => expect(within(page).queryByText('组织读取失败')).toBeNull());
+    expect(port.calls.filter((call) => call.method === 'org.list')).toHaveLength(3);
+  });
+
+  it('has three read-only tabs, no publish footer, and goes back to the organisation', async () => {
+    const page = await openManage(backend());
+    expect(within(page).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['基础信息', '成员名册', '子组织']);
+    const basics = page.querySelector<HTMLElement>('[data-org-section="basics"]')!;
+    expect(within(basics).getByText('acme')).toBeTruthy();
+    expect(within(basics).getByText('我')).toBeTruthy();
+    expect(within(page).queryByRole('textbox')).toBeNull();
+    for (const name of ['检查并发布', '放弃改动', '保存']) expect(within(page).queryByRole('button', { name })).toBeNull();
+    expect(page.textContent).not.toMatch(/cell|版本 r/);
+    fireEvent.click(within(page).getByRole('button', { name: '返回组织' }));
+    expect(harnessRoute()).toEqual({ page: 'org', orgId: 'group-acme' });
+  });
+
+  it('offers no write control to a member', async () => {
+    const page = await openManage(backend(), { page: 'org-manage', orgId: 'group-beta' });
+    const sheet = await openMember(page, 'bob');
+    expect(within(page).queryByRole('button', { name: '邀请成员' })).toBeNull();
+    expect(within(sheet).getByText('成员')).toBeTruthy();
+    expect(within(sheet).queryByRole('button', { name: '移出组织' })).toBeNull();
+    fireEvent.click(within(page).getByRole('tab', { name: '子组织' }));
+    expect(within(page).queryByRole('button', { name: '新建子组织' })).toBeNull();
+  });
+
+  it('shows the role read-only and offers no removal of oneself', async () => {
+    const page = await openManage(backend());
+    const sheet = await openMember(page, 'me');
+    expect(within(sheet).getByText('所有者')).toBeTruthy();
+    expect(within(sheet).queryByRole('combobox')).toBeNull();
+    expect(within(sheet).queryByRole('button', { name: '移出组织' })).toBeNull();
+  });
+
+  it('keeps same-name, same-status devices distinct in the member sheet', async () => {
+    const errors = vi.spyOn(console, 'error');
+    try {
+      const owner = 'user:bob';
+      const devices = ['dev-b', 'dev-c'].map((deviceId) => ({
+        deviceId, owner, presence: 'offline', machineFingerprint: 'same-name', updatedAt: '2026-12-09T09:30:00Z',
+      }));
+      const port = backend({ 'org.network': (_method, params) => ({
+        orgs: [params.org], unavailableOrgs: [], dataProblems: [],
+        directory: { [String(params.org)]: devices },
+        self: { deviceId: 'dev-a', owner: 'user:me' },
+      }) });
+      const sheet = await openMember(await openManage(port), 'bob');
+      expect(within(sheet).getAllByText(/^same-name · /)).toHaveLength(2);
+      expect(errors.mock.calls.flat().join(' ')).not.toContain('Encountered two children with the same key');
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it.each([1, 2])('retires an unknown removal confirmation after %i synchronous click(s)', async (clicks) => {
+    const port = backend({ 'org.remove': (_method, params) => {
+      if (params.confirmed) throw domainError('INTERNAL', 'org.remove', 'unknown');
+      return removalPreview('op-1', ['dev-b'], 7);
+    } });
+    const sheet = await openMember(await openManage(port), 'bob');
+    fireEvent.click(within(sheet).getByRole('button', { name: '移出组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '把 bob 移出 acme？' });
+    await within(dialog).findByText('dev-b');
+    const typed = within(dialog).getByLabelText(/输入组织名确认/);
+    fireEvent.change(typed, { target: { value: 'acme' } });
+    const confirm = within(dialog).getByRole('button', { name: '确认移除' });
+    act(() => {
+      for (let click = 0; click < clicks; click += 1) confirm.click();
+    });
+    expect(writes(port, 'org.remove').filter((params) => params.confirmed)).toHaveLength(1);
+    expect(await within(dialog).findByRole('alert')).toHaveClass('ui-notice--warning');
+    expect(confirm).toBeDisabled();
+    expect(typed).toHaveValue('');
+    expect(within(dialog).queryByText('dev-b')).toBeNull();
+  });
+
+  it('removes a member after the preview and the typed name, sending only the preview’s operation and devices', async () => {
+    const port = backend({
+      'org.remove': (_method, params) => (params.confirmed
+        ? { phase: 'pending-tailnet', operationId: 'op-1' }
+        : removalPreview('op-1', ['dev-b'], 7)),
+    });
+    const page = await openManage(port);
+    fireEvent.click(within(await openMember(page, 'bob')).getByRole('button', { name: '移出组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '把 bob 移出 acme？' });
+    await within(dialog).findByText('dev-b');
+    const confirm = within(dialog).getByRole('button', { name: '确认移除' });
+    expect(confirm.hasAttribute('disabled')).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText(/输入组织名确认/), { target: { value: 'acme' } });
+    expect(confirm.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(confirm);
+    await screen.findByRole('dialog', { name: '已提交：移出 bob' });
+    expect(writes(port, 'org.remove')).toEqual([
+      { org: 'group-acme', user: 'user:bob' },
+      { org: 'group-acme', user: 'user:bob', confirmed: true, operationId: 'op-1', deviceIds: ['dev-b'] },
+    ]);
+    await waitFor(() => expect(toastText()).toContain('移出 bob：已提交，等待处理'));
+  });
+
+  it('shows the new preview when the removal went stale and confirms with the new operation', async () => {
+    let confirmations = 0;
+    const port = backend({
+      'org.remove': (_method, params) => {
+        if (!params.confirmed) {
+          return confirmations === 0 ? removalPreview('op-1', ['dev-b'], 7) : removalPreview('op-2', ['dev-b', 'dev-c'], 8);
+        }
+        confirmations += 1;
+        return confirmations === 1
+          ? { ...removalPreview('op-2', ['dev-b', 'dev-c'], 8), phase: 'revision-confirmation' }
+          : { phase: 'pending-tailnet', operationId: 'op-2' };
+      },
+    });
+    const page = await openManage(port);
+    fireEvent.click(within(await openMember(page, 'bob')).getByRole('button', { name: '移出组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '把 bob 移出 acme？' });
+    await within(dialog).findByText('dev-b');
+    fireEvent.change(within(dialog).getByLabelText(/输入组织名确认/), { target: { value: 'acme' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认移除' }));
+    expect(await within(dialog).findByText('预览已变化，请核对最新预览后再次确认。')).toBeTruthy();
+    expect(within(dialog).getByText('新出现')).toBeTruthy();
+    const again = within(dialog).getByRole('button', { name: '再次确认移除' });
+    expect(again.hasAttribute('disabled')).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText(/输入组织名确认/), { target: { value: 'acme' } });
+    fireEvent.click(again);
+    await screen.findByRole('dialog', { name: '已提交：移出 bob' });
+    expect(writes(port, 'org.remove').filter((params) => params.confirmed)).toEqual([
+      { org: 'group-acme', user: 'user:bob', confirmed: true, operationId: 'op-1', deviceIds: ['dev-b'] },
+      { org: 'group-acme', user: 'user:bob', confirmed: true, operationId: 'op-2', deviceIds: ['dev-b', 'dev-c'] },
+    ]);
+  });
+
+  it('says a sub-organisation removal frees only that seat', async () => {
+    const page = await openManage(backend({ 'org.remove': () => removalPreview('op-1', ['dev-b'], 7) }), {
+      page: 'org-manage',
+      orgId: 'group-design',
+    });
+    const sheet = await openMember(page, 'bob');
+    expect(within(sheet).getByText(/移出只释放这个子组织的席位/)).toBeTruthy();
+  });
+
+  it('creates a sub-organisation under this one and toasts', async () => {
+    const port = backend({ 'org.create': (_method, params) => createResult(String(params.org)) });
+    const page = await openManage(port, { page: 'org-manage', orgId: 'group-acme', tab: 'sub-orgs' });
+    fireEvent.click(within(page).getByRole('button', { name: '新建子组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '在 acme 下新建子组织' });
+    fireEvent.change(within(dialog).getByLabelText(/子组织名称/), { target: { value: 'ops' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '新建子组织' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '在 acme 下新建子组织' })).toBeNull());
+    expect(writes(port, 'org.create')).toEqual([{ org: 'group-ops', parent: 'group-acme' }]);
+    await waitFor(() => expect(toastText()).toContain('已新建子组织'));
+  });
+
+  it('shows an unknown outcome and preserves the draft when the sub-organisation gateway rejects', async () => {
+    const onCreated = vi.fn();
+    const createOrg = vi.fn().mockRejectedValue(new Error('unexpected gateway failure'));
+    render(
+      <OrgDomainProvider source={{ initial: UNWIRED_SNAPSHOT, createGateway: () => ({ ...createUnwiredGateway(), createOrg }) }}>
+        <NewSubOrgDialog parentId="group-acme" parentName="acme" onCreated={onCreated} onClose={vi.fn()} />
+      </OrgDomainProvider>,
+    );
+    const dialog = await screen.findByRole('dialog', { name: '在 acme 下新建子组织' });
+    const input = within(dialog).getByLabelText(/子组织名称/);
+    fireEvent.change(input, { target: { value: 'ops' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '新建子组织' }));
+    expect(await within(dialog).findByRole('alert')).toHaveClass('ui-notice--warning');
+    expect(input).toHaveValue('ops');
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(createOrg).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the draft and says where a sub-organisation can be created on AUTHORITY_REQUIRED', async () => {
+    const port = backend({ 'org.create': () => { throw domainError('AUTHORITY_REQUIRED', 'org.create', 'dispatched'); } });
+    const page = await openManage(port, { page: 'org-manage', orgId: 'group-acme', tab: 'sub-orgs' });
+    fireEvent.click(within(page).getByRole('button', { name: '新建子组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '在 acme 下新建子组织' });
+    fireEvent.change(within(dialog).getByLabelText(/子组织名称/), { target: { value: 'ops' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '新建子组织' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('只能在根组织所有者的管理设备上新建子组织。');
+    expect((within(dialog).getByLabelText(/子组织名称/) as HTMLInputElement).value).toBe('ops');
+    expect(toastText()).not.toContain('已新建子组织');
+  });
+
+  it('deletes a sub-organisation after the preview and the typed name, and clears it as the shell’s current one', async () => {
+    const port = backend({
+      'org.delete': (_method, params) => (params.confirmed
+        ? { operationId: 'del-1', phase: 'complete' }
+        : { operationId: 'del-1', phase: 'pending-confirmation', deviceIds: ['dev-c'], authorityDeviceId: 'dev-a', irreversible: true }),
+    });
+    const page = await openManage(port, { page: 'org-manage', orgId: 'group-acme', tab: 'sub-orgs' });
+    act(() => harnessShell().setCurrentOrgId('group-design'));
+    await waitFor(() => expect(harnessViewedOrg()).toBe('group-design'));
+    fireEvent.click(await within(page).findByRole('button', { name: /^design/ }));
+    const sheet = within(page).getByRole('complementary', { name: '子组织 design' });
+    expect(within(sheet).getByText('负责人 我')).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole('button', { name: '删除子组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除子组织 design' });
+    await within(dialog).findByText('dev-c');
+    expect(within(dialog).getByText('删除后不能恢复', { selector: 'dd' })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: '确认删除' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText(/输入子组织名确认/), { target: { value: 'acme' } });
+    expect(within(dialog).getByRole('button', { name: '确认删除' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText(/输入子组织名确认/), { target: { value: 'design' } });
+    const confirm = within(dialog).getByRole('button', { name: '确认删除' });
+    act(() => { confirm.click(); confirm.click(); });
+    await waitFor(() => expect(toastText()).toContain('已删除子组织 design'));
+    expect(writes(port, 'org.delete')).toEqual([
+      { org: 'group-design' },
+      { org: 'group-design', confirmed: true, operationId: 'del-1' },
+    ]);
+    expect(harnessViewedOrg()).toBeNull();
+  });
+
+  it('retires the delete confirmation when the write outcome is unknown', async () => {
+    const port = backend({
+      'org.delete': (_method, params) => {
+        if (params.confirmed) throw domainError('INTERNAL', 'org.delete', 'unknown');
+        return { operationId: 'del-1', phase: 'pending-confirmation', deviceIds: ['dev-c'], authorityDeviceId: 'dev-a', irreversible: true };
+      },
+    });
+    const page = await openManage(port, { page: 'org-manage', orgId: 'group-acme', tab: 'sub-orgs' });
+    fireEvent.click(await within(page).findByRole('button', { name: /^design/ }));
+    fireEvent.click(within(page).getByRole('button', { name: '删除子组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除子组织 design' });
+    await within(dialog).findByText('dev-c');
+    fireEvent.change(within(dialog).getByLabelText(/输入子组织名确认/), { target: { value: 'design' } });
+    const confirm = within(dialog).getByRole('button', { name: '确认删除' });
+    fireEvent.click(confirm);
+    expect(await within(dialog).findByRole('alert')).toHaveClass('ui-notice--warning');
+    expect(confirm).toBeDisabled();
+    expect(writes(port, 'org.delete')).toEqual([
+      { org: 'group-design' },
+      { org: 'group-design', confirmed: true, operationId: 'del-1' },
+    ]);
+  });
+
+  it('says to delete its sub-organisations first on OPERATION_CONFLICT and sends no confirmation', async () => {
+    const port = backend({ 'org.delete': () => { throw domainError('OPERATION_CONFLICT', 'org.delete', 'dispatched'); } });
+    const page = await openManage(port, { page: 'org-manage', orgId: 'group-acme', tab: 'sub-orgs' });
+    fireEvent.click(await within(page).findByRole('button', { name: /^design/ }));
+    fireEvent.click(within(page).getByRole('button', { name: '删除子组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除子组织 design' });
+    expect((await within(dialog).findByRole('alert')).textContent).toMatch(/^请先删除它的子组织/);
+    expect(within(dialog).getByRole('button', { name: '确认删除' }).hasAttribute('disabled')).toBe(true);
+    expect(writes(port, 'org.delete').filter((params) => params.confirmed)).toEqual([]);
+  });
+});
+
+describe('organisation manage model', () => {
+  it('reads a failed re-read over a list without the viewed organisation as an error, not as empty', () => {
+    const offers = { invite: true, remove: true, createSubOrg: true, deleteSubOrg: true };
+    const failed = { ...UNWIRED_SNAPSHOT, status: 'error' as const, readError: 'INTERNAL', orgs: [] };
+    const model = orgManageModel({ snapshot: failed, viewedId: 'group-acme', requestedTab: undefined, detailError: null, sheet: null, offers });
+    expect(model.status).toBe('error');
+    expect(model.error).toBe('INTERNAL');
+    expect(orgManageModel({ snapshot: { ...failed, status: 'ready', readError: null }, viewedId: 'group-acme', requestedTab: undefined, detailError: null, sheet: null, offers }).status)
+      .toBe('empty');
+  });
+});

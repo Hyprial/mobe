@@ -10,6 +10,14 @@
  *   module loads without a build step. The stderr banner must stay parseable by
  *   `MOCK_ENDPOINT_RE` and `MOCK_TOKEN_PREFIX` in the source launcher; a test
  *   reads those literals from the Python source so the two cannot drift.
+ *
+ * Decision update (2026-12-09)
+ * - The ephemeral range on the development host never hands out a port that
+ *   fetch refuses, and tests may not create sockets themselves, so the retry
+ *   loop is driven through `bindAvoidingRefusedPorts` with an injected port
+ *   sequence that starts at 6666. One real-socket test binds a refused port
+ *   explicitly through `startContractMockServer` and pins that fetch cannot
+ *   reach it, which is why port 0 must avoid those ports.
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -20,14 +28,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EMPTY_PRESETS, schemaErrors } from '../../contract-mock/index.ts';
-import { startContractMockServer } from '../../contract-mock/serve.ts';
-import type { ContractMockServer } from '../../contract-mock/serve.ts';
+import { REFUSED_PORT_ATTEMPTS, bindAvoidingRefusedPorts, startContractMockServer } from '../../contract-mock/serve.ts';
+import type { BoundPort, ContractMockServer } from '../../contract-mock/serve.ts';
 import { realEnvelope, syntheticOpenapi } from './synthetic.ts';
 
 const TOKEN = 'mock-test-token';
 const ORIGIN = 'http://localhost:5173';
 const SERVE = fileURLToPath(new URL('../../contract-mock/serve.ts', import.meta.url));
-const SOURCE_PY = fileURLToPath(new URL('../../../src/mobe/shell/impl/gui/backend/source.py', import.meta.url));
+const SOURCE_PY = fileURLToPath(new URL('../../../src/mobe/gui/backend/source.py', import.meta.url));
 
 let directory: string;
 let openapiPath: string;
@@ -240,6 +248,80 @@ describe('startContractMockServer', () => {
     } finally {
       await other.close();
     }
+  });
+
+  it('binds an explicit port fetch refuses as given, and fetch cannot reach it', async () => {
+    let other: ContractMockServer | undefined;
+    for (const port of REFUSED_CANDIDATES) {
+      other = await startContractMockServer({ scenario: 'success', openapiPath, presets: EMPTY_PRESETS, port }).catch(() => undefined);
+      if (other !== undefined) break;
+    }
+    if (other === undefined) throw new Error('no fetch-refused port is free on this host');
+    try {
+      expect(REFUSED_CANDIDATES).toContain(Number(new URL(other.endpoint).port));
+      await expect(fetch(`${other.endpoint}/healthz`)).rejects.toMatchObject({ cause: { message: 'bad port' } });
+    } finally {
+      await other.close();
+    }
+  });
+});
+
+const REFUSED_CANDIDATES = [6666, 6665, 6667, 6668, 6669, 6000, 6566, 6679, 6697, 10080];
+
+function fakeBinder(ports: readonly (number | Error)[]) {
+  const queue = [...ports];
+  const asked: number[] = [];
+  const released: number[] = [];
+  const heldAtBind: number[] = [];
+  const bind = async (requested: number): Promise<BoundPort<number>> => {
+    asked.push(requested);
+    heldAtBind.push(released.length);
+    const next = queue.shift();
+    if (next === undefined) throw new Error('fake binder ran out of ports');
+    if (next instanceof Error) throw next;
+    return { handle: next, port: next };
+  };
+  const release = async (handle: number): Promise<void> => {
+    released.push(handle);
+  };
+  return { asked, released, heldAtBind, bind, release };
+}
+
+describe('bindAvoidingRefusedPorts', () => {
+  it('binds port 0 again when it lands on port 6666, holding 6666 until then', async () => {
+    const binder = fakeBinder([6666, 41234]);
+    await expect(bindAvoidingRefusedPorts(0, binder.bind, binder.release)).resolves.toEqual({ handle: 41234, port: 41234 });
+    expect(binder.asked).toEqual([0, 0]);
+    expect(binder.heldAtBind).toEqual([0, 0]);
+    expect(binder.released).toEqual([6666]);
+  });
+
+  it('returns the first port fetch accepts without releasing it', async () => {
+    const binder = fakeBinder([41234]);
+    await expect(bindAvoidingRefusedPorts(0, binder.bind, binder.release)).resolves.toEqual({ handle: 41234, port: 41234 });
+    expect(binder.released).toEqual([]);
+  });
+
+  it('gives up after REFUSED_PORT_ATTEMPTS refused ports and releases each one', async () => {
+    const refused = REFUSED_CANDIDATES.slice(0, REFUSED_PORT_ATTEMPTS);
+    expect(refused).toHaveLength(REFUSED_PORT_ATTEMPTS);
+    const binder = fakeBinder([...refused, 41234]);
+    await expect(bindAvoidingRefusedPorts(0, binder.bind, binder.release)).rejects.toThrow(/fetch refuses/);
+    expect(binder.asked).toHaveLength(REFUSED_PORT_ATTEMPTS);
+    expect(binder.released).toEqual(refused);
+  });
+
+  it('releases the held ports when a later bind fails', async () => {
+    const binder = fakeBinder([6666, new Error('EADDRINUSE')]);
+    await expect(bindAvoidingRefusedPorts(0, binder.bind, binder.release)).rejects.toThrow('EADDRINUSE');
+    expect(binder.released).toEqual([6666]);
+  });
+
+  it('uses an explicit port as given even when fetch refuses it', async () => {
+    const binder = fakeBinder([6666]);
+    await expect(bindAvoidingRefusedPorts(6666, binder.bind, binder.release)).resolves.toEqual({ handle: 6666, port: 6666 });
+    expect(binder.asked).toEqual([6666]);
+    expect(binder.released).toEqual([]);
   });
 });
 

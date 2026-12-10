@@ -1,7 +1,10 @@
-import { render, screen, within } from '@testing-library/react';
+/*
+ * Retired surfaces (GUI rework F-d1, 2026-12-08): the start-page Card/Button
+ * example went with the deleted start page; the shared primitive adaptation cases
+ * below are unchanged.
+ */
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { FixtureApp } from '../src/dev/FixtureApp';
-import { createLocalAgentGateway } from '../src/features/agents';
 import { Button, Card } from '../src/components/primitives';
 
 describe('shadcn through the project primitives', () => {
@@ -82,27 +85,5 @@ describe('shadcn through the project primitives', () => {
   it('keeps the project line height when selecting the small font size', () => {
     render(<Button size="sm">小按钮</Button>);
     expect(screen.getByRole('button', { name: '小按钮' })).toHaveClass('tw:leading-[var(--ui-leading-tight)]');
-  });
-});
-
-describe('start-page shadcn example', () => {
-  it('uses Card/Button while preserving the local agent creation journey', async () => {
-    const call = vi.fn();
-    render(
-      <FixtureApp
-        dataMode="fixture"
-        agentSeed={{ agents: [], connections: [], organizations: [] }}
-        agentGateway={createLocalAgentGateway({ agents: [], connections: [], organizations: [] })}
-      />,
-    );
-
-    const card = screen.getByRole('region', { name: '给下一件事，找一位帮手' });
-    expect(card).toHaveAttribute('data-slot', 'card');
-    const button = within(card).getByRole('button', { name: '创建 Agent' });
-    expect(button).toHaveAttribute('data-slot', 'button');
-    await userEvent.click(button);
-    expect(screen.getByRole('heading', { level: 2, name: '创建 Agent' })).toBeVisible();
-    expect(screen.getByLabelText('名称')).toBeVisible();
-    expect(call).not.toHaveBeenCalled();
   });
 });

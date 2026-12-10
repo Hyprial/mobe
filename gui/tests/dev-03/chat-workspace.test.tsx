@@ -1,55 +1,63 @@
+/**
+ * Decision record (P1 layer G, 2026-12-09):
+ * - Rewrites the surviving user behaviors of the deleted `AgentChatSection` workspace tests onto `ChatView`,
+ *   `ConnectedRecents`, `ObjectPanelFrame`, and `useChatController`:
+ *   inline system event rows with time separators, empty directory and invalid route isolation, literal message
+ *   rendering without HTML injection, stale/error/loading history states without false empty claims, route-switch
+ *   error isolation, default read-only and object-panel trigger gating, bottom-pinned scroll follow, object panel
+ *   open/close, displayName rendering without repeating raw agent URIs, user message delivery labels, and header
+ *   back-button/subject-pill ordering.
+ * - Per-conversation draft preservation is already covered in `gui/tests/chat.test.tsx` and is not duplicated here.
+ * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
+ */
 import { useState } from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { AgentChatSection, type AgentChatSectionProps } from '../../src/features/agent-chat';
-import type { SessionTarget, ConversationMessage } from '../../src/state/gui-view-model';
-import { OrgDomainProvider } from '../../src/features/org/impl/domain/context';
-import { createUnwiredGateway } from '../../src/features/org/impl/domain/unwired';
-import { ORG_PARTNER, ownerSnapshot } from '../../src/dev/org/fixture-data';
+import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
+import { ObjectPanelFrame, ShellLayoutContext } from '../../src/components/shell';
+import {
+  ChatView,
+  ConnectedRecents,
+  chatViewModel,
+  useChatController,
+  type ChatActions,
+  type ChatSubjectModel,
+} from '../../src/features/chat';
+import type { MessageReadApi } from '../../src/features/chat-channels';
+import type { ConversationMessage } from '../../src/state/gui-view-model';
+import type { GuiRoute, ObjectPanelSubject } from '../../src/state/routes';
 
-const targets: readonly SessionTarget[] = [
-  { id: 'a', kind: 'agent', displayName: '研究者', role: '研究', availability: 'available', avatarTone: 'green', capabilities: ['分析资料'] },
-  { id: 'b', kind: 'agent', displayName: '编辑', role: '写作', availability: 'disabled', avatarTone: 'lilac', capabilities: [] },
-];
-const message = (id: string, targetId = 'a', text = id): ConversationMessage => ({ id, targetId, text, author: 'assistant' });
-function props(overrides: Partial<AgentChatSectionProps> = {}): AgentChatSectionProps {
-  return {
-    targets, activeTargetId: 'a', messages: [], draft: 'A 草稿', capability: 'ready',
-    history: { targetId: 'a', status: 'ready' }, infoExpanded: true,
-    onSelectTarget: vi.fn(), onDraftChange: vi.fn(), onSend: vi.fn(), onRetry: vi.fn(),
-    onInfoExpandedChange: vi.fn(), ...overrides,
-  };
+const OWNER = 'user:owner';
+const AGENT_A_URI = 'agent:owner:node:researcher';
+const AGENT_B_URI = 'agent:owner:node:editor';
+const AGENT_A_ID = 'a.researcheraaaaaaaaaaaaaaaa';
+const AGENT_B_ID = 'a.editoraaaaaaaaaaaaaaaaaaaa';
+const DOC_A = 'c.aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const DOC_B = 'c.bbbbbbbbbbbbbbbbbbbbbbbbbb';
+const SEND_A = 'dc.aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const SEND_B = 'dc.bbbbbbbbbbbbbbbbbbbbbbbbbb';
+const NOW = new Date(2026, 11, 9, 21, 0).getTime();
+
+const SUBJECT_A: ChatSubjectModel = {
+  kind: 'direct',
+  id: DOC_A,
+  title: '研究者',
+  avatar: { kind: 'agent', name: '研究者' },
+  panel: { kind: 'agent', agentId: AGENT_A_ID },
+};
+
+const NOOP: ChatActions = { onDraftChange: vi.fn(), onOpenReference: vi.fn() };
+
+function msg(id: string, text = id, extra: Partial<ConversationMessage> = {}): ConversationMessage {
+  return { id, targetId: AGENT_A_URI, author: 'assistant', text, ...extra };
 }
-function log() { return screen.getByRole('log'); }
 
-it('folds daemon system messages while leaving the conversation visible', async () => {
-  render(<AgentChatSection {...props({ messages: [message('normal', 'a', '测试成功'),
-    { ...message('task', 'a', '内部任务详情'), author: 'system' }] })} />);
-  expect(screen.getByText('测试成功')).toBeVisible();
-  const details = screen.getByText('任务与系统消息').closest('details');
-  expect(details).not.toHaveAttribute('open');
-  await userEvent.click(screen.getByText('任务与系统消息'));
-  expect(details).toHaveAttribute('open');
-  expect(screen.getByText('内部任务详情')).toBeVisible();
-});
+function streamNode(container: HTMLElement): HTMLElement {
+  const node = container.querySelector<HTMLElement>('.chat-stream');
+  if (!node) throw new Error('missing .chat-stream');
+  return node;
+}
 
-it('keeps an opened system message in its own detail block with the timestamp in the label row', async () => {
-  const createdAt = '2026-11-16T09:00:00.000Z';
-  render(<AgentChatSection {...props({ messages: [{ ...message('task', 'a',
-    'workflow: wf-3017fd4ce4b84e2db1fa2bb929a0bfbe#execute'), author: 'system', createdAt }] })} />);
-  const article = document.querySelector<HTMLElement>('.chat-workspace__message[data-author="system"]');
-  expect(article).not.toBeNull();
-  await userEvent.click(within(article!).getByText('任务与系统消息'));
-  const heading = article!.querySelector<HTMLElement>('.chat-workspace__system-heading');
-  const details = article!.querySelector<HTMLElement>('details');
-  const body = article!.querySelector<HTMLElement>('.chat-workspace__system-body');
-  expect(heading).not.toBeNull();
-  expect(details).not.toBeNull();
-  expect(heading!.querySelector('time')?.getAttribute('datetime')).toBe(createdAt);
-  expect(heading!.compareDocumentPosition(details!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(details!.querySelector('time')).toBeNull();
-  expect(body?.textContent).toContain('wf-3017fd4ce4b84e2db1fa2bb929a0bfbe#execute');
-});
 function scrollMetrics(node: HTMLElement, top: number, height = 1000, viewport = 200) {
   Object.defineProperties(node, {
     scrollHeight: { configurable: true, value: height },
@@ -58,341 +66,342 @@ function scrollMetrics(node: HTMLElement, top: number, height = 1000, viewport =
   node.scrollTop = top;
   fireEvent.scroll(node);
 }
-function modelBrowserScroll(node: HTMLElement) {
-  let top = 0;
-  // jsdom has no layout: model 400px messages and the browser's scroll range clamp.
-  const height = () => Math.max(200, node.querySelectorAll('article').length * 400);
-  const clamp = (value: number) => Math.max(0, Math.min(value, height() - 200));
-  Object.defineProperties(node, {
-    scrollHeight: { configurable: true, get: height },
-    clientHeight: { configurable: true, value: 200 },
-    scrollTop: {
-      configurable: true,
-      get: () => (top = clamp(top)),
-      set: (value: number) => { top = clamp(value); },
-    },
-  });
+
+function makeCapabilities(overrides: {
+  entries?: Array<{ documentId: string; conversationId: string; peer: string; lastMessageAtMs: number }>;
+  targets?: Array<{ targetKind: string; targetUri: string; actor: string | null; deliverable: boolean; agentId?: string; displayName?: string }>;
+  history?: MessageReadApi['history'];
+} = {}): GuiCapabilities {
+  const read: MessageReadApi = {
+    query: async () => [],
+    conversations: async () => ({
+      entries: overrides.entries ?? [
+        { documentId: DOC_A, conversationId: SEND_A, peer: AGENT_A_URI, lastMessageAtMs: NOW },
+        { documentId: DOC_B, conversationId: SEND_B, peer: AGENT_B_URI, lastMessageAtMs: NOW - 1000 },
+      ],
+      groups: [],
+      nextCursor: null,
+      recordAvailable: true,
+    }),
+    history: overrides.history ?? (async () => ({ entries: [], nextCursor: null, recordAvailable: true })),
+    lookup: async () => ({ status: 'unknown', reason: 'not-found' }),
+  };
+  return {
+    ...createWebGuiCapabilities(),
+    messageRead: read,
+    chatTargets: async () => overrides.targets ?? [
+      { targetKind: 'agent', targetUri: AGENT_A_URI, actor: AGENT_A_URI, deliverable: true, agentId: AGENT_A_ID, displayName: '研究者' },
+      { targetKind: 'agent', targetUri: AGENT_B_URI, actor: AGENT_B_URI, deliverable: true, agentId: AGENT_B_ID, displayName: '编辑' },
+    ],
+    chatSession: { actor: OWNER, generation: 'one' },
+  };
 }
 
-describe('controlled AgentChatSection', () => {
-  it('groups local, current organization, and other targets without duplicates', async () => {
-    const groupedTargets: readonly SessionTarget[] = [
-      { ...targets[0], id: 'agent-squire', displayName: 'Squire' },
-      { ...targets[0], id: 'agent-lin-review', displayName: '评审助手' },
-      { ...targets[0], id: 'agent-outside', displayName: '外部助手' },
-    ];
-    render(<OrgDomainProvider source={{ initial: ownerSnapshot(), createGateway: () => createUnwiredGateway() }}>
-      <AgentChatSection {...props({ targets: groupedTargets, activeTargetId: 'agent-lin-review' })}
-        localAgentUris={['agent-squire']} />
-    </OrgDomainProvider>);
-    expect(within(screen.getByRole('group', { name: '本机 Agent' })).getByRole('button', { name: /Squire/ })).toBeInTheDocument();
-    expect(within(screen.getByRole('group', { name: '当前组织 · mobe-dev' })).getByRole('button', { name: /评审助手/ })).toBeInTheDocument();
-    expect(within(screen.getByRole('group', { name: '其他可联系' })).getByRole('button', { name: /外部助手/ })).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /Squire/ })).toHaveLength(1);
-    await userEvent.click(screen.getByRole('button', { name: /收起本机 Agent/ }));
-    expect(screen.queryByRole('button', { name: /Squire/ })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /收起当前组织/ }));
-    expect(screen.queryByRole('button', { name: /评审助手/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '评审助手' })).toBeInTheDocument();
-  });
+function ConnectedHarness({
+  capabilities,
+  route,
+  navigate = vi.fn(),
+  openPanel,
+}: {
+  readonly capabilities: GuiCapabilities;
+  readonly route: { readonly conversationId?: string; readonly targetUri?: string };
+  readonly navigate?: (route: GuiRoute) => void;
+  readonly openPanel?: (subject: ObjectPanelSubject) => void;
+}) {
+  const chat = useChatController({ capabilities, route, navigate, openPanel });
+  return <ChatView {...chat} />;
+}
 
-  it('moves targets to the new current organization group after a switch', () => {
-    const snapshot = ownerSnapshot();
-    const groupedTargets: readonly SessionTarget[] = [
-      { ...targets[0], id: 'agent-lin-review', displayName: '评审助手' },
-      { ...targets[0], id: 'agent-writer', displayName: '写作者' },
-    ];
-    const source = { initial: snapshot, createGateway: () => createUnwiredGateway() };
-    const { rerender } = render(<OrgDomainProvider source={source}>
-      <AgentChatSection {...props({ targets: groupedTargets, activeTargetId: 'agent-lin-review' })} />
-    </OrgDomainProvider>);
-    rerender(<OrgDomainProvider source={source} externalSnapshot={{ ...snapshot, currentOrgId: ORG_PARTNER }}>
-      <AgentChatSection {...props({ targets: groupedTargets, activeTargetId: 'agent-lin-review' })} />
-    </OrgDomainProvider>);
-    expect(screen.getByRole('group', { name: '当前组织 · acme-lab' })).toBeInTheDocument();
-    expect(within(screen.getByRole('group', { name: '当前组织 · acme-lab' })).getByRole('button', { name: /评审助手/ })).toBeInTheDocument();
-  });
-  it.each([null, 'missing'])('handles empty targets and invalid selection %s without leaking props or issuing intents', (activeTargetId) => {
-    const p = props({ targets: [], activeTargetId, messages: [message('private')], draft: 'private draft' });
-    render(<AgentChatSection {...p} />);
-    expect(screen.getByText('暂无聊天对象')).toBeInTheDocument();
-    expect(screen.getByText('请选择聊天对象')).toBeInTheDocument();
-    expect(screen.queryByText('private')).not.toBeInTheDocument();
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-    expect(p.onSelectTarget).not.toHaveBeenCalled();
-    expect(p.onSend).not.toHaveBeenCalled();
-  });
-
-  it('does not fall back to the first target when the selected id is invalid', () => {
-    render(<AgentChatSection {...props({ activeTargetId: 'missing' })} />);
-    expect(screen.getByText('请选择聊天对象')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /研究者/ })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-  });
-
-  it('projects selection as an intent and only displays matching message text supplied by props', async () => {
-    const p = props({ messages: [message('a1', 'a', '<b>原样文本</b>'), message('b1', 'b', 'B 私有消息')] });
-    render(<AgentChatSection {...p} />);
-    expect(within(log()).getByText('<b>原样文本</b>')).toBeInTheDocument();
-    expect(screen.queryByText('B 私有消息')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /编辑/ }));
-    expect(p.onSelectTarget).toHaveBeenCalledExactlyOnceWith('b');
-    expect(screen.getByRole('textbox')).toHaveValue('A 草稿');
-    expect(p.onSend).not.toHaveBeenCalled();
-  });
-
-  it.each(['loading', 'error'] as const)('shows %s without an empty-history claim and retains matching prior messages', (status) => {
-    render(<AgentChatSection {...props({ history: { targetId: 'a', status, error: '读取失败', stale: true }, messages: [message('已有记录')] })} />);
-    expect(within(log()).getByText('已有记录')).toBeInTheDocument();
-    expect(screen.getByText(status === 'loading' ? '正在加载历史消息…' : '读取失败')).toBeInTheDocument();
-    expect(screen.getByText('当前显示上次取得的消息。')).toBeInTheDocument();
-    expect(screen.queryByText('暂无消息。')).not.toBeInTheDocument();
-    expect(log()).toHaveAttribute('aria-busy', String(status === 'loading'));
-  });
-
-  it.each(['loading', 'error'] as const)('shows %s without messages honestly', (status) => {
-    render(<AgentChatSection {...props({ history: { targetId: 'a', status } })} />);
-    expect(screen.getByText(status === 'loading' ? '正在加载历史消息…' : '历史消息加载失败。')).toBeInTheDocument();
-    expect(screen.queryByText('暂无消息。')).not.toBeInTheDocument();
-  });
-
-  it('shows ready empty history and does not project a late previous-target history error', () => {
-    const p = props();
-    const { rerender } = render(<AgentChatSection {...p} />);
-    expect(screen.getByText('暂无消息。')).toBeInTheDocument();
-    rerender(<AgentChatSection {...p} activeTargetId="b" messages={[message('previous')]} history={{ targetId: 'a', status: 'error', error: '旧对象错误' }} />);
-    expect(screen.getByText('正在等待当前对象的历史消息。')).toBeInTheDocument();
-    expect(screen.queryByText('旧对象错误')).not.toBeInTheDocument();
-    expect(screen.queryByText('previous')).not.toBeInTheDocument();
-    expect(screen.queryByText('暂无消息。')).not.toBeInTheDocument();
-  });
-
-  it('shows a stale ready history distinctly from a current result', () => {
-    render(<AgentChatSection {...props({ history: { targetId: 'a', status: 'ready', stale: true }, messages: [message('旧快照')] })} />);
-    expect(screen.getByText('当前显示上次取得的消息。')).toBeInTheDocument();
-    expect(screen.getByText('旧快照')).toBeInTheDocument();
-  });
-
-  it('uses the controller’s per-target draft through A/B selection without owning a second draft store', async () => {
-    const p = props();
-    function Controller() {
-      const [active, setActive] = useState('a');
-      const [drafts, setDrafts] = useState<Record<string, string>>({ a: 'A 草稿', b: 'B 草稿' });
-      return <AgentChatSection {...p} activeTargetId={active} draft={drafts[active]} history={{ targetId: active, status: 'ready' }}
-        onSelectTarget={setActive} onDraftChange={(id, value) => {
-          p.onDraftChange(id, value); setDrafts((before) => ({ ...before, [id]: value }));
-        }} />;
-    }
-    render(<Controller />);
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'A 修订' } });
-    expect(p.onDraftChange).toHaveBeenCalledExactlyOnceWith('a', 'A 修订');
-    await userEvent.click(screen.getByRole('button', { name: /编辑/ }));
-    expect(screen.getByRole('textbox')).toHaveValue('B 草稿');
-    await userEvent.click(screen.getByRole('button', { name: /研究者/ }));
-    expect(screen.getByRole('textbox')).toHaveValue('A 修订');
-    expect(p.onSend).not.toHaveBeenCalled();
-  });
-
-  it('defaults to unavailable and never invokes manage without an explicit callback', async () => {
-    const p = props({ capability: undefined });
-    render(<AgentChatSection {...p} />);
-    expect(screen.queryByRole('button', { name: '管理 Agent' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '发送' }));
-    fireEvent.submit(screen.getByRole('form', { name: '发送消息' }));
-    expect(p.onSend).not.toHaveBeenCalled();
-    expect(p.onRetry).not.toHaveBeenCalled();
-  });
-
-  it('allows explicit manage intent only for Agent targets and labels human targets honestly', async () => {
-    const onManageTarget = vi.fn();
-    const p = props({ onManageTarget });
-    const { rerender } = render(<AgentChatSection {...p} />);
-    await userEvent.click(screen.getByRole('button', { name: '管理 Agent' }));
-    expect(onManageTarget).toHaveBeenCalledExactlyOnceWith('a');
-    rerender(<AgentChatSection {...p} targets={[{ ...targets[0], kind: 'human' }]} />);
-    expect(screen.getByRole('complementary', { name: '对象信息' })).toHaveTextContent('联系人');
-    expect(screen.queryByRole('button', { name: '管理 Agent' })).not.toBeInTheDocument();
-  });
-
-  it('restores each target’s reading position and leaves late messages alone while scrolled up', () => {
-    const p = props({ messages: [message('a1')] });
-    const { rerender } = render(<AgentChatSection {...p} />);
-    scrollMetrics(log(), 120);
-    rerender(<AgentChatSection {...p} messages={[message('a1'), message('a2')]} />);
-    expect(log().scrollTop).toBe(120);
-    rerender(<AgentChatSection {...p} activeTargetId="b" history={{ targetId: 'b', status: 'ready' }} messages={[message('b1', 'b')]} />);
-    scrollMetrics(log(), 260);
-    rerender(<AgentChatSection {...p} messages={[message('a1'), message('a2')]} />);
-    expect(log().scrollTop).toBe(120);
-    rerender(<AgentChatSection {...p} activeTargetId="b" history={{ targetId: 'b', status: 'ready' }} messages={[message('b1', 'b')]} />);
-    expect(log().scrollTop).toBe(260);
-  });
-
-  it('follows newly supplied messages only when the reader was already at the bottom', () => {
-    const p = props({ messages: [message('a1')] });
-    const { rerender } = render(<AgentChatSection {...p} />);
-    scrollMetrics(log(), 800);
-    Object.defineProperty(log(), 'scrollHeight', { configurable: true, value: 1200 });
-    rerender(<AgentChatSection {...p} messages={[message('a1'), message('a2')]} />);
-    expect(log().scrollTop).toBe(1200);
-  });
-
-  it('restores a saved reading position after empty and partial loading history clamps the log', () => {
-    const aMessages = Array.from({ length: 4 }, (_, index) => message(`a${index}`));
-    const bMessages = [message('b1', 'b'), message('b2', 'b')];
-    const p = props({ messages: aMessages });
-    const { rerender } = render(<AgentChatSection {...p} />);
-    const node = log();
-    modelBrowserScroll(node);
-    node.scrollTop = 620;
-    fireEvent.scroll(node);
-    rerender(<AgentChatSection {...p} activeTargetId="b" history={{ targetId: 'b', status: 'ready' }} messages={bMessages} />);
-    node.scrollTop = 260;
-    fireEvent.scroll(node);
-
-    rerender(<AgentChatSection {...p} history={{ targetId: 'a', status: 'loading' }} messages={[]} />);
-    expect(node.scrollTop).toBe(0);
-    fireEvent.scroll(node); // Browser scroll event after removing the prior target's content.
-    rerender(<AgentChatSection {...p} history={{ targetId: 'a', status: 'loading' }} messages={aMessages.slice(0, 1)} />);
-    fireEvent.scroll(node);
-    rerender(<AgentChatSection {...p} />);
-    expect(node.scrollTop).toBe(620);
-    fireEvent.scroll(node);
-    rerender(<AgentChatSection {...p} messages={[...aMessages, message('late')]} />);
-    expect(node.scrollTop).toBe(620);
-    rerender(<AgentChatSection {...p} activeTargetId="b" history={{ targetId: 'b', status: 'ready' }} messages={bMessages} />);
-    expect(node.scrollTop).toBe(260);
-  });
-
-  it('keeps pending restoration with its target while another target follows the bottom', () => {
-    const aMessages = [message('a1'), message('a2'), message('a3')];
-    const bMessages = [message('b1', 'b'), message('b2', 'b')];
-    const p = props({ messages: aMessages });
-    const { rerender } = render(<AgentChatSection {...p} />);
-    const node = log();
-    modelBrowserScroll(node);
-    node.scrollTop = 620;
-    fireEvent.scroll(node);
-    rerender(<AgentChatSection {...p} activeTargetId="b" history={{ targetId: 'b', status: 'ready' }} messages={bMessages} />);
-    expect(node.scrollTop).toBe(600);
-    fireEvent.scroll(node);
-    rerender(<AgentChatSection {...p} history={{ targetId: 'a', status: 'loading' }} messages={[]} />);
-    expect(node.scrollTop).toBe(0);
-    fireEvent.scroll(node);
-
-    rerender(<AgentChatSection {...p} activeTargetId="b" history={{ targetId: 'b', status: 'ready' }} messages={[...bMessages, message('b3', 'b')]} />);
-    expect(node.scrollTop).toBe(1000);
-    rerender(<AgentChatSection {...p} activeTargetId="b" history={{ targetId: 'b', status: 'ready' }} messages={[...bMessages, message('b3', 'b'), message('b4', 'b')]} />);
-    expect(node.scrollTop).toBe(1400);
-    rerender(<AgentChatSection {...p} />);
-    expect(node.scrollTop).toBe(620);
-  });
-
-  it.each(['wheel', 'touchMove', 'pointerDown', 'keyDown'] as const)('lets %s navigation replace a pending restoration during partial loading', (input) => {
-    const aMessages = [message('a1'), message('a2'), message('a3')];
-    const p = props({ messages: aMessages });
-    const { rerender } = render(<AgentChatSection {...p} />);
-    const node = log();
-    modelBrowserScroll(node);
-    node.scrollTop = 620;
-    fireEvent.scroll(node);
-    rerender(<AgentChatSection {...p} activeTargetId="b" history={{ targetId: 'b', status: 'ready' }} messages={[message('b1', 'b')]} />);
-    rerender(<AgentChatSection {...p} history={{ targetId: 'a', status: 'loading' }} messages={[]} />);
-    fireEvent.scroll(node);
-    rerender(<AgentChatSection {...p} history={{ targetId: 'a', status: 'loading' }} messages={aMessages.slice(0, 1)} />);
-    if (input === 'wheel') fireEvent.wheel(node, { deltaY: 100 });
-    else if (input === 'keyDown') fireEvent.keyDown(node, { key: 'ArrowDown' });
-    else fireEvent[input](node);
-    node.scrollTop = 100;
-    fireEvent.scroll(node);
-    rerender(<AgentChatSection {...p} />);
-    expect(node.scrollTop).toBe(100);
-    rerender(<AgentChatSection {...p} activeTargetId="b" history={{ targetId: 'b', status: 'ready' }} messages={[message('b1', 'b')]} />);
-    rerender(<AgentChatSection {...p} />);
-    expect(node.scrollTop).toBe(100);
-  });
-
-  it.each(['ready', 'error'] as const)('settles an unavailable saved offset when matching history is %s and resumes recording scroll', (status) => {
-    const aMessages = [message('a1'), message('a2'), message('a3')];
-    const p = props({ messages: aMessages });
-    const { rerender } = render(<AgentChatSection {...p} />);
-    const node = log();
-    modelBrowserScroll(node);
-    node.scrollTop = 620;
-    fireEvent.scroll(node);
-    rerender(<AgentChatSection {...p} activeTargetId="b" history={{ targetId: 'b', status: 'ready' }} messages={[message('b1', 'b')]} />);
-    rerender(<AgentChatSection {...p} history={{ targetId: 'a', status: 'loading' }} messages={[]} />);
-    expect(node.scrollTop).toBe(0);
-    fireEvent.scroll(node);
-    rerender(<AgentChatSection {...p} history={{ targetId: 'a', status }} messages={aMessages.slice(0, 1)} />);
-    expect(node.scrollTop).toBe(200);
-    fireEvent.scroll(node);
-    node.scrollTop = 100;
-    fireEvent.scroll(node);
-    rerender(<AgentChatSection {...p} />);
-    expect(node.scrollTop).toBe(100);
-  });
-
-  it('projects info controls and returns focus to the toggle when the controller closes the panel', async () => {
-    const p = props({ infoExpanded: false });
-    function Controller() {
-      const [expanded, setExpanded] = useState(false);
-      return <AgentChatSection {...p} infoExpanded={expanded} onInfoExpandedChange={(value) => {
-        p.onInfoExpandedChange(value); setExpanded(value);
-      }} />;
-    }
-    render(<Controller />);
-    const toggle = screen.getByRole('button', { name: '信息' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await userEvent.click(toggle);
-    expect(p.onInfoExpandedChange).toHaveBeenLastCalledWith(true);
-    const info = screen.getByRole('complementary', { name: '对象信息' });
-    expect(toggle).toHaveAttribute('aria-controls', info.id);
-    await userEvent.click(within(info).getByRole('button', { name: '收起信息' }));
-    expect(p.onInfoExpandedChange).toHaveBeenLastCalledWith(false);
-    expect(screen.queryByRole('complementary', { name: '对象信息' })).not.toBeInTheDocument();
-    expect(toggle).toHaveFocus();
-  });
-
-  it('does not repeat a target URI as the visible role and keeps the full address in object information', () => {
-    const address = 'agent:fixture@example.test:fixture-node:squire';
-    const p = props({
-      targets: [{ id: address, kind: 'agent', displayName: 'Squire', role: address, availability: 'available', avatarTone: 'green', capabilities: [] }],
-      activeTargetId: address,
-      history: { targetId: address, status: 'ready' },
+describe('ChatView workspace behaviors', () => {
+  it('renders system messages inline as event lines with time separators while leaving ordinary messages visible', () => {
+    const createdAt = new Date(2026, 11, 9, 20, 40).toISOString();
+    const model = chatViewModel({
+      subject: SUBJECT_A,
+      now: NOW,
+      history: {
+        status: 'ready',
+        messages: [
+          msg('normal', '测试成功'),
+          msg('task', 'workflow: wf-3017fd4ce4b84e2db1fa2bb929a0bfbe#execute', { author: 'system', createdAt }),
+        ],
+      },
     });
-    render(<AgentChatSection {...p} />);
-    const directory = screen.getByLabelText('聊天对象');
-    expect(within(directory).queryByText(address)).not.toBeInTheDocument();
-    expect(within(directory).getByText('Squire')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 2, name: 'Squire' })).toBeInTheDocument();
-    const info = screen.getByRole('complementary', { name: '对象信息' });
-    expect(within(info).getByText('地址')).toBeInTheDocument();
-    expect(within(info).getByText(address)).toBeInTheDocument();
+    render(<ChatView model={model} actions={NOOP} />);
+
+    expect(screen.getByText('测试成功')).toBeVisible();
+    const eventRow = screen.getByText('workflow: wf-3017fd4ce4b84e2db1fa2bb929a0bfbe#execute');
+    expect(eventRow).toHaveClass('chat-stream__event');
+    expect(screen.getByRole('separator', { name: '今天 20:40' })).toBeInTheDocument();
   });
 
-  it('labels delivery on the user message only', () => {
-    render(<AgentChatSection {...props({ messages: [
-      { id: 'u', targetId: 'a', author: 'user', text: '问题', delivery: 'sent' },
-      { id: 'r', targetId: 'a', author: 'assistant', text: '回答', delivery: 'sent' },
-    ] })} />);
-    const [question, answer] = within(log()).getAllByRole('article');
-    expect(within(question).getByText('已发送')).toBeInTheDocument();
-    expect(within(answer).queryByText('已发送')).not.toBeInTheDocument();
+  it('handles empty directory and invalid route selection without leaking messages or issuing intents', async () => {
+    const emptyCaps = makeCapabilities({ entries: [], targets: [] });
+    const onOpen = vi.fn();
+    const view = render(
+      <>
+        <ConnectedRecents capabilities={emptyCaps} ports={{ avatar: {} }} selectedId={null} onOpen={onOpen} />
+        <ConnectedHarness capabilities={emptyCaps} route={{}} />
+      </>,
+    );
+    expect(await screen.findByText('还没有对话')).toBeVisible();
+    expect(screen.getByText('选择一个对话')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).not.toBeInTheDocument();
+    expect(onOpen).not.toHaveBeenCalled();
+    view.unmount();
+
+    const populated = makeCapabilities({
+      history: async () => ({
+        entries: [{
+          kind: 'message', messageId: 'm-priv', conversationId: SEND_A, from: AGENT_A_URI, to: OWNER,
+          intent: 'request', createdAtMs: NOW - 1000, message: 'private', origin: {}, messageClass: 'interaction',
+        }],
+        nextCursor: null,
+        recordAvailable: true,
+      }),
+    });
+    const { container } = render(<ConnectedHarness capabilities={populated} route={{ conversationId: 'c.missing' }} />);
+    await waitFor(() => expect(container.querySelector('[data-page="chat"]')).toHaveAttribute('data-chat-status', 'loading'));
+    expect(screen.queryByText('private')).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).not.toBeInTheDocument();
   });
 
-  it('keeps conversation actions inside the conversation they act on', () => {
-    render(<AgentChatSection {...props({ conversationToolbar: <button type="button">刷新消息</button> })} />);
-    const conversation = screen.getByRole('region', { name: '研究者' });
-    expect(within(conversation).getByRole('button', { name: '刷新消息' })).toBeInTheDocument();
+  it('projects row selection as an intent and displays literal message text without HTML injection', async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    const caps = makeCapabilities({
+      history: async (documentId) => ({
+        entries: documentId === DOC_A
+          ? [{
+            kind: 'message', messageId: 'a1', conversationId: SEND_A, from: AGENT_A_URI, to: OWNER,
+            intent: 'request', createdAtMs: NOW - 1000, message: '<b>原样文本</b>', origin: {}, messageClass: 'interaction',
+          }]
+          : [{
+            kind: 'message', messageId: 'b1', conversationId: SEND_B, from: AGENT_B_URI, to: OWNER,
+            intent: 'request', createdAtMs: NOW - 1000, message: 'B 私有消息', origin: {}, messageClass: 'interaction',
+          }],
+        nextCursor: null,
+        recordAvailable: true,
+      }),
+    });
+    render(
+      <>
+        <ConnectedRecents capabilities={caps} ports={{ avatar: {} }} selectedId={DOC_A} onOpen={onOpen} />
+        <ConnectedHarness capabilities={caps} route={{ conversationId: DOC_A }} />
+      </>,
+    );
+
+    const list = await screen.findByRole('list', { name: '消息' });
+    expect(within(list).getByText('<b>原样文本</b>')).toBeInTheDocument();
+    expect(list.querySelector('b')).toBeNull();
+    expect(screen.queryByText('B 私有消息')).not.toBeInTheDocument();
+
+    const nav = screen.getByRole('navigation', { name: '最近对话' });
+    await user.click(within(nav).getByRole('button', { name: /编辑/ }));
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(DOC_B);
   });
 
-  it('renders heading actions before the info toggle', () => {
-    render(<AgentChatSection {...props({ conversationActions: <button type="button">刷新消息</button> })} />);
-    const heading = screen.getByRole('heading', { level: 2, name: '研究者' }).closest('.chat-workspace__heading');
-    expect(heading).not.toBeNull();
-    const refresh = within(heading as HTMLElement).getByRole('button', { name: '刷新消息' });
-    const info = within(heading as HTMLElement).getByRole('button', { name: '信息' });
-    expect(refresh.compareDocumentPosition(info) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  it('retains prior messages with a stale notice on error and stale ready history without claiming empty history', () => {
+    const { rerender } = render(
+      <ChatView
+        model={chatViewModel({
+          subject: SUBJECT_A,
+          now: NOW,
+          history: { status: 'error', error: '读取失败', stale: true, messages: [msg('m1', '已有记录')] },
+        })}
+        actions={NOOP}
+      />,
+    );
+    expect(screen.getByText('已有记录')).toBeVisible();
+    expect(screen.getByText('读取失败')).toHaveAttribute('role', 'status');
+    expect(screen.queryByText('还没有消息')).not.toBeInTheDocument();
+
+    rerender(
+      <ChatView
+        model={chatViewModel({
+          subject: SUBJECT_A,
+          now: NOW,
+          history: { status: 'ready', stale: true, messages: [msg('m2', '旧快照')] },
+        })}
+        actions={NOOP}
+      />,
+    );
+    expect(screen.getByText('旧快照')).toBeVisible();
+    expect(screen.getByText('最新消息暂时读不到。')).toHaveAttribute('role', 'status');
+    expect(screen.queryByText('还没有消息')).not.toBeInTheDocument();
+  });
+
+  it.each(['loading', 'error'] as const)('shows %s without messages honestly without claiming empty history', (status) => {
+    render(
+      <ChatView
+        model={chatViewModel({ subject: SUBJECT_A, now: NOW, history: { status, messages: [] } })}
+        actions={NOOP}
+      />,
+    );
+    expect(screen.getByText(status === 'loading' ? '正在读取消息' : '消息读取失败')).toBeVisible();
+    expect(screen.queryByText('还没有消息')).not.toBeInTheDocument();
+  });
+
+  it('shows ready empty history and does not leak a previous conversation’s error after switching routes', async () => {
+    const caps = makeCapabilities({
+      history: async (documentId) => {
+        if (documentId === DOC_A) throw new Error('旧对象错误');
+        return { entries: [], nextCursor: null, pageCompleteness: 'complete', recordAvailable: true };
+      },
+    });
+    const view = render(<ConnectedHarness capabilities={caps} route={{ conversationId: DOC_A }} />);
+    expect(await screen.findByText(/旧对象错误/)).toBeVisible();
+
+    view.rerender(<ConnectedHarness capabilities={caps} route={{ conversationId: DOC_B }} />);
+    expect(await screen.findByText('还没有消息')).toBeVisible();
+    expect(screen.queryByText(/旧对象错误/)).not.toBeInTheDocument();
+  });
+
+  it('defaults to readonly and gates the object panel trigger on subject.panel and onOpenPanel', async () => {
+    const user = userEvent.setup();
+    const onOpenPanel = vi.fn();
+    const { rerender } = render(
+      <ChatView
+        model={chatViewModel({ subject: SUBJECT_A, now: NOW, history: { status: 'ready', messages: [] } })}
+        actions={NOOP}
+      />,
+    );
+    expect(screen.queryByRole('textbox', { name: '发消息' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '打开对象面板' })).not.toBeInTheDocument();
+
+    rerender(
+      <ChatView
+        model={chatViewModel({ subject: SUBJECT_A, now: NOW, history: { status: 'ready', messages: [] } })}
+        actions={{ ...NOOP, onOpenPanel }}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: '打开对象面板' }));
+    expect(onOpenPanel).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ChatView
+        model={chatViewModel({ subject: { ...SUBJECT_A, panel: null }, now: NOW, history: { status: 'ready', messages: [] } })}
+        actions={{ ...NOOP, onOpenPanel }}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '打开对象面板' })).not.toBeInTheDocument();
+  });
+
+  it('leaves late messages alone while scrolled up and follows new messages only when already at the bottom', () => {
+    const base = { subject: SUBJECT_A, now: NOW };
+    const { container, rerender } = render(
+      <ChatView
+        model={chatViewModel({ ...base, history: { status: 'ready', messages: [msg('a1')] } })}
+        actions={NOOP}
+      />,
+    );
+    const scroller = streamNode(container);
+    scrollMetrics(scroller, 120, 1000, 200);
+    rerender(
+      <ChatView
+        model={chatViewModel({ ...base, history: { status: 'ready', messages: [msg('a1'), msg('a2')] } })}
+        actions={NOOP}
+      />,
+    );
+    expect(scroller.scrollTop).toBe(120);
+
+    scrollMetrics(scroller, 800, 1000, 200);
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 1200 });
+    rerender(
+      <ChatView
+        model={chatViewModel({ ...base, history: { status: 'ready', messages: [msg('a1'), msg('a2'), msg('a3')] } })}
+        actions={NOOP}
+      />,
+    );
+    expect(scroller.scrollTop).toBe(1200);
+  });
+
+  it('opens the object panel from the subject pill and closes it from ObjectPanelFrame', async () => {
+    const user = userEvent.setup();
+    function PanelShell() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <ChatView
+            model={chatViewModel({ subject: SUBJECT_A, now: NOW, history: { status: 'ready', messages: [] } })}
+            actions={{ ...NOOP, onOpenPanel: () => setOpen(true) }}
+          />
+          {open && (
+            <ObjectPanelFrame title="研究者" onClose={() => setOpen(false)}>
+              <p>面板内容</p>
+            </ObjectPanelFrame>
+          )}
+        </>
+      );
+    }
+    render(<PanelShell />);
+
+    await user.click(screen.getByRole('button', { name: '打开对象面板' }));
+    const panel = screen.getByRole('complementary', { name: '研究者' });
+    expect(within(panel).getByText('面板内容')).toBeVisible();
+
+    await user.click(within(panel).getByRole('button', { name: '关闭面板' }));
+    expect(screen.queryByRole('complementary', { name: '研究者' })).not.toBeInTheDocument();
+  });
+
+  it('displays the target displayName instead of repeating the raw agent URI in recents and chat header', async () => {
+    const address = 'agent:owner:node:squire';
+    const doc = 'c.squireaaaaaaaaaaaaaaaaaaaa';
+    const caps = makeCapabilities({
+      entries: [{ documentId: doc, conversationId: 'dc.squire', peer: address, lastMessageAtMs: NOW }],
+      targets: [{ targetKind: 'agent', targetUri: address, actor: address, deliverable: true, agentId: 'a.squireaaaaaaaaaaaaaaaaaaaa', displayName: 'Squire' }],
+    });
+    render(
+      <>
+        <ConnectedRecents capabilities={caps} ports={{ avatar: {} }} selectedId={doc} onOpen={vi.fn()} />
+        <ConnectedHarness capabilities={caps} route={{ conversationId: doc }} />
+      </>,
+    );
+
+    const nav = await screen.findByRole('navigation', { name: '最近对话' });
+    expect(within(nav).getByText('Squire')).toBeVisible();
+    expect(within(nav).queryByText(address)).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Squire' })).toBeInTheDocument();
+    expect(screen.queryByText(address)).not.toBeInTheDocument();
+  });
+
+  it('renders pending, failed, and unknown delivery labels on user messages and omits sent', () => {
+    const model = chatViewModel({
+      subject: SUBJECT_A,
+      now: NOW,
+      history: {
+        status: 'ready',
+        messages: [
+          { id: 'u-pending', targetId: AGENT_A_URI, author: 'user', text: '发送中消息', delivery: 'pending' },
+          { id: 'u-failed', targetId: AGENT_A_URI, author: 'user', text: '失败消息', delivery: 'failed' },
+          { id: 'u-unknown', targetId: AGENT_A_URI, author: 'user', text: '未知消息', delivery: 'unknown' },
+          { id: 'u-sent', targetId: AGENT_A_URI, author: 'user', text: '已送达消息', delivery: 'sent' },
+          { id: 'r-reply', targetId: AGENT_A_URI, author: 'assistant', text: '回答', delivery: 'failed' },
+        ],
+      },
+    });
+    const { container } = render(<ChatView model={model} actions={NOOP} />);
+
+    expect(within(container.querySelector('[data-message-id="u-pending"]')!).getByText('发送中…')).toBeVisible();
+    expect(within(container.querySelector('[data-message-id="u-failed"]')!).getByRole('alert')).toHaveTextContent('发送失败');
+    expect(within(container.querySelector('[data-message-id="u-unknown"]')!).getByText('结果未知')).toBeVisible();
+    expect(container.querySelector('[data-message-id="u-sent"] .chat-message__delivery')).toBeNull();
+    expect(container.querySelector('[data-message-id="r-reply"] .chat-message__delivery')).toBeNull();
+  });
+
+  it('renders the shell back button before the subject pill inside the chat header', () => {
+    const onBack = vi.fn();
+    const { container } = render(
+      <ShellLayoutContext.Provider value={{ compact: false, back: onBack, backLabel: '返回对话' }}>
+        <ChatView
+          model={chatViewModel({ subject: SUBJECT_A, now: NOW, history: { status: 'ready', messages: [] } })}
+          actions={{ ...NOOP, onOpenPanel: vi.fn() }}
+        />
+      </ShellLayoutContext.Provider>,
+    );
+    const page = container.querySelector<HTMLElement>('[data-page="chat"]')!;
+    const header = page.querySelector<HTMLElement>('.chat-view__head')!;
+    const back = within(header).getByRole('button', { name: '返回对话' });
+    const panelTrigger = within(header).getByRole('button', { name: '打开对象面板' });
+    expect(back.compareDocumentPosition(panelTrigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

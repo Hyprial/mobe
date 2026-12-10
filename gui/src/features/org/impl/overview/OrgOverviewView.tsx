@@ -1,0 +1,154 @@
+/*
+ * Decision record (GUI rework P3 layer B, 2026-12-09; P3-plan §1.3, F v3 §9.1, §9.3, §9.4):
+ * - The page is a `ShellPage`; its back control is the shell's (返回对话 / 返回), the page draws none.
+ * - `ShellPage` takes no data attributes, so `data-page="org"` sits on the page body's root. Each tab panel carries
+ *   `data-org-section="<tab>"` for the browser helpers.
+ * - With no organisation the page shows its own empty state with 加入或创建组织 (S#22 lands here, not on a toast).
+ *   A route organisation that is not in the list says so instead of showing another one.
+ * - The title is the organisation's square avatar, its name and 「OrgFS 空间 · /<path>」; 邀请成员 sits in the
+ *   header for an owner who may invite.
+ */
+import type { ReactNode } from 'react';
+import { Avatar } from '../../../../components/avatar';
+import { Button, EmptyState, ErrorState, LoadingState, Notice, Tabs } from '../../../../components/primitives';
+import { ShellPage } from '../../../../components/shell';
+import type { AvatarPorts } from '../../../avatar';
+import { InviteDialog } from '../dialogs/InviteDialog';
+import type { OrgEntryShell } from '../entry/use-org-entry-controller';
+import { FilesTab, InvitesTab } from './FilesInvitesTabs';
+import { ORG_TAB_LABELS, type OverviewOrg } from './org-overview-view-model';
+import { MachinesTab, MembersTab, OverviewTab, SubOrgsTab } from './OverviewTabs';
+import {
+  useOrgOverview,
+  type OrgOverviewController,
+  type OrgOverviewRoute,
+  type OrgPageAccess,
+} from './use-org-overview-controller';
+import './org-overview.css';
+
+function Title({ org }: { readonly org: OverviewOrg }) {
+  return (
+    <div className="org-overview__title">
+      <Avatar subject={{ kind: 'org', name: org.name }} size={40} decorative />
+      <div className="org-overview__title-text">
+        <h1 className="org-overview__name">{org.name}</h1>
+        <p className="org-overview__path">{`OrgFS 空间 · ${org.path}`}</p>
+      </div>
+    </div>
+  );
+}
+
+function TabBody({ controller }: { readonly controller: OrgOverviewController }) {
+  const { model, avatars } = controller;
+  switch (model.tab) {
+    case 'members':
+      return (
+        <MembersTab
+          people={model.people ?? []}
+          avatars={avatars}
+          onMessage={controller.onMessage}
+          onManage={controller.onManage}
+          onInvite={controller.onInvite}
+        />
+      );
+    case 'sub-orgs':
+      return <SubOrgsTab rows={model.subOrgs} onOpen={(orgId) => controller.onOpenOrg(orgId)} onManage={controller.onManage} />;
+    case 'machines':
+      return model.machines ? <MachinesTab machines={model.machines} onOpenOrg={controller.onOpenOrg} /> : null;
+    case 'files':
+      return <FilesTab spaces={model.spaces} failed={model.filesFailed} onRefresh={controller.onRetry} />;
+    case 'invites':
+      return model.invite ? <InvitesTab invite={model.invite} onGenerate={controller.onGenerateInvite} /> : null;
+    default:
+      return (
+        <OverviewTab
+          stats={model.stats}
+          people={model.people}
+          agents={model.agents}
+          avatars={avatars}
+          onMessage={controller.onMessage}
+        />
+      );
+  }
+}
+
+function Body({ controller }: { readonly controller: OrgOverviewController }): ReactNode {
+  const { model } = controller;
+  switch (model.status) {
+    case 'loading':
+      return <LoadingState title="正在读取组织" />;
+    case 'error':
+      return (
+        <ErrorState
+          title="组织读取失败"
+          message={model.error ?? ''}
+          retryable
+          retryLabel="重新读取"
+          onRetry={controller.onRetry}
+        />
+      );
+    case 'empty':
+      return (
+        <EmptyState
+          title="先加入或创建一个组织，才能邀请成员"
+          action={controller.onJoinOrCreate ? { label: '加入或创建组织', onClick: controller.onJoinOrCreate } : undefined}
+        />
+      );
+    case 'missing':
+      return <EmptyState title="这个组织不在你的组织列表里" description="它可能已被删除，或你已离开。" />;
+    default:
+      return (
+        <>
+          {model.error !== null ? (
+            <Notice tone="danger" title="组织读取失败" action={{ label: '重新读取', onClick: controller.onRetry }}>
+              {model.error}
+            </Notice>
+          ) : null}
+          <Tabs
+            label="组织页签"
+            value={model.tab}
+            items={model.tabs.map((tab) => ({ id: tab, label: ORG_TAB_LABELS[tab] }))}
+            onChange={controller.onTab}
+            className="org-overview__tabs"
+          />
+          <section className="org-overview__panel" role="tabpanel" aria-label={ORG_TAB_LABELS[model.tab]} data-org-section={model.tab}>
+            <TabBody controller={controller} />
+          </section>
+        </>
+      );
+  }
+}
+
+export interface OrgOverviewViewProps {
+  readonly controller: OrgOverviewController;
+}
+
+export function OrgOverviewView({ controller }: OrgOverviewViewProps) {
+  const { model } = controller;
+  const org = model.org;
+  return (
+    <ShellPage
+      title={org ? <Title org={org} /> : '组织'}
+      actions={controller.onInvite ? <Button variant="primary" size="sm" onClick={controller.onInvite}>邀请成员</Button> : undefined}
+      className="org-overview"
+    >
+      <div className="org-overview__body" data-page="org">
+        <Body controller={controller} />
+      </div>
+      {controller.inviteOpen && org ? (
+        <InviteDialog orgId={org.id} orgName={org.name} onClose={controller.onCloseInvite} />
+      ) : null}
+    </ShellPage>
+  );
+}
+
+export interface OrgOverviewScreenProps {
+  readonly shell: OrgEntryShell;
+  readonly route: OrgOverviewRoute;
+  readonly access: OrgPageAccess;
+  readonly avatarPorts?: AvatarPorts;
+}
+
+export function OrgOverviewScreen({ shell, route, access, avatarPorts }: OrgOverviewScreenProps) {
+  return <OrgOverviewView controller={useOrgOverview(shell, route, access, avatarPorts)} />;
+}

@@ -318,6 +318,7 @@ _NETWORK_RESULT = {
     "properties": {
         "owner": {"type": ["string", "null"]},
         "orgs": {"type": "array", "items": _ORG},
+        "acceptRequests": {"type": "object", "additionalProperties": _BOOL},
         "unavailableOrgs": {"type": "array", "items": _UNAVAILABLE_ORG},
         "dataProblems": {"type": "array", "items": _DATA_PROBLEM},
         "directory": {

@@ -180,11 +180,12 @@ def test_actor_timeout_survives_ipc_rendering(org_ipc, monkeypatch, method, para
 
 
 def test_only_org_methods_that_dispatch_the_actor_declare_its_timeout():
+    """``org.request`` reaches the actor through ``org.join`` once its request is approved."""
     methods = {
         spec.name for spec in METHOD_REGISTRY.specs
         if any(error.code == "ORG_ACTOR_TIMEOUT" for error in spec.errors)
     }
-    assert methods == {method for method, _params in _REQUESTS}
+    assert methods == {method for method, _params in _REQUESTS} | {"org.request"}
 
 
 def test_other_actor_errors_still_fail_closed(org_ipc, monkeypatch):

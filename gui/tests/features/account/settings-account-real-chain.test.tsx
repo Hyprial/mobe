@@ -13,10 +13,10 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DomainError, type MethodAccess } from '../../../src/client';
 import { createConnectedAccountPort, useAccountSettings } from '../../../src/features/account';
-import { type AccountSnapshot, type FirstRunActions } from '../../../src/features/onboarding';
+import { type AccountActions, type AccountSnapshot } from '../../../src/features/account';
 import type { GeneratedClient } from '../../../src/client/generated';
 import type { OnboardingStatusResult } from '../../../src/client/generated/types';
-import { stubFirstRunActions } from '../../support/first-run-actions';
+import { stubAccountActions } from '../../support/account-actions';
 
 type AccountClient = Pick<GeneratedClient, 'auth' | 'onboarding'>;
 const asClient = (client: FakeClient) => client as unknown as AccountClient;
@@ -115,12 +115,12 @@ function dispatchDiagnostics(method: string) {
   } as const;
 }
 
-function chainActions(client: FakeClient): { client: FakeClient; actions: FirstRunActions } {
+function chainActions(client: FakeClient): { client: FakeClient; actions: AccountActions } {
   const port = createConnectedAccountPort(asClient(client), allowAll);
-  return { client, actions: { ...stubFirstRunActions(), ...port.actions } };
+  return { client, actions: { ...stubAccountActions(), ...port.actions } };
 }
 
-async function mountedHook(actions: FirstRunActions) {
+async function mountedHook(actions: AccountActions) {
   const { result } = renderHook(() => useAccountSettings(actions));
   await act(async () => {});
   return result;
@@ -173,8 +173,8 @@ describe('settings account real chain (port + hook)', () => {
     const getAccountState = vi.fn()
       .mockResolvedValueOnce({ account: { status: 'authenticated', owner: OWNER }, device: { status: 'ready' } })
       .mockRejectedValueOnce(new Error('status read lost'));
-    const actions: FirstRunActions = {
-      ...stubFirstRunActions(),
+    const actions: AccountActions = {
+      ...stubAccountActions(),
       getAccountState,
       logoutAccount: async () => ({ status: 'logged-out', message: '本机登录已确认退出。' }),
     };
@@ -216,8 +216,8 @@ describe('settings account real chain (port + hook)', () => {
     const getAccountState = vi.fn()
       .mockResolvedValueOnce({ account: { status: 'unauthenticated' }, device: { status: 'not-ready' } })
       .mockRejectedValueOnce(new Error('status read lost'));
-    const actions: FirstRunActions = {
-      ...stubFirstRunActions(),
+    const actions: AccountActions = {
+      ...stubAccountActions(),
       authenticateAccount,
       getAccountState,
     };
@@ -236,7 +236,7 @@ describe('settings account real chain (port + hook)', () => {
 
   it('falls through to the login action when no status read exists for an unknown state', async () => {
     const authenticateAccount = vi.fn(async () => ({ status: 'failed' as const, message: '授权未完成。', retryable: true }));
-    const actions = stubFirstRunActions({ authenticateAccount });
+    const actions = stubAccountActions({ authenticateAccount });
     const result = await mountedHook(actions);
     expect(result.current.snapshot.account.status).toBe('unknown');
 
@@ -303,8 +303,8 @@ describe('snapshot projections used by the settings account section', () => {
   it('keeps the snapshot and logout state when logout is refused without dispatch', async () => {
     const getAccountState = vi.fn(async () =>
       ({ account: { status: 'authenticated', owner: OWNER }, device: { status: 'ready' } }) satisfies AccountSnapshot);
-    const actions: FirstRunActions = {
-      ...stubFirstRunActions(),
+    const actions: AccountActions = {
+      ...stubAccountActions(),
       getAccountState,
       logoutAccount: async () => ({ status: 'unknown', refusal: { code: 'METHOD_NOT_FOUND', source: 'auth.logout' } }),
     };
@@ -332,7 +332,7 @@ it.each([
     kind: 'login', operationId: 'op-1', state, owner: OWNER, verification: null,
   } });
   const port = createConnectedAccountPort(asClient(client), allowAll);
-  const actions = { ...stubFirstRunActions(), ...port.actions };
+  const actions = { ...stubAccountActions(), ...port.actions };
   const { result } = renderHook(() => useAccountSettings(actions));
   await waitFor(() => expect(client.auth.operation.get).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(result.current.snapshot.account.status).toBe(expected));
@@ -352,7 +352,7 @@ it.each(['refresh', 'remount'])('keeps the authenticated receipt when %s overlap
     return loginReceipt('authenticated', 'op-1', OWNER);
   });
   const port = createConnectedAccountPort(asClient(client), allowAll);
-  const actions = { ...stubFirstRunActions(), ...port.actions };
+  const actions = { ...stubAccountActions(), ...port.actions };
   let hook = renderHook(() => useAccountSettings(actions));
   await waitFor(() => expect(client.auth.operation.get).toHaveBeenCalledTimes(1));
 
@@ -380,7 +380,7 @@ it.each(['run', 'retry'] as const)('keeps the verify-previous-attempt answer ove
   const refusing: MethodAccess = method => method === 'auth.login.begin'
     ? { available: false, code: 'METHOD_NOT_FOUND' } : { available: true };
   const port = createConnectedAccountPort(asClient(client), refusing);
-  const actions = { ...stubFirstRunActions(), ...port.actions };
+  const actions = { ...stubAccountActions(), ...port.actions };
   const notify = vi.fn();
   const { result } = renderHook(() => useAccountSettings(actions, notify));
   await waitFor(() => expect(result.current.snapshot.pendingLogin).toBeDefined());

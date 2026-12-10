@@ -1,10 +1,24 @@
+/*
+ * Retired surfaces (GUI rework F-d1, 2026-12-08): the connected composition no
+ * longer carries the first-run wizard, the model-key save adapter, the
+ * provider login-file port or the device initialization action, and the shell has
+ * no Agent 设置 (connections) destination. Their cases are deleted; the cases that
+ * remain assert the retained adapters and the catalog decisions they keep making.
+ * GUI rework F (P1-F8): `chat` is the default route and is never replaced by a
+ * fallback. Without a chat port the chat route stays and shows no chat layout and
+ * no false empty directory; the settings page is no longer where such a route lands.
+ * GUI rework P1 layer A (2026-12-09): with both chat sources the chat route renders the new chat view
+ * (`.chat-view`, `data-page="chat"`) in place of the old `chat-layout`.
+ */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/App';
 import { createBackendConnection } from '../../src/app/backend';
 import { createConnectedGuiCapabilities } from '../../src/app/capabilities';
+import { createDeviceApis } from '../../src/features/settings';
 import { createEmptyState } from '../../src/state/appReducer';
+import { openFromPlus } from '../support/shell-navigation';
 import { HttpError } from '../../src/client';
 
 const DESCRIPTOR = {
@@ -91,36 +105,8 @@ function callableComposition() {
 }
 
 describe('ordinary App composition', () => {
-  it('injects the frozen credential mapping through the same backend connection', async () => {
-    const { capabilities, calls } = callableComposition();
-
-    await expect(capabilities.firstRun.saveModelKey?.('synthetic-key')).resolves.toEqual({ status: 'saved' });
-
-    expect(calls.filter(call => call.method === 'agent.secret.list')).toHaveLength(1);
-    expect(calls.filter(call => call.method === 'agent.secret.provider-write')).toEqual([{
-      method: 'agent.secret.provider-write',
-      params: { entryId: 'deepseek-official', fieldName: 'key', value: '' },
-    }]);
-    expect('prepareSquire' in capabilities.firstRun).toBe(false);
-    expect(capabilities.firstRun.getSetupState).toBeUndefined();
-  });
-
-  it('provides explicit credential file selection before the shared login adapter', async () => {
-    const { capabilities, calls } = callableComposition();
-    expect(capabilities.agentProviderLoginFiles).toBeTypeOf('function');
-    const cancelled = capabilities.agentProviderLoginFiles!('worker', 'claude');
-    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
-    expect(calls).toEqual([]);
-    const rejection = expect(cancelled).rejects.toMatchObject({ code: 'LOGIN_FILES_CANCELLED' });
-    input.dispatchEvent(new Event('cancel'));
-    await rejection;
-    expect(document.querySelector('input[type="file"]')).toBeNull();
-    expect(calls).toEqual([]);
-  });
-
   it('uses one generated client for org and chat reads and never enters the dev preview', async () => {
     const { connection, calls, capabilities } = composition();
-    const user = userEvent.setup();
     render(<App backend={{ status: 'connected', connection }} capabilities={capabilities} />);
 
     expect(document.querySelector('main#main-content')).not.toBeNull();
@@ -128,9 +114,8 @@ describe('ordinary App composition', () => {
     expect(screen.queryByText(/场景|DevPreview/)).not.toBeInTheDocument();
     await waitFor(() => expect(calls.map((call) => call.method)).toContain('org.list'));
 
-    await user.click(screen.getByRole('button', { name: /^聊天/ }));
     expect(await screen.findByRole('heading', { name: '聊天' })).toBeInTheDocument();
-    expect(await screen.findByTestId('chat-layout')).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.app-main [data-page="chat"].chat-view')).not.toBeNull());
     await waitFor(() => {
       expect(calls.filter((call) => call.method === 'message.query')).toHaveLength(2);
     });
@@ -143,22 +128,22 @@ describe('ordinary App composition', () => {
   it('injects agents and settings adapters through the same connection', async () => {
     const { capabilities, calls } = composition();
     await capabilities.agents?.list?.();
-    await capabilities.diagnostic?.read();
     await capabilities.messageRead?.history('c.abcdefghijklmnopqrstuvwxyz');
 
     expect(calls.map((call) => call.method)).toEqual(expect.arrayContaining([
-      'agent.list', 'top.snapshot', 'conversations.history',
+      'agent.list', 'conversations.history',
     ]));
     // A7: the boolean is derived from the served catalog, not a hard switch.
     expect(capabilities.methodAccess?.('auth.login.begin').available).toBe(true);
     // The real adapter now reaches the one GeneratedClient; this fixture's
     // invoke has no onboarding case, so the failure is honest, not "unavailable".
-    await expect(capabilities.firstRun.authenticateAccount?.({ account: 'ignored', token: 'ignored' }, 'login'))
+    await expect(capabilities.account.authenticateAccount?.({ account: 'ignored', token: 'ignored' }, 'login'))
       .resolves.toMatchObject({ status: 'failed' });
     expect(calls.map((call) => call.method)).toContain('auth.login.begin');
+    expect('initializeDevice' in capabilities.account).toBe(false);
   });
 
-  it('does not expose device initialization when serving catalog omits it', () => {
+  it('does not admit device initialization when serving catalog omits it', () => {
     const connection = createBackendConnection({
       async invoke<TResult>(): Promise<TResult> {
         return { operations: [], nextActions: [], ok: true, phase: 'serving', authenticated: true,
@@ -169,10 +154,9 @@ describe('ordinary App composition', () => {
     ] });
     const capabilities = createConnectedGuiCapabilities(connection);
     expect(capabilities.methodAccess?.('onboarding.initialize').available).toBe(false);
-    expect(capabilities.firstRun.initializeDevice).toBeUndefined();
   });
 
-  it('keeps device initialization when the served catalog includes it', () => {
+  it('admits device initialization when the served catalog includes it', () => {
     const connection = createBackendConnection({
       async invoke<TResult>(): Promise<TResult> {
         return { operations: [], nextActions: [], ok: true, phase: 'bootstrap', authenticated: true,
@@ -184,10 +168,9 @@ describe('ordinary App composition', () => {
     ] });
     const capabilities = createConnectedGuiCapabilities(connection);
     expect(capabilities.methodAccess?.('onboarding.initialize').available).toBe(true);
-    expect(capabilities.firstRun.initializeDevice).toBeTypeOf('function');
   });
 
-  it('injects the device settings reads into ordinary capabilities through the shared client', async () => {
+  it('leaves device reads to the device route, built from the same shared client', async () => {
     const calls: string[] = [];
     const connection = createBackendConnection({
       async invoke<TResult>(method: string): Promise<TResult> {
@@ -202,13 +185,14 @@ describe('ordinary App composition', () => {
       },
     }, DESCRIPTOR);
     const capabilities = createConnectedGuiCapabilities(connection);
-    expect(capabilities.localManagement).toBeDefined();
-    expect(capabilities.upgradeStatus).toBeDefined();
-    expect(capabilities.logs).toBeDefined();
-    await capabilities.localManagement!.status();
-    await capabilities.upgradeStatus!.status();
-    await capabilities.upgradeStatus!.steps!();
-    await capabilities.logs!.read();
+    for (const retired of ['localManagement', 'upgradeStatus', 'logs', 'diagnostic']) {
+      expect(retired in capabilities).toBe(false);
+    }
+    const device = createDeviceApis({ client: capabilities.client!, methodAccess: capabilities.methodAccess });
+    await device.status!();
+    await device.autoupdate!();
+    await device.steps!();
+    await device.logs!();
     expect(calls.sort()).toEqual([
       'autoupdate.status', 'daemon.status', 'log.page', 'upgrade.steps.status',
     ]);
@@ -299,28 +283,38 @@ describe('ordinary App composition', () => {
     expect(calls).toEqual(['agent.list']);
   });
 
-  it('keeps channel reads and enables cataloged channel writes', async () => {
-    const { connection, calls, capabilities } = callableComposition();
-    const user = userEvent.setup();
-    render(<App backend={{ status: 'connected', connection }} capabilities={capabilities} />);
-    await user.click(screen.getByRole('button', { name: '我的账号与 Agent 设置菜单' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Agent 设置' }));
-    expect(await screen.findByText('暂无平台接入')).toBeInTheDocument();
-    const platform = screen.getByRole('heading', { name: '平台接入' }).closest('section') as HTMLElement;
-    expect(within(platform).getByRole('button', { name: '刷新' })).toBeEnabled();
-    expect(calls.some((call) => call.method === 'adapter.list')).toBe(true);
+  it('wires platform integrations from the served catalog and issues no start, stop or reload', async () => {
+    const { calls, capabilities } = callableComposition();
+    expect(capabilities.platformIntegrations).toBeDefined();
+    await capabilities.platformIntegrations!.list();
+    expect(calls.filter((call) => call.method === 'adapter.list')).toHaveLength(1);
     expect(calls.filter((call) => ['adapter.start', 'adapter.stop', 'adapter.reload'].includes(call.method)))
       .toHaveLength(0);
   });
 
   it('composes connected adapters from the injected connection when capabilities are omitted', async () => {
-    const { connection, calls } = composition();
-    const user = userEvent.setup();
-    render(<App backend={{ status: 'connected', connection }} />);
-    await user.click(screen.getByRole('button', { name: '我的账号与 Agent 设置菜单' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Agent 设置' }));
-    expect(await screen.findByText('暂无平台接入')).toBeInTheDocument();
+    const { calls, capabilities } = composition();
+    expect(capabilities.platformIntegrations).toBeDefined();
+    await capabilities.platformIntegrations!.list();
     expect(calls.some((call) => call.method === 'adapter.list')).toBe(true);
+  });
+
+  it('supplies no platform integration port when the served catalog omits adapter.list', () => {
+    const connection = createBackendConnection({
+      async invoke<TResult>(): Promise<TResult> {
+        return { operations: [], nextActions: [], ok: true, phase: 'serving', authenticated: true,
+          owner: 'test@example.invalid', deviceReady: true, initialized: true } as TResult;
+      },
+    }, {
+      ...DESCRIPTOR,
+      methods: [
+        { name: 'onboarding.status', callable: true, state: 'available', mutates: false },
+        { name: 'targets', callable: true, state: 'available', mutates: false },
+      ],
+    });
+    const capabilities = createConnectedGuiCapabilities(connection);
+    expect(capabilities.methodAccess?.('adapter.list').available).toBe(false);
+    expect(capabilities.platformIntegrations).toBeUndefined();
   });
 
   it('does not fall back to the legacy org fixture in the ordinary connected shell', async () => {
@@ -331,7 +325,7 @@ describe('ordinary App composition', () => {
         backend={{ status: 'connected', connection }}
       />,
     );
-    await user.click(screen.getByRole('button', { name: /^组织/ }));
+    await openFromPlus(user, 'invite');
     await waitFor(() => expect(calls.some((call) => call.method === 'org.list')).toBe(true));
     expect(screen.queryByText(/演示组织|模拟数据/)).not.toBeInTheDocument();
   });
@@ -354,14 +348,12 @@ describe('ordinary App composition', () => {
         return resultFor(method, params as Record<string, unknown>) as TResult;
       },
     }, DESCRIPTOR);
-    const user = userEvent.setup();
     render(
       <App
         backend={{ status: 'connected', connection }}
         capabilities={createConnectedGuiCapabilities(connection)}
       />,
     );
-    await user.click(screen.getByRole('button', { name: /^聊天/ }));
     expect(await screen.findByText(/request-refused-42/)).toBeInTheDocument();
     expect(screen.getByText(/UPSTREAM_UNAVAILABLE/)).toBeInTheDocument();
     expect(screen.queryByText(/upstream-secret|authorization/i)).not.toBeInTheDocument();
@@ -425,19 +417,20 @@ describe('chat sources follow the served catalog', () => {
     const { connection, capabilities } = served(['targets', 'conversations.history']);
     render(<App backend={{ status: 'connected', connection }} capabilities={capabilities}
       initialState={{ ...createEmptyState('complete'), page: 'chat' }} />);
-    expect(screen.queryByRole('button', { name: /^聊天/ })).not.toBeInTheDocument();
-    expect(await screen.findByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('[data-page]')).not.toBeNull());
+    expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('chat');
     expect(screen.queryByTestId('chat-layout')).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain('暂无聊天对象');
   });
 
-  it('has no chat navigation entry and lands the chat route on start without a target source', async () => {
+  it('has no chat navigation entry and keeps the chat route without a target source', async () => {
     const { connection, capabilities } = served(['message.query']);
     render(<App backend={{ status: 'connected', connection }} capabilities={capabilities}
       initialState={{ ...createEmptyState('complete'), page: 'chat' }} />);
-    expect(screen.queryByRole('button', { name: /^聊天/ })).not.toBeInTheDocument();
-    expect(await screen.findByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('[data-page]')).not.toBeNull());
+    expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('chat');
     expect(screen.queryByTestId('chat-layout')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: '用户设置' })).not.toBeInTheDocument();
   });
 
   it('opens a syncing conversation through the connected route with only directory and history reads', async () => {
@@ -453,11 +446,11 @@ describe('chat sources follow the served catalog', () => {
     });
     const user = userEvent.setup();
     render(<App backend={{ status: 'connected', connection }} capabilities={capabilities} />);
-    await user.click(screen.getByRole('button', { name: /^聊天/ }));
-    const directory = await screen.findByRole('region', { name: '历史会话目录' });
-    await user.click(await within(directory).findByRole('button', { name: /worker/ }));
-    expect(await within(directory).findByText('历史消息正在同步')).toBeInTheDocument();
-    expect(within(directory).queryByRole('button', { name: '发送' })).not.toBeInTheDocument();
+    const recents = await screen.findByRole('navigation', { name: '最近对话' });
+    await user.click(await within(recents).findByRole('button', { name: /worker/ }));
+    const chat = screen.getByRole('main');
+    expect(await within(chat).findByText('历史消息正在同步')).toBeInTheDocument();
+    expect(within(chat).queryByRole('button', { name: '发送' })).not.toBeInTheDocument();
     expect(calls).toContain('conversations.history');
     expect(calls).not.toContain('targets');
   });
@@ -470,10 +463,8 @@ describe('chat sources follow the served catalog', () => {
 
   it('shows the chat page when both sources are callable and the history read is the only refused one', async () => {
     const { connection, calls, capabilities } = served(['targets', 'message.query']);
-    const user = userEvent.setup();
     render(<App backend={{ status: 'connected', connection }} capabilities={capabilities} />);
-    await user.click(screen.getByRole('button', { name: /^聊天/ }));
-    expect(await screen.findByTestId('chat-layout')).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.app-main [data-page="chat"].chat-view')).not.toBeNull());
     await waitFor(() => expect(calls).toContain('targets'));
     expect(calls).not.toContain('conversations.history');
   });

@@ -270,6 +270,9 @@ def _build_service(
         leave_authority_pin=getattr(app, "_org_leave_authority_pin", None),
         leave_clear_redemption=getattr(app, "_org_leave_clear_redemption", None),
         leave_notice=getattr(app, "_org_leave_notice", None),
+        request_mailbox_ports=getattr(app, "_request_mailbox_ports", None),
+        deployed_issuer=lambda: getattr(app, "user_issuer", None),
+        on_request_policy_changed=getattr(app, "_on_org_request_policy_changed", None),
         network_isolated=bool(getattr(app, "network_isolated", False)),
         logger=lambda level, domain, event, **fields: app._log(
             level, domain, event, **fields

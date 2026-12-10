@@ -1,23 +1,15 @@
-import type { Dispatch } from 'react';
-import {
-  createFixtureFirstRunActions,
-  type AccountLoginScenario,
-} from '../../src/dev/first-run-capabilities';
-import { createFixtureState } from '../../src/dev/fixtures/fixture-state';
-import {
-  syntheticProviderLoginFiles,
-  type AgentProviderScenario,
-} from '../../src/dev/mock/agent-provider';
-import type { AppAction, AppState, ChatSeed, FirstRunMode } from '../../src/state/types';
+import type { AppState, ChatSeed } from '../../src/state/types';
 import type { GuiCapabilities } from '../../src/app/capabilities';
 import type { StateBaseline } from '../../src/state/appReducer';
-import { type FirstRunActions } from '../../src/features/onboarding';
+import type { AccountActions } from '../../src/features/account';
+import { createFixtureState } from '../../src/dev/fixtures/fixture-state';
+import { createGeneratedClient } from '../../src/client/generated';
 import {
   FIXTURE_AGENTS,
   FIXTURE_CONNECTIONS,
   FIXTURE_THREADS,
 } from '../../src/dev/fixtures/demo';
-import { stubFirstRunActions } from './first-run-actions';
+import { stubAccountActions } from './account-actions';
 
 export const DEMO_BASELINE: StateBaseline = {
   targets: FIXTURE_AGENTS,
@@ -25,9 +17,9 @@ export const DEMO_BASELINE: StateBaseline = {
   threads: FIXTURE_THREADS,
 };
 
-export function authenticatedTestActions(): FirstRunActions {
+export function authenticatedTestActions(): AccountActions {
   return {
-    ...stubFirstRunActions(),
+    ...stubAccountActions(),
     getAccountState: async () => ({
       account: { status: 'authenticated', owner: 'test@example.invalid' },
       device: { status: 'ready' },
@@ -35,40 +27,27 @@ export function authenticatedTestActions(): FirstRunActions {
   };
 }
 
-export const AUTHENTICATED_TEST_CAPABILITIES: GuiCapabilities = { firstRun: authenticatedTestActions() };
+export const AUTHENTICATED_TEST_CAPABILITIES: GuiCapabilities = { account: authenticatedTestActions() };
 
-export function demoFixtureState(
-  firstRunMode: FirstRunMode = 'complete',
-  chatSeed: ChatSeed = {},
-): AppState {
-  return createFixtureState(firstRunMode, null, chatSeed);
+export function demoFixtureState(chatSeed: ChatSeed = {}): AppState {
+  return createFixtureState(undefined, chatSeed);
 }
 
-/**
- * Assembles the fixture capability set for compositions under test. The
- * dispatch comes from the app itself (`mockCapabilitiesFactory`), so the
- * simulated actions land in the same reducer the product renders from.
- */
-export function demoFixtureCapabilities(
-  dispatch: Dispatch<AppAction>,
-  input: {
-    readonly firstRunMode?: Parameters<typeof createFixtureFirstRunActions>[0];
-    readonly firstRunWizardEnabled?: boolean;
-    readonly accountLoginScenario?: AccountLoginScenario;
-    readonly agentProviderScenario?: AgentProviderScenario;
-  } = {},
-): GuiCapabilities {
-  return Object.freeze({
-    firstRun: createFixtureFirstRunActions(
-      input.firstRunMode ?? 'complete',
-      dispatch,
-      input.accountLoginScenario ?? ((input.firstRunMode ?? 'complete') === 'complete' ? 'ready' : undefined),
-    ),
-    firstRunWizardEnabled: input.firstRunWizardEnabled ?? true,
-    ...(input.agentProviderScenario
-      ? {
-          agentProviderLoginFiles: async () => syntheticProviderLoginFiles(),
-        }
-      : {}),
+export function signedInDeviceCapabilities(): GuiCapabilities {
+  const answers: Readonly<Record<string, unknown>> = {
+    'daemon.status': { phase: 'serving', running: true, version: 'test' },
+    'top.snapshot': { daemon: {}, quota: {}, actors: [], stranded: [] },
+  };
+  const client = createGeneratedClient({
+    invoke: async <TResult>(method: string): Promise<TResult> => {
+      if (!(method in answers)) throw new Error(`unexpected method ${method}`);
+      return answers[method] as TResult;
+    },
   });
+  return {
+    account: authenticatedTestActions(),
+    client,
+    methodAccess: (method) => (method in answers
+      ? { available: true } : { available: false, code: 'METHOD_NOT_FOUND' }),
+  };
 }

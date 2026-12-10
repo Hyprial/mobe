@@ -10,10 +10,10 @@
  * - Switching hosts, disconnecting, or encountering revocation calls
  *   `connection.retire()` on the previous `ManagedBackendConnection` before
  *   mounting the next generation so late responses cannot bleed across PCs.
- * - Constructs a minimal read-only `firstRun.getAccountState` projection solely
+ * - Constructs a minimal read-only `account.getAccountState` projection solely
  *   from the daemon-verified `HelloOk.ownerScope` (no local login/logout write
- *   actions, `firstRunWizardEnabled: false`) so unmodified `gui/dist` pages
- *   render chat/history/send/status without touching `gui/src/features/**`.
+ *   actions) so unmodified `gui/dist` pages render chat/history/send/status
+ *   without touching `gui/src/features/**`.
  */
 
 import {
@@ -32,7 +32,7 @@ import {
   type RequestDiagnostics,
 } from '../../client';
 import { Button, LoadingState } from '../../components/primitives';
-import type { FirstRunActions } from '../../features/onboarding';
+import type { AccountActions } from '../../features/account';
 import type { GuiPage } from '../../state/gui-view-model';
 import { createBackendConnection } from './connection';
 import type { BackendMethod, ManagedBackendConnection } from './types';
@@ -137,8 +137,7 @@ export interface MobileShellBridge {
 }
 
 export interface MobileCapabilitiesProjection {
-  readonly firstRun: FirstRunActions;
-  readonly firstRunWizardEnabled: false;
+  readonly account: AccountActions;
 }
 
 export interface MobileConnectedRenderProps {
@@ -177,10 +176,9 @@ export function createMobileCapabilities(ownerScope: string): MobileCapabilities
     device: Object.freeze({ status: 'ready' as const }),
   });
   return Object.freeze({
-    firstRun: Object.freeze({
+    account: Object.freeze({
       getAccountState: async () => snapshot,
     }),
-    firstRunWizardEnabled: false as const,
   });
 }
 

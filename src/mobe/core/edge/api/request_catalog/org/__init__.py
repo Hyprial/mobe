@@ -110,7 +110,8 @@ Decision record (retire hosted invite short link, 2026-12-09)
   ``shortLinkReason``.
 
 Decision record (declared call deadline, 2026-12-10)
-- ``org.join`` declares ``call_timeout_seconds=60``: a join waits on the org
+- ``org.join`` and ``org.request`` declare ``call_timeout_seconds=60``. An
+  approved mailbox request joins synchronously. Both methods wait on the org
   cell actor (30 s call budget, about 45 s worst case end to end), which the
   15 s request_http default cut off. request_http, the GUI host relay and the
   generated browser client all derive their deadline from this declaration.
@@ -141,6 +142,10 @@ from .network_specs import (
     ORG_REPAIR_SPEC,
 )
 from .orgfs import BATCH3_ORGFS_BINDINGS, BATCH4_ORGFS_BINDINGS
+from .membership.request_specs import (
+    ORG_ADDRESS_SPEC, ORG_REQUEST_ERRORS, ORG_REQUEST_PARAMS, ORG_REQUEST_POLICY_SPEC,
+    org_address, org_request, org_request_policy_set,
+)
 from .view_specs import BATCH5_VIEW_BINDINGS
 from .removal_specs import (
     BATCH1_ORG_BINDINGS,
@@ -785,6 +790,18 @@ ORG_JOIN_SPEC = MethodSpec(
 )
 
 
+ORG_REQUEST_SPEC = MethodSpec(
+    name="org.request", owner="daemon.org", params_schema=ORG_REQUEST_PARAMS,
+    result_schema=_ORG_JOIN_RESULT,
+    errors=tuple(error for error in _ORG_JOIN_ERRORS if not error.code.startswith("INVITE_"))
+    + ORG_REQUEST_ERRORS + (ORG_ACTOR_TIMEOUT_ERROR,),
+    mode="unary", mutates=True, retry="never", audience=("local-operator",),
+    http_exposed=True, http_binding=HttpBinding(IdentityBinding("none")), confirmation="none",
+    idempotency=IdempotencySpec(mode="never", scope="org-request-device"),
+    call_timeout_seconds=60,
+)
+
+
 def org_create(
     app: Any,
     params: Mapping[str, Any],
@@ -854,6 +871,9 @@ def org_fetch(
 
 
 ORG_BINDINGS = (
+    (ORG_ADDRESS_SPEC, org_address),
+    (ORG_REQUEST_SPEC, org_request),
+    (ORG_REQUEST_POLICY_SPEC, org_request_policy_set),
     (ORG_CREATE_SPEC, org_create),
     (ORG_FETCH_SPEC, org_fetch),
     (ORG_INVITE_SPEC, org_invite),

@@ -3,6 +3,10 @@
  * through the notification mechanism. It mounts the same provider and toast
  * host the shared AppShell mounts, over the real reducer, so a test observes
  * what a user would see.
+ * Decision record (GUI rework F, 2026-12-09): this harness is the base one again (provider and toast
+ * host only). The local notification centre is deleted (F-interfaces.md §7.2): an outcome reaches the user as a
+ * toast and nothing is kept behind a bell, so a test watches toasts and no history helper exists. Tests that
+ * need the notice `source` read it from the reducer state themselves.
  */
 import { render, within, type RenderResult } from '@testing-library/react';
 import { useReducer, type ReactNode } from 'react';

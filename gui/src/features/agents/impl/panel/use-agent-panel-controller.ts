@@ -1,0 +1,273 @@
+/**
+ * Decision record (GUI rework P2 layer 5, 2026-12-09; P2-plan §1.7, §1.8, §2.3, §3.1):
+ * - The controller depends only on `AgentPanelPorts`; a port is present only when the session may call its method, and
+ *   an action whose port is absent is left out so the view does not render its control. Navigation targets (编辑, 成员,
+ *   网关账号, recap) come from the composition, which knows which pages are available.
+ * - Load reads `agent.list` and, when the port exists, `agent.cell.get` together. Without the list port the panel is
+ *   unavailable. A list failure shows the declared text with 重试. An agent missing from the list, or `AGENT_NOT_FOUND`
+ *   from the cell read, means it was deleted: the panel closes itself and toasts. Any other cell failure only leaves out
+ *   the rows that need the cell.
+ * - Rereads after a start, stop or rename keep the panel on screen; only the first read shows 加载.
+ * - 启用 uses `createRuntimeActionHandler`'s wording and tone. Only a dispatched attempt rereads the row; the switch
+ *   follows the reread row afterwards. Failed and unknown dispatch outcomes never receive the shell's success badge.
+ * - Rename: an empty name warns 「名字不能为空」 and sends nothing; a refusal notifies with an error and keeps the dialog.
+ * - Delete: the shared `DeleteAgentDialog`; after a deletion the panel closes, toasts 「已删除 <名>」 and calls the
+ *   composition's `onDeleted` (which leaves the agent's edit page when it is open).
+ * - The library's first page loads with the panel when the port exists; its failure stays inside the 资料库 tab.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { MobeLook } from '../../../../components/avatar';
+import { unavailableNotice, type NotifyInput } from '../../../../components/notifications';
+import type {
+  AgentCellGetResult,
+  AgentDestroyPreviewResult,
+} from '../../../../client/generated/types';
+import type { AgentDirectoryRow } from '../api';
+import {
+  LIBRARY_DECLARED_ERROR_TEXT,
+  LIST_DECLARED_ERROR_TEXT,
+  RENAME_DECLARED_ERROR_TEXT,
+  methodFailureMessage,
+  toAgentRequestError,
+} from '../api/agent-writes';
+import type { RuntimeActionHandler } from '../api/contract-gateway';
+import type { DeleteAgentDialogProps } from './DeleteAgentDialog';
+import type { LibraryPort } from './library-api';
+import {
+  buildAgentPanelViewModel,
+  type AgentPanelActions,
+  type AgentPanelStatus,
+  type AgentPanelTab,
+  type AgentPanelViewModel,
+  type LibraryState,
+} from './agent-panel-view-model';
+
+export interface AgentPanelPorts {
+  readonly list?: () => Promise<readonly AgentDirectoryRow[]>;
+  readonly cellGet?: (name: string) => Promise<AgentCellGetResult>;
+  readonly runtime?: RuntimeActionHandler;
+  readonly rename?: (name: string, displayName: string) => Promise<void>;
+  readonly previewDestroy?: (name: string) => Promise<AgentDestroyPreviewResult>;
+  readonly destroy?: (operationId: string) => Promise<unknown>;
+  readonly library?: LibraryPort;
+}
+
+export interface AgentPanelShell {
+  readonly toast: (message: string) => void;
+  readonly notify: (input: NotifyInput) => void;
+  readonly close: () => void;
+}
+
+export interface AgentPanelControllerInput {
+  readonly agentId: string;
+  readonly ports: AgentPanelPorts | undefined;
+  readonly shell: AgentPanelShell;
+  readonly avatar: { readonly look: MobeLook | null; readonly image: string | null };
+  readonly onEdit?: () => void;
+  readonly onOpenMembers?: () => void;
+  readonly onOpenCredential?: () => void;
+  readonly onOpenRecap?: () => void;
+  readonly onDeleted?: () => void;
+  readonly now?: () => number;
+}
+
+export interface AgentPanelController {
+  readonly model: AgentPanelViewModel;
+  readonly actions: AgentPanelActions;
+  readonly deleteDialog: DeleteAgentDialogProps | null;
+}
+
+export const GONE_TEXT = '这个 Agent 已被删除';
+export const EMPTY_NAME_TEXT = '名字不能为空';
+
+interface Loaded {
+  readonly status: AgentPanelStatus;
+  readonly error: string | null;
+  readonly row: AgentDirectoryRow | null;
+  readonly cell: AgentCellGetResult['cell'] | null;
+}
+
+const LOADING: Loaded = { status: 'loading', error: null, row: null, cell: null };
+
+function matches(row: AgentDirectoryRow, agentId: string): boolean {
+  return row.agentId === agentId || row.actor === agentId;
+}
+
+export function useAgentPanelController(input: AgentPanelControllerInput): AgentPanelController {
+  const { agentId, ports, shell } = input;
+  const now = input.now ?? Date.now;
+  const [loaded, setLoaded] = useState<Loaded>(ports?.list ? LOADING : { ...LOADING, status: 'unavailable' });
+  const [tab, setTab] = useState<AgentPanelTab>('settings');
+  const [library, setLibrary] = useState<LibraryState | null>(ports?.library ? { status: 'loading', items: [], message: null } : null);
+  const [toggling, setToggling] = useState<boolean | null>(null);
+  const [rename, setRename] = useState<{ value: string; busy: boolean } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const lifecycle = useRef(0);
+  const readSeq = useRef(0);
+  const togglePending = useRef(false);
+  const renamePending = useRef(false);
+  const shellRef = useRef(shell);
+  shellRef.current = shell;
+
+  const read = useCallback(async (): Promise<Loaded> => {
+    if (!ports?.list) return { ...LOADING, status: 'unavailable' };
+    const [rows, cell] = await Promise.allSettled([ports.list(), ports.cellGet ? ports.cellGet(agentId) : Promise.resolve(null)]);
+    if (cell.status === 'rejected' && toAgentRequestError(cell.reason).code === 'AGENT_NOT_FOUND') {
+      return { ...LOADING, status: 'gone' };
+    }
+    if (rows.status === 'rejected') {
+      return { ...LOADING, status: 'error', error: methodFailureMessage(LIST_DECLARED_ERROR_TEXT, toAgentRequestError(rows.reason)).text };
+    }
+    const row = rows.value.find((candidate) => matches(candidate, agentId)) ?? null;
+    if (!row) return { ...LOADING, status: 'gone' };
+    return { status: 'ready', error: null, row, cell: cell.status === 'fulfilled' && cell.value ? cell.value.cell : null };
+  }, [ports, agentId]);
+
+  const reload = useCallback(async () => {
+    const seq = ++readSeq.current;
+    const next = await read();
+    if (seq === readSeq.current) setLoaded(next);
+  }, [read]);
+
+  const retry = useCallback(() => {
+    setLoaded({ ...LOADING, status: ports?.list ? 'loading' : 'unavailable' });
+    void reload();
+  }, [ports, reload]);
+
+  useEffect(() => {
+    void reload();
+    return () => { readSeq.current += 1; };
+  }, [reload]);
+
+  useEffect(() => () => {
+    lifecycle.current += 1;
+    togglePending.current = false;
+    renamePending.current = false;
+  }, [agentId]);
+
+  useEffect(() => {
+    const port = ports?.library;
+    if (!port) return undefined;
+    let active = true;
+    void port(agentId).then(
+      (page) => { if (active) setLibrary({ status: 'ready', items: page.items, message: null }); },
+      (error) => {
+        if (active) {
+          setLibrary({ status: 'error', items: [], message: methodFailureMessage(LIBRARY_DECLARED_ERROR_TEXT, toAgentRequestError(error)).text });
+        }
+      },
+    );
+    return () => { active = false; };
+  }, [ports, agentId]);
+
+  useEffect(() => {
+    if (loaded.status !== 'gone') return;
+    shellRef.current.close();
+    shellRef.current.notify({ tone: 'warning', text: GONE_TEXT });
+  }, [loaded.status]);
+
+  const model = buildAgentPanelViewModel({
+    status: loaded.status,
+    error: loaded.error,
+    agentId,
+    row: loaded.row,
+    cell: loaded.cell,
+    avatar: input.avatar,
+    tab,
+    library,
+    toggling,
+    rename,
+    now: now(),
+  });
+  const title = model.title;
+
+  const runtime = ports?.runtime;
+  const toggle = useCallback(async (on: boolean) => {
+    if (!runtime || togglePending.current) return;
+    const current = lifecycle.current;
+    togglePending.current = true;
+    setToggling(on);
+    try {
+      const outcome = await runtime(on ? 'start' : 'stop', agentId);
+      if (current !== lifecycle.current) return;
+      if (outcome.refusal) shellRef.current.notify(unavailableNotice(on ? '启动 Agent' : '停止 Agent', outcome.refusal));
+      else if (outcome.text && outcome.tone === 'error') {
+        shellRef.current.notify({ tone: outcome.awaitingObservation ? 'warning' : 'error', text: outcome.text });
+      } else if (outcome.text) shellRef.current.toast(outcome.text);
+      if (outcome.dispatched) await reload();
+    } finally {
+      if (current === lifecycle.current) {
+        togglePending.current = false;
+        setToggling(null);
+      }
+    }
+  }, [runtime, agentId, reload]);
+
+  const renamePort = ports?.rename;
+  const saveRename = useCallback(async () => {
+    if (!renamePort || !rename || renamePending.current) return;
+    const value = rename.value.trim();
+    if (!value) {
+      shellRef.current.notify({ tone: 'warning', text: EMPTY_NAME_TEXT });
+      return;
+    }
+    const current = lifecycle.current;
+    renamePending.current = true;
+    setRename({ value: rename.value, busy: true });
+    try {
+      await renamePort(agentId, value);
+      if (current !== lifecycle.current) return;
+      setRename(null);
+      shellRef.current.toast(`已改名为 ${value}`);
+      await reload();
+    } catch (error) {
+      if (current !== lifecycle.current) return;
+      setRename({ value: rename.value, busy: false });
+      const request = toAgentRequestError(error);
+      const failure = methodFailureMessage(RENAME_DECLARED_ERROR_TEXT, request);
+      shellRef.current.notify({ tone: failure.dispatch === 'unknown' || request.code === 'AGENT_ERROR' ? 'warning' : 'error', text: failure.text });
+    } finally {
+      if (current === lifecycle.current) renamePending.current = false;
+    }
+  }, [renamePort, rename, agentId, reload]);
+
+  const previewDestroy = ports?.previewDestroy;
+  const destroy = ports?.destroy;
+  const onDeleted = input.onDeleted;
+  const loadPreview = useMemo(
+    () => (previewDestroy ? () => previewDestroy(agentId) : null),
+    [previewDestroy, agentId],
+  );
+  const deleteDialog: DeleteAgentDialogProps | null = deleting && loadPreview && destroy ? {
+    name: title,
+    load: loadPreview,
+    confirm: destroy,
+    now,
+    onDeleted: () => {
+      setDeleting(false);
+      shellRef.current.close();
+      shellRef.current.toast(`已删除 ${title}`);
+      onDeleted?.();
+    },
+    onCancel: () => setDeleting(false),
+  } : null;
+
+  const ready = loaded.status === 'ready';
+  const actions: AgentPanelActions = {
+    onTab: setTab,
+    ...(input.onEdit ? { onEdit: input.onEdit } : {}),
+    ...(runtime && ready ? { onToggle: (on: boolean) => { if (toggling === null) void toggle(on); } } : {}),
+    ...(input.onOpenMembers && loaded.cell ? { onOpenMembers: input.onOpenMembers } : {}),
+    ...(input.onOpenCredential ? { onOpenCredential: input.onOpenCredential } : {}),
+    ...(input.onOpenRecap ? { onOpenRecap: input.onOpenRecap } : {}),
+    ...(renamePort && ready ? { onRenameOpen: () => setRename({ value: title, busy: false }) } : {}),
+    onRenameChange: (value) => setRename((current) => (current ? { ...current, value } : current)),
+    onRenameSave: () => void saveRename(),
+    onRenameCancel: () => setRename((current) => (current?.busy ? current : null)),
+    ...(previewDestroy && destroy && ready ? { onDeleteOpen: () => setDeleting(true) } : {}),
+    onRetry: retry,
+    onClose: () => shellRef.current.close(),
+  };
+
+  return { model, actions, deleteDialog };
+}

@@ -19,7 +19,7 @@
 1. **唯一界面主线是 `gui/` 的 React + TypeScript + Vite 实现。** 不再把原型 HTML 直接装进客户端，也不长期维护“原型一套、正式页面另一套”的双实现。
 2. **产品设计由瑞华统一负责。** 研发为解除阻塞可以先补 UI，但必须标记“研发补齐，待产品规范设计”、登记编号并交回产品统一，不能把临时补丁当成最终设计。
 3. **原型是视觉与交互参考，不是运行时后端。** 原型里的按钮、状态和样例不能证明真实业务已接通；演示数据必须显著标记。
-4. **当前页面不是全部完成了组件化。** 首次设置和设置页已使用新 primitives；开始、聊天、Agent、组织、连接仍有旧样式页面。不能对外宣称“全站组件化”或“无障碍已验收通过”。
+4. **当前页面不是全部完成了组件化。** 设置页已使用新 primitives；聊天、Agent、组织仍有旧样式页面（首次设置、开始、连接页已随 GUI 重构 F 删除）。不能对外宣称“全站组件化”或“无障碍已验收通过”。
 5. **真实能力必须逐层举证。** 启动预览、显示 fixture、组件单测、构建成功、真实后端、真实登录、真实回复、安装包、移动真机是不同证据，不能互相替代。
 6. **改动先读源码和 [组件目录](component-catalog.zh-CN.md)。** 组件参数、token、断点和状态语义以源码及自动化契约测试为准，不以截图、旧原型或聊天记录为准。
 
@@ -70,7 +70,7 @@
 
 - 同一产品路由必须复用相同展示组件、布局、样式 token、表单校验及状态展示。禁止复制为 Preview/Fixture 与 Live/Production 两份页面，也不能以独立 HTML 代替产品预览。
 - 差异只允许存在于组合根选择的输入：数据源、能力适配器与控制器，fixture 与真实控制器向同一个视图传递数据、能力和回调。相同输入下，开发预览与正式入口的产品 `#root` 规范化 DOM、关键布局和操作结果必须一致。产品组件、页面、reducer 和 view model 不得包含 `import.meta.env.DEV`、`__MOBE_DEV_*`、dev-only import 或按构建模式选择产品组件的分支；不能为了统一组合丢失真实授权、取消确认、重试、历史续载或结果未知状态。
-- `firstRunWizardEnabled` 是能力数据，只由注入的 capabilities 决定，不得再检查构建模式。为 `true` 时两个入口打开同一个首次设置页；为 `false` 时两个入口执行相同的隐藏与路由拒绝逻辑。
+- 页面的隐藏与路由拒绝是能力数据，只由注入的 capabilities 决定，不得检查构建模式；两个入口执行相同的隐藏与路由拒绝逻辑。（原首次设置向导开关 `firstRunWizardEnabled` 随向导在 GUI 重构 F 删除，2026-12-08。）
 - 开发工具收进独立浮动工具层：默认只显示右下浮动球，点击展开；支持 Escape/外部点击关闭、键盘操作与焦点恢复，面板非模态、限制最大尺寸并内部滚动。浮动工具及其面板是唯一允许的开发期附加 UI，必须位于产品 `#root` 之外，不改变产品布局，且不进入正式构建；production 不挂载开发工具 root。常驻 dev 工具栏、底部模块索引、导航 `devLabels` 和改变产品布局的 `.dev-preview-frame` 随 2026-11-09 dev/product 等价改造退役，不得恢复。
 - 浮动工具层只经 `src/dev/tools` 的 `mountDevTools(container, context)` 挂载，容器必须在产品 `#root` 之外；工具层不得导入场景、会话、mock 或 fixture 模块。仅对模拟数据有意义的工具（账号与初始化预设、归档场景选择）由 fixture 组合经 context 提供；组合为真实后端时这些工具不渲染，也不显示说明文字；工具层不得改写 URL 或产品状态。
 - 开发浮动工具只选择场景、注入 mock 数据或展示诊断，不能替换产品页面或直接修改产品 DOM、路由、组件类型；产品只响应新的 mock 输入。平台差异通过适配层注入；页面不得新增私有 CLI、系统调用或传输通道。
@@ -118,12 +118,12 @@ owner 2026-11-14 决定：GUI 的所有 API 路径都走 daemon request，由 CI
 截至本文档更新时：
 
 - 普通源码入口经 Python 会话 host：同一构建只选择一个 daemon 或 Contract Mock driver，经同一 generated client 装配已注册的 Agent、设置读取、聊天读取与组织能力。fixture 仅由 `MOBE_GUI_DEV_PREVIEW=1` 的显式开发预览或测试组合选择，不是普通入口的回退。
-- 普通入口在首次设置共享组件中按 `account → device → 普通 Agent 运行配置（DeepSeek 凭证保存或 configureAgent）→ conversation（P3 reply confirmation）` 推进：DeepSeek 凭证保存消费 `deepseek-official`/`key` 映射，经同一 generated client 调用已注册的 `agent.secret.provider-write`，保存前读取 `agent.secret.list` 并拒绝在已有 grant 引用时静默覆盖；原首启 `SquireStep`、`prepareSquire`、`SquireIdentityStore` 与 `name-frozen` 分支已在 S2d 删除。Settings 不再承载 provider，只组合账号、用户身份和设备/组织导航；账号登录与设备初始化已有 daemon request 适配。
+- 普通入口没有首启流程：首次设置向导、开始页与连接页已随 GUI 重构 F 删除（2026-12-08），按 Agent 授权凭据的视图（`agent.secret.provider-*`）与 `agent.provider.*` 不再接线；未登录由 `app/LoginRequiredPage` 处理。Settings 不承载 provider，只组合账号、用户身份和设备/组织导航；账号登录与设备初始化已有 daemon request 适配。
 - S1 primitives 已存在并通过组件测试：Button、Card/StatusCard、States、Dialog、Field、Notice、PageHeader、ProgressBar、Stepper、DiagnosticBox。
-- Button/Card 已通过原有 primitives 接口适配本地 shadcn 实现；fixture 开始页仅推荐区域完成迁移，详见 [shadcn 示例说明](shadcn.md)。公共参数与其他页面的迁移范围见 [组件目录](component-catalog.zh-CN.md)。
-- 首次设置页、设置页和设备页已使用这些 primitives；开始、聊天、Agent、组织、连接页仍主要使用旧 `.page`、`.card`、`.button` 等类名。应用壳、导航、账号菜单、通知条、登出对话框也保留旧样式实现。
+- Button/Card 已通过原有 primitives 接口适配本地 shadcn 实现；详见 [shadcn 示例说明](shadcn.md)。公共参数与其他页面的迁移范围见 [组件目录](component-catalog.zh-CN.md)。
+- 设置页和设备页已使用这些 primitives；聊天、Agent、组织页仍主要使用旧 `.page`、`.card`、`.button` 等类名。应用壳、侧栏、账号菜单与登出确认自 GUI 重构 F（2026-12-09）起由 `app/shell/` 与 `components/shell`、`components/avatar` 的高仿原型实现承载，只用 `--ui-*` token；这些页面随后续页面片替换。
 - token 存在两层：旧变量和新增 `--ui-*` 语义层。新 primitives 只消费 `--ui-*`；旧页面继续消费旧变量，尚未全量迁移。
-- 尺寸契约有自动化断言：不允许 980px 桌面最小宽度；聊天列宽、1359px/979px 断点、`100dvh`、安全区、滚动稳定和 reduced-motion 都有测试保护。视觉实测只覆盖了已记录的局部页面/宽度，不能外推成全页面、所有平台或真机已验收。
+- 尺寸契约有自动化断言：不允许 980px 桌面最小宽度；聊天列宽、聊天页的 1359px/979px 断点、外壳的 820px 断点、`100dvh`、安全区、滚动稳定和 reduced-motion 都有测试保护。视觉实测只覆盖了已记录的局部页面/宽度，不能外推成全页面、所有平台或真机已验收。
 - 没有真实后端、真实登录、真实历史、桌面安装包、移动正式认证或更新流程的完成证据。
 
 ### 2.2 目标标准
@@ -169,9 +169,9 @@ owner 2026-11-14 决定：GUI 的所有 API 路径都走 daemon request，由 CI
 | 类别 | token 示例 | 当前值/用途 |
 | --- | --- | --- |
 | 文本 | `--ui-ink-1` … `--ui-ink-4` | 近黑主文本、次级文本、弱提示 |
-| 表面 | `--ui-ground`、`--ui-surface`、`--ui-surface-muted` | 页面底 `#FAFBF6`、白卡片、井/轨道底 `#F2F4EA`；静止表面是平面色块，不用阴影与描边 |
+| 表面 | `--ui-ground`、`--ui-surface`、`--ui-surface-muted` | 白页面底 `#ffffff`、白卡片 `#ffffff`、井/轨道底 `#eff1ef`（深色 `#111210` / `#181917` / `#212220`）；静止表面是平面色块，不用阴影与描边。色值为 Radix olive + mauve（D8，GUI 重构 F 替换） |
 | 边框 | `--ui-border`、`--ui-border-strong` | 极淡发丝线，仅白碰白处使用 |
-| 动作 | `--ui-accent`、`--ui-accent-hover`、`--ui-accent-wash` | 近黑 `#17131F` 是唯一行动色（主按钮、选中、焦点环）；wash 为青柠浅底，只做底不做字 |
+| 动作 | `--ui-accent`、`--ui-accent-hover`、`--ui-accent-wash` | 近黑 `#211f26` 是唯一行动色（主按钮、选中、焦点环；深色下为近白 `#eeeef0`）；wash 为青柠浅底 `#eef6d6`，只做底不做字 |
 | 状态 | `--ui-info`、`--ui-positive`、`--ui-warning`、`--ui-danger` | 信息（紫蓝）、成功（深绿）、警示（橙）、危险（红，仅报错与破坏性操作） |
 | 间距 | `--ui-space-1`、`--ui-space-2`、`--ui-space-3`、`--ui-space-4`、`--ui-space-5`、`--ui-space-6`、`--ui-space-8`、`--ui-space-10`、`--ui-space-12` | 4px 基准：4/8/12/16/20/24/32/40/48px，另有 `--ui-space-16/20/24/32`（64/80/96/128px） |
 | 字号 | `--ui-text-xs` … `--ui-text-3xl` | 12/13/14/16/20/24/30px |
@@ -202,19 +202,20 @@ owner 2026-11-14 决定：GUI 的所有 API 路径都走 daemon request，由 CI
 
 ### 3.4 当前布局契约
 
-当前应用壳与聊天布局的硬约束：
+当前应用壳（GUI 重构 F，2026-12-09，`app/shell/shell.css`）与聊天布局的硬约束。带「旧页面」的行属于沿用中的旧页面内部样式，随对应页面片替换：
 
 | 项目 | 当前实现 |
 | --- | --- |
-| 应用框架 | 窗口占满视口，无外边距；`.app` 高 100dvh，只在 `.content` 内滚动 |
-| 导航（≥641px） | `.shell` 为 72px + `minmax(0, 1fr)`；侧栏是全站唯一的 ink-block（`--ui-rail`），图标栏顶部图形标 32px、中间 56px × 56px 导航项（图标在上、12px 文字在下）、底部通知与账号；641–979 与桌面同构 |
-| 内容区 | `.content` 内距 `32px 40px`（641–979 为 24px，≤640 为 16px）；`.page` 水平居中，窄档 `--ui-measure-content`（720px：设置、设备、首次设置），宽档 `--ui-measure-wide`（1080px：开始、Agent、组织、连接） |
-| 聊天布局 | 不居中不限宽，占满内容区；`280px minmax(0, 1fr) 300px`，收起信息栏后为 280px + 内容；会话列表 `--ui-ground`，对话 `--ui-surface`，无外圈圆角 |
-| 1359px | 聊天 `248px minmax(0, 1fr) 272px` |
-| 979px | 聊天会话列表 240px + 对话，信息栏在对话下方（最高 40dvh）；导航保持 72px 侧栏 |
-| 640px | 导航变为底部标签栏，顶栏为图形标 + 通知 + 账号；聊天单列、粘性输入区、底部安全区；primitives 的页头操作换行、对话框收边距、通知间距收紧 |
-| 820px | 设置/首次设置/组织表单网格收为单列 |
-| 430px | 概览卡等窄屏进一步单列 |
+| 应用框架 | 窗口占满视口，无外边距；`.app-frame` 高 100dvh，只在 `.app-main` 内滚动 |
+| 侧栏（> 820px） | `.app-frame` 为 `300px minmax(0, 1fr)`，打开对象面板时加第三列 `360px`；侧栏可收起为单列工具条（`auto`）。侧栏底为 `--ui-ground-2`，不再是 ink-block |
+| 内容区 | `.app-main` 自身无内距：带页面框架（`ShellPage`）的页面自带。仍沿用旧页面（无页面框架）由外壳补 `32px 40px`，聊天页为 0（它从未有过内距）；`.page` 水平居中，默认 `--ui-measure-content`（720px，其余旧页面），宽档 `--ui-measure-wide`（1080px：Agent、组织） |
+| 聊天布局（旧页面） | 不居中不限宽，占满内容区；`280px minmax(0, 1fr) 300px`，收起信息栏后为 280px + 内容；会话列表 `--ui-ground`，对话 `--ui-surface`，无外圈圆角 |
+| 1359px（旧页面） | 聊天 `248px minmax(0, 1fr) 272px` |
+| 979px（旧页面） | 聊天会话列表 240px + 对话，信息栏在对话下方（最高 40dvh） |
+| 820px | 外壳变单列：聊天路由不带对话时侧栏即首页并占满宽度，其余路由全屏并以「返回」回到首页；对象面板覆盖全屏，弹层变为底部抽屉（「返回对话」在桌面同名控件为「返回」）。无页面框架的旧页面内距为 `16px 16px calc(24px + 安全区)` |
+| 640px | 聊天单列、粘性输入区、底部安全区（旧页面）；primitives 的页头操作换行、对话框收边距、通知间距收紧 |
+| 820px | 设置/组织表单网格收为单列（旧页面） |
+| 430px（旧页面） | 概览卡等窄屏进一步单列 |
 
 这些数值是**当前实现与测试契约**，不是永久不可变的产品法则。变更时必须：
 
@@ -228,7 +229,7 @@ owner 2026-11-14 决定：GUI 的所有 API 路径都走 daemon request，由 CI
 - 所有新容器必须有 `min-width: 0` 或等价的收缩策略，避免网格/弹性子项把页面撑破。
 - 桌面、窄桌面、平板、手机宽度都要检查：长标题、空列表、大列表、长错误、软键盘、旋转和安全区。
 - 不得用固定最小宽度换取“桌面看起来正常”。窄宽下应重排、换行、折叠或滚动局部区域，而不是让整页横向溢出。
-- 聊天、设置、首次设置等长页面必须验证粘性/固定操作区不会遮住输入或底部按钮；移动检查 `env(safe-area-inset-bottom)`。
+- 聊天、设置等长页面必须验证粘性/固定操作区不会遮住输入或底部按钮；移动检查 `env(safe-area-inset-bottom)`。
 - 滚动容器应保持滚动位置稳定；不得因为重渲染把用户拉回顶部。聊天已有滚动位置记忆和 `overflow-anchor`/`scrollbar-gutter` 保护。
 - 视觉验收必须在真实浏览器或目标 WebView 进行；截图只能作证据，不能替代键盘、状态和真实数据检查。
 
@@ -295,7 +296,7 @@ owner 2026-11-14 决定：GUI 的所有 API 路径都走 daemon request，由 CI
 
 | 反馈类型 | 去向 | 说明 |
 | --- | --- | --- |
-| 一次性操作结果（已保存、已复制、已发送、已删除） | toast（`push-notice`） | 看完即走；警告与错误不自动消失并进入通知中心 |
+| 一次性操作结果（已保存、已复制、已发送、已删除） | toast（`push-notice`） | 看完即走；警告与错误不自动消失（本地通知中心已随 GUI 重构 F 删除，2026-12-09） |
 | 字段校验错误（密码错误、格式不对、必填） | 字段旁（`Field` 的 `error`） | 必须挨着出错的输入框；`data-inline-feedback="validation"` |
 | 进行中（正在保存、正在读取） | 触发处或内容区（按钮 loading、`LoadingState`） | `progress` |
 | 持续状态（需要连接模型服务、离线、结果未知） | 页面内（`Notice`、状态卡、空状态） | 不是某次操作的结果；`state` |
@@ -306,7 +307,7 @@ owner 2026-11-14 决定：GUI 的所有 API 路径都走 daemon request，由 CI
 | 多步流程的阶段提示（授权中、等待确认） | 流程内（`Stepper`、阶段行） | `flow` |
 | 结果未知、不得重试 | 原位且持续显示，同时可发 warning toast | 真实性优先，不能只给一个会消失的提示 |
 
-toast 的自动消失默认只适用于 info / success；错误与警告停留到用户关闭，除非通知显式带 `autoDismiss`（“不可用”通知如此，条目仍留在通知中心）。同一条结果不要既弹 toast 又留一行界面文字。
+toast 的自动消失默认只适用于 info / success；错误与警告停留到用户关闭，除非通知显式带 `autoDismiss`（“不可用”通知如此）。同一条结果不要既弹 toast 又留一行界面文字。
 确属留在页面的，在元素上标注表中的 `data-inline-feedback` reason；提示性检查 `inline-feedback` 见
 [Refactoring UI 提示性检查](refactoring-ui-advisory.zh-CN.md)，只提醒，不阻断。
 
@@ -323,7 +324,7 @@ toast 的自动消失默认只适用于 info / success；错误与警告停留�
 
 仍留在页面上的（不受本规则约束）：加载中、空状态、实际发出的请求失败、结果未知、离线、权限、校验、忙碌，以及生产启动失败页。
 
-调用方式：`useNotifyUnavailable()`（`components/notifications`，由共享 `AppShell` 挂载 provider 与 toast 宿主，首次设置框架同样挂载）。文案固定为 `${subject}暂不可用。`，tone 为 warning；toast 与其他 toast 同样时长后自动消失，条目留在通知中心，不会成为常驻 toast；技术原因或代码只作为通知中心条目的来源（`source · code`），不写进 toast 文案。
+调用方式：`useNotifyUnavailable()`（`components/notifications`，由共享 `AppShell` 挂载 provider 与 toast 宿主）。文案固定为 `${subject}暂不可用。`，tone 为 warning；toast 与其他 toast 同样时长后自动消失，不会成为常驻 toast；技术原因或代码不写进 toast 文案，只作为通知的 `source`（`source · code`）。本地通知中心已随 GUI 重构 F 删除（原型没有这个列表，铃铛显示的是 daemon 通知，由 P5 片基于 `source` 实现）；在 P5 接入之前，没有任何界面显示拒绝的原因码。
 
 门：`tests/architecture/unavailable-copy.test.ts` 扫描 `gui/src` 的字符串、模板与 JSX 文本；命中词表的文案必须登记到 `STATE`、`NOTIFICATION`（或 `ELSEWHERE`、`LOGIC_NOT_COPY`）并在 PR 中说明理由，尚待移除的登记在按功能区分块的 `PENDING_*`。vitest 门只保证清单与扫描结果一致（不漏登记、不留过期条目），不能阻止“新文案连同新条目一起加入”；清单只能缩小由 CI 的 `scripts/ci/check_gui_unavailable_copy.mjs` 对基线分支比较来强制（任一桶新增条目或计数上升即失败，仅把 `PENDING_*` 中已有的字符串改登记到永久桶是允许的；首次引入时基线没有清单，按 first seed 通过）。扫描是词法层面的，运行时拼接的字符串不在其能力范围内。
 

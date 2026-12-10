@@ -50,6 +50,43 @@ PING = {
 
 _SPECS = (ORG_CREATE_SPEC, ORG_INVITE_SPEC, ORG_JOIN_SPEC)
 
+
+def test_one_step_request_contract():
+    request = METHOD_REGISTRY.get("org.request").spec
+    assert request.mutates and request.audience == ("local-operator",)
+    assert request.result_schema == ORG_JOIN_SPEC.result_schema
+    assert set(request.params_schema["properties"]) == {"address"}
+    assert request.params_schema["additionalProperties"] is False
+    errors = {error.code: error for error in request.errors}
+    assert {"ORG_REQUESTS_CLOSED", "REQUEST_PENDING", "REQUEST_EXPIRED", "RATE_LIMITED",
+            "ORG_REQUEST_AUTHORITY_CHANGED", "ORG_REQUEST_OWNER_UNSUPPORTED", "MEMBER_CONFLICT"} <= errors.keys()
+    assert set(errors["REQUEST_PENDING"].data_schema["required"]) == {"requestId", "retryAfterMs"}
+    assert errors["RATE_LIMITED"].data_schema["required"] == ("retryAfterMs",)
+    assert request.retry == "never"
+    assert {"ORG_REQUESTS_CLOSED", "ORG_REQUEST_AUTHORITY_CHANGED", "REQUEST_PENDING", "REQUEST_EXPIRED"} <= ipc_errors.ALL_CODES
+    for code in ("RATE_LIMITED", "REQUEST_PENDING"):
+        data = {"requestId": "example"} if code == "REQUEST_PENDING" else {}
+        assert _accepts(errors[code].data_schema, {**data, "retryAfterMs": 1})
+        assert not _accepts(errors[code].data_schema, {**data, "retryAfterMs": 0})
+        assert not _accepts(errors[code].data_schema, {**data, "retryAfterMs": 1, "capability": "unexpected"})
+
+
+def test_request_policy_and_public_address_contract():
+    policy = METHOD_REGISTRY.get("org.request_policy.set").spec
+    assert policy.mutates and policy.audience == ("local-operator",)
+    assert set(policy.params_schema["required"]) == {"org", "accept"}
+    assert policy.params_schema["properties"]["accept"] == {"type": "boolean"}
+    assert set(policy.result_schema["required"]) == {"org", "accept"}
+    address = METHOD_REGISTRY.get("org.address").spec
+    assert not address.mutates and address.audience == ("local-operator",)
+    assert address.params_schema["required"] == ("org",)
+    fields = {"org", "issuer", "mailboxId", "authorityServerPublic", "address"}
+    assert set(address.result_schema["required"]) == fields
+    assert set(address.result_schema["properties"]) == fields
+    assert address.result_schema["additionalProperties"] is False
+    network = METHOD_REGISTRY.get("org.network").spec
+    assert network.result_schema["properties"]["acceptRequests"]["additionalProperties"] == {"type": "boolean"}
+
 _SPACE = {
     "spaceId": "space-mobe-dev",
     "name": "group-mobe-dev",
@@ -151,6 +188,7 @@ def test_the_three_lifecycle_methods_are_declared_and_bound_one_to_one() -> None
         "org.acl.grant",
         "org.acl.ls",
         "org.acl.revoke",
+        "org.address",
         "org.create",
         "org.delete",
         "org.execute",
@@ -163,6 +201,8 @@ def test_the_three_lifecycle_methods_are_declared_and_bound_one_to_one() -> None
         "org.publish",
         "org.remove",
         "org.repair",
+        "org.request",
+        "org.request_policy.set",
         "org.resolve",
         "org.use",
         "orgfs.checkout",
@@ -779,6 +819,12 @@ def test_the_openapi_projection_carries_the_lifecycle_examples_and_errors() -> N
         assert any(case["kind"] == "success" for case in cases)
         assert any(case["kind"] == "invalid-params" for case in cases)
         assert any(case["kind"] == "domain-error" for case in cases)
+
+    policy_cases = methods["org.request_policy.set"]["x-mobe-examples"]
+    for accept in (True, False):
+        params = {"org": "group-mobe-dev", "accept": accept}
+        assert any(case["kind"] == "success" and case["params"] == params and case["result"] == params
+                   for case in policy_cases)
 
     create_cases = methods["org.create"]["x-mobe-examples"]
     assert any(case.get("result", {}).get("published") is True

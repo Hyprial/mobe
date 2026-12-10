@@ -14,9 +14,8 @@
  *   `tailnetInitialized` / `published` / `devicePublished` / `existed`。隔离创建的
  *   两个发布标志为 null，表示未尝试发布，不能补成 true 或丢失。create 不返回 role/state/机器数：它们留 null/unknown，
  *   由随后的 org.list 刷新补齐，不按 “刚创建” 猜成 owner/active。
- * - `org.invite` 映射为现有 `InviteResult`：`command` → `joinCommand`，
- *   `expiresAt`（UTC ISO）→ 本地 hh:mm。
- *   `deepLink` / `invite` 只做形状校验，不进入视图模型。
+ * - `org.invite` 只传 `{ org }`。`command` 映射为 `joinCommand`，`expiresAt` 映射为本地 hh:mm。
+ *   `deepLink` / `invite` 只做形状校验，已退场的短链接在过渡视图类型中保持 null。
  * - `org.join` 映射为 `OrgJoinOutcome`：`connect-inviter`/`join-org`/
  *   `register-device`/`connect-members` 依次映射到现有 `JoinStep`；未声明的 kind
  *   直接报格式错误，不静默丢弃。
@@ -42,11 +41,9 @@
  * - `org.execute` 与 `org.join` 是同一 handler 的别名；GUI 只用 `org.join`，不重复
  *   暴露两个动作。
  *
- * 决策（无指定接收人的一次性邀请链接，2026-12-09）
- * - `org.invite` 只传 `{ org }`，结果不再包含 `user`/`member`/`aclMember`；
- *   校验 `org`/`spaceId`/`aclSpaceId`/`link`/`deepLink`/`command`/`invite`/`expiresAt`。
- * - `expiresAt` 严格校验 RFC3339 时间戳与真实日历日期，非法值抛 `OrgResultShapeError`；
- *   本地显示在同日给 `HH:MM`，跨到次日给 `次日 HH:MM`，其他日期给 `MM-DD HH:MM`。
+ * 决策（组织与通讯录重做，2026-12-09）
+ * - `org.create` 接受可选 `parent`，新建子组织；根组织不发送该字段。返回的摘要以
+ *   `parent` 为 `parentId`，`tailnetId` 留 null，由随后的 org.list 刷新补齐。
  */
 import type { OrgRequestClient } from './backend';
 import type {
@@ -157,7 +154,7 @@ export interface OrgRepairApplied {
 export interface OrgRequestApi {
   listOrgs(): Promise<OrgListResult>;
   fetchContext(options?: OrgFetchOptions): Promise<OrgContextSyncResult>;
-  createOrg(org: string): Promise<OrgCreateOutcome>;
+  createOrg(org: string, parent?: string): Promise<OrgCreateOutcome>;
   invite(org: string): Promise<InviteResult>;
   join(link: string): Promise<OrgJoinOutcome>;
   network(org: string): Promise<OrgNetworkResult>;
@@ -321,7 +318,7 @@ function checkSpace(value: unknown, shape: string): void {
   }
 }
 
-function createdOrg(org: string): OrgSummary {
+function createdOrg(org: string, parent: string | null): OrgSummary {
   return {
     id: org,
     name: orgNameFromId(org),
@@ -331,10 +328,12 @@ function createdOrg(org: string): OrgSummary {
     ownerLabel: null,
     authorityDevice: null,
     deviceCount: null,
+    parentId: parent,
+    tailnetId: null,
   };
 }
 
-function checkCreate(result: OrgCreateResult): OrgCreateOutcome {
+function checkCreate(result: OrgCreateResult, parent: string | null): OrgCreateOutcome {
   if (!isRecord(result) || typeof result.org !== 'string' || result.org.length === 0) {
     throw bad('org');
   }
@@ -353,7 +352,7 @@ function checkCreate(result: OrgCreateResult): OrgCreateOutcome {
     throw bad('published');
   }
   return {
-    org: createdOrg(result.org),
+    org: createdOrg(result.org, parent),
     tailnetInitialized: result.tailnetInitialized,
     published: result.published,
     devicePublished: result.devicePublished,
@@ -361,44 +360,11 @@ function checkCreate(result: OrgCreateResult): OrgCreateOutcome {
   };
 }
 
-const RFC3339_TIMESTAMP =
-  /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
-
-function sameLocalDay(left: Date, right: Date): boolean {
-  return (
-    left.getFullYear() === right.getFullYear() &&
-    left.getMonth() === right.getMonth() &&
-    left.getDate() === right.getDate()
-  );
-}
-
 function localClock(expiresAt: string): string {
-  const match = RFC3339_TIMESTAMP.exec(expiresAt);
-  if (!match) throw bad('expiresAt');
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const hour = Number(match[4]);
-  const minute = Number(match[5]);
-  const second = Number(match[6]);
-  if (hour > 23 || minute > 59 || second > 60) throw bad('expiresAt');
-  const calendar = new Date(Date.UTC(year, month - 1, day));
-  if (
-    calendar.getUTCFullYear() !== year ||
-    calendar.getUTCMonth() !== month - 1 ||
-    calendar.getUTCDate() !== day
-  ) {
-    throw bad('expiresAt');
-  }
   const when = new Date(expiresAt);
   if (Number.isNaN(when.getTime())) throw bad('expiresAt');
   const pad = (value: number) => String(value).padStart(2, '0');
-  const time = `${pad(when.getHours())}:${pad(when.getMinutes())}`;
-  const now = new Date();
-  if (sameLocalDay(when, now)) return time;
-  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  if (sameLocalDay(when, tomorrow)) return `次日 ${time}`;
-  return `${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${time}`;
+  return `${pad(when.getHours())}:${pad(when.getMinutes())}`;
 }
 
 function checkInvite(result: OrgInviteResult): InviteResult {
@@ -441,7 +407,7 @@ function checkJoin(result: OrgJoinResult): OrgJoinOutcome {
     if (!mapped) throw bad('step');
     return mapped;
   });
-  return { org: createdOrg(result.org), steps };
+  return { org: createdOrg(result.org, null), steps };
 }
 
 function checkNetwork(result: OrgNetworkResult): OrgNetworkResult {
@@ -659,8 +625,9 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
         }),
       );
     },
-    async createOrg(org) {
-      return checkCreate(await client.org.create({ org }));
+    async createOrg(org, parent) {
+      const params = parent === undefined ? { org } : { org, parent };
+      return checkCreate(await client.org.create(params), parent ?? null);
     },
     async invite(org) {
       return checkInvite(await client.org.invite({ org }));

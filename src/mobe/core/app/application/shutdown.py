@@ -504,6 +504,13 @@ class _ShutdownMixin:
         attempt(lambda: self.socket_path.unlink(missing_ok=True), "socket-file")
         attempt(lambda: (self.state_dir / "daemon.json").unlink(missing_ok=True), "daemon-json")
         self._maintenance_generation += 1
+        from mobe.core.domain.cells.kinds.org.interface import stop_org_request_mailbox_worker_for_app
+
+        mailbox_timeout = dict(_CLOSE_STEP_BUDGETS)["org-request-mailbox-worker"]
+        attempt(
+            lambda: stop_org_request_mailbox_worker_for_app(self, timeout=mailbox_timeout),
+            "org-request-mailbox-worker",
+        )
         if not self._maintenance_scheduler.shutdown(5.0):
             raise RuntimeError(
                 "maintenance callback did not stop; refusing unsafe domain teardown"

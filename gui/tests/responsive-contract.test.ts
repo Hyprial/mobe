@@ -1,3 +1,7 @@
+/*
+ * Decision record (GUI rework F, 2026-12-09): the application frame is the shell's (`app/shell/shell.css`); `app.css`
+ * keeps the page styles.
+ */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -7,6 +11,10 @@ const appCss = readFileSync(
 );
 const tokensCss = readFileSync(
   resolve(process.cwd(), 'src/styles/tokens.css'),
+  'utf8',
+);
+const shellCss = readFileSync(
+  resolve(process.cwd(), 'src/app/shell/shell.css'),
   'utf8',
 );
 
@@ -28,11 +36,10 @@ describe('responsive layout contract', () => {
     expect(tokensCss).toContain('--ui-border: var(--border);');
   });
 
-  it('keeps the app frame fixed and scrolls inside the content area', () => {
-    expect(appCss).toMatch(/\.app\s*\{[^}]*height:\s*100dvh;[^}]*overflow:\s*hidden;/s);
-    expect(appCss).toMatch(/\.shell\s*\{[^}]*height:\s*100%;/s);
-    expect(appCss).toMatch(/\.main\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/s);
-    expect(appCss).toMatch(/\.content\s*\{[^}]*overflow-y:\s*auto;/s);
+  it('keeps the app frame fixed and scrolls inside the main area', () => {
+    expect(shellCss).toMatch(/^\s*\.app-frame\s*\{[^}]*height:\s*100dvh;[^}]*min-height:\s*0;/ms);
+    expect(shellCss).toMatch(/^\s*\.app-main\s*\{[^}]*min-width:\s*0;[^}]*min-height:\s*0;[^}]*overflow:\s*auto;/ms);
+    expect(shellCss).toMatch(/grid-template-columns:\s*300px\s+minmax\(0,\s*1fr\);/);
   });
 
   it('lets chat fill the full workspace beside navigation', () => {
@@ -43,7 +50,6 @@ describe('responsive layout contract', () => {
   it('declares the prototype brand font family without claiming a bundled asset', () => {
     expect(tokensCss).toContain('--ui-font-brand: var(--font-sans);');
     expect(tokensCss).toContain('--ui-font-ui: var(--font-sans);');
-    expect(appCss).toMatch(/\.brand-mark\s*\{[^}]*width:\s*var\(--ui-space-8\);/s);
     expect(appCss).not.toContain('brand-wordmark');
     expect(appCss).toMatch(
       /\.page-title\s*\{[^}]*font-family:\s*var\(--ui-font-ui\);[^}]*font-size:\s*var\(--ui-text-3xl\);[^}]*font-weight:\s*600;/s,

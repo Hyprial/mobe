@@ -3,6 +3,11 @@
 The handler projects the same ``MethodSpec`` declarations the process froze at
 assembly time and adds only dynamic availability.  It never calls a business
 handler, reads inbox/links/PAC state, or probes by invoking a method.
+
+Decision (GUI rework C, 2026-12-08): a method bound to a ``DeclaredOnly``
+handler (``declared``) is ``unsupported`` with reason ``DECLARED_ONLY``
+before any restore or readiness check, so it never holds ``/ready`` false
+and the HTTP entry builds no route for it.
 """
 
 from __future__ import annotations
@@ -17,6 +22,7 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from .declared import DECLARED_ONLY_REASON, declared_only_names
 from .readiness import READINESS_PROBES
 
 JsonObject = dict[str, Any]
@@ -255,6 +261,8 @@ def _method_state(
         return "disabled", False, None
     if spec.owner == "daemon.onboarding" and not onboarding_host_registered(app):
         return "disabled", False, None
+    if spec.name in declared_only_names():
+        return "unsupported", False, DECLARED_ONLY_REASON
     restore_set = getattr(restore_done, "is_set", None)
     if restore_set is None or not restore_set():
         return "not-ready", False, "RESTORE_IN_PROGRESS"
