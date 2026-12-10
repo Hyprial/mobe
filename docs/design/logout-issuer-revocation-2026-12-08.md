@@ -19,7 +19,8 @@
 
 ## 凭据层（身份凭据服务）
 
-- **入口**：`IdentityCredentialService.revoke_refresh_token(home, *, issuer, client_id, transport, timeout=3.0, lock_held=False) -> str`，实现在 `core/domain/cells/kinds/user/onboarding/credentials/refresh.py`。`credentials/` 目录已到 7 个直接文件上限，所以吊销与刷新共用意图函数，不另开文件。
+- **入口**：`IdentityCredentialService.revoke_refresh_token(home, *, issuer, client_id, transport, timeout=30.0, lock_held=False) -> str`，实现在 `core/domain/cells/kinds/user/onboarding/credentials/refresh.py`。`credentials/` 目录已到 7 个直接文件上限，所以吊销与刷新共用意图函数，不另开文件。
+- **期限**（owner 裁定 2026-12-10）：`timeout` 同时约束锁等待、discovery 和 RFC 7009 POST，默认值取登录侧给一次 issuer 往返的同一期限（`_MINT_TIMEOUT_SECONDS`，即 `with_access_token` / `mint_org_join_proof` 的预算），不再另有常数。原先的 3.0 秒覆盖两个请求的合计：staging 验收的机器经出网代理实测 discovery 1.66 秒、POST 2.26 秒和 3.52 秒（空 token 的请求，端点答 400）。合计超过 3 秒，所以这条路径上的预算会耗尽；验收当次真实 logout 的回执确实是 `unreachable`，但回执不记原因，当次原因属推断。回执为 `unreachable` 时 refresh token 在服务端留到 30 天过期，离 issuer 更远的用户会落到同样的结果。调用方可以传更短的 `timeout`；`revoked` / `refused` / `unreachable` / `skipped` 的含义不变，logout 仍在任何结果下完成。
 - **端点**：discovery 的 `revocation_endpoint` 只在与 issuer 同源时采用；请求不跟随重定向（KP-273）。
 - **意图标记**：discovery 之后、POST 之前，把当前 refresh 的 SHA-256 写进既有的 `refresh-intent.json`，与刷新单飞用的是同一份文件、同一个函数。
   - 这一个标记同时挡住 CLI 刷新（`REFRESH_INTERRUPTED`）、mint（`NotLoggedIn`）和第二次吊销（`skipped`）。

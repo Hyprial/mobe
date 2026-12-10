@@ -305,13 +305,16 @@ class IdentityCredentialPort(Protocol):
         issuer: str,
         client_id: str,
         transport: HttpTransport,
-        timeout: float = 3.0,
+        timeout: float = 30.0,
         lock_held: bool = False,
     ) -> str:
         """Revoke this home's refresh token at the issuer, at most once.
 
         Answers ``revoked``, ``refused``, ``unreachable`` or ``skipped`` and
         never raises for an issuer outcome; logout continues whatever it is.
+        ``timeout`` bounds the lock wait and both issuer requests (discovery
+        and the RFC 7009 POST) together; its default is the issuer round-trip
+        deadline the login side grants, so a distant issuer is still revoked.
         """
         ...
 
