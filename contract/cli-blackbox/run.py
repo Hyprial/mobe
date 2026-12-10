@@ -429,6 +429,21 @@ def build_checks(runner: Runner, include_live: bool) -> list[Check]:
             "daemon upgrade status.autoUpgradeEnabled must be boolean (on by default "
             "for script installs, always off for developer installs)",
         )
+        kind = value.get("installKind")
+        require(kind in {"script", "developer-index", "developer-vcs", "developer-local"},
+                "upgrade status must identify the installation")
+        for key in ("currentVersion", "availableVersion"):
+            require(key in value and (value[key] is None or isinstance(value[key], str)),
+                    f"upgrade status.{key} must be present and either a string or null")
+        require("pendingRestart" in value and "pendingRestartState" in value,
+                "upgrade status must report pending restart and its state")
+        if kind == "script":
+            require(value.get("track") in {"stable", "nightly", "internal"},
+                    "a script install must report its track")
+        else:
+            require("track" in value and value["track"] is None and value["availableVersion"] is None
+                    and value["autoUpgradeEnabled"] is False,
+                    "developer installs must report no track, no offered version and a disabled timer")
         schedule = value.get("schedule")
         require(
             isinstance(schedule, list) and len(schedule) == 2,
