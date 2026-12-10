@@ -33,6 +33,9 @@ All notable changes to mobe are documented here.
 - 签发方撤销当前 user-key 后，`mobe login` 不再一直停在未绑定、本地 key 仍记为 `bound`：challenge 因吊销失败时改为查询一次绑定，确认绑定已不存在后保存签发方的撤销文档并把当前 key 记为已退役，下一次登录换新 key 重新绑定；查询失败或仍有绑定时照旧报告原错误（#596）。
 - GUI 会话 host 读取 daemon 方法目录时，显式的 `timeoutSeconds: null` 不再被当作未声明而沿用默认期限，改为以 `UPSTREAM_CONTRACT_MISMATCH` 拒绝；字段缺失仍用默认期限，给出的值须为 1–120 的整数（#594）。
 - 脚本安装（install.sh / install.ps1）不再被当作本地安装源而报 `UPGRADE_LOCAL_SOURCE`（#595，KP-426）：手动升级与定时升级沿用安装时选定的轨道，从该轨道的 `SHA256SUMS` 选出本平台唯一的 wheel，校验 SHA-256 后交给 uv 安装并原子更新安装回执；`mobe config set updateTrack` 可切换轨道，向低版本切轨需显式 `--allow-downgrade`；定时升级默认开启，安装后在没有打开的 turn 与排队消息时才自动重启（交互式 Claude 成员的进行中回合不在判断内，见 KP-427）；已安装但尚未切到新版时，`mobe daemon upgrade status` 给出 `restartRequired: true` 与 `restartHint: "mobe daemon restart"`，新 daemon 启动后核对自身版本再清除该标记。开发者安装（PyPI 索引、git、本地 checkout 或 wheel）由自己的包管理器升级，`mobe daemon upgrade` 只返回提示（KP-253）。
+- systemd 用户 unit 的 `StandardOutput=` / `StandardError=` 不再给 `append:` 路径加引号：此前 systemd 把引号当作路径的一部分，报 `path is not absolute` 并丢弃这两项设置，daemon 的 stdout/stderr 日志文件从未生成；现在路径原样写出、`%` 写作 `%%`，含换行、非 UTF-8 文本或首尾空白的路径在写入 unit 前即被拒绝（#600）。
+- `org.request` 不再受写死的 5 秒期限限制：此前 issuer discovery、token 请求与信箱 POST 共用 5 秒，issuer 较慢时报 `SERVICE_UNAVAILABLE` 或要求重新登录；现在从请求进入 daemon 起按方法声明的 60 秒期限减 3 秒余量（共 57 秒）统一计时，各步骤上限为 `derive-key` 5 秒、`mailbox-post` 20 秒、`mailbox-read` 20 秒、`open-reply` 5 秒，可用 `MOBE_ORG_REQUEST_<STEP>_SECONDS` 覆盖；失败时 `SERVICE_UNAVAILABLE` 附带 `{phase, reason}` 并记一条 `org.request.failed` 告警；同一登录会话复用 discovery 结果与访问令牌（#602）。
+- 确认删除组织后不再以 `BAD_REQUEST "Invalid membership command."` 失败：membership 通道补登 `tailnet-shutdown` 与 `tailnet-forget`，此前组织已标记删除，但 tailnet 未关闭也未遗忘（#602）。
 
 ### Removed
 
@@ -45,6 +48,7 @@ All notable changes to mobe are documented here.
 - 已退役的 10 个旧请求方法（#589）现在返回 `METHOD_NOT_FOUND`，调用方改用替代方法（例如 `message.history` 改用 `conversations.history`，`org.execute` 改用 `org.join`）。
 - 0.5.5.6 及更早版本的脚本安装用户，需要按原轨道（`MOBE_TRACK`）重跑一次安装脚本；之后手动升级与定时升级才会沿用该轨道（#595）。
 - 没有 systemd 用户管理器或 launchd 的环境（容器、未启用 systemd 的 WSL）里，定时升级只安装新版本、不会自动重启（KP-429）：`mobe daemon upgrade status` 显示 `restartRequired: true` 时先试 `mobe daemon restart`；若它也因缺少服务管理器而失败，请在空闲时依次执行 `mobe daemon stop`、`mobe daemon start`，并以 daemon 自报的版本确认升级完成。
+- 已装旧版 systemd 用户 unit 的 Linux 用户（包括已装 0.5.5.7 nightly 的用户），升级后 unit 不会自动重写，daemon 日志文件仍不生成；请运行 `mobe doctor --fix`（或 `mobe init`）重写 unit（#600）。
 
 ## [0.5.5.6] - 2026-12-10
 
