@@ -145,6 +145,7 @@ _METHOD = {
         "idempotency": _IDEMPOTENCY,
         "preview": _PREVIEW,
         "previewOf": {"type": "string"},
+        "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 120},
         "phaseCaller": {
             "type": "object",
             "properties": {

@@ -33816,6 +33816,11 @@
           "terminalStates"
          ],
          "type": "object"
+        },
+        "timeoutSeconds": {
+         "maximum": 120,
+         "minimum": 1,
+         "type": "integer"
         }
        },
        "required": [
@@ -44408,7 +44413,8 @@
     ],
     "type": "object"
    },
-   "retry": "never"
+   "retry": "never",
+   "timeoutSeconds": 60
   },
   {
    "audience": [

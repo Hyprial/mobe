@@ -84,6 +84,7 @@ class SessionMethod:
     mutates: bool
     callable: bool
     state: str
+    timeout_seconds: int | None = None
 
 
 @dataclass(frozen=True)

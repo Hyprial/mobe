@@ -19,6 +19,7 @@ from types import ModuleType
 
 from mobe.core.edge.api.request_http.catalog import (
     DECLARATION_FIELDS,
+    OPTIONAL_DECLARATION_FIELDS,
     declaration_digest,
     declaration_document,
 )
@@ -86,7 +87,7 @@ def test_generator_keeps_exactly_the_digest_fields() -> None:
     generator = _generator()
 
     assert generator.DECLARATION_FIELDS == DECLARATION_FIELDS
-    assert generator.PRESENCE_FIELDS == ("preview", "previewOf")
+    assert generator.PRESENCE_FIELDS == OPTIONAL_DECLARATION_FIELDS == ("preview", "previewOf", "timeoutSeconds")
 
 
 def test_callers_get_independent_copies() -> None:

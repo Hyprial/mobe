@@ -26,6 +26,7 @@ for (const entry of httpMethods) {
     operationId: entry.name,
     'x-mobe-mutates': entry.mutates,
     'x-mobe-retry': entry.retry,
+    'x-mobe-timeout-seconds': entry.timeoutSeconds,
     'x-mobe-http-binding': entry.httpBinding,
     'x-mobe-errors': entry.errors,
     // HTTP-exposed methods use the listener projection (host-injected fields

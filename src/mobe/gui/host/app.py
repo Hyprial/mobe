@@ -52,7 +52,7 @@ import httpx
 
 from mobe.kernel import ipc_errors
 
-from .config import AuthorityUnavailable, AuthorityView, HostConfig
+from .config import DECLARED_DEADLINE_MARGIN_SECONDS, AuthorityUnavailable, AuthorityView, HostConfig
 from .envelope import (
     MAX_REQUEST_BYTES,
     MAX_SESSION_BYTES,
@@ -684,6 +684,9 @@ class HostApp:
                 pinned_digest=session.catalog_digest,
                 expected_method=name,
                 fallback_request_id=request_id,
+                timeout=None
+                if metadata.timeout_seconds is None
+                else metadata.timeout_seconds + DECLARED_DEADLINE_MARGIN_SECONDS,
             )
             assert_current(write)
             return relay_reply(result.status, result.headers, result.body)

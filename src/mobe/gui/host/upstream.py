@@ -34,6 +34,10 @@
 #   probe, for the developer schema route. The browser gets a projection of it
 #   (project_schema), never the upstream bytes: only the paths the session host
 #   itself serves, and no statement about a credential the browser never holds.
+# - Declared call deadline (2026-12-10): a catalog method may carry
+#   `timeoutSeconds` (an integer in 1..120, anything else is a catalog mismatch);
+#   the caller passes the relay timeout for it, and without one the relay keeps
+#   `upstream_request_seconds`.
 """Upstream probe for the daemon and Contract Mock drivers, and the byte relay."""
 
 from __future__ import annotations
@@ -226,6 +230,7 @@ class UpstreamClient:
         pinned_digest: str,
         expected_method: str | None,
         fallback_request_id: str | None,
+        timeout: float | None = None,
     ) -> RelayResult:
         """Send one request upstream once and return its bytes with rebuilt headers."""
         uncertain = "unknown" if write else "not-dispatched"
@@ -246,7 +251,7 @@ class UpstreamClient:
                 f"{config.endpoint}{path}",
                 headers=headers,
                 content=body,
-                timeout=config.upstream_request_seconds,
+                timeout=config.upstream_request_seconds if timeout is None else timeout,
             ) as response:
                 if 300 <= response.status_code < 400:
                     raise httpx.TooManyRedirects("redirect refused", request=response.request)
@@ -484,5 +489,8 @@ def _catalog_methods(raw: Any) -> tuple[SessionMethod, ...]:
             or _text(method.get("state")) is None
         ):
             raise _mismatch("a daemon catalog method is incomplete")
-        methods.append(SessionMethod(method["name"], method["mutates"], method["callable"], method["state"]))
+        deadline = method.get("timeoutSeconds")
+        if deadline is not None and (type(deadline) is not int or not 1 <= deadline <= 120):
+            raise _mismatch("a daemon catalog method declares an invalid timeoutSeconds")
+        methods.append(SessionMethod(method["name"], method["mutates"], method["callable"], method["state"], deadline))
     return tuple(methods)
