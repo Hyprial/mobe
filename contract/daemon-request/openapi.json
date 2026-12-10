@@ -67394,6 +67394,36 @@
                         "code": {
                           "const": "SERVICE_UNAVAILABLE"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "phase": {
+                              "enum": [
+                                "budget",
+                                "derive-key",
+                                "discovery",
+                                "token",
+                                "mailbox-post",
+                                "mailbox-read",
+                                "open-reply"
+                              ],
+                              "type": "string"
+                            },
+                            "reason": {
+                              "enum": [
+                                "timeout",
+                                "refused",
+                                "invalid"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -149437,8 +149467,37 @@
         },
         {
           "code": "SERVICE_UNAVAILABLE",
-          "dataSchema": null,
-          "description": "the mailbox service is unavailable"
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "phase": {
+                "enum": [
+                  "budget",
+                  "derive-key",
+                  "discovery",
+                  "token",
+                  "mailbox-post",
+                  "mailbox-read",
+                  "open-reply"
+                ],
+                "type": "string"
+              },
+              "reason": {
+                "enum": [
+                  "timeout",
+                  "refused",
+                  "invalid"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "phase",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "a step of the membership request ran out of time or was refused; phase budget with reason invalid means a configured step limit is unusable and nothing was sent"
         },
         {
           "code": "RATE_LIMITED",

@@ -4,6 +4,14 @@ Redeem includes two Go control exchanges. Late replies remain correlated and
 are aged out by the shared response demultiplexer, never misattributed.
 Transport diagnostics follow contract/sidecar-tailcat: byte counts include at
 most one overflow-detection byte beyond the control frame maximum, not content.
+
+Decision (2026-12-10): ``tailnet-shutdown`` and ``tailnet-forget`` join the
+operation table. Both were budgeted in ``MEMBERSHIP_BUDGETS``, documented in
+``contract/tailcat-admission`` and implemented by the sidecar, but only the
+test double answered them, so a confirmed ``org delete`` marked the org
+deleted and then failed with ``BAD_REQUEST`` before the tailnet closed.
+Composite totals (``join``, ``join-cli``, ``join-ipc``) name no sidecar
+operation and stay out.
 """
 from __future__ import annotations
 
@@ -23,7 +31,7 @@ from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, membershi
 OPERATIONS = frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
     "membership-status", "invite-create", "invite-redeem", "authority-repin", "org-admission-fetch",
-    "org-leave-notice",
+    "org-leave-notice", "tailnet-shutdown", "tailnet-forget",
 })
 CAPABILITIES = frozenset({"tailnet-membership-v1", "tailnet-control-v1", "unix-inbound-v1"})
 CONTROL_FRAME_MAX_BYTES = 1 << 20

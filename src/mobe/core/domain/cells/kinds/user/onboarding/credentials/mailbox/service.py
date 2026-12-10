@@ -18,6 +18,11 @@ Decisions recorded here instead of inline:
 * User-plane calls (``create_mailbox``, ``post_request``, ``read_request``) use
   only credential-layer ``mobe`` access tokens with pre/post ``generation`` and
   ``uid`` rechecks, and retry once with a forced refresh on HTTP 401.
+* Cause (2026-12-10): a user-plane request that fails carries the step it was
+  in (``discovery``, ``token`` from the credential layer, ``mailbox`` from
+  here), so the caller can report which issuer request ran out or was
+  refused.  The step is a closed word; nothing from the request or the
+  answer is kept.
 * Authority-plane calls (``list_requests``, ``reply_request``,
   ``close_mailbox``) use only the independent authority-private capability
   loaded from ``capability.py`` and never touch user login tokens.
@@ -177,12 +182,15 @@ class OrgRequestMailboxService:
                 session, remaining=remaining, force_refresh=(attempt == 1)
             )
             recheck_bound_session(self._home, session)
-            status, payload, headers = self._client.send_json(
-                issuer=session.issuer,
-                request=request,
-                auth_header=("Authorization", f"Bearer {token}"),
-                timeout=remaining(),
-            )
+            try:
+                status, payload, headers = self._client.send_json(
+                    issuer=session.issuer,
+                    request=request,
+                    auth_header=("Authorization", f"Bearer {token}"),
+                    timeout=remaining(),
+                )
+            except MailboxError as failure:
+                raise failure.at("mailbox") from None
             recheck_bound_session(self._home, session)
             wire_error = (
                 payload.get("error")

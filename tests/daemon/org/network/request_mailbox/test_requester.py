@@ -32,9 +32,8 @@ class Mailbox:
 
 def rig(home, mailbox, **changes):
     options = dict(home=home, mailbox=mailbox, principal=lambda: ('https://issuer.example.invalid', 'test-sub', 'alice', 1),
-                   derive_key=lambda pin: KEY, open_reply=lambda **params: {}, join=lambda link: {})
+                   derive_key=lambda pin, **allowance: KEY, open_reply=lambda **params: {}, join=lambda link: {})
     return requester.MailboxRequester(**(options | changes))
-
 
 def test_offline_request_resumes_after_process_restart(tmp_path, monkeypatch):
     monkeypatch.setattr(requester.time, 'time', lambda: 2000000000.0)

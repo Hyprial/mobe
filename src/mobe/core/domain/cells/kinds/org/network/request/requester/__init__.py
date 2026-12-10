@@ -9,6 +9,21 @@
 #   query starts a new request, as with every other ended resume record.
 # - Background join with a "joining" phase and rebuilding the pooled transport
 #   client after a peer restart are separate follow-ups for after 0.5.6.
+# - Time budget (2026-12-10, org.request time budget): every external step
+#   (derive key, mailbox post, mailbox read, open reply) is given
+#   min(its cap, what remains of the call) instead of a written-down 5 s.  The
+#   call's total is the declared org.request deadline minus a margin; budget.py
+#   holds the caps, the margin and the override rule.  The clock starts when the
+#   request enters the daemon, which is why the budget is passed in; a caller
+#   that passes none gives every step its cap, as the unit tests do.
+# - Cause (same rulings): a step that runs out or is refused is answered as
+#   SERVICE_UNAVAILABLE with {phase, reason}.  phase is the issuer request
+#   that failed when the credential layer names one (discovery, token), else
+#   the step that was running; reason is timeout or refused.  The same two
+#   words are logged once as org.request.failed.  The log carries no token,
+#   ciphertext, address or issuer, and the answer carries nothing else.
+# - A rate limit, a closed or expired request and an ended login keep their own
+#   codes: they are answers, not failures, and the caller acts on the code.
 """Resume an authenticated mailbox request and redeem its device-bound reply locally."""
 
 from __future__ import annotations
@@ -21,11 +36,18 @@ import secrets
 import time
 from typing import Any
 
-from mobe.identity import MailboxClosedError, MailboxNotFound, MailboxRateLimited, decode_invite
+from mobe.identity import (
+    MailboxClosedError, MailboxError, MailboxNotFound, MailboxRateLimited, MailboxUnavailable, decode_invite,
+)
 from mobe.kernel import DaemonRequestError, fsync_directory, ipc_errors
 
 from ..address import OrgAddress, decode_address, validate_nodekey
 from ..store import _digest, _read_json, _root, _write_json, mailbox_space_lock
+from .budget import (
+    SIDECAR_TIMEOUT, CallBudget, call_budget_seconds, phase_data, step_allowance, step_caps,
+)
+
+__all__ = ["CallBudget", "MailboxRequester", "call_budget_seconds", "step_caps"]
 
 
 _REJECTIONS = frozenset({ipc_errors.ORG_REQUESTS_CLOSED, ipc_errors.REQUEST_EXPIRED, "MEMBER_CONFLICT", "MEMBER_UNKNOWN",
@@ -37,6 +59,8 @@ _PORT_ERRORS = {
     "MAILBOX_BOX_EXPIRED": ipc_errors.REQUEST_EXPIRED, "MAILBOX_BOX_INVALID": ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED,
     "INVITE_EXPIRED": ipc_errors.REQUEST_EXPIRED, "INVITE_INVALID": ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED,
 }
+_TIMEOUT_TOLERANCE_S = 0.05
+_TIMEOUT_DETAILS = frozenset({"timeout", "identity-busy"})
 
 
 def _error(code: str, data: dict | None = None) -> DaemonRequestError:
@@ -53,14 +77,91 @@ def _remove(path: Path) -> None:
     fsync_directory(path.parent)
 
 
+def _ran_out(error: BaseException, spent: float, allowance: float) -> bool:
+    """Whether a step ran out of time: it used its allowance, or the layer below said so.
+
+    Neither signal alone is enough.  The credential layer reports a timed-out
+    discovery as ``issuer-unreachable``, so only the elapsed time tells that
+    one; a fake or a fast transport can time out long before the allowance.
+    """
+
+    timed_out = isinstance(error, TimeoutError) or (
+        isinstance(error, MailboxError) and error.detail in _TIMEOUT_DETAILS
+    )
+    return spent >= allowance - _TIMEOUT_TOLERANCE_S or timed_out or getattr(error, "code", None) == SIDECAR_TIMEOUT
+
+
+def _step_failure(step: str, error: BaseException, spent: float, allowance: float) -> DaemonRequestError:
+    """The caller-visible cause of one failed external step: two closed words and nothing else.
+
+    The credential layer names the issuer request that failed (discovery,
+    token); its ``mailbox`` is the step that was running, so the caller sees
+    whether the post or the read failed.
+    """
+
+    phase = getattr(error, "step", None)
+    return _error(ipc_errors.SERVICE_UNAVAILABLE, phase_data(
+        step if phase in (None, "mailbox") else phase, "timeout" if _ran_out(error, spent, allowance) else "refused"))
+
+
 @dataclass(slots=True)
 class MailboxRequester:
     home: Path
     mailbox: Any
     principal: Callable[[], tuple[str, str, str, int]]
-    derive_key: Callable[[str], str]
+    derive_key: Callable[..., str]
     open_reply: Callable[..., dict]
     join: Callable[[str], dict]
+    budget: CallBudget | None = None
+    log: Callable[..., None] | None = None
+
+    def _allowance(self, step: str) -> float:
+        """Seconds this step may take now; a step with nothing left is reported as run out."""
+
+        return step_allowance(step, self.budget)
+
+    def _run(self, step: str, action: Callable[..., Any], *arguments: Any, **keywords: Any) -> Any:
+        """Run one external step under its own allowance and report the step that failed.
+
+        Every mailbox error except ``MailboxUnavailable`` is an answer the
+        caller acts on by its code (ended login, changed identity, rate limit,
+        closed or expired request), so it passes to the mapping in ``request``.
+        An unavailable mailbox, a bare error from the sidecar adapter and any
+        other failure are this step's failure and are logged once.
+        """
+
+        allowance = self._allowance(step)
+        started = time.monotonic()
+        try:
+            return action(*arguments, **keywords, timeout=allowance)
+        except DaemonRequestError as error:
+            if error.data is not None:
+                raise
+            failure = _step_failure(step, error, time.monotonic() - started, allowance)
+        except MailboxError as error:
+            if not isinstance(error, MailboxUnavailable):
+                self._report_timeout_that_ended_the_login(step, error, time.monotonic() - started, allowance)
+                raise
+            failure = _step_failure(step, error, time.monotonic() - started, allowance)
+        except Exception as error:
+            failure = _step_failure(step, error, time.monotonic() - started, allowance)
+        if self.log is not None:
+            self.log("warn", "org", "org.request.failed", **failure.data)
+        raise failure from None
+
+    def _report_timeout_that_ended_the_login(self, step, error, spent, allowance) -> None:
+        """Log a token request that ran out and left the login unusable.
+
+        The caller is answered ``IDENTITY_UNBOUND``, which is the action it
+        must take: the refresh token may have been rotated and is never
+        replayed.  That answer has no data, so the cause is only logged here.
+        """
+
+        if self.log is None or not _ran_out(error, spent, allowance):
+            return
+        phase = getattr(error, "step", None)
+        self.log("warn", "org", "org.request.failed",
+                 **phase_data(step if phase in (None, "mailbox") else phase, "timeout"))
 
     def request(self, text: str) -> dict:
         try:
@@ -73,7 +174,7 @@ class MailboxRequester:
                 raise _error(ipc_errors.IDENTITY_UNBOUND)
             if address.issuer != identity[0]:
                 raise _error(ipc_errors.IDENTITY_CONFLICT)
-            key = validate_nodekey(self.derive_key(address.authority_server_public))
+            key = validate_nodekey(self._run("derive-key", self.derive_key, address.authority_server_public))
             local_id = _digest(address.issuer, identity[1], address.mailbox_id, address.org,
                                address.authority_server_public, key)
             path = _root(self.home) / "outgoing" / (local_id + ".json")
@@ -105,8 +206,8 @@ class MailboxRequester:
             state = {"nonce": secrets.token_urlsafe(16)}
             _write_json(path, state)
         if "requestId" not in state:
-            receipt = self.mailbox.post_request(address.mailbox_id, device_public_key=key,
-                                                nonce=state["nonce"], timeout=5.0)
+            receipt = self._run("mailbox-post", self.mailbox.post_request, address.mailbox_id,
+                                device_public_key=key, nonce=state["nonce"])
             self._check_identity(identity)
             if receipt.mailbox_id != address.mailbox_id or not receipt.request_id:
                 raise _error(ipc_errors.SERVICE_UNAVAILABLE)
@@ -121,7 +222,8 @@ class MailboxRequester:
             state.update(nextPollAtMs=now_ms + interval, pollIntervalMs=interval)
             _write_json(path, state)
             try:
-                view = self.mailbox.read_request(address.mailbox_id, state["requestId"], timeout=5.0)
+                view = self._run("mailbox-read", self.mailbox.read_request, address.mailbox_id,
+                                 state["requestId"])
             except (MailboxClosedError, MailboxNotFound) as error:
                 self._check_identity(identity)
                 _remove(path)
@@ -159,9 +261,11 @@ class MailboxRequester:
             _write_json(path, state)
         self._check_identity(identity)
         try:
-            opened = self.open_reply(authority_server_public=address.authority_server_public,
-                                     binding={"requestId": state["requestId"], "mailboxId": address.mailbox_id,
-                                              "org": address.org, "uid": identity[1]}, ciphertext=state["reply"], timeout=5.0)
+            opened = self._run("open-reply", self.open_reply,
+                               authority_server_public=address.authority_server_public,
+                               binding={"requestId": state["requestId"], "mailboxId": address.mailbox_id,
+                                        "org": address.org, "uid": identity[1]},
+                               ciphertext=state["reply"])
             payload = opened["payload"]
             link = decode_invite(payload)
             if link.org != address.org or link.tailnet["authority"]["serverPublic"] != address.authority_server_public:
@@ -174,6 +278,8 @@ class MailboxRequester:
                 raise _error(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED)
             self._check_identity(identity)
             result = self.join(payload)
+        except DaemonRequestError:
+            raise
         except Exception as error:
             if getattr(error, "code", None) in {"MAILBOX_BOX_EXPIRED", "INVITE_EXPIRED", ipc_errors.REQUEST_EXPIRED}:
                 _remove(path)
