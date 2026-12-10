@@ -139,4 +139,4 @@ D 用 #586 的实际代码（最终 merge `fd4ecb3`）覆盖两台环境复测�
 - 另一台 ctyun：整个过程中保持 `bound`，key `ed25519:6e3aef60b43ba3a46ffb4cf416131ec0`。
 - 过期：`ensure_login_binding(now=...)` + 真实 staging token：revocation/binding `exp+1` → unbound、本地 key 不 retire、不写 state；随后真实 now 重新绑定 → bound。真实时钟下 daemon 自动刷新触发频率未测，不冒充 PASS。
 - 备注：d6 首轮复测第二次登录仍 unbound；换全新 d7 后按上述步骤 PASS，d6 未复现，按探测/凭证序列差异记录，不判产品失败。
-
+- 独立 D 验收记录 PR：#597（base `dev`，`test/user-key-e2e`，head `5df1ff1f`；只放证据与复跑步骤，不含凭据）。
