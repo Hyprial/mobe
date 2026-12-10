@@ -12,7 +12,8 @@
  *   log. An `inFlight` ref blocks a second submit before React re-renders the busy button.
  * - The daemon reports join steps only after `org.join` returns; while the request is in flight every step is
  *   pending. A known failure marks the last reported step failed with the `JOIN_FAILURES` reason and next step;
- *   an unknown result shows no step and offers no retry. A create that did not publish is a failure.
+ *   an unknown result hides the steps. Only the address-request flow offers an explicit same-address recheck.
+ *   A create that did not publish is a failure.
  * - After a success the dialog toasts, writes the new id, closes and opens the organisation's page. If the
  *   dialog was closed meanwhile, only the toast is shown: nothing navigates under the user.
  */
@@ -141,6 +142,10 @@ export interface OrgDialogOutcome {
   readonly next?: string;
 }
 
+type RequestContinuation =
+  | { readonly kind: 'pending'; readonly address: string; readonly until: number; readonly requestId?: string }
+  | { readonly kind: 'unknown'; readonly address: string; readonly text: string };
+
 export interface OrgDialogController {
   readonly modes: readonly OrgDialogMode[];
   readonly mode: OrgDialogMode;
@@ -150,6 +155,7 @@ export interface OrgDialogController {
   readonly progress: JoinProgress | null;
   readonly outcome: OrgDialogOutcome | null;
   readonly pending: { readonly remaining: number; readonly requestId?: string } | null;
+  readonly requestUnknown: boolean;
   readonly cooldown: number;
   readonly joined: OrgSummary | null;
   readonly onMode: (mode: OrgDialogMode) => void;
@@ -169,7 +175,9 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<JoinProgress | null>(null);
   const [outcome, setOutcome] = useState<OrgDialogOutcome | null>(null);
-  const [pending, setPending] = useState<{ address: string; until: number; requestId?: string } | null>(null);
+  const [continuation, setContinuation] = useState<RequestContinuation | null>(null);
+  const pending = continuation?.kind === 'pending' ? continuation : null;
+  const unknownRequest = mode === 'request' && continuation?.kind === 'unknown' ? continuation : null;
   const [rateLimitUntil, setRateLimitUntil] = useState<number | null>(null);
   const [joined, setJoined] = useState<OrgSummary | null>(null);
   const pendingRemaining = useCountdown(pending?.until ?? null);
@@ -250,10 +258,11 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     inFlight.current = true;
     setBusy(true);
     setOutcome(null);
-    setPending(null);
+    setContinuation(null);
     setProgress({ kind: 'pending' });
+    const trimmedAddress = address.trim();
     try {
-      const result = await requestJoin(address.trim(), (step) => {
+      const result = await requestJoin(trimmedAddress, (step) => {
         if (alive.current) setProgress({ kind: 'running', step });
       });
       if (!alive.current) return;
@@ -267,11 +276,13 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
       if (result.kind === 'unavailable') return;
       if (result.kind === 'failed') {
         if (result.unknown) {
-          setOutcome({ tone: 'unknown', text: result.message });
+          setContinuation({ kind: 'unknown', address: trimmedAddress, text: result.message });
           return;
         }
         if (result.code === 'REQUEST_PENDING') {
-          setPending({ address: address.trim(), until: Date.now() + (result.retryAfterMs ?? 5000), requestId: result.requestId });
+          setContinuation({
+            kind: 'pending', address: trimmedAddress, until: Date.now() + (result.retryAfterMs ?? 5000), requestId: result.requestId,
+          });
           return;
         }
         if (result.code === 'RATE_LIMITED') {
@@ -285,7 +296,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     } catch {
       if (alive.current) {
         setProgress(null);
-        setOutcome({ tone: 'unknown', text: ORG_COPY.requestUnknown });
+        setContinuation({ kind: 'unknown', address: trimmedAddress, text: ORG_COPY.requestUnknown });
       }
     } finally {
       inFlight.current = false;
@@ -296,7 +307,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
   const onSubmit = () => {
     if (inFlight.current) return;
     if (mode === 'request') {
-      void submitRequest(draft);
+      if (!unknownRequest) void submitRequest(draft);
       return;
     }
     const invalid = mode === 'create' ? validateOrgName(draft) : validateInviteLink(draft);
@@ -317,14 +328,15 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     fieldError,
     busy,
     progress,
-    outcome,
+    outcome: unknownRequest ? { tone: 'unknown', text: unknownRequest.text } : outcome,
     pending: mode === 'request' && pending ? { remaining: pendingRemaining, requestId: pending.requestId } : null,
+    requestUnknown: unknownRequest !== null,
     cooldown: mode === 'request' ? cooldown : 0,
     joined,
     onMode: (next) => {
       if (busy || joined || next === mode) return;
       setChosen(next);
-      setDraft(next === 'request' ? pending?.address ?? '' : '');
+      setDraft(next === 'request' ? continuation?.address ?? '' : '');
       setFieldError(null);
       setOutcome(null);
       setProgress(null);
@@ -332,11 +344,11 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     onDraft: (text) => {
       setDraft(text);
       setFieldError(null);
-      if (mode === 'request' && pending && text.trim() !== pending.address) setPending(null);
+      if (mode === 'request' && continuation && text.trim() !== continuation.address) setContinuation(null);
     },
     onSubmit,
     onRecheck: () => {
-      if (pending) void submitRequest(pending.address);
+      if (mode === 'request' && continuation) void submitRequest(continuation.address);
     },
     onClose: () => {
       if (joined) finish(joined, '已加入组织');

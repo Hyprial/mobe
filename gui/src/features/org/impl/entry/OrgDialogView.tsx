@@ -6,8 +6,8 @@
  * - The create field's placeholder follows the name rule (lower case); the join field shows the real invite
  *   forms without a scheme (the request-path gate forbids URL literals in `gui/src`). Field errors are shown in
  *   place and the submit button stays pressable.
- * - Join progress shows the four `ORG_COPY.joinSteps`; an unknown result hides the progress and shows only the
- *   unknown-result text, a known failure shows its reason and next step.
+ * - Join progress shows the four `ORG_COPY.joinSteps`. An unknown result hides the progress. The address-request
+ *   flow offers an explicit recheck; a known failure shows its reason and next step.
  */
 import { useId } from 'react';
 import {
@@ -40,7 +40,7 @@ function joinSteps(progress: OrgDialogController['progress']): readonly StepDefi
 }
 
 export function OrgDialogView({ controller }: { readonly controller: OrgDialogController }) {
-  const { modes, mode, draft, fieldError, busy, progress, outcome, pending, cooldown, joined,
+  const { modes, mode, draft, fieldError, busy, progress, outcome, pending, requestUnknown, cooldown, joined,
     onMode, onDraft, onSubmit, onRecheck, onClose } = controller;
   const fieldId = useId();
   if (modes.length === 0) return null;
@@ -91,34 +91,38 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
         </Field>
         {joined ? (
           <Button type="button" variant="primary" onClick={onClose}>完成</Button>
-        ) : (
+        ) : !requestUnknown ? (
           <Button type="submit" variant="primary" loading={busy} disabled={waiting || cooldown > 0}>
             {submitLabel}
           </Button>
-        )}
+        ) : null}
       </form>
       {!create && progress ? (
         <Stepper steps={joinSteps(progress)} currentId={current} ariaLabel="加入进度" />
       ) : null}
       {joined ? <Notice tone="positive" role="status">{ORG_COPY.joined(joined.name)}</Notice> : null}
-      {pending ? (
-        <div className="org-dialog__pending">
-          <Notice tone="warning" role="status" title={ORG_COPY.requestPendingTitle}>
-            {waiting ? `请等待 ${Math.ceil(pending.remaining / 1000)} 秒后再查询。` : '现在可以再次查询。'}
-            {pending.requestId ? <p>申请编号：{pending.requestId}</p> : null}
-          </Notice>
-          <Button type="button" variant="secondary" disabled={waiting || busy} onClick={onRecheck}>
-            {ORG_COPY.resumeRequest}
-          </Button>
+      {pending || outcome ? (
+        <div className={pending || requestUnknown ? 'org-dialog__pending' : undefined}>
+          {pending ? (
+            <Notice tone="warning" role="status" title={ORG_COPY.requestPendingTitle}>
+              {waiting ? `请等待 ${Math.ceil(pending.remaining / 1000)} 秒后再查询。` : '现在可以再次查询。'}
+              {pending.requestId ? <p>申请编号：{pending.requestId}</p> : null}
+            </Notice>
+          ) : null}
+          {outcome ? (
+            <Notice tone={outcome.tone === 'unknown' ? 'warning' : 'danger'} role={requestUnknown ? 'status' : 'alert'}>
+              <span className="org-dialog__reason">{outcome.text}</span>
+              {cooldown > 0 ? (
+                <span className="org-dialog__next">请等待 {Math.ceil(cooldown / 1000)} 秒后再试。</span>
+              ) : outcome.next ? <span className="org-dialog__next">{outcome.next}</span> : null}
+            </Notice>
+          ) : null}
+          {pending || requestUnknown ? (
+            <Button type="button" variant="secondary" disabled={waiting || busy || cooldown > 0} onClick={onRecheck}>
+              {ORG_COPY.resumeRequest}
+            </Button>
+          ) : null}
         </div>
-      ) : null}
-      {outcome ? (
-        <Notice tone={outcome.tone === 'unknown' ? 'warning' : 'danger'} role={request && outcome.tone === 'unknown' ? 'status' : 'alert'}>
-          <span className="org-dialog__reason">{outcome.text}</span>
-          {cooldown > 0 ? (
-            <span className="org-dialog__next">请等待 {Math.ceil(cooldown / 1000)} 秒后再试。</span>
-          ) : outcome.next ? <span className="org-dialog__next">{outcome.next}</span> : null}
-        </Notice>
       ) : null}
     </Dialog>
   );

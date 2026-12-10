@@ -103,7 +103,7 @@ export const ORG_COPY = {
   requestPendingTitle: '申请已提交，等待组织处理',
   resumeRequest: '再次查询',
   requestFailed: (reason: string) => `申请未完成：${reason}`,
-  requestUnknown: '结果未知：加入申请可能已生效，未自动重试；请先刷新组织列表确认。',
+  requestUnknown: '结果未知：加入申请可能已生效。请点击「再次查询」确认。',
   acceptRequests: '接受申请',
   acceptRequestsHint: '开启后，拥有组织地址的人可以申请加入本组织。',
   acceptRequestsEnabled: '已开启',

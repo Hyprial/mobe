@@ -221,11 +221,16 @@ describe('org request mailbox: request join flow', () => {
     }
   });
 
-  it('renders unknown warning without auto-retry on org.request transport timeout', async () => {
+  it('waits for an explicit same-address recheck after an unknown request outcome', async () => {
+    let attempts = 0;
     const port = fakePort((method) => {
       if (method === 'org.list') return LIST_EMPTY;
       if (method === 'org.request') {
-        throw new TransportError('timeout', 'REQUEST_TIMEOUT', 'timed out', diagnostics('unknown', 'org.request'));
+        attempts += 1;
+        if (attempts === 1) {
+          throw new TransportError('timeout', 'REQUEST_TIMEOUT', 'timed out', diagnostics('unknown', 'org.request'));
+        }
+        return SAMPLE_JOIN_RESULT;
       }
       return {};
     });
@@ -241,6 +246,22 @@ describe('org request mailbox: request join flow', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByText(/^已加入/)).toBeNull();
     expect(callsFor(port, 'org.request')).toHaveLength(1);
+
+    await user.click(screen.getByRole('tab', { name: '用邀请链接加入' }));
+    await user.click(screen.getByRole('tab', { name: '申请加入' }));
+    const input = screen.getByRole('textbox', { name: '组织地址' });
+    expect(input).toHaveValue(SAMPLE_ADDRESS);
+    expect(screen.getByText(ORG_COPY.requestUnknown)).toBeInTheDocument();
+    const recheck = screen.getByRole('button', { name: '再次查询' });
+    expect(recheck).toBeEnabled();
+    await user.click(input);
+    await user.keyboard('{Enter}');
+    expect(callsFor(port, 'org.request')).toHaveLength(1);
+    await user.click(recheck);
+    expect(await screen.findByText('已加入 mobe-dev')).toBeInTheDocument();
+    expect(callsFor(port, 'org.request').map(({ params }) => params)).toEqual([
+      { address: SAMPLE_ADDRESS }, { address: SAMPLE_ADDRESS },
+    ]);
   });
 
   it('MAJOR-1 & MINOR-1: disables primary submit and blocks Enter during REQUEST_PENDING wait without zero-frame flash', async () => {
