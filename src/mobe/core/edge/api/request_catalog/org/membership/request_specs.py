@@ -1,4 +1,14 @@
-"""Local operator declarations for mailbox-mediated organization admission."""
+"""Local operator declarations for mailbox-mediated organization admission.
+
+Decision (2026-12-10, owner and t1rd rulings): ``org.request`` answers a
+membership request that could not complete as ``SERVICE_UNAVAILABLE`` with
+``{phase, reason}``.  ``phase`` names the step that failed and ``reason`` how
+(``timeout``, ``refused``, or ``invalid`` for an unusable step cap).  The data
+is declared here because the registry turns undeclared data on a declared
+code into ``DAEMON_ERROR``, which is how the real cause used to disappear.
+``org.address`` and ``org.request_policy.set`` keep the bare
+``SERVICE_UNAVAILABLE``: they make no external step.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +23,7 @@ _TEXT = {"type": "string", "minLength": 1}
 _FLAG = {"type": "boolean"}
 _DELAY = {"type": "integer", "minimum": 1}
 _ADDRESS = {"type": "string", "pattern": "^mobe-org:v1:[A-Za-z0-9_-]+$"}
+_STEP_PHASES = ("derive-key", "discovery", "token", "mailbox-post", "mailbox-read", "open-reply")
 
 
 def _record(**properties: dict[str, Any]) -> dict[str, Any]:
@@ -25,9 +36,18 @@ _CLOSED = MethodError(ipc_errors.ORG_REQUESTS_CLOSED, description="membership re
 _CHANGED = MethodError(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED, description="obtain a new organization address")
 _IDENTITY = MethodError(ipc_errors.IDENTITY_UNBOUND, description="sign in to the deployment that issued the address")
 _UNAVAILABLE = MethodError(ipc_errors.SERVICE_UNAVAILABLE, description="the mailbox service is unavailable")
+_CAUSE = _record(
+    phase={"type": "string", "enum": ["budget", *_STEP_PHASES]},
+    reason={"type": "string", "enum": ["timeout", "refused", "invalid"]},
+)
+_REQUEST_FAILED = MethodError(
+    ipc_errors.SERVICE_UNAVAILABLE, _CAUSE,
+    "a step of the membership request ran out of time or was refused; phase budget with reason invalid "
+    "means a configured step limit is unusable and nothing was sent",
+)
 _LIMIT = MethodError(ipc_errors.RATE_LIMITED, _record(retryAfterMs=_DELAY), "retry after the indicated delay")
 ORG_REQUEST_ERRORS = (
-    _CLOSED, _CHANGED, _IDENTITY, _UNAVAILABLE, _LIMIT,
+    _CLOSED, _CHANGED, _IDENTITY, _REQUEST_FAILED, _LIMIT,
     MethodError(ipc_errors.ORG_REQUEST_OWNER_UNSUPPORTED,
                 description="the signed owner name cannot be represented as a membership principal"),
     MethodError(ipc_errors.REQUEST_PENDING, _record(requestId=_TEXT, retryAfterMs=_DELAY),
@@ -80,4 +100,10 @@ def org_request_policy_set(app: Any, params: Mapping[str, Any], *, trusted_messa
 
 
 def org_request(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None):
-    return _admission(app).request(params["address"])
+    """Run one membership request under the method's declared deadline."""
+
+    from .. import ORG_REQUEST_SPEC
+
+    return _admission(app).request(
+        params["address"], deadline_seconds=ORG_REQUEST_SPEC.call_timeout_seconds
+    )

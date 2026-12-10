@@ -230,6 +230,7 @@ class MailboxAccessTokenProvider:
         tokens: TokenSet | None = None
         error: MailboxError = MailboxUnavailable("refresh-incomplete")
         intent_kept = False
+        step: list[str | None] = [None]
         wait_budget = remaining()
         if wait_budget <= 0:
             raise MailboxUnavailable("timeout")
@@ -250,17 +251,22 @@ class MailboxAccessTokenProvider:
                 profile = AuthProfile(
                     issuer=session.issuer, client_id=MAILBOX_CLIENT_AUDIENCE
                 )
+
+                def fetch_endpoints(wait: float | None):
+                    step[0] = "discovery"
+                    return client.fetch_endpoints(profile, timeout=wait)
+
+                def post_token(url: str, data: Any, wait: float | None):
+                    step[0] = "token"
+                    return client.request_json(url, data=data, timeout=wait)
+
                 try:
                     tokens = refresh_locked(
                         self._home,
                         issuer=session.issuer,
                         client_id=MAILBOX_CLIENT_AUDIENCE,
-                        fetch_endpoints=lambda wait: client.fetch_endpoints(
-                            profile, timeout=wait
-                        ),
-                        post_token=lambda url, data, wait: client.request_json(
-                            url, data=data, timeout=wait
-                        ),
+                        fetch_endpoints=fetch_endpoints,
+                        post_token=post_token,
                         write_credential=write_login_credential,
                         now=lambda: datetime.now(UTC),
                         remaining=remaining,
@@ -293,7 +299,7 @@ class MailboxAccessTokenProvider:
                 else MailboxUnavailable("issuer-answer-malformed")
             )
         if tokens is None:
-            raise error from None
+            raise error.at(step[0]) from None
         return tokens
 
 
