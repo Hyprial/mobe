@@ -18,7 +18,8 @@ Chromium; a missing build is BLOCKED, never PASS.
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass, field
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
 import json
 import os
 from pathlib import Path
@@ -39,6 +40,8 @@ class Flow:
     reason: str
     commands: tuple[tuple[str, ...], ...] = field(default_factory=tuple)
     note: str = ""
+    parts: tuple[Flow, ...] = ()
+    observation: str = ""
 
 
 FLOWS = (
@@ -62,8 +65,36 @@ FLOWS = (
 )
 
 
-def by_id(ident: str) -> Flow:
+def unavailable_flow(root: Path, registered: tuple[Flow, ...]) -> Flow:
+    feed = next((flow for flow in registered if flow.ident == "ACC-6-feed"), None)
+    if feed and feed.commands and all((root / cmd[-1]).is_file() for cmd in feed.commands):
+        feed = replace(feed, observation="13 declared-only IPC refusals")
+    else:
+        feed = Flow("ACC-6-feed", "动态与通知 13 项不可用能力", "BLOCKED", "等待 GUI14 合入 ACC-6-feed 验收入口")
+    path = ACCEPTANCE / "shell/remaining-unavailable.acceptance.mjs"
+    remaining = Flow("ACC-6-remaining", "账号、设备、Agent 与会话 20 项不可用能力", "RUNNABLE", "", (
+        ("node", "--test", "--test-concurrency=1", str(path)),
+    ), observation="PASS ACC-6 remaining: 20 declared-only")
+    return Flow("ACC-6", "全部 33 项 declared-only 能力", feed.state, feed.reason, parts=(feed, remaining))
+
+
+def top_level_flows() -> Iterator[Flow]:
+    """Compose the checkout's registered feed runner with GUI15, and execute both exactly once."""
     for flow in FLOWS:
+        if flow.ident == "ACC-6":
+            yield unavailable_flow(ROOT, FLOWS)
+        elif flow.ident != "ACC-6-feed":
+            yield flow
+
+
+def listed_flows() -> Iterator[Flow]:
+    for flow in top_level_flows():
+        yield flow
+        yield from flow.parts
+
+
+def by_id(ident: str) -> Flow:
+    for flow in listed_flows():
         if flow.ident == ident:
             return flow
     raise SystemExit(f"unknown flow: {ident}")
@@ -74,24 +105,34 @@ def built() -> bool:
 
 
 def run_flow(flow: Flow, timeout: float = 1800) -> dict[str, object]:
+    if flow.parts:
+        parts = [run_flow(part, timeout) for part in flow.parts]
+        state = next((s for s in ("FAIL", "BLOCKED") if any(p["state"] == s for p in parts)), "PASS")
+        reason = "；".join(f"{p['id']} {p['reason']}" for p in parts if p["reason"])
+        commands = [command for part in parts for command in part["commands"]]
+        summaries = [{key: part[key] for key in ("id", "state", "reason")} for part in parts]
+        return {"id": flow.ident, "name": flow.name, "state": state, "reason": reason,
+                "commands": commands, "parts": summaries}
     if flow.state == "BLOCKED":
         return {"id": flow.ident, "name": flow.name, "state": "BLOCKED", "reason": flow.reason, "commands": []}
     if not built():
         return {"id": flow.ident, "name": flow.name, "state": "BLOCKED", "reason": "gui/dist missing; run npm --prefix gui run build", "commands": []}
     env = {**os.environ, "MOBE_ACCEPTANCE_DRIVERS": "daemon"}
     results = []
-    failed = False
+    state, reason = "PASS", ""
     for command in flow.commands:
         result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=timeout)
         tail = (result.stdout + result.stderr)[-2000:]
         results.append({"command": list(command), "returncode": result.returncode, "tail": tail})
         if result.returncode != 0:
-            failed = True
+            state, reason = "FAIL", "one command failed"
+            break
+        if flow.observation and flow.observation not in result.stdout:
+            state, reason = "BLOCKED", f"未取得浏览器验收记录 {flow.observation}"
             break
     return {
         "id": flow.ident, "name": flow.name,
-        "state": "FAIL" if failed else "PASS",
-        "reason": "" if not failed else "one command failed",
+        "state": state, "reason": reason,
         "note": flow.note, "commands": results,
     }
 
@@ -106,13 +147,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--evidence", type=Path, help="write the JSON result")
     args = parser.parse_args(argv)
     if args.list:
-        for flow in FLOWS:
+        for flow in listed_flows():
             print(f"{flow.ident}\t{flow.state}\t{flow.name}\t{flow.reason}\t{flow.note}")
         return PASS
     if args.run:
         selected = [by_id(args.run)]
     elif args.all:
-        selected = list(FLOWS)
+        selected = list(top_level_flows())
     else:
         parser.error("one of --list, --run or --all is required")
     results = [run_flow(flow, args.timeout) for flow in selected]

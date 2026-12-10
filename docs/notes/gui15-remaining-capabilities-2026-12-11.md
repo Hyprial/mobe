@@ -52,3 +52,18 @@ MOBE_ACCEPTANCE_DRIVERS=daemon node --test --test-concurrency=1 gui/tests/accept
 ```
 
 本次实测覆盖桌面源码态的不可用入口；原生壳、窄屏，以及这些方法将来实现后的成功写入和读回均未在本轮执行。
+
+## ACC-6 总入口复验
+
+在 macOS arm64 上通过同一条矩阵命令启动源码构建的真实 daemon 和 Chrome。每组使用独立临时 home。两次都记录了进程退出码、浏览器用例的输出和分组结果。
+
+```sh
+TMPDIR=/tmp uv run --no-project --python 3.12 python scripts/verify/gui_wiring_acceptance.py --run ACC-6 --evidence /tmp/acc-6.json
+```
+
+| 代码组合 | ACC-6-feed（13 项） | ACC-6-remaining（20 项） | ACC-6 总结果 |
+|---|---|---|---|
+| dev `4c10df02a`、GUI15 的 `40384a5d9` 和本次矩阵入口 | BLOCKED，checkout 缺 GUI14 的验收文件，没有执行该命令 | PASS，1 个浏览器用例，0 skip，浏览器对这 20 个方法发出 0 次请求 | BLOCKED，退出 2；JSON 保留已运行的 20 项证据 |
+| GUI14 `d2c4a5ce4bb4d18b3efb786e35fecd6d696d6f80`、同一份 GUI15 浏览器用例和矩阵入口，在独立 checkout 重新构建 | PASS，13 项 IPC 拒绝均为 `DECLARED_ONLY`，桌面及窄屏无动态或通知请求，对话中的引用保留原会话 | PASS，20 项运行目录、页面与请求观察均通过 | PASS，退出 0；共执行 2 条浏览器命令，含子测试共 3 项，0 skip |
+
+单独执行 `--run ACC-6-remaining` 可复核本卡；`--run ACC-6-feed` 复核 GUI14。总入口按两份文件分别取证，任一命令失败均使总结果为 FAIL。GUI14 尚未注册、文件缺失，或命令退出 0 却没有输出该组的验收观察时，总结果为 BLOCKED。矩阵焦点测试覆盖这些情况和登记了入口但缺少脚本的 checkout，15 项通过。
