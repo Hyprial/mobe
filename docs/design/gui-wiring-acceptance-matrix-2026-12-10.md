@@ -21,9 +21,10 @@
 npm --prefix gui run build
 uv run --no-project --python 3.12 python scripts/verify/gui_wiring_acceptance.py --list
 uv run --no-project --python 3.12 python scripts/verify/gui_wiring_acceptance.py --run ACC-2
-uv run --no-project --python 3.12 python scripts/verify/gui_wiring_acceptance.py --all --evidence /tmp/gui-wiring-acceptance.json
+uv run --no-project --python 3.12 python scripts/verify/gui_wiring_acceptance.py --all --timeout 1800 --evidence /tmp/gui-wiring-acceptance.json
 ```
 
-- `--list` 只打印矩阵；`--run`/`--all` 串行运行现有 acceptance，`MOBE_ACCEPTANCE_DRIVERS=daemon`。
+- `--list` 只打印矩阵；`--run`/`--all` 互斥，串行运行现有 acceptance，`MOBE_ACCEPTANCE_DRIVERS=daemon`；`--timeout` 是每条命令的超时。
+- `--all` 会跑全部 6 行：runnable 执行，BLOCKED 记录为 BLOCKED；退出码 0 只有全部 PASS，任一 BLOCKED 返回 2，任一 FAIL 返回 1。
 - 未构建 `gui/dist` 时，可运行项返回 BLOCKED 并提示 `npm --prefix gui run build`，不是 PASS。
 - 结果为 PASS/FAIL/BLOCKED；不做自动重试，不用 mock 冒充真实 daemon。

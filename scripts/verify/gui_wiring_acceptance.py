@@ -74,7 +74,7 @@ def built() -> bool:
     return (ROOT / "gui" / "dist" / "index.html").is_file()
 
 
-def run_flow(flow: Flow) -> dict[str, object]:
+def run_flow(flow: Flow, timeout: float = 1800) -> dict[str, object]:
     if flow.state == "BLOCKED":
         return {"id": flow.ident, "name": flow.name, "state": "BLOCKED", "reason": flow.reason, "commands": []}
     if not built():
@@ -83,7 +83,7 @@ def run_flow(flow: Flow) -> dict[str, object]:
     results = []
     failed = False
     for command in flow.commands:
-        result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True)
+        result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=timeout)
         tail = (result.stdout + result.stderr)[-2000:]
         results.append({"command": list(command), "returncode": result.returncode, "tail": tail})
         if result.returncode != 0:
@@ -100,13 +100,15 @@ def run_flow(flow: Flow) -> dict[str, object]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list", action="store_true", help="print the matrix without running")
-    parser.add_argument("--run", metavar="ACC-N", help="run one flow")
-    parser.add_argument("--all", action="store_true", help="run every RUNNABLE flow")
+    selected = parser.add_mutually_exclusive_group()
+    selected.add_argument("--run", metavar="ACC-N", help="run one flow")
+    selected.add_argument("--all", action="store_true", help="run every flow; BLOCKED flows are recorded and exit 2")
+    parser.add_argument("--timeout", type=float, default=1800, help="per-command timeout in seconds")
     parser.add_argument("--evidence", type=Path, help="write the JSON result")
     args = parser.parse_args(argv)
     if args.list:
         for flow in FLOWS:
-            print(f"{flow.ident}\t{flow.state}\t{flow.name}\t{flow.reason}{flow.note}")
+            print(f"{flow.ident}\t{flow.state}\t{flow.name}\t{flow.reason}\t{flow.note}")
         return PASS
     if args.run:
         selected = [by_id(args.run)]
@@ -114,15 +116,17 @@ def main(argv: list[str] | None = None) -> int:
         selected = list(FLOWS)
     else:
         parser.error("one of --list, --run or --all is required")
-    results = [run_flow(flow) for flow in selected]
+    results = [run_flow(flow, args.timeout) for flow in selected]
     if args.evidence:
         args.evidence.parent.mkdir(parents=True, exist_ok=True)
         args.evidence.write_text(json.dumps({"flows": results}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     for result in results:
         print(f"{result['id']}\t{result['state']}\t{result['name']}\t{result.get('reason', '')}")
-    return FAIL if any(result["state"] == "FAIL" for result in results) else (
-        BLOCKED if any(result["state"] == "BLOCKED" for result in results) and not any(result["state"] == "PASS" for result in results) else PASS
-    )
+    if any(result["state"] == "FAIL" for result in results):
+        return FAIL
+    if any(result["state"] == "BLOCKED" for result in results):
+        return BLOCKED
+    return PASS
 
 
 if __name__ == "__main__":
