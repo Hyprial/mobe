@@ -64315,7 +64315,8 @@
         },
         "x-mobe-mode": "unary",
         "x-mobe-mutates": true,
-        "x-mobe-retry": "never"
+        "x-mobe-retry": "never",
+        "x-mobe-timeout-seconds": 60
       }
     },
     "/daemon/request/org.leave": {
@@ -70161,7 +70162,8 @@
         },
         "x-mobe-mode": "unary",
         "x-mobe-mutates": true,
-        "x-mobe-retry": "never"
+        "x-mobe-retry": "never",
+        "x-mobe-timeout-seconds": 60
       }
     },
     "/daemon/request/org.request_policy.set": {
@@ -134830,6 +134832,11 @@
                     "terminalStates"
                   ],
                   "type": "object"
+                },
+                "timeoutSeconds": {
+                  "maximum": 120,
+                  "minimum": 1,
+                  "type": "integer"
                 }
               },
               "required": [
@@ -149773,6 +149780,7 @@
         "type": "object"
       },
       "retry": "never",
+      "timeoutSeconds": 60,
       "x-mobe-example-gaps": {
         "empty": "a join returns the executed bootstrap steps"
       },
@@ -153514,6 +153522,7 @@
         "type": "object"
       },
       "retry": "never",
+      "timeoutSeconds": 60,
       "x-mobe-example-gaps": {
         "empty": "admission completes with the executed join steps"
       },
