@@ -279,7 +279,8 @@ def test_autoupdate_run_restarts_onto_the_install_when_idle(
     def when_idle(spawn_apply) -> dict[str, object]:
         assert spawn_apply() == 4321
         order.append("restart")
-        assert _last_run(tmp_path)["upgraded"] is True
+        assert _last_run(tmp_path)["upgraded"] is False
+        assert _last_run(tmp_path)["wheelInstalled"] is True
         return {"scheduled": True, "pid": 4321, "via": "mobe daemon upgrade apply"}
 
     monkeypatch.setattr(_cli_owner_1, "apply_pending_restart_when_idle", when_idle)

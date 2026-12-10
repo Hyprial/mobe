@@ -375,9 +375,22 @@ def _restart_daemon_onto_install(
         # may be broken. On 2026-08-31 this exact failure sat in the autoupdate
         # status for 56 minutes; what was missing was not the record, it was the
         # notice. Both halves, and this order.
-        summary = (
-            f"升级到 {installed_version} 已完成,但 daemon 重启失败"
+        manager_unavailable = restart_result.get("supervisionReason") in (
+            "manager-command-unavailable", "manager-command-failed",
         )
+        if manager_unavailable:
+            failure.update(wheelInstalled=True, upgradeCompleted=False, upgraded=False,
+                           restartRequired=True, restartHint="mobe daemon restart")
+            if confirmation_via is None:
+                try:
+                    _write_pending_restart({
+                        "track": resolved.get("track"), "version": installed_version,
+                        "wheel": resolved.get("resolvedWheel"), "sha256": resolved.get("resolvedSha256"),
+                        "before": before, "resolved": resolved, "installedAt": now.isoformat(),
+                    })
+                except OSError as pending_error:
+                    failure["pendingRecordError"] = str(pending_error)
+        summary = f"{installed_version} 已安装，但 daemon 重启失败"
         start_failure = (
             latest_start_failure(
                 services._state_dir() / "logs" / "daemon.jsonl",
@@ -430,8 +443,8 @@ def _restart_daemon_onto_install(
         failure["detail"] = detail
         raise services.CliError(
             "UPGRADE_RESTART_FAILED",
-            f"upgrade completed at {installed_version}, "
-            f"but daemon restart failed: {error}",
+            f"wheel {installed_version} installed, but daemon restart failed: {error}"
+            + ("; restart pending: mobe daemon restart" if manager_unavailable else ""),
             failure,
         ) from error
 

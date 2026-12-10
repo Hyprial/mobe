@@ -72,6 +72,8 @@ def autoupdate_status(
         from mobe.cli.commands.common.support import request_upgrade_steps as request_steps
 
         pending = _read_pending_restart()
+        restart_state = _pending_restart_state(pending)
+        restart_required = restart_state in ("waiting", "unverified")
         return {
             "ok": True,
             "trigger": "daemon",
@@ -87,7 +89,9 @@ def autoupdate_status(
             ],
             "lastRun": read_last_run(services._state_dir()),
             "pendingRestart": pending,
-            "pendingRestartState": _pending_restart_state(pending),
+            "pendingRestartState": restart_state,
+            "restartRequired": restart_required,
+            "restartHint": "mobe daemon restart" if restart_required else None,
             "scheduler": scheduler,
             "upgradeSteps": request_steps(services),
         }
@@ -236,7 +240,7 @@ def _render_autoupdate_status(status: JsonObject) -> str:
             lines.append(f"  last run     {when}  skipped: {last.get('skipReason', 'no reason recorded')}")
         else:
             target = last.get("resolvedVersion")
-            verb = "installed" if last.get("upgraded") else "already current at"
+            verb = "installed" if last.get("wheelInstalled") or last.get("upgraded") else "already current at"
             lines.append(f"  last run     {when}  ok, {verb} {target or '?'}")
 
     # The pending-restart file, not lastRun.restart, is the authority: a
@@ -249,10 +253,11 @@ def _render_autoupdate_status(status: JsonObject) -> str:
             lines.append(f"  restart      done: the running daemon already has {installed}")
         elif state == "waiting":
             lines.append(f"  restart      waiting: {installed} installed; the daemon runs the old code")
-            lines.append("               it restarts by itself at a scheduled run with no agent turn open;")
+            lines.append("               manual restart: mobe daemon restart")
             lines.append("               apply it now with: mobe daemon upgrade apply")
         else:
             lines.append(f"  restart      {installed} was installed; could not check the daemon")
+            lines.append("               manual restart: mobe daemon restart")
             lines.append("               check and apply with: mobe daemon upgrade apply")
 
     return "\n".join(lines)
@@ -451,7 +456,8 @@ def autoupdate_run(
                 "track": result.get("track"),
                 "resolvedVersion": result.get("resolvedVersion"),
                 "resolvedSha256": result.get("resolvedSha256"),
-                "upgraded": result.get("upgraded", False),
+                "wheelInstalled": result.get("upgraded", False),
+                "upgraded": bool(result.get("upgraded") and not result.get("restartRequired")),
                 "restartRequired": result.get("restartRequired", False),
             }
         )

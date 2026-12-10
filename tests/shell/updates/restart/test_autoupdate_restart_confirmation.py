@@ -58,6 +58,33 @@ def test_the_timer_installs_without_restarting_and_records_the_restart(
     }
 
 
+@pytest.mark.parametrize("scheduled", [False, True])
+def test_missing_manager_installs_but_never_reports_restart_complete(monkeypatch, tmp_path, scheduled):
+    from mobe.cli.commands.daemon import service
+
+    events = _fake_upgrade(monkeypatch, tmp_path)
+    def missing_manager(*args, **kwargs):
+        raise _cli_get_services().CliError(
+            "SERVICE_SUPERVISION_LOST", "systemctl unavailable",
+            {"restart": {"reason": "manager-command-unavailable"}},
+        )
+    monkeypatch.setattr(service, "restart_supervised_daemon", missing_manager)
+    argv = ["daemon", "upgrade"]
+    if scheduled:
+        _cli_get_services()._perform_upgrade(force=False, restart=False, awaiting_confirmation=True)
+        argv.append("apply")
+    result = CliRunner().invoke(_cli_root_app, [*argv, "--json"])
+    assert result.exit_code == 1, result.output
+    error = json.loads(result.stdout)
+    assert error["code"] == "UPGRADE_RESTART_FAILED"
+    data = error["data"]
+    assert data["wheelInstalled"] is True and data["upgraded"] is False
+    assert data["restartRequired"] is True and data["restartHint"] == "mobe daemon restart"
+    assert data["upgradeCompleted"] is False and data["restart"]["restarted"] is False
+    assert not any(e.startswith("shutdown") for e in events)
+    assert json.loads(_pending(tmp_path).read_text())["before"]["pid"] == 4101
+
+
 def test_restart_with_nothing_pending_does_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -104,6 +131,8 @@ def test_autoupdate_status_drops_stale_wait_after_confirmed_restart(
         tmp_path / "state",
         {
             "ok": True,
+            "wheelInstalled": True,
+            "upgraded": False,
             "restartRequired": True,
             "restart": {
                 "awaitingConfirmation": True,
@@ -119,6 +148,7 @@ def test_autoupdate_status_drops_stale_wait_after_confirmed_restart(
     assert restarted.exit_code == 0, restarted.output
     record = read_last_run(tmp_path / "state")
     assert record is not None
+    assert record["upgraded"] is True
     assert record["restartRequired"] is False
     assert record["restart"]["awaitingConfirmation"] is False
     assert record["restartConfirmation"]["via"] == "mobe daemon upgrade apply"

@@ -138,11 +138,12 @@ def test_a_failed_or_skipped_run_says_why() -> None:
     assert "last run     never" in never
 
 
-def test_waiting_restart_says_the_daemon_restarts_by_itself_when_idle() -> None:
+def test_waiting_restart_does_not_promise_a_service_manager() -> None:
     text = _cli_owner_1._render_autoupdate_status(
         _status(pendingRestart=_PENDING, pendingRestartState="waiting")
     )
-    assert "it restarts by itself at a scheduled run with no agent turn open;" in text
+    assert "mobe daemon restart" in text
+    assert "it restarts by itself" not in text
 
 
 def test_developer_install_says_automatic_upgrade_is_not_available() -> None:
@@ -213,6 +214,8 @@ def test_status_reports_pending_restart_and_whether_it_is_owed(
     payload = json.loads(result.output)
     assert payload["pendingRestart"] == _PENDING
     assert payload["pendingRestartState"] == state
+    assert payload["restartRequired"] is (state != "applied")
+    assert payload["restartHint"] == (None if state == "applied" else "mobe daemon restart")
     assert payload["installed"] is False and payload["loaded"] is False
 
 

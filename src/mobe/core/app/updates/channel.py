@@ -25,7 +25,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from packaging.version import InvalidVersion, Version
 
@@ -122,8 +122,27 @@ def select_wheel(manifest: str, pattern: str) -> list[tuple[str, str]]:
     return matches
 
 
+def _http_origin(url: str) -> tuple[str, str, int]:
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None:
+        raise ValueError("invalid channel redirect origin")
+    port = parts.port if parts.port is not None else (443 if parts.scheme == "https" else 80)
+    return parts.scheme, parts.hostname, port
+
+
+class _SameOriginRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            if _http_origin(req.full_url) != _http_origin(newurl):
+                raise ValueError("cross-origin channel redirect refused")
+        except ValueError:
+            fp.close()
+            raise
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _default_opener(url: str, timeout: float) -> Any:
-    return urllib.request.urlopen(url, timeout=timeout)
+    return urllib.request.build_opener(_SameOriginRedirects()).open(url, timeout=timeout)
 
 
 def fetch_manifest(

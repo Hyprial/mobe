@@ -437,6 +437,10 @@ def build_checks(runner: Runner, include_live: bool) -> list[Check]:
                     f"upgrade status.{key} must be present and either a string or null")
         require("pendingRestart" in value and "pendingRestartState" in value,
                 "upgrade status must report pending restart and its state")
+        required = value["pendingRestartState"] in {"waiting", "unverified"}
+        require(value.get("restartRequired") is required and "restartHint" in value
+                and value["restartHint"] == ("mobe daemon restart" if required else None),
+                "upgrade status must distinguish installed wheels from a completed restart")
         if kind == "script":
             require(value.get("track") in {"stable", "nightly", "internal"},
                     "a script install must report its track")

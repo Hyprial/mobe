@@ -39,6 +39,7 @@ checkout/wheel 安装都是开发者安装，不承诺自动升级。
 - 升级读安装脚本读的同一份清单：`<base>/wheel/<track>/SHA256SUMS`，`<base>` 缺省
   `https://dl.hyprial.com`，`MOBE_DL_BASE` 覆盖（只供隔离测试）。不再读 GitHub tag，
   也不再有 `--tag`、`--source`、`--ref`、`lsRemoteTimeoutSeconds` 和依赖锁回执。
+- 升级器下载清单和 wheel 时，每次重定向都须保持起点的协议、主机和有效端口。跨源或 HTTPS 降级会终止升级。公开渠道依靠 HTTPS 获取同源清单，再用清单摘要校验 wheel。发布者签名验证由 #497 跟踪。
 - 选 wheel 的规则与 `install.sh` / `install.ps1` 逐条相同：两列、64 位十六进制摘要、
   可选前导 `*`、安全的 `mobe-…-(py3-none|cp312-abi3)-<平台>.whl` 文件名，本平台恰好
   一行。`tests/shell/updates/general/channel/test_installer_parity.py` 直接读两个脚本
@@ -98,6 +99,11 @@ checkout/wheel 安装都是开发者安装，不承诺自动升级。
 - `mobe daemon upgrade status --json` 给出 `installKind`、`track`、`currentVersion`、
   `availableVersion`（脚本安装另有 `availableDecision`、`availableWheel` 或
   `availableError`）、`autoUpgradeEnabled` 与 pending restart 状态，供 GUI 读取。
+- 没有服务管理器时，wheel 可以安装，但 daemon 不会自动切到新版（KP-429）。
+  此时 `lastRun.wheelInstalled` 为 `true`，`lastRun.upgraded` 为 `false`，状态给出
+  `restartRequired: true` 和 `restartHint: "mobe daemon restart"`。若该命令也因缺少
+  管理器而失败，请在空闲时手动执行 `mobe daemon stop`、`mobe daemon start`，
+  再核对 daemon 自报版本；仅凭 CLI 版本不能判定升级完成。
 
 ### 被取代的规则
 

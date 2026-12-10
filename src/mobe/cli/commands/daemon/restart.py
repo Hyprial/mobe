@@ -143,6 +143,8 @@ def _record_autoupdate_restart_confirmation(
             },
         }
     )
+    if record.get("wheelInstalled") is True:
+        record["upgraded"] = True
     record["restartRequired"] = False
     record["restartConfirmation"] = confirmation
     write_last_run(services._state_dir(), record)

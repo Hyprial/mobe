@@ -275,6 +275,7 @@
 | KP-426 | 脚本安装（install.sh/ps1 安装的 `file://` wheel）被当作本地安装源，`mobe daemon upgrade` 报 `UPGRADE_LOCAL_SOURCE`，普通用户无法升级 | 已修复（本 PR，分支 `feat/script-install-autoupgrade`：按安装回执识别脚本安装，从安装脚本的同一清单升级） |
 | KP-427 | 升级后的自动重启按 `top` 的 `openTurnStartedAtMs`/`pendingCount` 判空闲，交互式 Claude 成员的进行中回合不在其中 | 已知差异（0.5.6 不修；等待只覆盖 worker 回合与排队消息） |
 | KP-428 | E2E-005、E2E-010 的 runner 仍驱动已删除的 git tag 升级路径 | 待修（runner 改用本地清单与 `MOBE_DL_BASE`；排期由协调者定） |
+| KP-429 | 没有 systemd 用户管理器或 launchd 的环境（容器、未启用 systemd 的 WSL）：脚本安装的定时升级装好新 wheel，但自动重启失败，daemon 仍运行旧版本 | 不修（2026-12-10：不新增无监管重启路径；手动停止再启动 daemon；真实 systemd 切换另做限时测试，2026-12-11 真机验收待执行） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3573,6 +3574,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 规避：0.5.5.7 使用真实 install.sh、本地清单与本地构建的更高版本 wheel 验证脚本通道；0.5.6 发版时从真实 0.5.5.7 安装单独验收自动升级与 daemon 重启。
 - 决定：待修。runner 改为本地清单与 `MOBE_DL_BASE`，排期由协调者定（2026-12-10）。
 - 依据：`.agents/skills/mobe-e2e/SKILL.md` 的 E2E-005、E2E-010 行已注明。
+- 负责人：自动升级线。
+
+## KP-429 没有 systemd 用户管理器或 launchd 时，定时升级装好新版但自动重启失败
+
+- 现象：候选 `5256c7b213` 在非特权 Linux 容器中实测（测试账号的 HOME 与账号记录一致，无主机目录挂载，没有 systemd 用户管理器）：经安装脚本安装本地测试 wheel `0.5.5.6+g5256c7b`，定时升级安装只提高 VERSION 的本地目标 wheel `0.5.5.7+g629ced0`（非正式发布物），目标 SHA-256 `6f99022c62d17d15e27575d918a5c04fc0f31f7125a23eb2a4067eb22b97085d` 校验通过、回执写回，CLI 读回新版本；空闲判断后独立 apply 已启动并记录了重启尝试。但 `systemctl` 不存在，apply 返回 `UPGRADE_RESTART_FAILED`，约两分钟后 daemon 仍为 PID 130、旧版本。
+- 影响：容器与未启用 systemd 的 WSL 等没有服务管理器的环境里，自动升级只完成安装，运行中的 daemon 不会切到新版本。修正后，安装完成但尚未切换的定时 run 记录 `wheelInstalled: true, upgraded: false`；status 的 `restartRequired: true` 表示仍需重启。是否切换以 daemon 的 PID 与版本为准。未启用 systemd 的 WSL 未实测，按同一前提（没有 `systemctl`）推断。
+- 规避：手动停止再启动 daemon（`mobe daemon stop`，然后 `mobe daemon start`）。实测只验证过这一做法：执行后 daemon 为 PID 1179、新版本；该手工恢复不计作自动重启成功。`UPGRADE_RESTART_FAILED` 的错误信息与 `mobe daemon upgrade status` 提示的是 `mobe daemon restart`（`src/mobe/cli/commands/upgrade/commands.py`、`src/mobe/cli/commands/upgrade/autoupdate.py`），这是文档提示；无 `systemctl` 的早期候选上单独运行 `mobe daemon restart` 同样被拒；最终候选上证明可用的是分开执行 stop/start。
+- 决定：不修（2026-12-10，协调者裁定）。不新增无监管重启路径，不改 supervisor 的保护规则，与 KP-237 的决定一致。
+- 依据：PR #595 正文“真实自动重启验收”一节（候选 `5256c7b213`）的实测记录。KP-237：隔离 `HOME` 下 supervisor 以 `service-account-home-mismatch` 拒绝重启，同一 PR 的隔离 HOME 运行也停在这一步（daemon PID 250408 仍为旧版，手工 stop/start 后 PID 256422 才运行新版）。有真实 systemd 用户管理器时的切换在非特权容器中 BLOCKED（不能创建 systemd 所需 cgroup，未放宽权限、未模拟管理器），另做一次限时的 systemd 测试，结果未出；2026-12-11 的真机验收尚未执行。
 - 负责人：自动升级线。
 
 ## KP-406 跨进程持锁用例偶发超出 5.0 秒时间预算（加密密钥恢复）
