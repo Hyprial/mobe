@@ -14,17 +14,14 @@ GitHub dev `f39d93df94f34ffb8961384db177a9573a8c3206` 已含 #569 新 GUI、#591
 | #569 内部 wheel 五页冒烟；#588 自建 Linux wheel 已登录首页、9 个 daemon 请求及关闭生命周期通过 | 目标候选 wheel 的真实登录到首聊仍待签收 |
 | #591 双 daemon 的组织申请双入口；#597 staging 两台 daemon 的身份绑定/撤销 | 跨机网络、生产配置、安装态真实 GUI 登录的结论各自留证 |
 
-## 12 月 10 日 23:42 安装态实测（北京时间）
+## 12 月 11 日候选包进度
 
-macOS ARM 使用从 dev `c0a85c6bfa8028027a1201e64152d2bc9e952bdc` 构建的 wheel，SHA-256 为 `0fa97e4ec61bb5af8ecd7bcafabf5a8b897b0b73422ff49ac22b44b53fd6e1c1`。两个独立 home 均由已安装的 `mobe gui` 启动，driver 为 `daemon`。实测后核对 dev `4c10df02a86e35e8aa9f1a5c115bb9c7d2b7a518`，两提交之间仅有 CHANGELOG.md 差异。
+GUI10 的安装态登录及 GUI11 的双账号入组已在 macOS ARM 正式候选 nightly `01f81b0ec` 上通过。此前的 dev 实测基线为 `c0a85c6bf`，开卡时的 dev `4c10df02a` 相对该提交只更新 CHANGELOG.md。
 
-| 检查项 | 观察结果 |
+| 卡 | 实施 PR 与执行状态 |
 |---|---|
-| GUI10 本地 dev 包登录 | PASS。邀请者首次授权返回 HTTP 200，原窗口刷新账号后进入聊天页，重载后账号一致。加入者也在独立 home 完成批准、绑定和相同的原窗口检查。两端绑定到同一 staging issuer，userId 不同。 |
-| GitHub 登录后的页面跳转 | GitHub 三次回到 staging 回调，随后停在带设备返回地址的登录页，无 OAuth 错误参数。重新打开原设备页后，已登录的账号可以批准。认证线确认社交登录设置了指向登录页自身的回跳地址，修复交由认证线 PR #30。本轮修复尚未部署。 |
-| 旧加入者设备请求 | 设备网页批准返回 HTTP 200，本机回执 `unknown/stopped`，无账号绑定；本机停止原因待查。同一浏览器保留 staging 登录状态，用新的独立 home 请求并完成批准和绑定。 |
-| GUI11 本地 dev 包入组 | PASS。隔离模式先建本地组织，邀请返回 `MEMBERSHIP_NOT_INITIALIZED`，页面提示组织网络尚未就绪。保留同一组织和两个已登录 home，按 E2E-025 切到专有回环中继，两个进程分别验证端点、真实 sidecar 与已登录账号。原组织初始化网络、生成邀请和接受邀请均为 HTTP 200。两端重载成员页后看到同一组织和两人；各自通过独立 IPC 的 `org.list` 与 `orgfs.members` 再次精确读回。 |
-| 正式候选包 | nightly `01f81b0ec` 自身已测到登录入口。完整首次登录、双账号入组仍待该包实测。GUI10 的 Draft 为 #601；GUI11–13 继续按下表的候选包前置推进。 |
+| GUI10 | [#601](https://github.com/Hyprial/mobe/pull/601) 记录空 home 首次授权、原窗口与刷新读回。 |
+| GUI11 | [#604](https://github.com/Hyprial/mobe/pull/604) 记录两个不同账号、真实 GUI 邀请与加入、双端独立成员读回。GitHub 和微信两个现场问题的复现、临时办法和认证线工单均在该 PR 中。 |
 
 ## 原任务的处置
 
