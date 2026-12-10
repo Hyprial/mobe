@@ -1,0 +1,29 @@
+# GUI 接线验收矩阵（dev）
+
+本文是 ACC-1..6 的可执行入口说明；脚本只调度现有 `gui/tests/acceptance/*.acceptance.mjs`，不复制浏览器、daemon 或 Contract Mock 逻辑。
+
+## 矩阵
+
+| ID | 流程 | dev 状态 | 命令/依赖 |
+|---|---|---|---|
+| ACC-1 | 登录/登出/重登 | **BLOCKED** | 真实 OIDC/BetterAuth 服务；dev 没有隔离自动化登录验收 |
+| ACC-2 | 组织创建/邀请/加入/成员/文件 | RUNNABLE | `org-create` + `org-surfaces` |
+| ACC-3 | Agent 创建/丢响应恢复 | RUNNABLE | `agent-create-loss` |
+| ACC-4 | 1:1 会话与群聊 | RUNNABLE | `chat-daemon` + `group-daemon-flow` |
+| ACC-5 | 设备/provider Key/平台接入 | RUNNABLE | `settings` + `lark-unbind`；provider 真实 Magpie 联调单独 BLOCKED |
+| ACC-6 | declared-only 页面不可用 | **BLOCKED** | 需要新 GUI 页面；dev 上没有 feed/notification/avatar 等新页面 |
+
+新 GUI 专属的 feed/通知、declared-only 页面实跑、org restore 等，等 `intg/gui-rework` 合入 dev 后再按本矩阵补行；不把 dev 旧 GUI 的结果当成新 GUI 的验收。
+
+## 用法
+
+```bash
+npm --prefix gui run build
+uv run --no-project --python 3.12 python scripts/verify/gui_wiring_acceptance.py --list
+uv run --no-project --python 3.12 python scripts/verify/gui_wiring_acceptance.py --run ACC-2
+uv run --no-project --python 3.12 python scripts/verify/gui_wiring_acceptance.py --all --evidence /tmp/gui-wiring-acceptance.json
+```
+
+- `--list` 只打印矩阵；`--run`/`--all` 串行运行现有 acceptance，`MOBE_ACCEPTANCE_DRIVERS=daemon`。
+- 未构建 `gui/dist` 时，可运行项返回 BLOCKED 并提示 `npm --prefix gui run build`，不是 PASS。
+- 结果为 PASS/FAIL/BLOCKED；不做自动重试，不用 mock 冒充真实 daemon。

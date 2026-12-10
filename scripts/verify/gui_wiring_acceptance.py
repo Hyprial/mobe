@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Run the GUI wiring acceptance matrix on dev-hosted flows.
+
+The matrix is a manifest, not a second test suite: each runnable flow invokes
+an existing ``gui/tests/acceptance/*.acceptance.mjs`` file, so browser,
+isolated home, real daemon and Contract Mock behavior stay in those files.
+Blocked flows name the external dependency instead of pretending to pass.
+
+Usage:
+  uv run --no-project --python 3.12 python scripts/verify/gui_wiring_acceptance.py --list
+  ... --run ACC-2
+  ... --all --evidence /tmp/gui-wiring-acceptance.json
+
+The acceptance files require a built GUI (``npm --prefix gui run build``) and
+Chromium; a missing build is BLOCKED, never PASS.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass, field
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+ACCEPTANCE = Path("gui/tests/acceptance")
+PASS = 0
+FAIL = 1
+BLOCKED = 2
+
+
+@dataclass(frozen=True)
+class Flow:
+    ident: str
+    name: str
+    state: str
+    reason: str
+    commands: tuple[tuple[str, ...], ...] = field(default_factory=tuple)
+    note: str = ""
+
+
+FLOWS = (
+    Flow("ACC-1", "登录/登出/重登", "BLOCKED", "真实 OIDC/BetterAuth 服务；dev 没有隔离自动化登录验收"),
+    Flow("ACC-2", "组织创建/邀请/加入/成员/文件", "RUNNABLE", "", (
+        ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "org/org-create.acceptance.mjs")),
+        ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "org/org-surfaces.acceptance.mjs")),
+    )),
+    Flow("ACC-3", "Agent 创建/丢响应恢复", "RUNNABLE", "", (
+        ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "agents/agent-create-loss.acceptance.mjs")),
+    )),
+    Flow("ACC-4", "1:1 会话与群聊", "RUNNABLE", "", (
+        ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "chat/chat-daemon.acceptance.mjs")),
+        ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "chat/group-daemon-flow.acceptance.mjs")),
+    )),
+    Flow("ACC-5", "设备/provider Key/平台接入", "RUNNABLE", "", (
+        ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "shell/settings.acceptance.mjs")),
+        ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "agents/lark-unbind.acceptance.mjs")),
+    ), "provider 真实 Magpie 联调未包含，单独 BLOCKED"),
+    Flow("ACC-6", "declared-only 页面不可用", "BLOCKED", "需要新 GUI 页面；dev 上没有 feed/notification/avatar 等新页面"),
+)
+
+
+def by_id(ident: str) -> Flow:
+    for flow in FLOWS:
+        if flow.ident == ident:
+            return flow
+    raise SystemExit(f"unknown flow: {ident}")
+
+
+def built() -> bool:
+    return (ROOT / "gui" / "dist" / "index.html").is_file()
+
+
+def run_flow(flow: Flow) -> dict[str, object]:
+    if flow.state == "BLOCKED":
+        return {"id": flow.ident, "name": flow.name, "state": "BLOCKED", "reason": flow.reason, "commands": []}
+    if not built():
+        return {"id": flow.ident, "name": flow.name, "state": "BLOCKED", "reason": "gui/dist missing; run npm --prefix gui run build", "commands": []}
+    env = {**os.environ, "MOBE_ACCEPTANCE_DRIVERS": "daemon"}
+    results = []
+    failed = False
+    for command in flow.commands:
+        result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True)
+        tail = (result.stdout + result.stderr)[-2000:]
+        results.append({"command": list(command), "returncode": result.returncode, "tail": tail})
+        if result.returncode != 0:
+            failed = True
+            break
+    return {
+        "id": flow.ident, "name": flow.name,
+        "state": "FAIL" if failed else "PASS",
+        "reason": "" if not failed else "one command failed",
+        "note": flow.note, "commands": results,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--list", action="store_true", help="print the matrix without running")
+    parser.add_argument("--run", metavar="ACC-N", help="run one flow")
+    parser.add_argument("--all", action="store_true", help="run every RUNNABLE flow")
+    parser.add_argument("--evidence", type=Path, help="write the JSON result")
+    args = parser.parse_args(argv)
+    if args.list:
+        for flow in FLOWS:
+            print(f"{flow.ident}\t{flow.state}\t{flow.name}\t{flow.reason}{flow.note}")
+        return PASS
+    if args.run:
+        selected = [by_id(args.run)]
+    elif args.all:
+        selected = list(FLOWS)
+    else:
+        parser.error("one of --list, --run or --all is required")
+    results = [run_flow(flow) for flow in selected]
+    if args.evidence:
+        args.evidence.parent.mkdir(parents=True, exist_ok=True)
+        args.evidence.write_text(json.dumps({"flows": results}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    for result in results:
+        print(f"{result['id']}\t{result['state']}\t{result['name']}\t{result.get('reason', '')}")
+    return FAIL if any(result["state"] == "FAIL" for result in results) else (
+        BLOCKED if any(result["state"] == "BLOCKED" for result in results) and not any(result["state"] == "PASS" for result in results) else PASS
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
