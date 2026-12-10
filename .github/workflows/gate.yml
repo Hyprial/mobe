@@ -1,8 +1,8 @@
 # Decisions (GitHub migration plan, docs/design/github-development-migration-2026-11-15.md,
 # section 6.0 step 5; cutover record docs/guides/github-migration-cutover.md):
 # - This is the minimal merge gate for the public repository: static gates,
-#   Ruff and the Python suite. The Submitted-by line is checked by
-#   pr-hygiene.yml, the second required check. It is a new workflow, not
+#   Ruff, the Python suite and the GUI unit suite. The Submitted-by line is
+#   checked by pr-hygiene.yml, the second required check. It is a new workflow, not
 #   a translation of the internal gate-python.yml: no host cache, no proxy, no
 #   layered test selection, no artifact mount.
 # - GitHub-hosted runners only. No self-hosted runner is registered to this
@@ -68,8 +68,8 @@
 #   tests that need it report BLOCKED as a failure when it is absent.
 # - `gate` is the single job a branch rule requires. It fails unless every
 #   other job succeeded, so adding a job does not need a rule change. Its one
-#   step has no condition, and only success from both static and pytest
-#   passes: skipped, cancelled, failure, timed_out and an empty result fail.
+#   step requires success from static, pytest, actor-turn-audit and gui-unit.
+#   Skipped, cancelled, failure, timed_out and an empty result fail.
 # - The old-name gate (2026-12-03, product rename, task brief deliverable 3)
 #   runs in `static` before the locked environment is installed, like the other
 #   gates there, so it stays standard library only. Its whitelist only shrinks
@@ -404,6 +404,29 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  gui-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install the Python GUI host for the loopback tests
+        run: uv sync --locked --python "${PYTHON_VERSION}" --extra test
+      - name: Install locked GUI dependencies
+        run: npm --prefix gui ci
+      - name: Build the GUI
+        run: npm --prefix gui run build
+      - name: Run the GUI unit suite
+        run: npm --prefix gui run test:unit
+
   actor-turn-audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -437,7 +460,7 @@ jobs:
 
   gate:
     if: always()
-    needs: [static, pytest, actor-turn-audit]
+    needs: [static, pytest, actor-turn-audit, gui-unit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -446,9 +469,11 @@ jobs:
           STATIC: ${{ needs.static.result }}
           PYTEST: ${{ needs.pytest.result }}
           AUDIT: ${{ needs.actor-turn-audit.result }}
+          GUI_UNIT: ${{ needs.gui-unit.result }}
         run: |
           set -euo pipefail
-          echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT}"
+          echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT} gui-unit=${GUI_UNIT}"
           test "${STATIC}" = success
           test "${PYTEST}" = success
           test "${AUDIT}" = success
+          test "${GUI_UNIT}" = success
