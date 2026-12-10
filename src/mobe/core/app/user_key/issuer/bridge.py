@@ -48,7 +48,15 @@ def user_key_binding(
     timeout: float = 30.0,
     lock_held: bool = False,
 ) -> tuple[Callable[..., Mapping[str, Any]], Callable[[], Mapping[str, Any]]]:
-    """Return the issue callback and the verified-key cache for one login step."""
+    """Return the issue callback and the verified-key cache for one login step.
+
+    ``IssuerClient`` maps every non-200 response (including ``KEY_REVOKED``) to
+    the same ``ISSUER_UNAVAILABLE`` error, so a challenge failure cannot be
+    narrowed by code. A lookup is therefore attempted for any challenge
+    failure. It is safe only because a non-null lookup binding re-raises the
+    original challenge error; only a null binding is handed to the revocation
+    path.
+    """
 
     keys_holder: dict[str, Mapping[str, Any]] = {}
 
