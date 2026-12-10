@@ -53,7 +53,7 @@
 |---|---|---|---|
 | SLOT 1 / #1 | GUI01a playwright-cache | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b`（2026-12-09） |
 | SLOT 2 / #2 | GUI02 stable UID | #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` |
-| SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | Draft；实际 wheel 冒烟 PASS（first-run）；已送复审 @ `8a787b04` |
+| SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | Draft；wheel PASS + 复审 APPROVE；CI 三次被不同计时 flake 挡住，BLOCKED |
 | 队列 #4 | GUI06a legacy 审计 | #554 | **WIP PR**；APPROVE + CI 全绿 @ `9ac912bc`；已转 WIP 请人审核；删除需 owner 覆盖 01 |
 | 队列 #5 | GUI06b legacy 删除 1–3 个 | 待开 | 审计获批后 |
 | 队列 #6 | GUI01b contract drift | #579 | Draft；已送评审 @ `815660b1` |
@@ -137,7 +137,7 @@
 |---|---|---|
 | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b` | 已回填 merge SHA；PR 留言/CI/评审均已记录 |
 | #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` | 已回填 merge SHA |
-| #552 | **Draft（WIP）**；实际 wheel 冒烟 PASS（first-run，6 requests）；已送复审 @ `8a787b04` | 评审 APPROVE 后跑 CI；绿后留言“可以合并”，再转 Ready |
+| #552 | **Draft（WIP）**；wheel PASS + 复审 APPROVE；CI 3 次不同计时 flake | 不 ready；等 h2b-monitor/owner 判断 CI 环境 |
 | #554 | **WIP PR**；APPROVE + CI 全绿 @ `9ac912bc` | 已转 WIP 请人审核；删除范围待 owner 批准 |
 | #579 | **Draft（WIP）**；contract-gap + source 路径，已送评审 @ `815660b1` | 评审 APPROVE 后跑 CI；绿后留言“可以合并”，再转 Ready |
 | #536 | 本 WIP doc，Draft；static 过，pytest 部分 pending | 本文更新；owner review |
