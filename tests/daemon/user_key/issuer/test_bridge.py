@@ -100,7 +100,7 @@ def test_login_user_key_step_composes_profile_identity_and_binding(monkeypatch):
 
     def binding(*args, **kwargs):
         calls["binding"] = (args, kwargs)
-        return {"state": "bound", "code": ""}
+        return {"state": "bound", "code": None}
 
     monkeypatch.setattr(bridge, "ensure_login_user_key_and_binding", binding)
     monkeypatch.setattr(bridge, "ensure_login_user_key", lambda *args: {"state": "local"})
@@ -115,7 +115,7 @@ def test_login_user_key_step_composes_profile_identity_and_binding(monkeypatch):
 
     result = step("/home", "/state", "owner", SimpleNamespace(owner="owner"))
 
-    assert result == {"state": "bound", "code": ""}
+    assert result == {"state": "bound", "code": None}
     assert identity.closed is True
     assert calls["binding"][1]["issuer"] == "https://issuer.example"
     assert calls["binding"][1]["now"] == 12.5
@@ -125,7 +125,7 @@ def test_login_user_key_step_composes_profile_identity_and_binding(monkeypatch):
 
 def test_login_user_key_step_falls_back_to_local_key_when_profile_fails(monkeypatch):
     monkeypatch.setattr(
-        bridge, "ensure_login_user_key", lambda *args: {"state": "local", "code": ""}
+        bridge, "ensure_login_user_key", lambda *args: {"state": "local", "code": None}
     )
 
     def resolve(home):
@@ -137,7 +137,7 @@ def test_login_user_key_step_falls_back_to_local_key_when_profile_fails(monkeypa
         transport=SimpleNamespace(),
     )
 
-    assert step("/home", "/state", "owner", None) == {"state": "local", "code": ""}
+    assert step("/home", "/state", "owner", None) == {"state": "local", "code": None}
 
 
 OWNER = "alice@test.invalid"

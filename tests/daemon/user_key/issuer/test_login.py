@@ -62,7 +62,7 @@ def test_login_binding_verifies_stores_and_marks_the_key_bound(tmp_path, issuer,
         issue_binding=issue_binding, keys=lambda: issuer.keys,
         subject=SUBJECT, now=1001,
     )
-    assert answer["state"] == "bound"
+    assert answer == {"state": "bound", "code": None}
     assert observed == {
         "device_uid": record.device_uid,
         "public_key": record.public_key,

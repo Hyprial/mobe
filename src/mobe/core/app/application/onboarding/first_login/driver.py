@@ -81,6 +81,7 @@ from mobe.core.edge.api.request_catalog.onboarding import CallContext
 from mobe.core.edge.api.request_catalog.onboarding.specs import DEVICE_ENSURE_FAILED
 
 from ..account_lifecycle import _DEFAULT_INTERVAL_SECONDS, _auth_operation
+from ..user_key_wire import user_key_block
 from .completion import RETRY_SERVING_START, FirstLoginRun, authored_error
 
 _LOG = logging.getLogger("mobe.daemon.onboarding.first_login")
@@ -440,7 +441,4 @@ def _device_block(
 
 
 def _user_key(state: Mapping[str, Any] | None) -> dict[str, Any]:
-    if state is None:
-        return {"state": "unavailable", "code": ipc_errors.USER_KEY_ABSENT}
-    code = state.get("code")
-    return {"state": str(state.get("state")), "code": code if isinstance(code, str) else None}
+    return user_key_block(state)

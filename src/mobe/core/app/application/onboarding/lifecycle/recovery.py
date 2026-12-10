@@ -173,6 +173,8 @@ from mobe.core.edge.api.request_catalog.onboarding.state import (
 from mobe.core.app.user_key.login_key import ensure_login_user_key
 from mobe.kernel import OnboardingGatewayError, ipc_errors
 
+from ..user_key_wire import user_key_block
+
 
 _RETRY_SERVING_START = "serving-start"
 
@@ -547,16 +549,11 @@ def _relogin_device_block(
     error: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     if ready:
-        code = None if user_key is None else user_key.get("code")
         return {
             "ready": True,
             "deviceId": record.device_id,
             "keyGeneration": record.key_generation,
-            "userKey": (
-                {"state": "unavailable", "code": ipc_errors.USER_KEY_ABSENT}
-                if user_key is None
-                else {"state": str(user_key.get("state")), "code": code if isinstance(code, str) else None}
-            ),
+            "userKey": user_key_block(user_key),
             "error": None,
             "retry": None,
         }
