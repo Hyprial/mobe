@@ -4,7 +4,8 @@ The input is the daemon-owned HTTP catalog (the methods the H-01 entry already
 accepted), never a hand-written method table and never a business handler.  A
 write must arrive with ``mutates=true`` and ``retry=never``; a read keeps the
 existing ``retry=safe`` profile.  The projector refuses a mislabeled entry
-instead of silently widening what HTTP may call.
+instead of silently widening what HTTP may call.  A declared call deadline
+(``timeoutSeconds``) appears as ``x-mobe-timeout-seconds`` only when present.
 """
 
 from __future__ import annotations
@@ -79,6 +80,7 @@ class HttpMethod:
     on_behalf_of: str | None = None
     params_constraints: Mapping[str, Any] | None = None
     host_only_params: frozenset[str] = frozenset()
+    timeout_seconds: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "audience", tuple(self.audience or ()))
@@ -250,6 +252,7 @@ class HttpMethod:
             on_behalf_of=binding.get("onBehalfOf"),
             params_constraints=binding.get("paramsConstraints"),
             host_only_params=frozenset(entry.get("x-mobe-http-host-only", ())),
+            timeout_seconds=entry.get("timeoutSeconds"),
         )
 
 
@@ -432,6 +435,8 @@ def _operation(method: HttpMethod) -> dict[str, Any]:
         operation["x-mobe-preview"] = thaw_json(method.preview)
     if method.preview_of is not None:
         operation["x-mobe-preview-of"] = method.preview_of
+    if method.timeout_seconds is not None:
+        operation["x-mobe-timeout-seconds"] = method.timeout_seconds
     if method.owner is not None:
         operation["tags"] = [method.owner]
         operation["x-mobe-owner"] = method.owner

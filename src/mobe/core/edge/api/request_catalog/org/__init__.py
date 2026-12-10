@@ -108,6 +108,13 @@ Decision record (retire hosted invite short link, 2026-12-09)
 - The hosted invite short-link service is offline; ``org.invite`` returns the
   ``ipc_org_invite`` long-link fields only and no longer declares ``short`` or
   ``shortLinkReason``.
+
+Decision record (declared call deadline, 2026-12-10)
+- ``org.join`` and ``org.request`` declare ``call_timeout_seconds=60``. An
+  approved mailbox request joins synchronously. Both methods wait on the org
+  cell actor (30 s call budget, about 45 s worst case end to end), which the
+  15 s request_http default cut off. request_http, the GUI host relay and the
+  generated browser client all derive their deadline from this declaration.
 """
 
 from __future__ import annotations
@@ -779,6 +786,7 @@ ORG_JOIN_SPEC = MethodSpec(
     http_binding=HttpBinding(IdentityBinding("none")),
     confirmation="none",
     idempotency=IdempotencySpec(mode="never", scope="org-join"),
+    call_timeout_seconds=60,
 )
 
 
@@ -790,6 +798,7 @@ ORG_REQUEST_SPEC = MethodSpec(
     mode="unary", mutates=True, retry="never", audience=("local-operator",),
     http_exposed=True, http_binding=HttpBinding(IdentityBinding("none")), confirmation="none",
     idempotency=IdempotencySpec(mode="never", scope="org-request-device"),
+    call_timeout_seconds=60,
 )
 
 

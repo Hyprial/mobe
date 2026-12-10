@@ -35,6 +35,8 @@ DECLARATION_FIELDS = (
     "errors",
     "ipcParamValidation",
 )
+OPTIONAL_DECLARATION_FIELDS = ("preview", "previewOf", "timeoutSeconds")
+CALL_TIMEOUT_RANGE = (1, 120)
 SUPPORTED_IDENTITY_MODES = frozenset(
     {"none", "local-owner-selector", "local-owner-user-selector"}
 )
@@ -93,6 +95,7 @@ class Route:
     http_forbidden: frozenset[str] = frozenset()
     preview: Mapping[str, Any] | None = None
     preview_of: str | None = None
+    timeout_seconds: int | None = None
 
     def public_json(self) -> dict[str, Any]:
         return {
@@ -114,6 +117,7 @@ class Route:
             "paramsSchema": dict(self.params_schema),
             "resultSchema": dict(self.result_schema),
             "errors": [dict(error) for error in self.errors],
+            **_timeout_field(self.timeout_seconds),
         }
 
 
@@ -146,7 +150,7 @@ def declaration_document(entries: Iterable[Mapping[str, Any]]) -> dict[str, Any]
         "methods": [
             {
                 **{field: entry.get(field) for field in DECLARATION_FIELDS},
-                **{field: entry[field] for field in ("preview", "previewOf") if field in entry},
+                **{field: entry[field] for field in OPTIONAL_DECLARATION_FIELDS if field in entry},
             } for entry in ordered
         ],
     }
@@ -178,6 +182,7 @@ def http_contract_document(routes: Iterable[Route]) -> dict[str, Any]:
                 "paramsSchema": dict(route.params_schema),
                 "resultSchema": dict(route.result_schema),
                 "errors": [dict(error) for error in route.errors],
+                **_timeout_field(route.timeout_seconds),
             }
             for route in ordered
         ],
@@ -229,7 +234,14 @@ def _validate_entry(entry: Any) -> Mapping[str, Any]:
     _require(isinstance(entry.get("paramsSchema"), Mapping), "CATALOG_SHAPE", f"{name}: paramsSchema is missing")
     _require(isinstance(entry.get("resultSchema"), Mapping), "CATALOG_SHAPE", f"{name}: resultSchema is missing")
     _require(isinstance(entry.get("errors"), list), "CATALOG_SHAPE", f"{name}: errors is missing")
+    if "timeoutSeconds" in entry:
+        timeout, (low, high) = entry["timeoutSeconds"], CALL_TIMEOUT_RANGE
+        _require(type(timeout) is int and low <= timeout <= high, "CATALOG_SHAPE", f"{name}: timeoutSeconds is out of range")
     return entry
+
+
+def _timeout_field(timeout_seconds: int | None) -> dict[str, int]:
+    return {} if timeout_seconds is None else {"timeoutSeconds": timeout_seconds}
 
 
 def _http_forbidden_fields(schema: Mapping[str, Any]) -> frozenset[str]:
@@ -350,6 +362,7 @@ def build_view(
             confirmation=entry["confirmation"],
             preview=entry.get("preview"),
             preview_of=entry.get("previewOf"),
+            timeout_seconds=entry.get("timeoutSeconds"),
             audience=tuple(entry["audience"]),
             params_schema=params_schema,
             result_schema=entry["resultSchema"],

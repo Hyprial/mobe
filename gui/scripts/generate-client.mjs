@@ -7,6 +7,12 @@
  * (optionally carrying `x-mobe-method`), and each 200 response wraps the
  * declared business result in the transport success envelope.  Nothing here
  * knows the five Agent method names: add a path and the grouped entry grows.
+ *
+ * Decision (2026-12-10): an operation with `x-mobe-timeout-seconds` gets a
+ * default `budgetMs` of that deadline plus 10 s, so request_http (declared) and
+ * the session host relay (declared + 5 s) answer before the browser aborts. It
+ * sits before `...options`, so a caller's own budget still wins. Operations
+ * without it render exactly as before.
  */
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
@@ -14,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const GENERATOR_VERSION = 'h02-1';
+const BROWSER_DEADLINE_MARGIN_SECONDS = 10;
 const METHOD_PATTERN = /^[a-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$/;
 const METHOD_PATH = /^\/daemon\/request\/([A-Za-z0-9._-]+)$/;
 const RETRY_POLICIES = new Set(['never', 'safe']);
@@ -165,6 +172,10 @@ export function collectMethods(document) {
     if (mutates && retry === 'safe') {
       fail('UNSAFE_RETRY', `${name} mutates but declares the safe read retry policy`);
     }
+    const timeoutSeconds = operation['x-mobe-timeout-seconds'];
+    if (timeoutSeconds !== undefined && !(Number.isInteger(timeoutSeconds) && timeoutSeconds >= 1 && timeoutSeconds <= 120)) {
+      fail('INVALID_TIMEOUT', `${name} x-mobe-timeout-seconds is not an integer in 1..120`);
+    }
     const binding = isRecord(operation['x-mobe-http-binding']) ? operation['x-mobe-http-binding'] : undefined;
     const identity = operation['x-mobe-identity'] ?? binding?.identity ?? { mode: 'none' };
     if (!isRecord(identity)) fail('INVALID_METADATA', `${name} identity metadata is not an object`);
@@ -180,6 +191,7 @@ export function collectMethods(document) {
       state: typeof operation['x-mobe-state'] === 'string' ? operation['x-mobe-state'] : 'unknown',
       mutates,
       retry,
+      timeoutSeconds,
       identity,
       errors,
       paramsSchema,
@@ -386,11 +398,18 @@ function buildTree(methods) {
   return root;
 }
 
+function invokeOptions(method) {
+  const budget = method.timeoutSeconds === undefined
+    ? ''
+    : `budgetMs: ${(method.timeoutSeconds + BROWSER_DEADLINE_MARGIN_SECONDS) * 1000}, `;
+  return `{ ${budget}...options, retry: '${method.retry}' }`;
+}
+
 function methodLine(method, indent) {
   const base = methodTypeBase(method.name);
   return [
     `${indent}(params: ${base}Params, options?: RequestOptions) {`,
-    `${indent}  return transport.invoke<${base}Result>('${method.name}', params, { ...options, retry: '${method.retry}' });`,
+    `${indent}  return transport.invoke<${base}Result>('${method.name}', params, ${invokeOptions(method)});`,
     `${indent}},`,
   ];
 }
@@ -416,7 +435,7 @@ function renderTree(node, indent, lines) {
         `${indent}/** ${method.name}; callable with nested methods; state: ${method.state}; mutates: ${String(method.mutates)}; retry: ${method.retry}. */`,
         `${indent}${key}: Object.assign(`,
         `${indent}  (params: ${base}Params, options?: RequestOptions) =>`,
-        `${indent}    transport.invoke<${base}Result>('${method.name}', params, { ...options, retry: '${method.retry}' }),`,
+        `${indent}    transport.invoke<${base}Result>('${method.name}', params, ${invokeOptions(method)}),`,
         `${indent}  {`,
         ...renderTree(value, `${indent}    `, []),
         `${indent}  },`,

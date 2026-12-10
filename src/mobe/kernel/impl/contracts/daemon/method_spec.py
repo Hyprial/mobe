@@ -25,14 +25,9 @@ from typing import Any, Literal
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError
 
-from .http_params import project_http_params_schema
+from .http_params import project_http_params_schema, validate_call_timeout
 from .examples.echo import freeze_mock_echo, validate_mock_echo
-
-from .examples import (
-    MethodExampleSet,
-    example_to_json,
-    validate_method_example_sets,
-)
+from .examples import MethodExampleSet, example_to_json, validate_method_example_sets
 from .legacy_error_codes import is_declared_error_code
 
 __all__ = [
@@ -287,6 +282,7 @@ class MethodSpec:
     ipc_param_validation: Literal["schema", "handler"] = "schema"
     phase_caller: PhaseCallerSpec | None = None
     mock_echo: Mapping[str, str] | None = None
+    call_timeout_seconds: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "errors", tuple(self.errors))
@@ -726,13 +722,12 @@ def validate_method_spec(spec: MethodSpec, *, metaschema: bool = True) -> None:
             )
     else:
         raise MethodSpecError(f"{spec.name}: invalid mode {spec.mode!r}")
-    if spec.phase_caller is not None and not isinstance(
-        spec.phase_caller, PhaseCallerSpec
-    ):
+    if spec.phase_caller is not None and not isinstance(spec.phase_caller, PhaseCallerSpec):
         raise MethodSpecError(f"{spec.name}: phase_caller must be a PhaseCallerSpec")
     _validate_preview(spec)
     _validate_http_binding(spec, metaschema=metaschema)
     validate_mock_echo(spec, MethodSpecError)
+    validate_call_timeout(spec.name, spec.call_timeout_seconds, MethodSpecError)
 
 
 def validate_method_specs(
@@ -816,6 +811,8 @@ def _catalog_entry(spec: MethodSpec) -> dict[str, Any]:
         entry["previewOf"] = spec.preview_of
     if spec.ipc_param_validation != "schema":
         entry["ipcParamValidation"] = spec.ipc_param_validation
+    if spec.call_timeout_seconds is not None:
+        entry["timeoutSeconds"] = spec.call_timeout_seconds
     if spec.phase_caller is not None:
         entry["phaseCaller"] = {
             "pairs": [
@@ -899,6 +896,8 @@ def export_openapi(
         }
         if spec.ipc_param_validation != "schema":
             operation["x-mobe-ipc-param-validation"] = spec.ipc_param_validation
+        if spec.call_timeout_seconds is not None:
+            operation["x-mobe-timeout-seconds"] = spec.call_timeout_seconds
         if spec.phase_caller is not None:
             operation["x-mobe-phase-caller"] = {
                 "pairs": [
