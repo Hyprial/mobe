@@ -14,7 +14,6 @@ from contract_mock.sensitive import SENTINEL, SensitiveMaterialError
 from tests.daemon.ipc.contracts.declared_only.test_declared_only import EXPECTED
 
 PROVIDER_KEY_METHODS = (
-    "agent.provider.allow", "agent.provider.revoke", "agent.provider.status",
     "user.provider.list", "user.provider.login", "user.provider.logout", "user.provider.login.status", "user.provider.login.cancel", "user.provider.login.callback",
 )
 
@@ -126,8 +125,6 @@ def test_no_product_import_is_used_by_the_mock(contract_file: Path) -> None:
         assert "import mobe" not in text, source
 
 
-
-
 def test_a_method_without_examples_is_skipped_not_faked(
     contract_file: Path, tmp_path: Path
 ) -> None:
@@ -201,7 +198,6 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "agent.list",
         "agent.secret.list",
         "agent.secret.grant",
-        "agent.secret.provider-write",
         "agent.secret.provider-list",
         "agent.secret.revoke",
         "agent.create",
@@ -211,7 +207,6 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "agent.start",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
         "routine.list",
         "routine.status",
         "workflow.list",

@@ -37,8 +37,8 @@ def _resolver(home: Path) -> SecretResolver:
 
 def test_delete_removes_only_the_named_entry_and_is_idempotent(home: Path) -> None:
     resolver = _resolver(home)
-    resolver.write_user_provider("grant.first", {"KEY": "synthetic-first"})
-    resolver.write_user_provider("kept", {"KEY": "synthetic-kept"})
+    resolver.create_user_provider("grant.first", {"KEY": "synthetic-first"})
+    resolver.create_user_provider("kept", {"KEY": "synthetic-kept"})
 
     assert delete_user_provider(home, "grant.first") is True
 
@@ -49,7 +49,7 @@ def test_delete_removes_only_the_named_entry_and_is_idempotent(home: Path) -> No
 
 def test_delete_refuses_an_invalid_entry_id_before_touching_disk(home: Path) -> None:
     resolver = _resolver(home)
-    resolver.write_user_provider("kept", {"KEY": "synthetic-kept"})
+    resolver.create_user_provider("kept", {"KEY": "synthetic-kept"})
 
     for bad in ("", "../kept", "/kept", "a/b", ".hidden", "x" * 129, "kept\x00"):
         with pytest.raises(ValueError):
@@ -62,7 +62,7 @@ def test_delete_refuses_an_invalid_entry_id_before_touching_disk(home: Path) -> 
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need privilege on Windows")
 def test_delete_refuses_a_symlink_and_leaves_its_target(home: Path) -> None:
     resolver = _resolver(home)
-    resolver.write_user_provider("kept", {"KEY": "synthetic-kept"})
+    resolver.create_user_provider("kept", {"KEY": "synthetic-kept"})
     outside = home.parent / "outside.json"
     outside.write_text(json.dumps({"KEY": "synthetic-outside"}), encoding="utf-8")
     (home / "secrets" / "providers" / "grant.link.json").symlink_to(outside)
@@ -79,7 +79,7 @@ def test_delete_refuses_a_symlink_and_leaves_its_target(home: Path) -> None:
 
 def test_delete_refuses_a_public_ancestors_entry(home: Path) -> None:
     resolver = _resolver(home)
-    resolver.write_user_provider("grant.exposed", {"KEY": "synthetic-exposed"})
+    resolver.create_user_provider("grant.exposed", {"KEY": "synthetic-exposed"})
     providers = home / "secrets" / "providers"
     providers.chmod(0o755)
     try:
@@ -92,7 +92,7 @@ def test_delete_refuses_a_public_ancestors_entry(home: Path) -> None:
 
 def test_delete_failure_is_typed_and_names_no_path(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     resolver = _resolver(home)
-    resolver.write_user_provider("grant.first", {"KEY": "synthetic-first"})
+    resolver.create_user_provider("grant.first", {"KEY": "synthetic-first"})
 
     def refuse(*args: object, **kwargs: object) -> None:
         raise OSError("private-error-sentinel " + str(home))

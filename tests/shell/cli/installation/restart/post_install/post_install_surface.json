@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 478,
+  "primedModuleCount": 476,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -187,9 +187,7 @@
     "mobe.cli.commands.agent.home",
     "mobe.cli.commands.agent.model",
     "mobe.cli.commands.agent.provider",
-    "mobe.cli.commands.agent.provider.access",
     "mobe.cli.commands.agent.provider.commands",
-    "mobe.cli.commands.agent.provider.grant_key",
     "mobe.cli.commands.agent.restore",
     "mobe.cli.commands.agent.runtime",
     "mobe.cli.commands.agent.runtime.down",

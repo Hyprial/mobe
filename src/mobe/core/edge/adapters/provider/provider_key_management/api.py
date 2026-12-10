@@ -16,13 +16,6 @@ USER_PROVIDER_LOGIN = "user.provider.login"
 USER_PROVIDER_LIST = "user.provider.list"
 USER_PROVIDER_LOGOUT = "user.provider.logout"
 USER_PROVIDER_ROTATE = "user.provider.rotate"
-AGENT_PROVIDER_ALLOW = "agent.provider.allow"
-AGENT_PROVIDER_REVOKE = "agent.provider.revoke"
-AGENT_PROVIDER_STATUS = "agent.provider.status"
-
-PROVIDER_KEY_METHODS = frozenset({
-    AGENT_PROVIDER_ALLOW, AGENT_PROVIDER_REVOKE, AGENT_PROVIDER_STATUS,
-})
 
 GRANT_TTL_MS = 24 * 60 * 60 * 1000
 CAS_ATTEMPTS = 3

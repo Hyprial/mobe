@@ -11,7 +11,7 @@ it('rejects calls retained by the settings adapter after the common connection r
   const connection = createBackendConnection({ invoke }, descriptor);
   const diagnostic = createDeviceApis({ client: connection.client }).diagnostic!;
   connection.retire();
-  for (const call of [() => diagnostic(), () => connection.client.agent.provider.logout({ actor: 'actor', provider: 'pi' })]) {
+  for (const call of [() => diagnostic(), () => connection.client.agent.provider.default({})]) {
     await expect(call()).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED', dispatch: 'not-dispatched',
       diagnostics: { attempts: 0, requestId: null, catalogDigest: descriptor.catalogDigest } });
   }
@@ -19,19 +19,18 @@ it('rejects calls retained by the settings adapter after the common connection r
 });
 
 it('rejects settings reads missing from or disabled by the pinned catalog and dispatches a declared write', async () => {
-  const invoke = vi.fn().mockResolvedValue({ ok: true, actor: 'actor', provider: 'pi' });
+  const invoke = vi.fn().mockResolvedValue({ ok: true, provider: null, previous: null });
   const connection = createBackendConnection({ invoke }, { ...descriptor, methods: [
     { name: 'agent.list', callable: false, state: 'disabled', mutates: false },
     { name: 'agent.secret.list', callable: false, state: 'disabled', mutates: false },
     { name: 'agent.provider.default', callable: true, state: 'ready', mutates: true },
-    { name: 'agent.provider.logout', callable: true, state: 'ready', mutates: true },
   ] });
   await expect(createDeviceApis({ client: connection.client }).diagnostic!()).rejects.toMatchObject({
     code: 'METHOD_NOT_FOUND', dispatch: 'not-dispatched', diagnostics: { attempts: 0 },
   });
-  await expect(connection.client.agent.provider.logout({ actor: 'actor', provider: 'pi' }))
-    .resolves.toMatchObject({ actor: 'actor', provider: 'pi' });
-  expect(invoke).toHaveBeenCalledExactlyOnceWith('agent.provider.logout', { actor: 'actor', provider: 'pi' },
+  await expect(connection.client.agent.provider.default({ clear: true }))
+    .resolves.toMatchObject({ provider: null });
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('agent.provider.default', { clear: true },
     { retry: 'never', catalogDigest: descriptor.catalogDigest });
 });
 
@@ -52,15 +51,15 @@ it('keeps a dispatched write unknown when its response is lost during connection
   let rejectWrite!: (reason: unknown) => void;
   const invoke = vi.fn(() => new Promise<never>((_resolve, reject) => { rejectWrite = reject; }));
   const connection = createBackendConnection({ invoke }, descriptor);
-  const pending = connection.client.agent.provider.logout({ actor: 'actor', provider: 'pi' });
+  const pending = connection.client.agent.provider.default({ clear: true });
   const error = new TransportError('network', 'NETWORK_ERROR', 'response lost', {
-    method: 'agent.provider.logout', requestId: 'write-g1', dispatch: 'unknown', status: null,
+    method: 'agent.provider.default', requestId: 'write-g1', dispatch: 'unknown', status: null,
     catalogDigest: descriptor.catalogDigest, attempts: 1, startedAt: 1, durationMs: 1,
   });
   const rejection = expect(pending).rejects.toBe(error);
   connection.retire();
   rejectWrite(error);
   await rejection;
-  expect(invoke).toHaveBeenCalledExactlyOnceWith('agent.provider.logout', { actor: 'actor', provider: 'pi' },
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('agent.provider.default', { clear: true },
     { retry: 'never', catalogDigest: descriptor.catalogDigest });
 });

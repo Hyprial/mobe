@@ -405,7 +405,7 @@ def _build_registry() -> MethodRegistry:
 
     from mobe.core.app.user_key.ipc import USER_KEY_BINDINGS, preauthorize
     from mobe.core.edge.adapters.provider.provider_key_management.ipc import (
-        PROVIDER_KEY_BINDINGS, preauthorize as pk_preauthorize,
+        preauthorize as pk_preauthorize,
     )
 
     user_keys = (
@@ -417,7 +417,7 @@ def _build_registry() -> MethodRegistry:
 
     owner_keys = (
         BoundMethod(spec, handler, preauthorize=partial(pk_preauthorize, spec.name))
-        for spec, handler in (*PROVIDER_KEY_BINDINGS, *account_bindings)
+        for spec, handler in account_bindings
     )
     registry = MethodRegistry.from_bindings((
         *CATALOG_BINDINGS, *ADAPTER_BINDINGS, *ADAPTER_LIFECYCLE_BINDINGS,
@@ -505,7 +505,6 @@ def daemon_catalog(*, include_declared_only_state: bool = False) -> JsonObject:
 def daemon_openapi() -> JsonObject:
     """Return the deterministic contract projection; no HTTP server starts."""
 
-    from mobe.core.edge.adapters.provider.provider_key_management.examples import EXAMPLES as PROVIDER_KEY_EXAMPLES
     from mobe.kernel import export_openapi
 
     from .adapter.examples import ADAPTER_EXAMPLES
@@ -564,7 +563,7 @@ def daemon_openapi() -> JsonObject:
             *ORG_REQUEST_EXAMPLES, *ORG_MANAGEMENT_EXAMPLES, *TOP_INSPECT_EXAMPLES, *ORGFS_READ_EXAMPLES, *ORGFS_WRITE_EXAMPLES,
             *ONBOARDING_EXAMPLES, *SERVICE_EXAMPLES, *ROUTINE_EXAMPLES, *ROUTINE_PLAN_EXAMPLES, *WORKFLOW_CONTEXT_EXAMPLES,
             *PAC_GC_EXAMPLES, *WORKFLOW_HISTORY_EXAMPLES,
-            *CONVERSATION_EXAMPLES, *PROVIDER_KEY_EXAMPLES, *ACCOUNT_EXAMPLES,
+            *CONVERSATION_EXAMPLES, *ACCOUNT_EXAMPLES,
             *MODEL_EXAMPLES,
             *RECAP_EXAMPLES, *CONVERSATION_SURFACE_EXAMPLES, *FEED_EXAMPLES,
             *NOTIFICATION_EXAMPLES, *USER_ACCOUNT_EXAMPLES, *AVATAR_EXAMPLES, *AGENT_LIBRARY_EXAMPLES,

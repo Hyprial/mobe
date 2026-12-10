@@ -97,7 +97,7 @@ def test_an_ordinary_agent_with_a_harness_and_one_key_begins(tmp_path: Path) -> 
     plain = registry.create(
         "first-run", preferred_harness="pi", provider="deepseek", model="deepseek-flash"
     )
-    SecretResolver(app.mobe_home, registry).write_user_provider("deepseek", {"apiKey": "k"})
+    SecretResolver(app.mobe_home, registry).create_user_provider("deepseek", {"apiKey": "k"})
     registry.grant_secret(
         plain.actor,
         grant_id="model-deepseek",

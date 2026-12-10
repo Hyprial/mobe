@@ -100,10 +100,9 @@ def test_only_the_names_the_runtime_reads_may_be_installed(tmp_path: Path) -> No
     assert NATIVE_CREDENTIAL_FILES["agy"] == frozenset({"antigravity-oauth-token"})
 
 
-def test_agy_native_credential_install_and_remove_allowlist(tmp_path: Path) -> None:
+def test_agy_native_credential_install_allowlist(tmp_path: Path) -> None:
     from mobe.core.runtime.agent.home.native_credential import (
         install_native_credential_set,
-        remove_native_credentials,
     )
 
     home = _home(tmp_path)
@@ -118,10 +117,6 @@ def test_agy_native_credential_install_and_remove_allowlist(tmp_path: Path) -> N
     assert target.read_bytes() == PAYLOAD
     assert stat.S_IMODE(target.lstat().st_mode) == 0o600
     assert receipt["provider"] == "agy"
-
-    removed = remove_native_credentials(home, "agy")
-    assert removed["removed"] == [str(target)]
-    assert not target.exists()
 
 
 def test_refuses_to_write_through_a_symlinked_target(tmp_path: Path) -> None:
@@ -227,45 +222,6 @@ def test_rerunning_with_identical_bytes_is_unchanged_not_refused(
     assert target.stat().st_mtime_ns == before
 
 
-def test_removal_deletes_only_the_files_the_harness_reads(tmp_path: Path) -> None:
-    from mobe.core.runtime.agent.home.native_credential import (
-        install_native_credential_set,
-        remove_native_credentials,
-    )
-
-    home = _home(tmp_path)
-    install_native_credential_set(
-        home,
-        "pi",
-        [("auth.json", b'{"auth": 1}'), ("models-store.json", b'{"store": 1}')],
-    )
-    root = native_secrets_root(home, "pi")
-    (root / "settings.json").write_bytes(b"kept")
-
-    receipt = remove_native_credentials(home, "pi")
-
-    assert receipt["removed"] == [str(root / "auth.json"), str(root / "models-store.json")]
-    assert receipt["absent"] == []
-    assert not (root / "auth.json").exists()
-    assert not (root / "models-store.json").exists()
-    assert (root / "settings.json").read_bytes() == b"kept"
-
-    again = remove_native_credentials(home, "pi")
-    assert again["removed"] == []
-    assert len(again["absent"]) == 2
-
-
-def test_removal_refuses_an_unknown_provider(tmp_path: Path) -> None:
-    from mobe.core.runtime.agent.home.native_credential import (
-        remove_native_credentials,
-    )
-
-    with pytest.raises(NativeCredentialError) as refused:
-        remove_native_credentials(_home(tmp_path), "not-a-harness")
-
-    assert refused.value.code == ipc_errors.PROVIDER_UNSUPPORTED
-
-
 def test_identity_facade_exposes_the_native_credential_surface() -> None:
     """The daemon imports these names through the facade while starting."""
 
@@ -282,7 +238,6 @@ def test_portable_operations_succeed_without_posix_dir_fd_primitives(
         install_native_credential_set,
         prepare_legacy_claude_native_root,
         read_native_credential_set,
-        remove_native_credentials,
     )
 
     windows_like_os = SimpleNamespace(
@@ -309,10 +264,6 @@ def test_portable_operations_succeed_without_posix_dir_fd_primitives(
     assert read_native_credential_set(home, "claude") == [(".credentials.json", PAYLOAD)]
     _, still_provisioned = prepare_legacy_claude_native_root(home)
     assert still_provisioned is False
-
-    removed = remove_native_credentials(home, "claude")
-    assert removed["removed"] == [str(root / ".credentials.json")]
-    assert not (root / ".credentials.json").exists()
 
 
 def test_refuses_windows_reparse_point_entries(

@@ -270,3 +270,11 @@ def test_actor_defaults_to_the_shells_own_agent(
     _method, params = capture.calls[0]
     assert isinstance(params, dict)
     assert params["actor"] == "agent:owner:node:self"
+
+
+def test_login_help_names_the_harness_and_credential_owner() -> None:
+    result = _invoke("--help")
+    assert result.exit_code == 0, result.output
+    text = " ".join(result.stdout.split())
+    assert "logged in as" in text
+    assert "Harness: claude, codex, pi, or agy" in text

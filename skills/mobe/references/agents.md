@@ -14,11 +14,11 @@ Replace uppercase placeholders with real values before running; use a name not a
 ## Give that agent model access
 
 - **Native authentication:** if the selected harness already has compatible native login material, the user can explicitly import it for one agent. For example, run `mobe agent provider login codex --actor NAME` for a Codex agent. The argument to `provider login` is the harness, not the model vendor. Use `mobe agent provider login --help` for the supported inputs and scope. Don't set a global default, replace stored credentials, or copy files between homes to work around a refusal.
-- **API key:** confirm that the selected provider and harness support the requested model and the key's environment variable. Check `mobe agent secret provider-write --help` and `mobe agent provider grant-key --help`. Save the user-approved key into one named entry with `mobe agent secret provider-write ENTRY --field apiKey` using a trusted **non-TTY stdin** source that supplies one line. Grant only to the intended agent:
+- **Existing key entry:** confirm the harness supports the model and the key’s environment variable. Grant the saved field to the intended agent.
 
   ```text
-  mobe agent provider grant-key --actor NAME --entry-id ENTRY --field-name apiKey --environment-name KEY_ENV --grant-id GRANT --revision 1 --json
-  mobe agent secret list NAME --json
+  mobe agent secret grant NAME --source user-provider --entry-id ENTRY --field-name apiKey --environment-name KEY_ENV --grant-id GRANT --revision 1 --json
+  mobe agent secret ls NAME --json
   ```
 
   This is a new grant example; do not reuse `1` to replace an existing grant. Never put the key in argv, terminal history, chat, or committed files. Verify the grant metadata without reading the secret back.

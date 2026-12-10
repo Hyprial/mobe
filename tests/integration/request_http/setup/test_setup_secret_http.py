@@ -1,4 +1,5 @@
 """Existing secret authority through isolated HTTP; no provider authentication."""
+from mobe.identity import create_user_provider
 import json
 
 from mobe.kernel import daemon_request_once
@@ -11,17 +12,7 @@ def test_setup_secret_authority_and_unsupported_fence_over_http(isolation):
     try:
         with running_http(isolation) as http:
             key = 'synthetic-isolated-setup-not-a-real-key'
-            body = {'entryId': 'setup-http', 'fieldName': 'key', 'value': key}
-            path = '/daemon/request/agent.secret.provider-write'
-            destination = isolation.home / 'secrets/providers/setup-http.json'
-            status, _, denied = http.request('POST', path, body=body, token='wrong-token')
-            assert (status, denied['dispatch']) == (401, 'not-dispatched')
-            assert not destination.exists()
-            status, _, saved = http.request('POST', path, body=body)
-            assert (status, saved['dispatch']) == (200, 'dispatched'), saved
-            assert saved['result'] == {'ok': True, 'entryId': 'setup-http', 'fieldNames': ['key']}
-            assert key not in json.dumps(saved)
-            assert json.loads(destination.read_text()) == {'key': key}
+            destination = create_user_provider(isolation.home, "setup-http", {"key": key})
             status, _, listed = http.request('POST', '/daemon/request/agent.secret.provider-list', body={})
             assert status == 200, listed
             assert listed['result'] == {'ok': True, 'entries': [{'entryId': 'setup-http', 'fieldNames': ['key']}]}
@@ -61,28 +52,24 @@ def test_setup_secret_authority_and_unsupported_fence_over_http(isolation):
         daemon.stop()
 
 
-def test_saved_model_service_grant_and_rotation_over_real_http(isolation):
+def test_saved_model_service_grant_over_real_http(isolation):
     daemon = DaemonProcess(isolation)
     daemon.start()
     try:
         with running_http(isolation) as http:
             key = "synthetic-route-key"
             route = {"endpoint": "https://model.example/v1", "protocol": "openai-completions", "vendorId": "deepseek"}
-            destination = seed_model_service(isolation.home, "route-http", field_name="key", value=key,
-                                             endpoint=route["endpoint"], protocol=route["protocol"], vendor_id=route["vendorId"])
+            seed_model_service(isolation.home, "route-http", field_name="key", value=key,
+                               endpoint=route["endpoint"], protocol=route["protocol"], vendor_id=route["vendorId"])
             daemon_request_once("agent.create", {"name": "route-worker"}, socket_path=isolation.socket_path, timeout=10)
             grant = {"actor": "route-worker", "grantId": "route-http", "source": "user-provider",
                      "entryId": "route-http", "fieldName": "key", "environmentNames": ["DEEPSEEK_API_KEY"], "revision": 1}
             status, _, granted = http.request("POST", "/daemon/request/agent.secret.grant", body=grant)
             assert (status, granted["dispatch"]) == (200, "dispatched"), granted
-            status, _, rotated = http.request("POST", "/daemon/request/agent.secret.provider-write",
-                body={"entryId": "route-http", "fieldName": "key", "value": "synthetic-next-key"})
-            assert status == 200, rotated
-            assert json.loads(destination.read_text())["values"]["key"] == "synthetic-next-key"
             status, _, listed = http.request("POST", "/daemon/request/agent.secret.provider-list", body={})
             assert status == 200, listed
             assert listed["result"]["entries"] == [{"entryId": "route-http", "fieldNames": ["key"], "routes": {"key": route}}]
-            assert key not in json.dumps([granted, rotated, listed])
+            assert key not in json.dumps([granted, listed])
             assert key not in http.log_path.read_text()
     finally:
         daemon.stop()

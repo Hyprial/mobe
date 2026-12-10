@@ -4,10 +4,9 @@
 #   ``actor`` or ``agent`` param is refused for the user agent by the catalog
 #   dispatcher, after parameter validation and the binding's preauthorize.
 #   Today that is start, stop, rename, destroy preview, attach, detach,
-#   harness-args set/clear, the credential allow/login/logout methods and
-#   secret grant.
+#   harness-args set/clear, the credential login method and secret grant.
 # - Revocation is never refused (PR 2941, after ``org.acl.revoke``): the
-#   capability, secret and credential revokes only remove, and a grant an
+#   capability and secret revokes only remove, and a grant an
 #   older build wrote for the user agent must stay removable.  The matching
 #   grant methods stay refused.  The revokes are the literal
 #   ``NEVER_REFUSED``; a test pins it to the agent methods whose last
@@ -23,7 +22,7 @@
 # - One stable answer: ``USER_AGENT_IMMUTABLE``, declared by every refused
 #   catalog method.  Authorization keeps precedence: a method whose handler
 #   authorizes its caller itself (the literal ``HANDLER_REFUSED``: harness-args
-#   set/clear and the credential login/logout) is skipped by the dispatcher
+#   set/clear and the credential login) is skipped by the dispatcher
 #   and refuses the user agent in its handler, after that check,
 #   so a caller refused for authorization on an ordinary agent is refused the
 #   same way on the user agent.
@@ -71,7 +70,6 @@ _ALWAYS_REFUSED = frozenset({"agent.destroy.preview"})
 CELL_DOCUMENT_EXEMPT = frozenset({"agent.cell.get", "agent.cell.update"})
 """The user agent cell's read and write path; the cell service guards the update."""
 NEVER_REFUSED = frozenset({
-    "agent.provider.revoke",
     "agent.revoke",
     "agent.secret.revoke",
 })
@@ -82,7 +80,6 @@ HANDLER_REFUSED = frozenset({
     "agent.harness-args.clear",
     "agent.harness-args.set",
     "agent.provider.login",
-    "agent.provider.logout",
 })
 """Methods that authorize their caller in the handler and refuse the user agent there."""
 

@@ -33,16 +33,3 @@ def test_configure_jev_and_start_from_its_binding(monkeypatch) -> None:
     assert [method for method, _ in calls] == ["agent.create", "agent.model.status", "agent.model.configure", "agent.start"]
     assert calls[2][1]["configuration"] == {"harness": "jev", "mode": "headless", "model": "typesafe/jev-latest"}
     assert "model" not in calls[3][1] and "provider" not in calls[3][1]
-
-
-def test_secret_cli_refusal_performs_zero_writes(monkeypatch) -> None:
-    calls: list[str] = []
-    monkeypatch.setattr(_cli_support, "_daemon_request", lambda method, params=None, **kwargs: calls.append(method) or {"ok": True})
-    monkeypatch.setattr(_cli_get_services(), "require_initialized_mobe_home", lambda: None)
-    result = CliRunner().invoke(
-        _cli_root_app,
-        ["agent", "secret", "provider-write", "typesafe", "--field", "key", "--json"],
-        input="\n",
-    )
-    assert result.exit_code != 0
-    assert calls == []

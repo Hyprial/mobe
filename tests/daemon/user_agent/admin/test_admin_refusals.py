@@ -66,8 +66,8 @@ REFUSED_CATALOG = frozenset({
     "agent.model.configure", "agent.model.cancel",
     "agent.attach", "agent.destroy.preview",
     "agent.detach", "agent.harness-args.clear",
-    "agent.harness-args.set", "agent.provider.allow", "agent.provider.login",
-    "agent.provider.logout", "agent.rename", "agent.secret.grant",
+    "agent.harness-args.set", "agent.provider.login",
+    "agent.rename", "agent.secret.grant",
     "agent.start", "agent.stop",
 })
 REFUSED_LEGACY = frozenset({
@@ -75,7 +75,7 @@ REFUSED_LEGACY = frozenset({
     "agent.migrate.preflight", "agent.migrate.rollback", "agent.restore-policy",
     "agent.unblock",
 })
-REVOKES = frozenset({"agent.provider.revoke", "agent.revoke", "agent.secret.revoke"})
+REVOKES = frozenset({"agent.revoke", "agent.secret.revoke"})
 """Allowed on purpose: revocation only removes (``test_revoke_allowed``)."""
 NAME_GATED = frozenset({"agent.create"})
 ALLOWED = REVOKES | frozenset({
@@ -85,9 +85,8 @@ ALLOWED = REVOKES | frozenset({
     "agent.get", "agent.grant.check", "agent.grant.visibility", "agent.grants",
     "agent.harness-args.get", "agent.harness-args.validate", "agent.home-census",
     "agent.library.list", "agent.list", "agent.provider.default",
-    "agent.provider.status", "agent.readiness", "agent.resolve", "agent.restore-threshold",
+    "agent.readiness", "agent.resolve", "agent.restore-threshold",
     "agent.secret.list", "agent.secret.provider-list",
-    "agent.secret." + "provider-write",
 }) | admin.CELL_DOCUMENT_EXEMPT
 REFUSED_OTHER = frozenset({
     "org.acl.grant", "teleport.run",
@@ -304,7 +303,7 @@ def test_the_code_refuses_exactly_the_listed_methods() -> None:
 def test_the_handler_refused_methods_are_exactly_these() -> None:
     assert admin.HANDLER_REFUSED == {
         "agent.harness-args.clear", "agent.harness-args.set",
-        "agent.provider.login", "agent.provider.logout",
+        "agent.provider.login",
     }
     assert admin.HANDLER_REFUSED <= REFUSED_CATALOG
 
@@ -345,9 +344,7 @@ def _attempts(target: str) -> dict[str, dict[str, object]]:
                                      "expectedHarnessArgs": {}},
         "agent.harness-args.set": {"name": target, "harness": "codex", "args": ["--x"],
                                    "expectedHarnessArgs": {}},
-        "agent.provider.allow": {"agent": target, "provider": "deepseek"},
         "agent.provider.login": {"actor": target, "provider": "anthropic"},
-        "agent.provider.logout": {"actor": target},
         "agent.rename": {"name": target, "displayName": "me"},
         "agent.secret.grant": {"actor": target, "grantId": "g-1", "entryId": "e-1",
                                "fieldName": "f", "environmentNames": ["X"], "revision": 1},

@@ -1,11 +1,14 @@
 """Changing a Key must not silently discard its owner-selected service."""
 
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
-from mobe.identity import AgentRegistry, SecretResolver, SecretResolutionError, SecretSource
+from mobe.identity import (
+    AgentRegistry, SecretResolver, SecretResolutionError, SecretSource, update_user_provider_field_if_digest,
+)
 from tests.support.identity.saved_models import seed_model_service
 
 
@@ -29,6 +32,13 @@ def configure(resolver, **kwargs):
     )
 
 
+def rotate(resolver, previous, value):
+    outcome, _ = update_user_provider_field_if_digest(
+        resolver.mobe_home, "gateway", "TOKEN", hashlib.sha256(previous.encode()).hexdigest(), value=value,
+    )
+    assert outcome == "updated"
+
+
 def grant(registry, *, revision=1, field_name="TOKEN"):
     return registry.grant_secret(
         "worker", grant_id="model", source=SecretSource.USER_PROVIDER,
@@ -40,7 +50,7 @@ def grant(registry, *, revision=1, field_name="TOKEN"):
 @pytest.mark.parametrize("raw", ["synthetic-raw-key\n", '{"nested":{"a":1}}\n'])
 def test_existing_whole_file_grant_preserves_legacy_text(store, raw):
     registry, resolver = store
-    path = resolver.write_user_provider("gateway", {"TOKEN": "temporary"})
+    path = resolver.create_user_provider("gateway", {"TOKEN": "temporary"})
     path.write_text(raw)
     grant(registry, field_name=None)
     result = resolver.resolve("worker", "model")
@@ -53,7 +63,7 @@ def test_private_read_failure_is_typed_and_does_not_expose_error_text(store, mon
     from mobe.kernel import PrivateAccessUnsupported
 
     registry, resolver = store
-    resolver.write_user_provider("gateway", {"TOKEN": "synthetic"})
+    resolver.create_user_provider("gateway", {"TOKEN": "synthetic"})
     grant(registry)
 
     def refuse(*args, **kwargs):
@@ -67,12 +77,12 @@ def test_private_read_failure_is_typed_and_does_not_expose_error_text(store, mon
 
 def test_configure_rotate_and_reopen_preserve_route_and_other_fields(store):
     registry, resolver = store
-    resolver.write_user_provider("gateway", {"TOKEN": "synthetic-first", "OTHER": "synthetic"})
+    resolver.create_user_provider("gateway", {"TOKEN": "synthetic-first", "OTHER": "synthetic"})
     path = configure(resolver)
     assert resolver.list_user_providers() == (("gateway", ("OTHER", "TOKEN")),)
     row = grant(registry)
     assert row.route_required is True
-    resolver.write_user_provider("gateway", {"TOKEN": "synthetic-second"})
+    rotate(resolver, "synthetic-first", "synthetic-second")
     reopened = SecretResolver(resolver.mobe_home, registry)
     result = reopened.resolve("worker", "model")
     assert result.route.endpoint == "https://model.example/v1"
@@ -130,7 +140,7 @@ def test_invalid_record_cannot_be_repaired_by_rotation(store, damage, tmp_path):
         path.write_text(json.dumps(document))
     before = path.read_bytes()
     with pytest.raises(SecretResolutionError):
-        resolver.write_user_provider("gateway", {"TOKEN": "synthetic-rotation"})
+        rotate(resolver, "synthetic-new", "synthetic-rotation")
     assert path.read_bytes() == before
     with pytest.raises(SecretResolutionError):
         resolver.list_user_providers()
@@ -143,15 +153,18 @@ def test_failed_replace_preserves_complete_old_record(store, monkeypatch):
     path = configure(resolver, value="synthetic-first")
     grant(registry)
     original = os.replace
+    attempted = []
 
     def fail(source, destination, **kwargs):
         if Path(destination) == path:
+            attempted.append(path)
             raise OSError("synthetic-private-error")
         return original(source, destination, **kwargs)
 
     monkeypatch.setattr(os, "replace", fail)
     with pytest.raises(SecretResolutionError) as error:
-        resolver.write_user_provider("gateway", {"TOKEN": "synthetic-second"})
+        rotate(resolver, "synthetic-first", "synthetic-second")
+    assert attempted == [path]
     assert "synthetic-private-error" not in str(error.value)
     resolved = resolver.resolve("worker", "model")
     assert resolved.value == "synthetic-first"
@@ -160,9 +173,9 @@ def test_failed_replace_preserves_complete_old_record(store, monkeypatch):
 
 def test_plain_provider_keeps_legacy_behavior(store):
     registry, resolver = store
-    resolver.write_user_provider("gateway", {"TOKEN": "synthetic-first"})
+    resolver.create_user_provider("gateway", {"TOKEN": "synthetic-first"})
     grant(registry)
-    resolver.write_user_provider("gateway", {"TOKEN": "synthetic-second"})
+    rotate(resolver, "synthetic-first", "synthetic-second")
     result = resolver.resolve("worker", "model")
     assert result.value == "synthetic-second"
     assert result.route is None

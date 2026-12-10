@@ -19,9 +19,10 @@ a new home and sign in again following the [migration guide](../../docs/guides/m
 The same release removes `casdoorGroup` from `org.create` and `pending` from
 `mobe login --json`.
 
-Native Auth import provenance uses the existing `agent.provider.login/logout`
-methods; the `agent.provider.auth.list` inventory was removed on 2026-12-10 and
-returns `METHOD_NOT_FOUND`. `importedAt` is a Unix millisecond value
+Native Auth import provenance uses the existing `agent.provider.login` method.
+The `agent.provider.auth.list` inventory was removed on 2026-12-10, and the
+`agent.provider.logout` removal method was removed after it; both return
+`METHOD_NOT_FOUND` and there is no replacement cleanup method. `importedAt` is a Unix millisecond value
 from the registry clock, recorded after the complete native file set is installed.
 The record stays in the existing Agent registry, outside the harness projection,
 and binds the Agent entity token, home resource token, harness and file-set digest.
@@ -335,8 +336,7 @@ the original IDs. `targets` listed the local `user:<owner>` with status
 
 `MethodSpec.ipc_param_validation` defaults to `schema`. The following legacy-backed
 methods set it to `handler`: `message.send`, `message.send.key_lookup`, `targets`,
-`progress.list`, `identity.users.add`,
-`agent.secret.provider-write` and `agent.secret.grant`.
+`progress.list`, `identity.users.add` and `agent.secret.grant`.
 
 `handler` skips registry-side raw IPC schema validation so the bound handler keeps
 its established unknown-field admission, coercion and error order; it never

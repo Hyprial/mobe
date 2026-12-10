@@ -14,7 +14,7 @@ from tests.tooling.architecture.ipc.test_method_registration import BASELINE, GA
 
 GROUPS = {
     'adapter': frozenset(['adapter.list', 'adapter.reload', 'adapter.start', 'adapter.status', 'adapter.stop']),
-    'agent': frozenset(['agent.create', 'agent.home-census', 'agent.list', 'agent.provider.default', 'agent.provider.login', 'agent.provider.logout', 'agent.secret.grant', 'agent.secret.list', 'agent.secret.provider-write']),
+    'agent': frozenset(['agent.create', 'agent.home-census', 'agent.list', 'agent.provider.default', 'agent.provider.login', 'agent.secret.grant', 'agent.secret.list']),
     'identity': frozenset(['identity.users.add', 'identity.users.list']),
     'message': frozenset(['message.pending.batch', 'message.query', 'message.status']),
     'org': frozenset(['org.acl.grant', 'org.acl.ls', 'org.acl.revoke', 'org.create', 'org.delete', 'org.fetch', 'org.invite', 'org.join', 'org.leave', 'org.list', 'org.network', 'org.publish', 'org.remove', 'org.repair']),

@@ -167,7 +167,6 @@ def test_every_declared_method_is_declared_and_bound_one_to_one() -> None:
 def test_legacy_backed_writes_are_registered_by_exact_name() -> None:
     names = {
         "agent.secret.grant",
-        "agent.secret.provider-write",
         "agent.secret.revoke",
         "identity.users.add",
         "message.send",
@@ -209,14 +208,11 @@ def test_agent_family_stays_partially_migrated() -> None:
         "agent.model.configure", "agent.model.status", "agent.model.cancel",
         "agent.grant.check", "agent.grant.visibility",
         "agent.library.list",
-        "agent.provider.allow",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
         "agent.attach",
         "agent.detach",
         "agent.secret.grant",
-        "agent.secret.provider-write",
         "agent.secret.provider-list",
         "agent.secret.revoke",
         "agent.create",
@@ -225,8 +221,6 @@ def test_agent_family_stays_partially_migrated() -> None:
         "agent.stop",
         "agent.start",
         "agent.rename",
-        "agent.provider.revoke",
-        "agent.provider.status",
     }
     assert "message" not in MIGRATED_FAMILIES
 
@@ -277,7 +271,6 @@ def test_every_declared_name_is_served_before_any_legacy_fallback() -> None:
     }
     assert "session.turn.refresh" not in METHOD_REGISTRY
     assert not any(name.startswith("work.") for name in METHOD_REGISTRY.names)
-
 
 
 def test_empty_or_boolean_schemas_are_rejected() -> None:
@@ -712,7 +705,7 @@ def test_pure_catalog_import_does_not_load_composition_or_uvicorn() -> None:
         "names = {entry['name'] for entry in catalog['methods']}\n"
         "expected = {\n"
         "    'agent.list', 'agent.secret.list', 'agent.provider.default',\n"
-        "    'agent.provider.login', 'agent.provider.logout',\n"
+        "    'agent.provider.login',\n"
         "}\n"
         "assert expected <= names, expected - names\n"
         "daemon_openapi()\n"

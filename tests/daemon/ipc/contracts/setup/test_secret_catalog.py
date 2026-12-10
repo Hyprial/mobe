@@ -24,7 +24,7 @@ def invoke(app, method=LIST, params=None, origin="ipc"):
 
 def save(app, entry="deepseek"):
     resolver = SecretResolver(app.mobe_home, app._agent_registry)
-    return resolver.write_user_provider(entry, {"DEEPSEEK_API_KEY": SENTINEL})
+    return resolver.create_user_provider(entry, {"DEEPSEEK_API_KEY": SENTINEL})
 
 
 def test_list_includes_saved_but_ungranted_entries_without_values_or_other_custody(app):

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.domain.cells.kinds.agent.runtime import model_records
 from mobe.core.runtime.agent.desired_state import DesiredState, DesiredStateStore
 from mobe.core.edge.services.service_connect import ServiceManager
 from mobe.core.edge.services.service_connect.models import CatalogEntry, ProtectedDevice
@@ -227,7 +228,7 @@ def owned_record(tmp_path, monkeypatch):
     monkeypatch.setattr(consumer, "_store", SimpleNamespace(orgs=lambda: ()))
     entry = entry_id_for_grant("sample-org", "writer", "sg.sample")
     resolver = SecretResolver(home, None)
-    path = resolver.write_user_provider(entry, {"KEY": "before"})
+    path = resolver.create_user_provider(entry, {"KEY": "before"})
     info = path.stat()
     row = KeyRow(
         "sample-org", "sg.sample", "writer", entry, hashlib.sha256(b"before").hexdigest(),
@@ -264,7 +265,7 @@ def test_withdrawal_preserves_user_write_committed_before_it_takes_the_lock(owne
         nonlocal wrote
         if not wrote:
             wrote = True
-            world.resolver.write_user_provider(world.row.entry_id, {"KEY": "after"})
+            model_records.write(world.path, {"KEY": "after"})
         return acquire(lock, *args, **kwargs)
 
     monkeypatch.setattr(ProcessFileLock, "acquire", interleave)
@@ -337,7 +338,7 @@ def test_active_key_read_failure_preserves_ownership_until_withdrawal(
     assert opens == []
     assert "service.grant.withdrawn" not in world.events
     if user_replaced:
-        world.resolver.write_user_provider(row.entry_id, {"KEY": "after"})
+        model_records.write(world.path, {"KEY": "after"})
     offered.clear()
     with ProcessFileLock(world.path.parent / ".write.lock") as lock:
         lock.acquire(timeout=1.0)

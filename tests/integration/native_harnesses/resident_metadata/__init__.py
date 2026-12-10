@@ -92,6 +92,7 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/owner_migration/planning.py",
         "daemon/impl/owner_migration/user_agent.py",
         "daemon/impl/owner_migration/vocabulary.py",
+        "daemon/impl/provider_keys/examples/__init__.py",
         "daemon/impl/harnesses/python_worker/_user_proxy_worker.py",
         "daemon/impl/application/messaging/inbox_surface/send_targets/route.py",
         "daemon/impl/harnesses/actor/behaviors/transfer.py",

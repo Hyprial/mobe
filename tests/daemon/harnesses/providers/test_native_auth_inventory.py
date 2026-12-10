@@ -1,4 +1,4 @@
-"""HTTP login, replacement and logout operate on the real isolated agent home."""
+"""HTTP login and replacement operate on the real isolated agent home."""
 
 import json
 
@@ -8,7 +8,7 @@ from tests.daemon.harnesses.providers.test_daemon_provider_login import (
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 
-def test_http_import_replace_remove_uses_real_application(provider_app, tmp_path):
+def test_http_import_and_replace_use_real_application(provider_app, tmp_path):
     from mobe.core.edge.api.request_http.server import RequestHttpServer
     from tests.shell.request_http.test_agent_reference import _config, _fake_request_once, _post
 
@@ -37,8 +37,6 @@ def test_http_import_replace_remove_uses_real_application(provider_app, tmp_path
                 assert status == 200, result
                 assert all(_target(app, harness, name).read_bytes() == content for name in names)
                 assert "synthetic-" not in json.dumps(result)
-            status, result = _post(server, "agent.provider.logout", {"actor": ACTOR, "provider": harness})
-            assert status == 200, result
-            assert all(not _target(app, harness, name).exists() for name in names)
+        assert set(calls) == {"agent.provider.login"}
     finally:
         server.shutdown()

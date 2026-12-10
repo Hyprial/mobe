@@ -476,21 +476,13 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   文件存在时仍检查权限；系统不读取 Keychain。操作步骤见 `docs/guides/agent-secrets.md`。
 - **给 agent 下发 provider 凭据**（以下旧 `user-provider` 路径归 daemon 登录用户；不回显；每条可撤）。设计:
   `docs/design/provider-login-2026-10-14.md`。
-  - API key(默认):`printf %s "$KEY" | mobe agent secret provider-write <entry> --field apiKey`
-    (stdin 非 TTY、一行),再 `mobe agent secret grant <actor> --source user-provider --entry-id <entry>
+  - 已有 `user-provider` 条目可逐个授权给 agent：`mobe agent secret grant <actor> --source user-provider --entry-id <entry>
     --field-name apiKey --environment-name <ENV> --grant-id <id> --revision 1`。
-    多个 agent 同一条目:`mobe agent provider grant-key --entry-id <entry> --field-name apiKey
-    --environment-name <ENV> --grant-id <id> --revision 1 --actor a --actor b ...` —— 逐个 grant,
-    遇拒即停,结果列 granted/replaced/alreadyGranted/failed/notAttempted(`ok:false` 退 1);⛔ 没有 `--all`。
-    续跑:原命令原样重跑即可,已持有同一授予的 actor 记 alreadyGranted 跳过;同 grant-id 已指向别的
-    条目 ⇒ 拒 `PROVIDER_CREDENTIAL_EXISTS`,确要替换加 `--replace` 并调高 `--revision`。
     撤:`mobe agent secret revoke <actor> <grant-id>`(条目保留)。
   - OAuth 种子(显式选择;参数是 harness 名,不是模型厂商):`mobe agent provider login claude|codex|pi --actor <name> [--force]
     [--source <file>]` 把本机该厂商 CLI 的登录文件复制进 agent 的 `secrets/native/<harness>/`(0600)。
     pi 两个文件一次种入、全有或全无,`--source` 对 pi 拒 `PROVIDER_SOURCE_AMBIGUOUS`。
     一次性:过期/坏了 ⇒ 厂商 CLI 重新登录后 `--force` 重跑;不做刷新。只报 "seeded",⛔ 不声称有效。
-    撤:`mobe agent provider logout <p> --actor <name>`(运行中的 agent 重启后生效;作废 token 本身
-    还需厂商 CLI 登出)。
   - Codex 的 native home 按模型厂商投影凭据策略:`openai` 使用 `cli_auth_credentials_store = "file"`
     并保留/链接 agent 自己的 `auth.json`;DeepSeek 等非 OpenAI 模型厂商使用
     `cli_auth_credentials_store = "ephemeral"`,只接收本次进程的 secret grant,active native home 中不得

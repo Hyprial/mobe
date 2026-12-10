@@ -83,7 +83,7 @@ def test_t06_resolves_only_the_named_entry_granted_to_one_incarnation(
     custody: tuple[AgentRegistry, SecretResolver],
 ) -> None:
     registry, resolver = custody
-    resolver.write_user_provider("deepseek", {"apiKey": "shared-sentinel"})
+    resolver.create_user_provider("deepseek", {"apiKey": "shared-sentinel"})
     registry.grant_secret(
         "alpha",
         grant_id="deepseek",
@@ -183,7 +183,7 @@ def test_t06_complete_environment_uses_only_explicit_inputs_not_parent_env(
     registry, resolver = custody
     monkeypatch.setenv("OPENAI_API_KEY", "ambient-wrong-agent")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "ambient-cloud")
-    resolver.write_user_provider("deepseek", {"apiKey": "granted-sentinel"})
+    resolver.create_user_provider("deepseek", {"apiKey": "granted-sentinel"})
     registry.grant_secret(
         "alpha",
         grant_id="deepseek",
@@ -223,7 +223,7 @@ def test_t06_typesafe_api_key_is_a_valid_secret_environment_name(
 
     registry, resolver = custody
     registry.create("jev")
-    resolver.write_user_provider("typesafe", {"key": "ts-sentinel"})
+    resolver.create_user_provider("typesafe", {"key": "ts-sentinel"})
     registry.grant_secret(
         "jev",
         grant_id="typesafe",
@@ -243,7 +243,7 @@ def test_t06_one_claude_oauth_entry_is_granted_to_two_agents(
 ) -> None:
     registry, resolver = custody
     token = "fake-shared-claude-oauth-token"
-    path = resolver.write_user_provider("claude-shared", {"token": token})
+    path = resolver.create_user_provider("claude-shared", {"token": token})
 
     for actor in ("alpha", "beta"):
         registry.grant_secret(
@@ -286,7 +286,7 @@ def test_t06_zai_coding_cn_api_key_is_a_valid_secret_environment_name(
 ) -> None:
     registry, resolver = custody
     registry.create("pi-worker")
-    resolver.write_user_provider("zai-coding-cn", {"key": "fake-zai-key"})
+    resolver.create_user_provider("zai-coding-cn", {"key": "fake-zai-key"})
     registry.grant_secret(
         "pi-worker",
         grant_id="zai-coding-cn",
@@ -386,7 +386,7 @@ def test_t11_missing_invalid_symlink_and_mode_are_distinct(
         "ancestor",
     )
 
-    path = resolver.write_user_provider("probe", {"wrong": "not-selected"})
+    path = resolver.create_user_provider("probe", {"wrong": "not-selected"})
     with pytest.raises(SecretResolutionError) as invalid:
         resolver.resolve("alpha", "probe")
     assert invalid.value.category == "invalid"
@@ -401,7 +401,7 @@ def test_t11_missing_invalid_symlink_and_mode_are_distinct(
     assert linked.value.category == "unsafe-type"
 
     path.unlink()
-    path = resolver.write_user_provider("probe", {"apiKey": "mode-sentinel"})
+    path = resolver.create_user_provider("probe", {"apiKey": "mode-sentinel"})
     path.chmod(0o640)
     with pytest.raises(SecretResolutionError) as mode:
         resolver.resolve("alpha", "probe")
@@ -414,7 +414,7 @@ def test_t11_permission_and_io_failures_are_not_folded_into_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registry, resolver = custody
-    path = resolver.write_user_provider("probe", {"apiKey": "never-in-error"})
+    path = resolver.create_user_provider("probe", {"apiKey": "never-in-error"})
     registry.grant_secret(
         "alpha",
         grant_id="probe",
