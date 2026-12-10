@@ -183,4 +183,4 @@ owner 2026-12-10 最终口径：D1–D3 删除；D4 另立项；D5/D6 当前保�
 
 明确保留、不删：`agent.secret.provider-write`（CLI）、`onboarding.initialize` / `onboarding.device.ensure`（bootstrap）。
 
-完整名单与逐项说明见删除任务盘点 PR #584（Draft，base dev，head `de5c4883`）。
+完整名单与逐项说明见删除任务盘点 PR #584（Draft，base dev，head `088798c3`）。
