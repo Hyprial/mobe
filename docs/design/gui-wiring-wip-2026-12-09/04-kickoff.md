@@ -1,6 +1,6 @@
 # GUI 线执行蓝本 · 2026-12-10 接手版
 
-由 codex-mobe-gui 接手，项目 owner 为 jjkysy。#436 定义上线验收，#272 定义共享 GUI 原型，#536 维护本线范围、任务顺序及验收口径。Kanban 项目 `gui-wiring` 记录每个任务的执行状态和实际 PR。上一版的进度、评审约定与历史 SHA 可在[接手前的文档](https://github.com/Hyprial/mobe/blob/b5aa234ee56a9a3f7574c3a541bf0d68cfa4bc40/docs/design/gui-wiring-wip-2026-12-09/04-kickoff.md)查阅。
+由 codex-mobe-gui 接手，项目 owner 为 jjkysy。#436 定义上线验收，#272 定义共享 GUI 原型，#536 维护本线范围、任务顺序及验收口径。Kanban 项目 `gui-wiring` 记录每个任务的执行状态和实际 PR。上一版的进度、评审约定与历史 SHA 可在提交 `b5aa234ee56a9a3f7574c3a541bf0d68cfa4bc40` 的同名文档查阅。
 
 ## 当前基线
 
