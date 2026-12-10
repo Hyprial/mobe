@@ -36,6 +36,13 @@ def _integer(value: object) -> bool:
 
 
 def _challenge_text(value: object) -> bool:
+    """Validate the issuer's newline-separated challenge text.
+
+    The issuer joins the version and five fields with newlines (see
+    ``challengeText`` in the issuer repository). This client signs the text
+    verbatim and never parses it, so newlines are allowed while every other
+    control character is refused.
+    """
     return (
         isinstance(value, str)
         and 0 < len(value) <= TEXT_LIMIT
