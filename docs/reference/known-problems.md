@@ -265,6 +265,7 @@
 | KP-402 | `HarnessRuntimeActor.close_runtime` 在 `_close_lifecycle_in_actor` 超时（`terminalized=False`）时仍无条件关闭 `_persistence`，导致后续未提交回执被拒（`HARNESS_PERSISTENCE_OVERLOADED: Harness persistence admission is closed`）、回执卡在未完成且重试 `close_runtime` 持续返回 `False` | 已修复（结算仍待定时不关 `_persistence`，直接返回 `False` 供重试接续；actor 已拒收时照旧拆除） |
 | KP-403 | 无 saga journal 的孤儿未完成删除回执，在 daemon 重启时被 `_expire_previous_generation_lifecycle_state` 经 `rollback_harness_lifecycle` 回滚，已删除的 harness 行重新写回 `desired_state.harnesses` | 暂不修（2026-12-09，发版后与 U0c 设计对齐；设计意图 UNKNOWN） |
 | KP-423 | Windows 上原生壳依赖 Tauri `app.path().home_dir()` 解析用户目录，内部调用 Win32 `SHGetKnownFolderPath(FOLDERID_Profile)` 并忽略 `USERPROFILE`/`HOME`，导致未显式设置 `MOBE_HOME` 时（含 `--app-home` 冒烟）落入真实用户目录 `<真实 profile>\.mobe` | 暂不修 / 待定（2026-12-09，Windows 冒烟已改用显式隔离 `MOBE_HOME` 并在 `smoke_windows_bundle.py` 对 `--app-home` 返回 `BLOCKED preflight`） |
+| KP-406 | `test_serving_encryption_key.py` 的跨进程持锁用例偶发超出 5.0 秒时间预算 | 观察（同 SHA 重跑通过；不放宽阈值，待测试维护者评估等待预算） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3511,3 +3512,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：已修（2026-12-10，t1rd）。常量更新为 `1b7810ebcf31da422d3e7f9cf6e7e0daa030747f0baf5c68e945e997a0a745ae`。复核：在当前配置上只把 `.github` 改回 `.forgejo`，算出的摘要正好是旧常量 `447e6db2…`，说明自 #78 起配置只有这一处改名，扫描范围没有缩小。
 - 依据：`scripts/ci/check_gui_mock_source.mjs` 文件头决策记录（首次落地双摘要钉）；GUI 改版线 P1 复核记录。
 - 负责人：GUI 改版线。
+
+## KP-406 跨进程持锁用例偶发超出 5.0 秒时间预算（加密密钥恢复）
+
+- 现象：`tests/daemon/onboarding/application/device_encryption/test_serving_encryption_key.py::test_a_lock_held_by_another_process_skips_the_encryption_key_after_a_bounded_wait` 断言 `0.2 <= time.monotonic() - started < 5.0` 失败，已出现两次：dev push gate run `48444922701` 第 1 次尝试的 pytest (2)（job `148807704213`，`af65fbff1c`，该次合入 #542 只改 `gui/` 与 `tests/support/gui_home`，不涉及 `src/mobe`）区间 5.163 秒；PR gate run `48313594318` 的 pytest (1)（job `148336941131`，PR 头 `a5b7d4799a`）区间 6.394 秒，JUnit 用例时长 6.408 秒（artifact `16292066088`）；该 run 第 2 次尝试同一用例 2.728 秒通过（artifact `16293902731`）；第 1 次尝试同一分片另有 `test_assertion_failure_still_closes_owned_daemon_application` 子进程 30 秒超时。
+- 影响：时间预算类偶发失败让 gate 变红并阻塞 internal 前进；run `48444922701` 第 2 次尝试通过，`internal` 随之前进到 `af65fbff1c`。
+- 规避：同一 SHA 重跑失败作业。
+- 决定：不放宽 5.0 秒阈值；由测试维护者评估该用例的等待预算（2026-12-10）。
+- 依据：用例在进入 `_identity_lock_held_elsewhere` 之前取 `started`，该上下文用 spawn 方式拉起持锁子进程并等子进程报告已持锁，因此计时区间包含子进程启动与导入的时间，而被测的锁等待只有 `_KEY_LOCK_SECONDS = 0.2`。这是推断，未证实；两次失败日志中的区间数值见上。
+- 负责人：测试维护者。
