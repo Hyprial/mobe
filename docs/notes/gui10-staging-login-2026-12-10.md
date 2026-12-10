@@ -16,3 +16,15 @@
 | nightly，从另一个全新环境启动 | PASS 到登录入口 | 真实 daemon 启动，Chrome 显示“登录 mobe”按钮。该次未发起设备授权。 |
 
 GUI10 整体为 **BLOCKED**。发布候选与本地 dev 相差七个提交。待取得可用的 staging 身份窗口，在候选包上完成首次批准、原窗口进入已认证页面和刷新读回；在当时最新 dev 上核实原窗口切换。测试凭据和具体账号标识留在隔离测试环境中。
+
+## 23:21 从最新 dev 串行重测第一台
+
+本轮先单独启动邀请者。macOS ARM 的本地 wheel 版本为 `0.5.5.7+gc0a85c6`，文件 SHA-256 为 `0fa97e4ec61bb5af8ecd7bcafabf5a8b897b0b73422ff49ac22b44b53fd6e1c1`。包内及安装态启动记录的 sourceCommit 均与开测时的 dev `c0a85c6bfa8028027a1201e64152d2bc9e952bdc` 相同。Chrome 配置、home 与 daemon 均重新创建，driver 为 daemon，GUI host PID 为 53131。
+
+| 实际操作 | 结果 |
+|---|---|
+| 23:21:05 从原 GUI 发起一份设备请求；23:21:50 操作者在 staging 页批准 | PASS，同一浏览器观测到本次用户码对应的批准 HTTP 200，随后隔离 home 写入 staging 账号绑定 |
+| 回到原 GUI，在账号页点击一次“刷新账号状态”，读取账号并返回聊天页 | PASS，账号显示与真实账号信息匹配，同一 GUI origin 的聊天页可见 |
+| 刷新同一 GUI 页面，再次打开账号页 | PASS，账号显示、绑定 issuer 和 userId 与刷新前一致 |
+
+这次本地 dev 安装包完成了首次登录验收。上述原窗口验证经过一次显式刷新账号状态。发布线 nightly 的验收仍按该候选包自身的证据记录。
