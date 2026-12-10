@@ -54,11 +54,11 @@
 | SLOT 1 / #1 | GUI01a playwright-cache | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b`（2026-12-09） |
 | SLOT 2 / #2 | GUI02 stable UID | #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` |
 | SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | **MERGED** `a995cddc1152255bf9706ed851dc509d51f45a27` |
-| 队列 #4 | GUI06a legacy 审计 | #554 | **WIP PR**；APPROVE + CI 全绿 @ `9ac912bc`；已转 WIP 请人审核；删除需 owner 覆盖 01 |
+| 队列 #4 | GUI06a legacy 审计 | #554 | **WIP 审核中**；reviewDecision=REVIEW_REQUIRED；删除范围待 owner 4 问 |
 | 队列 #5 | GUI06b legacy 删除 1–3 个 | 待开 | 审计获批后 |
 | 队列 #6 | GUI01b contract drift | #579 | **MERGED** `7615e9ab31bd03ede30a2bc6caaa46771d7bcd4a` |
-| 队列 #7 | GUI04a ACC harness | #580 | Draft；已送复审 @ `07445d67` |
-| 队列 #8 | GUI07 GUI unit CI | 待开 | 等前序清零 |
+| 队列 #7 | GUI04a ACC harness | #580 | Draft；复审 APPROVE @ `07445d67`；CI 红于 2 个无关用例，owner 指示暂不修 |
+| 队列 #8 | GUI07 GUI unit CI | 待开 | 等 intg→dev；dev 全量 3086 passed / 2 failed；intg 已含修复 |
 
 不在队列：
 
@@ -95,19 +95,18 @@
 
 ### 4.3 不属于本线/未分配
 
-- **GUI08 org restore、GUI09 主流程证据**：不在 Allen 的 2026-12-09 清单里，是之前的推断，已从本计划移除；不领卡、不开 PR。
-- **user cell GUI 页面**：`identity.users.add` + 通讯录入口按 Allen 的留言归 GUI 重构线 P3。当前 intg 的 `features/account/impl/contacts/` 只调用 `identity.users.list`，**没有 `identity.users.add` 入口**；这是 P3 的后续缺口，不是本线任务。
+- **GUI08 org restore、GUI09 主流程证据**：不在 Allen 的 2026-12-09 清单里，是之前的推断，已从本计划移除；Kanban 卡已归档。
+- **user cell GUI 页面**：`identity.users.add` + 通讯录入口按 Allen 的留言归 GUI 重构线 P3。**2026-12-10 纠正**：intg@`ef320aa` 已实现入口（`ContactsView`「新增本地用户」、`contact-users.ts` 的 add port），WIR-1 不再是缺口；等 intg→dev 后由本线验收。
 
 ### 4.4 TST-5 GUI unit CI 的真实阻塞
 
 `dev@421bf6c28` 上除 `playwright-cache` 外，实测还有 4 条真实失败：
 
 - `agents-declared-errors` 1 条：`agent.start` 新错误码缺文案（GUI 重构线 P2）。
-- `contract-gap` 2 条：HTTP 方法计数仍是 126/174，实际 127/187；可由本线 GUI01b 修。
-- `contract-mock/serve` 1 条：仍指向已不存在的 `src/mobe/shell/impl/gui/backend/source.py`；可由本线 GUI01b 修。
-- `dev-agent-journey` 1 条：mock start 现在接受无效组合；需要定归属（重构线或本线）。
+- `contract-gap` / `contract-mock/serve`：已由 #579 修，dev 上通过。
+- `dev-agent-journey` 1 条：mock start 现在接受无效组合；intg 已删除该测试（旧 Agent 页退役）。
 
-因此 TST-5 不能只等 #539/#542；要么 Allen 把 `dev-agent-journey` 也交给本线，要么由重构线修 `agent.start` 文案和 mock 行为。
+**2026-12-10 实测**：dev@`44321f0cc` 全量 GUI unit 244 files，3086 passed / 2 failed（`agents-declared-errors` 12 个错误码缺文案、`dev-agent-journey` 非法 start）。intg 已加 start 文案并删除 journey 测试；所以 GUI07 真正阻塞是 intg→dev，不是再等 P2/dev-agent-journey 归属。合并后复跑清零，再改 `gate.yml` 加 job。
 
 ## 5. Stack 规则
 
