@@ -10,6 +10,42 @@ All notable changes to mobe are documented here.
 > 单版本详细发布说明归档于 [docs/notes/changelog/](docs/notes/changelog/)
 > （如 [CHANGELOG-v0.4.2.dev7.md](docs/notes/changelog/CHANGELOG-v0.4.2.dev7.md)）。
 
+## [0.5.5.7] - 2026-12-10
+
+### Added
+
+- 组织请求信箱（#547，KP-367、KP-368、KP-369）：支持成员通过公开组织地址向权威设备申请加入组织（地址只含公开信息，不含 PSK 或传输密钥）；新增 daemon 方法 `org.address`、`org.request_policy.set`、`org.request`，`org.network` 新增 `acceptRequests` 映射，新增错误码 `ORG_REQUEST_OWNER_UNSUPPORTED`；sidecar 新增 `mailbox-seal` / `mailbox-open` 与 `invite-create` 可选 `boundOwner`/`boundSubject`/`boundClientPublic` 字段；CLI 新增 `mobe org address`、`mobe org request`、`mobe org request-policy set --accept|--closed`；请求端持久保存恢复与已加入记录以支持跨重启与超时后重放（重做后 GUI 的地址、开关与申请界面见 #591）。
+- 通讯录与组织邀请能力（#569）：新增通讯录共享目录与 `identity.users.add` 本机用户登记（#560、#563），以及不需要对方账号的组织邀请入口（#556）；`agent.cell.update` 声明 `responsibility` 参数（1–500 字符字符串，#482）。
+- GUI 共享组织页恢复申请加入组织：管理页「基础信息」在有邀请权限时显示组织地址（可复制）与「接受申请」开关（经 `org.request_policy.set` 写入并回显）；「加入或创建组织」对话框新增「申请加入」页签，`REQUEST_PENDING` 显示倒计时，`ORG_REQUESTS_CLOSED` 显示说明且不提供重试，结果未知时保留地址并提供「再次查询」；`mobe gui` 与 `mobe gui dev` 复用同一实现（#591）。
+
+### Changed
+
+- GUI 替换为重做后的原型（#569，含新外壳、侧栏、主题、头像与路由 #486/#499/#504，组织入口与管理 #532，Agent 创建/编辑与模型绑定 #541/#558/#562/#566/#567，统一会话视图 #557/#561，通讯录 #560/#563，设备与设置 #508/#509，动态与通知界面 #507）；为新界面在请求目录中声明但尚未实现的方法调用返回 `METHOD_NOT_FOUND`（`data.reason=DECLARED_ONLY`，#482）。
+- 调用期限改由方法声明 `timeoutSeconds`（1–120 秒整数，OpenAPI 导出 `x-mobe-timeout-seconds`）决定，替换固定 15 秒上限：`request_http` 使用 `min(timeoutSeconds, 120)`，GUI 会话 host 使用 `timeoutSeconds + 5` 秒，生成客户端使用 `(timeoutSeconds + 10) * 1000` 毫秒；未声明方法保持原默认期限；`org.join` 与 `org.request` 均声明 60 秒。
+- E2E 文档：记录共享 staging 测试账号与 IMAP 凭据说明（#587）。
+
+### Fixed
+
+- user-key 签发方的多行 challenge（以 `\n` 分隔）不再被 `IssuerClient.challenge` 误判为 `ISSUER_RESPONSE_INVALID`，其余控制字符与孤立代理项继续拒绝（#583）。
+- `mobe logout` 向 issuer 撤销 refresh token 的总期限（覆盖锁等待、discovery 与撤销请求）由 3 秒改为与登录侧相同的 30 秒；此前离 issuer 较远时撤销会超时，回执为 `issuerRevocation: unreachable`，本地凭据已删除而服务端 refresh token 留到过期（#592）。
+- 安装态 GUI 验收脚本 `scripts/verify/verify_installed_gui.py` 的落地页选择器更新为 `section.chat-view[data-page="chat"]`，对齐 #569 新壳已登录会话视图并避免误命中未登录页（#588）。
+- user-key 绑定成功时 `mobe login` 不再以 `DAEMON_ERROR` 退出：`ensure_login_binding` 成功时直接产出 `code: null`（此前产出空串，不符合 `auth.operation.get` 结果 schema 对 `device.userKey.code`「非空字符串或 `null`」的要求），三条完成投影统一传递 `str | None`（#586）。
+- 签发方撤销当前 user-key 后，`mobe login` 不再一直停在未绑定、本地 key 仍记为 `bound`：challenge 因吊销失败时改为查询一次绑定，确认绑定已不存在后保存签发方的撤销文档并把当前 key 记为已退役，下一次登录换新 key 重新绑定；查询失败或仍有绑定时照旧报告原错误（#596）。
+- GUI 会话 host 读取 daemon 方法目录时，显式的 `timeoutSeconds: null` 不再被当作未声明而沿用默认期限，改为以 `UPSTREAM_CONTRACT_MISMATCH` 拒绝；字段缺失仍用默认期限，给出的值须为 1–120 的整数（#594）。
+- 脚本安装（install.sh / install.ps1）不再被当作本地安装源而报 `UPGRADE_LOCAL_SOURCE`（#595，KP-426）：手动升级与定时升级沿用安装时选定的轨道，从该轨道的 `SHA256SUMS` 选出本平台唯一的 wheel，校验 SHA-256 后交给 uv 安装并原子更新安装回执；`mobe config set updateTrack` 可切换轨道，向低版本切轨需显式 `--allow-downgrade`；定时升级默认开启，安装后在没有打开的 turn 与排队消息时才自动重启（交互式 Claude 成员的进行中回合不在判断内，见 KP-427）；已安装但尚未切到新版时，`mobe daemon upgrade status` 给出 `restartRequired: true` 与 `restartHint: "mobe daemon restart"`，新 daemon 启动后核对自身版本再清除该标记。开发者安装（PyPI 索引、git、本地 checkout 或 wheel）由自己的包管理器升级，`mobe daemon upgrade` 只返回提示（KP-253）。
+
+### Removed
+
+- GUI 退役旧 Agent 列表、详情、表单及逐 Agent 凭据页签，Key 改在设备页管理（#569 / #564）。
+- 退役 10 个旧 daemon 请求方法：`agent.provider.auth.list`、`message.history`（替代方法 `conversations.history`）、`agent.secret.provider-configure`、`agent.secret.provider-test`、`org.execute`（`org.join` 别名）、`onboarding.firstRun.begin`、`onboarding.firstRun.bind`、`onboarding.firstRun.cancel`、`onboarding.firstRun.confirm`、`onboarding.firstRun.skip`；保留 `onboarding.initialize`、`onboarding.device.ensure` 与 `onboarding.status` 的 `firstRun`/`firstRunAttempt` 字段（#589）。
+- `mobe daemon upgrade` 退役 Git 标签升级路径：删除 `--tag`、`--source`、`--ref` 选项与 `lsRemoteTimeoutSeconds` 配置项，`daemon upgrade status` 不再报告 `dependencyLock`（#595）。
+
+### Upgrade notes
+
+- 已退役的 10 个旧请求方法（#589）现在返回 `METHOD_NOT_FOUND`，调用方改用替代方法（例如 `message.history` 改用 `conversations.history`，`org.execute` 改用 `org.join`）。
+- 0.5.5.6 及更早版本的脚本安装用户，需要按原轨道（`MOBE_TRACK`）重跑一次安装脚本；之后手动升级与定时升级才会沿用该轨道（#595）。
+- 没有 systemd 用户管理器或 launchd 的环境（容器、未启用 systemd 的 WSL）里，定时升级只安装新版本、不会自动重启（KP-429）：`mobe daemon upgrade status` 显示 `restartRequired: true` 时先试 `mobe daemon restart`；若它也因缺少服务管理器而失败，请在空闲时依次执行 `mobe daemon stop`、`mobe daemon start`，并以 daemon 自报的版本确认升级完成。
+
 ## [0.5.5.6] - 2026-12-10
 
 ### Added
@@ -17,6 +53,8 @@ All notable changes to mobe are documented here.
 - provider 与模型网关授权：新增顶层 `mobe provider` 命令与 `user.provider.*` 接入 Magpie gateway（含登录等待停放并移除 `workerProxy.*`，#480）；`network.expose` 支持声明 `exposure kind`（`model-gateway`，#367），支持按种类签发与撤销跨设备 `service grant` 及接收端托管 provider 生命周期（#328、#384、#417、#428、#476）；agent teleport 改为停止态落地且不迁移凭据（#352）。
 - 组织与 User Cell：支持无指定收件人的单次组织邀请（#527）、成员本地离开与 OrgFS 准入描述（#475）、加入证明（`JoinProof`）签发与校验（#379、#393），以及首台设备配对、签名设备投递与按参与者 owner 选择会话空间（#293、#322、#438、#444–#447、#494）。
 - 移动客户端准入与转发：补齐 host 侧 `mobile binding`、配对授权、准入线与 Tailcat 转发支持（#371、#375、#377、#382、#389、#392、#430）。
+- 模型配置：`agent.model.configure` 除已保存的连接外，新增接受按 harness、模式、精确模型名选择的网关目录模型，覆盖 Pi、Claude、Codex 的无界面和交互模式，目录缺失在持久写前返回 `TARGET_NOT_FOUND`（#546）；无界面 Jev 经 Magpie gateway 绑定，配置时以一次最小 `POST /v1/systemone` 推理校验，网关拒绝时保留原绑定且仅携带脱敏后的数字 `gatewayStatus`（#530）；`agent.model.configure`、`agent.model.status` 与 `agent.model.cancel` 可返回对应的绑定。
+- user-key 签发方与绑定核心：新增 user-key 签发方客户端（`challenge`、`bind`、`lookup`）、按 `owner + issuer + subject` 隔离的持久绑定与吊销状态，以及本机 Ed25519 key 的登录绑定核心（#534，含 #551）；本版尚无 CLI 或 skill 入口。
 
 ### Changed
 

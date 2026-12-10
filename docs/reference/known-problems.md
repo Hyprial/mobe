@@ -272,6 +272,9 @@
 | KP-401 | `test_close_settles_failed_removal_on_actor_not_calling_thread` 偶发红在 `:744` `read_harness` 仍为 `version=14`：0.2 s `close_runtime` 期限到时存储已写盘，actor 回合 2 尚未更新投影 | 已修复（只改测试；回合 1 提交前超时窗口由 KP-402 修复） |
 | KP-404 | `test_sync_pull_birth_is_one_created_version_with_content` 偶发红在 `:90` `assert imported > 0`（实测 `0 > 0`）：owner 后台拉取先拉走 member 出生记录（探针实测 requester-ahead 与直接后台调度，读码另有 maintain/rerun） | 已修复（只改测试，发版前） |
 | KP-405 | `test_pi_headless_worker_fetch_path_is_not_rejected[asyncio]` 在 `message.send` 偶发 `SUBMIT_OUTCOME_UNKNOWN`（`commandAdmission=accepted`、`outcomeKnown=false`），teardown 报 `agents.sqlite3`、WAL、SHM 3 个 fd | 暂按偶发登记，不改产品（attempt 2 同 SHA 通过；两基线各 30/30 未复现，无法排除低概率回归；再现时收集提交结算现场） |
+| KP-407 | `test_forwarding_sidecar_controller.py` 的 `test_derive_client_key_rejects_uncorrelated_v5_reply` 偶发在构造控制器时报 `forwarding sidecar response timed out`：0.1 秒期限同时用于等待假 sidecar 子进程启动 | 已关闭（#547） |
+| KP-408 | `test_removed_member_not_a_supplier.py::test_a_removed_member_observation_does_not_decide_synced` 在三人组队准备阶段 `bob.fs.join` 偶发 `OrgFsError: no-holder-online` | 观察（待 OrgFS 维护者评估） |
+| KP-409 | `test_routine_actor_registry.py::test_effect_queue_full_replays_every_durable_alarm` 偶发 `assert 22 == 21`（满载回放多出重复告警） | 观察（待 routine 维护者评估） |
 | KP-426 | 脚本安装（install.sh/ps1 安装的 `file://` wheel）被当作本地安装源，`mobe daemon upgrade` 报 `UPGRADE_LOCAL_SOURCE`，普通用户无法升级 | 已修复（本 PR，分支 `feat/script-install-autoupgrade`：按安装回执识别脚本安装，从安装脚本的同一清单升级） |
 | KP-427 | 升级后的自动重启按 `top` 的 `openTurnStartedAtMs`/`pendingCount` 判空闲，交互式 Claude 成员的进行中回合不在其中 | 已知差异（0.5.6 不修；等待只覆盖 worker 回合与排队消息） |
 | KP-428 | E2E-005、E2E-010 的 runner 仍驱动已删除的 git tag 升级路径 | 待修（runner 改用本地清单与 `MOBE_DL_BASE`；排期由协调者定） |
@@ -3626,3 +3629,34 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
   - `303c6d419e` 与 `9234509d2d` 使用同一份 native 扩展与测试代码，锁内 `-n 4`、每边 3 批×10 交错运行，各 30/30 通过，两种签名（`SUBMIT_OUTCOME_UNKNOWN` 与 3 个 SQLite fd）均未出现；#535 在两点都已包含。当前未证实回归，该样本量无法排除低概率回归。
   - 独立临时 WAL 对照证明 `sqlite3.Connection` 上下文退出不关闭连接，失败 traceback 保留连接引用时出现相同 3 个描述符（主库、WAL、SHM），显式关闭后消失；该证据不归因 `message.send` 超时本身。
 - 负责人：发版线（release-0555）。
+
+## KP-407 转发 sidecar 控制器用例偶发启动超时（0.1 秒期限含子进程启动）
+
+- 现象：`tests/daemon/forwarding/sidecar/test_forwarding_sidecar_controller.py::test_derive_client_key_rejects_uncorrelated_v5_reply` 偶发失败，报 `ForwardingSidecarError: forwarding sidecar response timed out`，已出现两次：dev push gate run `48479222694` 第 1 次尝试的 pytest (4)（job `148922316358`，`d514801e55`），参数 `[wrong]`；#547 的 PR gate run `48478712013` 的 pytest (1)（job `148920622100`，PR 头 `54143c2eb8`），参数 `[missing]`。两次调用栈都停在构造控制器（`ForwardingSidecarController.__init__` → `_start` → `_next`），即用例第 132 行，而不是 `pytest.raises` 包住的 `derive_client_key`。
+- 影响：只影响测试，产品行为不变；偶发让 gate 变红。
+- 原因：用例以 `timeout=0.1` 构造控制器，这个期限同时用于启动时等待 Python 假 sidecar 子进程发出 hello（`controller.py` 的 `_start` 中 `deadline = time.monotonic() + self._timeout`）。CI 负载下子进程启动加导入超过 100 毫秒时，在构造阶段就超时，异常落在 `pytest.raises` 之外。依据为读码和两次失败的调用栈。
+- 规避：同一 SHA 重跑失败作业。
+- 决定：已由 #547 修复并关闭（2026-12-10）。修复提交 `79efad08d0`（`test(forwarding): wait for sidecar readiness before timing reply matching`）改为以默认期限构造控制器，启动完成后再经 `patch.setattr(controller, "_timeout", 0.1)` 设定派生请求期限；#547 于 2026-12-10T06:16:52Z 合入 dev，合并提交 `2b36943de1`。
+- 依据：上述两次作业日志的调用栈；dev `d514801e55` 上 `tests/daemon/forwarding/sidecar/test_forwarding_sidecar_controller.py:127-144` 与 `src/mobe/core/edge/services/forwarding/controller.py:400-402`；#547 头 `79efad08d0` 的测试改动。
+- 负责人：P2 线（#547）。
+
+## KP-408 OrgFS 移除成员用例在组队准备阶段偶发 no-holder-online
+
+- 现象：dev push gate run `48479222694`（提交 `d514801e55`）attempt 2 的 pytest (4)（job `148934805130`，`2026-12-10T06:05:47Z`）中，`tests/daemon/orgfs/runtime_state/removal/test_removed_member_not_a_supplier.py::test_a_removed_member_observation_does_not_decide_synced` 失败，报 `OrgFsError: no-holder-online: no holder of the space is online`；该分片结果为 `1 failed, 9108 passed, 16 skipped, 1 xpassed`。同一 SHA 的 attempt 1 中该用例通过（attempt 1 同一分片仅失败 KP-407 用例）。调用栈停在用例第 72 行 `team(peers)` → `tests/daemon/orgfs/runtime_state/convergence/team.py:49` `bob.fs.join(space_id)` → `src/mobe/core/edge/adapters/storage/replicated_spaces/document/model.py:301` → `src/mobe/core/edge/adapters/storage/replicated_spaces/document/coordinator/spaces.py:258` `join` → `src/mobe/core/edge/adapters/storage/replicated_spaces/composition/lifecycle.py:467` `join` → `src/mobe/core/edge/adapters/storage/replicated_spaces/composition/lifecycle.py:364` 重新抛出等待者收到的错误，失败发生在三人组队准备阶段，尚未进入测试本体的移除成员逻辑。该失败不是等待超时：`ORGFS_LIFECYCLE_WAIT_SECONDS = 120.0`（`src/mobe/core/edge/adapters/storage/replicated_spaces/composition/lifecycle.py:44`）的超时分支未触发，日志中 `wait-timeout` 仅出现在栈打印的源码上下文中。
+- 影响：目前只见于测试；产品中 `join` 是否会在同样时序下报 `no-holder-online` 未验证。
+- 原因：未查明。尚未验证的方向：bob 加入时还没看到 alice 在线（未验证，不作为结论）。
+- 规避：同一 SHA 重跑失败作业。
+- 决定：交 OrgFS 维护者评估 `join` 的 holder 在线判定与测试组队时序；暂不改测试，也不改产品代码（2026-12-10）。
+- 依据：上述 run `48479222694` attempt 2 / job `148934805130` 的 `FAILED` 汇总行与完整调用栈；上述仓库路径与行号；登记日期 2026-12-10。
+- 负责人：OrgFS 维护者（release 线登记）。
+
+## KP-409 routine 效果队列满载回放用例偶发多一条重复告警
+
+- 现象：#592 的 PR gate run `48488522907` attempt 1 的 pytest (1)（job `148953350637`，PR head `06035933a7`）中，只有 `tests/biz/routines/actors/test_routine_actor_registry.py::test_effect_queue_full_replays_every_durable_alarm` 失败：第 489 行 `assert len(alarm.calls) == 21` 得到 `assert 22 == 21`；该分片结果为 `1 failed, 9055 passed, 26 skipped`。断言输出中可见发往告警接收方的告警顺序为：熔断告警、`【】human-1`、`【】human-2`、`【】human-1`、……（pytest 截断了列表其余部分），日志能证明 `human-1` 出现了两次，不能排除还有其它重复。用例结构（#592 head 与 dev 上该测试文件相同）：20 个路由任务加 1 个熔断告警，期望 21 条；`mailbox_capacity=1`；第 482 行 `settled()` 以 `len(alarm.calls) >= 21` 为条件之一，第 488 行 `wait_for(settled)`，第 489 行再断言恰好 21 条。#592 只改登出撤销期限（onboarding 的 `ports.py`、`service.py` 与 `tests/daemon/onboarding/logout_revocation/` 下的测试，以及一份设计文档），不涉及 routine。
+- 对照：在一台 macOS 开发机（Python 3.13）上，单用例每次用独立 pytest 进程运行（`-p no:cacheprovider`，工作树外的短 `--basetemp`），两棵树交替：`dev 4b66b90d70` 加 #592 改动（`06035933a7`）4 次全部通过；`dev 4b66b90d70`（#592 的父提交）4 次全部通过；按断言行分类，没有出现 `22 == 21`。小样本对照未复现，不构成结论，既不能判断是否偶发，也不能排除任何一侧。CI 是 Linux + Python 3.12，与对照环境不同。（2026-12-10）
+- 影响：目前只见于测试；产品中满载回放是否会对同一告警投递两次，未验证。
+- 原因：未查明。
+- 规避：重跑失败作业（2026-12-10 已重跑）。复现时按断言行分类，不只看退出码；源码工作树若没有构建 native engine，该用例会以 `No module named 'mobe._core'` 失败并连带报 fd 泄漏，这不是 `22 == 21`，不算复现。
+- 决定：交 routine 维护者评估满载回放是否会重复投递告警；暂不改测试，也不改产品代码（2026-12-10）。
+- 依据：上述 run `48488522907` attempt 1 / job `148953350637` 的 `FAILED` 行与断言输出；`tests/biz/routines/actors/test_routine_actor_registry.py` 第 482、488、489 行；登记日期 2026-12-10。
+- 负责人：routine 维护者（release 线登记）。
