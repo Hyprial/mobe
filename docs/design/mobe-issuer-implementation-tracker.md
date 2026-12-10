@@ -26,9 +26,9 @@ owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务�
 - mobe #534 已 merge 最新 dev、解决 native inventory 冲突；本地相关测试 92 passed。architecture-review 仍报 `split-required`，指出 contract/implementation 混合、state 运行期新鲜度未闭合、quarantine 恢复与契约不符。
 - 容量 4096 只在自动化测试覆盖；Worker 精确 version 待 infra-ops 从 deploy task #368 补。
 - A 层 #549 已 APPROVE（head `1e5f18ee`），同 head CI 全绿，已转 Ready 并留言；**已由 owner 合入 dev**（`e6339c6`）。
-- B 层 #534 已 Ready，base `dev`，head `17b4823a`（C #551 已合入 B 分支，B 承载 B+C 节点）；contract 零改动；B APPROVE `17b4823`、C APPROVE `25a61e1`/`2ce342e`；architecture-review aligned；pytest/static/gate/smoke 全绿；已留言“可以合并”，等 owner 合入 dev。
+- B 层 #534 **已合入 dev**（merge `6b3bd04d`，2026-12-10 00:46Z），base `dev`；head `17b4823a` 承载 B+C；contract 零改动；B APPROVE `17b4823`、C APPROVE `25a61e1`/`2ce342e`；architecture-review aligned，pytest/static/gate/smoke 全绿。
 - C 层 #551 已于 18:18 合入 B 分支（base B），但 B 分支后又清理重写，C 代码现随 B head `696f0a8e`；C1-C4 与 C2' 已修，232 个相关测试通过；两台 daemon E2E 仍未做。
-- GitHub native stack：#555（A→B→C，base `dev`），由官方 `gh-stack link` 创建；A 已 Ready 并留言“可以合并”。
+- GitHub native stack：#555（A→B→C，base `dev`）**三层全部 MERGED**：A `e6339c6`、B `6b3bd04d`、C 先合入 B 后随 B 进 dev。
 
 ## 12 月 8 日部署决定
 
