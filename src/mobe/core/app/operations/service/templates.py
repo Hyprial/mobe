@@ -18,16 +18,47 @@ Z-8b decisions (owner-confirmed OD-Z7 option a, 2026-11-15, PR #2830):
 Z-8 launchd acceptance fix D1 (2026-11-16): the program renders through
 ``identity.program_path`` (abspath, symlinks kept), so a venv unit runs the
 venv's own ``bin/python`` and sees its site-packages.
+
+systemd log path fix (0.5.5.7 blocker, 2026-12-10): ``StandardOutput=`` and
+``StandardError=`` rendered ``append:"<path>"``. systemd has no value
+quoting for this setting: the quotes became part of the path, every load
+logged ``StandardOutput= path is not absolute`` and dropped both settings,
+and the daemon's stdout/stderr files were never written. Measured on a real
+systemd --user 255 (isolated container), with the parser sources
+(``config_parse_exec_output``, ``specifier_printf``, ``config_parse``):
+- The text after ``append:`` is the path itself. Quotes, backslashes,
+  inner spaces, tabs and UTF-8 are literal and round-trip unescaped.
+- ``%`` starts a specifier. A known one expands to a different path
+  (``n%ncg.log`` became ``nprobe-pct-n.servicecg.log``) and an unknown one
+  makes systemd drop the whole setting; ``%%`` is the literal percent.
+- A newline splits the directive (measured on 255 for ``\n``: ``Missing '=',
+  ignoring line``; ``\r`` is the other terminator in systemd's ``read_line``,
+  read from source) and a non-UTF-8 string drops the assignment (measured:
+  ``String is not UTF-8 clean``). systemd trims whitespace at both ends of
+  the value, and a leading space leaves the path not absolute and the
+  setting dropped (measured).
+Decision: ``_systemd_append_path`` renders the path bare, doubles ``%``, and
+raises ``ServiceUnitPathError`` for a line break, non-UTF-8 text, or
+whitespace at either end of the whole path, so no broken unit is ever
+written. Only the line break is reachable today: the path is absolute and
+ends in the fixed ``daemon-service.<stream>.log`` name, so end whitespace
+cannot occur; that check guards the renderer if the name ever becomes data.
+Whitespace inside a component is kept verbatim, where systemd wrote exactly
+the named file. ``Environment=`` is unchanged: that setting does read quoted
+words (``EXTRACT_UNQUOTE``) and all its values were measured to round-trip
+exactly, so the shared ``_quote_systemd`` stays the renderer for environment
+lines and ``ExecStart`` only.
 """
 
 from __future__ import annotations
 
 import re
 from importlib.resources import files
+from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
 from . import identity
-from .types import PROXY_KEYS, ServiceConfig
+from .types import PROXY_KEYS, ServiceConfig, ServiceUnitPathError
 
 
 class ServiceTemplates:
@@ -71,11 +102,11 @@ class ServiceTemplates:
                 f"HARNESS_STATE_DIR={config.state_dir.resolve()}"
             ),
             "SERVICE_UNIT": identity.systemd_unit(config),
-            "STDOUT_ARG": self._quote_systemd(
-                str((config.state_dir / "daemon-service.stdout.log").resolve())
+            "STDOUT_ARG": self._systemd_append_path(
+                "StandardOutput", config.state_dir / "daemon-service.stdout.log"
             ),
-            "STDERR_ARG": self._quote_systemd(
-                str((config.state_dir / "daemon-service.stderr.log").resolve())
+            "STDERR_ARG": self._systemd_append_path(
+                "StandardError", config.state_dir / "daemon-service.stderr.log"
             ),
             "PROXY_ENV": self._systemd_proxy_lines(config),
         }
@@ -130,6 +161,24 @@ class ServiceTemplates:
     @staticmethod
     def _escape_xml(value: str) -> str:
         return xml_escape(value, {'"': "&quot;", "'": "&apos;"})
+
+    @staticmethod
+    def _systemd_append_path(setting: str, path: Path) -> str:
+        """The bare path for ``<setting>=append:``, or a refusal systemd would break."""
+
+        rendered = str(path.resolve())
+        unrepresentable = "\n" in rendered or "\r" in rendered
+        try:
+            rendered.encode("utf-8")
+        except UnicodeEncodeError:
+            unrepresentable = True
+        if unrepresentable or rendered != rendered.strip(" \t"):
+            raise ServiceUnitPathError(
+                f"{setting}= cannot take this log path: systemd would not "
+                f"write the file it names: {rendered!r}",
+                reason="service-log-path-unrepresentable",
+            )
+        return rendered.replace("%", "%%")
 
     @staticmethod
     def _quote_systemd(value: str) -> str:
