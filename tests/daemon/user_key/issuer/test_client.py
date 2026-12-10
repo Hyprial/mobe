@@ -8,6 +8,18 @@ from mobe.core.app.user_key.issuer.client import IssuerClient, IssuerError
 KEY_ID = "ed25519:" + "a" * 32
 
 
+def test_client_accepts_the_newline_separated_challenge_text():
+    challenge = "mobe-user-key-binding:v1\nissuer\nsubject\ndevice\nkey\nnonce"
+    client = IssuerClient(
+        issuer="https://issuer.test",
+        post_json=lambda *_: (200, {
+            "challengeId": "c1", "challenge": challenge,
+            "expiresAt": 1005, "keyId": KEY_ID,
+        }),
+    )
+    assert client.challenge(device_uid="device", public_key="key")["challenge"] == challenge
+
+
 def test_client_sends_the_expected_requests_and_accepts_closed_shapes():
     calls = []
 

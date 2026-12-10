@@ -35,6 +35,17 @@ def _integer(value: object) -> bool:
     return type(value) is int and 0 <= value < 2**53
 
 
+def _challenge_text(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= TEXT_LIMIT
+        and not any(
+            (ord(char) < 32 and char != "\n") or 0xD800 <= ord(char) <= 0xDFFF
+            for char in value
+        )
+    )
+
+
 def _status(payload: tuple[int, Any]) -> dict[str, Any]:
     status, value = payload
     if status != 200 or not isinstance(value, dict):
@@ -75,7 +86,7 @@ class IssuerClient:
         challenge_id = value["challengeId"]
         challenge = value["challenge"]
         key_id = value["keyId"]
-        if (not _text(challenge_id, maximum=128) or not _text(challenge, maximum=TEXT_LIMIT)
+        if (not _text(challenge_id, maximum=128) or not _challenge_text(challenge)
                 or not _integer(value["expiresAt"])
                 or not isinstance(key_id, str) or KEY_ID.fullmatch(key_id) is None):
             raise IssuerError("ISSUER_RESPONSE_INVALID")
