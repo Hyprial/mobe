@@ -90,7 +90,7 @@
 
 | 卡 | 事实 | 需要 Allen 定 |
 |---|---|---|
-| GUI03 feed/通知 locator（TST-4） | `dev` 上没有 `gui/tests/acceptance/feed/`，也没有 `gui/src/features/feed/`；这两样只在 intg（P5 #507）。 | 等 intg→dev 再做，还是允许这一项以 intg 为 base，还是归重构线？ |
+| GUI03 feed/通知 locator（TST-4） | `dev` 上没有 `gui/tests/acceptance/feed/`，也没有 `gui/src/features/feed/`；这两样只在 intg（P5 #507）。owner 2026-12-10 确认可做；#585 以 intg 为 base，test-only。 | 已开 #585；等评审/CI，随 intg 进 0.5.6。 |
 | GUI04b declared-only 实跑 | `dev` 上没有 feed/notification/avatar/device 等新页面，也没有对应的页面验收；只有 catalog 级声明。 | 同上；如果只是“声明层核对”，可以在 dev 做，但不是页面实跑。 |
 
 这两项按“dev 为 base”无法直接开 PR，因此不放进当前 8–10 个 PR。
@@ -157,7 +157,7 @@
 | 顺序 | 动作 | base | 前置 | 说明 |
 |---|---|---|---|---|
 | 1 | #580 ACC 04a | dev | 无 | **MERGED** `7b9fcb908656c2617e0baa8db8403354db554b0d` |
-| 2 | TST-4 feed locator 修复 | `intg/gui-rework` | 确认 intg 线不修 | test-only；intg@ef320aa 实跑在 device 页返回时 FAIL，选到隐藏「返回」；修 `toSidebar` 只点可见返回 |
+| 2 | TST-4 feed locator 修复 | `intg/gui-rework` | 无 | **#585 Draft**；test-only；修复后 desktop/phone PASS；送审中 |
 | 3 | WIR-4 删除 A | dev | #569/#547/#575 合并且 0.5.6 发布 | 只删 4 个旧 GUI-only；org.execute 另开一个 PR |
 | 3b | WIR-4 org.execute | dev | 同 A | alias 单独 PR |
 | 5b | firstRun / 结构原语 / 60 IPC-only | dev | firstRun 等 #569/0.5.6；其余当前保留 | 60 IPC-only 不纳入 WIR-4；结构原语版本稳定后再盘点 |
