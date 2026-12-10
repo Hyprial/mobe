@@ -26,6 +26,46 @@ def _args(tmp_path: Path, **overrides: object) -> argparse.Namespace:
     return argparse.Namespace(**values)
 
 
+def test_landing_page_accepts_start_chat_and_first_run() -> None:
+    assert '[data-page="start"]' in acceptance.LANDING_PAGE
+    assert '[data-page="chat"]' in acceptance.LANDING_PAGE
+    assert '[data-page="first-run"]' in acceptance.LANDING_PAGE
+
+
+class _Handle:
+    def __init__(self, value: str | None) -> None:
+        self.value = value
+
+    def get_attribute(self, name: str) -> str | None:
+        return self.value
+
+
+class _Page:
+    def __init__(self, handle: _Handle | None) -> None:
+        self.handle = handle
+        self.calls: list[tuple[str, dict[str, object]]] = []
+
+    def wait_for_selector(self, selector: str, **kwargs: object) -> _Handle | None:
+        self.calls.append((selector, kwargs))
+        return self.handle
+
+
+def test_visible_landing_page_uses_the_visible_handle() -> None:
+    page = _Page(_Handle("chat"))
+    assert acceptance.visible_landing_page(page, 1.5) == "chat"
+    assert page.calls == [(acceptance.LANDING_PAGE, {"state": "visible", "timeout": 1500})]
+
+
+def test_visible_landing_page_reports_unknown_without_a_handle() -> None:
+    page = _Page(None)
+    assert acceptance.visible_landing_page(page, 2) == "unknown"
+
+
+def test_visible_landing_page_reports_unknown_with_an_empty_attribute() -> None:
+    page = _Page(_Handle(None))
+    assert acceptance.visible_landing_page(page, 2) == "unknown"
+
+
 def test_interpreter_probe_rejects_malformed_probe_without_raising(tmp_path, monkeypatch) -> None:
     valid, detail = _probe(monkeypatch, tmp_path, "not-json")
     assert valid is False
