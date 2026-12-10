@@ -57,9 +57,9 @@ def test_only_explicit_service_grants_reach_logical_worker(case, routed, caplog)
         seed_model_service(home, 'old', field_name='KEY', value='synthetic-model',
                            endpoint='https://model.example/v1', protocol='openai-completions', vendor_id='deepseek')
     else:
-        resolver.write_user_provider('old', {'KEY': 'synthetic-model'})
-    resolver.write_user_provider('unclassified', {'KEY': 'synthetic-unknown'})
-    resolver.write_user_provider('forgejo', {'FORGEJO_TOKEN': 'synthetic-service'})
+        resolver.create_user_provider('old', {'KEY': 'synthetic-model'})
+    resolver.create_user_provider('unclassified', {'KEY': 'synthetic-unknown'})
+    resolver.create_user_provider('forgejo', {'FORGEJO_TOKEN': 'synthetic-service'})
     for entry, field, env in [('old', 'KEY', 'DEEPSEEK_API_KEY'), ('unclassified', 'KEY', 'CUSTOM_TOKEN'),
                               ('forgejo', 'FORGEJO_TOKEN', 'FORGEJO_TOKEN')]:
         registry.grant_secret(agent.actor, grant_id=entry, source=SecretSource.USER_PROVIDER, entry_id=entry,

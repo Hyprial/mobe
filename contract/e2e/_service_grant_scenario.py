@@ -506,16 +506,21 @@ class Scenario:
     def phase_renew(self) -> dict[str, Any]:
         """Rotate the source and renew in place while holding Bob's mapped stream."""
 
-        from mobe.identity import SecretResolver
+        from hashlib import sha256
+
+        from mobe.identity import update_user_provider_field_if_digest
 
         if self.held_bob is None:
             raise ScenarioFailure("Bob has no held connection from the echo phase")
         previous_secret = self.secret
         self.secret = token_urlsafe(32)
         self.protected.add(self.secret)
-        SecretResolver(self.a.root / "home", None).write_user_provider(
-            "e2e-gateway", {"API_KEY": self.secret}
+        outcome, _ = update_user_provider_field_if_digest(
+            self.a.root / "home", "e2e-gateway", "API_KEY",
+            sha256(previous_secret.encode()).hexdigest(), value=self.secret,
         )
+        if outcome != "updated":
+            raise ScenarioFailure("renewal could not rotate the source field")
         renewed = self._grant(self._device_target("b"), "echo-bob", credential=True)
         grant = renewed.get("grant", {})
         if renewed.get("updated") is not True or grant.get("grantId") != self.direct_grant_id:

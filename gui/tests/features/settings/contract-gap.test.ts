@@ -2,7 +2,7 @@
 // Pin the approved HTTP surface, including Secret inventory and revocation.
 // 2026-12-10: count pins are explicit approved constants; bump them together
 // with the approved-method list when a new HTTP/MethodSpec exposure is reviewed.
-// 2026-12-10: both counts include the three org mailbox methods and exclude the ten retired methods.
+// Both counts include the three org mailbox methods and exclude all fifteen retired methods.
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -22,8 +22,8 @@ const ids = new Set(operations.map(operation => operation.operationId));
 const declared = new Set(document['x-mobe-methods'].map(method => method.name));
 const httpExposed = new Set(document['x-mobe-methods']
   .filter(method => method.httpExposed === true).map(method => method.name));
-const APPROVED_HTTP_COUNT = 153;
-const APPROVED_METHOD_COUNT = 213;
+const APPROVED_HTTP_COUNT = 148;
+const APPROVED_METHOD_COUNT = 208;
 
 describe('daemon request HTTP projection gap', () => {
   // The count pin forces every new HTTP exposure through review: bump it only
@@ -192,7 +192,6 @@ describe('daemon request HTTP projection gap', () => {
       'log.page',
       'identity.users.list',
       'identity.users.add',
-      'agent.secret.provider-write',
       'agent.secret.provider-list',
       'agent.secret.grant',
       'agent.secret.revoke',

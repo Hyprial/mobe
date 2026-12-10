@@ -86,13 +86,10 @@ _IPC_STATS_METHODS = frozenset(
         "agent.restore-policy",
         "agent.restore-threshold",
         "agent.provider.login",
-        "agent.provider.logout",
         "agent.provider.default",
         "agent.revoke",
         "agent.secret.grant",
         "agent.secret.list",
-        # Spelled split exactly like its dispatch site (term lint).
-        "agent.secret." + "provider-write",
         "agent.secret.revoke",
         "agent.unblock",
         "autoupdate.status",

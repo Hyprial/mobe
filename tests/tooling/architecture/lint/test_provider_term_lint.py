@@ -16,7 +16,7 @@ fails here, preventing regressions of the provider -> harness rename.
 Owner-held provider keys (#2195, contract freeze r3, OC4 owner_store): the
 provider_keys modules, the local owner-store path router (`org/membership/owner_store.py`
 routing `directory/provider-keys` / `directory/provider-grants` to `provider_keys.storage.local`),
-the `provider` CLI package and `agent provider` access module use "provider"
+the `provider` CLI package and `agent provider` commands use "provider"
 only as the model vendor whose credential a key wraps or as the frozen wire names
 user.provider.* / agent.provider.*; other files may only name that package in an
 import line, and the composition root is pinned to its exact registration lines.
@@ -28,11 +28,6 @@ with agent.provider.auth.list on 2026-12-10.
 
 Startup failure observations compare the saved and current model-vendor values.
 The snapshot comparison is admitted as one exact line; it does not rename a harness.
-
-The temporary credential test names the existing Secret model-vendor family.
-Only its exact method declaration and migration registration are admitted.
-Its existing wire name also selects cancellation and deadline policy at four
-transport call sites. These exact lines do not introduce a new vendor concept.
 
 First-run snapshots retain the selected Agent model vendor independently of
 the harness. Only the exact capture, typed field and equality-check lines are
@@ -95,20 +90,13 @@ _ADAPTER_PROVIDER_LINES: tuple[tuple[str, str], ...] = (
 # the existing wire vocabulary, not a renamed harness or a model-vendor value.
 _AGENT_PROVIDER_WIRE_LINES: tuple[str, ...] = (
     '"""``agent.provider.*`` declarations over the existing provider handler.',
-    'Decision record (M-02, 2026-10-31): the three provider methods stay one wire',
     'method each.  ``agent.provider.default`` keeps its read, legacy provider-write',
     '``agent.provider.login`` is the existing credential installation surface, not',
     'a new provider OAuth flow.  The CLI may read a host login file or a setup token',
-    'documents or token and never returns them.  ``agent.provider.logout`` removes',
-    "only the current agent's provider files and keeps the upstream-token semantics",
-    'owned by the provider CLI.',
     'handler accepts ``provider: null``, ``clear: null``/``"yes"``, unknown keys,',
     'clears the legacy provider-name file; a truthy non-boolean ``clear`` still',
-    'structural and leaves ``provider`` requiredness to the handler; this preserves',
-    'provider.  Unknown keys remain ignored.',
     'AGENT_PROVIDER_DEFAULT = "agent.provider.default"',
     'AGENT_PROVIDER_LOGIN = "agent.provider.login"',
-    'AGENT_PROVIDER_LOGOUT = "agent.provider.logout"',
     '        "provider": _NULLABLE_STRING,',
     '    "required": ["ok", "provider", "previous"],',
     '        "provider": {',
@@ -119,23 +107,17 @@ _AGENT_PROVIDER_WIRE_LINES: tuple[str, ...] = (
     '    "required": ["ok", "actor", "provider"],',
     '        "provider": {',
     '        "provider": _STRING,',
-    '    "required": ["ok", "actor", "provider", "removed", "absent"],',
     '    idempotency=IdempotencySpec(mode="never", scope="provider-default-read-write"),',
-    '    idempotency=IdempotencySpec(mode="never", scope="provider-credential-install-awaits-H-03-write-admission"),',
-    '    idempotency=IdempotencySpec(mode="never", scope="provider-credential-revoke-awaits-H-03-write-admission"),',
     'def provider_default(',
     '    return app._handle_agent_provider_request(',
     'def provider_login(',
     '    return app._handle_agent_provider_request(',
-    'def provider_logout(',
     '    return app._handle_agent_provider_request(',
     '    if field in {"actor", "provider", "filename", "contentBase64"} and validator in {',
     '        provider_default,',
     '        provider_login,',
-    '        provider_logout,',
     '    "provider_default",',
     '    "provider_login",',
-    '    "provider_logout",',
 )
 
 _M03_AGENT_PROVIDER_WIRE_LINES: tuple[str, ...] = (
@@ -151,10 +133,6 @@ _M03_AGENT_PROVIDER_WIRE_LINES: tuple[str, ...] = (
     '                ipc_errors.PROVIDER_UNSUPPORTED, "the provider is not supported on this machine"',
     '    method="agent.provider.login",',
     '            description="one synthetic provider file is installed",',
-    '    method="agent.provider.logout",',
-    '            description="the agent\'s synthetic provider file is removed",',
-    '            description="the agent has no provider file to remove",',
-    '            description="the handler requires a provider after the actor",',
 )
 
 # GUI v1 agents line (agent.create/stop/start specs): the docstring and wire
@@ -187,7 +165,6 @@ _RELATIONS_PROVIDER_LINES: tuple[str, ...] = (
 
 # Existing secret wire name/source vocabulary, not harness aliases.
 _SETUP_SECRET_WIRE_LINES = (
-    'SECRET_PROVIDER_WRITE = "agent.secret.provider-write"',
     'SECRET_PROVIDER_LIST = "agent.secret.provider-list"',
     '     "source": {"type": "string", "enum": ["user-provider", "agent-private", "agent-shared"]},',
     '    "actor": "squire", "grantId": "example-model", "source": "user-provider",',
@@ -265,11 +242,10 @@ _RULES: tuple[tuple[str, str], ...] = (
     ),
     (
         r"^src/mobe/core/edge/api/request_catalog/migration\.py$",
-        r"^        '(?:agent\.provider\.(?:allow|revoke|status|default|login|logout)"
-        r"|agent\.secret\.provider-(?:write|list)|user\.provider\.(?:list|login|logout|rotate))',$",
+        r"^        '(?:agent\.provider\.(?:default|login)"
+        r"|agent\.secret\.provider-list|user\.provider\.(?:list|login|logout|rotate))',$",
     ),
-    (r"^src/mobe/core/domain/cells/user_agent/admin\.py$", r'^    "agent\.provider\.(?:login|logout)",$'),
-    (r"^src/mobe/core/domain/cells/user_agent/admin\.py$", r'^    "agent\.provider\.revoke",$'),
+    (r"^src/mobe/core/domain/cells/user_agent/admin\.py$", r'^    "agent\.provider\.login",$'),
     (
         r"^src/mobe/cli/commands/user/key\.py$",
         r"^from mobe\.cli\.commands\.agent\.provider\.commands import refuse_owner_key_in_worker_shell$",
@@ -309,8 +285,7 @@ _RULES: tuple[tuple[str, str], ...] = (
     (
         r"^(?:src/mobe/core/edge/adapters/provider/provider_keys/records\.py"
         r"|src/mobe/core/edge/adapters/provider/provider_key_management/(?:[a-z_]+/)?[a-z_]+\.py"
-        r"|src/mobe/cli/commands/provider/(?:__init__|commands|signin)\.py"
-        r"|src/mobe/cli/commands/agent/provider/access\.py)$",
+        r"|src/mobe/cli/commands/provider/(?:__init__|commands|signin)\.py)$",
         r"provider",
     ),
     (
@@ -551,15 +526,15 @@ _RULES: tuple[tuple[str, str], ...] = (
     ),
     (
         r"^src/mobe/core/edge/api/ipc/router\.py$",
-        r'^\s*"agent\.provider\.(?:login|logout|default)",\s*$'
+        r'^\s*"agent\.provider\.(?:login|default)",\s*$'
         r"|^\s*return self\._handle_agent_provider\(method, params, operator=operator\)\s*$",
     ),
     # mobe-ops teaches operators the provider-login and key-grant commands by
     # their exact operator-facing spelling. Pinned to those command shapes.
     (
         r"^src/mobe/skills/mobe-ops/SKILL\.md$",
-        r"下发 provider 凭据|provider-login-2026-10-14|secret provider-write|--source user-provider"
-        r"|mobe agent provider (?:grant-key|login|logout|default)|providerSeed"
+        r"下发 provider 凭据|provider-login-2026-10-14|--source user-provider"
+        r"|mobe agent provider (?:login|default)|providerSeed"
         r"|--provider (?:mobe|openai)",
     ),
     # `agent create` seeds the new agent through the provider-login package and
@@ -828,11 +803,11 @@ def test_agent_provider_allowance_is_exact_path_and_line(tmp_path: Path) -> None
         ),
         (
             "src/mobe/core/edge/api/request_catalog/migration.py",
-            "        'agent.provider.allow',",
+            "        'agent.provider.default',",
         ),
         (
             "src/mobe/core/edge/api/request_catalog/migration.py",
-            "        'agent.secret.provider-write',",
+            "        'agent.secret.provider-list',",
         ),
         (
             "src/mobe/core/edge/api/request_catalog/migration.py",

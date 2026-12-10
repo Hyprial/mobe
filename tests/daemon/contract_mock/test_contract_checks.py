@@ -322,7 +322,6 @@ def test_the_real_five_method_projection_passes_the_gate() -> None:
         "agent.secret.list",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
     }
 
 

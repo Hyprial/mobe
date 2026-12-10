@@ -257,10 +257,6 @@
    "covered": false,
    "reason": "No golden scenario yet. Model binding, Cell CAS, durable cancellation and read-back are covered by tests/daemon/application/actors/model_configuration and tests/shell/cli/agents/model; the golden harness has no configured model connection."
   },
-  "agent.provider.allow": {
-   "covered": false,
-   "reason": "Agent provider lifecycle was added after the G0 scenario set; no provider runtime is present in the isolated golden harness."
-  },
   "agent.provider.default": {
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
@@ -268,18 +264,6 @@
   "agent.provider.login": {
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
-  },
-  "agent.provider.logout": {
-   "covered": false,
-   "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
-  },
-  "agent.provider.revoke": {
-   "covered": false,
-   "reason": "Agent provider lifecycle was added after the G0 scenario set; no provider runtime is present in the isolated golden harness."
-  },
-  "agent.provider.status": {
-   "covered": false,
-   "reason": "Agent provider lifecycle was added after the G0 scenario set; no provider runtime is present in the isolated golden harness."
   },
   "agent.readiness": {
    "covered": false,
@@ -320,10 +304,6 @@
   "agent.secret.provider-list": {
    "covered": false,
    "reason": "No golden scenario yet; private-store metadata and refusal boundaries are covered by tests/daemon/ipc/contracts/setup/test_secret_catalog.py and the real HTTP setup secret scenario."
-  },
-  "agent.secret.provider-write": {
-   "covered": false,
-   "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
   },
   "agent.secret.revoke": {
    "covered": false,

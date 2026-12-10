@@ -19,9 +19,6 @@ COMMANDS = [
     ["provider", "login", "codex", "--subscription"],
     ["provider", "list"],
     ["provider", "logout", "openai", "--key-id", KEY_ID, "--yes"],
-    ["agent", "provider", "allow", "--actor", "pi-a", "--provider", "openai"],
-    ["agent", "provider", "revoke", "--actor", "pi-a", "--provider", "openai"],
-    ["agent", "provider", "status", "--actor", "pi-a"],
 ]
 
 

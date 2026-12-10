@@ -104,7 +104,6 @@ def test_paths_are_the_explicit_http_projection_only() -> None:
         "/daemon/request/agent.list",
         "/daemon/request/agent.provider.default",
         "/daemon/request/agent.provider.login",
-        "/daemon/request/agent.provider.logout",
         "/daemon/request/agent.secret.list",
         "/daemon/request/agent.start",
         "/daemon/request/agent.stop",
@@ -179,7 +178,6 @@ def test_the_five_agent_methods_carry_same_source_examples() -> None:
         "agent.secret.list",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
     ):
         operation = next(entry for entry in document["x-mobe-methods"] if entry["name"] == method)
         cases = operation["x-mobe-examples"]
@@ -395,5 +393,3 @@ def test_projection_rejects_pid_in_example_properties() -> None:
     examples["runtime-leak"] = {"value": {"properties": {"pid": 4242}}}
     with pytest.raises(AssertionError):
         _assert_no_runtime_metadata(document)
-
-

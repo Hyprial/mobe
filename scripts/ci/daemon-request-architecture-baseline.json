@@ -1066,12 +1066,6 @@
     },
     {
       "kind": "dynamic-method",
-      "path": "src/mobe/cli/commands/agent/secret.py",
-      "subject": "agent_secret_entry_write.operation",
-      "count": 1
-    },
-    {
-      "kind": "dynamic-method",
       "path": "src/mobe/cli/commands/common/support.py",
       "subject": "_daemon_request",
       "count": 1
@@ -1417,12 +1411,6 @@
       "path": "src/mobe/gui/adapter/operations/client.py",
       "subject": "_request",
       "count": 2
-    },
-    {
-      "kind": "request-in-loop",
-      "path": "src/mobe/cli/commands/agent/provider/grant_key.py",
-      "subject": "agent_provider_grant_key.operation",
-      "count": 1
     },
     {
       "kind": "undeclared-method",

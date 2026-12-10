@@ -359,35 +359,15 @@ class SecretResolver:
             guidance += f" Then update the legacy field binding: {shlex.join(regrant)}."
         return guidance
 
-    def write_user_provider(
-        self, entry_id: str, values: Mapping[str, str]
-    ) -> Path:
-        """Operator-side writer for a user-owned provider entry."""
-
-        _validate_entry(entry_id)
-        if any(
-            not isinstance(name, str) or not isinstance(value, str)
-            for name, value in values.items()
-        ):
-            raise TypeError("provider secret fields and values must be strings")
-        directory = self.mobe_home / "secrets" / "providers"
-        self._ensure_private_directory(directory)
-        path = directory / f"{entry_id}.json"
-        try:
-            model_records.write(path, values)
-        except (OSError, PrivateAccessUnsupported, ValueError):
-            raise SecretResolutionError("unavailable", entry_id, "write") from None
-        return path
-
     def create_user_provider(
         self, entry_id: str, values: Mapping[str, str], *,
         before_publish: Callable[[os.stat_result], None] | None = None,
     ) -> Path:
         """Create a new user-owned provider entry; never merge into or replace one that exists.
 
-        The create-only counterpart of :meth:`write_user_provider`, for a
-        writer that must not own a name the user already has. It takes the
-        same lock and performs the same validation; under the lock it either
+        For a writer that must not own a name the user already has. It
+        validates the entry id and the field strings and takes the record's
+        write lock; under the lock it either
         finds no entry file at the path and creates it, or raises
         :class:`SecretResolutionError` with category ``"exists"`` and writes
         nothing. A symlink or a directory at the path counts as "exists".
@@ -790,7 +770,7 @@ def create_user_provider(
 def delete_user_provider(mobe_home: Path, entry_id: str) -> bool:
     """Delete one user-provider entry file; ``False`` when it is already absent.
 
-    The counterpart of :meth:`SecretResolver.write_user_provider` for an
+    The deleting side of :meth:`SecretResolver.create_user_provider` for an
     owner-side daemon operation. It removes exactly ``secrets/providers/
     <entry_id>.json`` under the resolver's ancestor checks, inside the
     record's write lock, and only when the path is a plain file (never a

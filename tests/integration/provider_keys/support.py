@@ -8,23 +8,16 @@ launch composition, and a real ``DaemonApplication`` for ``_handle_agent``.
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
-import pytest
-from typer.testing import CliRunner
 
-import mobe.cli.runtime.entry  # noqa: F401
 from mobe.core.app.application import DaemonApplication, compose_daemon_worker_launch
 from mobe.core.runtime.agent.desired_state.store import DesiredStateStore
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.edge.adapters.provider.provider_key_management import storage
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
-from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
-from mobe.cli.commands.common import support as cli_support
-from mobe.cli.commands.common.root import app as cli_root_app
-from mobe.cli.commands.common.services import get_services
+from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from tests.daemon.provider_keys.ipc.conftest import make_app
 from tests.daemon.provider_keys.service.conftest import OWNER, Anchor, World, bound_signer
@@ -64,40 +57,6 @@ def ipc_app(world: World, *, fresh_signer: bool = False) -> Any:
 
 def invoke(app: Any, method: str, params: dict) -> Any:
     return METHOD_REGISTRY.invoke(app, method, params, trusted_message_origin="ipc")
-
-
-def refused(app: Any, method: str, params: dict) -> DaemonRequestError:
-    with pytest.raises(DaemonRequestError) as caught:
-        invoke(app, method, params)
-    return caught.value
-
-
-def cli(app: Any, monkeypatch: pytest.MonkeyPatch, arguments: list[str], *, stdin: str | None = None) -> Any:
-    """Run the real root CLI; its daemon request is a registry invoke with origin "ipc"."""
-    sent: list[tuple[str, dict]] = []
-
-    def request(method: str, params: dict | None = None, **_kwargs: Any) -> Any:
-        sent.append((method, dict(params or {})))
-        try:
-            return invoke(app, method, dict(params or {}))
-        except DaemonRequestError as error:
-            raise get_services().CliError(error.code, str(error), error.data) from None
-
-    monkeypatch.setattr(cli_support, "_daemon_request", request)
-    result = CliRunner().invoke(cli_root_app, arguments, input=stdin)
-    result.sent = sent
-    return result
-
-
-def cli_json(app: Any, monkeypatch: pytest.MonkeyPatch, arguments: list[str], *, stdin: str | None = None,
-             exit_code: int = 0) -> dict:
-    result = cli(app, monkeypatch, [*arguments, "--json"], stdin=stdin)
-    assert result.exit_code == exit_code, (result.stdout, result.stderr)
-    for secret in (CLI_SECRET, GUI_SECRET):
-        assert secret not in result.stdout and secret not in result.stderr
-    payload = json.loads(result.stdout)
-    payload["_sent"] = result.sent
-    return payload
 
 
 def compose(world: World, app: Any, agent: str = "worker") -> Any:
@@ -144,6 +103,6 @@ def legacy_user_grant(world: World, grant_id: str, entry_id: str) -> None:
     """A pre-existing legacy user-provider grant and its plaintext entry, as the old path stores them."""
     from mobe.identity import SecretResolver, SecretSource
 
-    SecretResolver(world.home, world.registry).write_user_provider(entry_id, {"key": LEGACY_SECRET})
+    SecretResolver(world.home, world.registry).create_user_provider(entry_id, {"key": LEGACY_SECRET})
     world.registry.grant_secret("worker", grant_id=grant_id, source=SecretSource.USER_PROVIDER,
                                 entry_id=entry_id, field_name="key", environment_names=(ENV,), revision=1)

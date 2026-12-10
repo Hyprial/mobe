@@ -101,10 +101,8 @@ def test_the_two_reads_are_declared_by_exact_name_and_the_family_stays_open() ->
         "agent.model.configure", "agent.model.status", "agent.model.cancel",
         "agent.grant.check",
         "agent.grant.visibility",
-        "agent.provider.allow",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
         "agent.attach",
         "agent.detach",
         "agent.create",
@@ -113,15 +111,12 @@ def test_the_two_reads_are_declared_by_exact_name_and_the_family_stays_open() ->
         "agent.stop",
         "agent.start",
         "agent.secret.grant",
-        "agent.secret.provider-write",
         "agent.secret.provider-list",
         "agent.secret.revoke",
         "agent.rename",
-        "agent.provider.revoke",
-        "agent.provider.status",
     } | {name for name in declared_only_names() if name.startswith("agent.")}
     assert METHOD_REGISTRY.get("agent.get") is None
-    for name in ("agent.secret.grant", "agent.secret.provider-write"):
+    for name in ("agent.secret.grant", ):
         assert METHOD_REGISTRY.get(name).spec.mutates is True
 
 

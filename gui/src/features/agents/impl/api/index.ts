@@ -311,7 +311,6 @@ export interface AgentsApi {
     files: readonly { readonly filename: string; readonly contentBase64: string }[],
     options?: { readonly replace?: boolean },
   ): Promise<AgentNativeLoginOutcome>;
-  logoutNative?(actor: string, provider: string): Promise<void>;
   listRoutines?(agent: string): Promise<readonly AgentRoutineRow[]>;
   routineStatus?(agent: string, name: string): Promise<AgentRoutineStatus>;
   listWorkflows?(agent: string): Promise<readonly AgentWorkflowRun[]>;
@@ -753,18 +752,6 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
           provider: asString(result.provider, provider),
           files: Array.isArray(result.files) ? result.files.map(nativeFileOf) : [],
         } satisfies AgentNativeLoginOutcome;
-      } catch (error) {
-        throw toAgentRequestError(error);
-      }
-    },
-    async logoutNative(actor: string, provider: string) {
-      try {
-        await callAgentMethod(
-          'agent.provider.logout',
-          client?.agent?.provider?.logout,
-          { actor, provider },
-          access,
-        );
       } catch (error) {
         throw toAgentRequestError(error);
       }

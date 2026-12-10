@@ -29,7 +29,7 @@ real credentials, so an isolated-only run must never pick it up.
 - [REAL ENV] Optional: `AGY_E2E_GEMINI_API_KEY` (or `GEMINI_API_KEY`) holds
   a real Gemini API key for the `--provider google` grant leg. Without a
   key that leg reports an explicit `BLOCKED` (never `PASS`); the key is
-  piped via stdin to `agent secret provider-write`, never argv, never
+  piped via stdin to `agent secret set`, never argv, never
   output. The runner strips `GEMINI_API_KEY` from the daemon environment so
   the OAuth legs cannot silently switch to the API-key auth path.
 - `MOBE_BIN` is pinned to this checkout's `.venv/bin/mobe`; any other
@@ -75,11 +75,11 @@ real credentials, so an isolated-only run must never pick it up.
    `worker.ready` names the SAME ACP sessionId (no fresh session), a second
    native roundtrip completes on the resumed session with the same nonce,
    and `harness_whoami` + `harness_reply` remain usable after recovery.
-8. `mobe agent provider logout agy --actor A`, then daemon restart: the
+8. Remove the isolated agent’s test token, then restart its daemon: the
    native_root token is gone, the session_root token copy is removed, the
    desired worker never becomes running again (no credential-less reuse),
    and an explicit `agent start agy` is refused.
-9. Google leg (when a key was supplied): `agent secret provider-write` via
+9. Google leg (when a key was supplied): `agent secret set` via
    stdin, `agent secret grant --environment-name GEMINI_API_KEY`,
    `agent start agy --provider google --model gemini-3.8-flash --headless`,
    running + one native roundtrip. Without a key: explicit `BLOCKED`.
@@ -106,7 +106,7 @@ real credentials, so an isolated-only run must never pick it up.
   sessionId with MCP tools restored.
 - Two concurrent agy workers project their credentials into distinct
   agent-home roots without clobbering each other.
-- After `provider logout agy` and a restart, the session_root token copy is
+- After removing the isolated native token and restarting, the session_root token copy is
   deleted and credential-less reuse (restore or explicit start) is refused.
 - The GEMINI_API_KEY grant path either runs end-to-end or is an explicit
   `BLOCKED`.

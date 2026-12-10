@@ -338,7 +338,6 @@ def test_the_contract_examples_validate_against_the_declarations() -> None:
         "workflow.list",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
         "agent.rename",
     }
     validated = validate_method_example_sets(METHOD_REGISTRY.specs, REQUEST_EXAMPLES)
@@ -837,13 +836,8 @@ def test_http_exposure_is_explicit() -> None:
         "agent.list",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
-        "agent.provider.allow",
-        "agent.provider.revoke",
-        "agent.provider.status",
         "agent.secret.list",
         "agent.secret.grant",
-        "agent.secret.provider-write",
         "agent.secret.provider-list",
         "agent.secret.revoke",
         "agent.create",

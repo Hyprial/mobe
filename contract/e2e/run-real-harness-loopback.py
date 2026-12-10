@@ -274,21 +274,13 @@ def _configure_agent(
         stdin="e2e-local-provider-not-a-real-key\n",
     )
     daemon.request(
-        "agent.secret.provider-write",
-        {
-            "entryId": "loopback-deepseek",
-            "fieldName": "apiKey",
-            "value": "e2e-local-provider-not-a-real-key",
-        },
-    )
-    daemon.request(
         "agent.secret.grant",
         {
             "actor": name,
             "grantId": "loopback-deepseek",
-            "source": "user-provider",
-            "entryId": "loopback-deepseek",
-            "fieldName": "apiKey",
+            "source": "agent-private",
+            "entryId": "deepseek",
+            "fieldName": "DEEPSEEK_API_KEY",
             "environmentNames": ["DEEPSEEK_API_KEY"],
             "revision": 1,
         },

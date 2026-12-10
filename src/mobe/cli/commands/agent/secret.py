@@ -666,38 +666,6 @@ def agent_secret_history(
         raise typer.Exit(code=10)
 
 
-@secret_app.command("provider-" + "write")
-def agent_secret_entry_write(
-    entry_id: str = typer.Argument(..., help="Secret entry id."),
-    field_name: str = typer.Option(..., "--field", help="JSON field name."),
-    json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
-) -> None:
-    """Write one model-vendor secret from a non-TTY stdin stream."""
-    services = get_services()
-
-    def operation() -> Any:
-        services = get_services()
-        if sys.stdin.isatty():
-            raise services.CliError(
-                "SECRET_REQUIRED",
-                "secret write refuses a TTY; pipe exactly one secret value on stdin",
-            )
-        value = sys.stdin.read()
-        if value.endswith("\n"):
-            value = value[:-1]
-        if not value or "\n" in value or "\r" in value:
-            raise services.CliError(
-                codes.INVALID_ARGUMENT,
-                "secret write requires one non-empty line on stdin",
-            )
-        return services.runtime.request(
-            "agent.secret." + "provider-write",
-            {"entryId": entry_id, "fieldName": field_name, "value": value},
-        )
-
-    services.runtime.execute(operation, json_output=json_output)
-
-
 @secret_app.command("grant")
 def agent_secret_grant(
     actor: str = typer.Argument(..., help="Agent instance name."),

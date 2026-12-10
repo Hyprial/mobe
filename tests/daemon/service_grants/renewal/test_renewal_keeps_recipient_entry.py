@@ -15,8 +15,9 @@ from typing import Iterator
 
 import pytest
 
+from mobe.core.domain.cells.kinds.agent.runtime import model_records
 from mobe.core.domain.cells.service_grants.consumer import entry_id_for_grant
-from mobe.identity import SecretResolver, read_user_provider_value
+from mobe.identity import read_user_provider_value
 from tests.daemon.service_grants.consumer.support import write_user_provider
 from tests.daemon.service_grants.renewal._world import (
     BOB_NODE,
@@ -55,8 +56,8 @@ def test_a_renewal_keeps_the_recipients_entry_and_updates_its_key(world: World, 
     try:
         manager.handle("service.connect", {"name": "magpie"})
         assert read_user_provider_value(bob, entry_id, "KEY") == SECRET
-        SecretResolver(bob, None).write_user_provider(  # type: ignore[arg-type]
-            entry_id, {"KEY": SECRET, "BASE_URL": "http://127.0.0.1:9/v1"}
+        model_records.write(
+            bob / "secrets" / "providers" / f"{entry_id}.json", {"KEY": SECRET, "BASE_URL": "http://127.0.0.1:9/v1"}
         )
         before = {row["name"]: row for row in manager.handle("service.list", {})["services"]}
 

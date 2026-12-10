@@ -1,6 +1,6 @@
 """Write-profile admission for the reference-slice agent provider methods.
 
-Round 2 (H-03 integration): all three ``agent.provider.*`` methods are
+Round 2 (H-03 integration): the default and login methods are
 admitted through H's write admission — real ``mutates=True``/``retry=never``
 routes carrying the daemon-declared params schema.  The round-1 read-only
 projection is retired; reads over IPC are unchanged.
@@ -36,7 +36,6 @@ SENTINEL = "example-not-a-credential"
 _PROVIDER_METHODS = (
     "agent.provider.default",
     "agent.provider.login",
-    "agent.provider.logout",
 )
 
 
@@ -172,8 +171,6 @@ def _fake_request_once(dispatched: list[tuple[str, dict]]):
                     "TARGET_NOT_AUTHORIZED", "the target agent is not authorized"
                 )
             return dict(_LOGIN_RESULT)
-        if method == "agent.provider.logout":
-            return dict(_LOGOUT_RESULT)
         if method == "agent.provider.default":
             return {"ok": True, "provider": None, "previous": None}
         raise AssertionError(f"unexpected dispatch {method}")
@@ -301,20 +298,6 @@ def test_admitted_login_write_reaches_the_handler_exactly_once(tmp_path: Path) -
         server.shutdown()
 
 
-def test_admitted_logout_write_reaches_the_handler_exactly_once(tmp_path: Path) -> None:
-    dispatched: list[tuple[str, dict]] = []
-    server = _running_server(tmp_path, dispatched)
-    try:
-        params = {"actor": TARGET, "provider": "claude"}
-        status, envelope = _post(server, "agent.provider.logout", params)
-        assert status == 200
-        assert envelope["dispatch"] == "dispatched"
-        assert envelope["result"] == _LOGOUT_RESULT
-        assert dispatched == [("agent.provider.logout", params)]
-    finally:
-        server.shutdown()
-
-
 def test_domain_error_login_keeps_credentials_out_of_envelope_and_logs(
     tmp_path: Path, capfd
 ) -> None:
@@ -353,7 +336,7 @@ def test_write_routes_carry_the_never_retry_write_profile(tmp_path: Path) -> Non
         catalog = json.loads(response.read())
         connection.close()
         methods = {item["name"]: item for item in catalog["methods"]}
-        for name in ("agent.provider.login", "agent.provider.logout", "agent.provider.default"):
+        for name in ("agent.provider.login", "agent.provider.default"):
             method = methods[name]
             assert method["state"] == "available"
             assert method["mutates"] is True

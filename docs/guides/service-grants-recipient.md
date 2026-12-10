@@ -146,13 +146,7 @@ mobe agent secret grant <agent> \
 （命令与参数名**对照 CLI 源码核实**：`src/mobe/cli/commands/agent/secret.py` 的 `agent secret grant`；**未做**带 agent 的端到端启动实测。）
 `<ENV_NAME>` 是注入给 agent 的环境变量名（例如应用期望的 `API_KEY`），`<grant-id>` 是你给这次绑定起的名字，与授权 id 无关。
 
-给多个 agent 绑同一个 Key：
-
-```sh
-mobe agent provider grant-key --actor <agent-a> --actor <agent-b> \
-  --entry-id grant.in4b6cfoe7l3wrbaoye7v3rrhqj7es63dbfkeypwe5xlijv46dsa --field-name KEY \
-  --environment-name <ENV_NAME> --grant-id <grant-id> --revision 1
-```
+给多个 agent 绑定同一条目时，为每个 agent 分别执行上面的 `mobe agent secret grant`。
 
 值始终不出现在命令行、输出或事件里。更多说明见 [Agent 凭据](agent-secrets.md)。
 

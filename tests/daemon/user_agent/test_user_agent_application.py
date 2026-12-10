@@ -218,7 +218,6 @@ def _admin_attempts(target: str) -> list[tuple[str, dict[str, object]]]:
         ("agent.harness-args.clear", {"name": target, "harness": "codex",
                                       "expectedHarnessArgs": {}}),
         ("agent.provider.login", {"actor": target, "provider": "anthropic"}),
-        ("agent.provider.logout", {"actor": target}),
         ("agent.secret.grant", {"actor": target, "grantId": "g-1", "source": "agent-private",
                                 "entryId": "e-1", "fieldName": "f",
                                 "environmentNames": ["X"], "revision": 1}),

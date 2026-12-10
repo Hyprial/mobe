@@ -543,7 +543,7 @@
 
 ## KP-032 植入的、锚不可用的 provider-key meta 让 list 与旧查找 fail closed
 
-- 现象：`directory/provider-keys/<keyId>/meta.json` 如果是被植入的、签名钥在 U2 锚里查不到（unavailable）的记录，`user.provider.list` 和旧 `agent.secret.provider-write` 的 legacyRef 查找会报 `PROVIDER_STORE_UNAVAILABLE`。grant 记录的同类情况已改为逐条跳过并告警。
+- 现象：`directory/provider-keys/<keyId>/meta.json` 如果是被植入的、签名钥在 U2 锚里查不到（unavailable）的记录，`user.provider.list` 和当时 `agent.secret.provider-write` 的 legacyRef 查找会报 `PROVIDER_STORE_UNAVAILABLE`。grant 记录的同类情况已改为逐条跳过并告警。`agent.secret.provider-write` 已于 2026-12-10 退役。
 - 影响：拒绝服务，不会泄漏或伪造。契约规定 `invalid[].code` 只能是 `PROVIDER_KEY_SIGNATURE_INVALID` 或 `PROVIDER_KEY_NOT_FOUND`，§9.5.3 又不允许把 unavailable 报成篡改，因此保持 fail closed。
 - 规避：由主人删除该植入文件。
 - 决定：本版不修，由 KP-030 的写入侧准入根治。

@@ -9,7 +9,7 @@ from mobe.kernel import write_private_file_atomic
 def _seed(home, entry_id, field_name, value, version, route):
     path = home / "secrets" / "providers" / f"{entry_id}.json"
     if not path.exists():
-        path = SecretResolver(home, None).write_user_provider(entry_id, {})
+        path = SecretResolver(home, None).create_user_provider(entry_id, {})
     previous = json.loads(path.read_bytes())
     values = previous["values"] if "$schema" in previous else previous
     if value is not None:

@@ -22,7 +22,7 @@ export const AGENTS_CLIENT_METHODS = [
   'agent.model.status', 'agent.model.configure',
   'agent.secret.list', 'agent.provider.default',
   'agent.secret.grant', 'agent.secret.revoke',
-  'agent.provider.login', 'agent.provider.logout', 'agent.home-census',
+  'agent.provider.login', 'agent.home-census',
   'routine.list', 'routine.status', 'workflow.list',
 ] as const;
 
@@ -63,7 +63,6 @@ const HANDLER_OF: { readonly [K in keyof AgentsApi]-?: (client?: AgentsClient) =
   allowProvider: (client) => client?.agent?.secret?.grant,
   revokeProvider: (client) => client?.agent?.secret?.revoke,
   loginNative: (client) => client?.agent?.provider?.login,
-  logoutNative: (client) => client?.agent?.provider?.logout,
   listRoutines: (client) => client?.routine?.list,
   routineStatus: (client) => client?.routine?.status,
   listWorkflows: (client) => client?.workflow?.list,
