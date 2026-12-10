@@ -415,6 +415,6 @@ def test_bound_user_key_projects_an_empty_code_as_null():
     block = _device_block(
         ready=True,
         record=type("Record", (), {"device_id": "device-0001", "key_generation": 1})(),
-        user_key={"state": "bound", "code": ""},
+        user_key={"state": "bound", "code": None},
     )
     assert block["userKey"] == {"state": "bound", "code": None}

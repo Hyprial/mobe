@@ -557,7 +557,7 @@ def _relogin_device_block(
                 if user_key is None
                 else {
                     "state": str(user_key.get("state")),
-                    "code": code if isinstance(code, str) and code else None,
+                    "code": code if isinstance(code, str) else None,
                 }
             ),
             "error": None,

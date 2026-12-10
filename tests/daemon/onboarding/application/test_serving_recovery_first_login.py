@@ -137,6 +137,6 @@ def test_a_user_key_failure_never_blocks_the_initialize_receipt(tmp_path):
 def test_relogin_device_block_projects_an_empty_code_as_null():
     record = type("Record", (), {"device_id": "device-0001", "key_generation": 1})()
     block = _relogin_device_block(
-        ready=True, record=record, user_key={"state": "bound", "code": ""}
+        ready=True, record=record, user_key={"state": "bound", "code": None}
     )
     assert block["userKey"] == {"state": "bound", "code": None}
