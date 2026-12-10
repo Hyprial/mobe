@@ -107,9 +107,15 @@ class MailboxError(Exception):
     Only ``code``, a closed ``detail`` label, and an allowlisted wire
     ``remote_error`` are kept; raw tokens, capabilities, JWTs, ciphertexts,
     and arbitrary upstream response bodies never appear.
+
+    ``step`` (2026-12-10) names the issuer request that failed: ``discovery``,
+    ``token`` or ``mailbox``.  It is set where the request is made and is None
+    when no single request caused the error, so a caller can report which
+    step ran out without guessing from the detail.
     """
 
     code: str = "MAILBOX_ERROR"
+    step: str | None = None
 
     def __init__(self, detail: str, *, remote_error: str | None = None) -> None:
         cleaned = _require_non_empty_text("detail", detail, max_len=128)
@@ -123,6 +129,12 @@ class MailboxError(Exception):
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(detail={self.detail!r})"
+
+    def at(self, step: str | None) -> "MailboxError":
+        """Return this error with ``step`` recorded, for the caller that made the request."""
+
+        self.step = step
+        return self
 
 
 class MailboxNotLoggedIn(MailboxError):

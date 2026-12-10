@@ -481,6 +481,7 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/adapter_spec.py": ("resident", ("new-module: adapter intent record owned by runtime ports, moved from the platform adapter edge",)),
     "core/domain/cells/kinds/org/network/request/operations/__init__.py": ("resident", ("new-module: compose daemon mailbox operations with org IPC",)),
     "core/domain/cells/kinds/org/network/request/requester/__init__.py": ("resident", ("new-module: submit and resume org mailbox admission requests",)),
+    "core/domain/cells/kinds/org/network/request/requester/budget.py": ("resident", ("new-module: per-call time budget and step caps derived from the declared org.request deadline",)),
     "core/edge/api/request_catalog/org/membership/request_specs.py": ("resident", ("new-module: org mailbox address, policy and request contracts",)),
     "core/edge/services/forwarding/mailbox/__init__.py": ("resident", ("new-module: org mailbox forwarding interface",)),
     "core/edge/services/forwarding/mailbox/adapter.py": ("resident", ("new-module: org mailbox sidecar request adapter",)),
