@@ -243,6 +243,7 @@ class BootstrapDispatcher:
             )
             gateway = BootstrapOnboardingGateway(
                 runtime=runtime,
+                identity_factory=runtime.identity_factory,
                 **{"transport": issuer_transport(os.environ), **dict(gateway_options or {})},
             )
             app.install_onboarding(gateway)

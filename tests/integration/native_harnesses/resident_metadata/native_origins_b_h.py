@@ -486,4 +486,10 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/account/examples.py": ("resident", ("new-module: declared-only account request examples (GUI rework)",)),
     "core/edge/api/request_catalog/notifications/__init__.py": ("resident", ("new-module: declared-only notifications request specs (GUI rework)",)),
     "core/edge/api/request_catalog/notifications/examples.py": ("resident", ("new-module: declared-only notifications request examples (GUI rework)",)),
+    "core/app/user_key/issuer/__init__.py": ("resident", ("new-module: mobe user-key issuer client, durable state and login binding (PR2)",)),
+    "core/app/user_key/issuer/client.py": ("resident", ("new-module: mobe user-key issuer client (PR2)",)),
+    "core/app/user_key/issuer/login.py": ("resident", ("new-module: mobe user-key issuer login binding (PR2)",)),
+    "core/app/user_key/issuer/sources.py": ("resident", ("new-module: mobe user-key issuer verifier sources (PR2)",)),
+    "core/app/user_key/issuer/state.py": ("resident", ("new-module: mobe user-key issuer durable state (PR2)",)),
+    "core/app/user_key/issuer/bridge.py": ("resident", ("new-module: mobe user-key issuer login bridge (PR3)",)),
 }

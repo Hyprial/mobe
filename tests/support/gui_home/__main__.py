@@ -57,14 +57,14 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Synthetic issuer URL (default: {DEFAULT_ISSUER}).",
     )
     prepare_parser.add_argument(
+        "--user-id",
+        default=None,
+        help="Optional stable user id for the prepared identity (defaults to a random uuid4).",
+    )
+    prepare_parser.add_argument(
         "--device-name",
         default=DEFAULT_DEVICE_NAME,
         help=f"Synthetic device name (default: {DEFAULT_DEVICE_NAME}).",
-    )
-    prepare_parser.add_argument(
-        "--bind-account",
-        action="store_true",
-        help="Pin the synthetic account for canonical user inbox delivery.",
     )
     prepare_parser.add_argument(
         "--json",
@@ -86,8 +86,8 @@ def main(argv: list[str] | None = None) -> int:
             owner=args.owner,
             state_dir=args.state_dir,
             issuer=args.issuer,
+            user_id=args.user_id,
             device_name=args.device_name,
-            bind_account=args.bind_account,
         )
     except ReadyHomeError as error:
         if args.emit_json:

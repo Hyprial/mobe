@@ -155,6 +155,10 @@ class BootstrapRuntime:
             raise
 
     @property
+    def identity_factory(self) -> Callable[[], IdentityCredentialPort]:
+        return self._identity_factory
+
+    @property
     def home(self) -> Path:
         return self._admission.home
 
