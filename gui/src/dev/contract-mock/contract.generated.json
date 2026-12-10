@@ -15043,6 +15043,77 @@
         }
       ]
     },
+    "org.address": {
+      "path": "/daemon/request/org.address",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "org": "group-mobe-dev"
+          },
+          {
+            "org": "group-mobe-dev"
+          }
+        ],
+        "properties": {
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "org"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "org"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "an enabled mailbox has a public address"
+      },
+      "examples": [
+        {
+          "description": "share the organization's mailbox address",
+          "kind": "success",
+          "name": "public-address",
+          "params": {
+            "org": "group-mobe-dev"
+          },
+          "result": {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ",
+            "authorityServerPublic": "nodekey:1212121212121212121212121212121212121212121212121212121212121212",
+            "issuer": "https://issuer.example.invalid",
+            "mailboxId": "AQEBAQEBAQEBAQEBAQEBAQ",
+            "org": "group-mobe-dev"
+          }
+        },
+        {
+          "description": "required input is missing",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "missing required fields"
+          },
+          "kind": "invalid-params",
+          "name": "missing-fields",
+          "params": {}
+        },
+        {
+          "description": "requests are disabled",
+          "error": {
+            "code": "ORG_REQUESTS_CLOSED",
+            "message": "membership requests are closed"
+          },
+          "kind": "domain-error",
+          "name": "closed",
+          "params": {
+            "org": "group-mobe-dev"
+          }
+        }
+      ]
+    },
     "org.create": {
       "path": "/daemon/request/org.create",
       "paramsSchema": {
@@ -16162,6 +16233,9 @@
             "org": "group-mobe-dev"
           },
           "result": {
+            "acceptRequests": {
+              "group-mobe-dev": true
+            },
             "dataProblems": [],
             "directory": {
               "group-mobe-dev": [
@@ -16254,6 +16328,11 @@
             "org": "group-mobe-design"
           },
           "result": {
+            "acceptRequests": {
+              "group-acme-lab": false,
+              "group-mobe-design": false,
+              "group-mobe-dev": true
+            },
             "dataProblems": [],
             "directory": {
               "group-acme-lab": [
@@ -16418,6 +16497,7 @@
           "params": {},
           "reason": "a provisioned device may belong to no organization",
           "result": {
+            "acceptRequests": {},
             "dataProblems": [],
             "directory": {},
             "directoryPending": {},
@@ -16780,6 +16860,207 @@
           "name": "orgfs-closing",
           "params": {
             "apply": false
+          }
+        }
+      ]
+    },
+    "org.request": {
+      "path": "/daemon/request/org.request",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+          },
+          {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+          },
+          {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+          }
+        ],
+        "properties": {
+          "address": {
+            "pattern": "^mobe-org:v1:[A-Za-z0-9_-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "admission completes with the executed join steps"
+      },
+      "examples": [
+        {
+          "description": "the approved device completed the join",
+          "kind": "success",
+          "name": "joined",
+          "params": {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+          },
+          "result": {
+            "org": "group-mobe-dev",
+            "spaceId": "space-mobe-dev",
+            "steps": [
+              {
+                "detail": "tailnet redeemed; selected roster candidates mapped",
+                "kind": "connect-inviter",
+                "ok": true
+              },
+              {
+                "detail": "joined the org directory and ACL spaces",
+                "kind": "join-org",
+                "ok": true
+              },
+              {
+                "detail": "registered this device in the org directory",
+                "kind": "register-device",
+                "ok": true
+              },
+              {
+                "detail": "mapped 2 member device(s)",
+                "kind": "connect-members",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "description": "required input is missing",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "missing required fields"
+          },
+          "kind": "invalid-params",
+          "name": "missing-fields",
+          "params": {}
+        },
+        {
+          "description": "use the same address to resume",
+          "error": {
+            "code": "REQUEST_PENDING",
+            "data": {
+              "requestId": "AgICAgICAgICAgICAgICAg",
+              "retryAfterMs": 5000
+            },
+            "message": "awaiting authority reply"
+          },
+          "kind": "domain-error",
+          "name": "pending",
+          "params": {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+          }
+        },
+        {
+          "description": "the mailbox is closed",
+          "error": {
+            "code": "ORG_REQUESTS_CLOSED",
+            "message": "membership requests are closed"
+          },
+          "kind": "domain-error",
+          "name": "closed",
+          "params": {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+          }
+        }
+      ]
+    },
+    "org.request_policy.set": {
+      "path": "/daemon/request/org.request_policy.set",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "accept": true,
+            "org": "group-mobe-dev"
+          },
+          {
+            "accept": false,
+            "org": "group-mobe-dev"
+          },
+          {
+            "accept": true,
+            "org": "group-mobe-dev"
+          }
+        ],
+        "properties": {
+          "accept": {
+            "type": "boolean"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "org",
+          "accept"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "accept",
+        "org"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "setting the policy returns its state"
+      },
+      "examples": [
+        {
+          "description": "the authority accepts requests",
+          "kind": "success",
+          "name": "enabled",
+          "params": {
+            "accept": true,
+            "org": "group-mobe-dev"
+          },
+          "result": {
+            "accept": true,
+            "org": "group-mobe-dev"
+          }
+        },
+        {
+          "description": "the authority closes membership requests",
+          "kind": "success",
+          "name": "disabled",
+          "params": {
+            "accept": false,
+            "org": "group-mobe-dev"
+          },
+          "result": {
+            "accept": false,
+            "org": "group-mobe-dev"
+          }
+        },
+        {
+          "description": "required input is missing",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "missing required fields"
+          },
+          "kind": "invalid-params",
+          "name": "missing-fields",
+          "params": {}
+        },
+        {
+          "description": "the principal lacks invitation permission",
+          "error": {
+            "code": "ORG_ACTION_NOT_AUTHORIZED",
+            "message": "permission denied"
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "accept": true,
+            "org": "group-mobe-dev"
           }
         }
       ]

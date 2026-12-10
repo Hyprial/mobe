@@ -25,6 +25,7 @@ from mobe.kernel import (
     SupervisionPolicy,
 )
 from mobe.kernel import ActorSpec, AdmissionResult
+from .mailbox import ForwardingMailboxMixin
 from .membership.removal import ForwardingOrgLeaveMixin
 from mobe.core.app.bootstrap.discovery import ForwardingEndpoints, ForwardingExposureControl
 
@@ -262,7 +263,7 @@ def _environment_controller(
     return ForwardingSidecarController.from_environment(environ, on_exit=on_exit)
 
 
-class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin):
+class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin, ForwardingMailboxMixin):
     """Bounded-relaunch owner for the environment-configured sidecar process.
 
     A sidecar that dies once used to mean forwarding stayed down until the
@@ -492,10 +493,22 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin):
                 'sidecarPid': self.current_pid}
         return result
 
-    def derive_client_key(self, server_public: str) -> str:
+    def derive_client_key(
+        self,
+        server_public: str,
+        *,
+        timeout: float | None = None,
+        cancel: threading.Event | None = None,
+    ) -> str:
         backend = self.endpoints()
         if backend is None:
-            raise ForwardingSidecarError("forwarding sidecar is not running")
+            raise ForwardingSidecarError(
+                "forwarding sidecar is not running", code="AUTHORITY_UNREACHABLE"
+            )
+        if timeout is not None or cancel is not None:
+            return backend.controller.derive_client_key(
+                server_public, timeout=timeout, cancel=cancel
+            )
         return backend.controller.derive_client_key(server_public)
 
     def map_peer(self, peer: str, address: str, slot: str) -> str:

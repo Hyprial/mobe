@@ -18,8 +18,33 @@ def daemon_stdio_stamp():
     return stamp, stamp_std_streams(stamp)
 
 
+def org_request_mailbox_factory(home, resolve_principal, *, wire_contract=None):
+    """Composition-root factory holding ``issuer_transport(os.environ)``."""
+    import os
+    from mobe.core.app.configuration.network_profile import issuer_transport
+    from mobe.identity import IdentityCredentialService
+
+    return IdentityCredentialService().create_org_request_mailbox(
+        home,
+        resolve_principal=resolve_principal,
+        transport=issuer_transport(os.environ),
+        wire_contract=wire_contract,
+    )
+
+
+def org_request_verifier_factory(*, keys_source=None, timeout: float = 15.0):
+    import os
+    from mobe.core.app.configuration.network_profile import issuer_transport
+    from mobe.core.app.identity.jwks import JwksMailboxRequestVerifier
+
+    return JwksMailboxRequestVerifier(
+        transport=issuer_transport(os.environ), keys_source=keys_source, timeout=timeout,
+    )
+
+
 def daemon_dependencies():
     """Constructor callbacks; usage_factory belongs only to from_environment."""
+    from .onboarding.org_mailbox import OrgRequestAdmission
     from mobe.biz import ServiceDiscoveryError, discover_installed_services
     from mobe.daemon import ServiceConnectError
     from mobe.kernel import ipc_errors
@@ -41,10 +66,13 @@ def daemon_dependencies():
         "quota_hook_consumer_factory": quota_hook_consumer_factory,
         "reply_reminder_consumer_factory": reply_reminder_consumer_factory,
         "hook_consumers": hook_consumers,
+        "org_request_admission_factory": lambda app: OrgRequestAdmission(
+            app, org_request_mailbox_factory, org_request_verifier_factory(),
+        ),
         "routine_runtime_factory": routine_runtime_factory,
         "routine_text_loader": routine_text_loader,
         "service_discovery": service_discovery,
     }
 
 
-__all__ = ["daemon_dependencies", "usage_factory"]
+__all__ = ["daemon_dependencies", "org_request_mailbox_factory", "org_request_verifier_factory", "usage_factory"]

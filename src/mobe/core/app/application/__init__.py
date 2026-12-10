@@ -313,6 +313,7 @@ class DaemonApplication(
         forwarding_unavailable: str | None = None,
         hook_consumers: HookConsumersFactory | None = None,
         service_discovery: Callable[[], tuple[CatalogEntry, ...]] | None = None,
+        org_request_admission_factory: Callable[[Any], Any] | None = None,
         legacy_timer_home: Path | None = None,
     ) -> None:
         self.state_dir = Path(state_dir)
@@ -544,6 +545,9 @@ class DaemonApplication(
         ))
         self._database_health = None
         self._maintenance_generation = 0
+        self._org_request_mailbox_worker = None
+        self.org_request_admission = org_request_admission_factory(self) if org_request_admission_factory else None
+        self._request_mailbox_ports = self.org_request_admission.authority_ports if self.org_request_admission else None
         self._owns_process_exit = False
         self._exit_unless_logout = False
         # The daemon.readiness projection (phase ③): one entry per connector
@@ -888,6 +892,11 @@ class DaemonApplication(
             scheduler=self._maintenance_scheduler,
         ))
 
+    def _on_org_request_policy_changed(self, org: str, space_id: str, accept: bool) -> None:
+        from mobe.core.domain.cells.kinds.org.interface import notify_org_request_policy_changed_for_app
+
+        notify_org_request_policy_changed_for_app(self, org, space_id, accept)
+
     def _bound_grantor(self, owner: str) -> tuple[str, str, int] | None:
         """Identify this grantor from the serving daemon and the committed login only."""
         from mobe.identity import read_login_generation
@@ -915,6 +924,7 @@ class DaemonApplication(
         reply_reminder_consumer_factory: ReplyReminderConsumerFactory | None = None,
         hook_consumers: HookConsumersFactory | None = None,
         service_discovery: Callable[[], tuple[CatalogEntry, ...]] | None = None,
+        org_request_admission_factory: Callable[[Any], Any] | None = None,
     ) -> DaemonApplication:
         node_id = resolve_node_id()
         zenoh_listen = _endpoint_list("MOBE_ZENOH_LISTEN")
@@ -950,6 +960,7 @@ class DaemonApplication(
             reply_reminder_consumer_factory=reply_reminder_consumer_factory,
             hook_consumers=hook_consumers,
             service_discovery=service_discovery,
+            org_request_admission_factory=org_request_admission_factory,
             routine_runtime_factory=routine_runtime_factory,
             routine_text_loader=routine_text_loader,
             keepalive_duration=keepalive_duration_from_environment(),

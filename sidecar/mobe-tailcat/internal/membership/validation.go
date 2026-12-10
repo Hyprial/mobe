@@ -135,6 +135,15 @@ func decodeParams(data []byte, v any) error {
 	return required(data, reflect.TypeOf(v))
 }
 func ID(s string, max int) bool { return s != "" && len(s) <= max && utf8.ValidString(s) }
+func validBareUID(s string) bool {
+	return ID(s, 1024) && !strings.HasPrefix(s, "user:")
+}
+func validInviteBinding(boundOwner, boundSubject, boundClientPublic string) bool {
+	if boundOwner == "" && boundSubject == "" && boundClientPublic == "" {
+		return true
+	}
+	return ID(boundOwner, 1024) && validBareUID(boundSubject) && public(boundClientPublic)
+}
 func public(s string) bool {
 	p, err := key.ParseNodePublicUntyped(mem.S(strings.TrimPrefix(s, "nodekey:")))
 	return err == nil && !p.IsZero() && p.String() == s
@@ -186,7 +195,7 @@ func validateInvite(inviteID string, invite Invite, tn *Tailnet) bool {
 		return false
 	}
 	if invite.SpaceID == "" {
-		if !ID(invite.Owner, 1024) || invite.Peer != "" || invite.MasterPublic != "" || invite.ServerPublic != "" {
+		if !ID(invite.Owner, 1024) || invite.Peer != "" || invite.MasterPublic != "" || invite.ServerPublic != "" || invite.BoundOwner != "" || invite.BoundSubject != "" || invite.BoundClientPublic != "" {
 			return false
 		}
 		if invite.State != "issued" && invite.State != "redeemed" && invite.State != "revoked" {
@@ -197,24 +206,25 @@ func validateInvite(inviteID string, invite Invite, tn *Tailnet) bool {
 		}
 		return invite.DeviceID == "" || ID(invite.DeviceID, 1024)
 	}
-	if !ID(invite.SpaceID, 1024) {
+	if !ID(invite.SpaceID, 1024) || !validInviteBinding(invite.BoundOwner, invite.BoundSubject, invite.BoundClientPublic) {
 		return false
 	}
 	allEmpty := invite.Owner == "" && invite.DeviceID == "" && invite.Peer == "" && invite.MasterPublic == "" && invite.ServerPublic == ""
 	claimValid := ID(invite.Owner, 1024) && ID(invite.DeviceID, 1024) && public(invite.Peer) && public(invite.MasterPublic) && public(invite.ServerPublic) && invite.MasterPublic != invite.ServerPublic && invite.Peer != invite.MasterPublic && invite.Peer != invite.ServerPublic
+	bindingMatchesClaim := invite.BoundOwner == "" || (invite.Owner == invite.BoundOwner && invite.Peer == invite.BoundClientPublic)
 	switch invite.State {
 	case "issued":
 		return allEmpty
 	case "claimed":
-		return claimValid
+		return claimValid && bindingMatchesClaim
 	case "redeemed":
-		if !claimValid {
+		if !claimValid || !bindingMatchesClaim {
 			return false
 		}
 		_, ok := tn.Members[invite.DeviceID]
 		return ok
 	case "revoked":
-		return allEmpty || claimValid
+		return allEmpty || (claimValid && bindingMatchesClaim)
 	default:
 		return false
 	}
@@ -505,7 +515,7 @@ func Parse(data []byte, remote bool) (Request, error) {
 	if notice, ok := p.(*LeaveNoticeParams); ok && !ID(notice.SpaceID, 1024) {
 		return r, fail("BAD_REQUEST")
 	}
-	if create, ok := p.(*CreateParams); ok && !ID(create.SpaceID, 1024) {
+	if create, ok := p.(*CreateParams); ok && (!ID(create.SpaceID, 1024) || !validInviteBinding(create.BoundOwner, create.BoundSubject, create.BoundClientPublic)) {
 		return r, fail("BAD_REQUEST")
 	}
 	if redeem, ok := p.(*RedeemParams); ok && (!ID(redeem.Invite.TailnetID, 1024) || !ID(redeem.Invite.InviteID, 128) || !ID(redeem.Invite.Token, 1024)) {

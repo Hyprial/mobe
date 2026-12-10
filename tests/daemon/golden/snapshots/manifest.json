@@ -828,6 +828,10 @@
    "covered": false,
    "reason": "Org lifecycle on OrgFS directory spaces; phase A leaves link/<actor>.json and the org directory unchanged (plan section 3). Needs the real OrgFS runtime."
   },
+  "org.address": {
+   "covered": false,
+   "reason": "Org admission through the BetterAuth request mailbox; needs a reachable mailbox service and a second home's daemon, which phase A does not run. Covered by the request mailbox unit tests and the two-daemon loopback."
+  },
   "org.create": {
    "covered": false,
    "reason": "Org lifecycle on OrgFS directory spaces; phase A leaves link/<actor>.json and the org directory unchanged (plan section 3). Needs the real OrgFS runtime."
@@ -875,6 +879,14 @@
   "org.repair": {
    "covered": false,
    "reason": "Org lifecycle on OrgFS directory spaces; phase A leaves link/<actor>.json and the org directory unchanged (plan section 3). Needs the real OrgFS runtime."
+  },
+  "org.request": {
+   "covered": false,
+   "reason": "Org admission through the BetterAuth request mailbox; needs a reachable mailbox service and a second home's daemon, which phase A does not run. Covered by the request mailbox unit tests and the two-daemon loopback."
+  },
+  "org.request_policy.set": {
+   "covered": false,
+   "reason": "Org admission through the BetterAuth request mailbox; needs a reachable mailbox service and a second home's daemon, which phase A does not run. Covered by the request mailbox unit tests and the two-daemon loopback."
   },
   "org.resolve": {
    "covered": false,

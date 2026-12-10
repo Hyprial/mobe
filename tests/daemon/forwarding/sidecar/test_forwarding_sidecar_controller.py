@@ -136,11 +136,12 @@ def test_derive_client_key_rejects_uncorrelated_v5_reply(
             "FAKE_FORWARD_RECEIPT": str(receipt),
             "FAKE_FORWARD_DERIVE_REQUEST_ID": reply_id,
         },
-        timeout=0.1,
     )
     try:
-        with pytest.raises(ForwardingSidecarError, match="response timed out"):
-            controller.derive_client_key("nodekey:" + "b" * 64)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(controller, "_timeout", 0.1)
+            with pytest.raises(ForwardingSidecarError, match="response timed out"):
+                controller.derive_client_key("nodekey:" + "b" * 64)
     finally:
         controller.close()
 

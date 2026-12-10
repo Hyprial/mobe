@@ -1,0 +1,148 @@
+# Decision record (P2 BetterAuth mailbox package facade, 2026-12-09):
+# - Keeps imports restricted to stdlib, ``mobe.identity``, ``mobe.kernel``
+#   and sibling request submodules, including imports inside functions, so
+#   ``org.interface`` can re-export ports, policy helpers and worker hooks
+#   without reaching ``org.network.ipc`` and the edge/app modules behind it
+#   (the agent_sdk launch-policy import gate counts every import statement).
+# - The ``org.address`` / ``org.request_policy.set`` IPC handlers live in
+#   ``network.request.operations`` beside the request service.
+"""Public facade for BetterAuth org-join mailbox policy, address, and worker."""
+
+from __future__ import annotations
+
+from .address import (
+    ADDRESS_SCHEME,
+    OrgAddress,
+    decode_address,
+    encode_address,
+    validate_issuer,
+    validate_mailbox_id,
+    validate_nodekey,
+    validate_org_name,
+)
+from .issuer import (
+    OrgCredentialIssuer,
+    SidecarMailboxPort,
+    build_org_credential_issuer,
+    issue_bound_credential,
+)
+from .policy import (
+    RequestPolicyPlan,
+    authority_server_public,
+    commit_request_policy_set,
+    execute_mailbox_close,
+    execute_mailbox_create,
+    notify_request_policy_enabled,
+    org_accept_requests,
+    org_address,
+    policy_operation_lock,
+    prepare_request_policy_set,
+    read_accept_requests,
+    read_request_mailbox_ref,
+    set_request_policy,
+)
+from .ports import (
+    DEFAULT_CLOCK_SKEW_MS,
+    DEFAULT_MAX_APPROVALS_PER_24H,
+    AdmissionPrecheckPort,
+    CredentialIssuerPort,
+    IssuedCredentialReply,
+    MailboxClosed,
+    MailboxCreated,
+    MailboxReplyReceipt,
+    MailboxReplyTerminal,
+    MailboxRequestInvalid,
+    MailboxRequestItem,
+    MailboxRequestPage,
+    MailboxRequestReceipt,
+    MailboxRequestView,
+    MailboxVerifierUnavailable,
+    OrgRequestMailboxPort,
+    RequestMailboxPorts,
+    RequestVerifierPort,
+    VerifiedMailboxRequest,
+)
+from .store import (
+    MailboxStoreError,
+    check_24h_quota,
+    deterministic_operation_id,
+    mailbox_space_lock,
+    read_issuance_state,
+    read_private_mailbox,
+    read_request_record,
+    record_24h_approval,
+    write_issuance_state,
+    write_private_mailbox,
+    write_request_record,
+)
+from .worker import (
+    OrgRequestMailboxWorker,
+    notify_org_request_policy_changed_for_app,
+    process_org_mailbox_once,
+    start_org_request_mailbox_worker_for_app,
+    stop_org_request_mailbox_worker_for_app,
+)
+
+
+__all__ = [
+    "ADDRESS_SCHEME",
+    "DEFAULT_CLOCK_SKEW_MS",
+    "DEFAULT_MAX_APPROVALS_PER_24H",
+    "AdmissionPrecheckPort",
+    "CredentialIssuerPort",
+    "IssuedCredentialReply",
+    "MailboxClosed",
+    "MailboxCreated",
+    "MailboxReplyReceipt",
+    "MailboxReplyTerminal",
+    "MailboxRequestInvalid",
+    "MailboxRequestItem",
+    "MailboxRequestPage",
+    "MailboxRequestReceipt",
+    "MailboxRequestView",
+    "MailboxStoreError",
+    "MailboxVerifierUnavailable",
+    "OrgAddress",
+    "OrgCredentialIssuer",
+    "OrgRequestMailboxPort",
+    "OrgRequestMailboxWorker",
+    "RequestMailboxPorts",
+    "RequestPolicyPlan",
+    "RequestVerifierPort",
+    "SidecarMailboxPort",
+    "VerifiedMailboxRequest",
+    "authority_server_public",
+    "build_org_credential_issuer",
+    "check_24h_quota",
+    "commit_request_policy_set",
+    "decode_address",
+    "deterministic_operation_id",
+    "encode_address",
+    "execute_mailbox_close",
+    "execute_mailbox_create",
+    "issue_bound_credential",
+    "mailbox_space_lock",
+    "notify_org_request_policy_changed_for_app",
+    "notify_request_policy_enabled",
+    "org_accept_requests",
+    "org_address",
+    "policy_operation_lock",
+    "prepare_request_policy_set",
+    "process_org_mailbox_once",
+    "read_accept_requests",
+    "read_issuance_state",
+    "read_private_mailbox",
+    "read_request_mailbox_ref",
+    "read_request_record",
+    "record_24h_approval",
+    "set_request_policy",
+    "start_org_request_mailbox_worker_for_app",
+    "stop_org_request_mailbox_worker_for_app",
+    "validate_issuer",
+    "validate_mailbox_id",
+    "validate_nodekey",
+    "validate_org_name",
+    "write_issuance_state",
+    "write_private_mailbox",
+    "write_request_record",
+]

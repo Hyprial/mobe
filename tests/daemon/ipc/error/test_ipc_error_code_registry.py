@@ -296,6 +296,11 @@ FROZEN_CODES = frozenset(
         "invalid-uri",
         "ORG_ACTOR_TIMEOUT",
         "MODEL_GATEWAY_PROXY_UNSUPPORTED",
+        "REQUEST_PENDING",
+        "REQUEST_EXPIRED",
+        "ORG_REQUESTS_CLOSED",
+        "ORG_REQUEST_OWNER_UNSUPPORTED",
+        "ORG_REQUEST_AUTHORITY_CHANGED",
     }
 )
 

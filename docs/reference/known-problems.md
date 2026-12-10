@@ -253,6 +253,9 @@
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 | KP-365 | 已加入组织的用户在第二台设备上兑换 v3 邀请时收到 `MEMBER_CONFLICT` | 发版后增加已有设备担保 |
 | KP-366 | v2、v3 组织邀请链接携带服务端长期传输 PSK；v3 不限接收人，转发扩大影响 | 发版后改用收件箱交付，并逐项验证控制操作的传输 peer 绑定 |
+| KP-367 | 历史账号的登录名含冒号或首尾空白时，组织加入申请返回 `ORG_REQUEST_OWNER_UNSUPPORTED` | 本版在签发前拒绝，保留原始身份 |
+| KP-368 | 申请获批后，`org.request` 同步执行加入，耗时可超过会话 host 的 15 秒请求期限，调用方得到结果未知 | 本版保留已加入记录，再次查询返回同一结果；后台加入在 0.5.6 之后 |
+| KP-369 | authority daemon 重启后，申请端兑换邀请约需 15 秒；推测原因是复用了池中旧的 Tailcat client | 0.5.6 之后先分段计时证实，再决定是否在对端重启后重建 client |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 待修（0.5.5.5 发版后开 PR；bad-port 表与 Contract Mock 同一来源） |
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | a、b 已随 #518 合入 dev；c 已定位到 `keep` 保留的终端，修复覆盖新启动的 Codex 成员 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
@@ -3416,6 +3419,30 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：0.5.5.5 按计划交付 P1。发版后改用收件箱方案，使邀请链接不再携带 PSK；在隔离环境逐个主动验证 membership 控制分支的传输 peer 绑定，覆盖拒绝、回执及关闭状态。
 - 依据：v2、v3 邀请编码、sidecar 密钥加载、Tailcat 地址序列化与各入口准入逻辑的源码审查。三设备 E2E 已验证一次性兑换；控制分支的主动验证仍待完成。
 - 负责人：org-cell 维护线（2026-12-09）。
+
+## KP-367 历史登录名无法表示为组织成员身份
+
+身份服务签发的 `preferred_username` 是不透明字符串。部分历史账号的登录名含冒号或首尾空白，现有 `user:<owner>` 成员 URI 无法表示这些名字。此类账号使用 `org.request` 时，authority 在签发邀请和写成员记录前拒绝，申请方收到 `ORG_REQUEST_OWNER_UNSUPPORTED`。常规用户名只含字母、数字和下划线，不受影响。
+
+同一账号重复申请仍会收到相同错误。该账号目前没有客户端规避办法，截断、去空白或替换字符可能指向另一身份。本版保留原值并明确拒绝。依据为 `canonical_user_uri` 的语法及成员预检、申请方和公开契约的回归测试。负责人为 org-cell 维护线（2026-12-09）。
+
+## KP-368 `org.request` 获批后同步加入，可超过调用方期限
+
+- 现象：申请获批后，同一次 `org.request` 调用在 daemon 内依次打开回复、兑换邀请、通告并加入组织空间，然后才返回。GUI 移植四场景时的实测：authority 不重启（S2），daemon 内共 13.9 秒，其中兑换 5.5 秒、通告 5.2 秒、首个空间加入 3.0 秒；authority 重启后（S4），仅兑换一步就用了约 15.0 秒（见 KP-369）。会话 host 的请求期限固定为 15 秒，所以 S4 的调用方收到 `IPC_TIMEOUT`，S2 余量不到 2 秒。在修复前的头上，S4 两个入口各跑 10 次：普通入口 6/10、开发入口 5/10 因兑换越过 15 秒而收到 504，合计 11/20；这 20 次 daemon 实际都加入成功。这个 15 秒不是从方法声明推导的：服务端是 request_http 全局默认的 `requestTimeoutSeconds`，浏览器 transport 另有一个默认 15 秒；CLI 的同一调用用 120 秒的加入预算，所以不越线。绕开浏览器与会话 host、直接经 IPC 调用的 S4 最小复现（S2 在线加入后跑 S4），以调用为 0：+10.7 ms 读到 replied，+14.4 ms 开始兑换，+15014.6 ms 调用方收到 `IpcTimeoutError`，+15028.4 ms 兑换完成，+25789.0 ms daemon 内加入才成功结束，+25835.6 ms `org.list` 显示已加入；同一复现以 45 秒期限对照，+25733.0 ms 收到四步成功。可见兑换之后的通告与首个空间加入还要约 10.7 秒，重启场景的 daemon 总耗时约 25.8 秒。
+- 影响：调用方超时后，daemon 内的加入继续执行并成功，但调用方不知道结果。本版之前，申请端在加入成功后删除续传记录，用户再次查询会新建一条信箱请求；authority 预检发现对方已是成员，返回 `MEMBER_CONFLICT`，界面显示被拒，实际却已加入。
+- 规避：本版（#547）在加入成功后把续传记录改写为已加入记录，只保留 nonce、requestId、公开的加入结果和回复有效期，丢弃密封回复与邀请载荷。回复有效期内，同一本地请求再次查询会原样返回该结果，不新建请求。GUI 对结果未知不自动重试，由用户再次查询。
+- 决定：负责人 2026-12-10 裁定，本版只做上述已加入记录；改为后台加入、由 `org.request` 返回 `REQUEST_PENDING` 并带加入阶段，放到 0.5.6 之后。这一改动涉及契约与 GUI。负责人同日另裁定：调用期限改由方法声明推导，`org.join` 与 `org.request` 声明 60 秒，request_http、会话 host 与生成的浏览器客户端都从声明取期限，在 #547 之后作为独立 PR 进入 dev；按上面的 25.8 秒，60 秒有余量。
+- 依据：回归测试 `tests/daemon/org/network/request_mailbox/test_requester.py` 模拟加入在调用方离开后完成：authority 对再次查询的新请求返回 `member_conflict`。修复前，再次查询得到 `MEMBER_CONFLICT`；修复后返回同一加入结果，只有一次投递、一次加入。另一用例确认回复有效期过后记录会被移除，再次查询会新建请求。
+- 负责人：org-cell 维护线（2026-12-10）。
+
+## KP-369 authority 重启后兑换邀请约 15 秒
+
+- 现象：在 GUI 四场景的 S4 中，authority daemon 重启并批准申请后，申请端执行 `invite-redeem` 用了约 15.0 秒。不重启时（S2）同一步只要 5.5 秒。
+- 推测（读代码所得，未实测证实）：兑换经 sidecar 的 `dialControl` 复用池中通往 authority 的 Tailcat client，先 `Ping`（上限 10 秒），再经用户态网络栈 `DialTCPPort`。sidecar 的注释承认，对端重启后池中 client 仍然存活。sidecar 与 Tailcat 里都没有 15 秒常量；15.0 秒与用户态 TCP 的 SYN 重传节奏（0/1/3/7/15 秒）吻合。另一种可能是邀请中的 authority 地址已经过时：本例中 authority 在 daemon 就绪前就批准了申请，旧地址文件也还在。
+- 影响：authority 重启后的首次兑换必然超过会话 host 的 15 秒期限，结果见 KP-368。
+- 规避：KP-368 的已加入记录让用户再次查询时得到「已加入」。
+- 决定：负责人 2026-12-10 裁定放到 0.5.6 之后。先在 `dialControl` 里分别计时 `Ping` 与 `DialTCPPort`，并记录邀请中的 authority 地址和当时的新地址，证实原因后，再决定是否在对端重启后重建池中 client。
+- 负责人：org-cell 维护线（2026-12-10）。
 
 ## KP-400 Codex 载体在途投递测试未在 2 秒内开始回合
 

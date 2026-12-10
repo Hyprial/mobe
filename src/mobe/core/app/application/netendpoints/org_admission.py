@@ -49,6 +49,7 @@ from mobe.kernel import (
     atomic_json_write,
     canonical_user_uri,
     fsync_directory,
+    ipc_errors,
     is_user_id_segment,
     keyed_cell_id,
 )
@@ -629,11 +630,14 @@ def _uid_in_cell_strict(
     bare_uid: str,
     principal: str,
     bindings: Mapping[str, str],
+    extra_aliases: tuple[str, ...] = (),
 ) -> bool:
     org_members = _validated_cell_org_members(cell)
-    candidates = {bare_uid, principal}
+    candidates = {bare_uid, principal, *extra_aliases}
+    for alias in extra_aliases:
+        candidates.add(canonical_user_uri(alias))
     for legacy_owner, uid_ref in bindings.items():
-        if bare_uid in (legacy_owner, uid_ref):
+        if bare_uid in (legacy_owner, uid_ref) or any(a in (legacy_owner, uid_ref) for a in extra_aliases):
             candidates.update({legacy_owner, uid_ref})
     for member in cell.members:
         ref = str(member.ref)
@@ -784,78 +788,113 @@ def _apply_redemption_writes(
         _write_redemption_record(record_path, {**record, "state": "completed"})
 
 
-def admit_org_member(
+def _inspect_target_membership(
+    app: Any, fs: Any, home: Path, *, space_id: str, acl_space_id: str,
+    target: Any, target_cell: Any, bare_uid: str, principal: str,
+    extra_aliases: tuple[str, ...] = (),
+) -> tuple[SpaceMember | None, SpaceMember | None, bool, bool, bool, bool, bool, bool]:
+    try:
+        dir_snap = fs.read_space_members(space_id)
+        acl_snap = fs.read_space_members(acl_space_id)
+    except (OrgFsError, OSError, ValueError) as error:
+        raise _AdmitFailure("AUTHORITY_UNREACHABLE") from error
+    target_roles = _space_roles_strict(fs, space_id, target.owner, member_modes=("rw", "ro"))
+    bindings = _local_legacy_bindings_strict(app, home)
+    conflict_ids = {bare_uid, *extra_aliases}
+    dir_row = next((row for row in dir_snap.rows if row.principal == principal), None)
+    acl_row = next((row for row in acl_snap.rows if row.principal == principal), None)
+    dir_owner = dir_snap.owner.removeprefix("user:") in conflict_ids
+    acl_owner = acl_snap.owner.removeprefix("user:") in conflict_ids
+    dir_active = dir_owner or any(
+        row.removed_at is None and row.principal.removeprefix("user:") in conflict_ids
+        for row in dir_snap.rows
+    )
+    acl_active = acl_owner or any(
+        row.removed_at is None and row.principal.removeprefix("user:") in conflict_ids
+        for row in acl_snap.rows
+    )
+    roles_active = any(
+        cid in target_roles or _matches_legacy_owner(cid, target_roles, bindings)
+        for cid in conflict_ids
+    )
+    cell_active = _uid_in_cell_strict(target_cell, bare_uid, principal, bindings, extra_aliases)
+    return (dir_row, acl_row, dir_owner, acl_owner, dir_active, acl_active, roles_active, cell_active)
+
+
+def precheck_org_member_admission(
     app: Any,
     *,
     tailnet_id: str,
     space_id: str,
-    invite_id: str,
     owner: str,
-    device_id: str,
-    peer: str,
+    verified_sub: str | None = None,
+) -> str:
+    """Read-only admission precheck before BetterAuth mailbox approval (zero writes)."""
+    try:
+        tailnet_id, space_id = _valid_field(tailnet_id), _valid_field(space_id)
+        try:
+            principal = canonical_user_uri(owner)
+        except ValueError as error:
+            raise _AdmitFailure(ipc_errors.ORG_REQUEST_OWNER_UNSUPPORTED) from error
+        _valid_field(owner)
+        extra_aliases: tuple[str, ...] = ()
+        if verified_sub is not None:
+            sub_clean = _valid_field(verified_sub)
+            try:
+                canonical_user_uri(sub_clean)
+            except ValueError as error:
+                raise _AdmitFailure("BAD_REQUEST") from error
+            extra_aliases = (sub_clean,) if is_user_id_segment(sub_clean) else (sub_clean, f"u.{sub_clean}")
+        home_raw = getattr(app, "mobe_home", None)
+        if not home_raw:
+            raise _AdmitFailure("AUTHORITY_UNREACHABLE")
+        home, fs = Path(home_raw), _resolve_facade(app)
+        target, acl_space, target_cell = _verify_scope_and_parent_chain(
+            app, fs, home, tailnet_id=tailnet_id, space_id=space_id, bare_uid=owner,
+        )
+        state = _inspect_target_membership(
+            app, fs, home, space_id=space_id, acl_space_id=acl_space.space_id,
+            target=target, target_cell=target_cell, bare_uid=owner, principal=principal,
+            extra_aliases=extra_aliases,
+        )
+        return "MEMBER_CONFLICT" if any(state[4:]) else ""
+    except _AdmitFailure as failure:
+        return failure.code
+    except Exception:  # noqa: BLE001
+        return "AUTHORITY_UNREACHABLE"
+
+
+def admit_org_member(
+    app: Any, *, tailnet_id: str, space_id: str, invite_id: str, owner: str, device_id: str, peer: str,
 ) -> str:
     """Admit one authenticated invite redeemer into target org directory (rw) and ACL (ro)."""
     claim_releasable = False
     try:
-        tailnet_id = _valid_field(tailnet_id)
-        space_id = _valid_field(space_id)
-        invite_id = _valid_field(invite_id)
-        owner = _valid_field(owner)
-        device_id = _valid_field(device_id)
-        peer = _valid_field(peer)
+        tailnet_id, space_id, invite_id = _valid_field(tailnet_id), _valid_field(space_id), _valid_field(invite_id)
+        owner, device_id, peer = _valid_field(owner), _valid_field(device_id), _valid_field(peer)
         try:
             principal = canonical_user_uri(owner)
         except ValueError as error:
             raise _AdmitFailure("BAD_REQUEST") from error
         bare_uid = owner
-
         home_raw = getattr(app, "mobe_home", None)
         if not home_raw:
             raise _AdmitFailure("AUTHORITY_UNREACHABLE")
-        home = Path(home_raw)
-        fs = _resolve_facade(app)
+        home, fs = Path(home_raw), _resolve_facade(app)
 
         with _serialized_redemption(home, space_id, invite_id, principal) as record_path:
-            existing = _read_redemption_record(
-                record_path, space_id=space_id, invite_id=invite_id
-            )
+            existing = _read_redemption_record(record_path, space_id=space_id, invite_id=invite_id)
             claim_releasable = existing is None
             target, acl_space, target_cell = _verify_scope_and_parent_chain(
-                app,
-                fs,
-                home,
-                tailnet_id=tailnet_id,
-                space_id=space_id,
-                bare_uid=bare_uid,
+                app, fs, home, tailnet_id=tailnet_id, space_id=space_id, bare_uid=bare_uid,
             )
             acl_space_id = acl_space.space_id
-
-            try:
-                dir_snap = fs.read_space_members(space_id)
-                acl_snap = fs.read_space_members(acl_space_id)
-            except (OrgFsError, OSError, ValueError) as error:
-                raise _AdmitFailure("AUTHORITY_UNREACHABLE") from error
-            target_roles = _space_roles_strict(
-                fs, space_id, target.owner, member_modes=("rw", "ro")
+            dir_row, acl_row, dir_owner_match, acl_owner_match, dir_active, acl_active, roles_active, cell_active = (
+                _inspect_target_membership(
+                    app, fs, home, space_id=space_id, acl_space_id=acl_space_id,
+                    target=target, target_cell=target_cell, bare_uid=bare_uid, principal=principal,
+                )
             )
-            bindings = _local_legacy_bindings_strict(app, home)
-
-            dir_row = next((row for row in dir_snap.rows if row.principal == principal), None)
-            acl_row = next((row for row in acl_snap.rows if row.principal == principal), None)
-            dir_owner_match = dir_snap.owner.removeprefix("user:") == bare_uid
-            acl_owner_match = acl_snap.owner.removeprefix("user:") == bare_uid
-            dir_active = dir_owner_match or any(
-                row.removed_at is None and row.principal.removeprefix("user:") == bare_uid
-                for row in dir_snap.rows
-            )
-            acl_active = acl_owner_match or any(
-                row.removed_at is None and row.principal.removeprefix("user:") == bare_uid
-                for row in acl_snap.rows
-            )
-            roles_active = bare_uid in target_roles or _matches_legacy_owner(
-                bare_uid, target_roles, bindings
-            )
-            cell_active = _uid_in_cell_strict(target_cell, bare_uid, principal, bindings)
 
             if existing is None:
                 if dir_active or acl_active or roles_active or cell_active:
