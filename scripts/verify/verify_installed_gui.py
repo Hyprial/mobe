@@ -5,7 +5,8 @@ The run builds the wheel with ``scripts/build/build-wheel.sh`` from a clean
 checkout, installs that exact file into a fresh GIL CPython 3.12 virtualenv,
 starts a disposable logged-in daemon, launches ``mobe gui``, and drives its
 private launch URL with Python Playwright and Chromium. The browser must see
-a landing page (start, chat or first-run), a successful ``/daemon/request/*`` response, and no
+the signed-in chat view (``section.chat-view[data-page="chat"]``; the signed-out page also
+carries ``data-page="chat"`` and does not count), a successful ``/daemon/request/*`` response, and no
 ``not implemented: mobe backend not wired`` response. Closing the GUI must
 leave the daemon alive until this script explicitly stops it.
 
@@ -45,7 +46,7 @@ PASS = 0
 FAIL = 1
 BLOCKED = 2
 NOT_WIRED = "not implemented: mobe backend not wired"
-LANDING_PAGE = '[data-page="start"], [data-page="chat"], [data-page="first-run"]'
+LANDING_PAGE = 'section.chat-view[data-page="chat"]'
 
 
 @dataclass(frozen=True)
