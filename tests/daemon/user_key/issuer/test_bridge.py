@@ -9,6 +9,7 @@ import pytest
 
 from mobe.core.app.application.onboarding.service import BootstrapOnboardingGateway
 from mobe.core.app.user_key.issuer import bridge
+from mobe.core.app.user_key.issuer.client import IssuerError
 from mobe.core.app.user_key.login_key import ensure_login_user_key
 from mobe.identity import IdentityTransactionLock, UserKey, machine_fingerprint
 from mobe.core.app.user_key.issuer.bridge import login_user_key_step, user_key_binding
@@ -222,3 +223,65 @@ def test_bootstrap_gateway_passes_the_identity_lock_to_the_binding_step(
         lock.close()
 
     assert result["state"] == "bound"
+
+
+class _RevokedIdentity:
+    def __init__(self, lookup_response=(200, {"binding": None, "revocations": "revocations-token"})):
+        self.lookup_response = lookup_response
+        self.calls = []
+
+    def with_access_token(self, home, *, issuer, client_id, transport, action, timeout, lock_held=False):
+        def post_json(url, document):
+            self.calls.append(url.rsplit("/", 1)[-1])
+            if url.endswith("/challenge"):
+                return 403, {"code": "KEY_REVOKED"}
+            if url.endswith("/lookup"):
+                return self.lookup_response
+            raise AssertionError(url)
+
+        return action(post_json, lambda url: {})
+
+
+def _issue_revoked(identity):
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(bridge, "load_keys", lambda issuer, get_json: {"kid": "key"})
+    try:
+        issue, _keys = user_key_binding(
+            identity,
+            home=SimpleNamespace(),
+            issuer="https://issuer.example",
+            client_id="mobe",
+            transport=SimpleNamespace(),
+        )
+        return issue(
+            device_uid="device-1",
+            public_key=base64.b64encode(b"x" * 32).decode(),
+            subject="subject-1",
+            sign=lambda challenge: "proof",
+        )
+    finally:
+        monkeypatch.undo()
+
+
+def test_user_key_binding_fetches_revocations_when_challenge_is_revoked():
+    identity = _RevokedIdentity()
+    result = _issue_revoked(identity)
+    assert result == {"binding": None, "revocations": "revocations-token"}
+    assert identity.calls == ["challenge", "lookup"]
+
+
+@pytest.mark.parametrize("lookup_response", [
+    (500, {}),
+    (200, {"binding": "still-valid", "revocations": "revocations-token"}),
+])
+def test_user_key_binding_reraises_the_challenge_error_unless_lookup_is_null(lookup_response):
+    identity = _RevokedIdentity(lookup_response)
+    with pytest.raises(IssuerError):
+        _issue_revoked(identity)
+    assert identity.calls == ["challenge", "lookup"]
+
+
+def test_key_id_matches_the_issuer_fixed_vector():
+    assert bridge._key_id(base64.b64encode(bytes(range(32))).decode()) == (
+        "ed25519:630dcd2966c4336691125448bbb25b4f"
+    )
