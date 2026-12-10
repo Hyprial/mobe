@@ -54,10 +54,10 @@
 | SLOT 1 / #1 | GUI01a playwright-cache | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b`（2026-12-09） |
 | SLOT 2 / #2 | GUI02 stable UID | #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` |
 | SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | **MERGED** `a995cddc1152255bf9706ed851dc509d51f45a27` |
-| 队列 #4 | GUI06a legacy 审计 | #554 | **WIP 审核中**；reviewDecision=REVIEW_REQUIRED；删除范围待 owner 4 问 |
-| 队列 #5 | GUI06b legacy 删除 1–3 个 | 待开 | 审计获批后 |
+| 队列 #4 | GUI06a legacy 审计 | #554 | **MERGED** `72ef75b824970faa6560898582cf40622a663a31`；范围 A 批准 |
+| 队列 #5 | GUI06b legacy 删除 A | 待开 | 等 #569/#547/#575 合并且 0.5.6（12-11）发布后再开；只删 4 个旧 GUI-only |
 | 队列 #6 | GUI01b contract drift | #579 | **MERGED** `7615e9ab31bd03ede30a2bc6caaa46771d7bcd4a` |
-| 队列 #7 | GUI04a ACC harness | #580 | Draft；复审 APPROVE @ `07445d67`；CI 红于 2 个无关用例，owner 指示暂不修 |
+| 队列 #7 | GUI04a ACC harness | #580 | Draft；复审 APPROVE @ `07445d67`；CI attempt2 rerun 中 |
 | 队列 #8 | GUI07 GUI unit CI | 待开 | 等 intg→dev；dev 全量 3086 passed / 2 failed；intg 已含修复 |
 
 不在队列：
@@ -137,9 +137,9 @@
 | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b` | 已回填 merge SHA；PR 留言/CI/评审均已记录 |
 | #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` | 已回填 merge SHA |
 | #552 | **MERGED** `a995cddc1152255bf9706ed851dc509d51f45a27` | 已回填 merge SHA |
-| #554 | **WIP PR**；APPROVE + CI 全绿 @ `9ac912bc` | 已转 WIP 请人审核；删除范围待 owner 批准 |
+| #554 | **MERGED** `72ef75b824970faa6560898582cf40622a663a31` | 范围 A 批准；删除 PR 等 #569/#547/#575 + 0.5.6 |
 | #579 | **MERGED** `7615e9ab31bd03ede30a2bc6caaa46771d7bcd4a` | 已回填 merge SHA |
-| #580 | **Draft（WIP）**；ACC-1..6 矩阵，已送复审 @ `07445d67` | 评审 APPROVE 后跑 CI；绿后留言“可以合并”，再转 Ready |
+| #580 | **Draft**；ACC-1..6 矩阵，复审 APPROVE @ `07445d67` | CI attempt2 rerun；绿后留言“可以合并”，再转 Ready |
 | #536 | 本 WIP doc，Draft；static 过，pytest 部分 pending | 本文更新；owner review |
 
 ## 8. 完成定义
@@ -148,3 +148,17 @@
 - GUI03/GUI04b 在 Allen 定 base/归属后有明确结论；不属于本线的 GUI08/GUI09 不进入本线完成定义。
 - 安装 wheel 的 `mobe gui` 在真实 daemon 上跑通登录、组织、Agent、会话。
 - 每个合并 PR 的 merge SHA、Kanban、WIP doc 已回填。
+
+
+## 9. 下一批 PR / 验证（2026-12-10 盘点）
+
+| 顺序 | 动作 | base | 前置 | 说明 |
+|---|---|---|---|---|
+| 1 | #580 ACC 04a | dev | 无 | CI attempt2 rerun；绿后留言 + Ready |
+| 2 | TST-4 feed locator 修复 | `intg/gui-rework` | 确认 intg 线不修 | test-only；intg@ef320aa 实跑在 device 页返回时 FAIL，选到隐藏「返回」；修 `toSidebar` 只点可见返回 |
+| 3 | WIR-4 删除 A | dev | #569/#547/#575 合并且 0.5.6 发布 | 只删 `agent.provider.auth.list`、`message.history`、`agent.secret.provider-configure`、`agent.secret.provider-test` |
+| 4 | GUI07 GUI unit CI | dev | #569 合并 + TST-5 | 复跑 GUI unit 清零后改 `gate.yml` |
+| 5 | GUI04b / WIR-3 | dev（最终） | #569 合并 | 先在 intg 跑证据；最终验收在 dev 重跑 |
+
+- 04b：要跑就必须基于 intg 的页面；但不建议在 #569 冲突/发版窗口再开 intg 代码 PR。先跑证据，必须进 0.5.6 才开 test-only intg PR，否则等合并后在 dev 开。
+- ACC：可基于 intg 跑早期证据；发版验收必须在 intg→dev 后的 dev head 重跑。
