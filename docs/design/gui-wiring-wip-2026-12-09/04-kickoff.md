@@ -55,7 +55,7 @@
 | SLOT 2 / #2 | GUI02 stable UID | #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` |
 | SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | **MERGED** `a995cddc1152255bf9706ed851dc509d51f45a27` |
 | 队列 #4 | GUI06a legacy 审计 | #554 | **MERGED** `72ef75b824970faa6560898582cf40622a663a31`；范围 A 批准 |
-| 队列 #5 | GUI06b 删除 A | 待开 | 4 个旧 GUI-only；等 #569/#547/#575 合并且 0.5.6（12-11）发布后再开 |
+| 队列 #5 | GUI06b 删除 A | 待开 | 4 个旧 GUI-only；等 #569 合入 dev 且 0.5.6 发布（12-11）后再开 |
 | 队列 #5b | GUI06b org.execute | 待开 | 单独 PR；同样等三个契约 PR + 发布 |
 | 队列 #5c | GUI06b firstRun / 结构原语 / IPC-only | 待开/记录 | firstRun 已批准，等 GUI 合并；结构原语/60 IPC-only 当前保留，仅记录，不本轮删除 |
 | 队列 #6 | GUI01b contract drift | #579 | **MERGED** `7615e9ab31bd03ede30a2bc6caaa46771d7bcd4a` |
@@ -139,7 +139,7 @@
 | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b` | 已回填 merge SHA；PR 留言/CI/评审均已记录 |
 | #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` | 已回填 merge SHA |
 | #552 | **MERGED** `a995cddc1152255bf9706ed851dc509d51f45a27` | 已回填 merge SHA |
-| #554 | **MERGED** `72ef75b824970faa6560898582cf40622a663a31` | 范围 A 批准；删除 PR 等 #569/#547/#575 + 0.5.6 |
+| #554 | **MERGED** `72ef75b824970faa6560898582cf40622a663a31` | 范围 A 批准；删除 PR 等 #569 合入 dev 且 0.5.6 发布 |
 | #579 | **MERGED** `7615e9ab31bd03ede30a2bc6caaa46771d7bcd4a` | 已回填 merge SHA |
 | #580 | **MERGED** `7b9fcb908656c2617e0baa8db8403354db554b0d` | 04a 完成；04b 等 intg |
 | #536 | 本 WIP doc，Draft；static 过，pytest 部分 pending | 本文更新；owner review |
@@ -158,7 +158,7 @@
 |---|---|---|---|---|
 | 1 | #580 ACC 04a | dev | 无 | **MERGED** `7b9fcb908656c2617e0baa8db8403354db554b0d` |
 | 2 | TST-4 feed locator 修复 | `intg/gui-rework` | 无 | **#585 Ready**；APPROVE @ `7ba7834b`；本地 desktop/phone PASS；已留言“可以合并” |
-| 3 | WIR-4 删除 A | dev | #569/#547/#575 合并且 0.5.6 发布 | 只删 4 个旧 GUI-only；org.execute 另开一个 PR |
+| 3 | WIR-4 删除 A | dev | #569 合入 dev 且 0.5.6 发布 | 只删 4 个旧 GUI-only；org.execute 另开一个 PR |
 | 3b | WIR-4 org.execute | dev | 同 A | alias 单独 PR |
 | 5b | firstRun / 结构原语 / 60 IPC-only | dev | firstRun 等 #569/0.5.6；其余当前保留 | 60 IPC-only 不纳入 WIR-4；结构原语版本稳定后再盘点 |
 | 4 | GUI07 GUI unit CI | dev | #569 合并 + TST-5 | 复跑 GUI unit 清零后改 `gate.yml` |
@@ -170,11 +170,11 @@
 
 ## 10. 删除任务拆解（2026-12-10 owner 决定）
 
-owner 2026-12-10 最终口径：D1–D3 删除；D4 另立项；D5/D6 当前保留/记录，**不是本轮删除授权**。除已合并的审计 #554 外均未完成。
+owner 2026-12-10 最终口径：删除范围 D1+D2+D3=10（4 个旧 GUI-only + `org.execute` + firstRun 5）；D4=4 另立项；D5/D6 当前保留/记录，**不是本轮删除授权**。除已合并的审计 #554 外均未完成。当前实现拆 D1/D2/D3 三个 PR，范围合计一致；如需合并成一个 PR，再按 owner 指示调整。
 
 | ID | 任务 | 范围 | 状态 | 前置 |
 |---|---|---|---|---|
-| D1 | 旧 GUI-only 删除 | 4 个：`agent.provider.auth.list`、`message.history`、`agent.secret.provider-configure`、`agent.secret.provider-test` | 已批准，未开 PR | #569/#547/#575 合并且 0.5.6 发布后 |
+| D1 | 旧 GUI-only 删除 | 4 个：`agent.provider.auth.list`、`message.history`、`agent.secret.provider-configure`、`agent.secret.provider-test` | 已批准，未开 PR | #569 合入 dev 且 0.5.6 发布后 |
 | D2 | `org.execute` alias 删除 | 1 个；单独 PR | 已批准，未开 PR | 同 D1 |
 | D3 | `onboarding.firstRun.*` 删除 | 5 个：begin/bind/cancel/confirm/skip；连 daemon handler | 已批准；未开 PR | #569 合并 + 0.5.6 发布后 |
 | D4 | CLI provider-key 退役 | `agent.provider.allow/revoke/status` + `agent.secret.provider-write` | 不进 D1；随 Magpie 退役 | provider-magpie 迁移 |
