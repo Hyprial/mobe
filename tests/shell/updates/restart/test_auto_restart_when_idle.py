@@ -25,7 +25,7 @@ from mobe.cli.commands.common.services import get_services as _cli_get_services
 from mobe.cli.commands.upgrade import auto_restart
 from mobe.daemon import AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV
 from mobe.kernel import ipc_errors
-import mobe.cli.commands.common.pending_restart as _pending_module
+import mobe.core.app.updates.pending as _pending_module
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
 def _row(name: str, *, open_turn: int | None = None, pending: int = 0) -> dict[str, Any]:

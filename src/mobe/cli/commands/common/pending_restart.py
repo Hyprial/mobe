@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-import json
-import os
 from pathlib import Path
 import socket
 import subprocess
@@ -24,35 +22,34 @@ from mobe.cli.commands.common.support import (
     JsonObject,
 )
 
-PENDING_RESTART_FILE = "autoupdate-pending-restart.json"
+def _updates():
+    from mobe.daemon import updates
+
+    return updates
 
 
 def _pending_restart_path() -> Path:
     services = get_services()
-    return services._state_dir() / PENDING_RESTART_FILE
+    return services._state_dir() / _updates().pending.PENDING_RESTART_FILE
 
 
 def _read_pending_restart() -> JsonObject | None:
     try:
-        value = json.loads(_pending_restart_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return _updates().pending.read_pending_restart(get_services()._state_dir())
+    except OSError:
         return None
-    return value if isinstance(value, dict) else None
 
 
 def _write_pending_restart(record: JsonObject) -> None:
-    path = _pending_restart_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    _updates().pending.write_pending_restart(get_services()._state_dir(), record)
 
 
-def _clear_pending_restart() -> None:
-    try:
-        _pending_restart_path().unlink()
-    except FileNotFoundError:
-        pass
+def _clear_pending_restart(expected: JsonObject) -> None:
+    _updates().pending.clear_pending_restart(get_services()._state_dir(), expected)
+
+
+def _running_target_matches(pending: JsonObject, running: JsonObject) -> bool:
+    return _updates().pending.running_target_matches(pending, running)
 
 
 def _install_channel_wheel(
@@ -64,8 +61,7 @@ def _install_channel_wheel(
     """Download, verify and install the track's wheel, then rewrite the receipt."""
     services = get_services()
 
-    from mobe.daemon import updates
-
+    updates = _updates()
     suffix = f"track={wheel.track} wheel={wheel.name}"
     with tempfile.TemporaryDirectory(prefix="mobe-upgrade-") as raw:
         try:

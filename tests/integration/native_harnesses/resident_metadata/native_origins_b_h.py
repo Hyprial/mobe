@@ -508,4 +508,5 @@ NATIVE_ORIGINS_PART = {
     "core/app/user_key/issuer/state.py": ("resident", ("new-module: mobe user-key issuer durable state (PR2)",)),
     "core/app/user_key/issuer/bridge.py": ("resident", ("new-module: mobe user-key issuer login bridge (PR3)",)),
     "core/app/application/onboarding/user_key_wire.py": ("resident", ("new-module: shared user-key wire projection (PR 586)",)),
+    "core/app/updates/pending.py": ("resident", ("new-module: shared restart obligation and serving generation check",)),
 }

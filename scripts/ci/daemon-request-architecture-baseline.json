@@ -1187,25 +1187,7 @@
     {
       "kind": "file-mutation",
       "path": "src/mobe/cli/commands/common/pending_restart.py",
-      "subject": "mkdir",
-      "count": 1
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/common/pending_restart.py",
       "subject": "replace",
-      "count": 2
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/common/pending_restart.py",
-      "subject": "unlink",
-      "count": 1
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/common/pending_restart.py",
-      "subject": "write_text",
       "count": 1
     },
     {

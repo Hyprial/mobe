@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 477,
+  "primedModuleCount": 478,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -370,6 +370,7 @@
     "mobe.core.app.updates",
     "mobe.core.app.updates.channel",
     "mobe.core.app.updates.installation",
+    "mobe.core.app.updates.pending",
     "mobe.core.app.updates.receipt",
     "mobe.core.app.upgrade",
     "mobe.core.app.upgrade.runner",

@@ -15,6 +15,8 @@ import os
 import re
 import tempfile
 
+from mobe import __version__
+from mobe.core.app.autoupdate import reconcile_serving_restart
 from mobe.core.app.application.start_backoff import (
     record_start_failure,
     relaunch_wait_seconds,
@@ -750,6 +752,10 @@ class _StartupMixin:
             os.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
+        try:
+            reconcile_serving_restart(self.state_dir, {"pid": marker["pid"], "epoch": self.epoch, "version": __version__})
+        except (OSError, RuntimeError) as error:
+            self._log("warning", "autoupdate", "restart.confirmation.failed", error=str(error))
 
     def _build_provider_auth_coordinator(self) -> Any:
         """Wire provider-auth relogin/alert coordination (spec 2026-09-14).

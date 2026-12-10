@@ -344,6 +344,6 @@ null and supplies `availableError`. An available wheel adds `availableDecision`
 `restartRequired: true` and `restartHint: "mobe daemon restart"`; otherwise
 these fields are false and null. A scheduled run that installed a wheel but
 has not activated it records `lastRun.wheelInstalled: true` and
-`lastRun.upgraded: false`. A confirmed restart can then set `upgraded: true`.
+`lastRun.upgraded: false`. On startup, the daemon reconciles the pending record against its own serving generation and full package version (including the local build suffix). A match clears the marker and sets `upgraded: true, restartRequired: false` on the corresponding run. A new PID by itself or a matching CLI version does not confirm activation.
 If the service manager cannot run, installation is not undone and no
 unsupervised restart is attempted.

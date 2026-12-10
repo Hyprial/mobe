@@ -22,7 +22,7 @@ from tests.support.upgrade_channel import fake_script_channel, script_installati
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
-import mobe.cli.commands.common.pending_restart as _cli_owner_2
+from mobe.core.app.updates.pending import PENDING_RESTART_FILE
 import mobe.cli.commands.upgrade.autoupdate as _cli_owner_1
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
@@ -32,7 +32,7 @@ _PENDING = {
     "version": "0.4.6",
     "wheel": "mobe-0.4.6-py3-none-any.whl",
     "sha256": "48e18b89" * 8,
-    "before": {"pid": _RECORDED_PID, "version": "0.4.5"},
+    "before": {"pid": _RECORDED_PID, "epoch": "old", "version": "0.4.5"},
     "installedAt": "2026-09-26T07:17:44+00:00",
 }
 _LAST_RUN = {
@@ -176,10 +176,22 @@ def test_unreachable_daemon_says_runs_need_it() -> None:
     assert "scheduled runs happen only while the daemon runs" in text
 
 
-def _platform_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, daemon_pid: int | None) -> None:
+_OLD_DAEMON = {"pid": _RECORDED_PID, "epoch": "old", "version": "0.4.5"}
+_NEW_DAEMON = {"pid": _RECORDED_PID + 1, "epoch": "new", "version": "0.4.6"}
+
+
+def _platform_home(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    daemon: dict[str, object] | None,
+    pending: dict[str, object] | None = None,
+) -> None:
     state = tmp_path / "state"
     state.mkdir()
-    (state / _cli_owner_2.PENDING_RESTART_FILE).write_text(json.dumps(_PENDING), encoding="utf-8")
+    (state / PENDING_RESTART_FILE).write_text(
+        json.dumps(_PENDING if pending is None else pending), encoding="utf-8"
+    )
     monkeypatch.setattr(_cli_get_services(), "_mobe_home", lambda: tmp_path)
     monkeypatch.setattr(_cli_get_services(), "_state_dir", lambda: state)
     def request(method: str, _params: object = None, **_kwargs: object) -> object:
@@ -193,21 +205,42 @@ def _platform_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, daemon_pi
 
     def probe(timeout: float = 0.5) -> dict[str, object]:
         assert timeout <= 1.0  # status stays cheap
-        if daemon_pid is None:
+        if daemon is None:
             raise ipc_errors.DaemonUnavailableError("no daemon", {})
-        return {"running": True, "pid": daemon_pid}
+        return {"running": True, **daemon}
 
     monkeypatch.setattr(_cli_get_services(), "_daemon_probe", probe)
 
 
 @pytest.mark.parametrize(
-    ("daemon_pid", "state"),
-    [(_RECORDED_PID, "waiting"), (_RECORDED_PID + 1, "applied"), (None, "unverified")],
+    ("daemon", "state"),
+    [
+        (_OLD_DAEMON, "waiting"),
+        (_NEW_DAEMON, "applied"),
+        (None, "unverified"),
+        ({**_NEW_DAEMON, "version": "0.4.5"}, "waiting"),
+        ({**_OLD_DAEMON, "version": "0.4.6"}, "waiting"),
+        ({"pid": _RECORDED_PID + 1}, "unverified"),
+        ({"pid": _RECORDED_PID + 1, "epoch": "new"}, "unverified"),
+        ({"pid": _RECORDED_PID + 1, "version": "0.4.6"}, "unverified"),
+        ({**_NEW_DAEMON, "epoch": "old"}, "waiting"),
+    ],
+    ids=[
+        "same-generation",
+        "new-generation-on-target",
+        "no-daemon",
+        "new-pid-on-old-version",
+        "same-generation-reports-target",
+        "new-pid-without-version-or-epoch",
+        "new-pid-without-version",
+        "new-pid-without-epoch",
+        "new-pid-same-epoch",
+    ],
 )
 def test_status_reports_pending_restart_and_whether_it_is_owed(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, daemon_pid: int | None, state: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, daemon: dict[str, object] | None, state: str
 ) -> None:
-    _platform_home(monkeypatch, tmp_path, daemon_pid=daemon_pid)
+    _platform_home(monkeypatch, tmp_path, daemon=daemon)
     fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
     result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status", "--json"])
     assert result.exit_code == 0, result.output
@@ -219,10 +252,32 @@ def test_status_reports_pending_restart_and_whether_it_is_owed(
     assert payload["installed"] is False and payload["loaded"] is False
 
 
+@pytest.mark.parametrize(
+    ("daemon", "state"),
+    [
+        (_NEW_DAEMON, "applied"),
+        ({**_NEW_DAEMON, "version": "0.4.5"}, "waiting"),
+        ({"pid": _RECORDED_PID + 1}, "unverified"),
+    ],
+    ids=["new-pid-on-target", "new-pid-on-old-version", "new-pid-without-version"],
+)
+def test_status_judges_a_record_without_epoch_by_the_running_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, daemon: dict[str, object], state: str
+) -> None:
+    legacy = {**_PENDING, "before": {"pid": _RECORDED_PID, "version": "0.4.5"}}
+    _platform_home(monkeypatch, tmp_path, daemon=daemon, pending=legacy)
+    fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status", "--json"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["pendingRestartState"] == state
+    assert payload["restartRequired"] is (state != "applied")
+
+
 def test_status_json_reports_install_kind_track_and_the_offered_version(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _platform_home(monkeypatch, tmp_path, daemon_pid=_RECORDED_PID)
+    _platform_home(monkeypatch, tmp_path, daemon=_OLD_DAEMON)
     fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
     result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status", "--json"])
     assert result.exit_code == 0, result.output
@@ -241,7 +296,7 @@ def test_status_json_reports_install_kind_track_and_the_offered_version(
 def test_status_json_reports_the_installed_wheel_as_current(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _platform_home(monkeypatch, tmp_path, daemon_pid=_RECORDED_PID)
+    _platform_home(monkeypatch, tmp_path, daemon=_OLD_DAEMON)
     fake_script_channel(monkeypatch, before="0.4.6", after="0.4.6", track="internal")
     receipt = script_receipt("0.4.6", track="internal")
     monkeypatch.setattr(
@@ -261,7 +316,7 @@ def test_status_json_reports_the_installed_wheel_as_current(
 def test_status_json_keeps_the_rest_when_the_track_cannot_be_read(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _platform_home(monkeypatch, tmp_path, daemon_pid=_RECORDED_PID)
+    _platform_home(monkeypatch, tmp_path, daemon=_OLD_DAEMON)
     fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
 
     def unreadable(track: str, **_: object) -> updates.ChannelWheel:
@@ -290,7 +345,7 @@ def test_status_json_reports_a_developer_install_without_reading_the_track(
     installation: updates.Installation,
     kind: str,
 ) -> None:
-    _platform_home(monkeypatch, tmp_path, daemon_pid=_RECORDED_PID)
+    _platform_home(monkeypatch, tmp_path, daemon=_OLD_DAEMON)
     monkeypatch.setattr(updates, "read_installation", lambda dist_name="mobe": installation)
     monkeypatch.setattr(updates, "read_install_receipt", lambda environ=None: None)
 
@@ -311,7 +366,7 @@ def test_status_json_reports_a_developer_install_without_reading_the_track(
 def test_human_status_on_the_platform_path_is_the_summary_not_a_dict(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _platform_home(monkeypatch, tmp_path, daemon_pid=_RECORDED_PID + 1)
+    _platform_home(monkeypatch, tmp_path, daemon=_NEW_DAEMON)
     fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
     result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status"])
     assert result.exit_code == 0, result.output

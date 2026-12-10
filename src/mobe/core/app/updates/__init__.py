@@ -45,6 +45,7 @@ from .installation import (  # noqa: F401
     uv_tool_dir_guard,
     write_auto_upgrade,
 )
+from . import pending as pending
 from .receipt import (  # noqa: F401
     InstallReceipt,
     TRACKS,

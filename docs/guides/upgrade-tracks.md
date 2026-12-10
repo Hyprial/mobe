@@ -99,6 +99,7 @@ checkout/wheel 安装都是开发者安装，不承诺自动升级。
 - `mobe daemon upgrade status --json` 给出 `installKind`、`track`、`currentVersion`、
   `availableVersion`（脚本安装另有 `availableDecision`、`availableWheel` 或
   `availableError`）、`autoUpgradeEnabled` 与 pending restart 状态，供 GUI 读取。
+- 新 daemon 发布运行记录时自行核对 pending 的目标版本（含 `+` 后的构建标识）与旧进程身份。确认是新一代且版本完全匹配，才清除 pending 并结算对应的定时升级记录；不用等待下一次调度或手工执行 apply。
 - 没有服务管理器时，wheel 可以安装，但 daemon 不会自动切到新版（KP-429）。
   此时 `lastRun.wheelInstalled` 为 `true`，`lastRun.upgraded` 为 `false`，状态给出
   `restartRequired: true` 和 `restartHint: "mobe daemon restart"`。若该命令也因缺少

@@ -23,12 +23,12 @@ from tests.support.upgrade_channel import channel_wheel
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
-import mobe.cli.commands.common.pending_restart as _cli_owner_1
+from mobe.core.app.updates.pending import PENDING_RESTART_FILE
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
 
 def _pending(tmp_path: Path) -> Path:
-    return tmp_path / "state" / _cli_owner_1.PENDING_RESTART_FILE
+    return tmp_path / "state" / PENDING_RESTART_FILE
 
 
 def test_the_timer_installs_without_restarting_and_records_the_restart(
@@ -169,23 +169,42 @@ def test_autoupdate_status_drops_stale_wait_after_confirmed_restart(
     assert "waits for confirmation" not in json.dumps(last_run)
 
 
-def test_restart_skips_a_daemon_that_was_already_restarted_after_the_install(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Any daemon started after the install already runs the installed code."""
+_BETWEEN = {"running": True, "pid": 4303, "epoch": "between", "version": "0.4.0.dev2"}
+
+
+def _install_with_recorded_before(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, before: dict[str, object], *, ping: dict[str, object] | None = None
+) -> list[str]:
+    """Install dev2 by the timer, then record ``before`` as the daemon it found.
+
+    ``ping`` (when given) is what the running daemon answers until shutdown.
+    """
 
     events = _fake_upgrade(monkeypatch, tmp_path)
-    _pending(tmp_path).parent.mkdir(parents=True, exist_ok=True)
-    _pending(tmp_path).write_text(
-        json.dumps(
-            {
-                "track": "nightly",
-                "version": "0.4.0.dev2",
-                "before": {"pid": 9999, "version": "0.4.0.dev1"},
-                "resolved": {},
-            }
-        ),
-        encoding="utf-8",
+    _cli_get_services()._perform_upgrade(force=False, restart=False, awaiting_confirmation=True)
+    pending = json.loads(_pending(tmp_path).read_text(encoding="utf-8"))
+    pending["before"] = before
+    _pending(tmp_path).write_text(json.dumps(pending), encoding="utf-8")
+    if ping is not None:
+        fake_request = _cli_support._daemon_request
+
+        def request(method: str, params: object = None, **kwargs: object) -> object:
+            if method == "ping" and not any(e.startswith("shutdown:") for e in events):
+                events.append(f"ping:{kwargs.get('timeout', 15.0):g}")
+                return dict(ping, phase="reconciled")
+            return fake_request(method, params, **kwargs)
+
+        monkeypatch.setattr(_cli_support, "_daemon_request", request)
+    return events
+
+
+def test_apply_confirms_a_new_generation_already_on_the_installed_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A daemon of another generation reporting the target version runs it."""
+
+    events = _install_with_recorded_before(
+        monkeypatch, tmp_path, {"pid": 9999, "epoch": "gone", "version": "0.4.0.dev1"}, ping=_BETWEEN
     )
 
     result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "apply", "--json"])
@@ -196,6 +215,104 @@ def test_restart_skips_a_daemon_that_was_already_restarted_after_the_install(
     assert payload["reason"] == "daemon was already restarted after the install"
     assert not any(event.startswith("shutdown") for event in events)
     assert not _pending(tmp_path).exists()
+    record = read_last_run(tmp_path / "state")
+    assert record is not None
+    assert record["restart"]["after"] == {"pid": 4303, "epoch": "between", "version": "0.4.0.dev2"}
+    assert record["restartConfirmation"]["newPid"] == 4303
+
+
+def test_apply_restarts_a_new_pid_that_still_runs_the_old_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A new pid alone is not the installed code: the fake daemon answers dev1."""
+
+    events = _install_with_recorded_before(
+        monkeypatch, tmp_path, {"pid": 9999, "epoch": "gone", "version": "0.4.0.dev1"}
+    )
+
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "apply", "--json"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["restart"]["restarted"] is True
+    assert payload["restart"]["before"] == {"pid": 4101, "epoch": "old", "version": "0.4.0.dev1"}
+    assert payload["restart"]["after"]["version"] == "0.4.0.dev2"
+    assert any(event.startswith("shutdown") for event in events)
+    assert not _pending(tmp_path).exists()
+
+
+def test_apply_restarts_a_new_pid_without_epoch_on_the_old_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A record without epoch: a different pid still needs the target version."""
+
+    events = _install_with_recorded_before(
+        monkeypatch, tmp_path, {"pid": 9999, "version": "0.4.0.dev1"}
+    )
+
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "apply", "--json"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["restart"]["restarted"] is True
+    assert payload["restart"]["before"]["pid"] == 4101
+    assert any(event.startswith("shutdown") for event in events)
+    assert not _pending(tmp_path).exists()
+
+
+def test_apply_keeps_a_pending_record_rewritten_during_the_restart(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Clearing compares the record apply read; a newer install's record stays."""
+
+    from mobe.cli.commands.upgrade import autoupdate
+
+    _install_with_recorded_before(
+        monkeypatch, tmp_path, {"pid": 9999, "epoch": "gone", "version": "0.4.0.dev1"}
+    )
+    newer = {"track": "nightly", "version": "0.4.0.dev3", "before": {"pid": 4202, "epoch": "new"}}
+    restart = autoupdate._restart_daemon_onto_install
+
+    def restart_then_reinstall(*args: object, **kwargs: object) -> object:
+        result = restart(*args, **kwargs)
+        _pending(tmp_path).write_text(json.dumps(newer), encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(autoupdate, "_restart_daemon_onto_install", restart_then_reinstall)
+
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "apply", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(_pending(tmp_path).read_text(encoding="utf-8")) == newer
+
+
+def test_apply_keeps_the_pending_restart_when_the_daemon_hides_its_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    events = _install_with_recorded_before(
+        monkeypatch, tmp_path, {"pid": 9999, "epoch": "gone", "version": "0.4.0.dev1"},
+        ping={"running": True, "pid": 4303, "epoch": "between"},
+    )
+
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "apply", "--json"])
+
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["code"] == "INVALID_RESPONSE"
+    assert not any(event.startswith("shutdown") for event in events)
+    assert _pending(tmp_path).exists()
+
+
+def test_apply_keeps_obligation_if_install_no_longer_matches_target(monkeypatch, tmp_path):
+    events = _install_with_recorded_before(monkeypatch, tmp_path, {"pid": 4101, "epoch": "old"})
+    path = _pending(tmp_path)
+    pending = json.loads(path.read_text())
+    pending["version"] = "0.4.0.dev3"
+    path.write_text(json.dumps(pending))
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "apply", "--json"])
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["code"] == "UPGRADE_VERSION_MISMATCH"
+    assert json.loads(path.read_text()) == pending
+    assert not any(event.startswith("shutdown") for event in events)
 
 
 def test_apply_calls_the_shared_upgrade_step_runner(monkeypatch, tmp_path) -> None:

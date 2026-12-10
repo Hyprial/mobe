@@ -13,6 +13,7 @@ import typer
 from mobe.cli.commands.common.pending_restart import (
     _clear_pending_restart,
     _read_pending_restart,
+    _running_target_matches,
     restart_daemon,
 )
 from mobe.cli.commands.daemon.commands import (
@@ -246,12 +247,13 @@ def restart_command(
         result["after"] = after
         result["elapsedSeconds"] = round(services.time.monotonic() - started_at, 3)
         if pending is not None:
-            result["restartConfirmation"] = _record_autoupdate_restart_confirmation(
-                via="mobe daemon restart",
-                after=after,
-            )
             result["pendingRestart"] = pending
-            _clear_pending_restart()
+            if _running_target_matches(pending, after):
+                result["restartConfirmation"] = _record_autoupdate_restart_confirmation(
+                    via="mobe daemon restart",
+                    after=after,
+                )
+                _clear_pending_restart(pending)
         return result
 
     services.runtime.execute(operation, json_output=json_output, ensure_daemon=False)
