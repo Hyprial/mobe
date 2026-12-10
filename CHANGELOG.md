@@ -48,6 +48,8 @@ All notable changes to mobe are documented here.
 - provider 与模型网关授权：新增顶层 `mobe provider` 命令与 `user.provider.*` 接入 Magpie gateway（含登录等待停放并移除 `workerProxy.*`，#480）；`network.expose` 支持声明 `exposure kind`（`model-gateway`，#367），支持按种类签发与撤销跨设备 `service grant` 及接收端托管 provider 生命周期（#328、#384、#417、#428、#476）；agent teleport 改为停止态落地且不迁移凭据（#352）。
 - 组织与 User Cell：支持无指定收件人的单次组织邀请（#527）、成员本地离开与 OrgFS 准入描述（#475）、加入证明（`JoinProof`）签发与校验（#379、#393），以及首台设备配对、签名设备投递与按参与者 owner 选择会话空间（#293、#322、#438、#444–#447、#494）。
 - 移动客户端准入与转发：补齐 host 侧 `mobile binding`、配对授权、准入线与 Tailcat 转发支持（#371、#375、#377、#382、#389、#392、#430）。
+- 模型配置：`agent.model.configure` 除已保存的连接外，新增接受按 harness、模式、精确模型名选择的网关目录模型，覆盖 Pi、Claude、Codex 的无界面和交互模式，目录缺失在持久写前返回 `TARGET_NOT_FOUND`（#546）；无界面 Jev 经 Magpie gateway 绑定，配置时以一次最小 `POST /v1/systemone` 推理校验，网关拒绝时保留原绑定且仅携带脱敏后的数字 `gatewayStatus`（#530）；`agent.model.configure`、`agent.model.status` 与 `agent.model.cancel` 可返回对应的绑定。
+- user-key 签发方与绑定核心：新增 user-key 签发方客户端（`challenge`、`bind`、`lookup`）、按 `owner + issuer + subject` 隔离的持久绑定与吊销状态，以及本机 Ed25519 key 的登录绑定核心（#534，含 #551）；本版尚无 CLI 或 skill 入口。
 
 ### Changed
 
