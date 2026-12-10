@@ -334,6 +334,43 @@ def test_systemd_reconcile_refuses_before_stopping_the_daemon(tmp_path: Path) ->
     assert not [c for c in runner.commands if "stop" in c or "disable" in c]
 
 
+@pytest.mark.parametrize("unrenderable", [False, True])
+def test_systemd_reconcile_never_stops_a_daemon_of_a_loaded_unit_whose_file_is_gone(
+    tmp_path: Path, unrenderable: bool
+) -> None:
+    """The one ``reconcile`` state the template guard does not cover.
+
+    The unit file was deleted while the unit is still loaded. It cannot be
+    attributed, so ``reconcile`` refuses on ownership before it stops anything,
+    whether or not the log path could be rendered. This pins the order that
+    keeps the template guard sufficient: ownership refusal, then stray stop.
+    """
+
+    if unrenderable:
+        config, home, _state_dir = _unrenderable(tmp_path)
+    else:
+        home = tmp_path / "home"
+        state_dir = home / ".mobe" / "state"
+        state_dir.mkdir(parents=True)
+        config = _systemd_config(tmp_path, state_dir)
+    runner = _LoadedSystemd(identity.systemd_unit(config))
+    manager = _manager_with_unit(
+        config, home, runner, unit_text=_quoted_log_unit(config)
+    )
+    manager.unit_path.unlink()
+    before = manager.inspect(serving_pid=5252)
+    assert (before.installed, before.loaded, before.attributed) == (False, True, False)
+    stops: list[int] = []
+
+    with pytest.raises(ServiceOwnershipError) as refused:
+        manager.reconcile(lambda: 5252, stop_stray=stops.append)
+
+    assert refused.value.reason == "supervisor-file-missing"
+    assert stops == []
+    assert not manager.unit_path.exists()
+    assert not [c for c in runner.commands if "stop" in c or "disable" in c]
+
+
 def test_systemd_repair_rewrites_a_unit_whose_log_paths_were_quoted(
     tmp_path: Path,
 ) -> None:

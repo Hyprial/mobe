@@ -56,6 +56,14 @@ not depend on the render, so an unrenderable unit is reported as template
 drift. ``reconcile`` therefore renders before it stops a stray daemon or
 backs up a file, because its repair ends in ``install`` and a refusal after
 the stop would leave the daemon down.
+The one state the render guard does not cover is a unit whose file is gone
+while it is still loaded. Nothing is rendered or installed there: without
+its file the unit is not attributed, so the ownership refusal
+(``supervisor-file-missing``) comes before the stray stop, and every repair
+branch needs an installed unit. That order is what keeps the render guard
+sufficient, and a test pins it for a renderable and for an unrenderable log
+path (``systemd_log_path/test_log_path.py``), each breaking when the refusal
+is removed or placed after the stop.
 """
 
 from __future__ import annotations
