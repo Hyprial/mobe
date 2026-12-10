@@ -43,6 +43,19 @@ a job that never spawned (a slow spawn is not an exit); the hard cap.
 ``await_startup`` applies only to the install-shaped call (no previous job
 pid, no initial status, no deadline); restart/reconcile-with-restart and the
 upgrade ``timeout_seconds`` contract are unchanged.
+
+systemd log path fix (0.5.5.7 blocker, 2026-12-10): ``install`` renders the
+unit right after its ownership refusals and before it creates the state
+directory or enables lingering. The render now refuses a log path systemd
+cannot carry (``ServiceUnitPathError``, see templates.py), and that refusal
+must leave the machine as it was: no directory, no linger, no unit file. The
+render is a pure function of the config, so moving it earlier changes no
+success path. Read-only ``status`` probes still run first.
+``inspect`` does not raise it: the installed, loaded and attributed facts do
+not depend on the render, so an unrenderable unit is reported as template
+drift. ``reconcile`` therefore renders before it stops a stray daemon or
+backs up a file, because its repair ends in ``install`` and a refusal after
+the stop would leave the daemon down.
 """
 
 from __future__ import annotations
@@ -78,6 +91,7 @@ from .types import (
     ServicePlatform,
     ServiceStatus,
     SupervisionState,
+    ServiceUnitPathError,
 )
 
 
@@ -240,8 +254,10 @@ class ServiceManager(SupervisorCommands):
             and self._is_attributed(existing, label=base.unit)
             and ownership_reason is None
         )
-        expected = self._rendered()
-        template_matches = existing == expected if existing is not None else False
+        expected = self._rendered_or_none()
+        template_matches = (
+            existing is not None and expected is not None and existing == expected
+        )
         if not base.installed:
             supervision: SupervisionState = "lost" if base.loaded else "unsupervised"
         elif (
@@ -396,6 +412,8 @@ class ServiceManager(SupervisorCommands):
                 f"refusing to modify {detail}",
                 reason=current.ownership_reason or "service-file-unattributed",
             )
+        if current.installed and current.template_matches is False:
+            self._rendered()
         stray = current.serving_pid if current.supervision == "lost" else None
         if isinstance(stray, int):
             stop_stray(stray)
@@ -456,10 +474,10 @@ class ServiceManager(SupervisorCommands):
             raise ServiceOwnershipError(
                 f"refusing to replace foreign service file {self.unit_path}"
             )
+        rendered = self._rendered()
         secure_private_directory(self.config.state_dir, create=True, mode=0o700)
         if self.platform == "systemd" and before.boot_persistent is not True:
             self._require(("loginctl", "enable-linger", self.username))
-        rendered = self._rendered()
         changed_file = existing != rendered
         if before.loaded and changed_file:
             self._unload()
@@ -574,6 +592,20 @@ class ServiceManager(SupervisorCommands):
             if self.platform == "launchd"
             else self.templates.render_systemd(self.config)
         )
+
+    def _rendered_or_none(self) -> str | None:
+        """The unit this config would write, or ``None`` when it cannot be written.
+
+        ``inspect`` answers what is installed, loaded and attributed; those do
+        not depend on the render. When the render is refused the installed unit
+        cannot match it, so the caller reports template drift while the
+        mutation entries (``install``) surface the refusal itself.
+        """
+
+        try:
+            return self._rendered()
+        except ServiceUnitPathError:
+            return None
 
     def _existing_text(self) -> str | None:
         return self._existing_text_at(self.unit_path)

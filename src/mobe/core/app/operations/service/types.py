@@ -7,6 +7,10 @@ Z-8b decisions (owner-confirmed OD-Z7 option a, 2026-11-15, PR #2830):
 - ``proxy_env`` snapshots HTTP_PROXY/HTTPS_PROXY/NO_PROXY at install time;
   values render unfiltered into the 0644 unit (userinfo exposure is the
   owner-accepted known issue KP-081, registered by integration).
+- ``ServiceUnitPathError`` (systemd log path fix, 2026-12-10): a rendered
+  unit value systemd cannot carry as written. It is its own type with its
+  own ``reason``: neither an ownership refusal (the manager does own the
+  file) nor a supervisor command failure.
 """
 
 from __future__ import annotations
@@ -46,6 +50,22 @@ class ServiceOwnershipError(RuntimeError):
 
 class ServiceCommandError(RuntimeError):
     """A supervisor command could not produce a trustworthy result."""
+
+    def __init__(self, message: str, *, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+class ServiceUnitPathError(ValueError, RuntimeError):
+    """A value the systemd unit cannot carry without changing its meaning.
+
+    Raised by the render, before any unit file is written, any state
+    directory is created or lingering is enabled, so a path systemd would
+    silently redirect or drop never reaches an installed unit. Read-only
+    ``status`` probes may already have run; ``inspect`` does not raise it.
+    It is a ``RuntimeError`` so the manager's existing failure handling
+    carries its ``reason`` through to the CLI.
+    """
 
     def __init__(self, message: str, *, reason: str) -> None:
         super().__init__(message)
