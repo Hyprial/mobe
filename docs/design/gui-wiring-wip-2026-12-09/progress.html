@@ -30,7 +30,7 @@
 
 <section class="card"><h2>最近事件</h2><div class="timeline" id="events"></div></section>
 
-<section class="card"><h2>只读文档</h2><div class="stack"><a href="01-current-state.md">01 现状</a><a href="02-task-list.md">02 任务清单</a><a href="03-options.md">03 推进选项</a><a href="04-kickoff.md">04 开工文档</a><a href="api/status">api/status</a></div></section>
+<section class="card"><h2>只读文档</h2><div class="stack"><a href="01-current-state.md">01 历史基线</a><a href="02-task-list.md">02 初始任务</a><a href="03-options.md">03 历史选项</a><a href="04-kickoff.md">04 当前执行蓝本</a><a href="api/status">api/status</a></div></section>
 
 <footer>本机 Kanban 项目 gui-wiring · 页面每 15 秒刷新 · <a href="http://100.79.192.7:18827/">Daemon Request 看板</a> · <a href="http://100.79.192.7:18828/user-cell/">User Cell 看板</a></footer>
 <noscript>请启用 JavaScript，或打开 api/status。</noscript>
@@ -58,7 +58,7 @@ function cardTile(card, github) {
   head.append(el("div", card.id, "id"), el("div", card.title, "title"));
   tile.append(head);
   const meta = el("div", "meta");
-  meta.append(el("span", card.stage === "doing" ? "在做" : card.stage === "done" ? "完成" : card.stage === "maybe" ? "搁置" : "待办", "pill " + (card.stage === "doing" ? "run" : card.stage === "done" ? "done" : card.stage === "maybe" ? "ready" : "")));
+  meta.append(el("span", card.stage === "doing" ? "在做" : card.stage === "done" ? "已归档" : card.stage === "maybe" ? "搁置" : "待办", "pill " + (card.stage === "doing" ? "run" : card.stage === "done" ? "done" : card.stage === "maybe" ? "ready" : "")));
   meta.append(el("span", "owner " + (card.owner || "无主"), "pill"));
   if (p.total) meta.append(el("span", `验收 ${p.ok}/${p.total}`, "pill " + (p.ok === p.total ? "done" : "")));
   if (card.artifact) { const a = link(card.artifact, "PR " + (prNum(card.artifact) ? "#" + prNum(card.artifact) : "链接")); meta.append(a); meta.append(el("span", state[0], "pill " + state[1])); if (pr) meta.append(el("span", ciText(pr), "pill " + ciCls(pr))); }
@@ -72,24 +72,26 @@ function cardTile(card, github) {
 }
 
 function render(board) {
-  const cards = board.cards || []; const github = board.github || {};
+  const order = card => Number(card.title.match(/^(\d{2}) · /)?.[1] ?? 99);
+  const cards = [...(board.cards || [])].sort((a, b) => order(a) - order(b) || a.id.localeCompare(b.id));
+  const github = board.github || {};
   $("stamp").textContent = "Kanban 读取于 " + date(board.kanbanReadAt);
   $("live").className = "live" + (board.kanbanStale || github.error ? " down" : "");
   $("github-stamp").textContent = github.updated ? "GitHub 读取于 " + date(github.updated) : "GitHub 证据读取中";
   $("error").textContent = (board.kanbanStale ? "Kanban 数据已过期；" : "") + (github.error || "");
   const count = s => cards.filter(c => c.stage === s).length;
   const all = cards.reduce((a, c) => a + progress(c).total, 0), done = cards.reduce((a, c) => a + progress(c).ok, 0);
-  const stats = [["待办", count("todo")], ["在做", count("doing")], ["完成", count("done")], ["搁置", count("maybe")], ["验收项", `${done}/${all}`]];
+  const stats = [["待办", count("todo")], ["在做", count("doing")], ["已归档", count("done")], ["搁置", count("maybe")], ["验收项", `${done}/${all}`]];
   $("stats").replaceChildren(...stats.map(([k, v]) => { const d = el("div", "", "stat"); d.append(el("b", String(v)), el("span", k)); return d; }));
   const base = $("baseline"); base.replaceChildren();
   base.append(el("div", "dev " + short(github.dev), "mono"));
-  base.append(el("div", "计划 PR #536 · P1/P2 无 PR · P3 #532 · 新 GUI 在 intg", "muted"));
+  base.append(el("div", "执行蓝本 #536 · 新 GUI 已随 #569 合入 dev", "muted"));
   base.append(el("div", "页面每 15 秒刷新；卡片更新后无需发版。", "muted"));
 
   const active = cards.filter(c => c.stage === "doing");
   $("active").replaceChildren(...(active.length ? active.map(c => cardTile(c, github)) : [el("div", "当前没有 doing 卡。", "muted")]));
 
-  $("cols").replaceChildren(...[["todo", "待办"], ["doing", "在做"], ["done", "完成"], ["maybe", "搁置"]].map(([s, label]) => {
+  $("cols").replaceChildren(...[["todo", "待办"], ["doing", "在做"], ["done", "已归档"], ["maybe", "搁置"]].map(([s, label]) => {
     const col = el("div", "", "col"); const h = el("h3"); h.append(el("span", label), el("span", String(cards.filter(c => c.stage === s).length))); col.append(h);
     const items = cards.filter(c => c.stage === s); if (!items.length) col.append(el("div", "—", "muted")); else items.forEach(c => col.append(cardTile(c, github)));
     return col;

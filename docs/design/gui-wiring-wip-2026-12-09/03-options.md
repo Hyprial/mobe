@@ -1,5 +1,7 @@
 # 推进方式：现在能开始的几个选项
 
+> 历史快照。各项的当前状态、接手分工与实施顺序见 [04 执行蓝本](04-kickoff.md)。
+
 > 2026-12-09 owner 决定后：本线所有 PR 以 `dev` 为目标；本文的 intg-based 选项不再执行，保留作决策记录。执行以 [04-kickoff.md](04-kickoff.md) 为准。
 
 前提：新 GUI 的代码在 P1/P2/P3 分支上基本完成；P3 #532 已合 intg，P1/P2 缺 PR；`intg` 已合 F/C/P4/P5/P3；`dev` 是旧 GUI。方法面 W1 已齐，W2/W4 有 declared-only 缺口。

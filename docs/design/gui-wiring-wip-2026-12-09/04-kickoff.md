@@ -1,222 +1,58 @@
-# 开工文档：GUI 接线（owner 决定后）
+# GUI 线执行蓝本 · 2026-12-10 接手版
 
-依据：Allen 在 PR #536 的评论（2026-12-09，t1rd 代记）与 yaosh 的 9 步开发流程。本文是执行口径；与 `02-task-list.md` 冲突时以本文为准。
+由 codex-mobe-gui 接手，项目 owner 为 jjkysy。#436 定义上线验收，#272 定义共享 GUI 原型，#536 维护本线范围、任务顺序及验收口径。Kanban 项目 `gui-wiring` 记录每个任务的执行状态和实际 PR。上一版的进度、评审约定与历史 SHA 可在[接手前的文档](https://github.com/Hyprial/mobe/blob/b5aa234ee56a9a3f7574c3a541bf0d68cfa4bc40/docs/design/gui-wiring-wip-2026-12-09/04-kickoff.md)查阅。
 
-## 1. Owner 决定
+## 当前基线
 
-1. **WIR-1 `identity.users.add`：要做入口。** 由 GUI 重构线在 P3 #532 合入 intg 后实现，文件在 `features/account/impl/contacts/*`。
-2. **TST-5 GUI 单元测试：进 CI。** 先清理现有红例（Linux 基线 4 条：`agents-declared-errors` 1、`playwright-cache` 3；macOS 另有多条 `dpkg` 差异），再接入 gate。
-3. **WIR-4 legacy 方法：删除。** 属契约变更，PR 同步 `contract/` 并写 Contract-Impact。
+GitHub dev `f39d93df94f34ffb8961384db177a9573a8c3206` 已含 #569 新 GUI、#591 组织申请、#589 和 #590 的方法退役。契约为 208 个方法，148 个 HTTP，60 个 IPC-only；其中 33 个只声明了能力。#436 的 GUI 发布条件是从安装的候选 wheel 登录、加入组织、配置并启动 Agent、完成会话。
 
-并行边界：
+| 已有证据 | 覆盖边界 |
+|---|---|
+| 本机 macOS ARM，Node 26，源码构建通过；GUI unit 共 233 个文件，3041 passed、13 skipped、0 failed | GUI07 仍需 Linux / Node 24 和 CI 必经 job |
+| 同一 dev 的隔离真实 daemon + Chrome：1:1 发消息、接收测试对端经 IPC 回的消息并核对历史 ID；新增本地用户后 GUI 和 IPC 均读回。2 PASS、0 skip | GUI 注册本地联系人、测试对端回复分别有证据；组织身份、真实模型回复另验 |
+| 同一 dev 的通讯录可见，真实 daemon 桌面侧栏动态、通知按钮均为 0，页面异常 0 | ACC-6 的两处入口抽验；其余操作仍待验 |
+| #569 内部 wheel 五页冒烟；#588 自建 Linux wheel 已登录首页、9 个 daemon 请求及关闭生命周期通过 | 目标候选 wheel 的真实登录到首聊仍待签收 |
+| #591 双 daemon 的组织申请双入口；#597 staging 两台 daemon 的身份绑定/撤销 | 跨机网络、生产配置、安装态真实 GUI 登录的结论各自留证 |
 
-- **jjkysy 现在可做**：TST-1/2/4 验收测试修复、ACC 验收矩阵脚本、wheel 冒烟、WIR-4 legacy 去向审计与删除、declared-only 页面核对、TST-5 GUI unit 进 CI。
-- **留在 GUI 重构线**：`agent.start` 错误文案与 Agent 模型绑定（P2）、组织邀请与通讯录含 WIR-1（P3）、对话端口（P1）、dev→intg 同步。
-- **所有本线 PR 以 `dev` 为目标**，不新开 `intg` 基线的 PR。
+## 原任务的处置
 
-开发流程（h2b-monitor 确认）：
+| 旧卡或工作项 | 状态与去向 |
+|---|---|
+| GUI00 | #536 蓝本与队列规则，常驻记录。卡号与实施顺序分开。 |
+| INT-1–5；原型 P1–P5 | 重构线已完成集成，#532、#541、#557–#565 等随 #569 入 dev；以新 dev 与候选 wheel 验收。其他原型差距由设计/重构线按 #272 分配，阻塞首聊的差距归对应步骤。 |
+| GUI01a、GUI01b / TST-1、契约漂移 | #539、#579 已合。CON-4 生成物同步继续随各次契约变更验收。 |
+| GUI02 / TST-2、CON-3 | #542 stable UID 的 1:1 验收已合；轮子中的真实回复与历史读回归 GUI13。 |
+| GUI03 / TST-4 | #585 以 intg 为 base，随 #569 进 dev。桌面/窄屏的 feed 和通知证据使用 Contract Mock。 |
+| GUI04a、04b / WIR-3、WIR-8 | #580 已交付矩阵。04b 原因“dev 无页面”已失效；旧卡归档，未验的负向行为转 GUI14、GUI15。 |
+| GUI05 / TST-6 | #552 冒烟支持、#588 已登录落点校验均已合。工程任务完成；候选 wheel 的验收转 GUI10–13。 |
+| GUI06a、06b / WIR-4 | #554 审计已合。外线 t2k2 在 #589 完成 D1–D3 共 10 项，#590 完成第二批 5 项（含 agent.provider.logout）。D5 有消费者，D6 为 60 个 IPC-only，按决定保留。 |
+| GUI07 / TST-5 | 保留原卡，排第 7。owner 已决定 GUI unit 进 CI；当前 gate 的依赖为 static、pytest、actor-turn-audit。 |
+| GUI08 / TST-3 | 当时退出本线并归档。org restore 仍按 orgfs 现行语义及组织线证据核对；从队列移除未产生新的通过结论。 |
+| GUI09 / ACC 主流程 | 旧卡仅归档。按 #436 重新指定 GUI10–13 承接最终发布证据，由 GUI13 汇总签收，避免同一旅程重复开卡。 |
+| WIR-1/2/5/6/7/9；CON-1/2 | 本地用户、模型绑定、对话、组织邀请与错误呈现的页面实现归重构线；已合 #556–#563、#591。实际授权、真实模型、组织成员关系及读回分别归 GUI10–13。新出现的产品缺陷交给对应实现线。 |
+| ACC-1–5 | ACC-1 安装态登录与重登入 GUI10、13；ACC-2 组织入 GUI11；ACC-3 Agent 和 ACC-5 的 provider 前置入 GUI12；ACC-4 首聊入 GUI13。既有源码 ACC-2–5 分项实测仍有效于其原 SHA。真实 Lark、跨设备与原生壳保留原负责线及未测标记。 |
+| User Cell 与 BetterAuth | UC01–15 已收口；#354 跟踪 issuer 部署和批准，#597 有 staging 证据。GUI10 复用获准的测试身份；生产部署由身份/运维负责人执行。 |
 
-1. Kanban 取卡；仓库侧在 WIP doc PR 留痕。
-2. 从 `dev` 新 head 切 `<type>/<slug>`。
-3. 推送后开 **Draft PR**（WIP 的权威标记是 Draft，不是标题）。
-4. 正文按模板：`Submitted-by`、动机、改动、验证、未测、`Skill-Impact`、必要时 `Contract-Impact`。
-5. Draft 推送后**立即**交 `cc-mobe-gui-review`（`agent:jjk:...:a.ssktujxifzhgpa2hs233oqlgga`）按完整 head 独立评审；**评审先于 CI**，不要等 CI 再送审。
-6. 评审通过后才跑/要求 CI；CI 跟 SHA，红了继续修并重审。
-7. 最终 head 评审通过 + 同 head CI 绿。
-8. PR 留言“可以合并”，写范围、评审 SHA、CI、缺口、未测、合并 base。
-9. **留言后把 Draft 转为 Ready**（`gh pr ready`）；不要留着 Draft 等合并。
-10. owner/yaosh 批量手动合并；agent 不自合；合并后补 merge SHA、Kanban、WIP doc。槽位在 Ready + 留言 + 回填后即空出，不阻塞下一张。
+## 下一批 dev PR
 
-## 2. 我们的范围
+以下每行对应一张实施卡和一个可独立评审的 PR。顺序是取卡优先级，“前置”列列出实际依赖。发布冻结以 owner 安排为准。当前七项均为待办，无实施 PR。GUI10–13 使用同一候选包，记录平台、安装来源、wheel SHA-256、内置 sourceCommit 和 driver。候选包变更时重新核定适用证据。
 
-做：
-
-- 让 GUI 单元测试和验收测试反映当前契约，能进 CI；
-- 补 ACC 验收矩阵、wheel 冒烟；
-- 审计并删除 owner 批准的 legacy 方法。
-
-新 GUI 主流程证据（GUI09）不在 Allen 的清单里，本线当前不领；若 owner 后续交给本线，再在 intg→dev 后补。
-
-不做：
-
-- P1/P2/P3 的视图、样式、原型；
-- `agent.start` 文案、模型绑定、`identity.users.add` 视图（GUI 重构线）；
-- dev→intg 同步（GUI 重构线）；
-- 33 个 declared-only 方法的 daemon 实现；
-- BetterAuth issuer 部署。
-
-## 3. 队列与槽位
-
-严格按下面顺序推进；**最多 3 个在途 PR**（Draft / 评审 / 等 CI 合计）。一个槽位在 PR 达到 **Ready + 留言“可以合并” + Kanban 和本 WIP doc 回填** 后即可空出，不等 owner 点击合并；owner 会批量合并，合并 SHA 后补。禁止插队、禁止同时开超过 3 个。
-
-| 槽位/顺序 | 卡 | PR | 当前状态 |
-|---|---|---|---|
-| SLOT 1 / #1 | GUI01a playwright-cache | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b`（2026-12-09） |
-| SLOT 2 / #2 | GUI02 stable UID | #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` |
-| SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | **MERGED** `a995cddc1152255bf9706ed851dc509d51f45a27` |
-| 队列 #4 | GUI06a legacy 审计 | #554 | **MERGED** `72ef75b824970faa6560898582cf40622a663a31` |
-| 队列 #5 | GUI06b 删除 | #589 | **转 t2k2 执行**；10 个方法；本线不再开删除 PR |
-| 队列 #6 | GUI01b contract drift | #579 | **MERGED** `7615e9ab31bd03ede30a2bc6caaa46771d7bcd4a` |
-| 队列 #7 | GUI04a ACC harness | #580 | **MERGED** `7b9fcb908656c2617e0baa8db8403354db554b0d` |
-| 队列 #7b | GUI03 TST-4 feed locator | #585 | **MERGED** `4f241cf88e51abb24c5c2ca53833cd68dbb98818` |
-| 队列 #8 | GUI07 GUI unit CI | 待开 | #569 已合并；现在可复跑 GUI unit，清零后加 gate job |
-
-不在队列：
-
-- GUI08、GUI09：不在 Allen 清单，已移除。
-- GUI04b 已随 #569 进入 dev，下一步直接做 dev 验收，不再等 base/归属。
-
-## 4. PR 计划
-
-当前可执行 **8–10 个独立 dev PR**。所有 PR 都从 `dev` 切，不把新 GUI 测试提前做成 intg PR。Allen 明确列给本线、但 `dev` 上无法干净执行的两项单独列出，等 Allen 定 base/归属。
-
-### 4.1 现在可执行（dev）
-
-| PR | 卡 | 内容 | 主要文件 | 验收 |
+| 顺序 / 卡 | 拟分支 | 交付范围 | 验收 | 前置 |
 |---|---|---|---|---|
-| #539 `test/gui-playwright-cache-current-ci` | GUI01a | playwright-cache 跟随当前 CI，删除已退场的 `gate-gui.yml` 静态契约 | `gui/tests/playwright-cache.test.mjs` | macOS 0 失败/显式 skip；CI 0；不再引用 `gate-gui.yml` |
-| `test/gui-contract-drift` | GUI01b | contract-gap 计数从 OpenAPI 读取；修 `contract-mock/serve` 旧路径 | `gui/tests/features/settings/contract-gap.test.ts`、`gui/tests/contract-mock/serve.test.ts` | 两条测试在 dev 绿；计数不硬编码 |
-| #542 `test/gui-acceptance-stable-uid` | GUI02 | stable UID 验收 + own-message 标签 | chat acceptance、support、`connected-chat.ts` | 1:1 chat 真 daemon PASS；group/mock 不回归 |
-| `feat/gui-wheel-smoke` | GUI05 | 构建 wheel、干净安装、启动 `mobe gui`、接真 daemon | `scripts/verify/`、测试 | 安装/启动/停止 PASS |
-| `docs/daemon-request-legacy-disposition` | GUI06a | 28 个未接方法逐一列调用方、处置、owner | `docs/design/`、contract README | disposition 表获批 |
-| `refactor/daemon-request-retire-<family>` | GUI06b | 只删获批 family；契约、CLI、测试、生成物同步 | `contract/`、`src/mobe/`、`tests/` | 方法消失；Contract-Impact；gate 绿 |
-| `ci/gui-unit` | GUI07 | `gate.yml` 增加 GUI unit job（Node 24、npm ci、build、vitest） | `.github/workflows/gate.yml` | GUI unit job 绿并进入必需检查 |
-| `test/gui-acceptance-matrix` | GUI04a | ACC 矩阵脚本/文档；只写 dev 可承载的部分 | `gui/tests/acceptance/`、`docs/evidence/` | 一命令输出矩阵；未测显式 BLOCKED |
+| 1 · GUI10 候选 wheel 安装与真实登录 | `test/gui-wheel-login` | 固定发布线给出的 wheel、SHA-256 与内置 sourceCommit；在空隔离 home 由已安装的 mobe gui 启动真实 daemon，用获准 staging 身份完成首次登录。 | 归档平台、包摘要、sourceCommit 与启动记录；浏览器登录到已认证界面并读到当前用户。候选包或测试身份缺席时记录 BLOCKED 和负责线。 | 发布线提供候选包；身份线提供测试身份 |
+| 2 · GUI11 安装态双账号加入组织 | `test/gui-wheel-org-join` | 复用 GUI10 的安装态入口，隔离两个测试身份，从 GUI 创建组织、邀请或申请、加入并重开成员页。 | 发起端和加入端看到同一组织；刷新后成员身份一致。记录所用邀请或申请路径、网络形态与读回，不以本地通讯录计为入会。 | GUI10；第二个测试身份 |
+| 3 · GUI12 安装态 Agent 配置与启动 | `test/gui-wheel-agent-start` | 在已登录的组织环境通过 GUI 创建 Agent、选择可用 provider/model、显式启动并刷新读回配置和运行状态。 | 保存和启动回执与读回一致；缺可用 Magpie/provider 授权时标 BLOCKED，记录负责线。此 PR 到 Agent 可对话为止。 | GUI11；可用模型授权 |
+| 4 · GUI13 首条模型回复与重登读回 | `test/gui-wheel-first-conversation` | 串起 GUI10–12 的同一候选包和同一次安装，向已启动 Agent 发消息，收到真实模型回复，再登出并用原账号重登。 | 会话与消息 ID、历史读回、旧会话失效均有脱敏证据；给出登录→组织→Agent→首聊整条旅程的逐步结论。 | GUI12 |
+| 5 · GUI14 ACC-6 动态与通知不可用验收 | `test/gui-unavailable-feed-notifications` | 修正 #580 中“dev 无页面”的旧理由，建立逐方法结果；覆盖 feed 和 notifications 两族，核对真实运行目录、入口可见性和请求。 | 覆盖 feed 10 项、notifications 3 项；不可用入口隐藏或明确提示，不能假成功。可用时以 Contract Mock 对照；其余 20 项明确待验。 | 真实 daemon 与共享 GUI；复用 #580 |
+| 6 · GUI15 ACC-6 其余能力不可用验收 | `test/gui-unavailable-remaining` | 沿用 GUI14 的矩阵补足头像、资料、设备、重启、升级历史、Agent 资料库及会话搜索、已读、标题、recap。 | 对基线剩余 20 项逐项给出页面/关联动作、目录状态与结果；全表 33 项无遗漏。方法已实现时改验真实行为，数量变化列差异。 | GUI14 |
+| 7 · GUI07 GUI unit 纳入必经 gate | `ci/gui-unit` | 在 Linux / Node 24 按锁安装、构建并运行 GUI unit，让 gate 汇总该 job。沿用既有测试范围和冻结规则。 | 同 SHA 的独审与 CI 通过；失败能阻断 gate，跳过项列数和原因。记录 PR 与 run。 | 原依赖 GUI01、GUI02 已完成；可独立验证，冻结期按 owner 发布安排 |
 
-`GUI06b` 是 1–3 个 PR，取决于审计结果；不预先假设一个 family 一个 PR。其余为 1 个 PR。
+每个验收 PR 交付可复跑的步骤或对现有 runner 的增量，以及与该 PR 范围一致的脱敏证据。BLOCKED 写明缺少的条件、负责线和恢复方式。GUI13 对同一次安装的完整旅程给出结论。GUI14/15 按当前运行目录记录方法、共享页面、动作和结果；过滤或跳过的场景单列。GUI07 在冻结期外可独立验收，变更取卡次序须回填本表及看板。
 
-### 4.2 Allen 明确列给本线，但 dev 上不能干净执行
+## 执行与收口
 
-| 卡 | 事实 | 需要 Allen 定 |
-|---|---|---|
-| GUI03 feed/通知 locator（TST-4） | `dev` 上没有 `gui/tests/acceptance/feed/`，也没有 `gui/src/features/feed/`；这两样只在 intg（P5 #507）。owner 2026-12-10 确认可做；#585 以 intg 为 base，test-only。 | **MERGED** `4f241cf88e51abb24c5c2ca53833cd68dbb98818`；TST-4 完成。 |
-| GUI04b declared-only 实跑 | `dev` 已随 #569 合入新页面和验收；“声明层核对”与页面实跑现在都可以在 dev 做。 | 下一步在 dev 跑 ACC-6 / WIR-3，不再需要 intg base。 |
-
-GUI03 已由 #585 完成；GUI04b 现在转为 dev 验收任务。
-
-### 4.3 不属于本线/未分配
-
-- **GUI08 org restore、GUI09 主流程证据**：不在 Allen 的 2026-12-09 清单里，是之前的推断，已从本计划移除；Kanban 卡已归档。
-- **user cell GUI 页面**：`identity.users.add` + 通讯录入口按 Allen 的留言归 GUI 重构线 P3。**2026-12-10 纠正**：intg@`ef320aa` 已实现入口（`ContactsView`「新增本地用户」、`contact-users.ts` 的 add port），WIR-1 不再是缺口；等 intg→dev 后由本线验收。
-
-### 4.4 TST-5 GUI unit CI 的真实阻塞
-
-`dev@421bf6c28` 上除 `playwright-cache` 外，实测还有 4 条真实失败：
-
-- `agents-declared-errors` 1 条：`agent.start` 新错误码缺文案（GUI 重构线 P2）。
-- `contract-gap` / `contract-mock/serve`：已由 #579 修，dev 上通过。
-- `dev-agent-journey` 1 条：mock start 现在接受无效组合；intg 已删除该测试（旧 Agent 页退役）。
-
-**2026-12-10 实测**：dev@`44321f0cc` 全量 GUI unit 244 files，3086 passed / 2 failed（`agents-declared-errors` 12 个错误码缺文案、`dev-agent-journey` 非法 start）。intg 已加 start 文案并删除 journey 测试；所以 GUI07 真正阻塞是 intg→dev，不是再等 P2/dev-agent-journey 归属。合并后复跑清零，再改 `gate.yml` 加 job。
-
-## 5. Stack 规则
-
-- 当前这组任务**不需要 native stack**：各 PR 文件不互相依赖，可并行合。
-- 只有后一个 PR 修改前一个 PR 新增/改动的文件时，才用 GitHub 原生 stack：底层从 `dev` 切，层 base 指向下一层分支；用 GitHub 网页 `Create stack` 链接（`gh 2.105.0` 没有 `--stack`）。
-- 不在开发中途临时加层；stack 规划先写进本文件或 PR 正文。
-- `intg/<line>` 是整条线的集成分支，不是我们的 PR base；本线不使用。
-
-## 6. Kanban
-
-项目 `gui-wiring`。卡按可演示结果拆，PR 按可独立验收拆；一张卡可关联多条 PR。
-
-| 卡 | UUID | 当前状态 |
-|---|---|---|
-| GUI00 队列与槽位 | `e0a1f11a-e99e-456e-802e-ddbce9c278ee` | todo（队列规则卡） |
-| GUI01 验收基线 | `424a0e2c-8cac-452c-8960-f749f0456fe9` | done |
-| GUI02 1:1 会话 | `604d3f43-358c-49df-a012-80c1e0b38e9b` | done |
-| GUI03 feed/通知 | `7a03db7f-0304-492f-b7ec-88f0cd9a551d` | done；#585 已合并 |
-| GUI04 ACC/declared-only | `c21ccbde-b96b-416f-87b9-b03478457956` | doing；04a #580 已合并，04b 现在 dev 可做 |
-| GUI05 wheel 冒烟 | `8c9f42b5-8ee3-4803-b0c2-86d59e11bce4` | done |
-| GUI06 legacy 方法 | `f0e59e6d-9891-4e41-84cd-f09c0379a42f` | 审计完成；删除转 #589/t2k2，本线不再开 |
-| GUI07 GUI unit CI | `4d98e84a-cc8a-4124-b1c2-c9e5f6bf4c04` | todo；#569 已合并，下一步复跑 |
-
-## 7. 当前进度
-
-| PR | 状态 | 按流程缺什么 |
-|---|---|---|
-| #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b` | 已回填 merge SHA；PR 留言/CI/评审均已记录 |
-| #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` | 已回填 merge SHA |
-| #552 | **MERGED** `a995cddc1152255bf9706ed851dc509d51f45a27` | 已回填 merge SHA |
-| #554 | **MERGED** `72ef75b824970faa6560898582cf40622a663a31` | 审计记录；删除转 #589 |
-| #579 | **MERGED** `7615e9ab31bd03ede30a2bc6caaa46771d7bcd4a` | 已回填 merge SHA |
-| #580 | **MERGED** `7b9fcb908656c2617e0baa8db8403354db554b0d` | 04a 完成；04b 现在 dev 可做 |
-| #585 | **MERGED** `4f241cf88e51abb24c5c2ca53833cd68dbb98818` | TST-4 完成，已随 #569 进 dev |
-| #589 | OPEN，t2k2 | 外部删除线；本线不重复 |
-| #536 | 本 WIP doc，Draft；static 过，pytest 部分 pending | 本文更新；owner review |
-
-## 8. 完成定义
-
-- 当前 8–10 个 dev PR 全部按流程合并；GUI unit CI 绿。
-- GUI03/GUI04b 在 Allen 定 base/归属后有明确结论；不属于本线的 GUI08/GUI09 不进入本线完成定义。
-- 安装 wheel 的 `mobe gui` 在真实 daemon 上跑通登录、组织、Agent、会话。
-- 每个合并 PR 的 merge SHA、Kanban、WIP doc 已回填。
-
-
-## 9. 下一批 PR / 验证（2026-12-10 盘点）
-
-| 顺序 | 动作 | base | 前置 | 说明 |
-|---|---|---|---|---|
-| 1 | #580 ACC 04a | dev | 无 | **MERGED** `7b9fcb908656c2617e0baa8db8403354db554b0d` |
-| 2 | TST-4 feed locator 修复 | `intg/gui-rework` | 无 | **MERGED** `4f241cf88e51abb24c5c2ca53833cd68dbb98818` |
-| 3 | WIR-4 删除 | #589 | 已转 t2k2 | 本线不再开删除 PR；只记录 |
-| 4 | GUI07 GUI unit CI | dev | #569 已合并 | 复跑 GUI unit 清零后改 `gate.yml` |
-| 5 | GUI04b / WIR-3 | dev | #569 已合并 | 在 dev 跑 ACC-6 / declared-only 页面验收 |
-
-- 04b：页面已随 #569 进 dev；直接在 dev 做 ACC-6 / declared-only 验收。
-- ACC：最终验收在 dev head 重跑；不再需要 intg base。
-
-
-## 10. 删除任务拆解（2026-12-10 owner 决定）
-
-2026-12-10 14:22 owner 决定：删除工作已转给 powerstation 退役删除线 t2k2，草稿 PR #589；**本线不再另开删除 PR**。D1+D2+D3=10 由 #589 第一批执行；D4=4 排第二批；D5/D6 当前保留/记录。
-
-本节保留为记录；不要把“本线未开 PR”误记为“删除未执行”。
-
-| ID | 任务 | 范围 | 状态 | 前置 |
-|---|---|---|---|---|
-| D1 | 旧 GUI-only 删除 | 4 个：`agent.provider.auth.list`、`message.history`、`agent.secret.provider-configure`、`agent.secret.provider-test` | **转 #589** | t2k2 第一批 |
-| D2 | `org.execute` alias 删除 | 1 个 | **转 #589** | t2k2 第一批 |
-| D3 | `onboarding.firstRun.*` 删除 | 5 个：begin/bind/cancel/confirm/skip；连 daemon handler | **转 #589** | t2k2 第一批 |
-| D4 | CLI provider-key 退役 | `agent.provider.allow/revoke/status` + `agent.secret.provider-write` | **转 t2k2 第二批** | provider-magpie 迁移 |
-| D5 | 结构原语/冗余盘点 | 10 个 `orgfs.*` + `adapter.status`、`progress.list` | 记录，当前不删；版本稳定后盘点 | 有 CLI/MCP/OrgFS/worker 消费者；本次无删除授权 |
-| D6 | 60 个 IPC-only 盘点 | 见单独盘点文档 | **保留，不纳入 WIR-4**；清单仅记录 | CLI/daemon/运维入口，无删除理由 |
-
-明确保留、不删：`agent.secret.provider-write`（CLI）、`onboarding.initialize` / `onboarding.device.ensure`（bootstrap）。
-
-完整名单与逐项说明见同目录 [05-retirement-inventory.md](05-retirement-inventory.md)。
-
-
-## 11. 2026-12-10 14:22 状态同步
-
-- `#569`（intg→dev）**MERGED** `4b66b90d70ba2944ddd7ad05e8f8ec17617b5534`。
-- `#547` **MERGED** `2b36943de1819c107f36718fc43943c0f0ffb53b`；`#575` **MERGED** `ca8bef5860f7dc29fadb1281c4419e4eaef9eb9f`。
-- `#585` TST-4 **MERGED** `4f241cf88e51abb24c5c2ca53833cd68dbb98818`，已随 #569 进 dev。
-- 删除工作转 t2k2：**#589** `refactor(request): retire ten legacy request methods`，OPEN，第一批 10 个；本线只记录，不再开删除 PR。第二批旧凭据方法也已批准，排在 #589 后。
-- `#554` 审计文档合入时用的是追加评论前的版本；第 7 节“已决”和 2.1 节“真实缺口”状态未进去；#589 会一并更新。
-- 0.5.5.6 stable：发布线在预演；复用 nightly 构建文件；PyPI 走到审批步骤后需要 owner 在 GitHub 点批准。
-- 其他并行：jjkysy 手上是 `#586`（登录引导）、`#578`（终端查看器上限）、`#347`/`#350`（模型绑定）；不属于本 WIP 的 GUI 接线队列。
-- GUI 接线下一步：GUI07（GUI unit 进 CI）、GUI04b/WIR-3（declared-only 页面验收）。
-
-
-## 12. 新 dev 验证（2026-12-10）
-
-dev head：`11658150d`。契约：**163 HTTP / 223 methods**（#569 的 160/220 + #547 的 3 个 org request 方法）。
-
-| 项 | 结果 | 证据/说明 |
-|---|---|---|
-| GUI unit | **PASS** | `npm --prefix gui test`：229 files，3035 passed，13 skipped，0 failed |
-| TST-4 feed/通知 | **PASS** | `feed-mock.acceptance.mjs`：desktop 1440、phone 390；20 张截图 `/tmp/tst4-dev-evidence` |
-| ACC-2 组织 | **PASS** | `/tmp/acc2.json` |
-| ACC-3 Agent 创建/恢复 | **PASS** | `/tmp/acc3.json` |
-| ACC-4 1:1/群聊 | **PASS** | `/tmp/acc4.json` |
-| ACC-5 设备/平台 | **PASS** | `/tmp/acc5.json`；真实 Magpie 仍未联调 |
-| ACC-1 登录 | **BLOCKED** | 真实 OIDC/BetterAuth 隔离环境 |
-| ACC-6 declared-only | **未完成** | 04b 还没做；#580 矩阵仍把 ACC-6 写成 BLOCKED（理由“dev 没页面”已过期） |
-| Wheel 新 GUI 冒烟 | **UNKNOWN** | #552 的脚本已在 dev，但新 GUI 没有重新构建 wheel 实跑 |
-
-补充：
-
-- #589 的 base 是 `ca8bef586`（#547 之前），body 仍按 160/220→150/210；当前 dev 是 163/223，合并后应重新生成并核对为 153/213。已转 t2k2，本线只记录。
-- GUI07 的测试前置已满足（GUI unit 0 failed）；下一步只改 `gate.yml` 加 job。
-- 04b 需要在 dev 上逐页验证 declared-only 入口不可用；ACC-6 矩阵也要改成 dev 可执行。
+1. 用本人的 agent 身份在 Kanban 取卡，从最新 dev 建短分支。最多三个在途 PR。
+2. 推送后立即开 Draft，关联本卡的实际 PR。正文写 Submitted-by、动机、范围、验证、未测、Skill-Impact，涉及契约时写 Contract-Impact。
+3. 立即交 cc-mobe-gui-review 按完整 head 独审；改 head 后重审。同一 SHA 的独审和 CI 均通过，留言“可以合并”，列 base、评审 SHA、CI、范围和缺口，再转 Ready。
+4. Ready、留言及看板/WIP 回填完成后释放槽位。GitHub 的正式批准由有资格的账号给出，owner 合并。合并后补 merge SHA、测试证据和卡状态。
+5. #536 持续更新这张表与验收结论。发布线据 GUI13 的证据决定候选包能否签收。此前对 #436 发布文档、产品实现和部署的分工继续适用。
