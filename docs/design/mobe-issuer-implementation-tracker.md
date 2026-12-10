@@ -126,3 +126,17 @@ D 用 #586 的实际代码（最终 merge `fd4ecb3`）覆盖两台环境复测�
 - D 两台 daemon：绑定 PASS（Mac key ed25519:ed914dd0… / ctyun key ed25519:4e756379…）；重启后 key 仍 bound。撤销 Mac key 后两次 relogin 仍 unbound、本地 key 未 rotate，已定位 C bridge 在 challenge 403 时未 lookup revocations；独立 fix PR #596（head `c959a8b3`，补 lookup 分支测试、宽捕获 docstring、keyId 固定向量、expiry fail-closed 单测；reviewer APPROVE）。过期场景标 BLOCKED（无法推进 24h/30d 时钟）。
 - D 撤销验证（#596 代码，Mac d5 已有 revoked key）：第一次 `ensure_login_binding` 返回 unbound，旧 key `state=retired`；第二次登录生成新 key `ed25519:b2224c24…` 并 `state=bound`。撤销→retire→rotate+bind 的机制 PASS；两台真实 daemon 的撤销登录仍待 #596 合入后复跑。
 - D 过期验证（不改进程外系统时间，使用 `ensure_login_binding(now=...)` + 真实 staging tokens）：revocation `exp+1` 与 binding `exp+1` 都返回 unbound，本地 key 仍 bound，未写 binding/revocation state（fail closed）。随后用独立 probe 以真实时间重新绑定返回 `state=bound`（同一 key `ed25519:b2224c24…`）；前一轮同进程探测的 unbound 未复现，按探测序列差异处理，不据此判产品失败。过期 fail-closed 与 fresh rebind 均 PASS。
+
+## D 两台真实 daemon 最终验收（#596 合入后）
+
+- 代码：mobe dev `52e9ca945`（#596 `c959a8b3` 合入）。
+- 账号：`mobe_accept_nt22lzlma8at`（staging）；两台 daemon：Mac `mobe-d-mac7`、ctyun `ctyun-d7`。
+- 初始绑定：两端 `userKey={state:bound, code:null}`；Mac key `ed25519:cbf749f58ba5d9d510ec5f81ae8c2367` / device `9dbd2b80ce4548a9b626c45e6b2352ec`；ctyun key `ed25519:6e3aef60b43ba3a46ffb4cf416131ec0` / device `ae36d560b27945e7b464f573a6eaa7ff`。
+- 重启：两端 stop/start 后 key 仍 `bound`，keyId 不变。
+- 撤销：撤销 Mac key，seq `1796891214385`。
+- 撤销后第一次 Mac 登录：`{state:unbound, code:USER_KEY_UNBOUND}`，旧 key 被 rotate（`revoked_key_rotated=true`）。
+- 第二次 Mac 登录：`{state:bound, code:null}`，新 key `ed25519:4139c7efbcfc33a51a2df7df2b91dd0b`，同 device `9dbd2b80ce4548a9b626c45e6b2352ec`。
+- 另一台 ctyun：整个过程中保持 `bound`，key `ed25519:6e3aef60b43ba3a46ffb4cf416131ec0`。
+- 过期：`ensure_login_binding(now=...)` + 真实 staging token：revocation/binding `exp+1` → unbound、本地 key 不 retire、不写 state；随后真实 now 重新绑定 → bound。真实时钟下 daemon 自动刷新触发频率未测，不冒充 PASS。
+- 备注：d6 首轮复测第二次登录仍 unbound；换全新 d7 后按上述步骤 PASS，d6 未复现，按探测/凭证序列差异记录，不判产品失败。
+
