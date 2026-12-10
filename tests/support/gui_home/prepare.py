@@ -47,6 +47,7 @@ from mobe.core.app.onboarding.operations import OperationService, journal
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 from mobe.identity import (
     DeviceRecord,
+    HomeBinding,
     device_key_path,
     device_record_path,
     settings_path,
@@ -297,6 +298,10 @@ def prepare_ready_home(
         issuer=issuer,
         user_id=resolved_user_id,
         username=owner_value,
+        home_account=(
+            HomeBinding(issuer=issuer, user_id=resolved_user_id, owner=owner_value)
+            if user_id is not None else None
+        ),
         environ={},
         mobe_home=resolved_home,
     )

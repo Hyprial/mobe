@@ -221,10 +221,10 @@ it('reads history only after selecting the target with a confirmed conversation'
   const controller = new ConnectedChatController({
     targets: async () => [row(TARGET), row(OTHER)],
     query: async view => view === 'inbox'
-      ? [{ messageId: 'message-1', conversationId: CONVERSATION, from: 'user:owner', to: TARGET, createdAtMs: 1 }]
+      ? [{ messageId: 'message-1', conversationId: CONVERSATION, from: 'user:u.ou_5d1390ae787a065f6a90aff1296757d6', to: TARGET, createdAtMs: 1 }]
       : [],
     conversations: listing([CONVERSATION, TARGET]),
-    history: async id => { historyCalls.push(id); return { entries: [ENTRY], nextCursor: null }; },
+    history: async id => { historyCalls.push(id); return { entries: [{ ...ENTRY, from: 'user:u.ou_5d1390ae787a065f6a90aff1296757d6' }], nextCursor: null }; },
     identity: 'user:owner',
   });
   await controller.start();

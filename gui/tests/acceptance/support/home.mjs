@@ -140,6 +140,7 @@ export async function prepareDaemonHome(root) {
       '--home', join(root, 'home'),
       '--state-dir', join(root, 'state'),
       '--owner', OWNER,
+      '--user-id', pairedUserId(OWNER),
       '--json',
     ],
     { cwd: REPO_ROOT, env: cleanEnvironment(root) },
