@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-import json
-import os
 from pathlib import Path
 import socket
 import subprocess
@@ -23,119 +21,108 @@ from mobe.cli.commands.common.support import (
     DAEMON_START_HARD_CAP_SECONDS,
     JsonObject,
 )
-from mobe.cli.commands.socialware.commands import _require_installed_commit
 
-PENDING_RESTART_FILE = "autoupdate-pending-restart.json"
+def _updates():
+    from mobe.daemon import updates
+
+    return updates
 
 
 def _pending_restart_path() -> Path:
     services = get_services()
-    return services._state_dir() / PENDING_RESTART_FILE
+    return services._state_dir() / _updates().pending.PENDING_RESTART_FILE
 
 
 def _read_pending_restart() -> JsonObject | None:
     try:
-        value = json.loads(_pending_restart_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return _updates().pending.read_pending_restart(get_services()._state_dir())
+    except OSError:
         return None
-    return value if isinstance(value, dict) else None
 
 
 def _write_pending_restart(record: JsonObject) -> None:
-    path = _pending_restart_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    _updates().pending.write_pending_restart(get_services()._state_dir(), record)
 
 
-def _clear_pending_restart() -> None:
-    try:
-        _pending_restart_path().unlink()
-    except FileNotFoundError:
-        pass
+def _clear_pending_restart(expected: JsonObject) -> None:
+    _updates().pending.clear_pending_restart(get_services()._state_dir(), expected)
 
 
+def _running_target_matches(pending: JsonObject, running: JsonObject) -> bool:
+    return _updates().pending.running_target_matches(pending, running)
 
-def _install_locked_requirement(
+
+def _install_channel_wheel(
     *,
-    url: str,
-    requirement: str,
-    resolution: Any,
+    uv: str,
+    wheel: Any,
     resolved: JsonObject,
-    resolved_suffix: str,
 ) -> tuple[subprocess.CompletedProcess[str], Any]:
-    """Install one resolved commit using only constraints exported from its lock."""
+    """Download, verify and install the track's wheel, then rewrite the receipt."""
     services = get_services()
 
-    from mobe.daemon import updates
-
+    updates = _updates()
+    suffix = f"track={wheel.track} wheel={wheel.name}"
     with tempfile.TemporaryDirectory(prefix="mobe-upgrade-") as raw:
-        constraints = Path(raw) / "constraints.txt"
         try:
-            updates.export_locked_constraints(url, resolution.commit, constraints)
+            path = updates.download_wheel(wheel, Path(raw))
         except updates.UpdateProbeError as error:
             raise services.CliError("UPGRADE_CHECK_FAILED", str(error), resolved) from error
         try:
             completed = subprocess.run(
                 [
-                    "uv",
+                    uv,
                     "tool",
                     "install",
                     "--force",
                     "--compile-bytecode",
-                    # Keep this process's import paths valid after uv replaces
-                    # the tool environment. Changing Python is a separate action.
                     "--python",
                     sys.executable,
-                    "--constraints",
-                    str(constraints),
-                    requirement,
+                    str(path),
                 ],
                 text=True,
                 capture_output=True,
                 check=False,
-                env=updates.git_env(),
                 timeout=updates.UV_INSTALL_TIMEOUT,
             )
         except subprocess.TimeoutExpired as error:
             raise services.CliError(
                 "UPGRADE_FAILED",
-                f"uv tool install timed out after {updates.UV_INSTALL_TIMEOUT:g}s; "
-                f"{resolved_suffix}",
+                f"uv tool install timed out after {updates.UV_INSTALL_TIMEOUT:g}s; {suffix}",
                 resolved,
             ) from error
         except OSError as error:
             raise services.CliError(
-                "UPGRADE_FAILED",
-                f"cannot run uv: {error}; {resolved_suffix}",
-                resolved,
+                "UPGRADE_FAILED", f"cannot run uv: {error}; {suffix}", resolved
             ) from error
-        if completed.returncode != 0:
-            detail = (
-                completed.stderr.strip()
-                or completed.stdout.strip()
-                or "uv tool install failed"
-            )
-            raise services.CliError(
-                "UPGRADE_FAILED", f"{detail}; {resolved_suffix}", resolved
-            )
-        installed = updates.read_installation()
-        _require_installed_commit(installed, resolution, resolved, resolved_suffix)
-        try:
-            updates.write_lock_receipt(
-                services._mobe_home(),
-                source=url,
-                commit=resolution.commit,
-                constraints=constraints,
-            )
-        except OSError as error:
-            raise services.CliError(
-                "UPGRADE_REPORT_FAILED",
-                f"installed the resolved commit but could not save its lock receipt: {error}",
-                resolved,
-            ) from error
+    if completed.returncode != 0:
+        detail = (
+            completed.stderr.strip() or completed.stdout.strip() or "uv tool install failed"
+        )
+        raise services.CliError("UPGRADE_FAILED", f"{detail}; {suffix}", resolved)
+    installed = updates.read_installation()
+    if installed.version != wheel.version:
+        raise services.CliError(
+            "UPGRADE_VERSION_MISMATCH",
+            f"uv installed {installed.version} but the track offered {wheel.version}; "
+            f"not restarting onto it. {suffix}",
+            {**resolved, "installedVersion": installed.version},
+        )
+    try:
+        updates.write_install_receipt(
+            track=wheel.track,
+            wheel_asset_name=wheel.name,
+            wheel_sha256=wheel.sha256,
+            installed_version=wheel.version,
+        )
+    except OSError as error:
+        raise services.CliError(
+            "UPGRADE_REPORT_FAILED",
+            f"installed {wheel.version} but could not rewrite the install receipt: {error}",
+            resolved,
+        ) from error
     return completed, installed
+
 
 def _verify_restart_verdict(
     launched: object,
@@ -334,7 +321,6 @@ def _restart_daemon_onto_install(
     *,
     before: JsonObject,
     installed_version: str,
-    resolution: Any,
     resolved: JsonObject,
     confirmation_via: str | None = None,
 ) -> JsonObject:
@@ -342,7 +328,6 @@ def _restart_daemon_onto_install(
 
     Shared by the upgrade path and ``mobe daemon upgrade apply`` (the
     person-confirmed restart of an upgrade that was installed without one).
-    ``resolution`` needs only ``tag`` and ``commit``.
     """
     from mobe.daemon import latest_start_failure, restart_failure_detail, start_failure_line
     services = get_services()
@@ -386,9 +371,22 @@ def _restart_daemon_onto_install(
         # may be broken. On 2026-08-31 this exact failure sat in the autoupdate
         # status for 56 minutes; what was missing was not the record, it was the
         # notice. Both halves, and this order.
-        summary = (
-            f"升级到 {resolution.tag} ({installed_version}) 已完成,但 daemon 重启失败"
+        manager_unavailable = restart_result.get("supervisionReason") in (
+            "manager-command-unavailable", "manager-command-failed",
         )
+        if manager_unavailable:
+            failure.update(wheelInstalled=True, upgradeCompleted=False, upgraded=False,
+                           restartRequired=True, restartHint="mobe daemon restart")
+            if confirmation_via is None:
+                try:
+                    _write_pending_restart({
+                        "track": resolved.get("track"), "version": installed_version,
+                        "wheel": resolved.get("resolvedWheel"), "sha256": resolved.get("resolvedSha256"),
+                        "before": before, "resolved": resolved, "installedAt": now.isoformat(),
+                    })
+                except OSError as pending_error:
+                    failure["pendingRecordError"] = str(pending_error)
+        summary = f"{installed_version} 已安装，但 daemon 重启失败"
         start_failure = (
             latest_start_failure(
                 services._state_dir() / "logs" / "daemon.jsonl",
@@ -441,15 +439,15 @@ def _restart_daemon_onto_install(
         failure["detail"] = detail
         raise services.CliError(
             "UPGRADE_RESTART_FAILED",
-            f"upgrade completed at {resolution.tag} ({installed_version}), "
-            f"but daemon restart failed: {error}",
+            f"wheel {installed_version} installed, but daemon restart failed: {error}"
+            + ("; restart pending: mobe daemon restart" if manager_unavailable else ""),
             failure,
         ) from error
 
     restart_result.update(
         {
             "restarted": True,
-            "reason": "resolved tag changed; running daemon restarted",
+            "reason": "installed wheel changed; running daemon restarted",
             "after": {
                 "pid": after_pid,
                 "epoch": launched.epoch,

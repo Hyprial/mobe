@@ -1,4 +1,4 @@
-"""Twice-daily latest-tag pull scheduling owned by the daemon.
+"""Twice-daily wheel channel scheduling owned by the daemon.
 
 The daemon owns the active 03:17/15:17 calendar and executes the hidden
 ``mobe daemon upgrade run`` path from a dedicated worker thread.  Legacy
@@ -495,9 +495,49 @@ def _require_legacy_unit_path(reported: Path | str | None, expected: Path) -> No
         )
 
 
-def write_last_run(state_dir: Path, record: Json) -> Path:
-    """Atomically persist the most recent timer run result."""
+def reconcile_serving_restart(state_dir: Path, running: Json) -> None:
+    """Settle the installed wheel only from the generation publishing its serving record."""
+    pending_path = state_dir / updates.pending.PENDING_RESTART_FILE
+    if not pending_path.is_file():
+        return
+    with updates.pending.restart_state_lock(state_dir):
+        pending = updates.pending.read_pending_restart(state_dir)
+        if pending is None or not updates.pending.running_target_matches(pending, running):
+            return
+        record = read_last_run(state_dir)
+        if (
+            record and record.get("ok") is True and record.get("restartRequired") is True
+            and record.get("resolvedVersion") == pending["version"]
+            and pending.get("sha256") and record.get("resolvedSha256") == pending["sha256"]
+        ):
+            restart = record.get("restart")
+            record["restart"] = {
+                **(restart if isinstance(restart, dict) else {}),
+                "restarted": True, "awaitingConfirmation": False, "after": running,
+                "reason": "new daemon is serving the installed version",
+            }
+            record.update(wheelInstalled=True, upgraded=True, restartRequired=False)
+            record["restartConfirmation"] = {
+                "via": "daemon startup", "newPid": running["pid"], "newEpoch": running["epoch"],
+                "restartedAt": datetime.now().astimezone().isoformat(),
+            }
+            _write_last_run(state_dir, record)
+        pending_path.unlink(missing_ok=True)
 
+
+def write_last_run(state_dir: Path, record: Json) -> Path:
+    """Do not let a late scheduler launch report overwrite restart confirmation."""
+    if "autoRestart" in record and record.get("restartRequired") is True:
+        with updates.pending.restart_state_lock(state_dir):
+            current = read_last_run(state_dir)
+            if (current and current.get("restartConfirmation") and current.get("at") == record.get("at")
+                    and current.get("resolvedSha256") == record.get("resolvedSha256")):
+                record = {**current, "autoRestart": record["autoRestart"]}
+            return _write_last_run(state_dir, record)
+    return _write_last_run(state_dir, record)
+
+
+def _write_last_run(state_dir: Path, record: Json) -> Path:
     directory = Path(state_dir)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = directory / LAST_RUN_FILENAME

@@ -225,11 +225,7 @@ from mobe.kernel.impl.facts.tier_vocab import (
     tier_for_model,
     TIERS,
 )
-from mobe.kernel.impl.facts.update_source import (
-    DEFAULT_GIT_URL,
-    FORGEJO_GIT_URL,
-    OFFICIAL_GIT_URL,
-)
+from mobe.kernel.impl.facts.update_source import FORGEJO_GIT_URL
 from mobe.kernel.impl.log.paging import LogPager, LogCursorInvalid
 from mobe.kernel.impl.log import (
     Logger,
@@ -497,7 +493,6 @@ __all__ = [
     "daemon_socket_absent",
     "daemon_socket_path",
     "DangerousArg",
-    "DEFAULT_GIT_URL",
     "default_mobe_home",
     "darwin_group_has_live_members",
     "DEFAULT_PEER_PORT",
@@ -653,7 +648,6 @@ __all__ = [
     "MessageClass",
     "migrate_pre_trajectory_logs",
     "MutationProvenance",
-    "OFFICIAL_GIT_URL",
     "ObserverHook",
     "ORGFS_CONTENT_PENDING",
     "OnboardingGatewayError",

@@ -2311,60 +2311,6 @@
       "params": [
         {
           "opts": [
-            "--tag"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Install this exact remote tag instead of the latest version tag.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--source"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": true,
-          "type": "str",
-          "help": "Use the official release, or a one-shot Forgejo test source.",
-          "nargs": 1,
-          "metavar": null,
-          "default": "official",
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--ref"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": true,
-          "type": "str",
-          "help": "One-shot Forgejo full commit or tag; requires --source forgejo.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
             "--force"
           ],
           "secondaryOpts": [],
@@ -2373,7 +2319,25 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Reinstall the resolved tag even when its commit is current.",
+          "help": "Reinstall the track's wheel even when it is the installed one.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--allow-downgrade"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Install the track's wheel even when it is older than the installed version.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -2391,7 +2355,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Install the tag but leave an existing daemon on its current code.",
+          "help": "Install the wheel but leave an existing daemon on its current code.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -2457,7 +2421,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.upgrade.autoupdate",
-      "help": "Restart the daemon onto the version the timer installed (your confirmation).\n\nThe timer installs new versions but never restarts on its own; this is the\nconfirmation.  Run it yourself or have any agent run it.  With nothing\npending it does nothing.",
+      "help": "Restart the daemon onto the version the timer installed.\n\nThe timer starts this by itself when no agent turn is open; run it yourself\nto restart now.  With nothing pending it does nothing.",
       "params": [
         {
           "opts": [
@@ -2487,7 +2451,7 @@
       "directHidden": true,
       "executable": true,
       "callbackModule": "mobe.cli.commands.upgrade.autoupdate",
-      "help": "Timer entry point: upgrade to the latest tag and record the last run.",
+      "help": "Timer entry point: upgrade from the track, record the run, restart when idle.",
       "params": [
         {
           "opts": [
@@ -4716,7 +4680,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.config.settings",
-      "help": "Set an operator switch in settings.json.\n\n``autoUpgrade`` (spec autoupdate-isolated-home r1) gates every automatic\nself-upgrade: the daemon scheduler and its ``autoupdate run`` child skip\nuntil this is explicitly ``true``.  The manual\n``mobe daemon upgrade`` is an operator's explicit act and stays ungated.\n\n``forwarding.mode`` is the durable forwarding switch: ``auto`` (the\ndefault) forwards through the sidecar on a sidecar-joined home, ``off``\ndisables it -- including any explicit or generated forwarding variables\n-- and ``on`` refuses to start the daemon without it.\n``MOBE_FORWARDING`` in the daemon's environment still wins.  It takes\neffect on the next daemon start.",
+      "help": "Set an operator switch in settings.json.\n\n``autoUpgrade`` gates the daemon's scheduled self-upgrade.  A script\ninstall (install.sh / install.ps1) upgrades automatically unless this is\nexplicitly ``false``; developer installs never do.  The manual\n``mobe daemon upgrade`` is an operator's explicit act and stays ungated.\n\n``updateTrack`` is the script install's track.  It is stored in the\ninstaller receipt (``$XDG_CONFIG_HOME/mobe/install.json``), not in\nsettings.json: it belongs to the installation, not to one home.\n\n``forwarding.mode`` is the durable forwarding switch: ``auto`` (the\ndefault) forwards through the sidecar on a sidecar-joined home, ``off``\ndisables it -- including any explicit or generated forwarding variables\n-- and ``on`` refuses to start the daemon without it.\n``MOBE_FORWARDING`` in the daemon's environment still wins.  It takes\neffect on the next daemon start.",
       "params": [
         {
           "opts": [
@@ -4728,7 +4692,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Config key (supported: autoUpgrade, lsRemoteTimeoutSeconds, forwarding.mode, org.fetchSource, dispatch.reminder, modelBinding.operationLimit).",
+          "help": "Config key (supported: autoUpgrade, updateTrack, forwarding.mode, org.fetchSource, dispatch.reminder, modelBinding.operationLimit).",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -4746,7 +4710,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "New value (autoUpgrade: true|false; lsRemoteTimeoutSeconds: positive seconds; forwarding.mode: off|auto|on; org.fetchSource: mesh|orgfs; dispatch.reminder: text, empty disables).",
+          "help": "New value (autoUpgrade: true|false; updateTrack: stable|nightly|internal; forwarding.mode: off|auto|on; org.fetchSource: mesh|orgfs; dispatch.reminder: text, empty disables).",
           "nargs": 1,
           "metavar": null,
           "default": null,

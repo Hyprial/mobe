@@ -1,182 +1,201 @@
-"""A moving tag can move backwards, and nothing about that reads as an error.
+"""A track can move backwards, and nothing about that reads as an error.
 
-`upgrade_available` used to answer one question: does the installed commit
-differ from the resolved one? On a *movable* track that is not enough. Withdraw
-a bad release, repoint the track at an earlier commit, and every machine on that
-track installs an older build -- emitting the same log line as a normal upgrade,
-because from the code's point of view it *is* one.
+Withdraw a bad release, repoint a track's manifest at an earlier wheel, and a
+check that only asks "is it different?" installs the older build on every
+machine on that track.  So the channel decision has a direction: an older
+public version is a downgrade, declined unless a person asks for it with
+``--allow-downgrade`` (also the path after ``mobe config set updateTrack
+stable`` from a newer nightly).
 
-⚠️ The interesting half of this file is not that rollbacks are refused. It is
-that **deliberate** downgrades still work. `mobe daemon upgrade --tag v0.4.1` is a person
-choosing to go back, and a "never downgrade" implementation would pass every
-rollback test in here while silently removing the one path whose entire purpose
-is to downgrade. That test is the control group, and without it the suite cannot
-tell a correct guard from a blanket refusal.
+The control group matters as much as the refusal: a deliberate downgrade must
+still install, or "never downgrade" would pass every rollback test here while
+removing the one lever a person has when a release turns out bad.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from mobe.cli.commands.upgrade import commands as upgrade_commands
+import pytest
 
-from mobe.core.app.updates import (
-    Installation,
-    RemoteResolution,
-    resolution_is_a_downgrade,
-    upgrade_available,
+import mobe.core.app.updates as updates
+from mobe.cli.commands.common.services import get_services as _cli_get_services
+from tests.shell.cli.installation.restart.support import _fake_upgrade
+from tests.support.upgrade_channel import (
+    channel_wheel,
+    fake_script_channel,
+    script_installation,
+    script_receipt,
 )
 
 
-
-def _installed(version: str | None, commit: str | None = "c_installed") -> Installation:
-    return Installation(
-        version=version,
-        commit=commit,
-        requested_revision="v0.4.2",
-        url="https://example.invalid/mobe.git",
+def _decide(
+    installed: str | None,
+    offered: str,
+    *,
+    receipt_sha: str | None = None,
+    offered_sha: str | None = None,
+    with_receipt: bool = True,
+) -> str:
+    installation = (
+        script_installation(installed)
+        if installed is not None
+        else updates.Installation(version=None, url=None)
     )
-
-
-def _remote(version: str | None, commit: str = "c_remote") -> RemoteResolution:
-    tag = f"v{version}" if version else "nightly"
-    return RemoteResolution(tag=tag, commit=commit, version=version)
-
-
-def test_a_rolled_back_track_is_not_an_upgrade() -> None:
-    """The case that had no name before.
-
-    Same shape as a normal upgrade -- commits differ -- and that is exactly why
-    it went through: nothing in the old check looked at *direction*.
-    """
-
-    assert upgrade_available(_installed("0.4.2"), _remote("0.4.1")) is False
-
-
-def test_a_rolled_back_track_is_refused_even_across_a_dev_version() -> None:
-    """`0.4.2.dev7` is newer than `0.4.1`, and the guard has to agree."""
-
-    assert upgrade_available(_installed("0.4.2.dev7"), _remote("0.4.1")) is False
-
-
-# ---------------------------------------------------------------------------
-# ⭐ The control group: the guard must not eat the escape hatch.
-# ---------------------------------------------------------------------------
-
-
-def test_an_operator_who_asks_for_an_older_tag_still_gets_it() -> None:
-    """Without this, "never downgrade" passes every other test in this file.
-
-    `--tag v0.4.1` is the documented escape hatch ("an explicit --tag is the
-    operator's escape hatch and always wins"). A guard that refuses it has not
-    made the machine safer; it has removed the one lever a person has when a
-    release turns out bad -- which is precisely the situation rollbacks exist
-    for.
-    """
-
-    assert (
-        upgrade_available(
-            _installed("0.4.2"), _remote("0.4.1"), operator_chose_the_tag=True
+    receipt = (
+        script_receipt(installed or "0", sha256=receipt_sha) if with_receipt else None
+    )
+    wheel = channel_wheel(offered)
+    if offered_sha is not None:
+        wheel = updates.ChannelWheel(
+            track=wheel.track, url=wheel.url, name=wheel.name, sha256=offered_sha,
+            version=wheel.version,
         )
-        is True
+    return updates.channel_decision(installation, receipt, wheel)
+
+
+def test_a_rolled_back_track_is_a_downgrade() -> None:
+    assert _decide("0.5.5.6", "0.5.5.5") == updates.DECISION_DOWNGRADE
+
+
+def test_a_rolled_back_track_is_a_downgrade_across_a_dev_version() -> None:
+    """``0.4.2.dev7`` is newer than ``0.4.1``, and the decision has to agree."""
+
+    assert _decide("0.4.2.dev7", "0.4.1") == updates.DECISION_DOWNGRADE
+
+
+def test_nightly_to_an_older_stable_is_a_downgrade() -> None:
+    """The local ``+g<sha>`` label is ignored; the public version decides."""
+
+    assert _decide("0.5.5.6+g940c665", "0.5.5.5") == updates.DECISION_DOWNGRADE
+
+
+def test_a_real_upgrade_is_an_upgrade() -> None:
+    assert _decide("0.5.5.5", "0.5.5.6") == updates.DECISION_UPGRADE
+    assert _decide("0.5.5.5", "0.5.5.6+g940c665") == updates.DECISION_UPGRADE
+
+
+def test_the_installed_digest_is_current_whatever_the_version_says() -> None:
+    """The manifest decides: the receipt's digest equal to the track's is current."""
+
+    assert (
+        _decide("0.5.5.6+g940c665", "0.5.5.6+g940c665", receipt_sha="e" * 64, offered_sha="e" * 64)
+        == updates.DECISION_CURRENT
     )
 
 
-def test_the_guard_is_on_by_default_so_a_forgetful_caller_keeps_it() -> None:
-    """Defaults decide what happens to code nobody re-read.
+def test_a_rebuilt_nightly_with_the_same_public_version_is_an_upgrade() -> None:
+    """Two nightlies of one X.Y.Z.N differ only by ``+g<sha>`` and digest."""
 
-    A new call site that omits the flag gets the guard. The other default would
-    lose the protection silently, and silently is how it would stay.
-    """
-
-    assert upgrade_available(_installed("0.4.2"), _remote("0.4.1")) is False
-
-
-# ---------------------------------------------------------------------------
-# Everything the guard must NOT change.
-# ---------------------------------------------------------------------------
-
-
-def test_a_real_upgrade_is_still_available() -> None:
-    assert upgrade_available(_installed("0.4.1"), _remote("0.4.2")) is True
-
-
-def test_same_version_different_commit_is_still_an_upgrade() -> None:
-    """The property the original docstring defends, kept intact.
-
-    A branch install or an untracked wheel can carry the same version string
-    over different code. That is not a downgrade, and the guard must not read
-    it as one.
-    """
-
-    assert upgrade_available(_installed("0.4.2"), _remote("0.4.2")) is True
-
-
-def test_the_exact_installed_commit_is_still_a_no_op() -> None:
     assert (
-        upgrade_available(_installed("0.4.2"), _remote("0.4.2", commit="c_installed"))
-        is False
+        _decide("0.5.5.6+g940c665", "0.5.5.6+gabcdef0", receipt_sha="e" * 64, offered_sha="f" * 64)
+        == updates.DECISION_UPGRADE
+    )
+    assert (
+        _decide("0.5.5.6+g940c665", "0.5.5.6+g940c665", receipt_sha="e" * 64, offered_sha="f" * 64)
+        == updates.DECISION_UPGRADE
     )
 
 
 def test_an_unreadable_version_does_not_become_a_refusal() -> None:
-    """"Cannot tell" must not turn into "refuse".
+    """"Cannot tell" must not turn into "refuse": a machine that stops
+    upgrading because it cannot parse its own version goes quiet unnoticed."""
 
-    A machine that stops upgrading because it could not parse its own version
-    would go quiet in the way that takes days to notice -- and the symptom
-    ("no upgrades happening") looks identical to "there is nothing to upgrade
-    to".
-    """
-
-    assert upgrade_available(_installed(None), _remote("0.4.1")) is True
-    assert upgrade_available(_installed("not-a-version"), _remote("0.4.1")) is True
-    assert upgrade_available(_installed("0.4.2"), _remote(None)) is True
+    assert _decide(None, "0.4.1", with_receipt=False) == updates.DECISION_UPGRADE
+    assert _decide("not-a-version", "0.4.1") == updates.DECISION_UPGRADE
+    assert _decide("0.4.2", "not-a-version") == updates.DECISION_UPGRADE
 
 
-def test_no_commit_evidence_still_reinstalls() -> None:
-    """Unchanged behaviour: without PEP 610 evidence, reinstall."""
-
-    assert upgrade_available(_installed("0.4.2", commit=None), _remote("0.4.2")) is True
+def test_no_receipt_digest_still_reinstalls_the_same_version() -> None:
+    assert _decide("0.4.2", "0.4.2", with_receipt=False) == updates.DECISION_UPGRADE
 
 
-# ---------------------------------------------------------------------------
-# A guard that leaves no trace cannot be seen to have worked.
-# ---------------------------------------------------------------------------
+@pytest.fixture
+def channel_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
+    return _fake_upgrade(monkeypatch, tmp_path)
 
 
-def test_the_predicate_itself_is_available_to_callers() -> None:
-    """The caller has to be able to say *why* it declined, not just that it did.
+def test_the_cli_declines_a_rolled_back_track_and_says_so(
+    monkeypatch: pytest.MonkeyPatch, channel_home: list[str]
+) -> None:
+    """A declined downgrade is its own outcome, never "already current"."""
 
-    `upgrade_available` returns a bool, and a bool cannot distinguish "already
-    there" from "refused to go backwards". Those are different events and the
-    second one is the interesting one.
-    """
+    channel = fake_script_channel(monkeypatch, before="0.4.2", after="0.4.2", offered="0.4.1")
 
-    assert resolution_is_a_downgrade(_installed("0.4.2"), _remote("0.4.1")) is True
-    assert resolution_is_a_downgrade(_installed("0.4.1"), _remote("0.4.2")) is False
-    assert resolution_is_a_downgrade(_installed(None), _remote("0.4.1")) is False
+    result = _cli_get_services()._perform_upgrade(force=False, restart=False)
+
+    assert result["ok"] is True
+    assert result["upgraded"] is False
+    assert result["declinedDowngrade"] is True
+    assert "refusing to move backwards" in result["reason"]
+    assert "--allow-downgrade" in result["reason"]
+    assert result["resolvedVersion"] == "0.4.1"
+    assert result["installedVersion"] == "0.4.2"
+    assert result["restartRequired"] is False
+    assert channel.downloads == []
+    assert channel.receipts_written == []
+    assert not any(event.startswith("shutdown") for event in channel_home)
 
 
-def test_the_cli_does_not_report_a_declined_downgrade_as_a_no_op() -> None:
-    """⚠️ The old sentence was not merely vague, it was false.
+def test_force_does_not_turn_into_a_downgrade(
+    monkeypatch: pytest.MonkeyPatch, channel_home: list[str]
+) -> None:
+    channel = fake_script_channel(monkeypatch, before="0.4.2", after="0.4.2", offered="0.4.1")
 
-    "already at the resolved tag's commit" says we are standing where the tag
-    points. When the track has rolled back we are *not* -- we declined to move
-    there. Someone reading that line would conclude nothing happened and there
-    was nothing to happen, which is exactly the state a rollback should not be
-    able to hide in.
+    result = _cli_get_services()._perform_upgrade(force=True, restart=False)
 
-    Checked structurally against the CLI source: the no-op branch must consult
-    the downgrade predicate and must carry a distinct marker.
-    """
+    assert result["declinedDowngrade"] is True
+    assert channel.downloads == []
 
-    source = Path(upgrade_commands.__file__).read_text("utf-8")
-    branch = source[source.index("def _perform_upgrade") :][:20000]
-    assert "resolution_is_a_downgrade(" in branch, (
-        "the no-op branch cannot tell a declined downgrade from a real no-op"
+
+def test_an_operator_who_allows_the_downgrade_still_gets_it(
+    monkeypatch: pytest.MonkeyPatch, channel_home: list[str]
+) -> None:
+    """The control group: without it, a blanket refusal passes this file."""
+
+    channel = fake_script_channel(monkeypatch, before="0.4.2", after="0.4.1")
+
+    result = _cli_get_services()._perform_upgrade(
+        force=False, allow_downgrade=True, restart=False
     )
-    assert "declinedDowngrade" in branch, (
-        "a guard that leaves no trace is indistinguishable from a rollback "
-        "that never happened"
+
+    assert result["upgraded"] is True
+    assert result["resolvedVersion"] == "0.4.1"
+    assert channel.downloads == [channel_wheel("0.4.1").name]
+    assert [entry["installed_version"] for entry in channel.receipts_written] == ["0.4.1"]
+    assert result["restartRequired"] is True
+
+
+def test_the_installed_wheel_is_a_no_op_without_a_download(
+    monkeypatch: pytest.MonkeyPatch, channel_home: list[str]
+) -> None:
+    channel = fake_script_channel(monkeypatch, before="0.4.2", after="0.4.2")
+    installed = script_receipt("0.4.2")
+    monkeypatch.setattr(
+        updates,
+        "resolve_channel_wheel",
+        lambda track, **_: updates.ChannelWheel(
+            track=track, url="https://dl.example.test/x", name=installed.wheel_asset_name,
+            sha256=installed.wheel_sha256, version="0.4.2",
+        ),
     )
-    assert "refusing to move backwards" in branch
+
+    result = _cli_get_services()._perform_upgrade(force=False, restart=False)
+
+    assert result["upgraded"] is False
+    assert "declinedDowngrade" not in result
+    assert result["reason"] == "already at the track's wheel"
+    assert channel.downloads == []
+
+
+def test_a_rebuilt_nightly_installs(
+    monkeypatch: pytest.MonkeyPatch, channel_home: list[str]
+) -> None:
+    channel = fake_script_channel(
+        monkeypatch, before="0.4.2+g940c665", after="0.4.2+gabcdef0"
+    )
+
+    result = _cli_get_services()._perform_upgrade(force=False, restart=False)
+
+    assert result["upgraded"] is True
+    assert channel.downloads == [channel_wheel("0.4.2+gabcdef0").name]

@@ -24,31 +24,28 @@ def _semantic_version(value: str) -> str:
 
 
 def _version_result() -> JsonObject:
-    """Local-only identity fields; remote tag probing lives in upgrade."""
-    services = get_services()
+    """Local-only identity fields; the channel is read only by upgrade and status."""
 
     from mobe import __version__
     from mobe.daemon import updates
 
     installation = updates.read_installation()
+    receipt = updates.read_install_receipt()
+    kind = updates.installation_kind(installation, receipt)
     installed = installation.version or __version__
     local = _semantic_version(installed)
-    update_source = updates.installation_git_url(installation)
-    result: JsonObject = {
+    track = receipt.track if kind == updates.INSTALL_KIND_SCRIPT and receipt else None
+    update_source = updates.track_url(track) if track else updates.channel_base()
+    return {
         "ok": True,
         "packageVersion": installed,
         "localVersion": local,
         "registry": update_source,
         "persistentUpdateSource": update_source,
         "installOrigin": updates.installation_origin(installation),
-        "dependencyLock": updates.dependency_lock_report(
-            services._mobe_home(), installation
-        ),
+        "installKind": kind,
+        "track": track,
     }
-    warning = updates.retired_track_warning(services._mobe_home())
-    if warning is not None:
-        result["warning"] = warning
-    return result
 
 
 @app.command("help")

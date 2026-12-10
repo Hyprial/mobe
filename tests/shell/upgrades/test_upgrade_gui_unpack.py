@@ -11,7 +11,6 @@ from typer.testing import CliRunner
 from mobe.gui import apps as gui_apps
 from tests.shell.cli.installation.restart.support import (
     _fake_upgrade,
-    _locked_constraints as _locked_constraints,
 )
 from mobe.cli.commands.common.root import app as _cli_root_app
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)

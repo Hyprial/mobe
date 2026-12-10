@@ -45,8 +45,8 @@ def test_committed_surface_is_the_true_root_profile_projection(
     assert data["root"] == {
         "module": "mobe.cli.commands.upgrade.commands",
         "function": "_perform_upgrade",
-        "swapCall": "_install_locked_requirement",
-        "continuationLine": 327,
+        "swapCall": "_install_channel_wheel",
+        "continuationLine": 249,
     }
     assert len(functions) == len(set(functions)) == data["functionCount"]
     assert len(modules) == len(set(modules)) == data["moduleCount"]
@@ -380,4 +380,4 @@ def test_stale_old_package_runs_restart_marker_and_real_renderer(
 
     assert payload["markerWritten"] is True
     assert payload["failed"] is True
-    assert '"resolvedTag":"v0.4.0.dev2"' in payload["rendered"]
+    assert '"resolvedVersion":"0.4.0.dev2"' in payload["rendered"]

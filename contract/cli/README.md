@@ -320,12 +320,30 @@ changes what it writes. A Windows host already wrote these paths and the pattern
 now admits them; a POSIX host still writes `/...`. A consumer that validates
 with the old pattern refuses only records it already refused.
 
-## Package index upgrades
+## Installation upgrades
 
-For a PyPI installation, `mobe daemon upgrade` prints `uv tool upgrade mobe`
-and exits successfully, including before `mobe init`. Its JSON result has
-`ok: true`, `upgraded: false`, `skipped: true` and that command as
-`skipReason`. An enabled daemon timer records the same guidance in its last
-run and leaves installation and restart to the user. The active distribution's
-packaging metadata determines ownership. The per-user `install.json` receipt
-can describe an earlier installation.
+`mobe daemon upgrade` upgrades a script installation from the track recorded in
+`install.json`. The active distribution must identify a local wheel with the
+receipt's filename and installed version. A SHA-256 digest in the distribution's
+archive metadata must also match the receipt. `mobe config set updateTrack`
+changes the track for the installation.
+
+For a developer installation the command exits successfully, including before
+`mobe init`. The JSON result includes `ok: true`, `upgraded: false`,
+`skipped: true`, `installKind` and a human-readable `skipReason`. For package
+index installs the hint includes `uv tool upgrade mobe`.
+
+`mobe daemon upgrade status --json` reports `installKind` (`script`,
+`developer-index`, `developer-vcs` or `developer-local`), `track`,
+`currentVersion`, `availableVersion`, `autoUpgradeEnabled`, `pendingRestart`
+and `pendingRestartState`. Developer installs have null track and available
+version. For a script install, a manifest lookup failure leaves `availableVersion`
+null and supplies `availableError`. An available wheel adds `availableDecision`
+(`current`, `upgrade` or `downgrade`). A pending restart has state `waiting`,
+`applied` or `unverified`. An absent pending record has null state. A waiting or unverified restart sets
+`restartRequired: true` and `restartHint: "mobe daemon restart"`; otherwise
+these fields are false and null. A scheduled run that installed a wheel but
+has not activated it records `lastRun.wheelInstalled: true` and
+`lastRun.upgraded: false`. On startup, the daemon reconciles the pending record against its own serving generation and full package version (including the local build suffix). A match clears the marker and sets `upgraded: true, restartRequired: false` on the corresponding run. A new PID by itself or a matching CLI version does not confirm activation.
+If the service manager cannot run, installation is not undone and no
+unsupervised restart is attempted.

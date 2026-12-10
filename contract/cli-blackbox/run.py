@@ -345,7 +345,8 @@ def build_checks(runner: Runner, include_live: bool) -> list[Check]:
         update_keys = (
             "persistentUpdateSource",
             "installOrigin",
-            "dependencyLock",
+            "installKind",
+            "track",
         )
         if any(key in value for key in update_keys):
             require_keys(value, *update_keys)
@@ -359,10 +360,17 @@ def build_checks(runner: Runner, include_live: bool) -> list[Check]:
                 "installOrigin must be a string or null",
             )
             require(
-                isinstance(value["dependencyLock"], dict)
-                and value["dependencyLock"].get("status")
-                in {"match", "mismatch", "unknown"},
-                "dependencyLock must report match, mismatch, or unknown",
+                value["installKind"]
+                in {"script", "developer-index", "developer-vcs", "developer-local"},
+                "installKind must be script or a developer install kind",
+            )
+            require(
+                value["track"] in {None, "stable", "nightly", "internal"},
+                "track must be a release track or null",
+            )
+            require(
+                "dependencyLock" not in value,
+                "dependencyLock was removed with the git upgrade path",
             )
 
     checks.append(("version JSON schema", version_contract))
@@ -418,9 +426,28 @@ def build_checks(runner: Runner, include_live: bool) -> list[Check]:
         require(isinstance(value.get("loaded"), bool), "daemon upgrade status.loaded must be boolean")
         require(
             isinstance(value.get("autoUpgradeEnabled"), bool),
-            "daemon upgrade status.autoUpgradeEnabled must be boolean (spec r1: "
-            "automatic upgrades default OFF; the switch reads here)",
+            "daemon upgrade status.autoUpgradeEnabled must be boolean (on by default "
+            "for script installs, always off for developer installs)",
         )
+        kind = value.get("installKind")
+        require(kind in {"script", "developer-index", "developer-vcs", "developer-local"},
+                "upgrade status must identify the installation")
+        for key in ("currentVersion", "availableVersion"):
+            require(key in value and (value[key] is None or isinstance(value[key], str)),
+                    f"upgrade status.{key} must be present and either a string or null")
+        require("pendingRestart" in value and "pendingRestartState" in value,
+                "upgrade status must report pending restart and its state")
+        required = value["pendingRestartState"] in {"waiting", "unverified"}
+        require(value.get("restartRequired") is required and "restartHint" in value
+                and value["restartHint"] == ("mobe daemon restart" if required else None),
+                "upgrade status must distinguish installed wheels from a completed restart")
+        if kind == "script":
+            require(value.get("track") in {"stable", "nightly", "internal"},
+                    "a script install must report its track")
+        else:
+            require("track" in value and value["track"] is None and value["availableVersion"] is None
+                    and value["autoUpgradeEnabled"] is False,
+                    "developer installs must report no track, no offered version and a disabled timer")
         schedule = value.get("schedule")
         require(
             isinstance(schedule, list) and len(schedule) == 2,

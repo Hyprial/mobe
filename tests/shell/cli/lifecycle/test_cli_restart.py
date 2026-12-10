@@ -243,27 +243,27 @@ def test_restart_starts_when_daemon_is_not_running(
     assert events == [f"launch:{_cli_owner_1.DAEMON_START_HARD_CAP_SECONDS:g}"]
 
 
+_PENDING_ON_TARGET = {
+    "track": "nightly",
+    "version": "0.4.5.dev1",
+    "before": {"pid": 4101, "epoch": "old-epoch", "version": "0.4.5.dev0"},
+}
+_AWAITING = {
+    "ok": True,
+    "restartRequired": True,
+    "restart": {
+        "awaitingConfirmation": True,
+        "reason": "restart waits for confirmation",
+    },
+}
+
+
 def test_restart_confirms_pending_autoupdate_and_annotates_last_run(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _fake_restart(monkeypatch, tmp_path)
-    pending = {
-        "tag": "v0.4.5.dev1",
-        "commit": "d" * 40,
-        "before": {"pid": 4101, "version": "0.4.5.dev0"},
-    }
-    _cli_owner_2._write_pending_restart(pending)
-    write_last_run(
-        tmp_path / "state",
-        {
-            "ok": True,
-            "restartRequired": True,
-            "restart": {
-                "awaitingConfirmation": True,
-                "reason": "restart waits for confirmation",
-            },
-        },
-    )
+    _cli_owner_2._write_pending_restart(_PENDING_ON_TARGET)
+    write_last_run(tmp_path / "state", _AWAITING)
 
     result = CliRunner().invoke(_cli_root_app, ["daemon", "restart", "--yes", "--json"])
 
@@ -273,11 +273,63 @@ def test_restart_confirms_pending_autoupdate_and_annotates_last_run(
     assert record is not None
     assert record["restartRequired"] is False
     assert record["restart"]["awaitingConfirmation"] is False
+    assert record["restart"]["after"]["version"] == "0.4.5.dev1"
     confirmation = record["restartConfirmation"]
     assert confirmation["via"] == "mobe daemon restart"
     assert confirmation["newPid"] == 4202
     assert confirmation["newEpoch"] == "new-epoch"
     assert isinstance(confirmation["restartedAt"], str)
+
+
+@pytest.mark.parametrize(
+    "pending",
+    [
+        {**_PENDING_ON_TARGET, "version": "0.4.6"},
+        {k: v for k, v in _PENDING_ON_TARGET.items() if k != "version"},
+        {**_PENDING_ON_TARGET, "before": {**_PENDING_ON_TARGET["before"], "epoch": "new-epoch"}},
+    ],
+    ids=["new-pid-on-other-version", "record-without-target", "same-epoch"],
+)
+def test_restart_keeps_the_pending_autoupdate_unless_the_target_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pending: dict[str, Any]
+) -> None:
+    """A fresh pid alone does not prove the installed version is running."""
+
+    _fake_restart(monkeypatch, tmp_path)
+    _cli_owner_2._write_pending_restart(pending)
+    write_last_run(tmp_path / "state", _AWAITING)
+
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "restart", "--yes", "--json"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["after"]["pid"] == 4202
+    assert "restartConfirmation" not in payload
+    assert payload["pendingRestart"] == pending
+    assert _cli_owner_2._read_pending_restart() == pending
+    assert read_last_run(tmp_path / "state") == _AWAITING
+
+
+def test_restart_keeps_the_pending_autoupdate_when_the_new_daemon_hides_its_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fake_restart(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        _cli_get_services(),
+        "_launch_daemon_process",
+        lambda *, ready_timeout, autoinstall=True: DaemonLaunchResult.launched(
+            {key: value for key, value in AFTER.items() if key != "version"}
+        ),
+    )
+    _cli_owner_2._write_pending_restart(_PENDING_ON_TARGET)
+    write_last_run(tmp_path / "state", _AWAITING)
+
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "restart", "--yes", "--json"])
+
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["code"] == "INVALID_RESPONSE"
+    assert _cli_owner_2._read_pending_restart() == _PENDING_ON_TARGET
+    assert read_last_run(tmp_path / "state") == _AWAITING
 
 
 def test_restart_survivor_writes_the_marker_and_sends_nothing(

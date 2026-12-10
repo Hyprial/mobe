@@ -205,9 +205,9 @@
 | KP-240 | 无限重试预算测试在固定时间窗内可能只观察到两次重启 | 已修复（只改测试：每轮等到新进程启动再标记退出；原因是退出靠异步的 facts poll 观测） |
 | KP-241 | CLI group help 用例主体通过后，isolated-mobe-home teardown 偶发 ENOTEMPTY | 待修（core-restructure 线；#233 与 #221 各观察到一次） |
 | KP-250 | 发布清单恢复依赖本地候选 wheel | 待修（首次发布后增加独立恢复入口） |
-| KP-251 | PyPI 索引安装跳过定时 Lark 凭据检查 | 已知差异（显式手动检查，后续评估解耦） |
+| KP-251 | 开发者安装（PyPI 索引、git、本地 checkout 或 wheel）的定时运行直接跳过，定时 Lark 凭据检查随之不跑 | 已知差异（owner 2026-12-10：开发者安装没有自动升级承诺；凭据检查用显式手动命令，后续评估解耦） |
 | KP-252 | 发布工作流的协调与中断恢复需加固 | 待修（首次发布后加固） |
-| KP-253 | PyPI 手动升级与安装来源及版本约束有关 | 待修（明确版本约束，补调度与回执验证） |
+| KP-253 | 开发者安装的升级由开发者自己的包管理器负责，`mobe daemon upgrade` 只返回提示 | 不修（owner 2026-12-10：只有脚本安装自动升级；版本约束与调度验证不再适用于开发者安装） |
 | KP-254 | 正式 PyPI 发布在成功冒烟后跳过上传和公网验证 | 已修复（0.5.5.5 正式发布验证） |
 | KP-255 | internal 轨道尚未以新包名发布，轨道推进缺自动化入口 | 已修复（2026-12-07 nightly 与 internal 以新包名重新发布） |
 | KP-256 | track 推进缺自动化：internal 与 nightly 只能手工推进 | 部分修复（第 1 步 internal tag 自动快进、第 2 步 internal wheel 每日自动发布均已实施；nightly 双 E2E 自动晋升待修） |
@@ -272,6 +272,10 @@
 | KP-401 | `test_close_settles_failed_removal_on_actor_not_calling_thread` 偶发红在 `:744` `read_harness` 仍为 `version=14`：0.2 s `close_runtime` 期限到时存储已写盘，actor 回合 2 尚未更新投影 | 已修复（只改测试；回合 1 提交前超时窗口由 KP-402 修复） |
 | KP-404 | `test_sync_pull_birth_is_one_created_version_with_content` 偶发红在 `:90` `assert imported > 0`（实测 `0 > 0`）：owner 后台拉取先拉走 member 出生记录（探针实测 requester-ahead 与直接后台调度，读码另有 maintain/rerun） | 已修复（只改测试，发版前） |
 | KP-405 | `test_pi_headless_worker_fetch_path_is_not_rejected[asyncio]` 在 `message.send` 偶发 `SUBMIT_OUTCOME_UNKNOWN`（`commandAdmission=accepted`、`outcomeKnown=false`），teardown 报 `agents.sqlite3`、WAL、SHM 3 个 fd | 暂按偶发登记，不改产品（attempt 2 同 SHA 通过；两基线各 30/30 未复现，无法排除低概率回归；再现时收集提交结算现场） |
+| KP-426 | 脚本安装（install.sh/ps1 安装的 `file://` wheel）被当作本地安装源，`mobe daemon upgrade` 报 `UPGRADE_LOCAL_SOURCE`，普通用户无法升级 | 已修复（本 PR，分支 `feat/script-install-autoupgrade`：按安装回执识别脚本安装，从安装脚本的同一清单升级） |
+| KP-427 | 升级后的自动重启按 `top` 的 `openTurnStartedAtMs`/`pendingCount` 判空闲，交互式 Claude 成员的进行中回合不在其中 | 已知差异（0.5.6 不修；等待只覆盖 worker 回合与排队消息） |
+| KP-428 | E2E-005、E2E-010 的 runner 仍驱动已删除的 git tag 升级路径 | 待修（runner 改用本地清单与 `MOBE_DL_BASE`；排期由协调者定） |
+| KP-429 | 没有 systemd 用户管理器或 launchd 的环境（容器、未启用 systemd 的 WSL）：脚本安装的定时升级装好新 wheel，但自动重启失败，daemon 仍运行旧版本 | 不修（2026-12-10：不新增无监管重启路径；手动停止再启动 daemon；真实 systemd 用户管理器的隔离测试通过；2026-12-11 正式版本间的真机验收待执行） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2667,14 +2671,14 @@
 - 依据：#284 的 B2 静态评审确认了读取候选和远端恢复的先后顺序。现有恢复测试从本地候选已经存在的状态开始。产物过期后的远端恢复未实测。
 - 负责人：发布线（release-0555）。
 
-## KP-251 PyPI 索引安装跳过定时 Lark 凭据检查
+## KP-251 开发者安装的定时运行直接跳过，定时 Lark 凭据检查随之不跑
 
-- 现象：启用定时升级的 PyPI 索引安装在记录包管理器升级提示后返回，跳过定时 Lark 用户凭据检查。
-- 影响：依赖定时检查的索引安装不再自动检查凭据状态，也不更新 `last-run.larkAuth`。维护者可能错过手动检查或待授权提示。
+- 现象：2026-12-10 起只有脚本安装（install.sh/ps1）自动升级。PyPI 索引、git 与本地 checkout 或 wheel 安装都是开发者安装，`autoUpgrade` 对它们恒为关，定时运行在 Lark 凭据检查之前以 `skipped` 返回并写入 `installKind` 与开发者提示。脚本安装关掉 `autoUpgrade` 时同样在检查之前返回。本条原记录的“PyPI 索引安装在升级提示后跳过检查”扩大到全部开发者安装。
+- 影响：开发者安装与关闭了自动升级的脚本安装不再经定时器检查 Lark 用户凭据，也不更新 `last-run.larkAuth`。维护者可能错过手动检查或待授权提示。
 - 规避：需要检查时，在获准的账号和 home 中显式运行 `mobe adapter user-auth check`。该命令在需要时会发起授权，并按已配置的路由发送提示。
-- 决定：记录为首发已知差异，在发行说明中给出手动命令。后续评估将检查从自动升级中解耦，保留原有主动启用和回执行为。
-- 依据：#284 的 D1 静态评审核对了索引分支的提前返回和 `src/mobe/cli/commands/adapter/lark_auth.py` 的手动入口。真实账号及 Lark 场景未实测。
-- 负责人：发布线（release-0555），与客户端及 Lark 维护者协作。
+- 决定：已知差异（owner 2026-12-10：开发者安装没有自动升级承诺）。后续评估把凭据检查从自动升级中解耦。
+- 依据：`src/mobe/cli/commands/upgrade/autoupdate.py` 定时入口先判安装类型与 `autoUpgrade`，`_lark_auth_timer_check` 在两者之后；#284 的 D1 静态评审核对了原索引分支。真实账号及 Lark 场景未实测。
+- 负责人：自动升级线，与客户端及 Lark 维护者协作。
 
 ## KP-252 发布工作流的协调与中断恢复需加固
 
@@ -2685,14 +2689,14 @@
 - 依据：#284 独立评审 B1、B3、C1、C2、C3 的静态核对。发布中断和恢复场景未实测。
 - 负责人：发布线（release-0555）。
 
-## KP-253 PyPI 手动升级与安装来源及版本约束有关
+## KP-253 开发者安装的升级由开发者自己的包管理器负责
 
-- 现象：索引来源 CLI 的 `mobe upgrade run` 可在请求 serving daemon 前返回。按精确版本约束安装时，普通 `uv tool upgrade mobe` 保留原约束。现有公网 smoke 覆盖 CLI 返回和版本检查。
-- 影响：CLI 和 daemon 的安装来源不同时，手动触发可能未到达 daemon。按精确版本安装的用户需要显式更新约束。定时调度及 `last-run` 回执仍缺端到端验证。
-- 规避：按包管理方式显式指定目标版本。uv tool 使用 `uv tool install --upgrade "mobe==<目标版本>"`，pip 使用 `pip install --upgrade "mobe==<目标版本>"`。将 smoke 结果按其实际覆盖记录。
-- 决定：不阻断首发，先补发行说明。后续核对 daemon 的调度权威及端到端回执覆盖。
-- 依据：#284 的 D2、D3、X2 静态评审核对了提前返回分支、管理器的版本约束及 smoke 入口。完整调度行为未实测。
-- 负责人：发布线（release-0555），与升级功能维护者协作。
+- 现象：原记录：索引来源 CLI 的升级可在请求 serving daemon 前返回，按精确版本约束安装时普通 `uv tool upgrade mobe` 保留原约束，调度与 `last-run` 回执缺端到端验证。2026-12-10 起索引安装属于开发者安装：`mobe daemon upgrade` 对开发者安装返回 `ok: true`、`skipped: true`、`installKind` 与 `skipReason` 提示（索引安装为 `uv tool upgrade mobe`），不报错、不安装、不请求 daemon；定时运行同样跳过。
+- 影响：开发者安装不会被 mobe 升级。版本约束、安装来源与 daemon 是否随之更新都由开发者自行处理。
+- 规避：按包管理方式显式指定目标版本。uv tool 使用 `uv tool install --upgrade "mobe==<目标版本>"`，pip 使用 `pip install --upgrade "mobe==<目标版本>"`，之后运行 `mobe daemon restart`。需要自动升级时改用安装脚本安装。
+- 决定：不修（owner 2026-12-10：普通用户只经安装脚本安装，pip/uv/git 安装由开发者自理）。原“明确版本约束、补调度与回执验证”不再适用于开发者安装；脚本安装的调度与回执由本 PR 的焦点测试与隔离 E2E 覆盖。
+- 依据：`src/mobe/cli/commands/upgrade/commands.py` 的 `_developer_install_skip` 与 `src/mobe/core/app/updates/installation.py` 的 `DEVELOPER_UPGRADE_HINTS`；#284 的 D2、D3、X2 静态评审核对了原分支。
+- 负责人：自动升级线。
 
 ## KP-254 正式 PyPI 发布在成功冒烟后跳过上传和公网验证
 
@@ -3544,6 +3548,42 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：已修（2026-12-10，t1rd）。常量更新为 `1b7810ebcf31da422d3e7f9cf6e7e0daa030747f0baf5c68e945e997a0a745ae`。复核：在当前配置上只把 `.github` 改回 `.forgejo`，算出的摘要正好是旧常量 `447e6db2…`，说明自 #78 起配置只有这一处改名，扫描范围没有缩小。
 - 依据：`scripts/ci/check_gui_mock_source.mjs` 文件头决策记录（首次落地双摘要钉）；GUI 改版线 P1 复核记录。
 - 负责人：GUI 改版线。
+
+## KP-426 脚本安装被当作本地安装源，`mobe daemon upgrade` 报 `UPGRADE_LOCAL_SOURCE`
+
+- 现象：install.sh/ps1 先把平台 wheel 下载到临时目录，再 `uv tool install` 该文件，PEP 610 `direct_url.json` 记录的是 `file:///…/mobe-<版本>-….whl`。dev `2b36943de1` 的 `mobe daemon upgrade` 把所有 `file://`、路径、`git+file` 与 editable 安装一律视为本地源，在任何远端探测前以 `UPGRADE_LOCAL_SOURCE` 拒绝（`src/mobe/cli/commands/upgrade/commands.py:225-243`，该基线）。定时升级走同一入口，也失败。
+- 影响：经安装脚本安装的普通用户（唯一受支持的安装方式）无法手动或定时升级，只能重跑安装脚本。
+- 规避：修复前重跑 `curl -fsSL https://dl.hyprial.com/install.sh | sh`（Windows 为 install.ps1）。0.5.5.6 及更早的脚本安装运行的是旧升级代码，修复版本也要先这样重跑一次，之后才会自动升级。
+- 修复：本 PR（分支 `feat/script-install-autoupgrade`，2026-12-10）。`file://` wheel 的文件名与版本与安装回执 `${XDG_CONFIG_HOME:-~/.config}/mobe/install.json` 一致时判为脚本安装，从回执记录的轨道读 `dl.hyprial.com/wheel/<轨道>/SHA256SUMS`，按安装脚本的同一规则选 wheel、校验 SHA-256 后 `uv tool install --force`，成功后原子改写回执。其余本地安装（checkout、editable、`git+file`、与回执不符的 wheel）归为开发者安装，返回提示而不报错。`UPGRADE_LOCAL_SOURCE` 错误码随之删除。
+- 依据：焦点测试 `tests/shell/updates/general/channel/`（安装类型、清单解析与 install.sh/ps1 规则一致性、下载决定、回执）与 `tests/shell/upgrades/test_upgrade_isolation_guards.py`。2026-12-10 隔离 HOME 实测：公网 nightly `0.5.5.6+g940c665` 重跑脚本后，从本地 nightly 清单检测、拒绝错误摘要、手动与定时安装高版本、回执与 CLI 读回均 PASS。产品重启因 KP-237 的 `service-account-home-mismatch` 为 BLOCKED：定时安装后 CLI 已读到新版，但 daemon 的 PID 和版本均未变；手工 stop/start 后才读到新版 daemon，不计自动重启通过。
+- 负责人：自动升级线。
+
+## KP-427 升级后的自动重启看不到交互式 Claude 成员的进行中回合
+
+- 现象：定时升级装好新版后，`apply_pending_restart_when_idle` 读 `top` 快照，只要有成员的 `openTurnStartedAtMs` 非空或 `pendingCount` 为正整数就不重启，留到之后某次成功的定时运行再试。`top` 的 `openTurnStartedAtMs` 只来自 worker 回合统计（`src/mobe/core/app/operations/top.py` 的 `build_actor_row`）；交互式 Claude（`claude_interactive`）只用交互统计覆盖 `turnCount` 与 `lastTurnEndedAtMs`，没有进行中回合。交互式 Codex 成员是否有同样缺口未核对（UNKNOWN）。
+- 影响：交互式成员的模型回合正在进行时，daemon 仍可能被重启。读码结论（未实测）：交互终端不是 daemon 的子进程（hc 或人工启动），daemon 平稳重启不会杀掉它们，但终端与 mobe 的连接会断开，需由载体重连；headless worker 在停止时被结束（`src/mobe/core/runtime/harness/actor/behaviors/delivery/__init__.py` 的 headless 停止分支），由新 daemon 的 restore 按 desired state 重启（`src/mobe/core/app/application/restore.py`）。E2E-010 保证的是消息恢复，不保证续上半途的模型回合。
+- 规避：在意的交互会话进行中时关闭自动升级（`mobe config set autoUpgrade false`），之后手动 `mobe daemon upgrade apply`。
+- 决定：0.5.6 不修（2026-12-10）。后续在 `top` 为交互成员补进行中回合，或改由载体上报。
+- 依据：上述读码；`tests/shell/updates/restart/test_auto_restart_when_idle.py` 覆盖 worker 回合与排队消息的等待。
+- 负责人：自动升级线。
+
+## KP-428 E2E-005、E2E-010 的 runner 仍驱动已删除的 git tag 升级路径
+
+- 现象：本 PR 删除了按 git tag 解析版本的升级路径与 `--tag`、`--source`、`--ref`、`lsRemoteTimeoutSeconds`、`dependencyLock`。`contract/e2e/` 下 E2E-005（安装、升级、卸载与版本解析）与 E2E-010（升级连续性，`run-upgrade-continuity.py` 与 `_upgrade_continuity/`）的 runner，以及 `run-uv-install-flow.py`、`run-inprocess-autoupdate.py`，仍以 git 源与 tag 驱动升级。
+- 影响：这两个场景在新版本上不能作为升级验收；E2E-010 的升级前旧版本仍走旧路径，只有它需要的 git 源重定向保留（`tests/integration/upgrades/continuity/test_upgrade_continuity_runner.py`）。
+- 规避：0.5.5.7 使用真实 install.sh、本地清单与本地构建的更高版本 wheel 验证脚本通道；0.5.6 发版时从真实 0.5.5.7 安装单独验收自动升级与 daemon 重启。
+- 决定：待修。runner 改为本地清单与 `MOBE_DL_BASE`，排期由协调者定（2026-12-10）。
+- 依据：`.agents/skills/mobe-e2e/SKILL.md` 的 E2E-005、E2E-010 行已注明。
+- 负责人：自动升级线。
+
+## KP-429 没有 systemd 用户管理器或 launchd 时，定时升级装好新版但自动重启失败
+
+- 现象：候选 `5256c7b213` 在非特权 Linux 容器中实测（测试账号的 HOME 与账号记录一致，无主机目录挂载，没有 systemd 用户管理器）：经安装脚本安装本地测试 wheel `0.5.5.6+g5256c7b`，定时升级安装只提高 VERSION 的本地目标 wheel `0.5.5.7+g629ced0`（非正式发布物），目标 SHA-256 `6f99022c62d17d15e27575d918a5c04fc0f31f7125a23eb2a4067eb22b97085d` 校验通过、回执写回，CLI 读回新版本；空闲判断后独立 apply 已启动并记录了重启尝试。但 `systemctl` 不存在，apply 返回 `UPGRADE_RESTART_FAILED`，约两分钟后 daemon 仍为 PID 130、旧版本。
+- 影响：容器与未启用 systemd 的 WSL 等没有服务管理器的环境里，自动升级只完成安装，运行中的 daemon 不会切到新版本。修正后，安装完成但尚未切换的定时 run 记录 `wheelInstalled: true, upgraded: false`；status 的 `restartRequired: true` 表示仍需重启。是否切换以 daemon 的 PID 与版本为准。未启用 systemd 的 WSL 未实测，按同一前提（没有 `systemctl`）推断。
+- 规避：手动停止再启动 daemon（`mobe daemon stop`，然后 `mobe daemon start`）。实测只验证过这一做法：执行后 daemon 为 PID 1179、新版本；该手工恢复不计作自动重启成功。`UPGRADE_RESTART_FAILED` 的错误信息与 `mobe daemon upgrade status` 提示的是 `mobe daemon restart`（`src/mobe/cli/commands/upgrade/commands.py`、`src/mobe/cli/commands/upgrade/autoupdate.py`），这是文档提示；无 `systemctl` 的早期候选上单独运行 `mobe daemon restart` 同样被拒；最终候选上证明可用的是分开执行 stop/start。
+- 决定：不修（2026-12-10，协调者裁定）。不新增无监管重启路径，不改 supervisor 的保护规则，与 KP-237 的决定一致。
+- 依据：PR #595 正文“真实自动重启验收”一节（候选 `5256c7b213`）的实测记录。KP-237：隔离 `HOME` 下 supervisor 以 `service-account-home-mismatch` 拒绝重启，同一 PR 的隔离 HOME 运行也停在这一步（daemon PID 250408 仍为旧版，手工 stop/start 后 PID 256422 才运行新版）。非特权容器因 cgroup 只读而不能验证真实 systemd。另在一次性容器内用 systemd 作 PID 1，普通账号启用 linger，真实用户管理器接管 `mobe.service`。同样两份测试 wheel 在 09:12:06 UTC 触发定时升级；无手工重启，09:12:10 daemon 和 unit MainPID 均从 205 切到 691，新 epoch、同一服务 cgroup，daemon 自报目标版本，重启计数为 0。切换 PASS。此时 pending 文件仍在，不能算清理 PASS。修复后另用隔离 home 和源码 daemon 验证：预置对应升级的 pending 与 lastRun，新 daemon 启动版本匹配时 pending 消失、status 返回 `restartRequired:false`，lastRun 的 `after` 与实际 PID/epoch/版本一致；观察 30 秒未二次重启。目标版本不符时保留 pending 原字节，不确认无关摘要的 lastRun。该检查验证启动结算，不是第二次 systemd 端到端测试。2026-12-11 正式版本间的真机验收尚未执行。
+- 负责人：自动升级线。
 
 ## KP-406 跨进程持锁用例偶发超出 5.0 秒时间预算（加密密钥恢复）
 

@@ -4,8 +4,8 @@
   "root": {
     "module": "mobe.cli.commands.upgrade.commands",
     "function": "_perform_upgrade",
-    "swapCall": "_install_locked_requirement",
-    "continuationLine": 327
+    "swapCall": "_install_channel_wheel",
+    "continuationLine": 249
   },
   "scenarios": {
     "reconciled": 23,
@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 475,
+  "primedModuleCount": 478,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -293,6 +293,7 @@
     "mobe.cli.commands.socialware",
     "mobe.cli.commands.socialware.commands",
     "mobe.cli.commands.upgrade",
+    "mobe.cli.commands.upgrade.auto_restart",
     "mobe.cli.commands.upgrade.autoupdate",
     "mobe.cli.commands.upgrade.commands",
     "mobe.cli.commands.user",
@@ -367,8 +368,10 @@
     "mobe.core.app.processes.process_diagnostics",
     "mobe.core.app.state_db",
     "mobe.core.app.updates",
+    "mobe.core.app.updates.channel",
     "mobe.core.app.updates.installation",
-    "mobe.core.app.updates.resolution",
+    "mobe.core.app.updates.pending",
+    "mobe.core.app.updates.receipt",
     "mobe.core.app.upgrade",
     "mobe.core.app.upgrade.runner",
     "mobe.core.app.upgrade.steps",

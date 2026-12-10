@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from mobe.cli.commands.common.services import get_services
 
-from typing import Any
 from mobe.kernel import ipc_errors
 import typer
 from mobe.cli.commands.common.groups import group
@@ -99,32 +98,3 @@ def _prime_post_install_restart_imports() -> frozenset[str]:
         name for name in sys.modules if name == "mobe" or name.startswith("mobe.")
     )
     return frozenset(primed)
-
-def _require_installed_commit(
-    installed: Any, resolution: Any, resolved: JsonObject, resolved_suffix: str
-) -> None:
-    """Refuse to report an upgrade whose installed commit was never resolved.
-
-    The restart decision follows the CODE, not the ref's name: an explicit
-    movable tag (``--tag internal``) keeps the same requested_revision while
-    uv installs a new commit, and comparing names alone left the daemon on
-    the old code (devusr-dev, 2026-09-26: b6cd834 -> e9dec894, "resolved tag
-    unchanged").  Symmetrically, if uv fetched something other than what was
-    resolved (the tag moved again, a stale cache), never report upgraded=true
-    for it; restarting onto it would also defeat the downgrade guard, which
-    judged the resolved commit.
-    """
-    services = get_services()
-
-    if (
-        installed.commit is not None
-        and resolution.commit is not None
-        and installed.commit != resolution.commit
-    ):
-        raise services.CliError(
-            "UPGRADE_COMMIT_MISMATCH",
-            f"uv installed commit {installed.commit} but {resolution.commit} "
-            f"was resolved; not restarting onto unresolved code. Re-run "
-            f"`mobe daemon upgrade`. {resolved_suffix}",
-            {**resolved, "installedCommit": installed.commit},
-        )

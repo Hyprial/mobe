@@ -18,50 +18,101 @@ Allen 原话：
 双绿。研发负责人已将两轨移到 `v0.5.5`（`5dc2d1c95`）。internal 不变。
 本改动不执行生产补推；0.5.5.1 的实际发布与公网同步仍须另验。
 
-## 2026-09-27 安装源与锁定规则
+## 2026-12-10 脚本安装与自动升级（owner 裁定，0.5.5.7 起）
 
-- 持久升级源固定为 `https://github.com/Hyprial/mobe.git`。PEP 610
-  `direct_url.json` 只报告当前安装来自哪里，不参与下一次升级的选源。
-- 每次安装前都从选定源抓取解析到的确切 commit，在临时 checkout 内执行
-  `uv export --frozen --no-hashes --no-emit-project --no-dev`，并把结果以
-  `uv tool install --constraints <file>` 传入。抓取、`uv.lock` 或导出任一步
-  失败都会终止；没有未锁定回退。
-- `mobe daemon upgrade --source forgejo --ref <完整提交或标签>` 是一次性的早期
-  测试入口。它把安装钉到解析 commit，但不写持久源；下一次普通升级或自动
-  更新仍检查公网发布仓。
-- 当早期测试版本高于公网版本时，无人值守自动更新与普通升级都报告
-  `declinedDowngrade` 并跳过。确需回退时，操作员显式使用公网 `--tag`；显式
-  tag 保留既有允许回退语义。
-- `mobe version` 分别显示持久升级源、PEP 610 当前安装来源，以及当前环境
-  是否符合上次安装时从该 commit 锁文件导出的 pins。旧安装没有锁回执时明确
-  报 `unknown`，不伪装成匹配。
+普通用户唯一的安装方式是安装脚本：
 
-三个可移动 tag 的语义、唯一写入方、main 发布链与并发红线统一见
-[发布规则](release-rules.md#1-四条规则与执行机制)，不在本文重复定义。
+```sh
+curl -fsSL https://dl.hyprial.com/install.sh | sh          # macOS / Linux
+MOBE_TRACK=nightly sh -c "$(curl -fsSL https://dl.hyprial.com/install.sh)"
+```
 
-## 客户端行为(PR-C,`src/mobe/updates.py`)
+Windows 用 `install.ps1`。轨道在安装时用 `MOBE_TRACK=stable|nightly|internal`
+选择（缺省 `stable`），之后的升级沿用该轨道。pip/uv 包索引安装、git 安装和本地
+checkout/wheel 安装都是开发者安装，不承诺自动升级。
 
-- `settings.json` `updateTrack` 是轨道选择器:`internal` / `nightly` / `stable`
-  各解析同名可移动 tag;**缺省见下文「缺省翻转」**。
-- track 安装钉解析到的确切 commit(`git+url@<commit>`):可移动 tag 在
-  解析与 uv 抓取之间可能移动;且钉 tag 名会让 uv 记录的 PEP 610
-  `requested_revision` 与 restart 判定式错位,导致每次 timer tick 都重启
-  daemon —— 两条劣化都有回归测试钉死。
-- track tag 缺失 = `UPGRADE_CHECK_FAILED`,**绝不 fallback** 到最高版本
-  tag;非法值 / 坏 settings.json 同样 fail-loud 不猜。
-- `mobe daemon upgrade --tag <t>` 是人工逃生门,永远优先于 track 配置。
-- ⭐ `settings.json` `autoUpgrade`(布尔,2026-09-15 Allen 定案)是**自动
-  升级总开关,缺省 = 关**:未显式 `mobe config set autoUpgrade true`
-  的机器,daemon 调度器到点只记 `autoupdate.run.skipped`
-  (`reason=disabled`)不起子进程;隐藏的 `upgrade run` 只接受 daemon 调度器
-  子进程路径,daemon 不在线时直接跳过;`upgrade status` 的
-  `autoUpgradeEnabled` 读出开/关。
-  手动 `mobe daemon upgrade` 不受此开关约束。开启后另有两道防线:本地
-  (`file://`/路径/editable)安装源拒绝升级(`UPGRADE_LOCAL_SOURCE`),
-  以及 `uv tool install` 调用点校验本进程位于 uv 将写入的 tool 目录内
-  (`UPGRADE_TOOL_DIR_MISMATCH`,解析不出 fail-closed)。
-- daemon 自动更新调度器(每日 03:17 / 15:17 本地)跑 `mobe daemon upgrade`,
-  轨道经 settings.json 生效。旧 launchd/systemd 单元在 daemon 启动时迁移删除。
+已安装 0.5.5.6 的机器仍运行旧升级逻辑。0.5.5.7 发布后，按原轨道重跑一次安装脚本；
+从 0.5.5.7 升到 0.5.6 才是首次正式版本间的自动升级验收。
+
+### 升级源
+
+- 升级读安装脚本读的同一份清单：`<base>/wheel/<track>/SHA256SUMS`，`<base>` 缺省
+  `https://dl.hyprial.com`，`MOBE_DL_BASE` 覆盖（只供隔离测试）。不再读 GitHub tag，
+  也不再有 `--tag`、`--source`、`--ref`、`lsRemoteTimeoutSeconds` 和依赖锁回执。
+- 升级器下载清单和 wheel 时，每次重定向都须保持起点的协议、主机和有效端口。跨源或 HTTPS 降级会终止升级。公开渠道依靠 HTTPS 获取同源清单，再用清单摘要校验 wheel。发布者签名验证由 #497 跟踪。
+- 选 wheel 的规则与 `install.sh` / `install.ps1` 逐条相同：两列、64 位十六进制摘要、
+  可选前导 `*`、安全的 `mobe-…-(py3-none|cp312-abi3)-<平台>.whl` 文件名，本平台恰好
+  一行。`tests/shell/updates/general/channel/test_installer_parity.py` 直接读两个脚本
+  的字节做对照，脚本改了而升级没跟上就会变红。
+- 下载后先核对 SHA-256，不符即删除、什么也不装；通过后用安装脚本找到的那个 uv
+  （先 `PATH`，再 `${UV_INSTALL_DIR:-~/.local/bin}`）执行 `uv tool install --force`。
+  找不到 uv 报 `UPGRADE_UV_NOT_FOUND`，不猜别的位置。装完读回的版本与清单不符报
+  `UPGRADE_VERSION_MISMATCH`，不重启。
+
+### 安装种类
+
+`mobe version --json` 与 `mobe daemon upgrade status --json` 的 `installKind`：
+
+| 值 | 判定 | 升级 |
+| --- | --- | --- |
+| `script` | PEP 610 记录为 `file://…/*.whl` 归档，文件名与版本等于安装回执，归档记录含 SHA-256 时也须与回执一致 | 手动与自动升级都可用 |
+| `developer-index` | 包索引安装（没有 `direct_url.json`） | 跳过，提示 `uv tool upgrade mobe` |
+| `developer-vcs` | `git+…` 安装 | 跳过，提示从源码重装 |
+| `developer-local` | checkout、editable、`git+file`、手装的本地 wheel、回执对不上的 wheel | 跳过，提示自行升级 |
+
+开发者安装的 `mobe daemon upgrade` 返回 `ok:true, skipped:true` 与 `skipReason`，
+退出码 0，不是错误。
+
+### 轨道的唯一事实源
+
+- 轨道存在安装回执 `$XDG_CONFIG_HOME/mobe/install.json`（缺省
+  `~/.config/mobe/install.json`，Windows 同样由 `install.ps1` 写在
+  `$HOME/.config/mobe/`）。轨道属于安装（每个用户一个 uv tool 环境），不属于某个
+  mobe home；`settings.json` 里旧的 `updateTrack` 不再被读取。
+- 每次升级成功后按安装脚本的 schema 原子重写整份回执。
+- 换轨：`mobe config set updateTrack stable|nightly|internal`，只改回执里的轨道，
+  下一次升级生效。开发者安装没有回执，命令返回 `INVALID_CONFIGURATION`。
+- 换到版本更低的轨道（如 nightly → stable）不会自动降级：清单 wheel 的公开版本
+  低于已装版本时，手动与自动升级都返回 `declinedDowngrade` 并跳过；确需回退用
+  `mobe daemon upgrade --allow-downgrade`。
+
+### 是否有新版本
+
+先比摘要：回执记录的 wheel 摘要等于清单摘要即为最新（这对应下文规矩 1 的
+“比构建身份，不比版本串”，摘要就是构建身份）。摘要不同时，去掉 `+g<sha>` 本地段
+只比公开版本 `X.Y.Z.N`：更高，或相同但摘要变了（nightly 重建），都是升级；更低是
+降级，按上一节处理。不比本地段的大小。
+
+### 自动升级
+
+- `settings.json` 的 `autoUpgrade`：脚本安装未显式设置时缺省**开**；
+  `mobe config set autoUpgrade false` 关闭。开发者安装恒为关，显式 `true` 也不生效。
+  安装脚本不写 mobe home。settings.json 读不出时按关处理。
+- daemon 调度器每日 03:17 / 15:17（本地时间）起子进程安装新 wheel，安装时不重启，
+  写下 pending restart；随后读 `top.snapshot`，没有 agent 处于打开的 turn
+  （`openTurnStartedAtMs`）且没有排队消息（`pendingCount`）时，起一个脱离会话的
+  `mobe daemon upgrade apply` 重启 daemon；忙或读不到就保留 pending，留到下一次
+  成功完成的调度再判断（自动升级被关闭或该次运行失败时不重试重启，可手动
+  `mobe daemon upgrade apply`）。交互式会话在 `top` 里没有 turn 字段，见 KP 登记的缺口。
+- 手动 `mobe daemon upgrade` 走同一条通道，装完立即重启，不受 `autoUpgrade` 约束；
+  `--no-restart` 只安装，之后可运行 `mobe daemon restart` 切到新版本。
+- `mobe daemon upgrade status --json` 给出 `installKind`、`track`、`currentVersion`、
+  `availableVersion`（脚本安装另有 `availableDecision`、`availableWheel` 或
+  `availableError`）、`autoUpgradeEnabled` 与 pending restart 状态，供 GUI 读取。
+- 新 daemon 发布运行记录时自行核对 pending 的目标版本（含 `+` 后的构建标识）与旧进程身份。确认是新一代且版本完全匹配，才清除 pending 并结算对应的定时升级记录；不用等待下一次调度或手工执行 apply。
+- 没有服务管理器时，wheel 可以安装，但 daemon 不会自动切到新版（KP-429）。
+  此时 `lastRun.wheelInstalled` 为 `true`，`lastRun.upgraded` 为 `false`，状态给出
+  `restartRequired: true` 和 `restartHint: "mobe daemon restart"`。若该命令也因缺少
+  管理器而失败，请在空闲时手动执行 `mobe daemon stop`、`mobe daemon start`，
+  再核对 daemon 自报版本；仅凭 CLI 版本不能判定升级完成。
+
+### 被取代的规则
+
+2026-09-27 的“持久源固定为 GitHub 仓库、按 commit 导出 `uv.lock` 再
+`--constraints` 安装、临时 Git 测试源、`dependencyLock` 回执”，
+以及 PR-C 的“`settings.json` `updateTrack` 解析同名 git tag、`--tag` 逃生门、
+`autoUpgrade` 缺省关、本地安装源报 `UPGRADE_LOCAL_SOURCE`”，均由上文取代。
+三个可移动 tag 仍由发布链维护，用于决定哪个构建进入哪条轨道的清单；客户端不再读它们。
 
 ## ⛔ 三条硬规矩(本轮实证得出,违反会摧毁体系地基)
 
@@ -132,12 +183,9 @@ registry 拒收**内容不同**的同名版本文件。同一版本、**字节�
 
 - 默认建议:全员 `stable`;追随每日验证的机器设 `nightly`;仅 mobe 开发机
   设 `internal`（跟随 dev，可能未过 E2E）。
-- 设置方式:直接编辑目标机 `~/.mobe/settings.json` 加
-  `"updateTrack": "<track>"`(无 CLI 写路径,`mobe set update_track` 已
-  移除)。下一次 timer tick(最迟 12h)或手动 `mobe daemon upgrade` 生效。
-- **切换语义**:换轨后解析到的 commit 与已装不同即重装 —— 包括"向
-  后"移动(如从 internal 轨退回 stable 轨会装回 stable 指向的较早 commit)。
-  这是治理意图内的行为,不是故障。
+- 设置方式:安装时 `MOBE_TRACK=<track>`,或之后 `mobe config set updateTrack <track>`
+  (写安装回执)。下一次调度(最迟 12h)或手动 `mobe daemon upgrade` 生效。
+- **切换语义**:换到版本更低的轨道不自动降级,见上文「轨道的唯一事实源」。
 
 ## Bootstrap(三 tag 初始化,一次性)
 
@@ -146,7 +194,7 @@ registry 拒收**内容不同**的同名版本文件。同一版本、**字节�
 - `nightly`：正式发布时由 stable 保底自动建立；也可由双闸同绿晋升建立。
   不需要等待首次双绿才能跟随已发布 stable。
 
-## 历史记录：缺省翻转（三 tag 就位后的收尾小 PR）
+## 历史记录：缺省翻转（三 tag 就位后的收尾小 PR，已被 2026-12-10 规则取代）
 
 过渡态(PR-C 合入时):**缺省 = 旧"最高版本 tag"行为,逐字节等价**,
 现网 autoupdate 零变化。三个 tag 全部建立后,由一个小 PR 把缺省翻为

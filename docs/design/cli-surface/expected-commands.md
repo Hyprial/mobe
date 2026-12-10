@@ -154,7 +154,7 @@ service 接管。已接管时只用 `launchctl kickstart -k` 或 `systemctl --us
 
 | 子命令 | 来源 | 说明 |
 |---|---|---|
-| （组默认动作）`upgrade [--tag] [--force] [--no-restart]` | 一级 `upgrade` | 安装并经 `daemon restart` 重启；同时解包与新版本配套的 GUI 组件（原 `gui upgrade` 的工作）。`--source forgejo` / `--ref` 是内部测试用的一次性来源：保留功能，从 help 隐藏 |
+| （组默认动作）`upgrade [--force] [--allow-downgrade] [--no-restart]` | 一级 `upgrade` | 从安装轨道的清单安装校验过的 wheel 并经 `daemon restart` 重启；同时解包与新版本配套的 GUI 组件（原 `gui upgrade` 的工作）。只服务脚本安装（2026-12-10 起；`--tag`、`--source`、`--ref` 已删除） |
 | `status` | `autoupdate status` | |
 | `apply` | `daemon upgrade apply` | 切到已装好的新版本，经 `daemon restart` 的同一实现 |
 | `run`（隐藏） | `autoupdate run` | 只由 daemon 调度器 spawn；daemon 不在时不再自行做本地升级（A8） |

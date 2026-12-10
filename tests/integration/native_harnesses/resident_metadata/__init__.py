@@ -58,6 +58,8 @@ core/runtime/ports/platform (boundary slices S1 and A, 2026-12-08); the moved ro
 original attribution.
 daemon/impl/adapters/worker/control.py was retired when its callback lane moved into
 daemon_link.py to free a file slot for the worker face (boundary slice B2, 2026-12-08).
+daemon/impl/updates/resolution.py was retired with the git-tag upgrade path when upgrades
+moved to the install-script channel (2026-12-10).
 """
 HISTORICAL_ROWS = frozenset(
     {
@@ -327,6 +329,7 @@ HISTORICAL_ROWS = frozenset(
         'daemon/impl/adapters/contracts/values.py',
         'daemon/impl/adapters/common/transport/types.py',
         'daemon/impl/adapters/worker/control.py',
+        'daemon/impl/updates/resolution.py',
     }
 )
 

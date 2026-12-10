@@ -135,8 +135,11 @@ uv first into `~/.local/bin` without editing your shell profile. When you see
 curl -fsSL https://dl.hyprial.com/install.sh | MOBE_TRACK=nightly sh
 ```
 
-After installation, `mobe daemon upgrade` keeps the tool up to date. Automatic upgrades are
-off until you run `mobe config set autoUpgrade true`.
+An install made this way upgrades itself on the track you chose: the daemon checks twice a
+day, installs a newer verified wheel, and restarts once no agent turn is open. Turn that off
+with `mobe config set autoUpgrade false`; upgrade by hand with `mobe daemon upgrade`; switch
+tracks with `mobe config set updateTrack <track>` (moving to an older track never downgrades
+unless you run `mobe daemon upgrade --allow-downgrade`).
 
 ### Platform support
 
@@ -156,11 +159,10 @@ Use it only once that tag points to a mobe version:
 
 ```bash
 uv tool install git+https://github.com/Hyprial/mobe.git@internal
-mobe daemon upgrade --tag internal
 ```
 
-The second command reinstalls with the dependency pins from that commit's `uv.lock`.
-This path builds from source, so it also needs Node.js 24+ with npm (for the web GUI) and
+This is a developer install: it does not upgrade itself, and `mobe daemon upgrade` only
+tells you to reinstall from source. This path builds from source, so it also needs Node.js 24+ with npm (for the web GUI) and
 Go 1.27 (for the Tailcat sidecar). The one-line installer needs neither.
 
 A source install builds the wheel on your machine. Once a commit carries the native actor engine
