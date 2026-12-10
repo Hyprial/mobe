@@ -59,7 +59,7 @@
 | 队列 #5b | GUI06b org.execute | 待开 | 单独 PR；同样等三个契约 PR + 发布 |
 | 队列 #5c | GUI06b firstRun / 结构原语 / IPC-only | 待开/记录 | firstRun 已批准，等 GUI 合并；结构原语/60 IPC-only 当前保留，仅记录，不本轮删除 |
 | 队列 #6 | GUI01b contract drift | #579 | **MERGED** `7615e9ab31bd03ede30a2bc6caaa46771d7bcd4a` |
-| 队列 #7 | GUI04a ACC harness | #580 | **Ready**；APPROVE + CI attempt2 全绿 @ `07445d67`；已留言“可以合并” |
+| 队列 #7 | GUI04a ACC harness | #580 | **MERGED** `7b9fcb908656c2617e0baa8db8403354db554b0d` |
 | 队列 #8 | GUI07 GUI unit CI | 待开 | 等 intg→dev；dev 全量 3086 passed / 2 failed；intg 已含修复 |
 
 不在队列：
@@ -141,7 +141,7 @@
 | #552 | **MERGED** `a995cddc1152255bf9706ed851dc509d51f45a27` | 已回填 merge SHA |
 | #554 | **MERGED** `72ef75b824970faa6560898582cf40622a663a31` | 范围 A 批准；删除 PR 等 #569/#547/#575 + 0.5.6 |
 | #579 | **MERGED** `7615e9ab31bd03ede30a2bc6caaa46771d7bcd4a` | 已回填 merge SHA |
-| #580 | **Ready**；ACC-1..6 矩阵，APPROVE + CI 全绿 @ `07445d67` | 已留言“可以合并”；等 owner 合并 |
+| #580 | **MERGED** `7b9fcb908656c2617e0baa8db8403354db554b0d` | 04a 完成；04b 等 intg |
 | #536 | 本 WIP doc，Draft；static 过，pytest 部分 pending | 本文更新；owner review |
 
 ## 8. 完成定义
@@ -156,7 +156,7 @@
 
 | 顺序 | 动作 | base | 前置 | 说明 |
 |---|---|---|---|---|
-| 1 | #580 ACC 04a | dev | 无 | **Ready**；CI attempt2 全绿；已留言“可以合并” |
+| 1 | #580 ACC 04a | dev | 无 | **MERGED** `7b9fcb908656c2617e0baa8db8403354db554b0d` |
 | 2 | TST-4 feed locator 修复 | `intg/gui-rework` | 确认 intg 线不修 | test-only；intg@ef320aa 实跑在 device 页返回时 FAIL，选到隐藏「返回」；修 `toSidebar` 只点可见返回 |
 | 3 | WIR-4 删除 A | dev | #569/#547/#575 合并且 0.5.6 发布 | 只删 4 个旧 GUI-only；org.execute 另开一个 PR |
 | 3b | WIR-4 org.execute | dev | 同 A | alias 单独 PR |
