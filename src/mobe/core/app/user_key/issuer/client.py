@@ -47,7 +47,8 @@ def _challenge_text(value: object) -> bool:
         isinstance(value, str)
         and 0 < len(value) <= TEXT_LIMIT
         and not any(
-            (ord(char) < 32 and char != "\n") or 0xD800 <= ord(char) <= 0xDFFF
+            (char != "\n" and not char.isprintable())
+            or 0xD800 <= ord(char) <= 0xDFFF
             for char in value
         )
     )

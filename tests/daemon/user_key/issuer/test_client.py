@@ -70,6 +70,10 @@ def test_client_sends_the_expected_requests_and_accepts_closed_shapes():
             "keyId": KEY_ID}), "ISSUER_RESPONSE_INVALID"),
     ((200, {"challengeId": "c", "challenge": "a\ud800b", "expiresAt": 1,
             "keyId": KEY_ID}), "ISSUER_RESPONSE_INVALID"),
+    ((200, {"challengeId": "c", "challenge": "a\x7fb", "expiresAt": 1,
+            "keyId": KEY_ID}), "ISSUER_RESPONSE_INVALID"),
+    ((200, {"challengeId": "c", "challenge": "a\x85b", "expiresAt": 1,
+            "keyId": KEY_ID}), "ISSUER_RESPONSE_INVALID"),
 ])
 def test_challenge_rejects_unusable_answers(value, expected):
     client = IssuerClient(issuer="https://issuer.test", post_json=lambda *_: value)
