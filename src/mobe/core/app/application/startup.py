@@ -755,7 +755,7 @@ class _StartupMixin:
         try:
             reconcile_serving_restart(self.state_dir, {"pid": marker["pid"], "epoch": self.epoch, "version": __version__})
         except (OSError, RuntimeError) as error:
-            self._log("warning", "autoupdate", "restart.confirmation.failed", error=str(error))
+            self._log("warn", "autoupdate", "restart.confirmation.failed", error=str(error))
 
     def _build_provider_auth_coordinator(self) -> Any:
         """Wire provider-auth relogin/alert coordination (spec 2026-09-14).
