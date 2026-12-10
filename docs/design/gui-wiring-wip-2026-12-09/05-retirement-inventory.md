@@ -11,25 +11,26 @@
   - 60 个 IPC-only **不纳入 WIR-4，全部保留**；它们是 CLI/daemon/运维入口，没有删除理由。
   - 结构原语/冗余入口当前不删；版本稳定后再重新盘点，本次没有删除授权。
   - CLI provider-key 一族（`agent.provider.allow/revoke/status` + `agent.secret.provider-write`）不在本轮，随 provider-magpie 退役另立项。
-  - 删除 PR 等 `#569` 合并且 0.5.6 发布后再开。
+  - 删除 PR 等 `#569` 合入 dev 且 0.5.6 发布后再开。
+- 2026-12-10 14:22：删除工作转 powerstation 退役删除线 t2k2，草稿 PR **#589**；jjkysy 本线不再另开删除 PR。
 
-本文只盘点，不删除任何方法。D1–D3 已批准；D4 另立项；D5/D6 是记录项，不是本轮删除授权。
+本文只盘点，不删除任何方法。D1–D3 由 #589 第一批执行；D4 由 t2k2 第二批执行；D5/D6 是记录项，不是本轮删除授权。
 
 ## 基线与口径
 
 - 审计来源：`#554`（已合并 `72ef75b824970faa6560898582cf40622a663a31`）。
 - 审计基线：`intg/gui-rework@351c0b87c`，220 个 MethodSpec / 160 个 HTTP。
-- 当前 dev 契约：127 HTTP / 187 methods；intg 合并到 dev 后预计为 160 HTTP / 220 methods。删除 PR 必须基于合并后的 dev 重新生成 `openapi.json`、声明与 client，不能沿用旧计数。
+- 当前 dev 契约（#569 合入后）：160 HTTP / 220 methods；#589 删除 10 个后应为 150 HTTP / 210 methods。删除 PR 必须基于合并后的 dev 重新生成 `openapi.json`、声明与 client，不能沿用旧计数。
 - “删除”指从契约、request catalog、handler、CLI/IPC 路由、测试和生成物中移除；不是只从 GUI 调用方删除。
 
 ## 任务总表
 
 | ID | 任务 | 数量 | 状态 | 前置 |
 |---|---|---:|---|---|
-| D1 | 旧 GUI-only 方法 | 4 | 已批准；未开 PR | `#569`、`#547`、`#575` 合并且 0.5.6 发布 |
-| D2 | `org.execute` alias | 1 | 已批准；单独 PR | 同 D1 |
-| D3 | `onboarding.firstRun.*` | 5 | 已批准；未开 PR | `#569` 合并 + 0.5.6 发布 |
-| D4 | CLI provider-key 一族 | 4 | 另立项 | provider-magpie 退役 |
+| D1 | 旧 GUI-only 方法 | 4 | **转 #589** | t2k2 第一批 |
+| D2 | `org.execute` alias | 1 | **转 #589** | t2k2 第一批 |
+| D3 | `onboarding.firstRun.*` | 5 | **转 #589** | t2k2 第一批 |
+| D4 | CLI provider-key 一族 | 4 | **转 t2k2 第二批** | provider-magpie 退役 |
 | D5 | 结构原语/冗余入口 | 12 | 记录，当前不删；版本稳定后重新盘点 | 本次无删除授权 |
 | D6 | IPC-only 方法 | 60 | **保留，不纳入 WIR-4** | 无删除理由；仅留清单 |
 
@@ -40,7 +41,7 @@
 
 ## D1：旧 GUI-only 4 个
 
-owner 留言明确批准的范围 A。
+owner 留言明确批准的范围 A；由 #589 第一批执行，本线不重复。
 
 | 方法 | 当前消费者 | 删除内容 | 备注 |
 |---|---|---|---|
@@ -62,7 +63,7 @@ owner 留言明确批准的范围 A。
 |---|---|---|---|
 | `org.execute` | 无实际消费者；`org.join` 的别名 handler | 契约、catalog、alias handler、生成物、测试 | GUI 只用 `org.join`；CLI 用 `org.join`/`org.remove` |
 
-单独 PR 的原因：它是 org 契约的 alias，与 D1 的 GUI-only family 不同；单独评审、单独回滚更清楚。
+它是 org 契约的 alias，与 D1 的 GUI-only family 不同；#589 将它和 D1 一起纳入第一批。
 
 验收：
 
@@ -80,7 +81,7 @@ owner 留言明确批准的范围 A。
 - `onboarding.firstRun.confirm`
 - `onboarding.firstRun.skip`
 
-状态：**已批准退役**。新 GUI（#569）和 CLI 都已不调用这 5 个方法；dev 上只剩旧 GUI 的引导页，#569 合入后没有调用方。
+状态：**已批准退役，转 #589 第一批**。新 GUI（#569）和 CLI 都已不调用这 5 个方法；#569 合入后没有调用方。
 
 现状：
 
@@ -91,7 +92,7 @@ owner 留言明确批准的范围 A。
 
 1. #569 合并到 dev；
 2. 0.5.6 发布后；
-3. 单独 PR，连 daemon handler 一起删，保留 `onboarding.initialize` / `onboarding.device.ensure`（bootstrap）。
+3. #589 连 daemon handler 一起删，保留 `onboarding.initialize` / `onboarding.device.ensure`（bootstrap）。
 
 验收：
 
@@ -108,7 +109,7 @@ owner 留言明确批准的范围 A。
 - `agent.provider.status`
 - `agent.secret.provider-write`
 
-不放进 D1：CLI `agent provider access` / `agent secret provider-write` 仍使用。等 provider-magpie 迁移完成、CLI 改走 `user.provider.*` 后，由 owner 另立项退役；交接材料在 `intg/agent-provider-retirement` 的 `docs/design/agent-provider-retirement-handoff-2026-12-09.md`。
+不放进第一批：CLI `agent provider access` / `agent secret provider-write` 仍使用。等 provider-magpie 迁移完成、CLI 改走 `user.provider.*` 后，由 t2k2 第二批退役；交接材料在 `intg/agent-provider-retirement` 的 `docs/design/agent-provider-retirement-handoff-2026-12-09.md`。
 
 ## D5：结构原语/冗余入口（12 个，版本稳定后盘点）
 
