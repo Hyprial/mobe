@@ -508,7 +508,7 @@ class _RegistryHomeDestroyMixin:
 
         if self._home is None:
             raise AgentHomeError("not-configured", actor, "workspace")
-        name = self.native_actor(actor)
+        name = self.actor_key(actor)
         return self._home.agents_root / name / "workspace"
     def ensure_workspace(self, actor: str) -> Path:
         """Create the current incarnation's workspace under its home receipt."""

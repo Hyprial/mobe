@@ -184,6 +184,16 @@ def test_workspace_is_optional_until_default_start_and_manual_0700_is_valid(
     assert workspace.stat().st_mode & 0o777 == 0o700
 
 
+def test_workspace_path_resolves_the_stored_id_form_uri(tmp_path: Path) -> None:
+    registry = _registry(tmp_path)
+    agent = registry.create("worker")
+    root = tmp_path / "home" / "agents" / "worker"
+
+    assert ":a." in agent.uri
+    assert registry.workspace_path(agent.uri) == root / "workspace"
+    assert registry.workspace_path(agent.actor) == root / "workspace"
+
+
 def test_default_agent_cwd_is_private_workspace_but_explicit_cwd_wins(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
