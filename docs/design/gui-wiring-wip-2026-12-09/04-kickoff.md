@@ -56,7 +56,7 @@
 | SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | Draft；实际 wheel 冒烟 PASS（first-run）；已送复审 @ `8a787b04` |
 | 队列 #4 | GUI06a legacy 审计 | #554 | **WIP PR**；APPROVE + CI 全绿 @ `9ac912bc`；已转 WIP 请人审核；删除需 owner 覆盖 01 |
 | 队列 #5 | GUI06b legacy 删除 1–3 个 | 待开 | 审计获批后 |
-| 队列 #6 | GUI01b contract drift | 待开 | 需 Allen 确认归属 |
+| 队列 #6 | GUI01b contract drift | #579 | Draft；已送评审 @ `815660b1` |
 | 队列 #7 | GUI04a ACC harness | 待开 | dev 可承载部分 |
 | 队列 #8 | GUI07 GUI unit CI | 待开 | 等前序清零 |
 
@@ -139,6 +139,7 @@
 | #542 | **MERGED** `af65fbff1cff81dd2e83809846e25c0d6804f657` | 已回填 merge SHA |
 | #552 | **Draft（WIP）**；实际 wheel 冒烟 PASS（first-run，6 requests）；已送复审 @ `8a787b04` | 评审 APPROVE 后跑 CI；绿后留言“可以合并”，再转 Ready |
 | #554 | **WIP PR**；APPROVE + CI 全绿 @ `9ac912bc` | 已转 WIP 请人审核；删除范围待 owner 批准 |
+| #579 | **Draft（WIP）**；contract-gap + source 路径，已送评审 @ `815660b1` | 评审 APPROVE 后跑 CI；绿后留言“可以合并”，再转 Ready |
 | #536 | 本 WIP doc，Draft；static 过，pytest 部分 pending | 本文更新；owner review |
 
 ## 8. 完成定义
