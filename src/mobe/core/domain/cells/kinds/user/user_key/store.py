@@ -164,6 +164,30 @@ class Store:
                 self._write(record)
         return record
 
+    def mark_bound(self, expected_key_id: str) -> None:
+        """Mark the verified local record bound after its binding was recorded."""
+        with self.locked():
+            record = self._read()
+            if record.key_id != expected_key_id:
+                raise Error(ipc_errors.USER_KEY_QUARANTINED)
+            if record.state == "bound":
+                return
+            if record.state != "unbound" or record.private_key is None:
+                raise Error(ipc_errors.USER_KEY_QUARANTINED)
+            self._write(replace(record, state="bound"))
+
+    def mark_revoked(self, expected_key_id: str) -> None:
+        """Retire the verified local record after revocation of its key."""
+        with self.locked():
+            record = self._read()
+            if record.key_id != expected_key_id:
+                raise Error(ipc_errors.USER_KEY_QUARANTINED)
+            if record.state == "retired":
+                return
+            if record.state not in {"unbound", "bound"} or record.private_key is None:
+                raise Error(ipc_errors.USER_KEY_QUARANTINED)
+            self._write(replace(record, state="retired"))
+
     def load_for_signing(self) -> Record:
         """Private material is consumed by the local signer, never an IPC handler."""
         with self.locked():

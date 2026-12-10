@@ -471,4 +471,10 @@ NATIVE_ORIGINS_PART = {
     "core/app/terminals/topology.py": ("resident", ("new-module: refuse peers hosted by this home's private hc core for operator-only requests",)),
     "core/runtime/ports/adapter_spec.py": ("resident", ("new-module: adapter intent record owned by runtime ports, moved from the platform adapter edge",)),
     "core/edge/adapters/harness/python_worker/binding.py": ("resident", ("new-module: validate the packaged Jev worker gateway binding",)),
+    "core/app/user_key/issuer/__init__.py": ("resident", ("new-module: mobe user-key issuer client, durable state and login binding (PR2)",)),
+    "core/app/user_key/issuer/client.py": ("resident", ("new-module: mobe user-key issuer client (PR2)",)),
+    "core/app/user_key/issuer/login.py": ("resident", ("new-module: mobe user-key issuer login binding (PR2)",)),
+    "core/app/user_key/issuer/sources.py": ("resident", ("new-module: mobe user-key issuer verifier sources (PR2)",)),
+    "core/app/user_key/issuer/state.py": ("resident", ("new-module: mobe user-key issuer durable state (PR2)",)),
+    "core/app/user_key/issuer/bridge.py": ("resident", ("new-module: mobe user-key issuer login bridge (PR3)",)),
 }
