@@ -183,4 +183,4 @@
 
 明确保留、不删：`agent.secret.provider-write`（CLI）、`onboarding.initialize` / `onboarding.device.ensure`（bootstrap）。
 
-完整名单与逐项说明见单独的删除任务盘点 PR（创建后在此补链接）。
+完整名单与逐项说明见删除任务盘点 PR #584（Draft，base dev，head `de5c4883`）。
