@@ -4,6 +4,25 @@
  * state. `confirm-logout` resets to the formal empty state; development
  * compositions install the dev fixture reducer wrapper to keep the historical
  * fixture reset.
+ * Decision record (GUI rework F-d1, 2026-12-08): the start page, the first-run
+ * wizard and their reducer state and actions are deleted; `chat` is the default
+ * page and a signed-out visitor is handled by the shell's login-required page.
+ * Decision record (GUI rework F, 2026-12-08): a route is a page plus its parameters and lives in
+ * `state/routes.ts`. `navigate` carries the whole route; the shell state (open popover, object panel,
+ * sidebar width, last chat route, organisation being viewed) is reducer state too, reset on logout.
+ * A target-selection action opens the chat route of that target so `page` and `route` never disagree.
+ * Decision record (GUI rework F, critic-486, 2026-12-09): an action that opens a conversation records the whole
+ * chat route, with its new target, so the remembered route and the page agree after the conversation is replaced
+ * (M5). A change of session identity keeps the account-bound data and resets the shell state: open popover,
+ * object panel, last chat route and the organisation being viewed (m4).
+ * Decision record (GUI rework P1, 2026-12-09, coordinator approval): `open-agent-chat` (开始对话) names its target
+ * as the route's `targetUri`, not as `conversationId`, which is reserved for a conversation (`c.` / `g.` id). The
+ * chat page resolves the target and moves the route to the conversation's document id once one is known.
+ * `open-chat` (通讯录 and organisation members) does the same (coordinator ruling 2026-12-09: `conversationId`
+ * holds conversation ids only).
+ * Decision record (GUI rework P1 layer G, 2026-12-09): `select-target` (dispatched only by the deleted fixture chat
+ * page) and `open-chat-draft` (dispatched by nothing) are removed with the old chat paths. The remaining fixture
+ * chat actions that no product code dispatches any more are listed in the P1 report and are not removed here.
  * Decision record (WP1 product composition, 2026-11-09): `applyStateSeed`
  * overlays a composition-supplied presentation seed onto the reducer state;
  * only seed keys that are present replace reducer values, so the reducer keeps
@@ -15,18 +34,17 @@
  * carries no fixture/mock vocabulary, so the release bundle cannot leak
  * mock-composition identifiers (production copy gate scans dist content).
  */
-import type { ConversationMessage } from './gui-view-model';
-import { upsertMessage } from './messages';
+import { upsertMessage, type ConversationMessage } from './gui-view-model';
+import type { GuiRoute, ShellState } from './routes';
 import type {
   AppAction,
   AppState,
   ChatSeed,
-  FirstRunMode,
-  FirstRunStep,
   StateSeed,
   TargetChatState,
 } from './types';
 import { isChatTarget } from './types';
+import { INITIAL_SHELL_STATE } from './routes';
 
 export function applyStateSeed(state: AppState, seed: StateSeed | undefined): AppState {
   if (!seed) {
@@ -34,7 +52,6 @@ export function applyStateSeed(state: AppState, seed: StateSeed | undefined): Ap
   }
   return {
     ...state,
-    ...(seed.firstRun ? { firstRun: seed.firstRun } : {}),
     ...(seed.targets ? { targets: seed.targets } : {}),
     ...(seed.connections ? { connections: seed.connections } : {}),
     ...(seed.threads ? { threads: seed.threads } : {}),
@@ -48,23 +65,6 @@ function nextNoticeId(): number {
   return noticeSeq;
 }
 export const LOGOUT_NOTICE = '已清空当前会话。账号登出暂不可用。';
-
-const FIRST_RUN_STEPS: readonly FirstRunStep[] = [
-  'account',
-  'model',
-  'conversation',
-];
-
-function initialFirstRunStatus(mode: FirstRunMode) {
-  if (mode === 'complete') return 'complete' as const;
-  if (mode === 'unavailable') return 'unavailable' as const;
-  return 'idle' as const;
-}
-
-function previousFirstRunStep(step: FirstRunStep): FirstRunStep {
-  const index = FIRST_RUN_STEPS.indexOf(step);
-  return FIRST_RUN_STEPS[Math.max(0, index - 1)];
-}
 
 function getTargetChat(
   state: AppState,
@@ -94,21 +94,9 @@ function isSelectableMessage(
   );
 }
 
-export function createEmptyState(
-  firstRunMode: FirstRunMode = 'unavailable',
-  notice: string | null = null,
-): AppState {
+export function createEmptyState(notice: string | null = null): AppState {
   return {
-    firstRun: {
-      mode: firstRunMode,
-      step: 'account',
-      status: initialFirstRunStatus(firstRunMode),
-      provider: null,
-      modelMethod: null,
-      progress: 0,
-      error: null,
-    },
-    page: 'start',
+    page: 'chat',
     targets: [],
     connections: [],
     threads: {},
@@ -130,9 +118,6 @@ export function createEmptyState(
     logoutDialogOpen: false,
     notice,
     notices: [],
-    centerNotices: [],
-    notificationCenterOpen: false,
-    centerUnread: 0,
   };
 }
 
@@ -141,7 +126,6 @@ export type StateBaseline = Pick<AppState, 'targets' | 'connections' | 'threads'
 export function createStateFromBaseline(
   baseline: StateBaseline,
   chatSeed: ChatSeed = {},
-  firstRunMode: FirstRunMode = 'complete',
 ): AppState {
   const seedThreads = chatSeed.threads ?? {};
   const agents = chatSeed.targets ?? baseline.targets;
@@ -155,7 +139,7 @@ export function createStateFromBaseline(
       : (baseline.threads[targetId] ?? []).map((message) => ({ ...message }));
   }
   return {
-    ...createEmptyState(firstRunMode),
+    ...createEmptyState(),
     openedChatTargetIds: undefined,
     targets: agents.map((agent) => ({
       ...agent,
@@ -172,189 +156,46 @@ export function createStateFromBaseline(
   };
 }
 
+function withRoute(state: AppState, route: GuiRoute, shell: Partial<ShellState> = {}): AppState {
+  return {
+    ...state,
+    page: route.page,
+    route,
+    shell: { ...(state.shell ?? INITIAL_SHELL_STATE), popover: null, ...shell },
+    accountMenuOpen: false,
+    notice: null,
+  };
+}
+
+function targetChatRoute(state: AppState, targetUri: string): Pick<AppState, 'page' | 'route' | 'shell'> {
+  return withRoute(state, { page: 'chat', targetUri }, { lastChat: { page: 'chat', targetUri } });
+}
+
+function contactsRoute(state: AppState, tab: 'detail' | 'create'): Pick<AppState, 'page' | 'route' | 'shell'> {
+  return withRoute(state, { page: tab === 'create' ? 'agent-create' : 'contacts' }, { panel: tab === 'create' ? null : state.shell?.panel });
+}
+
 export function appReducer(state: AppState, action: AppAction): AppState {
-  if (action.type.startsWith('first-run-') && action.type !== 'first-run-complete') {
-    if (
-      state.firstRun.mode === 'complete' ||
-      state.firstRun.mode === 'unavailable' ||
-      state.firstRun.status === 'complete'
-    ) {
-      return state;
-    }
-  }
-
   switch (action.type) {
-    case 'first-run-select-provider':
-      if (
-        state.firstRun.step !== 'model' ||
-        state.firstRun.status === 'pending' ||
-        state.firstRun.status === 'unavailable'
-      ) {
-        return state;
-      }
-      return {
-        ...state,
-        firstRun: { ...state.firstRun, provider: action.provider },
-      };
-
-    case 'first-run-select-model-method':
-      if (
-        state.firstRun.step !== 'model' ||
-        state.firstRun.status === 'pending' ||
-        state.firstRun.status === 'unavailable'
-      ) {
-        return state;
-      }
-      return {
-        ...state,
-        firstRun: { ...state.firstRun, modelMethod: action.method },
-      };
-
-    case 'first-run-submit':
-      if (
-        action.step !== state.firstRun.step ||
-        state.firstRun.status !== 'idle'
-      ) {
-        return state;
-      }
-      return {
-        ...state,
-        firstRun: {
-          ...state.firstRun,
-          status: 'pending',
-          error: null,
-          progress: 0,
-        },
-      };
-
-    case 'first-run-complete':
-      if (state.firstRun.status === 'complete' && state.page === 'start') return state;
-      return {
-        ...state,
-        page: 'start',
-        firstRun: {
-          ...state.firstRun,
-          status: 'complete',
-          error: null,
-        },
-      };
-
-    case 'first-run-succeed': {
-      if (
-        action.step !== state.firstRun.step ||
-        state.firstRun.status !== 'pending'
-      ) {
-        return state;
-      }
-      if (action.step === 'conversation') {
-        return {
-          ...state,
-          page: 'start',
-          firstRun: {
-            ...state.firstRun,
-            status: 'complete',
-            error: null,
-          },
-        };
-      }
-      const next: Record<Exclude<FirstRunStep, 'conversation'>, FirstRunStep> = {
-        account: 'model',
-        model: 'conversation',
-      };
-      const step = next[action.step];
-      return {
-        ...state,
-        firstRun: {
-          ...state.firstRun,
-          step,
-          status:
-            step === 'model' && state.firstRun.mode === 'model-unavailable'
-              ? 'unavailable'
-              : 'idle',
-          error: null,
-          progress: 0,
-        },
-      };
+    case 'navigate': {
+      const { type: _type, ...route } = action;
+      return withRoute(state, route, { lastChat: route.page === 'chat' ? route : (state.shell?.lastChat ?? null) });
     }
 
-    case 'first-run-fail':
-      if (
-        action.step !== state.firstRun.step ||
-        state.firstRun.status !== 'pending'
-      ) {
-        return state;
-      }
+    case 'shell-popover':
+      return { ...state, shell: { ...(state.shell ?? INITIAL_SHELL_STATE), popover: action.popover } };
+
+    case 'shell-panel':
+      return { ...state, shell: { ...(state.shell ?? INITIAL_SHELL_STATE), panel: action.subject } };
+
+    case 'shell-sidebar-collapsed':
       return {
         ...state,
-        firstRun: {
-          ...state.firstRun,
-          status: 'failed',
-          error: action.message,
-        },
+        shell: { ...(state.shell ?? INITIAL_SHELL_STATE), sidebarCollapsed: action.collapsed },
       };
 
-    case 'first-run-retry':
-      if (state.firstRun.status !== 'failed') {
-        return state;
-      }
-      return {
-        ...state,
-        firstRun: {
-          ...state.firstRun,
-          status: 'pending',
-          error: null,
-          progress: 0,
-        },
-      };
-
-    case 'first-run-back': {
-      if (
-        state.firstRun.step === 'account' ||
-        state.firstRun.status === 'pending'
-      ) {
-        return state;
-      }
-      const step = previousFirstRunStep(state.firstRun.step);
-      return {
-        ...state,
-        firstRun: {
-          ...state.firstRun,
-          step,
-          status:
-            step === 'model' && state.firstRun.mode === 'model-unavailable'
-              ? 'unavailable'
-              : 'idle',
-          error: null,
-          progress: 0,
-        },
-      };
-    }
-
-    case 'navigate':
-      return {
-        ...state,
-        page: action.page,
-        accountMenuOpen: false,
-        notice: null,
-      };
-
-    case 'select-target': {
-      const target = state.targets.find(
-        (candidate) => candidate.id === action.targetId,
-      );
-      if (!target) {
-        return state;
-      }
-      return {
-        ...state,
-        page: 'chat',
-        chatIntentTargetId: null,
-        activeTargetId: target.id,
-        lastChatTargetId: target.id,
-        accountMenuOpen: false,
-        notice: null,
-      };
-    }
+    case 'shell-current-org':
+      return { ...state, shell: { ...(state.shell ?? INITIAL_SHELL_STATE), currentOrgId: action.orgId } };
 
     case 'open-chat': {
       const target = state.targets.find(
@@ -365,7 +206,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       }
       return {
         ...state,
-        page: 'chat',
+        ...targetChatRoute(state, target.id),
         chatIntentTargetId: null,
         activeTargetId: target.id,
         lastChatTargetId: target.id,
@@ -377,7 +218,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'open-agent-chat':
       return {
         ...state,
-        page: 'chat',
+        ...targetChatRoute(state, action.targetId),
         chatIntentTargetId: action.targetId,
         openedChatTargetIds: [...new Set([...(state.openedChatTargetIds ?? []), action.targetId])],
         activeTargetId: action.targetId,
@@ -410,7 +251,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       }
       return {
         ...state,
-        page: 'contacts',
+        ...contactsRoute(state, 'detail'),
         selectedAgentId: target.id,
         agentPanel: { kind: 'detail', agentId: target.id },
         agentQuery: '',
@@ -423,8 +264,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'open-agent-detail':
       return {
         ...state,
-        page: 'contacts',
-        selectedAgentId: action.agentId,
+        ...contactsRoute(state, 'detail'),
         agentPanel: { kind: 'detail', agentId: action.agentId },
         accountMenuOpen: false,
         notice: null,
@@ -433,7 +273,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'open-agent-create':
       return {
         ...state,
-        page: 'contacts',
+        ...contactsRoute(state, 'detail'),
         selectedAgentId: null,
         agentPanel: { kind: 'create' },
         agentQuery: '',
@@ -448,18 +288,6 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         agentPanel: { kind: 'list' },
         selectedAgentId: null,
       };
-
-    case 'open-chat-draft': {
-      const target = state.targets.find((candidate) => candidate.id === action.targetId);
-      const existing = state.drafts[action.targetId];
-      // No inferred Squire ID, auto-send, or silent replacement of another draft.
-      if (!target || !action.draft.trim() || (existing?.trim() && existing !== action.draft)) return state;
-      return {
-        ...state, page: 'chat', activeTargetId: target.id, accountMenuOpen: false, notice: null,
-        drafts: { ...state.drafts, [target.id]: action.draft },
-        targetChat: { ...state.targetChat, [target.id]: { ...getTargetChat(state, target.id), focusIntent: { kind: 'composer' } } },
-      };
-    }
 
     case 'set-draft': {
       const targetId = action.targetId ?? state.activeTargetId;
@@ -688,7 +516,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, logoutDialogOpen: false };
 
     case 'confirm-logout': {
-      const fresh = createEmptyState('complete', LOGOUT_NOTICE);
+      const fresh = createEmptyState(LOGOUT_NOTICE);
       return {
         ...fresh,
         notices: [
@@ -698,13 +526,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
 
     case 'set-notice': {
-      // Legacy single-slot entry: mirrors into the toast queue so every
-      // existing caller flows through the unified notification surface.
-      // The mirror carries no source (callers do not provide one); it only
-      // replaces other source-less mirrors, never a sourced event.
       const id = nextNoticeId();
-      const persistent =
-        action.text.includes('暂不可用') || action.text.includes('操作失败');
       const deduped = state.notices.filter(
         (item) => !(item.text === action.text && item.source === undefined),
       );
@@ -712,39 +534,20 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         notice: action.text,
         notices: [...deduped, { id, tone: 'info' as const, text: action.text }].slice(-4),
-        centerNotices: persistent
-          ? [{ id, tone: 'warning' as const, text: action.text }, ...state.centerNotices].slice(0, 20)
-          : state.centerNotices,
-        centerUnread: persistent ? state.centerUnread + 1 : state.centerUnread,
       };
     }
 
     case 'push-notice': {
       const id = nextNoticeId();
-      const persistent =
-        action.tone === 'warning' || action.tone === 'error';
-      // Dedupe key is text + source: two operations may share the same copy
-      // (e.g. 功能暂不可用。) and are distinct events, both in the toast
-      // queue and in the center history.
       const sameNotice = (item: { readonly text: string; readonly source?: string }) =>
         item.text === action.text && item.source === action.source;
       const deduped = state.notices.filter((item) => !sameNotice(item));
-      const alreadyInCenter = state.centerNotices.some(sameNotice);
       return {
         ...state,
         notices: [
           ...deduped,
-          { id, tone: action.tone, text: action.text, source: action.source, autoDismiss: action.autoDismiss },
+          { id, tone: action.tone, text: action.text, source: action.source, autoDismiss: action.autoDismiss, action: action.action },
         ].slice(-4),
-        centerNotices:
-          persistent && !alreadyInCenter
-            ? [
-                { id, tone: action.tone, text: action.text, source: action.source },
-                ...state.centerNotices,
-              ].slice(0, 20)
-            : state.centerNotices,
-        centerUnread:
-          persistent && !alreadyInCenter ? state.centerUnread + 1 : state.centerUnread,
       };
     }
 
@@ -752,20 +555,6 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         notices: state.notices.filter((item) => item.id !== action.id),
-      };
-
-    case 'toggle-notification-center':
-      return {
-        ...state,
-        notificationCenterOpen: action.open,
-        centerUnread: action.open ? 0 : state.centerUnread,
-      };
-
-    case 'clear-center-notifications':
-      return {
-        ...state,
-        centerNotices: [],
-        centerUnread: 0,
       };
 
     case 'session-identity': {
@@ -776,7 +565,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         && (next === null || (next !== '' && previous !== '' && next !== previous));
       const sessionIdentity = next === '' && previous ? previous : next;
       return changed
-        ? { ...state, sessionIdentity, notices: [], centerNotices: [], centerUnread: 0 }
+        ? { ...state, sessionIdentity, notices: [], shell: INITIAL_SHELL_STATE }
         : { ...state, sessionIdentity };
     }
 

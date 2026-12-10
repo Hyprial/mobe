@@ -1,11 +1,26 @@
+/**
+ * Decision record (GUI rework P4 layer C, 2026-12-09):
+ * - Rebound onboard operation tests from PlatformIntegrationsSection to
+ *   usePlatformsController + PlatformsView, and pointed OperationProgress to
+ *   impl/views/OperationProgress.
+ */
 import { expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { OperationProgress } from '../../../src/features/connections/impl/platform/OperationProgress';
+import { OperationProgress } from '../../../src/features/connections/impl/views/OperationProgress';
 import { DomainError, HttpTransport } from '../../../src/client';
 import { createGeneratedClient } from '../../../src/client/generated';
-import { PlatformIntegrationsSection } from '../../../src/features/connections/PlatformIntegrationsSection';
-import { createPlatformIntegrationsApiFromClient } from '../../../src/features/connections/platform-integrations-api';
+import {
+  PlatformsView,
+  createPlatformIntegrationsApiFromClient,
+  usePlatformsController,
+  type PlatformIntegrationsApi,
+} from '../../../src/features/connections';
+
+function Harness({ api }: { readonly api: PlatformIntegrationsApi }) {
+  const { model, actions } = usePlatformsController(api);
+  return <PlatformsView model={model} actions={actions} />;
+}
 
 function setup() {
   const transport = new HttpTransport({ baseUrl: 'http://127.0.0.1:1', token: 'test-only' });
@@ -32,8 +47,8 @@ function setup() {
 
 async function openForm(api: ReturnType<typeof setup>['api']) {
   const user = userEvent.setup();
-  render(<PlatformIntegrationsSection api={api} />);
-  await user.click(await screen.findByRole('button', { name: '添加接入' }));
+  render(<Harness api={api} />);
+  await user.click(await screen.findByRole('button', { name: '添加平台接入' }));
   await user.type(screen.getByLabelText('名称'), 'demo');
   return user;
 }
@@ -114,7 +129,6 @@ it('updates pending creation and closes the dialog without a refresh click or an
   expect(screen.getByText('接入已保存，请重新加载配置。')).toBeVisible();
 });
 
-
 it('pauses progress reads on expiry and on unmount without replaying an operation', async () => {
   vi.useFakeTimers();
   try {
@@ -130,7 +144,6 @@ it('pauses progress reads on expiry and on unmount without replaying an operatio
     expect(refresh).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
 });
-
 
 it('submits a unique operation key when randomUUID is unavailable on HTTP', async () => {
   const { api, invoke } = setup();

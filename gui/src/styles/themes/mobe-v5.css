@@ -1,18 +1,28 @@
-/* mobe theme v5 (design system v5).
+/* mobe theme: Radix olive + mauve (design decision D8, 2026-12-07; GUI rework 2026-12-08).
    Decisions:
    - This is the only file in the repository allowed to contain colour, shadow and font-family literals.
    - Variable names follow shadcn/ui conventions (unprefixed semantic names) plus a few product extensions.
    - tokens.css maps these to the --ui-* component surface; shadcn.css maps them to Tailwind colours.
-   - Replacing the theme means providing another file that defines the same variable names and importing it
-     from tokens.css in place of this one.
-   - Light values live on :root and [data-theme="light"]; dark values live on .dark and [data-theme="dark"].
+   - D8 replaces the old palette: names stay, values change, no second palette is kept. White ground; sidebar and
+     recessed surfaces Radix olive 2-4; text mauve 12, secondary text mauve 11; dark mode uses the Radix dark scales.
+     Semantic colours: success grass, danger red 9/11, warning amber, accent block lime 9, info indigo.
+   - The neutral values follow the prototype THEMES table (current.html, 2026-12-07): of 42 compared values 41 are
+     equal. The one exception is the light card surface: #ffffff, as in design system #6, not the prototype's #eff1ef.
+     In the dark theme the card and the popover are olive 3 (#212220), one step above the sidebar (olive 2), so a
+     menu or a card opened over the sidebar keeps a step of contrast. The remaining values are Radix public scale
+     steps.
+   - The field fill (--input) is the sidebar fill (--sidebar) in both themes, as the prototype's borderless fields use
+     background: var(--side); it must differ from the page, card and popover surfaces so a field stays visible on
+     them (GUI rework, 2026-12-09: the light --input was #ffffff and fields vanished on white surfaces).
+   - mobé paper colours (D11/D12) are product extensions (--mobe-*); they are the same in both themes. The old
+     avatar-wash names stay only until the chat views that use them are replaced.
+   - Light values live on :root and [data-theme="light"]; dark values live on .dark and [data-theme="dark"]. The
+     three-way preference (light / dark / system) is resolved in app/theme and written to data-theme.
    - Fonts: Latin = bundled Geist (OFL, no remote font request). Chinese = bundled Noto Sans SC (= Source Han Sans SC,
      SIL OFL 1.1; Allen 2026-11-11), the variable-weight package @fontsource-variable/noto-sans-sc imported below, sliced by
      unicode-range and fetched on demand from the local bundle, so no remote font request is made. System CJK fonts
      (PingFang, YaHei, ...) are fallbacks only.
-   - The weight cap stays 600. The design system Latin/CJK weight pairing is pending re-measurement in the design system
-     and is not implemented. Geist Mono is not distributed.
-   - --warning-foreground is darker than the design system orange so small text keeps contrast on paper. */
+   - The weight cap stays 600. Geist Mono is not distributed. */
 
 @import "@fontsource-variable/noto-sans-sc/wght.css";
 
@@ -28,74 +38,90 @@
 :root,
 [data-theme="light"] {
   color-scheme: light;
-  --background: #fafbf6;
-  --foreground: #17131f;
+  --background: #ffffff;
+  --foreground: #211f26;
   --card: #ffffff;
-  --card-foreground: #17131f;
+  --card-foreground: #211f26;
   --popover: #ffffff;
-  --popover-foreground: #17131f;
-  --primary: #17131f;
-  --primary-hover: #2a2535;
-  --primary-press: #080a12;
-  --primary-foreground: #fafbf6;
-  --secondary: #f2f4ea;
-  --secondary-hover: #e9ecdf;
-  --secondary-foreground: #17131f;
-  --muted: #f2f4ea;
-  --muted-foreground: #6f6b7a;
-  --accent: #d7f279;
-  --accent-soft: #dff493;
-  --accent-wash: #e9f7bf;
-  --accent-foreground: #17131f;
-  --destructive: #d91d35;
-  --destructive-foreground: #a8142a;
-  --destructive-wash: #fbe3e7;
-  --destructive-wash-hover: #f7ced3;
-  --success: #14804a;
-  --success-foreground: #0f5c36;
-  --success-wash: #d8f0e2;
-  --warning: #d9822b;
-  --warning-foreground: #8a4a0c;
-  --warning-wash: #fdf0dc;
-  --info: #7192d8;
-  --info-foreground: #48699f;
-  --info-wash: #edf1fa;
-  --surface-periwinkle: #c9d2e7;
-  --surface-hover: #fafafb;
-  --ink-2: #4b4857;
-  --ink-3: #6f6b7a;
-  --ink-4: #a9a4b3;
-  --border: rgba(23, 19, 31, 0.12);
-  --input: #f2f4ea;
-  --ring: rgba(23, 19, 31, 0.45);
-  --overlay: rgba(23, 19, 31, 0.48);
-  --avatar-wash-blue: #9db3e4;
-  --avatar-wash-lime: #e7f5b0;
-  --avatar-wash-jade: #8fd0ae;
-  --avatar-wash-red: #f0a3ae;
-  --avatar-wash-grey: #c6c2cf;
+  --popover-foreground: #211f26;
+  --primary: #211f26;
+  --primary-hover: #2b292d;
+  --primary-press: #1a191b;
+  --primary-foreground: #fdfcfd;
+  --secondary: #eff1ef;
+  --secondary-hover: #e7e9e7;
+  --secondary-foreground: #211f26;
+  --muted: #f8faf8;
+  --muted-foreground: #65636d;
+  --accent: #bdee63;
+  --accent-soft: #e2f0bd;
+  --accent-wash: #eef6d6;
+  --accent-foreground: #37401c;
+  --destructive: #e5484d;
+  --destructive-contrast: #ffffff;
+  --destructive-foreground: #ce2c31;
+  --destructive-wash: #feebec;
+  --destructive-wash-hover: #ffdbdc;
+  --success: #46a758;
+  --success-foreground: #2a7e3b;
+  --success-wash: #e9f6e9;
+  --warning: #ffc53d;
+  --warning-foreground: #ab6400;
+  --warning-wash: #fff7c2;
+  --info: #3e63dd;
+  --info-foreground: #3a5bc7;
+  --info-wash: #edf2fe;
+  --surface-periwinkle: #e1e9ff;
+  --surface-hover: #30004010;
+  --surface-selected: #e7e9e7;
+  --surface-recap: #f8faf8;
+  --surface-glass: rgba(255, 255, 255, 0.92);
+  --ink-2: #65636d;
+  --ink-3: #65636d;
+  --ink-4: #8e8c99;
+  --border: #dfe2df;
+  --border-strong: #d7dad7;
+  --input: #f8faf8;
+  --ring: #05001d73;
+  --overlay: rgba(0, 0, 0, 0.2);
+  --avatar-wash-blue: #e1e9ff;
+  --avatar-wash-lime: #e2f0bd;
+  --avatar-wash-jade: #dbeedb;
+  --avatar-wash-red: #ffdbdc;
+  --avatar-wash-grey: #e7e9e7;
+  --mobe-amber: #f2a93b;
+  --mobe-amber-deep: #b9691b;
+  --mobe-blue: #6f8ff0;
+  --mobe-blue-deep: #3754b9;
+  --mobe-purple: #a67be1;
+  --mobe-purple-deep: #6a40a9;
+  --mobe-pink: #ee8ba7;
+  --mobe-pink-deep: #b8476b;
+  --mobe-stopped: #bdbbc4;
+  --mobe-stopped-deep: #8e8c99;
+  --mobe-eye: #ffffff;
   --radius: 20px;
-  --edge: 0 0 0 1px rgba(15, 15, 15, 0.04);
-  --shadow-float-sm: 0 1px 2px rgba(15, 15, 15, 0.04), 0 8px 24px -12px rgba(15, 15, 15, 0.14);
-  --shadow-float: 0 20px 40px -16px rgba(15, 15, 15, 0.2);
-  --shadow-dialog: 0 60px 80px rgba(15, 15, 15, 0.07), 0 25px 33px rgba(15, 15, 15, 0.05), 0 13.4px 17.9px rgba(15, 15, 15, 0.045), 0 7.5px 10px rgba(15, 15, 15, 0.04), 0 4px 5.3px rgba(15, 15, 15, 0.03), 0 1.7px 2.2px rgba(15, 15, 15, 0.022);
-  --sidebar: #0c0b10;
-  --sidebar-foreground: #b6b4ac;
-  --sidebar-foreground-strong: #f3f2ec;
-  --sidebar-primary: #d7f279;
-  --sidebar-primary-foreground: #17131f;
-  --sidebar-accent: #d7f279;
-  --sidebar-accent-foreground: #17131f;
-  --sidebar-hover: rgba(244, 242, 236, 0.1);
-  --sidebar-border: rgba(244, 242, 236, 0.12);
-  --sidebar-ring: rgba(244, 242, 236, 0.6);
-  --chart-1: #17131f;
-  --chart-2: #14804a;
-  --chart-3: #7192d8;
-  --chart-4: #d9822b;
-  --chart-5: #d91d35;
-  --step-current: #14804a;
-  --step-track: #e9ecdf;
+  --edge: 0 0 0 1px rgba(0, 0, 0, 0.04);
+  --shadow-float-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -12px rgba(0, 0, 0, 0.14);
+  --shadow-float: 0 12px 32px -12px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.05);
+  --shadow-dialog: 0 24px 60px -20px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.05);
+  --sidebar: #f8faf8;
+  --sidebar-foreground: #65636d;
+  --sidebar-foreground-strong: #211f26;
+  --sidebar-primary: #211f26;
+  --sidebar-primary-foreground: #fdfcfd;
+  --sidebar-accent: #e7e9e7;
+  --sidebar-accent-foreground: #211f26;
+  --sidebar-hover: #30004010;
+  --sidebar-border: #dfe2df;
+  --sidebar-ring: #05001d73;
+  --chart-1: #211f26;
+  --chart-2: #46a758;
+  --chart-3: #3e63dd;
+  --chart-4: #ffc53d;
+  --chart-5: #e5484d;
+  --step-current: #2a7e3b;
+  --step-track: #e7e9e7;
   --font-sans: "Geist", "Noto Sans SC Variable", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-cn: "Noto Sans SC Variable", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -104,71 +130,87 @@
 .dark,
 [data-theme="dark"] {
   color-scheme: dark;
-  --background: #101014;
-  --foreground: #f3f2ec;
-  --card: #1e1c26;
-  --card-foreground: #f3f2ec;
-  --popover: #1e1c26;
-  --popover-foreground: #f3f2ec;
-  --primary: #f3f2ec;
-  --primary-hover: #d9d4e3;
-  --primary-press: #bdb7c9;
-  --primary-foreground: #0e0d12;
-  --secondary: #14131a;
-  --secondary-hover: #181722;
-  --secondary-foreground: #f3f2ec;
-  --muted: #14131a;
-  --muted-foreground: #8e8c84;
-  --accent: #1c2a12;
-  --accent-soft: #dff493;
-  --accent-wash: #1c2220;
-  --accent-foreground: #f3f2ec;
-  --destructive: #ff7a86;
-  --destructive-foreground: #ff9aa4;
-  --destructive-wash: #3a1620;
-  --destructive-wash-hover: #4c2825;
-  --success: #7fd6a8;
-  --success-foreground: #a8e6c6;
-  --success-wash: #173a2e;
-  --warning: #ffb35c;
-  --warning-foreground: #ffb35c;
-  --warning-wash: #3a2a16;
-  --info: #95aee8;
-  --info-foreground: #b9c7ee;
-  --info-wash: #1b2130;
-  --surface-periwinkle: #2a3350;
-  --surface-hover: #25232e;
-  --ink-2: #b6b4ac;
-  --ink-3: #8e8c84;
-  --ink-4: #56544d;
-  --border: rgba(244, 242, 236, 0.14);
-  --input: #14131a;
-  --ring: rgba(243, 242, 236, 0.5);
-  --overlay: rgba(0, 0, 0, 0.6);
-  --avatar-wash-blue: #b9c9ee;
-  --avatar-wash-lime: #eef8c4;
-  --avatar-wash-jade: #a6dcc2;
-  --avatar-wash-red: #f7bcc4;
-  --avatar-wash-grey: #b6b4ac;
-  --edge: inset 0 0 0 1px rgba(244, 242, 236, 0.1);
-  --shadow-float-sm: inset 0 0 0 1px rgba(244, 242, 236, 0.06), 0 10px 26px -12px rgba(0, 0, 0, 0.6);
-  --shadow-float: 0 20px 40px -16px rgba(0, 0, 0, 0.6);
-  --shadow-dialog: inset 0 0 0 1px rgba(244, 242, 236, 0.07), 0 26px 60px -20px rgba(0, 0, 0, 0.72);
-  --sidebar: #0c0b10;
-  --sidebar-foreground: #b6b4ac;
-  --sidebar-foreground-strong: #f3f2ec;
-  --sidebar-primary: #d7f279;
-  --sidebar-primary-foreground: #17131f;
-  --sidebar-accent: #d7f279;
-  --sidebar-accent-foreground: #17131f;
-  --sidebar-hover: rgba(244, 242, 236, 0.1);
-  --sidebar-border: rgba(244, 242, 236, 0.12);
-  --sidebar-ring: rgba(244, 242, 236, 0.6);
-  --chart-1: #f3f2ec;
-  --chart-2: #7fd6a8;
-  --chart-3: #95aee8;
-  --chart-4: #ffb35c;
-  --chart-5: #ff7a86;
-  --step-current: #7fd6a8;
-  --step-track: #181722;
+  --background: #111210;
+  --foreground: #eeeef0;
+  --card: #212220;
+  --card-foreground: #eeeef0;
+  --popover: #212220;
+  --popover-foreground: #eeeef0;
+  --primary: #eeeef0;
+  --primary-hover: #eae7ec;
+  --primary-press: #dbd8e0;
+  --primary-foreground: #121113;
+  --secondary: #212220;
+  --secondary-hover: #282a27;
+  --secondary-foreground: #eeeef0;
+  --muted: #181917;
+  --muted-foreground: #b5b2bc;
+  --accent: #bdee63;
+  --accent-soft: #29371d;
+  --accent-wash: #1b2015;
+  --accent-foreground: #e3f7ba;
+  --destructive: #e5484d;
+  --destructive-contrast: #ffffff;
+  --destructive-foreground: #ff9592;
+  --destructive-wash: #3b1219;
+  --destructive-wash-hover: #500f1c;
+  --success: #46a758;
+  --success-foreground: #71d083;
+  --success-wash: #1b2a1e;
+  --warning: #ffc53d;
+  --warning-foreground: #ffca16;
+  --warning-wash: #302008;
+  --info: #3e63dd;
+  --info-foreground: #9eb1ff;
+  --info-wash: #182449;
+  --surface-periwinkle: #1d2e62;
+  --surface-hover: #ebeaf814;
+  --surface-selected: #282a27;
+  --surface-recap: #181917;
+  --surface-glass: rgba(17, 18, 16, 0.92);
+  --ink-2: #b5b2bc;
+  --ink-3: #b5b2bc;
+  --ink-4: #6f6d78;
+  --border: #2f312e;
+  --border-strong: #383a36;
+  --input: #181917;
+  --ring: #ece9fd7c;
+  --overlay: rgba(0, 0, 0, 0.55);
+  --avatar-wash-blue: #253974;
+  --avatar-wash-lime: #29371d;
+  --avatar-wash-jade: #1d3a24;
+  --avatar-wash-red: #500f1c;
+  --avatar-wash-grey: #282a27;
+  --mobe-amber: #f2a93b;
+  --mobe-amber-deep: #b9691b;
+  --mobe-blue: #6f8ff0;
+  --mobe-blue-deep: #3754b9;
+  --mobe-purple: #a67be1;
+  --mobe-purple-deep: #6a40a9;
+  --mobe-pink: #ee8ba7;
+  --mobe-pink-deep: #b8476b;
+  --mobe-stopped: #bdbbc4;
+  --mobe-stopped-deep: #8e8c99;
+  --mobe-eye: #ffffff;
+  --edge: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-float-sm: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 10px 26px -12px rgba(0, 0, 0, 0.6);
+  --shadow-float: 0 20px 40px -16px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-dialog: inset 0 0 0 1px rgba(255, 255, 255, 0.07), 0 26px 60px -20px rgba(0, 0, 0, 0.72);
+  --sidebar: #181917;
+  --sidebar-foreground: #b5b2bc;
+  --sidebar-foreground-strong: #eeeef0;
+  --sidebar-primary: #eeeef0;
+  --sidebar-primary-foreground: #121113;
+  --sidebar-accent: #282a27;
+  --sidebar-accent-foreground: #eeeef0;
+  --sidebar-hover: #ebeaf814;
+  --sidebar-border: #2f312e;
+  --sidebar-ring: #ece9fd7c;
+  --chart-1: #eeeef0;
+  --chart-2: #46a758;
+  --chart-3: #3e63dd;
+  --chart-4: #ffc53d;
+  --chart-5: #e5484d;
+  --step-current: #71d083;
+  --step-track: #282a27;
 }

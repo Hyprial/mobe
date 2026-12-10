@@ -1,0 +1,144 @@
+/**
+ * Decision record (GUI rework P4 layer A, 2026-12-09; P4-plan §2.3, §3):
+ * - The gateway state keeps a failed read apart from an empty list: only `running` may draw the empty state.
+ * - Rows sort by provider id; credentials list accounts before keys, each in daemon order.
+ * - Dialog models carry no secret. The key and the callback address live only in uncontrolled inputs that the
+ *   controller reads and clears; nothing here can hold them.
+ * - A verification address is offered as a link only when it is http(s); anything else is dropped.
+ * - `writable` is true only for a running gateway: loading, a failed read, a silent service and a caller who may
+ *   not manage providers all draw the add entries disabled (provider-settings.md §3.1; critic-509 M2,
+ *   2026-12-09).
+ */
+import type { LoginState, ProviderCredential, ProviderEntry } from './provider-accounts-api';
+
+export type GatewayState = 'loading' | 'running' | 'service-error' | 'forbidden' | 'read-failed';
+
+export interface CredentialRowModel {
+  readonly kind: 'account' | 'key';
+  readonly id: string;
+  readonly enabled: boolean;
+}
+
+export interface ProviderRowModel {
+  readonly provider: string;
+  readonly initial: string;
+  readonly enabled: boolean;
+  readonly accountCount: number;
+  readonly keyCount: number;
+  readonly summary: string;
+  readonly expanded: boolean;
+  readonly credentials: readonly CredentialRowModel[];
+}
+
+export type AddMethod = 'api-key' | 'subscription';
+
+export interface AddDialogModel {
+  readonly kind: 'add';
+  readonly provider: string;
+  readonly method: AddMethod;
+  readonly keepExisting: boolean;
+  readonly busy: boolean;
+  readonly error: string | null;
+  readonly canImportKey: boolean;
+  readonly canLogin: boolean;
+}
+
+export type LoginPhase = 'starting' | 'stalled' | LoginState;
+
+export interface LoginDialogModel {
+  readonly kind: 'login';
+  readonly provider: string;
+  readonly phase: LoginPhase;
+  readonly userCode: string | null;
+  readonly verificationUrl: string | null;
+  readonly error: string | null;
+  readonly canCallback: boolean;
+  readonly callbackBusy: boolean;
+  readonly callbackError: string | null;
+}
+
+export interface RemoveDialogModel {
+  readonly kind: 'remove';
+  readonly provider: string;
+  readonly credential: ProviderCredential;
+  readonly impact: string;
+  readonly busy: boolean;
+  readonly error: string | null;
+}
+
+export type ProviderDialogModel = AddDialogModel | LoginDialogModel | RemoveDialogModel;
+
+export interface ProviderKeysViewModel {
+  readonly gateway: GatewayState;
+  readonly refreshing: boolean;
+  readonly outcomeUnknown: boolean;
+  readonly providers: readonly ProviderRowModel[];
+  readonly dialog: ProviderDialogModel | null;
+  readonly canAdd: boolean;
+  readonly canImportKey: boolean;
+  readonly canLogin: boolean;
+  readonly writable: boolean;
+  readonly canRemove: boolean;
+}
+
+const PROVIDER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const CALLBACK_LIMIT = 16384;
+
+export function validProviderName(name: string): boolean {
+  return PROVIDER_NAME.test(name);
+}
+
+function httpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function validCallbackUrl(value: string): boolean {
+  return new TextEncoder().encode(value).length <= CALLBACK_LIMIT && httpUrl(value);
+}
+
+/** The verification address when it is safe to open, otherwise null. */
+export function safeVerificationUrl(value: string | null): string | null {
+  return value !== null && httpUrl(value) ? value : null;
+}
+
+export function gatewayFromFailure(code: string): GatewayState {
+  if (code === 'SERVICE_UNAVAILABLE') return 'service-error';
+  if (code === 'CALLER_NOT_AUTHORIZED') return 'forbidden';
+  return 'read-failed';
+}
+
+function credentialsOf(entry: ProviderEntry): CredentialRowModel[] {
+  return [
+    ...entry.accounts.map((account) => ({ kind: 'account' as const, id: account.accountId, enabled: account.enabled })),
+    ...entry.keys.map((key) => ({ kind: 'key' as const, id: key.keyId, enabled: key.enabled })),
+  ];
+}
+
+export function toProviderRows(entries: readonly ProviderEntry[], expanded: ReadonlySet<string>): ProviderRowModel[] {
+  return [...entries]
+    .sort((a, b) => (a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0))
+    .map((entry) => ({
+      provider: entry.provider,
+      initial: entry.provider.charAt(0).toUpperCase(),
+      enabled: entry.enabled,
+      accountCount: entry.accounts.length,
+      keyCount: entry.keys.length,
+      summary: `${entry.accounts.length} 个订阅账号 · ${entry.keys.length} 把 Key`,
+      expanded: expanded.has(entry.provider),
+      credentials: credentialsOf(entry),
+    }));
+}
+
+/** What removing one credential does to the Agents that use this provider. */
+export function removalImpact(entry: ProviderEntry, target: ProviderCredential): string {
+  const others = credentialsOf(entry).filter((item) => !(item.kind === target.kind && item.id === target.id));
+  const enabled = others.filter((item) => item.enabled).length;
+  if (enabled > 0) return `使用 ${entry.provider} 的 Agent 会改用其余 ${enabled} 个已启用的账号或 Key。`;
+  if (target.kind === 'key' && others.length > 0) return '网关会拒绝删除正在使用的最后一把 Key，请先启用另一把。';
+  return '删除后 Agent 将不能调用它的模型。';
+}

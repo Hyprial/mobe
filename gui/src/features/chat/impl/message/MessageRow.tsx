@@ -1,0 +1,101 @@
+/**
+ * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.1, §1.3, §1.5, §1.19a, layer A):
+ * - One message row renders its model only. Mine sit right in a light bubble; others sit left with an avatar, and in
+ *   a group the first of a run carries the author's name.
+ * - A `mobe://` reference is a button that hands the string unchanged to `onOpenReference`; P5 resolves it.
+ * - Delivery stays on the row: 发送中…, 发送失败, 结果未知. A row held without its body says so instead of
+ *   showing an empty bubble.
+ * - The reply control is drawn only when `onQuote` is given (a group the reader can post to); a direct chat has no
+ *   reply until the contract records one (P1-plan §1.8).
+ * - (layer B) A mention is a green `@Name` token. A quoted message is a button 查看原消息 that asks the stream to
+ *   find the original and highlight it; a highlighted row carries `chat-message--highlight`.
+ */
+import { Avatar, defaultMobeLook } from '../../../../components/avatar';
+import { Button, Icon } from '../../../../components/primitives';
+import type { MessageItemModel, TextSegment } from './message-view-model';
+import { RecapCard } from './RecapCard';
+import type { RecapActions, RecapShareTarget } from './recap-model';
+
+const DELIVERY_COPY = { pending: '发送中…', failed: '发送失败', unknown: '结果未知' } as const;
+
+function renderText(segments: readonly TextSegment[], onOpenReference: (ref: string) => void) {
+  return segments.map((segment, index) => {
+    if (segment.kind === 'reference') {
+      return (
+        <Button key={index} variant="text" size="sm" className="chat-message__ref" onClick={() => onOpenReference(segment.ref)}>
+          {segment.ref}
+        </Button>
+      );
+    }
+    if (segment.kind === 'mention') return <span key={index} className="chat-message__mention">@{segment.name}</span>;
+    return <span key={index}>{segment.text}</span>;
+  });
+}
+
+export interface MessageRowProps {
+  readonly item: MessageItemModel;
+  readonly onOpenReference: (ref: string) => void;
+  readonly onQuote?: (messageId: string) => void;
+  readonly onLocate?: (messageId: string) => void;
+  readonly highlighted?: boolean;
+  readonly recapActions: RecapActions;
+  readonly shareTarget: RecapShareTarget;
+}
+
+export function MessageRow({ item, onOpenReference, onQuote, onLocate, highlighted, recapActions, shareTarget }: MessageRowProps) {
+  const mine = item.author === 'me';
+  const inlineMentions = new Set(item.segments.flatMap(segment => segment.kind === 'mention' ? [segment.name] : []));
+  const additionalMentions = [...new Set(item.mentions)].filter(name => name && !inlineMentions.has(name));
+  const className = `chat-message chat-message--${item.author}${highlighted ? ' chat-message--highlight' : ''}`;
+  return (
+    <li className={className} data-message-id={item.id} data-author={item.author}>
+      {!mine && (
+        <span className="chat-message__avatar">
+          <Avatar subject={{ kind: 'agent', name: item.authorName, look: defaultMobeLook(item.authorId ?? item.authorName) }}
+            size={28} decorative />
+        </span>
+      )}
+      <div className="chat-message__body">
+        {item.showAuthor && <span className="chat-message__author">{item.authorName}</span>}
+        {item.quote && (
+          <Button variant="ghost" size="sm" className="chat-message__quote" data-quote-id={item.quote.messageId}
+            aria-label={`查看原消息：${item.quote.authorName}`} disabled={!onLocate}
+            onClick={() => { if (item.quote) onLocate?.(item.quote.messageId); }}>
+            <span className="chat-message__quote-author">{item.quote.authorName}</span>
+            <span className="chat-message__quote-text">{item.quote.excerpt}</span>
+          </Button>
+        )}
+        {item.recap ? (
+          <RecapCard key={item.recap.record.recapId} item={item.recap} actions={recapActions} shareTarget={shareTarget}>
+            {renderText(item.segments, onOpenReference)}
+          </RecapCard>
+        ) : (
+          <div className="chat-message__bubble">
+            {item.bodyNotRecorded
+              ? <span className="chat-message__missing">这条消息没有保存正文。</span>
+              : renderText(item.segments, onOpenReference)}
+            {additionalMentions.length > 0 && <div className="chat-message__mentions">
+              {additionalMentions.map(name => <span key={name} className="chat-message__mention">@{name}</span>)}
+            </div>}
+          </div>
+        )}
+        {(item.delivery || onQuote) && (
+          <div className="chat-message__meta">
+            {item.delivery && (
+              <span className={`chat-message__delivery chat-message__delivery--${item.delivery}`}
+                role={item.delivery === 'failed' ? 'alert' : undefined}>
+                {DELIVERY_COPY[item.delivery]}
+              </span>
+            )}
+            {onQuote && !item.bodyNotRecorded && (
+              <Button variant="text" size="sm" className="chat-message__reply" aria-label={item.replyLabel}
+                leadingIcon={<Icon name="reply" size="sm" />} onClick={() => onQuote(item.id)}>
+                回复
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}

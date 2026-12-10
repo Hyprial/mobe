@@ -1,0 +1,41 @@
+/*
+ * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.1, §2.2, layer D):
+ * Sidebar recent-list and mobe-card layout using `--ui-*` tokens only.
+ */
+.mobe-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2) 0 0;
+}
+
+.mobe-card__name {
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-md);
+  font-weight: var(--ui-weight-semibold);
+  line-height: var(--ui-leading-tight);
+}
+
+.recents {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}
+
+.recents__heading {
+  margin: 0;
+  padding: var(--ui-space-1) var(--ui-space-2);
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+  font-weight: var(--ui-weight-medium);
+}
+
+.recents__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}

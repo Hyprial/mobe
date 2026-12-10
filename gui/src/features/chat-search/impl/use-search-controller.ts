@@ -1,0 +1,59 @@
+/**
+ * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.10, §2.2, layer D):
+ * - Connects the search popover to the shared `useConversationDirectory` hook from `features/chat`'s public surface
+ *   so searching issues zero extra daemon requests.
+ * - Selecting a conversation or pasting a whole `mobe://` reference closes the popover before navigating.
+ */
+import { useMemo, useState } from 'react';
+import type { GuiCapabilities } from '../../../app/capabilities';
+import type { GuiRoute } from '../../../state/routes';
+import { useConversationDirectory, type ConversationPorts } from '../../chat';
+import { searchViewModel, type SearchActions, type SearchViewModel } from './search-view-model';
+
+export interface SearchControllerInput {
+  readonly capabilities: GuiCapabilities;
+  readonly ports?: Pick<ConversationPorts, 'avatar' | 'unread'>;
+  readonly navigate: (route: GuiRoute) => void;
+  readonly closePopover: () => void;
+}
+
+export interface SearchController {
+  readonly model: SearchViewModel;
+  readonly actions: SearchActions;
+}
+
+/** Controller for the ⌘K conversation search popover. */
+export function useSearchController({
+  capabilities,
+  ports,
+  navigate,
+  closePopover,
+}: SearchControllerInput): SearchController {
+  const [query, setQuery] = useState('');
+  const directory = useConversationDirectory({ capabilities, ports });
+
+  const model = useMemo(
+    () => searchViewModel({
+      directoryStatus: directory.status,
+      rows: directory.rows,
+      query,
+      error: directory.error,
+    }),
+    [directory.status, directory.rows, query, directory.error],
+  );
+
+  const actions: SearchActions = {
+    onQuery: setQuery,
+    onOpen: (conversationId) => {
+      closePopover();
+      navigate({ page: 'chat', conversationId });
+    },
+    onOpenReference: (shareLink) => {
+      closePopover();
+      navigate({ page: 'feed', shareLink });
+    },
+    onRetry: directory.retry,
+  };
+
+  return { model, actions };
+}

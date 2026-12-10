@@ -83,7 +83,7 @@ ALLOWED = REVOKES | frozenset({
     "agent.destroy",
     "agent.get", "agent.grant.check", "agent.grant.visibility", "agent.grants",
     "agent.harness-args.get", "agent.harness-args.validate", "agent.home-census",
-    "agent.list", "agent.provider.auth.list", "agent.provider.default",
+    "agent.library.list", "agent.list", "agent.provider.auth.list", "agent.provider.default",
     "agent.provider.status", "agent.readiness", "agent.resolve", "agent.restore-threshold",
     "agent.secret.list", "agent.secret.provider-configure",
     "agent.secret.provider-list", "agent.secret.provider-test",
@@ -108,6 +108,24 @@ GROUP_NOT_A_TARGET = {
     ),
 }
 """The group conversation methods (slice GC2) in ``OTHER_NOT_A_TARGET``, and why."""
+_CALLER_WHY = (
+    "its only target-like param is the caller alias ``actor``; declared only, so every "
+    "call is refused until it is implemented and classified again"
+)
+DECLARED_NOT_A_TARGET = {
+    "conversations.find": (
+        "finds the default private conversation with ``target`` and reads only; "
+        "it administers no agent, and ``actor`` is the caller alias"
+    ),
+    "conversations.read.mark": "marks the caller's read position; " + _CALLER_WHY,
+    "conversations.recap.request": "asks for a conversation recap; " + _CALLER_WHY,
+    "conversations.recap.status": "reads a recap's progress; " + _CALLER_WHY,
+    "conversations.recap.tags.add": "tags a recap; " + _CALLER_WHY,
+    "conversations.recaps.list": "lists recaps; " + _CALLER_WHY,
+    "conversations.title.set": "renames a conversation; " + _CALLER_WHY,
+    "conversations.unread.list": "lists the caller's unread conversations; " + _CALLER_WHY,
+}
+"""The declared-only conversation methods (GUI rework) in ``OTHER_NOT_A_TARGET``, and why."""
 OTHER_NOT_A_TARGET = frozenset({
     "adapter.authorization.begin", "adapter.authorization.operation",
     "adapter.authorization.status", "adapter.identities.list", "adapter.identities.sync",
@@ -139,7 +157,7 @@ OTHER_NOT_A_TARGET = frozenset({
     "workflow.history.status", "workflow.node.inspect", "workflow.plan",
     "workflow.remote.current", "workflow.start", "workflow.status",
     "workflow.worker.restart", "workflow.worker.stop",
-}) | frozenset(GROUP_NOT_A_TARGET)
+}) | frozenset(GROUP_NOT_A_TARGET) | frozenset(DECLARED_NOT_A_TARGET)
 ALLOWED_TARGETS = {
     "message.member_delivery.retry": "requires an original pending native delivery; it does not create a member for the user agent",
     "org.acl.revoke": "removes a grant (an older build may have written one for the user "

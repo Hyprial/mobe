@@ -3,28 +3,35 @@
  * - Owner rule: a function that is unavailable is not explained on the page.
  *   Without a capability port the control is not rendered; with a port whose
  *   call is refused the control stays operable and the refusal is reported
- *   when the user operates it, through the regular toast and notification
- *   center (state/appReducer push-notice).
+ *   when the user operates it, through the regular toast (state/appReducer push-notice).
  * - The provider is mounted by the shared AppShell, so preview and formal
  *   entries behave identically. This module reads no build mode and no dev
  *   token and imports state/types only.
  * - The unavailable text is `${subject}暂不可用。` with warning tone; the
- *   toast leaves after the usual delay (autoDismiss) while the warning entry
- *   stays in the notification center, so it never becomes a permanent
- *   toast over the corner of the screen. A technical reason or code is
- *   never put into the toast text; it is the entry source shown by the
- *   notification center (`source · code`).
+ *   toast leaves after the usual delay (autoDismiss), so it never becomes a
+ *   permanent toast over the corner of the screen. A technical reason or code is
+ *   never put into the toast text; it travels as the notice `source`
+ *   (`source · code`), which no surface reads (see the next decision record).
  * - Without a provider the notify function throws: a missing provider must
  *   fail a test instead of swallowing the message.
+ * Decision record (GUI rework F, 2026-12-09): the local notification centre is deleted. Until
+ * this change a refused call also left an entry in a notification history behind the bell, and
+ * only that entry showed the `source · code`. The prototype has no such history: its bell shows
+ * daemon notifications, which the notifications slice reads from the daemon and not from this
+ * queue (F-interfaces §7.2, §8.8-5 and §9.6). No surface reads `source`: a refusal reaches the
+ * user as the toast text alone, and the only reader is the queue's own de-duplication in the
+ * reducer. The reason and the code stay in `source` as data, so a later surface could show them
+ * without touching the callers.
  */
 import { createContext, useCallback, useContext, type Dispatch, type ReactNode } from 'react';
-import type { AppAction, NoticeTone } from '../state/types';
+import type { AppAction, NoticeAction, NoticeTone } from '../state/types';
 
 export interface NotifyInput {
   readonly tone: NoticeTone;
   readonly text: string;
   readonly source?: string;
   readonly autoDismiss?: boolean;
+  readonly action?: NoticeAction;
 }
 
 export type Notify = (input: NotifyInput) => void;

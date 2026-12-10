@@ -4,6 +4,12 @@
 // 它只检查样式表/组件源码里的取值，不能证明任一选择器在真实页面上渲染；
 // 真实渲染验收不在本文件范围（原 v13-visual-snapshot.mjs 已删除）。
 // 不引用首次设置、workspace、onboarding 的旧断言。
+// 旧界面退场（GUI rework F-d1，2026-12-08）：开始页推荐卡（X1）随开始页删除，
+// 其取值守卫一并删除。本地通知中心的条目（`.notif-item`）随通知中心删除
+// （GUI 重构 F，2026-12-09），其取值守卫一并删除；toast 的守卫保留。
+// 旧聊天页退场（GUI rework P1 layer G，2026-12-09）：P2 的聊天容器守卫改指新聊天视图
+// `src/features/chat/impl/chat.css`：容器 `.chat-view` 不设圆角，消息气泡用圆角 token；
+// 气泡取值按 P1 设计为 `--ui-radius-lg`（旧 `.chat-workspace__message` 为 md）。
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -11,13 +17,10 @@ const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8'
 
 const primitivesCss = read('src/styles/primitives.css');
 const buttonSource = read('src/components/ui/button.tsx');
-const chatCss = read('src/features/agent-chat/impl/chat.css');
+const chatCss = read('src/features/chat/impl/chat.css');
 const notificationCss = read('src/components/notification.css');
 const agentsCss = read('src/features/agents/impl/agents.css');
-const connectionsCss = read('src/features/connections/impl/connections.css');
-const startPageCss = read('src/pages/start/start-page.css');
-const machinesCss = read('src/features/network/impl/machines.css');
-const topologyViewsCss = read('src/features/org/impl/sections/topology-views.css');
+const platformsCss = read('src/features/connections/impl/views/platforms.css');
 
 const escape = (selector: string) => selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -68,23 +71,14 @@ describe('PR-A P1 button', () => {
 });
 
 describe('PR-A P2 chat containers', () => {
-  it('keeps the workspace flush and rounds messages with radius tokens', () => {
-    expect(block(chatCss, '.chat-workspace')).toContain('border-radius: 0;');
-    expect(block(chatCss, '.chat-workspace__message')).toContain('border-radius: var(--ui-radius-md);');
+  it('keeps the chat view flush and rounds message bubbles with a radius token', () => {
+    expect(block(chatCss, '.chat-view')).not.toContain('border-radius');
+    expect(block(chatCss, '.chat-message__bubble')).toContain('border-radius: var(--ui-radius-lg);');
   });
 });
 
 describe('PR-A P3 notifications', () => {
-  it('widens and pads the notification panel', () => {
-    const rule = block(notificationCss, '.notif-panel');
-    expect(rule).toContain('width: min(360px, calc(100dvw - 72px - var(--ui-space-6)));');
-    expect(rule).toContain('padding: var(--ui-space-4);');
-    expect(rule).toContain('border-radius: var(--ui-radius-lg);');
-  });
-
-  it('rounds items and toasts to the approved values', () => {
-    expect(block(notificationCss, '.notif-item')).toContain('padding: var(--ui-space-2) var(--ui-space-3);');
-    expect(block(notificationCss, '.notif-item')).toContain('border-radius: var(--ui-radius-sm);');
+  it('rounds toasts to the approved values', () => {
     expect(block(notificationCss, '.toast')).toContain('padding: var(--ui-space-3) var(--ui-space-4);');
     expect(block(notificationCss, '.toast')).toContain('border-radius: var(--ui-radius-md);');
     expect(block(notificationCss, '.toast-tone')).toContain('font-weight: 600;');
@@ -95,7 +89,6 @@ describe('PR-A P3 notifications', () => {
 describe('PR-A P4 agent, connections and provider login', () => {
   it('sizes agent form controls and dialog', () => {
     const controls = block(primitivesCss, '.ui-native-control');
-    expect(read('src/features/agents/impl/AgentForm.tsx')).toContain('className="ui-native-control"');
     expect(controls).toContain('padding: 0 var(--ui-space-5);');
     expect(controls).toContain('border-radius: var(--ui-radius-pill);');
     expect(controls).toContain('min-height: var(--ui-control-height-md);');
@@ -106,25 +99,11 @@ describe('PR-A P4 agent, connections and provider login', () => {
     expect(dialog).toContain('border-radius: var(--ui-radius-lg);');
   });
 
-  it('pads the model service row', () => {
-    const rule = block(connectionsCss, '.model-service-row');
+  it('pads the platform row', () => {
+    const rule = block(platformsCss, '.platform-row');
     expect(rule).toContain('padding: var(--ui-space-3) 0;');
     expect(rule).toContain('border-bottom: 1px solid var(--ui-border);');
   });
 
 
-});
-
-describe('PR-A X1/X2 non-overlapping page hunks', () => {
-  it('pads only the reachable recommendation card to 24px', () => {
-    // X1 缩窄（返修 2 裁决）：只验当前生产 StartPage 可渲染的 recommendation 卡。
-    expect(block(startPageCss, '.start-page .recommendation-card.ui-card')).toContain('padding: var(--ui-space-6);');
-  });
-
-  it('rounds the machines row and topology node', () => {
-    const machines = block(machinesCss, '.org-machines-row');
-    expect(machines).toContain('padding: var(--ui-space-3) 0;');
-    expect(machines).toContain('border-bottom: 1px solid var(--ui-border);');
-    expect(block(topologyViewsCss, '.org-graph__node')).toContain('border-radius: var(--ui-radius-md);');
-  });
 });

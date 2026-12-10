@@ -22,6 +22,7 @@ from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
 )
 from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost
 from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.core.edge.api.request_catalog.daemon.declared import DECLARED_ONLY_REASON, declared_only_names
 from mobe.core.edge.api.request_http.catalog import build_view
 
 OWNER = "forwarding-owner@example.test"
@@ -145,10 +146,13 @@ def test_the_forwarded_catalog_marks_phase_unavailable_methods_not_ready(tmp_pat
         from mobe.daemon import daemon_catalog
 
         forwarded = host("daemon.catalog", {}, socket_path=host.socket_path)
+        declared_only = declared_only_names()
 
         def expected_state(entry):
             if entry["name"] in CALLABLE_BOOTSTRAP:
                 return "available", True, None
+            if entry["name"] in declared_only:
+                return "unsupported", False, DECLARED_ONLY_REASON
             if entry["httpExposed"]:
                 return "not-ready", False, "ACCOUNT_REQUIRED"
             return "disabled", False, None
@@ -173,8 +177,8 @@ def test_the_forwarded_catalog_marks_phase_unavailable_methods_not_ready(tmp_pat
         view = build_view(
             ping, forwarded, socket_path=str(host.socket_path), local_entries=daemon_catalog()["methods"]
         )
-        exposed = sorted(entry["name"] for entry in daemon_catalog()["methods"] if entry["httpExposed"])
-        assert sorted(view.routes) == exposed
+        exposed = {entry["name"] for entry in daemon_catalog()["methods"] if entry["httpExposed"]}
+        assert set(view.routes) == exposed - declared_only
         assert {name for name, route in view.routes.items() if route.state == "available"} == set(CALLABLE_BOOTSTRAP)
     finally:
         host.close()

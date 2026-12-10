@@ -1,34 +1,13 @@
 /**
- * Decision record (S6 real-daemon group chat admin & recovery acceptance, 2026-11-22)
- * - Covers G6, G7, G8, G9, and G12 using isolated `mobe daemon run` +
- *   `startActualGui` + Playwright Chromium without any `page.route`,
- *   `route.fulfill`, `route.abort`, or custom HTTP/net server code.
- * - Test 1 uses `startRealDaemon({ throughProxy: true, dropMethod:
- *   'conversations.post' })` (with all helper IPC calls targeting
- *   `daemon.upstreamPath`) to drop one real `conversations.post` IPC answer
- *   and assert unknown-result recovery without auto-resend, 1:1 independence,
- *   persisted warning across tab switch, manual dismiss, and full
- *   `page.reload()` persistence of the message with clean composer state (G6).
- * - Test 2 verifies zero extra backend requests of any method when opening
- *   「新建群聊」(synchronized after `agent.list` settle), UI group creation
- *   without auto-open + top highlighted placement (G7), members panel
- *   `conversations.get` / add / remove without extra reloads, and real
- *   `AGENT_NOT_FOUND` rejection triggered by `agent.destroy.preview` +
- *   `agent.destroy` (with up to 3 attempts in case the 2s `agent.list` poll
- *   clears the selection before clicking add) (G8).
- * - Test 3 uses `startRealDaemon({ throughProxy: true, dropMethod:
- *   'conversations.create' })` to verify dialog unknown-outcome recovery and
- *   manual retry reusing the exact `idempotencyKey` to converge on one group
- *   (G9).
- * - Own-message waits target `article[data-author="user"]` (plus
- *   `message.send` receipt on 1:1 sends) instead of transient
- *   `article[data-delivery="sent"]` so fast hardware cannot replace the
- *   optimistic row before the selector attaches.
+ * Decision record (S6 and GUI rework P1): Real daemon group writes are exercised through the creation page,
+ * group conversation and object panel. IPC lets the suite verify persisted members, a real rejected member,
+ * and the single recorded outcome when a post or create response is lost.
+ * Group member removal is a daemon capability. The P1 group panel exposes adding members.
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { launchBrowser } from '../support/browser.mjs';
+import { launchBrowser, openChatPage, chatPage, openFromPlus, openTargetChat, recentConversation } from '../support/browser.mjs';
 import {
   startActualGui,
   stopChild,
@@ -107,8 +86,8 @@ async function openChatApp(page, handoffPath, launchUrl) {
   await page.goto(launchUrl, { waitUntil: 'networkidle' });
   await page.locator(CONNECTED_READY).waitFor();
   await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
-  await page.getByRole('button', { name: /^聊天/ }).click();
-  await page.getByTestId('chat-layout').waitFor();
+  await openChatPage(page);
+  await chatPage(page).waitFor();
 }
 
 async function createAgent(socketPath, name) {
@@ -127,28 +106,21 @@ async function agentRow(socketPath, name) {
   return { uri: row.targetUri, agentId: row.agentId, name };
 }
 
-async function openTargetChat(page, name) {
-  await page.getByRole('button', { name: /^Agent/ }).click();
-  const breadcrumb = page.getByRole('link', { name: 'Agent', exact: true });
-  if (await breadcrumb.count()) await breadcrumb.first().click();
-  await page.getByText(name, { exact: true }).first().click();
-  await page.getByRole('button', { name: '开始对话' }).click();
-  await page.getByTestId('chat-layout').waitFor();
-}
-
 async function sendFromComposer(page, text) {
-  await page.locator('.chat-composer__input').fill(text);
+  await chatPage(page).getByRole('textbox', { name: '发消息', exact: true }).fill(text);
   await page.getByRole('button', { name: '发送', exact: true }).click();
 }
 
-const groupRow = (page, groupId) => page.locator(`button.chat-workspace__target[data-target-id="${groupId}"]`);
-const groupSection = (page) => page.locator('section.chat-workspace__target-group[aria-label="群聊"]');
+const groupRow = recentConversation;
+async function openGroupCreation(page) {
+  await openFromPlus(page, '新建群聊', 'group-new');
+  const form = page.locator('[data-page="group-new"]');
+  await form.getByRole('textbox', { name: '群聊名称', exact: true }).waitFor();
+  return form;
+}
 
 async function historyLoaded(page) {
-  await waitFor(async () => {
-    const text = await page.locator('.chat-workspace__history-state').innerText({ timeout: 2_000 }).catch(() => 'loading');
-    return !text.includes('正在加载');
-  }, 'group history loaded', 20_000);
+  await chatPage(page).locator('ol[aria-label="消息"]').waitFor();
 }
 
 test('real-daemon group chat recovers dropped conversations.post answer without auto-resend', { timeout: 300_000 }, async () => {
@@ -197,10 +169,9 @@ test('real-daemon group chat recovers dropped conversations.post answer without 
       const unknownNotice = page.getByText('发送结果未知；请在上方消息里确认是否已发出。');
       await unknownNotice.waitFor({ timeout: 20_000 });
 
-      assert.equal(await page.locator('.chat-composer__input').inputValue(), lostText);
+      assert.equal(await chatPage(page).getByRole('textbox', { name: '发消息', exact: true }).inputValue(), lostText);
       assert.equal(await page.getByRole('button', { name: '发送', exact: true }).isDisabled(), true);
-      const actionLabels = await page.locator('.chat-composer__actions button').allInnerTexts();
-      assert.equal(actionLabels.some((label) => /重试|重发/.test(label)), false);
+      assert.equal(await chatPage(page).getByRole('button', { name: /重试|重发/ }).count(), 0);
 
       await delay(4_000);
       assert.equal(net.posts.slice(postIdx).filter((entry) => entry.method === 'conversations.post').length, 1);
@@ -210,11 +181,11 @@ test('real-daemon group chat recovers dropped conversations.post answer without 
       assert.equal(daemon.proxy.dropped[0].response?.result?.ok, true);
 
       await waitFor(
-        async () => (await page.locator('article.chat-workspace__message', { hasText: lostText }).count()) >= 1,
+        async () => (await page.locator('li.chat-message', { hasText: lostText }).count()) >= 1,
         'G6 poll brings persisted message into history',
         12_000,
       );
-      assert.equal(await page.locator('article.chat-workspace__message', { hasText: lostText }).count(), 1);
+      assert.equal(await page.locator('li.chat-message', { hasText: lostText }).count(), 1);
       const ipcHistory = await ipcCall(daemon.upstreamPath, 'conversations.history', {
         from: `user:${OWNER}`,
         conversationId: groupId,
@@ -222,12 +193,12 @@ test('real-daemon group chat recovers dropped conversations.post answer without 
       });
       assert.equal(ipcHistory.entries.filter((entry) => entry.message === lostText).length, 1);
 
-      await page.locator(`button.chat-workspace__target[data-target-id="${rowB.uri}"]`).click();
+      await openTargetChat(page, nameB);
       const oneToOneText = `s6-g6-1to1-${stamp}`;
       const oneToOnePostIdx = net.posts.length;
       const oneToOneReceiptIdx = net.receipts.length;
       await sendFromComposer(page, oneToOneText);
-      await page.locator('article[data-author="user"]', { hasText: oneToOneText }).first().waitFor({ timeout: 15_000 });
+      await page.locator('li[data-author="me"]', { hasText: oneToOneText }).first().waitFor({ timeout: 15_000 });
       await waitForReceipt(
         net,
         oneToOneReceiptIdx,
@@ -246,16 +217,16 @@ test('real-daemon group chat recovers dropped conversations.post answer without 
 
       await page.reload({ waitUntil: 'networkidle' });
       await page.locator(CONNECTED_READY).waitFor();
-      await page.getByRole('button', { name: /^聊天/ }).click();
-      await page.getByTestId('chat-layout').waitFor();
+      await openChatPage(page);
+      await chatPage(page).waitFor();
       await groupRow(page, groupId).waitFor();
       await groupRow(page, groupId).click();
       await historyLoaded(page);
-      assert.equal(await page.locator('article.chat-workspace__message', { hasText: lostText }).count(), 1);
+      assert.equal(await page.locator('li.chat-message', { hasText: lostText }).count(), 1);
       assert.equal(await unknownNotice.count(), 0);
-      assert.equal(await page.locator('.chat-composer__input').inputValue(), '');
-      assert.equal(await page.locator('.chat-composer__input').isEnabled(), true);
-      assert.equal(await page.getByRole('button', { name: '发送', exact: true }).isDisabled(), true);
+      assert.equal(await chatPage(page).getByRole('textbox', { name: '发消息', exact: true }).inputValue(), '');
+      assert.equal(await chatPage(page).getByRole('textbox', { name: '发消息', exact: true }).isEnabled(), true);
+      assert.equal(await chatPage(page).getByRole('button', { name: '发送', exact: true }).count(), 0);
 
       assert.deepEqual(net.pageErrors, []);
       await browser.close();
@@ -271,7 +242,7 @@ test('real-daemon group chat recovers dropped conversations.post answer without 
   });
 });
 
-test('real-daemon UI group create, members panel add/remove, and real AGENT_NOT_FOUND rejection', { timeout: 300_000 }, async () => {
+test('real-daemon UI group creation, member addition and real AGENT_NOT_FOUND rejection', { timeout: 300_000 }, async () => {
   if (!driverEnabled('daemon')) {
     recordNotRun('actual-cli group-daemon-create-members', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
     return;
@@ -305,37 +276,23 @@ test('real-daemon UI group create, members panel add/remove, and real AGENT_NOT_
       const net = attachRecorder(page, gui.origin);
 
       await openChatApp(page, gui.handoffPath, gui.launchUrl);
-      await groupSection(page).waitFor();
-      const syncAgentReceiptIdx = net.receipts.length;
-      await waitForReceipt(
-        net,
-        syncAgentReceiptIdx,
-        'agent.list',
-        (entry) => entry.body?.ok === true,
-        'agent.list settle before opening create dialog',
-      );
-
-      const dialogOpenIdx = net.posts.length;
-      await page.getByRole('button', { name: '新建群聊' }).click();
-      await page.getByRole('dialog').filter({ hasText: '新建群聊' }).waitFor();
-      await delay(1_200);
-      assert.deepEqual(net.posts.slice(dialogOpenIdx), []);
-
-      const optionNames = await page.locator('.group-create-dialog__member-option .group-create-dialog__member-name').allInnerTexts();
-      const optionIds = await page.locator('.group-create-dialog__member-option .group-create-dialog__member-id').allInnerTexts();
-      assert.deepEqual(
-        optionNames.map((text) => text.trim()).sort(),
-        [names.a, names.b, names.c, names.d].sort(),
-      );
-      assert.equal(optionIds.every((text) => text.trim().startsWith('a.')), true);
+      await groupRow(page, existingGroupId).waitFor();
+      const openIdx = net.posts.length;
+      const form = await openGroupCreation(page);
+      const candidates = form.getByRole('group', { name: '成员', exact: true });
+      for (const name of Object.values(names)) {
+        await candidates.getByRole('switch', { name: `${name} · Agent`, exact: true }).waitFor();
+      }
+      assert.equal(await candidates.getByRole('switch').count(), Object.keys(names).length);
+      assert.equal(net.posts.slice(openIdx).filter(entry => entry.method === 'conversations.create').length, 0);
 
       const newTitle = `G7 新群 ${stamp}`;
       await page.getByLabel('群聊名称').fill(newTitle);
-      await page.locator('.group-create-dialog__member-option', { hasText: names.c }).locator('input[type="checkbox"]').check();
+      await form.getByRole('switch', { name: `${names.c} · Agent`, exact: true }).click();
       const submitIdx = net.posts.length;
       const submitReceiptIdx = net.receipts.length;
-      await page.getByRole('button', { name: '创建', exact: true }).click();
-      await waitFor(async () => (await page.getByRole('dialog').count()) === 0, 'create dialog closed', 20_000);
+      await form.getByRole('button', { name: '创建群聊', exact: true }).click();
+      await form.waitFor({ state: 'hidden' });
       const createReceipt = await waitForReceipt(
         net,
         submitReceiptIdx,
@@ -344,23 +301,19 @@ test('real-daemon UI group create, members panel add/remove, and real AGENT_NOT_
         'G7 conversations.create receipt',
       );
       const newGroupId = createReceipt.body.result.conversationId;
-      await delay(2_000);
-      const createPosts = net.posts.slice(submitIdx).filter((entry) => entry.method === 'conversations.create');
-      const postSubmitHistories = net.posts.slice(submitIdx).filter((entry) => entry.method === 'conversations.history');
+      await chatPage(page).getByRole('heading', { name: newTitle, exact: true }).waitFor();
+      await groupRow(page, newGroupId).waitFor();
+      await historyLoaded(page);
+      const createPosts = net.posts.slice(submitIdx).filter(entry => entry.method === 'conversations.create');
       assert.equal(createPosts.length, 1);
       assert.deepEqual(createPosts[0].params.members, [rows.c.agentId]);
-      assert.equal(postSubmitHistories.length, 0);
+      assert.ok(net.posts.slice(submitIdx).some(entry => entry.method === 'conversations.history'
+        && entry.params.conversationId === newGroupId));
 
-      const firstGroupRow = page.locator('.chat-workspace__target-group[aria-label="群聊"] .chat-workspace__target').first();
-      assert.equal((await firstGroupRow.locator('strong').innerText()).trim(), newTitle);
-      assert.equal(await firstGroupRow.getAttribute('data-highlighted'), 'true');
-
-      await groupRow(page, newGroupId).click();
-      await historyLoaded(page);
       const g7MsgText = `s6-g7-first-${stamp}`;
       const g7ReceiptIdx = net.receipts.length;
       await sendFromComposer(page, g7MsgText);
-      await page.locator('article[data-author="user"]', { hasText: g7MsgText }).first().waitFor({ timeout: 15_000 });
+      await page.locator('li[data-author="me"]', { hasText: g7MsgText }).first().waitFor({ timeout: 15_000 });
       const g7PostReceipt = await waitForReceipt(
         net,
         g7ReceiptIdx,
@@ -381,88 +334,43 @@ test('real-daemon UI group create, members panel add/remove, and real AGENT_NOT_
       await groupRow(page, existingGroupId).click();
       await historyLoaded(page);
       const memberIdx = net.posts.length;
-      await page.getByRole('button', { name: '成员', exact: true }).click();
-      await page.locator('.group-members-panel').waitFor();
-      await page.locator('.group-members-panel__row').first().waitFor();
-      assert.equal(net.posts.slice(memberIdx).filter((entry) => entry.method === 'conversations.get').length, 1);
-      assert.equal(await page.locator('.group-members-panel__row').count(), 3);
-      const ownerPanelRow = page.locator(`.group-members-panel__row[data-member-id="user:${OWNER}"]`);
-      assert.ok((await ownerPanelRow.locator('.group-members-panel__kind').innerText()).includes('所有者'));
-      assert.equal(await ownerPanelRow.locator('button[aria-label^="移除"]').count(), 0);
-      assert.equal(
-        await page.locator(`.group-members-panel__row[data-member-id="${rows.a.agentId}"] button[aria-label^="移除"]`).count(),
-        1,
-      );
+      await chatPage(page).getByRole('button', { name: '打开对象面板', exact: true }).click();
+      const members = page.getByRole('list', { name: '群聊成员', exact: true });
+      await members.getByText(names.a, { exact: true }).waitFor();
+      assert.equal(net.posts.slice(memberIdx).filter(entry => entry.method === 'conversations.get').length, 1);
+      assert.equal(await members.getByRole('listitem').count(), 3);
+      assert.equal(await members.getByRole('button', { name: /移除/ }).count(), 0);
 
-      await page.getByLabel('添加成员').click();
-      await page.getByRole('option', { name: names.c, exact: true }).click();
+      await page.getByRole('button', { name: /添加成员/ }).click();
+      const candidateList = page.getByRole('list', { name: '待添加成员', exact: true });
+      await candidateList.getByRole('switch', { name: names.c, exact: true }).click();
       const addIdx = net.posts.length;
       await page.getByRole('button', { name: '添加', exact: true }).click();
-      await page.locator(`.group-members-panel__row[data-member-id="${rows.c.agentId}"]`).waitFor({ timeout: 15_000 });
-      await delay(500);
-      const addPosts = net.posts.slice(addIdx).filter((entry) => entry.method === 'conversations.members.add');
+      await members.getByText(names.c, { exact: true }).waitFor();
+      const addPosts = net.posts.slice(addIdx).filter(entry => entry.method === 'conversations.members.add');
       assert.equal(addPosts.length, 1);
       assert.equal(addPosts[0].params.member, rows.c.agentId);
-      assert.equal(net.posts.slice(addIdx).filter((entry) => entry.method === 'conversations.get').length, 0);
-      assert.equal(await page.locator('.group-members-panel__row').count(), 4);
-
-      await page.locator(`.group-members-panel__row[data-member-id="${rows.c.agentId}"] button[aria-label^="移除"]`).click();
-      await page.getByRole('dialog').filter({ hasText: '移除成员？' }).waitFor();
-      const removeIdx = net.posts.length;
-      await page.getByRole('button', { name: '确认移除' }).click();
-      await waitFor(
-        async () => (await page.locator(`.group-members-panel__row[data-member-id="${rows.c.agentId}"]`).count()) === 0,
-        'member row removed',
-        15_000,
-      );
-      await delay(500);
-      const removePosts = net.posts.slice(removeIdx).filter((entry) => entry.method === 'conversations.members.remove');
-      assert.equal(removePosts.length, 1);
-      assert.equal(removePosts[0].params.memberId, rows.c.agentId);
-      assert.equal(net.posts.slice(removeIdx).filter((entry) => entry.method === 'conversations.get').length, 0);
-      assert.equal(await page.locator('.group-members-panel__row').count(), 3);
-      const detailAfterRemove = await ipcCall(daemon.socketPath, 'conversations.get', {
-        from: `user:${OWNER}`,
-        conversationId: existingGroupId,
+      assert.equal(net.posts.slice(addIdx).filter(entry => entry.method === 'conversations.get').length, 0);
+      assert.equal(await members.getByRole('listitem').count(), 4);
+      const detailAfterAdd = await ipcCall(daemon.socketPath, 'conversations.get', {
+        from: `user:${OWNER}`, conversationId: existingGroupId,
       });
-      assert.deepEqual(
-        detailAfterRemove.members.map((member) => member.memberId).sort(),
-        [rows.a.agentId, rows.b.agentId, `user:${OWNER}`].sort(),
-      );
+      assert.deepEqual(detailAfterAdd.members.map(member => member.memberId).sort(),
+        [rows.a.agentId, rows.b.agentId, rows.c.agentId, `user:${OWNER}`].sort());
 
-      let rejectionVerified = false;
-      for (let attempt = 0; attempt < 3 && !rejectionVerified; attempt += 1) {
-        const candidateName = attempt === 0
-          ? names.d
-          : await createAgent(daemon.socketPath, `s6-gm-retry-${stamp}-${attempt}`);
-        await page.getByLabel('添加成员').click();
-        await page.getByRole('option', { name: candidateName, exact: true }).waitFor({ timeout: 10_000 });
-        await page.getByRole('option', { name: candidateName, exact: true }).click();
-        const preview = await ipcCall(daemon.socketPath, 'agent.destroy.preview', { name: candidateName });
-        const destroyed = await ipcCall(daemon.socketPath, 'agent.destroy', { operationId: preview.operationId });
-        assert.equal(destroyed?.destroyed, true);
-
-        const rejectPostIdx = net.posts.length;
-        const rejectReceiptIdx = net.receipts.length;
-        await page.getByRole('button', { name: '添加', exact: true }).click();
-        await delay(1_500);
-        if (net.posts.slice(rejectPostIdx).filter((entry) => entry.method === 'conversations.members.add').length === 0) {
-          continue;
-        }
-        const rejectReceipt = await waitForReceipt(
-          net,
-          rejectReceiptIdx,
-          'conversations.members.add',
-          () => true,
-          'AGENT_NOT_FOUND rejection receipt',
-        );
-        const codeSeen = rejectReceipt.body?.error?.code ?? rejectReceipt.body?.code;
-        assert.equal(codeSeen, 'AGENT_NOT_FOUND');
-        const noticeText = await page.locator('.group-members-panel__add .ui-notice--danger').innerText();
-        assert.ok(noticeText.includes('找不到这个 Agent'), `expected AGENT_NOT_FOUND copy, got ${noticeText}`);
-        rejectionVerified = true;
-      }
-      assert.equal(rejectionVerified, true, 'must trigger and verify real AGENT_NOT_FOUND rejection within 3 attempts');
+      await page.getByRole('button', { name: /添加成员/ }).click();
+      await candidateList.getByRole('switch', { name: names.d, exact: true }).click();
+      const preview = await ipcCall(daemon.socketPath, 'agent.destroy.preview', { name: names.d });
+      const destroyed = await ipcCall(daemon.socketPath, 'agent.destroy', { operationId: preview.operationId });
+      assert.equal(destroyed?.destroyed, true);
+      const rejectReceiptIdx = net.receipts.length;
+      await page.getByRole('button', { name: '添加', exact: true }).click();
+      const rejectReceipt = await waitForReceipt(net, rejectReceiptIdx, 'conversations.members.add',
+        () => true, 'AGENT_NOT_FOUND rejection receipt');
+      assert.equal(rejectReceipt.body?.error?.code ?? rejectReceipt.body?.code, 'AGENT_NOT_FOUND');
+      await candidateList.getByRole('status').getByText(/找不到这个 Agent/).waitFor();
+      await candidateList.getByRole('button', { name: '放弃', exact: true }).click();
+      assert.equal(await candidateList.getByText(/找不到这个 Agent/).count(), 0);
 
       assert.deepEqual(net.pageErrors, []);
       await browser.close();
@@ -502,17 +410,15 @@ test('real-daemon group create recovers dropped conversations.create answer with
       const net = attachRecorder(page, gui.origin);
 
       await openChatApp(page, gui.handoffPath, gui.launchUrl);
-      await groupSection(page).waitFor();
-      await page.getByRole('button', { name: '新建群聊' }).click();
-      await page.getByRole('dialog').filter({ hasText: '新建群聊' }).waitFor();
+      const form = await openGroupCreation(page);
 
       const title = `G9 群 ${stamp}`;
       await page.getByLabel('群聊名称').fill(title);
-      await page.locator('.group-create-dialog__member-option', { hasText: nameA }).locator('input[type="checkbox"]').check();
+      await form.getByRole('switch', { name: `${nameA} · Agent`, exact: true }).click();
 
       const firstIdx = net.posts.length;
-      await page.getByRole('button', { name: '创建', exact: true }).click();
-      const unknownNotice = page.locator('.ui-dialog .ui-notice--warning').filter({ hasText: '结果未知。' });
+      await form.getByRole('button', { name: '创建群聊', exact: true }).click();
+      const unknownNotice = form.locator('.ui-notice--warning').filter({ hasText: '结果未知。' });
       await unknownNotice.waitFor({ timeout: 15_000 });
       const retryButton = unknownNotice.getByRole('button', { name: '重试' });
       assert.equal(await retryButton.count(), 1);
@@ -522,7 +428,8 @@ test('real-daemon group create recovers dropped conversations.create answer with
       const retryIdx = net.posts.length;
       const retryReceiptIdx = net.receipts.length;
       await retryButton.click();
-      await waitFor(async () => (await page.getByRole('dialog').count()) === 0, 'create dialog closed after retry', 20_000);
+      await form.waitFor({ state: 'hidden' });
+      await chatPage(page).getByRole('heading', { name: title, exact: true }).waitFor();
       const retryCreates = net.posts.slice(retryIdx).filter((entry) => entry.method === 'conversations.create');
       assert.equal(retryCreates.length, 1);
       assert.equal(retryCreates[0].params.idempotencyKey, firstCreates[0].params.idempotencyKey);

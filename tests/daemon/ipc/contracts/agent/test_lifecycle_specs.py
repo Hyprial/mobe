@@ -38,6 +38,7 @@ from mobe.core.app.application import DaemonApplication
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY, MIGRATED_FAMILIES
 from mobe.core.edge.api.request_catalog.agent import lifecycle as lifecycle_catalog
 from mobe.core.edge.api.request_catalog.agent.examples import REQUEST_EXAMPLES
+from mobe.core.edge.api.request_catalog.daemon.declared import declared_only_names
 from mobe.identity import (
     RUNTIME_HEADLESS,
     AgentAlreadyRunning,
@@ -933,7 +934,7 @@ def test_http_exposure_is_explicit() -> None:
         "conversations.members.add",
         "conversations.members.remove",
         "conversations.post",
-    }
+    } | declared_only_names()
     # Negative coverage: internal/owner-gated methods stay out of HTTP.
     assert {
         "daemon.catalog",

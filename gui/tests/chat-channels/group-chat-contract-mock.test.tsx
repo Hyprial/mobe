@@ -1,21 +1,22 @@
 /**
- * Decision record (group chat Contract Mock verification, slice GC5-1, 2026-11-21):
- * - Exercises the published contract examples through the Contract Mock engine,
- *   product transport, generated client, `createConnectedGuiCapabilities`, and
- *   `ConnectedChatPage` without any hand-written responses.
- * - Empirically tests every row of Plan §4 against the Contract Mock table so
- *   any divergence is caught directly by tests.
+ * Decision record (P1 layer G, 2026-12-09):
+ * - Exercises the published contract examples through the Contract Mock engine, product transport, generated
+ *   client, `createConnectedGuiCapabilities`, `ConnectedRecents`, `useChatController`, and `ChatView` without
+ *   any hand-written responses.
+ * - Empirically verifies every row of the Plan §4 Contract Mock example-selection table.
+ * - jsdom evidence through Contract Mock only; it proves neither a real daemon nor a browser.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { useState } from 'react';
 import { connectBrowserBackend } from '../../src/app/backend';
-import { GuiCapabilitiesProvider, createConnectedGuiCapabilities } from '../../src/app/capabilities';
+import { createConnectedGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { connectContractMock } from '../../src/dev/contract-mock';
-import { ConnectedChatPage } from '../../src/pages/ConnectedChatPage';
+import { ChatView, ConnectedRecents, useChatController } from '../../src/features/chat';
+import type { GuiRoute } from '../../src/state/routes';
 import {
   MOCK_ORIGIN,
   createContractMock,
@@ -31,31 +32,58 @@ const REVIEWER_ID = 'a.revieweraaaaaaaaaaaaaaaaaa';
 const CONTRACT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../contract/daemon-request');
 const contractFile = (name: string) => JSON.parse(readFileSync(resolve(CONTRACT, name), 'utf8'));
 
+function ContractChatShell({ capabilities }: { readonly capabilities: GuiCapabilities }) {
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const navigate = (route: GuiRoute) => {
+    if (route.page === 'chat') setConversationId(route.conversationId ?? null);
+  };
+  const chat = useChatController({
+    capabilities,
+    route: conversationId ? { conversationId } : {},
+    navigate,
+  });
+  return (
+    <>
+      <ConnectedRecents
+        capabilities={capabilities}
+        ports={{ avatar: {} }}
+        selectedId={conversationId}
+        onOpen={(id) => setConversationId(id)}
+      />
+      <ChatView {...chat} />
+    </>
+  );
+}
+
 describe('group chat through Contract Mock', () => {
-  it('lists the release group from with-groups and renders group-page history on ConnectedChatPage', async () => {
+  it('lists the release group from with-groups and renders group-page history on ChatView', async () => {
     const user = userEvent.setup();
     const bootstrap = await connectContractMock({ scenario: 'success' });
     const capabilities = createConnectedGuiCapabilities(bootstrap.connection);
     expect(capabilities.groupChatRead).toBeDefined();
 
-    render(<GuiCapabilitiesProvider value={capabilities}><ConnectedChatPage /></GuiCapabilitiesProvider>);
+    render(<ContractChatShell capabilities={capabilities} />);
 
-    const groupRegion = await screen.findByRole('group', { name: '群聊' });
-    const releaseButton = within(groupRegion).getByRole('button', { name: /release/ });
-    expect(within(releaseButton).getByText('3 位成员')).toBeVisible();
+    const nav = await screen.findByRole('navigation', { name: '最近对话' });
+    const releaseButton = within(nav).getByRole('button', { name: /release/ });
+    expect(releaseButton).toBeVisible();
 
     await user.click(releaseButton);
-    const log = await screen.findByRole('log', { name: '群聊 release 的消息' });
-    expect(await within(log).findByText('please cut the release')).toBeVisible();
-    expect(within(log).getByText('please tag the release')).toBeVisible();
-    expect(within(log).getByText('tag is pushed')).toBeVisible();
-    expect(within(log).getByText('alice创建了群聊「release」')).toBeVisible();
-    expect(within(log).getByText('alice添加了 worker')).toBeVisible();
-    expect(within(log).getByText('alice添加了 reviewer')).toBeVisible();
-    expect(within(log).getByText('@worker')).toBeVisible();
-    expect(within(log).getByText('回复 alice：please cut the release')).toBeVisible();
+    const list = await screen.findByRole('list', { name: '消息' });
+    expect(await within(list).findByText('alice创建了群聊「release」')).toBeVisible();
+    expect(within(list).getByText('alice添加了 worker')).toBeVisible();
+    expect(within(list).getByText('alice添加了 reviewer')).toBeVisible();
 
-    const input = screen.getByLabelText('给 release 的消息');
+    const firstMsg = list.querySelector<HTMLLIElement>('[data-message-id="9d8a1d0a-a425-54aa-aa4e-cf4181c07c44"]')!;
+    expect(within(firstMsg).getByText('please cut the release')).toBeVisible();
+    const secondMsg = list.querySelector<HTMLLIElement>('[data-message-id="177b169b-10bc-5b64-b466-385489614053"]')!;
+    expect(within(secondMsg).getByText('please tag the release')).toBeVisible();
+    const secondQuote = within(secondMsg).getByRole('button', { name: '查看原消息：alice' });
+    expect(within(secondQuote).getByText('please cut the release')).toBeVisible();
+    const thirdMsg = list.querySelector<HTMLLIElement>('[data-message-id="e92ae14b-dccb-57c9-ae32-6ec373320caa"]')!;
+    expect(within(thirdMsg).getByText('tag is pushed')).toBeVisible();
+
+    const input = screen.getByRole('textbox', { name: '发消息' });
     expect(input).toBeVisible();
     await user.type(input, 'ship preview release');
     await user.click(screen.getByRole('button', { name: '发送' }));
@@ -65,6 +93,18 @@ describe('group chat through Contract Mock', () => {
     expect(screen.queryByText(/发送结果未知/)).not.toBeInTheDocument();
   });
 
+  it('renders the structured worker mention in the Contract Mock group-page example', async () => {
+    const user = userEvent.setup();
+    const bootstrap = await connectContractMock({ scenario: 'success' });
+    render(<ContractChatShell capabilities={createConnectedGuiCapabilities(bootstrap.connection)} />);
+    const nav = await screen.findByRole('navigation', { name: '最近对话' });
+    await user.click(within(nav).getByRole('button', { name: /release/ }));
+    const list = await screen.findByRole('list', { name: '消息' });
+    const reply = list.querySelector<HTMLLIElement>('[data-message-id="177b169b-10bc-5b64-b466-385489614053"]')!;
+    expect(within(reply).getByText('please tag the release')).toBeVisible();
+    expect(within(reply).getByText('@worker')).toBeVisible();
+  });
+
   it('verifies every row of the Plan §4 Contract Mock example-selection table', async () => {
     const table = withDigest(projectContract(contractFile('openapi.json'), contractFile('http-envelope.schema.json')));
     const mock = createContractMock(table, { preset: 'success' });
@@ -72,9 +112,9 @@ describe('group chat through Contract Mock', () => {
     const bootstrap = await connectBrowserBackend({
       fetch: createContractMockFetch(mock),
       storage: {
-        getItem: key => memory.get(key) ?? null,
+        getItem: (key) => memory.get(key) ?? null,
         setItem: (key, value) => { memory.set(key, value); },
-        removeItem: key => { memory.delete(key); },
+        removeItem: (key) => { memory.delete(key); },
       },
       location: { origin: MOCK_ORIGIN, hash: '#grant=contract-mock-launch', pathname: '/', search: '' },
       history: { replaceState() {} },
@@ -82,7 +122,7 @@ describe('group chat through Contract Mock', () => {
     const client = bootstrap.connection.client;
 
     const listed = await client.conversations.list({ kinds: ['direct', 'group'] });
-    expect(listed.conversations.some(c => c.kind === 'group' && c.conversationId === GROUP_ID)).toBe(true);
+    expect(listed.conversations.some((c) => c.kind === 'group' && c.conversationId === GROUP_ID)).toBe(true);
 
     const history = await client.conversations.history({ conversationId: GROUP_ID });
     expect(history.entries).toHaveLength(6);
@@ -116,7 +156,7 @@ describe('group chat through Contract Mock', () => {
       idempotencyKey: 'w'.repeat(43),
     });
     expect(removedWorker.conversationId).toBe(GROUP_ID);
-    expect(removedWorker.members.map(member => member.memberId)).toEqual(['user:alice', REVIEWER_ID]);
+    expect(removedWorker.members.map((member) => member.memberId)).toEqual(['user:alice', REVIEWER_ID]);
 
     const posted = await client.conversations.post({
       conversationId: GROUP_ID,
@@ -133,7 +173,7 @@ describe('group chat through Contract Mock', () => {
     });
     expect(created.conversationId).toBe(GROUP_ID);
     expect(created.title).toBe('release');
-    expect(created.members.map(member => member.memberId)).toEqual(['user:alice', WORKER_ID, REVIEWER_ID]);
+    expect(created.members.map((member) => member.memberId)).toEqual(['user:alice', WORKER_ID, REVIEWER_ID]);
 
     await expect(client.conversations.create({
       title: 'custom-group',

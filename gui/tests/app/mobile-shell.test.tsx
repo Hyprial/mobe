@@ -178,8 +178,7 @@ describe('mobile-shell composition root', () => {
     await screen.findByText('Office PC');
     expect(screen.queryByText('请先登录')).toBeNull();
     const caps = createMobileCapabilities('u:verified-owner');
-    expect(caps.firstRunWizardEnabled).toBe(false);
-    expect(await caps.firstRun.getAccountState?.()).toEqual({
+    expect(await caps.account.getAccountState?.()).toEqual({
       account: { status: 'authenticated', owner: 'u:verified-owner' },
       device: { status: 'ready' },
     });

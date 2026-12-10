@@ -1,10 +1,25 @@
+/**
+ * Decision record (GUI rework P4 layer C, 2026-12-09):
+ * - Rebound registration tests to usePlatformsController + PlatformsView, and
+ *   replaced the deleted platform-integrations-double duplicate check with the
+ *   real Contract Mock adapter.register duplicate-name example.
+ */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpTransport } from '../../../src/client';
 import { createGeneratedClient } from '../../../src/client/generated';
-import { createMockPlatformIntegrationsApi } from '../../../src/dev/mock/platform-integrations';
-import { PlatformIntegrationsSection } from '../../../src/features/connections/PlatformIntegrationsSection';
-import { createPlatformIntegrationsApiFromClient } from '../../../src/features/connections/platform-integrations-api';
+import { connectContractMock } from '../../../src/dev/contract-mock/index.ts';
+import {
+  PlatformsView,
+  createPlatformIntegrationsApiFromClient,
+  usePlatformsController,
+  type PlatformIntegrationsApi,
+} from '../../../src/features/connections';
+
+function Harness({ api }: { readonly api: PlatformIntegrationsApi }) {
+  const { model, actions } = usePlatformsController(api);
+  return <PlatformsView model={model} actions={actions} />;
+}
 
 const input = { provider: 'lark' as const, name: 'demo', appId: 'cli_test', secret: 'synthetic-only' };
 const saved = {
@@ -39,9 +54,11 @@ function setup(reloaded = true, failure?: Error) {
 
 async function fill(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByText('暂无平台接入');
-  await user.click(screen.getByRole('button', { name: '添加接入' }));
+  await user.click(screen.getByRole('button', { name: '添加平台接入' }));
   const dialog = await screen.findByRole('dialog');
-  await user.click(within(dialog).getByLabelText('使用已有应用'));
+  const mode = within(dialog).getByRole('radiogroup', { name: '添加方式' });
+  expect(mode).toHaveAttribute('id', 'platform-add-mode');
+  await user.click(within(mode).getByLabelText('使用已有应用'));
   expect(within(dialog).getByLabelText('使用已有应用')).toBeChecked();
   await user.type(within(dialog).getByLabelText('名称'), input.name);
   await user.type(within(dialog).getByLabelText('App ID'), input.appId);
@@ -72,25 +89,40 @@ describe('register an existing platform app', () => {
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the mock duplicate rejection consistent with the declared error', async () => {
-    const api = createMockPlatformIntegrationsApi({ integrations: [] });
-    await api.register!(input);
-    await expect(api.register!({ ...input, secret: 'replacement' })).rejects.toMatchObject({ code: 'ADAPTER_EXISTS' });
-    expect(await api.list()).toHaveLength(1);
+  it('surfaces duplicate registration rejection consistent with the declared contract error', async () => {
+    const bootstrap = await connectContractMock({
+      scenario: 'success',
+      cases: {
+        'adapter.list': 'no-adapters',
+        'adapter.register': 'duplicate-name',
+      },
+    });
+    const api = createPlatformIntegrationsApiFromClient(
+      { adapter: bootstrap.connection.client.adapter, management: bootstrap.connection.client.management },
+      bootstrap.connection.methodAccess,
+    );
+    await expect(api.register!({ provider: 'lark', name: 'lark-main', appId: 'cli_example', secret: 'synthetic-only' }))
+      .rejects.toMatchObject({ code: 'ADAPTER_EXISTS' });
+    const user = userEvent.setup();
+    render(<Harness api={api} />);
+    const dialog = await fill(user);
+    await user.click(within(dialog).getByRole('button', { name: '开始添加' }));
+    expect(await within(dialog).findByText('同名平台接入已存在。')).toBeVisible();
+    expect(within(dialog).getByLabelText('App Secret')).toHaveValue('');
   });
 
   it('keeps an unknown write blocked if recovery cannot read the loaded configuration', async () => {
     const { api, invoke } = setup(true, new Error('response lost'));
     const user = userEvent.setup();
-    render(<PlatformIntegrationsSection api={api} />);
+    render(<Harness api={api} />);
     const dialog = await fill(user);
     await user.click(within(dialog).getByRole('button', { name: '开始添加' }));
     await screen.findByText('添加结果未知，请关闭后重新加载配置并查看列表。');
     await user.click(within(dialog).getByRole('button', { name: '取消' }));
     vi.spyOn(api, 'list').mockRejectedValue(new Error('read unavailable'));
     await user.click(screen.getByRole('button', { name: '重新加载全部配置' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: '添加接入' })).toBeEnabled());
-    await user.click(screen.getByRole('button', { name: '添加接入' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '添加平台接入' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: '添加平台接入' }));
     const reopened = await screen.findByRole('dialog');
     await user.click(within(reopened).getByLabelText('使用已有应用'));
     await user.type(within(reopened).getByLabelText('名称'), input.name);
@@ -103,11 +135,11 @@ describe('register an existing platform app', () => {
   it('adds through the shared form and reads the saved stopped adapter', async () => {
     const { api, invoke } = setup();
     const user = userEvent.setup();
-    render(<PlatformIntegrationsSection api={api} />);
+    render(<Harness api={api} />);
     const dialog = await fill(user);
     await user.click(within(dialog).getByRole('button', { name: '开始添加' }));
     expect(await screen.findByText('平台接入已添加。')).toBeVisible();
-    expect(within(await screen.findByRole('list', { name: '平台接入列表' })).getByText('demo')).toBeVisible();
+    expect(within(await screen.findByRole('list', { name: '平台接入列表' })).getByText('飞书 · demo')).toBeVisible();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(invoke.mock.calls.map(call => call[0])).toEqual(['adapter.list', 'adapter.register', 'adapter.list']);
   });
@@ -115,21 +147,21 @@ describe('register an existing platform app', () => {
   it('keeps recovery reload available when saving succeeded but the first list is empty', async () => {
     const { api, invoke } = setup(false);
     const user = userEvent.setup();
-    render(<PlatformIntegrationsSection api={api} />);
+    render(<Harness api={api} />);
     const dialog = await fill(user);
     await user.click(within(dialog).getByRole('button', { name: '开始添加' }));
     expect(await screen.findByText('接入已保存，请重新加载配置。')).toBeVisible();
     expect(screen.getByText('暂无平台接入')).toBeVisible();
     expect(screen.queryByText('平台接入已添加。')).toBeNull();
     await user.click(screen.getByRole('button', { name: '重新加载全部配置' }));
-    expect(await screen.findByText('demo')).toBeVisible();
+    expect(await screen.findByText('飞书 · demo')).toBeVisible();
     expect(invoke.mock.calls.filter(call => call[0] === 'adapter.register')).toHaveLength(1);
   });
 
   it('clears the secret and prevents replay while the first result is unknown', async () => {
     const { api, invoke } = setup(true, new Error('response lost'));
     const user = userEvent.setup();
-    render(<PlatformIntegrationsSection api={api} />);
+    render(<Harness api={api} />);
     const dialog = await fill(user);
     await user.click(within(dialog).getByRole('button', { name: '开始添加' }));
     expect(await screen.findByText('添加结果未知，请关闭后重新加载配置并查看列表。')).toBeVisible();

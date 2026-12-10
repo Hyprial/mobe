@@ -25,6 +25,7 @@ from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
     WIRE_POLICY,
     BootstrapDispatcher,
 )
+from mobe.core.edge.api.request_catalog.daemon.declared import DECLARED_ONLY_REASON, declared_only_names
 from mobe.core.edge.api.request_catalog.migration import ROUTER_ONLY_METHODS
 from mobe.kernel import DaemonRequestError, ipc_errors
 
@@ -212,16 +213,19 @@ def test_catalog_projects_unavailable_methods_as_not_ready(dispatcher):
         assert entries[name]["reason"] is None
     others = [entry for name, entry in entries.items() if name not in callable_now]
     assert others
+    declared_only = declared_only_names()
     for entry in others:
         assert entry["declared"] is True
         assert entry["callable"] is False
-        if entry["httpExposed"]:
+        if entry["name"] in declared_only:
+            assert (entry["state"], entry["reason"]) == ("unsupported", DECLARED_ONLY_REASON)
+        elif entry["httpExposed"]:
             assert (entry["state"], entry["reason"]) == ("not-ready", "ACCOUNT_REQUIRED")
         else:
             assert (entry["state"], entry["reason"]) == ("disabled", None)
 
 
-def test_wire_projection_keeps_every_http_exposed_method_routable(ownerless):
+def test_wire_projection_keeps_implemented_http_methods_routable(ownerless):
     admitted = _admit(ownerless, WIRE_POLICY)
     try:
         before = admitted.call("daemon.catalog")["methods"]
@@ -238,7 +242,8 @@ def test_wire_projection_keeps_every_http_exposed_method_routable(ownerless):
         }
 
     exposed = {entry["name"] for entry in before if entry["httpExposed"]}
-    assert routes(before) == exposed == routes(after)
+    implemented = exposed - declared_only_names()
+    assert routes(before) == implemented == routes(after)
 
 
 def test_onboarding_methods_reach_the_real_gateway(dispatcher):

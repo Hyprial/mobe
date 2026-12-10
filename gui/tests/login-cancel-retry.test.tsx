@@ -1,10 +1,9 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { useAccountSettings } from '../src/features/account';
-import { useFirstRunController } from '../src/features/onboarding/impl/useFirstRunController';
-import type { AccountSnapshot, FirstRunActions } from '../src/features/onboarding/impl/types';
+import type { AccountActions, AccountSnapshot } from '../src/features/account';
 import type { AuthCancelResult } from '../src/platform/auth';
-import { stubFirstRunActions } from './support/first-run-actions';
+import { stubAccountActions } from './support/account-actions';
 
 const signedOut: AccountSnapshot = {
   account: { status: 'unauthenticated' },
@@ -18,25 +17,21 @@ const confirmed: AuthCancelResult = { ok: true, cancelled: true };
 const notCancelled: AuthCancelResult = { ok: true, cancelled: false };
 const failed: AuthCancelResult = { ok: false, cancelled: true };
 
-type CancelAction = NonNullable<FirstRunActions['cancelAccount']>;
+type CancelAction = NonNullable<AccountActions['cancelAccount']>;
 
-function pendingActions(overrides: Partial<FirstRunActions> = {}): FirstRunActions {
+function pendingActions(overrides: Partial<AccountActions> = {}): AccountActions {
   return {
-    ...stubFirstRunActions(),
+    ...stubAccountActions(),
     authenticateAccount: () => new Promise<never>(() => {}),
     getAccountState: async () => signedOut,
     ...overrides,
   };
 }
-function useSettings(actions: FirstRunActions) {
+function useSettings(actions: AccountActions) {
   const state = useAccountSettings(actions);
   return { start: () => { void state.run('login'); }, retry: () => { void state.retry(); } };
 }
-function useOnboarding(actions: FirstRunActions) {
-  const state = useFirstRunController({ actions });
-  return { start: state.runAccount, retry: state.retryAccount };
-}
-async function startAndRetry(useSurface: typeof useSettings, actions: FirstRunActions) {
+async function startAndRetry(useSurface: typeof useSettings, actions: AccountActions) {
   const { result } = renderHook(() => useSurface(actions));
   await act(async () => {});
   act(() => { result.current.start(); });
@@ -48,102 +43,100 @@ async function startAndRetryAgain(result: { current: { start: () => void; retry:
   await act(async () => { result.current.retry(); });
 }
 
-for (const [surface, useSurface] of [['settings', useSettings], ['onboarding', useOnboarding]] as const) {
-  describe(`${surface} cancellation acknowledgement`, () => {
-    for (const failure of ['cancel rejects', 'cancel missing'] as const) {
-      it(`does not start another login when ${failure}, even though status can be refreshed`, async () => {
-        const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
-        const actions = pendingActions({
-          authenticateAccount,
-          cancelAccount: failure === 'cancel rejects'
-            ? vi.fn(async () => { throw new Error('connection lost'); })
-            : undefined,
-        });
-        const result = await startAndRetry(useSurface, actions);
-        await startAndRetryAgain(result);
-        expect(authenticateAccount).toHaveBeenCalledTimes(1);
-      });
-    }
-
-    it('does not start another login when the status refresh after cancel is unconfirmed', async () => {
+describe('settings cancellation acknowledgement', () => {
+  for (const failure of ['cancel rejects', 'cancel missing'] as const) {
+    it(`does not start another login when ${failure}, even though status can be refreshed`, async () => {
       const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
       const actions = pendingActions({
         authenticateAccount,
-        cancelAccount: vi.fn(async () => confirmed),
-        getAccountState: vi.fn(async () => { throw new Error('status unknown'); }),
+        cancelAccount: failure === 'cancel rejects'
+          ? vi.fn(async () => { throw new Error('connection lost'); })
+          : undefined,
       });
-      const result = await startAndRetry(useSurface, actions);
+      const result = await startAndRetry(useSettings, actions);
       await startAndRetryAgain(result);
       expect(authenticateAccount).toHaveBeenCalledTimes(1);
     });
+  }
 
-    it('does not start another login when the native cancel result says not cancelled', async () => {
-      const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
-      const cancelAccount = vi.fn(async () => notCancelled);
-      const result = await startAndRetry(useSurface, pendingActions({ authenticateAccount, cancelAccount }));
-      await startAndRetryAgain(result);
-      expect(cancelAccount).toHaveBeenCalledTimes(2);
-      expect(authenticateAccount).toHaveBeenCalledTimes(1);
+  it('does not start another login when the status refresh after cancel is unconfirmed', async () => {
+    const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
+    const actions = pendingActions({
+      authenticateAccount,
+      cancelAccount: vi.fn(async () => confirmed),
+      getAccountState: vi.fn(async () => { throw new Error('status unknown'); }),
     });
-
-    it('does not start another login when the native cancel result reports failure', async () => {
-      const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
-      const cancelAccount = vi.fn(async () => failed);
-      const result = await startAndRetry(useSurface, pendingActions({ authenticateAccount, cancelAccount }));
-      await startAndRetryAgain(result);
-      expect(cancelAccount).toHaveBeenCalledTimes(2);
-      expect(authenticateAccount).toHaveBeenCalledTimes(1);
-    });
-
-    for (const [shape, value] of [
-      ['missing', undefined],
-      ['null', null],
-      ['empty', {}],
-      ['without cancelled', { ok: true }],
-      ['non-boolean', { ok: 'true', cancelled: true }],
-    ] as const) {
-      it(`does not start another login when the native cancel result is ${shape}`, async () => {
-        const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
-        const cancelAccount = vi.fn(async () => value) as unknown as CancelAction;
-        const result = await startAndRetry(useSurface, pendingActions({ authenticateAccount, cancelAccount }));
-        await startAndRetryAgain(result);
-        expect(authenticateAccount).toHaveBeenCalledTimes(1);
-      });
-    }
-
-    it('does not start a second login after cancellation refreshes to an already ready account', async () => {
-      const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
-      const cancelAccount = vi.fn(async () => confirmed);
-      let reads = 0;
-      const getAccountState = vi.fn(async () => (++reads === 1 ? signedOut : alreadyAuthenticated));
-      await startAndRetry(useSurface, pendingActions({ authenticateAccount, cancelAccount, getAccountState }));
-      expect(cancelAccount).toHaveBeenCalledTimes(1);
-      expect(authenticateAccount).toHaveBeenCalledTimes(1);
-    });
-
-    it('allows retry after cancellation and state reconciliation succeed', async () => {
-      const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
-      const cancelAccount = vi.fn(async () => confirmed);
-      await startAndRetry(useSurface, pendingActions({ authenticateAccount, cancelAccount }));
-      expect(cancelAccount).toHaveBeenCalledTimes(1);
-      expect(authenticateAccount).toHaveBeenCalledTimes(2);
-    });
-
-    it('retries login only after a later cancel and status refresh both succeed', async () => {
-      const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
-      let attempts = 0;
-      const cancelAccount = vi.fn(async () => {
-        attempts += 1;
-        return attempts === 1 ? failed : confirmed;
-      });
-      const result = await startAndRetry(useSurface, pendingActions({ authenticateAccount, cancelAccount }));
-      expect(authenticateAccount).toHaveBeenCalledTimes(1);
-      await startAndRetryAgain(result);
-      expect(cancelAccount).toHaveBeenCalledTimes(2);
-      expect(authenticateAccount).toHaveBeenCalledTimes(2);
-    });
+    const result = await startAndRetry(useSettings, actions);
+    await startAndRetryAgain(result);
+    expect(authenticateAccount).toHaveBeenCalledTimes(1);
   });
-}
+
+  it('does not start another login when the native cancel result says not cancelled', async () => {
+    const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
+    const cancelAccount = vi.fn(async () => notCancelled);
+    const result = await startAndRetry(useSettings, pendingActions({ authenticateAccount, cancelAccount }));
+    await startAndRetryAgain(result);
+    expect(cancelAccount).toHaveBeenCalledTimes(2);
+    expect(authenticateAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start another login when the native cancel result reports failure', async () => {
+    const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
+    const cancelAccount = vi.fn(async () => failed);
+    const result = await startAndRetry(useSettings, pendingActions({ authenticateAccount, cancelAccount }));
+    await startAndRetryAgain(result);
+    expect(cancelAccount).toHaveBeenCalledTimes(2);
+    expect(authenticateAccount).toHaveBeenCalledTimes(1);
+  });
+
+  for (const [shape, value] of [
+    ['missing', undefined],
+    ['null', null],
+    ['empty', {}],
+    ['without cancelled', { ok: true }],
+    ['non-boolean', { ok: 'true', cancelled: true }],
+  ] as const) {
+    it(`does not start another login when the native cancel result is ${shape}`, async () => {
+      const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
+      const cancelAccount = vi.fn(async () => value) as unknown as CancelAction;
+      const result = await startAndRetry(useSettings, pendingActions({ authenticateAccount, cancelAccount }));
+      await startAndRetryAgain(result);
+      expect(authenticateAccount).toHaveBeenCalledTimes(1);
+    });
+  }
+
+  it('does not start a second login after cancellation refreshes to an already ready account', async () => {
+    const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
+    const cancelAccount = vi.fn(async () => confirmed);
+    let reads = 0;
+    const getAccountState = vi.fn(async () => (++reads === 1 ? signedOut : alreadyAuthenticated));
+    await startAndRetry(useSettings, pendingActions({ authenticateAccount, cancelAccount, getAccountState }));
+    expect(cancelAccount).toHaveBeenCalledTimes(1);
+    expect(authenticateAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows retry after cancellation and state reconciliation succeed', async () => {
+    const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
+    const cancelAccount = vi.fn(async () => confirmed);
+    await startAndRetry(useSettings, pendingActions({ authenticateAccount, cancelAccount }));
+    expect(cancelAccount).toHaveBeenCalledTimes(1);
+    expect(authenticateAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries login only after a later cancel and status refresh both succeed', async () => {
+    const authenticateAccount = vi.fn(() => new Promise<never>(() => {}));
+    let attempts = 0;
+    const cancelAccount = vi.fn(async () => {
+      attempts += 1;
+      return attempts === 1 ? failed : confirmed;
+    });
+    const result = await startAndRetry(useSettings, pendingActions({ authenticateAccount, cancelAccount }));
+    expect(authenticateAccount).toHaveBeenCalledTimes(1);
+    await startAndRetryAgain(result);
+    expect(cancelAccount).toHaveBeenCalledTimes(2);
+    expect(authenticateAccount).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('A7 account lifecycle without implicit server cancellation', () => {
   it('stops polling on unmount and never cancels the server operation', async () => {

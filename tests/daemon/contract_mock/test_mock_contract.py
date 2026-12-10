@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 import contract_mock.checks as checks
+import pytest
 from contract_mock import SCENARIOS, ContractError, check_contract, load_contract
 from contract_mock.contract import DEFAULT_CONTRACT
 from contract_mock.sensitive import SENTINEL, SensitiveMaterialError
 
+from tests.daemon.ipc.contracts.declared_only.test_declared_only import EXPECTED
 
 PROVIDER_KEY_METHODS = (
     "agent.provider.allow", "agent.provider.revoke", "agent.provider.status",
@@ -285,7 +285,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "conversations.members.add",
         "conversations.members.remove",
         "conversations.post",
-    }
+    } | EXPECTED
     declarations = document["x-mobe-methods"]
     http_with_examples = {
         entry["name"] for entry in declarations
