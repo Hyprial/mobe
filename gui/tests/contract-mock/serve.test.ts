@@ -27,7 +27,7 @@ import { realEnvelope, syntheticOpenapi } from './synthetic.ts';
 const TOKEN = 'mock-test-token';
 const ORIGIN = 'http://localhost:5173';
 const SERVE = fileURLToPath(new URL('../../contract-mock/serve.ts', import.meta.url));
-const SOURCE_PY = fileURLToPath(new URL('../../../src/mobe/shell/impl/gui/backend/source.py', import.meta.url));
+const SOURCE_PY = fileURLToPath(new URL('../../../src/mobe/gui/backend/source.py', import.meta.url));
 
 let directory: string;
 let openapiPath: string;
