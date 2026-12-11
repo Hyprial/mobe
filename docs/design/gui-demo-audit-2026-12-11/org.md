@@ -18,9 +18,9 @@
 |---|---|---|
 | 空组织状态的个人与自己创建的空间 | 个人为自己空间的 owner；定义见权限边界第 1 节 | 个人伪组织是逻辑模型。创建后两类空间及 owner 有本轮读回；无组织时对不同空间的允许/拒绝组合未点击。 |
 | 组织 owner/admin 与目录、ACL 空间 | 组织层 `org.invite/remove` 按角色校验，再维护两个空间的成员表；底层 `orgfs.invite/remove_member` 限空间 owner | 所有者邀请已有 #604 两主体实测。本轮 owner 在隔离网络收到 MEMBERSHIP_NOT_INITIALIZED；这条错误不足以验证普通成员被 ACL 拒绝。 |
-| ro 与 rw 成员 | 在已获授权的空间内，按权限执行 `orgfs.read/write/mkdir/move/remove`；user-cell 不授予自己写权限 | 本轮文件页点击只读列表。没有 ro 发起写入被拒和 rw 对同一对象写入成功的成对回执。GUI 文件页按第 23 项目前只读。 |
+| ro 与 rw 成员 | 在已获授权的空间内，按权限执行 `orgfs.read/write/mkdir/move/remove`；user-cell 不授予自己写权限 | 两个主体均点击了成员和文件页，文件面板均无操作按钮。对同一文件实测 ro 可读、写被拒；改授 rw 后写成功且 owner 读到新值；在线撤权后写入再次被拒。[双主体回执](run.md#双主体权限) · #619 |
 | 群外同组织读者与群内成员 | 前者可以读有权访问的组织帖子；回复要求拥有来源群资格；与是否拥有 Agent 是不同关系 | #272 原型已在同一帖子上分别点验允许和拒绝。dev 的 Feed 接口仍然仅声明，这条生产链路被入口阻塞。 |
 
 上述判定的授权来源见[组织与 user-cell 分工](../cell-permission-boundary-2026-12-09.md)，实施与验收参见 #512、#532、#604、#608。
 
-**补测（#617）**　在带原生扩展的 dev 8a7129c83 checkout 运行 OrgFS ACL 与远端 admission 契约测试，26 passed、1 xfailed。此项覆盖后端契约；两个 staging 主体从实际 GUI 对同一资源执行只读、读写操作的结果仍待验证。
+**补测（#617）**　在带原生扩展的 dev 8a7129c83 checkout 运行 OrgFS ACL 与远端 admission 契约测试，26 passed、1 xfailed。此项覆盖后端契约；随后已补两主体文件页及独立接口验证，见上表。#619 将组织席位与设备访问分别定义；本次两端组织目录是同一空间，owner/member 均读到两行 rw。ro→rw→撤权另建临时个人空间验证。

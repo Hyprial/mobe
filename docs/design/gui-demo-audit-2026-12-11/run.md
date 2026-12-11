@@ -62,3 +62,37 @@ node --test --test-concurrency=2 gui/tests/acceptance/{agents,chat,org,feed,shel
 - **Cell 连接发布**：两次真实编辑、发布和 IPC 独立读回均得到 r2，详见 [Agent](agents.md)。运行 `uv run --locked pytest -q tests/daemon/cells/actor/test_routing.py`，9 passed。
 - **OrgFS**：在相同源码、已构建原生扩展的环境执行 `uv run --no-sync pytest -q tests/daemon/orgfs/contracts/test_orgfs_acl_gate.py tests/daemon/orgfs/contracts/multinode/test_remote_admission.py`，26 passed、1 xfailed。首次在缺原生扩展的环境运行失败。飞书外部收件因缺专用测试 App 与接收会话仍 BLOCKED。新账号注册缺受管注册入口。
 - 核对远端 dev 已到 80c048c40。相对实测提交 8a7129c83 的新增合并为致谢文档 #616；上述运行记录保留实际提交。
+
+### 双主体权限
+
+dev `e666059ad`（#618、#619），两个 staging profile 分别运行源码 GUI 和原生 daemon。Zenoh 使用显式回环连接，发现和转发关闭。两端 `onboarding.status` 均为 authenticated，`org.list` 对同一组织分别返回 owner 和 member。分别点击「新建 → 邀请成员 → 成员 → 文件」，两席文件面板可见、均无操作按钮。参见 #532、#604、#617。
+
+| 独立 daemon 操作（同一文件） | 实测回执 |
+|---|---|
+| A 调用 `orgfs.create` 建一次性空间、`orgfs.write/read` 写入并读回初值 | 初值相符；B 此时读取返回 `unknown-space`。 |
+| A 对 B 的规范用户 URI 调用 `orgfs.invite(mode=ro)`；B 调用 `orgfs.join/read/write` | 读到初值，写返回 `not-a-member`；A 没有读到拟写的新值。 |
+| A 在同一空间将 B 改授 rw；B 加入并写同一路径 | 写成功，A 独立读取与新值相符。 |
+| A 调用 `orgfs.remove_member`；B 再写同一路径 | 写返回 `not-a-member`，A 确认文件保留撤权前的值。 |
+
+同一 dev 运行 Cell 路由、投递组合及 OrgFS 契约测试，57 passed、1 xfailed。已知 xfail 是离线成员在得知降权前写入，重连后该写入仍被接受（`test_writes_of_a_member_demoted_while_apart_do_not_change_the_owner[state]`）。
+
+### 真实 Cell 的两个标签
+
+dev `e666059ad`，已登录的隔离 GUI，设备模型清单返回 200。通过「新建 → 创建 Agent」添加 Claude Code 成员，再进编辑页给自身成员配置相同受管模型。在「成员」指定自身为入口，在「消息流向」分别添加“完成后交给”和“需要帮助时问”，两条连接的目标均为第二成员。点「检查并发布 → 发布」，浏览器收到 `agent.cell.update`、`agent.model.configure` 200。独立 `agent.cell.get` 显示 Cell active，入口正确，两条连接均存在。#541 · #605 · #612 · #617。
+
+| 实际操作 | 发送与接收证据 | 结论 |
+|---|---|---|
+| 从通讯录给该 Agent 发消息，请它回复随机标记并完成本轮 | `message.send` 200；原聊天页面和独立 `conversations.history` 均有用户原文、不同作者的精确标记回复。 | 入口 Agent 的模型回合通过。 |
+| 保持 done 连接，在回合结束后读取 `agent.cell.get` | Agent 已 idle，两个成员投影均为 missing/running=false，completedWork=0，无终态记录。 | 未观察到第二成员接力；配置和入口回复无法证明自动交接。 |
+| 在同一会话明确要求通过 ask 将带另一标记的问题交给第二成员 | 界面发送 200。最终历史中实际回复者仍是入口 Agent，回复说明无法交接；两轮后没有第二作者的目标回执。 | 该 GUI 配置下的求助旅程未达成。无法凭聊天文本判定故障发生在哪层。 |
+
+运行时对 `outcome=done` 直接结算；只有 `outcome=next` 且带标签时才按连接选取下一跳。见[终态处理](../../../src/mobe/core/app/composition/cell_delivery/headless.py)与[路由规则](../../../src/mobe/core/domain/cells/actor/routing.py)。Python worker 的终态协议焦点测试另有 7 项通过，本次真实聊天使用 Claude Code。
+
+### 当前 dev 的其他点击与失败
+
+- **群聊**。同组织两主体都已认证。邀请者先点「新建群聊」，候选仅 4 个 Agent。再去通讯录新增另一主体，`identity.users.add/list` 200；回到建群页，候选变成 5 个。选中与对方用户标识精确相符的一行，输入名称，点击创建，`conversations.create` 返回 403 `CALLER_NOT_AUTHORIZED`。另建一轮只选自己的测试 Agent，同样返回 403。两轮均未产生可到达另一席的群。本 dev 的独立群聊创建契约测试 19 项通过，明确将另一 owner 的目标列为不支持；本次 staging 两轮在调用者授权阶段已被拒绝。#557 · #617。
+- **原型群聊**。在 #272 原型分别用 1440 和 390 宽度进入设计评审群，输入 @，候选显示两名 Agent 和一名人类成员；实际选择 Research、Code 后发送，能在群内定位本条正文。两种宽度都能看到「总结新消息」及卡片上的「＋ 标签」。
+- **账号与设备**。两份已有 home 在最新 dev 均为 authenticated。另从空 profile 点击登录并使用既有 staging 测试会话批准，两轮都观察到匹配本次请求的 HTTP 200；一次在原窗口看到 shell，重载后未能确认仍为同一主体。补跑中读取未就绪的 settings 文件提前结束，另一次授权页未出现可点击的批准按钮。保留 #601 既有 PASS，本次没有获得相同强度的全链结果。用户设置实际点过深色、浅色、跟随系统，重载后跟随系统偏好和模拟深色保持。设备 → 模型服务商 Key 可见「添加」，`user.provider.list` 返回 200；未提交或移除外部凭据。#508 · #509 · #558 · #601。
+- **整套浏览器复跑**。在 `e666059ad` 运行本页开头的 5 组命令，39 项中 37 通过、2 失败、0 跳过。L（gui dev）等待 shell 超时，L-plain 等待「新建热更」超时，L-daemon 的 API 文档通过。另用 `CHOKIDAR_USEPOLLING=true` 单独运行 live-source 文件，两个热更用例仍失败、L-daemon 通过。Mock 空会话仍由脚本内部报告 NOT_RUN。
+
+原型的总结门槛另做了正反例。桌面及窄屏的第一条新消息后，「总结新消息」均不可用；补发一条后点击总结，两端均新增一张 Recap。再点击新卡的标签按钮，均出现标签输入框和「添加」操作。与真实 daemon 群内缺少总结和标签操作对照，见 #272、#609。
