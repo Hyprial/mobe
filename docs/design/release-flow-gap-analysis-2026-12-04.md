@@ -14,9 +14,11 @@
 
 2026-12-12 补齐 Gap 2 实现：`e2e-macos-isolated.yml` 已迁入 GitHub Actions，在专用、非签名 macOS 账户的 `macos-e2e` runner 上手动执行 E2E-007 与 E2E-011 的自动化前缀；工作流不引用凭据，E2E-011 的真人扫码部分仍明确排除。runner 注册后的真实试跑仍需单独批准，试跑成功前 nightly 的该项证据保持 MISSING。
 
+2026-12-12 补齐 Gap 4 编排实现：`release-desktop.yml` 与 `scripts/ci/desktop_release.py` 在同版本 stable wheel 和公网清单可见且 wheel 字节逐项吻合后，以固定 stable/formal/macos 输入派发既有 `package-clients.yml`，要求该 run/attempt 的未过期 bundle artifact 与预发布 Release 的四个对象逐字节相同，再核对签名与公证清单、目标读回，把 DMG 和三个清单附到不可变版本 Release；已有同名不同字节一律拒绝，不覆盖。编排不持有签名凭据、不调用签名入口、不创建 tag 或 Release。真实 packaging、签名审批、dry run 与正式附加仍未试跑，均需逐次批准。
+
 仍未完成：
 - 其他 credentialed macOS E2E 场景未迁入；它们需要各自的宿主登录状态与凭据决定，不在 Gap 2 的隔离工作流范围内。
-- 桌面包的 Developer ID 签名与公证尚未接入正式发布。
+- 签名 runner 的真实接件、首次 Developer ID 签名与公证、正式版本 Release 的 DMG 附加仍待获批试跑；实现与单元测试不作为这些环节的实测证据。
 
 相关设计与规则：[发布规则](../guides/release-rules.md)、
 [Wheel 分发链路](../guides/wheel-distribution.md)、

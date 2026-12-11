@@ -1,0 +1,169 @@
+# Formal desktop release orchestration (Gap 4, owner decisions D11/D12):
+# - Dispatch-only on dev. The default dry run performs every admission check
+#   and stops before dispatch. The version and stable tags must name the same
+#   dev commit, its formal Release must exist, and the same-version stable
+#   wheels must be visible both on the stable Release and at the public URL.
+# - This workflow never builds or signs a client. It dispatches the existing
+#   package-clients workflow with the fixed stable/formal/macos inputs, waits
+#   for that exact run, requires its unexpired run-attempt bundle artifact to
+#   equal the signed prerelease's four assets byte-for-byte, validates their
+#   manifests, then attaches those bytes to the existing immutable Release.
+# - A supplied clients_run_id resumes verification and attachment without a
+#   new packaging dispatch. The publish step gate selects that input before
+#   the dispatch output; an empty id is a successful no-op before checkout.
+# - Existing target assets are replaced never. Identical bytes are skipped;
+#   different bytes fail before the first upload. A final readback verifies
+#   every expected name, size, and digest. The version Release title and notes
+#   are outside this workflow, and no tag or Release is created here.
+# - Job if strings are pinned by release_grant_allowed. The dispatch/publish
+#   needs and resume conditions therefore live in steps, not in job ifs. The
+#   active wait budget equals the publish job timeout; queued and waiting time
+#   does not consume the script's active poll count, and a timed-out run can
+#   always be resumed by clients_run_id.
+name: release-desktop
+run-name: release-desktop ${{ inputs.tag }} dry_run=${{ inputs.dry_run }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published version tag, for example v0.5.6
+        required: true
+        type: string
+      dry_run:
+        description: Run admission checks only
+        required: true
+        type: boolean
+        default: true
+      clients_run_id:
+        description: Existing package-clients run to verify and attach; skip a new dispatch
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-desktop
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  admit:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      source_sha: ${{ steps.admit.outputs.source_sha }}
+      short_sha: ${{ steps.admit.outputs.short_sha }}
+      version: ${{ steps.admit.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - id: admit
+        name: Verify version, stable wheels, and release admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          args=(admit "${TAG}")
+          if [ "${DRY_RUN}" = true ]; then
+            args+=(--dry-run)
+          fi
+          uv run --no-project --python 3.12 python scripts/ci/desktop_release.py "${args[@]}"
+
+  dispatch:
+    needs: [admit]
+    if: github.ref == 'refs/heads/dev' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      run_id: ${{ steps.dispatch.outputs.run_id }}
+    steps:
+      - id: gate
+        name: Skip dispatch when a clients run was supplied
+        env:
+          CLIENTS_RUN_ID: ${{ inputs.clients_run_id }}
+        run: |
+          set -euo pipefail
+          if [ -n "${CLIENTS_RUN_ID}" ]; then
+            echo "clients run already supplied as ${CLIENTS_RUN_ID}; no packaging dispatch"
+            echo "new_run=no" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "new_run=yes" >> "${GITHUB_OUTPUT}"
+      - if: steps.gate.outputs.new_run == 'yes'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: steps.gate.outputs.new_run == 'yes'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - if: steps.gate.outputs.new_run == 'yes'
+        id: dispatch
+        name: Dispatch the formal stable macOS packaging run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/desktop_release.py dispatch "${SOURCE_SHA}"
+
+  publish:
+    needs: [admit, dispatch]
+    if: github.ref == 'refs/heads/dev' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - id: gate
+        name: Select the existing or newly dispatched clients run
+        env:
+          CLIENTS_RUN_ID: ${{ inputs.clients_run_id }}
+          DISPATCH_RUN_ID: ${{ needs.dispatch.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          run_id="${CLIENTS_RUN_ID:-${DISPATCH_RUN_ID:-}}"
+          if [ -z "${run_id}" ]; then
+            echo "no clients run id; nothing to attach"
+            echo "run_id=" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "run_id=${run_id}" >> "${GITHUB_OUTPUT}"
+      - if: steps.gate.outputs.run_id != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: steps.gate.outputs.run_id != ''
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - if: steps.gate.outputs.run_id != ''
+        name: Verify signed evidence and attach immutable release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+          RUN_ID: ${{ steps.gate.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/desktop_release.py publish "${TAG}" "${SOURCE_SHA}" "${RUN_ID}"

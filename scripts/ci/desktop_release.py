@@ -1,0 +1,499 @@
+#!/usr/bin/env python3
+"""Attach verified formal macOS client assets to an existing version Release.
+
+Decision record (Gap 4, D11/D12): this is orchestration only. Admission binds
+both version and stable tags to one dev commit, hashes the same-version five
+wheels against their exact checksum manifest, and requires that manifest on
+both the stable Release and its public URL. Dispatch has fixed
+stable/formal/macos inputs. Publication accepts only that successful run and
+requires its unexpired run-attempt bundle artifact to equal the signed
+prerelease's four assets byte-for-byte before validating and attaching them.
+Identical target bytes are skipped; different bytes stop all writes. A supplied
+run id resumes the same verification path after a timeout or partial attachment.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import zipfile
+
+from attach_wheel_assets import WheelSetError, asset_plan
+from internal_publish import (
+    DIGEST,
+    SHA,
+    PublishError,
+    gh,
+    gh_bytes,
+    is_not_found,
+    public_manifest,
+    read_run,
+    report,
+    repo,
+    sleep,
+)
+from internal_track import require_dev_history
+from r2_upload import PUBLIC_BASE
+from release_tracks import TrackError, Tracks
+
+WORKFLOW = "package-clients.yml"
+PUBLIC_URL = f"{PUBLIC_BASE}/wheel/stable/SHA256SUMS"
+VERSION_TAG = re.compile(r"v[0-9]+(?:\.[0-9]+)+")
+EXPECTED_TEAM_ID = "X477ZWLC8H"
+EXPECTED_ASSETS = frozenset({"SHA256SUMS", "clients-manifest.json", "manifest-macos-arm64.json"})
+POLL_SECONDS = 30
+ACTIVE_MAX_POLLS = 720
+MAX_UNSEEN_READINGS = 8
+PREACTIVE_STATUSES = frozenset({"queued", "waiting", "pending", "requested"})
+FAILED_NOTARY_STATUSES = frozenset({"failed", "invalid", "error", "rejected", "cancelled"})
+
+
+def _json(text: str, label: str) -> dict:
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise PublishError(f"{label} is not valid JSON: {error}") from error
+    if not isinstance(value, dict):
+        raise PublishError(f"{label} is not a JSON object")
+    return value
+
+
+def _json_bytes(body: bytes, label: str) -> dict:
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise PublishError(f"{label} is not UTF-8") from error
+    return _json(text, label)
+
+
+def _release(tag: str) -> dict:
+    endpoint = f"repos/{repo()}/releases/tags/{urllib.parse.quote(tag, safe='')}"
+    try:
+        answer = gh(endpoint, "--method", "GET")
+    except subprocess.CalledProcessError as error:
+        if is_not_found(error):
+            raise PublishError(f"Release {tag} does not exist") from error
+        raise
+    return _json(answer, f"Release {tag}")
+
+
+def _assets(release: dict, label: str) -> dict[str, dict]:
+    rows = release.get("assets")
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise PublishError(f"{label} has an unreadable asset list")
+    names = [str(row.get("name") or "") for row in rows]
+    if not all(names) or len(set(names)) != len(names):
+        raise PublishError(f"{label} has empty or duplicate asset names")
+    return {str(row["name"]): row for row in rows}
+
+
+def _download(asset: dict) -> bytes:
+    asset_id = asset.get("id")
+    if type(asset_id) is not int or asset_id < 1:
+        raise PublishError(f"asset {asset.get('name')!r} has an invalid id")
+    return gh_bytes(
+        f"repos/{repo()}/releases/assets/{asset_id}",
+        "--method",
+        "GET",
+        "-H",
+        "Accept: application/octet-stream",
+    )
+
+
+def _asset_bytes(asset: dict, label: str) -> bytes:
+    body = _download(asset)
+    if asset.get("size") != len(body):
+        raise PublishError(f"{label} size differs from its bytes")
+    actual = hashlib.sha256(body).hexdigest()
+    if asset.get("digest") is not None and asset.get("digest") != f"sha256:{actual}":
+        raise PublishError(f"{label} API digest differs from its bytes")
+    return body
+
+
+def _checksums(body: bytes, expected_names: set[str], label: str) -> dict[str, str]:
+    try:
+        lines = body.decode("ascii").splitlines()
+    except UnicodeDecodeError as error:
+        raise PublishError(f"{label} is not ASCII") from error
+    entries: dict[str, str] = {}
+    for line in lines:
+        match = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9_.+-]+)", line)
+        if match is None:
+            raise PublishError(f"{label} has a malformed line: {line[:80]!r}")
+        if match.group(2) in entries:
+            raise PublishError(f"{label} contains a duplicate name")
+        entries[match.group(2)] = match.group(1)
+    if set(entries) != expected_names:
+        raise PublishError(f"{label} does not name exactly {sorted(expected_names)}")
+    return entries
+
+
+def _require_release_flags(release: dict, tag: str, *, prerelease: bool) -> None:
+    if release.get("draft") is not False or release.get("prerelease") is not prerelease:
+        raise PublishError(f"Release {tag} does not have the required draft/prerelease flags")
+
+
+def admit(tracks: Tracks, tag: str, *, dry_run: bool) -> int:
+    """Validate version, tag, dev, Release, wheel, and public visibility evidence."""
+
+    if not VERSION_TAG.fullmatch(tag):
+        raise PublishError("tag must be v followed by numeric dot-separated components")
+    version = tag[1:]
+    _raw, source_sha = tracks.tag(tag)
+    if not SHA.fullmatch(source_sha):
+        raise PublishError(f"{tag} does not resolve to a full commit")
+    _raw, stable_sha = tracks.tag("stable")
+    if stable_sha != source_sha:
+        raise PublishError(f"stable resolves to {stable_sha or '<absent>'}, not {source_sha}")
+    if tracks.git("show", f"{source_sha}:VERSION") != version:
+        raise PublishError(f"VERSION at {source_sha} does not equal {version}")
+    require_dev_history(tracks, source_sha)
+
+    target = _release(tag)
+    _require_release_flags(target, tag, prerelease=False)
+    stable = _release("stable")
+    stable_assets = _assets(stable, "stable Release")
+    wheel_names = [name for name in stable_assets if name != "SHA256SUMS"]
+    try:
+        expected = set(asset_plan(wheel_names, version))
+    except WheelSetError as error:
+        raise PublishError(f"stable Release does not carry the {version} wheel set: {error}") from error
+    if set(stable_assets) != expected:
+        raise PublishError(f"stable Release assets differ from the five {version} wheels and SHA256SUMS")
+    try:
+        release_manifest = _asset_bytes(stable_assets["SHA256SUMS"], "stable SHA256SUMS")
+        visible_manifest = public_manifest(PUBLIC_URL)
+    except (OSError, urllib.error.URLError) as error:
+        raise PublishError(f"could not read stable wheel visibility evidence: {error}") from error
+    if visible_manifest != release_manifest:
+        raise PublishError("public stable SHA256SUMS differs from the stable Release asset")
+    entries = _checksums(release_manifest, expected - {"SHA256SUMS"}, "stable SHA256SUMS")
+    for name, recorded in entries.items():
+        body = _asset_bytes(stable_assets[name], f"stable wheel {name}")
+        if hashlib.sha256(body).hexdigest() != recorded:
+            raise PublishError(f"stable wheel {name} bytes differ from SHA256SUMS")
+
+    summary = (
+        f"Desktop release admission for `{tag}` at `{source_sha}`:\n\n"
+        "- Version and stable tags agree; the commit is on dev.\n"
+        "- The formal version Release exists and is not a draft or prerelease.\n"
+        "- The exact five-wheel stable set is hashed against its five-entry SHA256SUMS; the same manifest is public.\n"
+        + ("- Dry run passed; no dispatch was requested.\n" if dry_run else "- Admission passed.\n")
+    )
+    print(summary)
+    report(summary, output=f"source_sha={source_sha}\nshort_sha={source_sha[:7]}\nversion={version}\n")
+    return 0
+
+
+def dispatch(source_sha: str, *, dry_run: bool) -> int | None:
+    """Start the one fixed packaging shape; return its server-assigned run id."""
+
+    if not SHA.fullmatch(source_sha):
+        raise PublishError("dispatch takes a full source commit")
+    if dry_run:
+        print(f"dry run: would dispatch {WORKFLOW} stable/formal/macos for {source_sha}; no dispatch")
+        return None
+    fields = [
+        "-f", "ref=dev",
+        "-F", "return_run_details=true",
+        "-f", "inputs[track]=stable",
+        "-f", "inputs[signing]=formal",
+        "-f", "inputs[platforms]=macos",
+        "-f", f"inputs[sha]={source_sha}",
+    ]
+    endpoint = f"repos/{repo()}/actions/workflows/{WORKFLOW}/dispatches"
+    answer = gh("--method", "POST", "-H", "X-GitHub-Api-Version: 2022-11-28", endpoint, *fields)
+    payload = _json(answer, "packaging dispatch response")
+    run_id = payload.get("workflow_run_id")
+    if type(run_id) is not int or run_id < 1:
+        raise PublishError(f"packaging dispatch returned an invalid run id: {run_id!r}")
+    print(f"dispatched {WORKFLOW} stable/formal/macos for {source_sha} as run {run_id}")
+    report(f"Packaging run `{run_id}` dispatched for `{source_sha}`.\n", output=f"run_id={run_id}\n")
+    return run_id
+
+
+def wait_for(run_id: int) -> dict:
+    """Wait without spending the active poll budget on queued or waiting runs."""
+
+    seen = False
+    unseen = 0
+    active = 0
+    while True:
+        try:
+            run = read_run(run_id)
+        except subprocess.CalledProcessError as error:
+            if seen or not is_not_found(error):
+                raise
+            unseen += 1
+            if unseen >= MAX_UNSEEN_READINGS:
+                raise PublishError(f"run {run_id} was not visible after {unseen} readings") from error
+            sleep(POLL_SECONDS)
+            continue
+        except json.JSONDecodeError as error:
+            raise PublishError(f"run {run_id} returned invalid JSON") from error
+        if not isinstance(run, dict):
+            raise PublishError(f"run {run_id} returned a non-object record")
+        seen = True
+        if run.get("id") != run_id:
+            raise PublishError(f"run {run_id} returned id {run.get('id')!r}")
+        status = run.get("status")
+        if status == "completed":
+            return run
+        if status not in PREACTIVE_STATUSES:
+            active += 1
+            if active >= ACTIVE_MAX_POLLS:
+                raise PublishError(
+                    f"run {run_id} stayed active for {ACTIVE_MAX_POLLS} polls; "
+                    f"resume with clients_run_id={run_id}"
+                )
+        sleep(POLL_SECONDS)
+
+
+def verified(run: dict, run_id: int, source_sha: str) -> dict:
+    """Require the exact successful stable/formal/macos packaging run."""
+
+    expected = {
+        "path": f".github/workflows/{WORKFLOW}",
+        "event": "workflow_dispatch",
+        "head_branch": "dev",
+        "status": "completed",
+        "conclusion": "success",
+        "display_title": f"package-clients stable {source_sha} platforms=macos signing=formal",
+    }
+    wrong = sorted(key for key, value in expected.items() if run.get(key) != value)
+    if wrong:
+        raise PublishError(f"run {run_id} has incorrect packaging provenance: {wrong} differ")
+    if (run.get("head_repository") or {}).get("full_name") != repo():
+        raise PublishError(f"run {run_id} belongs to another repository")
+    if type(run.get("run_attempt")) is not int or run["run_attempt"] < 1:
+        raise PublishError(f"run {run_id} has an invalid run_attempt")
+    return run
+
+
+def _signing_record(combined: dict) -> tuple[dict, dict]:
+    signing = combined.get("signing")
+    if not isinstance(signing, dict) or signing.get("mode") != "formal" or signing.get("distributable") != "yes":
+        raise PublishError("combined manifest is not formally distributable")
+    if signing.get("candidatePlatforms") != []:
+        raise PublishError("formal desktop release contains a candidate platform")
+    by_platform = signing.get("byPlatform")
+    record = by_platform.get("macos") if isinstance(by_platform, dict) else None
+    if not isinstance(record, dict):
+        raise PublishError("combined manifest has no macOS signing record")
+    if record.get("method") != "developer-id" or record.get("teamId") != EXPECTED_TEAM_ID:
+        raise PublishError("macOS signing method or Team ID is incorrect")
+    if record.get("notarized") is not True or record.get("stapled") is not True:
+        raise PublishError("macOS artifact is not recorded as notarized and stapled")
+    submissions = record.get("notarySubmissions")
+    if not isinstance(submissions, list) or any(not isinstance(item, dict) for item in submissions):
+        raise PublishError("macOS notary submissions are unreadable")
+    for item in submissions:
+        if str(item.get("status") or "").casefold() in FAILED_NOTARY_STATUSES:
+            raise PublishError(f"macOS notary submission {item.get('label')!r} failed")
+    accepted = {item.get("label") for item in submissions if item.get("status") == "Accepted"}
+    if not {"app", "dmg"} <= accepted:
+        raise PublishError("macOS notary evidence lacks Accepted app and dmg submissions")
+    return signing, record
+
+
+def _require_run_bundle(run: dict, run_id: int, source_sha: str, bodies: dict[str, bytes]) -> None:
+    name = f"mobe-clients-stable-{source_sha[:7]}-{run['run_attempt']}"
+    endpoint = f"repos/{repo()}/actions/runs/{run_id}/artifacts"
+    answer = _json(gh(endpoint, "--method", "GET", "-f", f"name={name}"), f"artifact listing for run {run_id}")
+    rows = answer.get("artifacts")
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise PublishError(f"artifact listing for run {run_id} is unreadable")
+    matches = [row for row in rows if row.get("name") == name]
+    if len(matches) != 1:
+        raise PublishError(f"expected one run artifact named {name}, found {len(matches)}")
+    artifact = matches[0]
+    if artifact.get("expired") is not False or (artifact.get("workflow_run") or {}).get("id") != run_id:
+        raise PublishError(f"run artifact {name} is expired or belongs to another run")
+    artifact_id = artifact.get("id")
+    if type(artifact_id) is not int or artifact_id < 1:
+        raise PublishError(f"run artifact {name} has an invalid id")
+    archive = gh_bytes(f"repos/{repo()}/actions/artifacts/{artifact_id}/zip")
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+            members = [info for info in bundle.infolist() if not info.is_dir()]
+            names = [info.filename for info in members]
+            if len(names) != len(set(names)) or set(names) != set(bodies):
+                raise PublishError(f"run artifact {name} does not contain exactly the four release assets")
+            for info in members:
+                if info.file_size != len(bodies[info.filename]) or bundle.read(info) != bodies[info.filename]:
+                    raise PublishError(f"run artifact {name} bytes differ from prerelease asset {info.filename}")
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as error:
+        raise PublishError(f"run artifact {name} is not a readable ZIP") from error
+
+
+def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str) -> dict[str, bytes]:
+    source_tag = f"clients-stable-{source_sha[:7]}"
+    source = _release(source_tag)
+    _require_release_flags(source, source_tag, prerelease=True)
+    if source.get("target_commitish") != source_sha:
+        raise PublishError(f"Release {source_tag} targets {source.get('target_commitish')!r}, not {source_sha}")
+    assets = _assets(source, source_tag)
+    dmg_name = f"mobe_{version}_aarch64-signed.dmg"
+    expected = set(EXPECTED_ASSETS) | {dmg_name}
+    if set(assets) != expected:
+        raise PublishError(f"Release {source_tag} must contain exactly {sorted(expected)}")
+
+    bodies = {name: _asset_bytes(assets[name], f"source asset {name}") for name in sorted(expected)}
+    combined = _json_bytes(bodies["clients-manifest.json"], "clients-manifest.json")
+    platform = _json_bytes(bodies["manifest-macos-arm64.json"], "manifest-macos-arm64.json")
+    for key, value in (("sourceCommit", source_sha), ("track", "stable"), ("version", version)):
+        if combined.get(key) != value:
+            raise PublishError(f"combined manifest {key} is {combined.get(key)!r}, expected {value!r}")
+        if platform.get(key) != value:
+            raise PublishError(f"platform manifest {key} disagrees with the combined manifest")
+    if combined.get("builtPlatforms") != ["macos"] or combined.get("wheels") != []:
+        raise PublishError("formal desktop release must contain only macOS and no wheels")
+    signing, record = _signing_record(combined)
+    if platform.get("signing") != record:
+        raise PublishError("platform signing record differs from combined byPlatform.macos")
+    if signing.get("byPlatform") != {"macos": record}:
+        raise PublishError("combined signing evidence names an unexpected platform")
+
+    files = combined.get("files")
+    if not isinstance(files, list) or len(files) != 1 or not isinstance(files[0], dict):
+        raise PublishError("combined manifest must contain exactly one release file")
+    item = files[0]
+    if item.get("platform") != "macos" or item.get("kind") != "dmg" or item.get("filename") != dmg_name:
+        raise PublishError("combined release file is not the expected macOS DMG")
+    if type(item.get("bytes")) is not int or item["bytes"] != len(bodies[dmg_name]):
+        raise PublishError("DMG byte count differs from the combined manifest")
+    recorded_digest = item.get("sha256")
+    actual_digest = hashlib.sha256(bodies[dmg_name]).hexdigest()
+    if not isinstance(recorded_digest, str) or not DIGEST.fullmatch(recorded_digest) or recorded_digest != actual_digest:
+        raise PublishError("DMG bytes differ from the combined manifest digest")
+    if item.get("signing") != record:
+        raise PublishError("DMG signing record differs from byPlatform.macos")
+    api_digest = assets[dmg_name].get("digest")
+    if api_digest is not None and api_digest != f"sha256:{recorded_digest}":
+        raise PublishError("DMG API digest differs from the combined manifest")
+
+    entries = _checksums(bodies["SHA256SUMS"], expected - {"SHA256SUMS"}, "source SHA256SUMS")
+    for name, recorded in entries.items():
+        if hashlib.sha256(bodies[name]).hexdigest() != recorded:
+            raise PublishError(f"source SHA256SUMS digest differs for {name}")
+    if entries[dmg_name] != recorded_digest:
+        raise PublishError("source SHA256SUMS and combined manifest disagree on the DMG")
+    _require_run_bundle(run, run_id, source_sha, bodies)
+    return bodies
+
+
+def upload_missing(tag: str, bodies: dict[str, bytes]) -> int:
+    """Attach only absent assets, then verify every target asset from readback."""
+
+    target = _release(tag)
+    _require_release_flags(target, tag, prerelease=False)
+    existing = _assets(target, f"Release {tag}")
+    missing: dict[str, bytes] = {}
+    for name, body in sorted(bodies.items()):
+        if name in existing:
+            if _download(existing[name]) != body:
+                raise PublishError(f"target Release already contains different bytes for {name}")
+        else:
+            missing[name] = body
+    if missing:
+        release_id = target.get("id")
+        expected_prefix = f"https://uploads.github.com/repos/{repo()}/releases/{release_id}/assets"
+        upload_url = str(target.get("upload_url") or "").split("{", 1)[0].rstrip("/")
+        if type(release_id) is not int or release_id < 1 or upload_url != expected_prefix:
+            raise PublishError("target Release has an invalid upload URL")
+        with tempfile.TemporaryDirectory(prefix="desktop-release-") as folder:
+            for name, body in sorted(missing.items()):
+                _upload_one(folder, upload_url, name, body)
+
+    readback = _assets(_release(tag), f"Release {tag} readback")
+    for name, body in sorted(bodies.items()):
+        asset = readback.get(name)
+        if asset is None or asset.get("size") != len(body):
+            raise PublishError(f"target readback has the wrong name or size for {name}")
+        expected_digest = hashlib.sha256(body).hexdigest()
+        if asset.get("digest") is not None and asset.get("digest") != f"sha256:{expected_digest}":
+            raise PublishError(f"target readback has the wrong digest for {name}")
+        if _download(asset) != body:
+            raise PublishError(f"target readback bytes differ for {name}")
+    return len(missing)
+
+
+def _upload_one(folder: str, upload_url: str, name: str, body: bytes) -> None:
+    path = Path(folder) / name
+    path.write_bytes(body)
+    endpoint = f"{upload_url}?name={urllib.parse.quote(name, safe='')}"
+    answer = gh(
+        endpoint,
+        "--method",
+        "POST",
+        "-H",
+        "Accept: application/vnd.github+json",
+        "-H",
+        "Content-Type: application/octet-stream",
+        "--input",
+        str(path),
+    )
+    uploaded = _json(answer, f"upload response for {name}")
+    if uploaded.get("name") != name:
+        raise PublishError(f"upload response did not preserve asset name {name}")
+
+
+def publish(tag: str, source_sha: str, run_id: int) -> int:
+    """Verify one packaging run and attach its immutable assets to ``tag``."""
+
+    if not VERSION_TAG.fullmatch(tag) or not SHA.fullmatch(source_sha) or type(run_id) is not int or run_id < 1:
+        raise PublishError("publish requires a version tag, full source commit, and positive run id")
+    run = verified(wait_for(run_id), run_id, source_sha)
+    bodies = _verified_bundle(run, run_id, source_sha, tag[1:])
+    attached = upload_missing(tag, bodies)
+    summary = (
+        f"Desktop release `{tag}` verified against packaging run={run_id}:\n\n"
+        f"- Source: `{source_sha}`\n"
+        "- The exact run-attempt bundle artifact matched all four prerelease assets byte-for-byte.\n"
+        f"- Attached: {attached}; already identical: {len(bodies) - attached}\n"
+        "- Final target readback matched all four names, sizes, digests, and bytes.\n"
+    )
+    print(summary)
+    report(summary, output=f"attached={attached}\nrun_id={run_id}\n")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    admission = commands.add_parser("admit")
+    admission.add_argument("tag")
+    admission.add_argument("--dry-run", action="store_true")
+    start = commands.add_parser("dispatch")
+    start.add_argument("source_sha")
+    start.add_argument("--dry-run", action="store_true")
+    attach = commands.add_parser("publish")
+    attach.add_argument("tag")
+    attach.add_argument("source_sha")
+    attach.add_argument("run_id", type=int)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "admit":
+            return admit(Tracks(), args.tag, dry_run=args.dry_run)
+        if args.command == "dispatch":
+            dispatch(args.source_sha, dry_run=args.dry_run)
+            return 0
+        return publish(args.tag, args.source_sha, args.run_id)
+    except (PublishError, TrackError) as error:
+        print(f"desktop-release: {error}", file=sys.stderr)
+        return 1
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, urllib.error.URLError) as error:
+        print(f"desktop-release: evidence I/O failed: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
