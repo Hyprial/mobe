@@ -25,4 +25,4 @@
 
 上述判定的授权来源见[组织与 user-cell 分工](../cell-permission-boundary-2026-12-09.md)，实施与验收参见 #512、#532、#604、#608。
 
-**补测（#617）**　在带原生扩展的 dev 8a7129c83 checkout 运行 OrgFS ACL 与远端 admission 契约测试，26 passed、1 xfailed。此项覆盖后端契约；随后已补两主体文件页及独立接口验证，见上表。#619 将组织席位与设备访问分别定义；本次两端组织目录是同一空间，owner/member 均读到两行 rw。ro→rw→撤权另建临时个人空间验证。
+**补测（#617）**　在带原生扩展的 dev 8a7129c83 checkout 运行 OrgFS ACL 与远端 admission 契约测试，26 passed、1 xfailed。此项覆盖后端契约；随后已补两主体文件页及独立接口验证，见上表。#619 将组织席位与设备访问分别定义；本次两端组织目录是同一空间，owner/member 均读到两行 rw。ro→rw→撤权另建临时个人空间验证。ro 成员和已撤权主体写同一文件都收到 `not-a-member`。确认 ro 那一轮已经加入，依据是 B 的 `orgfs.join` 成功并能读到 A 写入的内容；此处保留服务返回的原始错误码。

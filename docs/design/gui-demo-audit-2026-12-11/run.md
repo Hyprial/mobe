@@ -103,7 +103,7 @@ dev `e666059ad`，已登录的隔离 GUI，设备模型清单返回 200。通过
 
 用新的空 profile 启动最新 dev 原生 daemon 和 Chromium。原 GUI 发起设备登录，同一轮 staging 用户和设备请求匹配，批准 HTTP 200。原窗的 `auth.operation.get/onboarding.status` 曾短暂返回 503 `DAEMON_UNAVAILABLE`，随后 `onboarding.status` 返回 200/serving。独立读取 profile 确认发行方与主体匹配；从原窗口「我的账号 → 用户设置 → 账号与登录」读到该用户，重载回到聊天页，再进账号区，身份仍相同。#601 · #617。
 
-从同一窗口点击「退出本机登录」并确认，`auth.logout` 返回 200，origin 相同，聊天内容不可见，状态为 bootstrap。显式点登录，`auth.login.begin` 和 `auth.operation.get` 返回 200。首次重登尝试的授权页未显示批准按钮。等待设备查询冷却后新建一次性 profile 再跑：首次授权与重登均为设备查询 200、相符请求批准 200；退出后在原窗重新发起并等到 serving，原 GUI 内的账号行与退出前完全一致。这个空 profile 没有预先形成的旧消息，历史恢复的安装态证据见 #612、#611。
+从同一窗口点击「退出本机登录」并确认，`auth.logout` 返回 200，origin 相同，聊天内容不可见，状态为 bootstrap。显式点登录，`auth.login.begin` 和 `auth.operation.get` 返回 200。首次重登尝试的授权页未显示批准按钮。等待设备查询冷却后新建一次性 profile 再跑：首次授权与重登均为设备查询 200、相符请求批准 200；退出后在原窗重新发起并等到 serving，原 GUI 内的账号行与退出前完全一致。这一轮未预置旧消息。带旧消息的最新 dev 重登回执见下文；#612、#611 保留此前安装态的历史。
 
 用另一份无登录状态的 Chrome 从 staging 登录页点击「Create an account」，到达同站 `/sign-up`。表单有名字、邮箱、密码、创建账号以及社交登录选项。测试资源只含两个已有主体，本轮在提交新账号之前结束。
 
@@ -132,3 +132,15 @@ dev `057dce8f6a7ca90fff13d5ac7f94f7fbe9ca4501` 合入 #615，涉及 `org.join`�
 在保留的邀请者 profile 重启最新源码 daemon 和浏览器，点击原有会话。此前模型回合的 conversationId、发问与回复两个不同 messageId、回复中的随机标记，以及不同作者全部与原记录一致；独立 `conversations.history` 也读到这两个 ID。此轮复用已登录账号，测的是重启后读回。
 
 同步 #615 后重建共享 GUI，再运行本页五组浏览器验收。执行工作树为文档合并提交 `9903457d7`，其 GUI、产品和契约内容与 `057dce8f6` 相同。39 项中 37 通过、2 失败、0 跳过。这一轮两项失败都是改源码后未在期限内出现「新建热更」；在纯 dev `057dce8f6` 单独重跑同一 live-source 文件仍为 1 通过、2 失败。该文件通过的是开发工具 / API 文档入口。
+
+### 带旧消息的同账号重登
+
+在纯 dev `057dce8f6` 的独立空 profile 上操作。用测试账号批准设备，原 GUI 与 staging 主体匹配。通过本机 daemon 的公开 IPC 为该测试用户和一次性 Agent 准备一条带随机标记的消息；从 GUI 的「最近对话」点击它，记录其 conversationId、messageId 和正文。此次检验历史恢复；模型生成的双作者消息另见上节。
+
+| 同一窗口中的操作 | 实际回执 |
+|---|---|
+| 从账号菜单退出并确认 | `auth.logout` 200，当前 origin 不变，聊天不可见，`onboarding.status` 为 bootstrap。 |
+| 点击登录，使用刚发起的设备请求批准 | `auth.login.begin` 和设备查询均 200，staging 批准返回 200；请求与主体匹配。同一窗口短暂收到 503，随后恢复 serving，设置页可见的账号与退出前一致。 |
+| 重载原窗口，从最近对话打开原记录 | 同一 origin、同一会话、同一条消息 ID 和随机正文均匹配。独立 `conversations.history` 在原会话再次读到该 ID。无需 CLI 代为登录。 |
+
+较早一次从空会话点击新建 Agent 的聊天入口未等到预期标题，未产生旧消息。另一次已读到预置消息，在重新授权时设备查询返回 429，`X-Retry-After` 为 598 秒；该次操作停在授权页。以上成功结果来自冷却后从头跑完的一轮。此次没有重制造成 #611 的 socket 中断，也没有新注册测试账号。
