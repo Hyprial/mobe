@@ -55,11 +55,11 @@
 Login-time environment (applies to every non-interactive `mobe login --no-open --json` call
 in N1a, N1b, and N2): before starting the login subprocess, the runner sets
 `MOBE_FORWARDING=off` and sets both `daemon.node_id` and `MOBE_NODE_ID` to a device-shaped
-identifier (`d.<32 hex chars>`, length 34, satisfying the declared device-id schema of
-8–200 characters matching `^[A-Za-z0-9][A-Za-z0-9._:-]*$`). Why: the daemon launched by
+identifier (`d.<32 hex chars>`, length 34, matching the declared device-id schema of
+1–200 characters `^[A-Za-z0-9][A-Za-z0-9._:-]*$`). Why: the daemon launched by
 `mobe login` inherits the runner's isolated loopback TCP listener (where default `auto`
-forwarding fails serving start with `FORWARDING_TARGET_INVALID`), and short runner labels
-such as `n1a-a` / `n1a-b` fail device-id schema validation (`DAEMON_ERROR`). After login
+forwarding fails serving start with `FORWARDING_TARGET_INVALID`), and using minted-style
+`d.<32 hex chars>` ids matches production device ids. After login
 succeeds, the login-time daemon is stopped and `configure_and_start_daemon` restarts it
 with forwarding enabled and a private Unix listener.
 

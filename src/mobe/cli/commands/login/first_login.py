@@ -36,6 +36,17 @@
 #   ``tests/shell/login/daemon_first/test_contract.py`` (precedent:
 #   ``common/ensure/scope.py``).
 # - Browser.  The one existing opener of the login engine, under its public name.
+# - Stopped after commit (2026-12-11).  When the identity committed and the
+#   daemon stopped before serving, ``completion.failure`` on the parked
+#   ``auth.operation.get`` response carries the daemon's recorded failure code
+#   (from the driver's device or serving-start abort, or from a coded promotion
+#   error in ``ownerless._run_phase`` before closing the bootstrap wire).  When
+#   that code is a non-empty string other than generic ``DAEMON_ERROR``,
+#   ``_failure`` raises that code plus one stage-neutral fixed sentence naming
+#   only the code (``the daemon stopped before this login was serving and
+#   reported <CODE>``; no daemon text is copied and no launch log is read or
+#   polled) instead of ``SUBMIT_OUTCOME_UNKNOWN``, keeping ``state``, ``stage``,
+#   ``failure``, ``identityCommitted`` and ``nextSteps`` in ``data``.
 # - Login code never names an adapter.
 """First login from the CLI: one daemon operation, rendered."""
 
@@ -45,7 +56,7 @@ from typing import Any
 
 import typer
 
-from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
+from mobe.error.codes import DAEMON_ERROR, SUBMIT_OUTCOME_UNKNOWN
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
 from mobe.cli.output import notice, progress, report_error, warn
@@ -264,6 +275,18 @@ def _failure(
         )
     else:
         data["nextSteps"] = ["mobe daemon start"] if committed else ["mobe login"]
+        if committed and isinstance(failure, dict):
+            failure_code = failure.get("code")
+            if (
+                isinstance(failure_code, str)
+                and failure_code
+                and failure_code != DAEMON_ERROR
+            ):
+                return services.CliError(
+                    failure_code,
+                    f"the daemon stopped before this login was serving and reported {failure_code}",
+                    data,
+                )
         message = "the daemon stopped before this login was serving"
     return services.CliError(SUBMIT_OUTCOME_UNKNOWN, message, data)
 

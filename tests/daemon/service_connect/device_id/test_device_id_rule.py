@@ -2,7 +2,7 @@
 
 Decision (service device-id rule, 2026-12-11): service-layer device ids follow
 the one shared rule defined in the kernel next to ``mint_node_id``
-(``^[A-Za-z0-9][A-Za-z0-9._:-]*$``, length 1..200 in the service layer), while
+(``^[A-Za-z0-9][A-Za-z0-9._:-]*$``, length 1..200), while
 service names retain ``SERVICE_NAME_PATTERN`` (``[a-z0-9][a-z0-9_-]{0,62}``).
 Both Python and Go read ``contract/service-connect/device-id-samples.json`` so
 their validation tables stay identical row for row.
@@ -94,7 +94,7 @@ def test_shared_device_id_constants_drive_catalog_schema_and_match_minted_id(tmp
 
     assert DEVICE_ID["pattern"] is pattern or DEVICE_ID["pattern"] == pattern
     assert DEVICE_ID["maxLength"] == max_length == 200
-    assert DEVICE_ID["minLength"] == 8
+    assert DEVICE_ID["minLength"] == 1
     assert SAMPLES_DOC["pattern"] == pattern
     assert SAMPLES_DOC["maxLength"] == max_length
 

@@ -11,13 +11,17 @@ hands the process to promotion by itself.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from mobe.core.app.application.onboarding.first_login.driver import _device_block
 from mobe.core.app.onboarding.operations import journal
+from mobe.core.edge.api.request_catalog.onboarding.schemas import AUTH_GET_RESULT
+from mobe.identity import IdentityPublicState
 from mobe.kernel import DaemonRequestError, RequestPortError, ipc_errors
 from tests.daemon.onboarding.first_login.first_login_support import (
     DRIVER_THREAD,
@@ -427,3 +431,68 @@ def test_user_key_projection_rejects_an_empty_code():
             record=type("Record", (), {"device_id": "device-0001", "key_generation": 1})(),
             user_key={"state": "bound", "code": ""},
         )
+
+
+@pytest.mark.parametrize(
+    "error_code",
+    [
+        "USER_ID_INVALID",
+        "USERNAME_MISSING",
+        "USER_ID_MISSING",
+        "USERINFO_UNAVAILABLE",
+        "USERINFO_INVALID",
+        "TOKEN_RESPONSE_INVALID",
+        "TOKEN_ENDPOINT_ERROR",
+        "ISSUER_UNREACHABLE",
+        "OWNER_INVALID",
+        "PERMIT_EXPIRED",
+    ],
+)
+def test_auth_failure_after_tokens_keeps_its_code_and_logs_without_secrets(
+    open_driven, caplog, error_code
+):
+    secret_claim = "sub-raw-value-0123456789abcdef"
+    secret_issuer = "https://issuer.internal.example/secret-path"
+
+    class FailingAuthIdentity(PendingIdentity):
+        def poll_public(self, operation_id):
+            self.polls.append(threading.current_thread().name)
+            return IdentityPublicState(
+                operation_id,
+                "failed",
+                receipt={"claims": ["sub", secret_claim], "issuer": secret_issuer},
+                error_code=error_code,
+                error_message=f"raw exception detail {secret_claim} at {secret_issuer}",
+            )
+
+    caplog.set_level(logging.WARNING, logger="mobe.daemon.onboarding.first_login")
+    identity = FailingAuthIdentity()
+    running = open_driven(identity=identity)
+    begun = begin_serving(running)
+    controller = running.host.dispatcher.first_login
+    run = controller.latest()
+
+    assert wait_for(lambda: run.stage == "stopped", 5)
+    assert controller.join(5) is True
+
+    got = ask(running, "auth.operation.get", {"operationId": begun["operationId"]})
+    Draft202012Validator(AUTH_GET_RESULT).validate(got)
+    operation = got["operation"]
+    assert operation["state"] == "failed"
+    assert operation["error"]["code"] == error_code
+    assert operation["completion"]["stage"] == "stopped"
+    assert operation["completion"]["failure"]["code"] == error_code
+    assert running.host.dispatcher.runtime.phase == "awaiting-auth"
+
+    serialized = json.dumps(got)
+    for forbidden in (secret_claim, secret_issuer, "raw exception detail"):
+        assert forbidden not in serialized
+        assert forbidden not in caplog.text
+
+    matching_logs = [
+        record.getMessage()
+        for record in caplog.records
+        if error_code in record.getMessage()
+    ]
+    assert matching_logs
+    assert f"first login stopped: {error_code} (auth operation)" in matching_logs
