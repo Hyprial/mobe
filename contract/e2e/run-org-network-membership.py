@@ -22,9 +22,12 @@
 #   with B remaining online as the OrgFS peer carrying C's leave record) and
 #   the authority-online leg second (steps 4-7, with held connection closure).
 # - Every segment and main() catch foreign exceptions so raw subprocess
-#   stdout/stderr or tracebacks never reach logs; ScenarioTimeout unwinds
-#   through segments so completed verdicts are preserved and unfinished
-#   segments become FAIL OVERALL_TIMEOUT.
+#   stdout/stderr or tracebacks never reach logs; each unexpected-error
+#   handler attaches redacted detail tokens (errno=, role= for OSError, plus
+#   where=) formatted by _org_network_membership_unexpected.py to both the
+#   RESULT line and the evidence detail field without printing paths.
+#   ScenarioTimeout unwinds through segments so completed verdicts are
+#   preserved and unfinished segments become FAIL OVERALL_TIMEOUT.
 # - Uses a plain tempfile.TemporaryDirectory under short_temp_root() rather
 #   than scenario_tempdir / preserve_failure_state: disposable homes hold
 #   staging credentials and must be deleted on every exit path (including
@@ -107,6 +110,10 @@ from _org_network_membership_probes import (  # noqa: E402
     wait_leave_record_present,
     wait_until,
 )
+from _org_network_membership_unexpected import (  # noqa: E402
+    PathContext,
+    format_unexpected_error_detail,
+)
 from _service_grant_fixture import (  # noqa: E402
     EchoBackend,
     echo_outcome,
@@ -122,6 +129,25 @@ OVERALL_TIMEOUT_SECONDS = 1200
 
 _daemon_request = daemon_request
 _leave_preview_and_confirm = leave_preview_and_confirm
+_run_context: dict[str, Path] = {}
+
+
+def _build_path_context(
+    *,
+    config: PreconditionConfig | None = None,
+    executable: Path | None = None,
+    run_root: Path | None = None,
+) -> PathContext:
+    sidecar = config.tailcat_binary if config is not None else (os.environ.get("MOBE_TAILCAT_BINARY", "").strip() or None)
+    labrelay = config.labrelay_binary if config is not None else (os.environ.get("MOBE_TAILCAT_LABRELAY", "").strip() or None)
+    evidence_dir = os.environ.get("MOBE_E2E_ARTIFACTS", "").strip() or None
+    return PathContext(
+        sidecar_binary=sidecar,
+        labrelay_binary=labrelay,
+        mobe_binary=executable,
+        evidence_dir=evidence_dir,
+        run_root=run_root,
+    )
 
 
 def _git_sha() -> str:
@@ -256,13 +282,19 @@ def _run_n1a(
     except Exception as error:
         elapsed = elapsed_since(started)
         code = unexpected_error_code(error)
+        detail = format_unexpected_error_detail(
+            error,
+            _build_path_context(config=config, executable=executable, run_root=root),
+        )
         evidence["verdict"] = "FAIL"
         evidence["failedStep"] = "execution"
         evidence["failedItem"] = "unexpected"
         evidence["code"] = code
+        evidence["detail"] = detail
         evidence["elapsedSeconds"] = elapsed
         return SegmentVerdict(
-            "N1a", "FAIL", step="execution", item="unexpected", code=code, elapsed_seconds=elapsed,
+            "N1a", "FAIL", step="execution", item="unexpected", code=code,
+            detail=detail, elapsed_seconds=elapsed,
         ), evidence
     finally:
         if org_created:
@@ -423,13 +455,19 @@ def _run_n1b_and_n2(
         except Exception as error:
             n1b_elapsed = elapsed_since(n1b_started)
             code = unexpected_error_code(error)
+            detail = format_unexpected_error_detail(
+                error,
+                _build_path_context(config=config, executable=executable, run_root=root),
+            )
             n1b_evidence["verdict"] = "FAIL"
             n1b_evidence["failedStep"] = "execution"
             n1b_evidence["failedItem"] = "unexpected"
             n1b_evidence["code"] = code
+            n1b_evidence["detail"] = detail
             n1b_evidence["elapsedSeconds"] = n1b_elapsed
             n1b_verdict = SegmentVerdict(
-                "N1b", "FAIL", step="execution", item="unexpected", code=code, elapsed_seconds=n1b_elapsed,
+                "N1b", "FAIL", step="execution", item="unexpected", code=code,
+                detail=detail, elapsed_seconds=n1b_elapsed,
             )
             n2_verdict = blocked_for_prerequisite("N2", "N1b")
             n2_evidence["verdict"] = "BLOCKED"
@@ -653,16 +691,21 @@ def _run_n1b_and_n2(
         except Exception as error:
             n2_elapsed = elapsed_since(n2_started)
             code = unexpected_error_code(error)
+            detail = format_unexpected_error_detail(
+                error,
+                _build_path_context(config=config, executable=executable, run_root=root),
+            )
             n2_evidence["verdict"] = "FAIL"
             n2_evidence["failedStep"] = "execution"
             n2_evidence["failedItem"] = "unexpected"
             n2_evidence["code"] = code
+            n2_evidence["detail"] = detail
             n2_evidence["elapsedSeconds"] = n2_elapsed
             return (
                 n1b_verdict,
                 SegmentVerdict(
                     "N2", "FAIL", step="execution", item="unexpected",
-                    code=code, elapsed_seconds=n2_elapsed,
+                    code=code, detail=detail, elapsed_seconds=n2_elapsed,
                 ),
                 n1b_evidence,
                 n2_evidence,
@@ -687,6 +730,7 @@ def _execute_staging(
     config: PreconditionConfig,
 ) -> tuple[list[SegmentVerdict], dict[str, Any], set[str]]:
     executable = mobe_executable()
+    _run_context["executable"] = executable
     profile = NetworkProfile(org="e2e-034", issuer=config.staging_issuer, client_id=CLIENT_AUDIENCE)
     protected: set[str] = set(config.secret_literals())
     labrelay, derp = TAILCAT["_start_labrelay"](config.labrelay_binary)
@@ -704,6 +748,7 @@ def _execute_staging(
             dir=short_temp_root(),
         ) as temporary:
             root = Path(temporary)
+            _run_context["run_root"] = root
             v_n1a, ev_n1a = _run_n1a(root, executable, config, profile, derp, counter, protected)
             completed["N1a"] = v_n1a
             evidence["N1a"] = ev_n1a
@@ -788,6 +833,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         except ValueError:
             pass
 
+    validated_config: PreconditionConfig | None = None
+    _run_context.clear()
     try:
         try:
             config = validate_preconditions(os.environ)
@@ -810,6 +857,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 3
 
+        validated_config = config
         forbidden.extend(config.secret_literals())
 
         def _run_bounded() -> int:
@@ -852,8 +900,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
     except Exception as error:
         code = unexpected_error_code(error)
+        detail = format_unexpected_error_detail(
+            error,
+            _build_path_context(
+                config=validated_config,
+                executable=_run_context.get("executable"),
+                run_root=_run_context.get("run_root"),
+            ),
+        )
         verdicts = [
-            SegmentVerdict(seg, "FAIL", step="execution", item="unexpected", code=code)
+            SegmentVerdict(seg, "FAIL", step="execution", item="unexpected", code=code, detail=detail)
             for seg in ("N1a", "N1b", "N2")
         ]
         for verdict in verdicts:
@@ -863,11 +919,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "scenario": SCENARIO,
                 "sha": _git_sha(),
                 "unexpectedErrorCode": code,
+                "detail": detail,
                 "verdicts": {v.segment: v.status for v in verdicts},
             },
             forbidden,
         )
         return 1
+    finally:
+        _run_context.clear()
 
 
 if __name__ == "__main__":

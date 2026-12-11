@@ -179,6 +179,38 @@ Authority-online leg:
     `temporarily_unavailable`). Any off-allowlist value prints `[redacted]`. Free-text
     fields (`error`, `description`, `message`, `nextSteps`) are never printed; empty or
     non-JSON stdout is reported via `output=empty` or `output=not-json` without raising.
+  - Echo backend setup failures: `expose_and_connect_echo` creates
+    `root/echo-<service>` (`0o700`) before starting `EchoBackend`. If directory creation
+    or backend startup raises `OSError`, the segment fails with
+    `item=<service>.echo-backend code=ECHO_BACKEND_UNAVAILABLE` and `errno=<NAME>` (from
+    `errno.errorcode`, or `[redacted]` when unknown or missing). No filesystem path is
+    ever printed in the error message, `RESULT` line, or evidence.
+  - Unexpected exception diagnostics (`code=UNEXPECTED_<ClassName>` and any other
+    exception caught by the N1a, N1b, N2, or top-level `main()` unexpected-error
+    handlers): append single-line space-separated tokens (no spaces inside a token) to
+    the `RESULT` line and store the identical string in that segment's (or top-level)
+    evidence `detail` field, in fixed order `errno=<NAME> role=<role> where=<location>`
+    for `OSError` and `where=<location>` for non-`OSError`. Filesystem paths are never
+    printed, logged, or stored:
+    - `errno=<NAME>` (`OSError` only): POSIX errno name from `errno.errorcode` (for
+      example `ENOENT`), or `[redacted]` when unknown or missing.
+    - `role=<role>` (`OSError` only): fixed public role token classified from
+      `error.filename` (and `filename2`) against known run locations — `sidecar-binary`
+      (`MOBE_TAILCAT_BINARY`), `labrelay-binary` (`MOBE_TAILCAT_LABRELAY`),
+      `mobe-binary` (executable under test), `evidence-dir` (at or under
+      `MOBE_E2E_ARTIFACTS`), and under the run's temporary root: `daemon-socket`
+      (`<daemon>/state/daemon.sock`), `sidecar-address`
+      (`<daemon>/home/state/tailcat/address`), `membership-store`
+      (`<daemon>/home/tailnet/membership.json`), `node-id` (`<daemon>/home/node-id`),
+      `echo-socket` (`echo-*/echo-bridge.sock`), `probe-context`
+      (`<daemon>/probe-context-*.md`), `daemon-home` (other paths under
+      `<daemon>/home`), `daemon-state` (other paths under `<daemon>/state`), `run-root`
+      (other paths under the run temporary root); `none` when no filename is present;
+      `other` outside all known locations.
+    - `where=<module>.<function>`: innermost traceback frame in `contract/e2e/`
+      (`<file stem>.<co_qualname>`), allowlisted to `[A-Za-z0-9_.<>-]` up to 96
+      characters; any other value prints `[redacted]`, and exceptions with no
+      `contract/e2e/` frame print `where=outside-runner`.
 - Probe limits and positive controls:
   - `rosterPresent`, `memberReady`, and `registeredPeerAdmitted` are derived from
     `daemon.status` and the isolated home's persisted roster (`tailnet/membership.json`),

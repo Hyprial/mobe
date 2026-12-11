@@ -526,11 +526,15 @@ def test_uncaught_command_assertion_error_with_secrets_never_leaks_and_emits_thr
     assert len(result_lines) == 3
     assert result_lines[0].startswith("RESULT N1a FAIL ")
     assert "UNEXPECTED_AssertionError" in result_lines[0]
+    assert "where=_org_network_membership_probes.create_accepting_root_org" in result_lines[0]
+    assert str(tmp_path) not in result_lines[0]
     assert "Traceback" not in captured.out and "Traceback" not in captured.err
 
     evidence_files = list(artifacts.glob("e2e-034-evidence-*.json"))
     assert len(evidence_files) == 1
     evidence_text = evidence_files[0].read_text(encoding="utf-8")
+    evidence_obj = json.loads(evidence_text)
+    assert evidence_obj["N1a"]["detail"] == "where=_org_network_membership_probes.create_accepting_root_org"
     assert "Traceback" not in evidence_text
     for secret in SENTINEL_SECRETS:
         assert secret not in captured.out
@@ -615,8 +619,12 @@ def test_main_last_resort_catch_emits_three_results_without_traceback_or_secrets
     result_lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
     assert len(result_lines) == 3
     assert all("UNEXPECTED_RuntimeError" in line for line in result_lines)
+    assert all("where=run-org-network-membership.main.<locals>._run_bounded" in line for line in result_lines)
+    assert all(str(tmp_path) not in line for line in result_lines)
     assert "Traceback" not in captured.out and "Traceback" not in captured.err
     evidence_text = next(artifacts.glob("e2e-034-evidence-*.json")).read_text(encoding="utf-8")
+    evidence_obj = json.loads(evidence_text)
+    assert evidence_obj["detail"] == "where=run-org-network-membership.main.<locals>._run_bounded"
     assert "Traceback" not in evidence_text
     for secret in SENTINEL_SECRETS:
         assert secret not in captured.out

@@ -13,6 +13,11 @@
 #   (src/mobe/core/edge/adapters/storage/replicated_spaces/api.py, exposed via
 #   daemon_catalog()); leave_record_present treats only "unknown-doc" as
 #   absent and lets every other RequestPortError propagate as a probe error.
+# - expose_and_connect_echo creates root/echo-<service_name> with mode 0o700
+#   before constructing EchoBackend (whose Unix socket binds inside that
+#   directory), and converts any directory/backend startup OSError into a
+#   secret-free ScenarioFailure (code=ECHO_BACKEND_UNAVAILABLE, errno=<NAME>)
+#   without ever including filesystem paths.
 """Daemon operations, reachability probes, and leave/sweep helpers for E2E-034."""
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ from _org_network_membership_auth import (  # noqa: E402
     inspect_local_membership_state,
     read_authority_member_state,
 )
+from _org_network_membership_unexpected import sanitize_errno  # noqa: E402
 from _service_grant_fixture import (  # noqa: E402
     EchoBackend,
     free_port_from_endpoint,
@@ -622,7 +628,18 @@ def expose_and_connect_echo(
 ) -> tuple[EchoBackend, int, int]:
     """Expose a loopback EchoBackend on server_daemon and connect client_daemon."""
 
-    backend = EchoBackend(root / f"echo-{service_name}")
+    backend_dir = root / f"echo-{service_name}"
+    try:
+        backend_dir.mkdir(mode=0o700, exist_ok=True)
+        backend = EchoBackend(backend_dir)
+    except OSError as error:
+        raise ScenarioFailure(
+            "echo backend unavailable",
+            step=step,
+            item=f"{service_name}.echo-backend",
+            code="ECHO_BACKEND_UNAVAILABLE",
+            detail=f"errno={sanitize_errno(error.errno)}",
+        ) from None
     remote_port = free_port_from_endpoint(free_tcp_endpoint())
     try:
         exposed = daemon_request(
