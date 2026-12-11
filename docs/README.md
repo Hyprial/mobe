@@ -87,6 +87,7 @@ Frontend work: [frontend components](guides/frontend-components.md),
 - [Agent lifecycle and routine decoupling](design/agent-lifecycle-routine-decoupling-wip-2026-11-30.md) · [Implementation and merge evidence](design/routine-detach/implementation-tracker.md#合并证据)
 - [Product rename: mobe → mobe](design/product-rename-mobe-2026-12-03.md) — one breaking rename of the command, package, home (`~/.mobe`), `MOBE_*` variables, wire identifiers and the earlier name mobe; company identifiers stay.
 - [PyPI release: stable only](design/pypi-release-stable-2026-12-03.md) — Stable wheels use the full PEP 440 `<VERSION>` from the `v<VERSION>` tag. Nightly and internal stay on GitHub Releases and R2.
+- [Org Cell, shared space and replicated storage](design/org-cell-2026-12-03.md) — roster and document authority, Storage Port semantics, and migration order.
 - [PAC workflow](design/design-pac-workflow.md) ·
   [PAC v2 graph/flag reactor](design/design-pac-graph-flag-reactor.md) ·
   [PAC expand](design/pac-expand/design-pac-expand.md)
@@ -97,6 +98,7 @@ Frontend work: [frontend components](guides/frontend-components.md),
 - [Tailcat cutover and sidecar protocol](design/tailnet-cutover-architecture-2026-10-03.md)
 - [Public snapshot denylist proposal](design/public-snapshot-denylist-2026-11-03.md)
 - [macOS manual signing reference (archived)](design/macos-manual-signing-reference-2026-12-03.md) — why PR #76 was not merged, where its code is kept, and its measured codesign results
+- [Release flow gap analysis (2026-12-04, historical)](design/release-flow-gap-analysis-2026-12-04.md) — the 0.5.5.5 work order for GitHub-native releases; its §0 lists what was done by 0.5.6 and the gaps still open
 
 Dated files (`*-YYYY-MM-DD.md`) are records of a decision at that date. When two
 records disagree, the newer one wins unless it says otherwise.

@@ -75,6 +75,22 @@
 # - Decision w1e2-process-umask-20261121: serve() applies apply_private_umask()
 #   once at GUI session host startup so any files created by the host or an
 #   in-process daemon inherit 0o077 on POSIX.
+# - Decision kp-380-refused-port-20261211: the kernel may hand bind(0) a port
+#   that the Fetch standard lists as bad (6665-6669, 6697, 10080 and others).
+#   Browsers refuse such a port, so a host on it starts and announces an
+#   address the GUI can never load.  On a host whose ephemeral range covers one
+#   (the default Linux and macOS ranges do not) that is about 0.03% of starts.
+#   When port 0 lands on a bad port the host keeps that listener open, so the
+#   kernel cannot hand the same port back, and binds 0 again; after
+#   REFUSED_PORT_ATTEMPTS it exits as a bind failure (GUI_BIND_FAILED, exit 4,
+#   no ready line).  Every held listener is closed before _bind_listener
+#   returns or raises.  A port given explicitly is bound as asked: the caller
+#   chose it and keeps control.  FETCH_REFUSED_PORTS and REFUSED_PORT_ATTEMPTS
+#   are the Contract Mock's table and limit (gui/contract-mock/serve.ts), which
+#   are copied by hand from the Fetch standard and are not generated; a test
+#   pins the two tables to each other.  The bind is a module attribute so tests
+#   can script the port sequence; the development host's range never yields a
+#   bad port.
 """Entry point: ``python -m mobe.gui.host serve``."""
 
 from __future__ import annotations
@@ -111,6 +127,19 @@ KEEP_ALIVE_SECONDS = 5
 READ_IDLE_SECONDS = 10
 REQUEST_DEADLINE_SECONDS = 15
 LOOPBACK_BINDS = {"127.0.0.1": socket.AF_INET, "localhost": socket.AF_INET, "::1": socket.AF_INET6}
+REFUSED_PORT_ATTEMPTS = 8
+FETCH_REFUSED_PORTS = frozenset(
+    (
+        1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109,
+        110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530,
+        531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045,
+        4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+    )
+)
+
+
+class RefusedPortError(OSError):
+    """Port 0 landed on a Fetch bad port on every attempt."""
 
 
 def _report(code: str, message: str) -> None:
@@ -147,6 +176,28 @@ def _listen(host: str, port: int) -> socket.socket:
         listener.close()
         raise
     return listener
+
+
+_LISTEN = _listen
+
+
+def _bind_listener(host: str, port: int, *, bind: Callable[[str, int], socket.socket] | None = None) -> socket.socket:
+    """Bind ``port``, binding 0 again while it lands on a Fetch bad port.
+
+    ``bind`` is `_listen` unless a test scripts the ports it returns.
+    """
+    listen = _LISTEN if bind is None else bind
+    held: list[socket.socket] = []
+    try:
+        for _ in range(REFUSED_PORT_ATTEMPTS):
+            listener = listen(host, port)
+            if port != 0 or listener.getsockname()[1] not in FETCH_REFUSED_PORTS:
+                return listener
+            held.append(listener)
+    finally:
+        for listener in held:
+            listener.close()
+    raise RefusedPortError(f"port 0 landed {REFUSED_PORT_ATTEMPTS} times on a port browsers refuse")
 
 
 def _ready_payload(
@@ -420,7 +471,7 @@ def serve(argv: Sequence[str] | None = None) -> int:
             docs = collect_docs(lambda name: tree.read(f"{DOCS_TREE_DIRECTORY}/{name}"))
         dev_tools = DevTools(docs=docs)
     try:
-        listener = _listen(args.host, args.port)
+        listener = _bind_listener(args.host, args.port)
     except OSError as error:
         _report("GUI_BIND_FAILED", f"cannot listen on {args.host}:{args.port}: {error.strerror or error}")
         return EXIT_BIND_FAILED

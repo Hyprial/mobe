@@ -3,6 +3,8 @@
 状态：已定方向，实施中（2026-12-09）。供各线自查：user-cell 线在提交前对照本页，CI 用第 4 节的检查强制执行。
 `org.request` 与设备密钥绑定另见 `docs/design/org-request-and-cell-permission-boundary-2026-12-09.md`（PR #512）。
 
+与 [Org Cell 目标设计](org-cell-2026-12-03.md)的分工：本页只管 org-cell／user-cell 的 OrgFS 权限边界与 CI 门，冲突时以本页为准；组织共享空间、Storage Port 与迁移顺序以目标设计为准。
+
 ## 1. owner 裁定（2026-12-09）
 
 - org-cell 与 user-cell 的边界全部收归到“对 OrgFS 的操作”上：**org-cell 管谁有权写，user-cell 管怎么写**。
