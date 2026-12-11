@@ -159,3 +159,78 @@ func TestMobileExposeProtocolContract(t *testing.T) {
 		}
 	}
 }
+
+type deviceIDSampleFile struct {
+	MaxLength int              `json:"maxLength"`
+	Pattern   string           `json:"pattern"`
+	Samples   []deviceIDSample `json:"samples"`
+}
+
+type deviceIDSample struct {
+	ID    string `json:"id"`
+	Valid bool   `json:"valid"`
+	Label string `json:"label"`
+}
+
+func loadDeviceIDSamples(t *testing.T) deviceIDSampleFile {
+	t.Helper()
+	path := filepath.Join("..", "..", "..", "..", "contract", "service-connect", "device-id-samples.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read shared device-id samples %s: %v", path, err)
+	}
+	var file deviceIDSampleFile
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatalf("unmarshal shared device-id samples: %v", err)
+	}
+	if len(file.Samples) == 0 {
+		t.Fatal("shared device-id samples file has no samples")
+	}
+	return file
+}
+
+func TestServiceDeviceIDCrossLanguageSamples(t *testing.T) {
+	samples := loadDeviceIDSamples(t)
+	for _, sample := range samples.Samples {
+		idJSON, err := json.Marshal(sample.ID)
+		if err != nil {
+			t.Fatalf("marshal %s: %v", sample.Label, err)
+		}
+		cmdLine := `{"v":7,"op":"map-service","requestId":"req-map","name":"api","deviceId":` + string(idJSON) + `,"address":"tcPlaceholderAddressNotASecret","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":8080,"recordGeneration":7,"localPort":0}`
+		cmd, cmdErr := ParseCommand([]byte(cmdLine))
+		if sample.Valid {
+			if cmdErr != nil {
+				t.Errorf("map-service rejected valid deviceId %s (%q): %v", sample.Label, sample.ID, cmdErr)
+			} else if cmd.DeviceID != sample.ID {
+				t.Errorf("map-service deviceId = %q, want %q", cmd.DeviceID, sample.ID)
+			}
+		} else if cmdErr == nil || !IsProtocolError(cmdErr) {
+			t.Errorf("map-service accepted invalid deviceId %s (%q): %v", sample.Label, sample.ID, cmdErr)
+		}
+
+		eventLine := `{"v":7,"event":"service-mapped","requestId":"req-map","service":{"name":"api","deviceId":` + string(idJSON) + `,"remotePort":8080,"recordGeneration":1,"localPort":18080,"activeConnections":0,"path":"unknown","pathDetail":null,"observedAtMs":null,"lastDialState":"unknown","lastDialMs":null,"lastError":null,"lastErrorAtMs":null}}`
+		ev, evErr := ParseEvent([]byte(eventLine))
+		if sample.Valid {
+			if evErr != nil {
+				t.Errorf("service-mapped rejected valid deviceId %s (%q): %v", sample.Label, sample.ID, evErr)
+			} else if ev.Service == nil || ev.Service.DeviceID != sample.ID {
+				t.Errorf("service-mapped deviceId mismatch for %s", sample.Label)
+			}
+		} else if evErr == nil || !IsProtocolError(evErr) {
+			t.Errorf("service-mapped accepted invalid deviceId %s (%q): %v", sample.Label, sample.ID, evErr)
+		}
+	}
+
+	minted := `"d.0123456789abcdef0123456789abcdef"`
+	for _, badName := range []string{"svc.dot", "API", "svc:colon", ".svc", ""} {
+		nameJSON, _ := json.Marshal(badName)
+		cmdLine := `{"v":7,"op":"map-service","requestId":"req-map","name":` + string(nameJSON) + `,"deviceId":` + minted + `,"address":"tcPlaceholderAddressNotASecret","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":8080,"recordGeneration":7,"localPort":0}`
+		if _, err := ParseCommand([]byte(cmdLine)); err == nil || !IsProtocolError(err) {
+			t.Errorf("map-service accepted invalid service name %q: %v", badName, err)
+		}
+		evLine := `{"v":7,"event":"service-mapped","requestId":"req-map","service":{"name":` + string(nameJSON) + `,"deviceId":` + minted + `,"remotePort":8080,"recordGeneration":1,"localPort":18080,"activeConnections":0,"path":"unknown","pathDetail":null,"observedAtMs":null,"lastDialState":"unknown","lastDialMs":null,"lastError":null,"lastErrorAtMs":null}}`
+		if _, err := ParseEvent([]byte(evLine)); err == nil || !IsProtocolError(err) {
+			t.Errorf("service-mapped accepted invalid service name %q: %v", badName, err)
+		}
+	}
+}

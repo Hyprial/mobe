@@ -174,7 +174,7 @@ def prepare_login(daemon: ServiceGrantDaemon, profile: NetworkProfile, binary: s
         for key in ("PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR", "SYSTEMROOT")
         if key in os.environ
     }
-    daemon.node_id = f"e2e-033-{daemon.node_id}-{token_hex(8)}"
+    daemon.node_id = f"d.{token_hex(16)}"
     daemon.env.update(
         HOME=str(daemon.root),
         XDG_CONFIG_HOME=str(daemon.root / "config"),

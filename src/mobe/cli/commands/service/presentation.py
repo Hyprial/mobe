@@ -69,26 +69,49 @@ def _dial(value: object) -> str:
     return "-"
 
 
+_LIST_HEADERS = (
+    "NAME",
+    "DEVICE",
+    "PORT",
+    "LOCAL",
+    "PATH",
+    "DIAL",
+    "STATE",
+    "LAST ERROR",
+)
+
+
+def _list_cells(row: Mapping[str, Any]) -> tuple[str, ...]:
+    return (
+        _text(row.get("name")),
+        _text(row.get("deviceId")),
+        _text(row.get("remotePort")),
+        f"127.0.0.1:{_text(row.get('localPort'))}",
+        _path(row),
+        _dial(row.get("lastDialMs")),
+        _text(row.get("state")),
+        _text(row.get("lastError"), "—"),
+    )
+
+
+def _format_list_row(cells: tuple[str, ...], widths: list[int]) -> str:
+    padded = [f"{cell:<{width}}" for cell, width in zip(cells[:-1], widths, strict=True)]
+    padded.append(cells[-1])
+    return "  ".join(padded).rstrip()
+
+
 def render_list(data: Mapping[str, Any]) -> str:
     """Render rows with path and TCP dial duration, never implying RTT."""
     rows = data.get("services")
-    lines = ["NAME  DEVICE:PORT  LOCAL            PATH     DIAL  STATE     LAST ERROR"]
-    if isinstance(rows, list):
-        for row in rows:
-            if not isinstance(row, Mapping):
-                continue
-            local = _text(row.get("localPort"))
-            error = _text(row.get("lastError"), "—")
-            lines.append(
-                f"{_text(row.get('name')):<5} "
-                f"{_endpoint(row):<12} "
-                f"127.0.0.1:{local:<13} "
-                f"{_path(row):<8} "
-                f"{_dial(row.get('lastDialMs')):<5} "
-                f"{_text(row.get('state')):<9} "
-                f"{error}"
-            )
-    if len(lines) == 1:
+    body = [_list_cells(row) for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
+    widths = [
+        max(len(row[index]) for row in (_LIST_HEADERS, *body))
+        for index in range(len(_LIST_HEADERS) - 1)
+    ]
+    lines = [_format_list_row(_LIST_HEADERS, widths)]
+    if body:
+        lines.extend(_format_list_row(row, widths) for row in body)
+    else:
         lines.append("(none)")
     registry = data.get("registry")
     if isinstance(registry, Mapping):

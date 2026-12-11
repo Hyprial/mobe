@@ -106,8 +106,8 @@ Granted by alice in group-acme (grant sg.nubos7mltmaedzhx4eohns3aan).
 `mobe org service list` 列出的是**映射**，不是目录条目。所以刚收到授权时它是空的，`connect` 之后才出现（**实测**）：
 
 ```text
-NAME  DEVICE:PORT  LOCAL            PATH     DIAL  STATE     LAST ERROR
-magpie device-a:8447 127.0.0.1:18080         unknown  -     listening —
+NAME    DEVICE    PORT  LOCAL            PATH     DIAL  STATE      LAST ERROR
+magpie  device-a  8447  127.0.0.1:18080  unknown  -     listening  —
 source: discovery
 ```
 

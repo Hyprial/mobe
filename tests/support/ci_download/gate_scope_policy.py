@@ -148,6 +148,8 @@ OIDC_PUBLISH_JOBS = {("pypi-publish.yml", "publish"): "pypi"}
 SIGNING_RUNNER_JOB = ("package-clients.yml", "desktop-macos-signed")
 SIGNING_RUNNER_LABEL = "macos-signing"
 SIGNING_ENVIRONMENT = "release-signing"
+E2E_RUNNER_JOB = ("e2e-macos-isolated.yml", "isolated-macos")
+E2E_RUNNER_LABEL = "macos-e2e"
 STRICT_PREAMBLE = "set -euo pipefail"
 RUN_TOKEN = "${{ github.token }}"
 LIVE_PULL_REQUEST_API = "repos/${GITHUB_REPOSITORY}/pulls/"
@@ -434,6 +436,42 @@ def signing_runner_offenders(document: dict[str, Any], name: str) -> list[Findin
     return found
 
 
+def e2e_runner_offenders(document: dict[str, Any], name: str) -> list[Finding]:
+    """Restrict the macos-e2e runner label to the one dispatch-only isolated E2E job.
+
+    Symmetric with signing_runner_offenders (Gap 2, 2026-12-11): the label may
+    appear only on e2e-macos-isolated.yml::isolated-macos, the workflow must be
+    dispatch-only, runs-on must be exactly the singleton list [macos-e2e] with
+    no self-hosted label, and the job must keep its dev guard.
+    """
+
+    found: list[Finding] = []
+    for job_name, job in jobs_of(document).items():
+        raw_runs_on = job.get("runs-on")
+        labels = [str(item) for item in as_list(raw_runs_on)]
+        if E2E_RUNNER_LABEL not in labels:
+            continue
+        if (name, job_name) != E2E_RUNNER_JOB:
+            found.append(
+                Finding(
+                    name,
+                    0,
+                    f"job {job_name} uses {E2E_RUNNER_LABEL}; only {E2E_RUNNER_JOB[0]}::{E2E_RUNNER_JOB[1]} may use it",
+                )
+            )
+            continue
+        if trigger_names(document) != {"workflow_dispatch"}:
+            found.append(Finding(name, 0, f"macOS E2E workflow triggers {sorted(trigger_names(document))}, must be only workflow_dispatch"))
+        if raw_runs_on != [E2E_RUNNER_LABEL]:
+            found.append(Finding(name, 0, f"job {job_name} runs-on is {raw_runs_on!r}, must be [{E2E_RUNNER_LABEL!r}]"))
+        if "self-hosted" in labels:
+            found.append(Finding(name, 0, f"job {job_name} must not add the 'self-hosted' label"))
+        cond = _condition(job.get("if"))
+        if "github.ref == 'refs/heads/dev'" not in cond:
+            found.append(Finding(name, 0, f"job {job_name} if must include the dev guard"))
+    return found
+
+
 def job_permission_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     found: list[Finding] = []
     for job_name, job in jobs_of(document).items():
@@ -665,6 +703,7 @@ def gate_scope_offenders(documents: dict[str, dict[str, Any]]) -> list[Finding]:
         found.extend(concurrency_offenders(document, file_name))
         found.extend(job_permission_offenders(document, file_name))
         found.extend(signing_runner_offenders(document, file_name))
+        found.extend(e2e_runner_offenders(document, file_name))
         found.extend(event_body_offenders(document, file_name))
     found.extend(required_trigger_offenders(documents))
     found.extend(cancel_policy_offenders(documents))

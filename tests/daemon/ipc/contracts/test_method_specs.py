@@ -195,6 +195,8 @@ def test_registered_reads_have_no_legacy_dispatch_shadow() -> None:
 
 
 def test_agent_family_stays_partially_migrated() -> None:
+    assert len(METHOD_REGISTRY.names) == 220
+    assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 148
     assert "agent" not in MIGRATED_FAMILIES
     assert "org" not in MIGRATED_FAMILIES
     assert "work" not in MIGRATED_FAMILIES
@@ -229,6 +231,10 @@ def test_agent_family_stays_partially_migrated() -> None:
         "agent.unblock",
         "agent.restore-policy",
         "agent.restore-threshold",
+        "agent.config.rebind",
+        "agent.migrate.preflight",
+        "agent.migrate.execute",
+        "agent.migrate.rollback",
     }
     assert "message" not in MIGRATED_FAMILIES
 

@@ -15,12 +15,17 @@
 # - Evidence rules (D4/D5/D6/D13): nightly-full needs a completed successful
 #   schedule or dispatch run whose head_sha is the candidate; the dev gate is
 #   judged by its latest completed dev-push run only (an in-progress run is
-#   no verdict, a red latest run is RED even when an older green one exists)
-#   and the candidate must be an ancestor of that run's head; each E2E needs
+#   no verdict, a red latest run is RED even when an older green one exists).
+#   A successful latest gate whose head does not contain the candidate is
+#   NOT-COVERED, not RED: its own green verdict says nothing about the newer
+#   candidate. A malformed green-run head is ERROR. The candidate must be an
+#   ancestor of that run's head; each E2E needs
 #   a completed successful dispatch on dev whose display_title names the
 #   exact candidate.  No time window.  A missing item is MISSING, a present
-#   but failing or mismatched one is RED; both mean NOT-READY, exit 0, and
-#   the tag stays where it is.  The promoter never dispatches nightly-full
+#   but failing or mismatched one is RED, and an API or JSON read failure is
+#   ERROR naming that item; all three mean NOT-READY, exit 0, and the tag
+#   stays where it is.  One unreadable item does not suppress the other three.
+#   The promoter never dispatches nightly-full
 #   itself: missing evidence is reported, not manufactured.
 # - Publication mirrors internal_publish.run() at the read-back SHA: the
 #   public SHA256SUMS decides NO-PUBLISH (404 means unpublished, any other
@@ -67,7 +72,14 @@ E2E_MACOS = "e2e-macos-isolated.yml"
 
 
 def _runs(workflow: str) -> list[dict]:
-    answer = json.loads(gh(f"repos/{repo()}/actions/workflows/{workflow}/runs", "-f", "per_page=100"))
+    try:
+        answer = json.loads(
+            gh(f"repos/{repo()}/actions/workflows/{workflow}/runs", "--method", "GET", "-f", "per_page=100")
+        )
+    except (PublishError, json.JSONDecodeError) as error:
+        raise PublishError(f"could not read {workflow} evidence: {error}") from error
+    if not isinstance(answer, dict):
+        raise PublishError(f"the run listing of {workflow} is not an object")
     rows = answer.get("workflow_runs")
     if not isinstance(rows, list):
         raise PublishError(f"the run listing of {workflow} is unreadable")
@@ -115,10 +127,10 @@ def _dev_gate(tracks: Tracks, candidate: str) -> dict:
         return _verdict("RED", latest, "the latest completed dev-push gate is not green")
     head = str(latest.get("head_sha") or "")
     if not SHA.fullmatch(head):
-        return _verdict("RED", latest, "the gate run names no full head commit")
+        return _verdict("ERROR", latest, "the gate run names no full head commit")
     tracks.network("fetch", "--no-tags", tracks.remote, head)
     if not tracks.ancestor(candidate, head):
-        return _verdict("RED", latest, "the candidate is not an ancestor of the latest green gate")
+        return _verdict("NOT-COVERED", latest, "the latest completed green gate does not cover the candidate")
     return _verdict("PASS", latest)
 
 
@@ -141,18 +153,26 @@ def _e2e(workflow: str, title: str, candidate: str) -> dict:
     return _verdict("MISSING", detail=f"no completed run titled {expected!r}")
 
 
+def _read_evidence(read) -> dict:
+    try:
+        return read()
+    except PublishError as error:
+        return _verdict("ERROR", detail=f"evidence read failed: {error}")
+
+
 def admit(tracks: Tracks, candidate: str) -> int:
     """Verify dev history and the four evidence items; write ready=true/false."""
 
     if not SHA.fullmatch(candidate):
         raise TrackError("nightly candidate must be a full commit SHA")
     require_dev_history(tracks, candidate)
-    checks = [
-        (NIGHTLY_FULL, _nightly_full(candidate)),
-        (GATE, _dev_gate(tracks, candidate)),
-        (E2E_LARK, _e2e(E2E_LARK, "E2E Lark credentialed", candidate)),
-        (E2E_MACOS, _e2e(E2E_MACOS, "E2E macOS isolated", candidate)),
+    readers = [
+        (NIGHTLY_FULL, lambda: _nightly_full(candidate)),
+        (GATE, lambda: _dev_gate(tracks, candidate)),
+        (E2E_LARK, lambda: _e2e(E2E_LARK, "E2E Lark credentialed", candidate)),
+        (E2E_MACOS, lambda: _e2e(E2E_MACOS, "E2E macOS isolated", candidate)),
     ]
+    checks = [(name, _read_evidence(read)) for name, read in readers]
     lines = [f"Nightly promotion evidence for `{candidate}`:", ""]
     for name, check in checks:
         run_id = f" run={check['run_id']}" if check["run_id"] else ""

@@ -297,14 +297,11 @@ class MethodRegistrationTests(unittest.TestCase):
         from mobe.kernel import DaemonRequestError, ipc_errors
 
         handle, app = self.compiled_handle()
-        app._handle_agent = lambda method, params: ("legacy-agent", method)
+        app._ipc_autoupdate_trigger = lambda: "legacy-autoupdate"
         with self.assertRaises(DaemonRequestError) as retired:
             handle(app, "work.unregistered", {})
         self.assertEqual(retired.exception.code, ipc_errors.METHOD_NOT_FOUND)
-        self.assertEqual(
-            handle(app, "agent.config.rebind", {}),
-            ("legacy-agent", "agent.config.rebind"),
-        )
+        self.assertEqual(handle(app, "autoupdate.trigger", {}), "legacy-autoupdate")
         with self.assertRaises(DaemonRequestError) as unlisted:
             handle(app, "agent.unregistered", {})
         self.assertEqual(unlisted.exception.code, ipc_errors.METHOD_NOT_FOUND)

@@ -243,6 +243,10 @@ def test_the_four_reads_are_declared_bound_and_read_only() -> None:
             "agent.unblock",
             "agent.restore-policy",
             "agent.restore-threshold",
+            "agent.config.rebind",
+            "agent.migrate.preflight",
+            "agent.migrate.execute",
+            "agent.migrate.rollback",
         }
     )
 

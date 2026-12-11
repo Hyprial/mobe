@@ -42,6 +42,7 @@ def test_cli_profile_arguments(runner, capsys):
 def test_role_profiles_are_private_and_ignore_ambient_identity(runner, tmp_path, monkeypatch):
     from mobe.daemon import read_profile, write_profile
     from mobe.core.edge.services.service_connect import parse_catalog_document
+    from mobe.kernel import is_device_id_segment
 
     ops = importlib.import_module("_service_grant_runtime")
     options = runner["parse_args"](["--issuer", ISSUER, "--client-id", CLIENT])
@@ -65,6 +66,7 @@ def test_role_profiles_are_private_and_ignore_ambient_identity(runner, tmp_path,
         assert read_profile(root / "home/profile.json") == profile
         assert (root / "home").stat().st_mode & 0o777 == 0o700
         assert daemon.env["MOBE_NODE_ID"] == daemon.node_id
+        assert is_device_id_segment(daemon.node_id)
         document = fixtures.catalog_document(20000, daemon.node_id)
         assert parse_catalog_document("manual-echo.md", document).device_id == daemon.node_id
         node_ids.add(daemon.node_id)

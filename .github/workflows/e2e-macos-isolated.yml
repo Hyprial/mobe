@@ -1,0 +1,222 @@
+# E2E-007 and E2E-011 without credentials, started by hand on the dedicated
+# non-signing macOS runner. Operator runbook: docs/guides/e2e-macos-runner.md.
+#
+# Decisions (2026-12-11, Gap 2):
+# - Only workflow_dispatch on refs/heads/dev may use macos-e2e. The input must
+#   name a full 40-hex ancestor of origin/dev before any code from that commit
+#   runs. A detached worktree separates the tested tree from this workflow's
+#   own evidence checker. The checkout retains no credential.
+# - The job has no secrets, repository variables, environment approval, or
+#   credential-bearing host login. Its runner is a standard non-admin account
+#   separate from the signing account, and only this job may select its label.
+# - The scenarios use fake Lark workers and a loopback accounts stub. They stop
+#   before E2E-011's human QR-code portion; no production Lark App or network
+#   endpoint is touched. This is not a migration of the other credentialed E2E
+#   scenarios.
+# - Every run-scoped path is under RUNNER_TEMP with mode 700. The scenario
+#   working directories remain under /private/tmp so nested daemon sockets fit
+#   the macOS 104-byte limit. Cleanup removes only directories owned by the
+#   runner user, plus the gate's run-id trace file outside RUNNER_TEMP.
+# - launchd may give the installation step a 256-descriptor soft limit, so only
+#   that step raises it. The gate itself runs with the runner's normal limit.
+#   The scripts use explicit guards compatible with the system bash 3.2.
+# - Gate exit 0/4/130 maps to PASS/INCOMPLETE/ABORTED; every other code,
+#   including argparse exit 2, is FAIL, and a missing code is NOT-RUN. Only PASS
+#   with a successful evidence check makes the job green. Evidence consists
+#   solely of diag and is uploaded only after the checker finds neither token
+#   shapes nor either scenario's public must-not-leak test constant. Raw diag
+#   excerpts enter the step summary only after that same check succeeds.
+name: E2E macOS isolated
+run-name: E2E macOS isolated ${{ inputs.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-hex commit on dev to test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-macos-isolated
+  cancel-in-progress: false
+
+jobs:
+  isolated-macos:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: [macos-e2e]
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prepare run-scoped directories
+        run: |
+          set -euo pipefail
+          if [ -z "${RUNNER_TEMP:-}" ]; then
+            echo "::error::RUNNER_TEMP is required"
+            exit 1
+          fi
+          base="${RUNNER_TEMP}/e2e-macos"
+          rm -rf -- "${base}"
+          mkdir -p "${base}/home" "${base}/state" "${base}/root" "${base}/tmp"
+          chmod 700 "${base}" "${base}/home" "${base}/state" "${base}/root" "${base}/tmp"
+          {
+            echo "E2E_BASE=${base}"
+            echo "E2E_SOURCE=${base}/src"
+            echo "TMPDIR=${base}/tmp"
+          } >> "${GITHUB_ENV}"
+      - name: Check out the requested dev commit
+        env:
+          REQUESTED_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${REQUESTED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::input sha must be a full 40-hex commit id"
+            exit 1
+          fi
+          if ! git cat-file -e "${REQUESTED_SHA}^{commit}" 2>/dev/null; then
+            echo "::error::input sha is not a commit in this repository"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "${REQUESTED_SHA}" origin/dev; then
+            echo "::error::input sha is not an ancestor of origin/dev"
+            exit 1
+          fi
+          git worktree add --detach "${E2E_SOURCE}" "${REQUESTED_SHA}"
+          echo "- tested commit: \`${REQUESTED_SHA}\`" >> "${GITHUB_STEP_SUMMARY}"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - name: Install the locked environment and the native engine
+        env:
+          RUST_VERSION: "1.93.1"
+        run: |
+          set -euo pipefail
+          ulimit -S -n 65536 || ulimit -S -n "$(ulimit -H -n)"
+          ulimit -S -n
+          cd "${E2E_SOURCE}"
+          uv sync --locked --python 3.12
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh
+          uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)'
+      - name: E2E-007 and E2E-011 isolated gate
+        id: gate
+        env:
+          MOBE_E2E_EXPECT_SHA: ${{ inputs.sha }}
+          MOBE_E2E_ROOT: ${E2E_BASE}/root
+          MOBE_HOME: ${E2E_BASE}/home
+          HARNESS_STATE_DIR: ${E2E_BASE}/state
+          MOBE_INIT_READY_TIMEOUT: "45"
+          CLAUDE_CONFIG_DIR: ${E2E_BASE}/claude
+          TMPDIR: ${E2E_BASE}/tmp
+        run: |
+          set +e
+          set -uo pipefail
+          cd "${E2E_SOURCE}" || exit 1
+          uv run --locked --no-sync --python 3.12 python contract/e2e/run-isolated-gate.py E2E-007 E2E-011 2>&1 | tee "${E2E_BASE}/gate.log"
+          rc=${PIPESTATUS[0]}
+          echo "${rc}" > "${E2E_BASE}/gate.code"
+          exit "${rc}"
+      - name: Check evidence for credentials and tokens
+        id: evidence_check
+        if: always() && (steps.gate.outcome == 'success' || steps.gate.outcome == 'failure')
+        run: |
+          set -euo pipefail
+          E2E007_SECRET_MARKER="$(sed -n 's/^SECRET_MARKER = "\(.*\)"$/\1/p' "${E2E_SOURCE}/contract/e2e/run-four-lark-adapters.py")"
+          E2E011_STUB_APP_SECRET="$(sed -n 's/^STUB_APP_SECRET = "\(.*\)"$/\1/p' "${E2E_SOURCE}/contract/e2e/run-lark-app-onboarding.py")"
+          export E2E007_SECRET_MARKER E2E011_STUB_APP_SECRET
+          if [ -z "${E2E007_SECRET_MARKER}" ] || [ -z "${E2E011_STUB_APP_SECRET}" ]; then
+            echo "::error::could not extract both scenario marker constants"
+            exit 1
+          fi
+          newline='
+          '
+          case "${E2E007_SECRET_MARKER}${E2E011_STUB_APP_SECRET}" in
+            *"${newline}"*)
+              echo "::error::each scenario marker must be exactly one line"
+              exit 1
+              ;;
+          esac
+          uv run --no-project --python 3.12 python scripts/ci/check_e2e_evidence.py "${E2E_BASE}/root/diag" \
+            --literal-env E2E007_SECRET_MARKER --literal-env E2E011_STUB_APP_SECRET
+      - name: Upload sanitised evidence
+        if: always() && steps.evidence_check.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: e2e-macos-isolated-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e-macos/root/diag
+          if-no-files-found: error
+          retention-days: 5
+      - name: Verdict
+        if: always()
+        env:
+          EVIDENCE_CHECK: ${{ steps.evidence_check.outcome }}
+        run: |
+          set -euo pipefail
+          rc=""
+          if [ -n "${E2E_BASE:-}" ] && [ -f "${E2E_BASE}/gate.code" ]; then
+            rc="$(cat "${E2E_BASE}/gate.code")"
+          fi
+          case "${rc}" in
+            0) verdict=PASS; detail="E2E-007 and E2E-011 passed" ;;
+            4) verdict=INCOMPLETE; detail="at least one scenario refused on this machine and did not run" ;;
+            130) verdict=ABORTED; detail="the gate was interrupted before producing its normal verdict" ;;
+            "") verdict=NOT-RUN; detail="the isolated gate did not start; read the first failed step" ;;
+            *) verdict=FAIL; detail="the isolated gate exited with code ${rc}; read the first red RESULT line" ;;
+          esac
+          {
+            echo "## macOS isolated E2E ${verdict}"
+            echo "- ${detail}"
+            echo "- evidence check: ${EVIDENCE_CHECK:-not run}"
+            if [ "${EVIDENCE_CHECK:-}" = success ]; then
+              echo "- evidence artifact: e2e-macos-isolated-evidence-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            else
+              echo "- no evidence was uploaded"
+            fi
+            if [ "${EVIDENCE_CHECK:-}" = success ] && [ -n "${E2E_BASE:-}" ]; then
+              if [ -f "${E2E_BASE}/root/diag/steps.tsv" ]; then
+                echo "### Scenario steps"
+                echo '```text'
+                cat "${E2E_BASE}/root/diag/steps.tsv"
+                echo '```'
+              fi
+              for scenario in E2E-007 E2E-011; do
+                log="${E2E_BASE}/root/diag/${scenario}.log"
+                if [ -f "${log}" ]; then
+                  first="$(grep -E -m 1 'RESULT (FAIL|BLOCKED|REFUSED)' "${log}" || true)"
+                  if [ -n "${first}" ]; then
+                    echo "- ${first}"
+                  fi
+                fi
+              done
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+          echo "macOS isolated E2E ${verdict}: ${detail}"
+          test "${verdict}" = PASS
+          test "${EVIDENCE_CHECK:-}" = success
+      - name: Clean run-scoped state
+        if: always()
+        run: |
+          set +e
+          set -uo pipefail
+          if [ -n "${E2E_SOURCE:-}" ] && [ -d "${E2E_SOURCE}" ]; then
+            git worktree remove --force "${E2E_SOURCE}" || true
+          fi
+          git worktree prune || true
+          if [ -n "${E2E_BASE:-}" ]; then
+            rm -rf -- "${E2E_BASE}"
+          fi
+          for path in /private/tmp/mobe-four-lark-* /private/tmp/mobe-e2e011-*; do
+            if [ -d "${path}" ] && [ -O "${path}" ] && [ ! -L "${path}" ]; then
+              rm -rf -- "${path}" || true
+            fi
+          done
+          rm -f "/tmp/mobe-e2e-trace-${GITHUB_RUN_ID}.tsv" || true

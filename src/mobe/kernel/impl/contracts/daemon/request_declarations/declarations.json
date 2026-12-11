@@ -16064,6 +16064,488 @@
   },
   {
    "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "actor": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "category": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "phase": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "category",
+       "phase",
+       "actor"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "USER_AGENT_IMMUTABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_MIGRATION_BUSY",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_CONFIG_REBIND_INVALID_SOURCE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_CONFIG_REBIND_INVALID_MAPPING",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_CONFIG_REBIND_SYMLINK",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_CONFIG_REBIND_OWNERSHIP",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_CONFIG_REBIND_MODE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_CONFIG_REBIND_SECRET_CONTENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_CONFIG_REBIND_NO_BINDING",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_CONFIG_REBIND_SOURCE_DRIFT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_CONFIG_REBIND_RECEIPT_INVALID",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_CONFIG_REBIND_TARGET_DRIFT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_CONFIG_REBIND_CLEANUP_FAILED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_CONFIG_CAS_MISMATCH",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_INCARNATION_MISMATCH",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_CONFIG_REBIND_IN_PROGRESS",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "phase": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "receiptId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "receiptId",
+       "phase"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AGENT_CONFIG_REBIND_NOT_QUIESCENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "oneOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "activeRuntimeLaunch": {
+          "type": "boolean"
+         },
+         "binding": {
+          "additionalProperties": {
+           "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+           ]
+          },
+          "type": [
+           "object",
+           "null"
+          ]
+         },
+         "desired": {
+          "type": "boolean"
+         },
+         "desiredRows": {
+          "items": {
+           "additionalProperties": {
+            "type": [
+             "string",
+             "number",
+             "boolean",
+             "null",
+             "array",
+             "object"
+            ]
+           },
+           "type": "object"
+          },
+          "type": "array"
+         },
+         "desiredStateReadable": {
+          "type": "boolean"
+         },
+         "destroyReserved": {
+          "type": "boolean"
+         },
+         "proofSource": {
+          "minLength": 1,
+          "type": "string"
+         },
+         "quiescent": {
+          "type": "boolean"
+         },
+         "runtime": {
+          "type": "boolean"
+         },
+         "supervisorRunning": {
+          "type": [
+           "boolean",
+           "null"
+          ]
+         }
+        },
+        "required": [
+         "quiescent",
+         "desired",
+         "runtime",
+         "desiredStateReadable",
+         "desiredRows",
+         "supervisorRunning",
+         "activeRuntimeLaunch",
+         "destroyReserved",
+         "binding",
+         "proofSource"
+        ],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "fenceAvailable": {
+          "const": false
+         },
+         "proofSource": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "proofSource",
+         "fenceAvailable"
+        ],
+        "type": "object"
+       }
+      ],
+      "properties": {
+       "activeRuntimeLaunch": {
+        "type": "boolean"
+       },
+       "binding": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "type": [
+         "object",
+         "null"
+        ]
+       },
+       "desired": {
+        "type": "boolean"
+       },
+       "desiredRows": {
+        "items": {
+         "additionalProperties": {
+          "type": [
+           "string",
+           "number",
+           "boolean",
+           "null",
+           "array",
+           "object"
+          ]
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "desiredStateReadable": {
+        "type": "boolean"
+       },
+       "destroyReserved": {
+        "type": "boolean"
+       },
+       "fenceAvailable": {
+        "const": false
+       },
+       "proofSource": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "quiescent": {
+        "type": "boolean"
+       },
+       "runtime": {
+        "type": "boolean"
+       },
+       "supervisorRunning": {
+        "type": [
+         "boolean",
+         "null"
+        ]
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    }
+   ],
+   "httpBinding": null,
+   "httpExposed": false,
+   "ipcParamValidation": "handler",
+   "mode": "unary",
+   "mutates": true,
+   "name": "agent.config.rebind",
+   "owner": "daemon.agent",
+   "paramsSchema": {
+    "additionalProperties": {
+     "type": [
+      "string",
+      "number",
+      "boolean",
+      "null",
+      "array",
+      "object"
+     ]
+    },
+    "properties": {
+     "dryRun": {
+      "type": "boolean"
+     },
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "rollbackReceiptId": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "source": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "afterConfigDigest": {
+      "minLength": 1,
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "afterHash": {
+      "minLength": 1,
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "beforeConfigDigest": {
+      "minLength": 1,
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "beforeHash": {
+      "minLength": 1,
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "dryRun": {
+      "type": "boolean"
+     },
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "ok": {
+      "const": true
+     },
+     "projectionChanges": {
+      "items": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "type": "array"
+     },
+     "receipt": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "type": "object"
+     },
+     "receiptId": {
+      "minLength": 1,
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "source": {
+      "minLength": 1,
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "state": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "target": {
+      "minLength": 1,
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "validation": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "type": "object"
+     }
+    },
+    "required": [
+     "ok",
+     "name",
+     "dryRun",
+     "state",
+     "receiptId",
+     "beforeHash",
+     "afterHash",
+     "beforeConfigDigest",
+     "afterConfigDigest",
+     "source",
+     "target",
+     "projectionChanges",
+     "receipt"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
     "local-operator",
     "bound-agent"
    ],
@@ -23273,6 +23755,502 @@
     "type": "object"
    },
    "retry": "safe"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "actor": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "category": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "phase": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "category",
+       "phase",
+       "actor"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "USER_AGENT_IMMUTABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_MIGRATION_BUSY",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": null,
+   "httpExposed": false,
+   "ipcParamValidation": "handler",
+   "mode": "unary",
+   "mutates": true,
+   "name": "agent.migrate.execute",
+   "owner": "daemon.agent",
+   "paramsSchema": {
+    "additionalProperties": {
+     "type": [
+      "string",
+      "number",
+      "boolean",
+      "null",
+      "array",
+      "object"
+     ]
+    },
+    "properties": {
+     "agent": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "migrationId": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "agent",
+     "migrationId"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "migration": {
+      "additionalProperties": false,
+      "properties": {
+       "actor": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "deadlineMs": {
+        "type": "integer"
+       },
+       "failureCategory": {
+        "minLength": 1,
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "failurePhase": {
+        "minLength": 1,
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "migrationId": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "nextResponsible": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "phase": {
+        "enum": [
+         "planned",
+         "staged",
+         "published",
+         "bound",
+         "complete",
+         "rolling-back",
+         "rolled-back",
+         "failed",
+         "rollback-failed"
+        ]
+       },
+       "planDigest": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "schemaVersion": {
+        "const": 1
+       },
+       "startedAtMs": {
+        "type": "integer"
+       },
+       "updatedAtMs": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "schemaVersion",
+       "migrationId",
+       "planDigest",
+       "actor",
+       "phase",
+       "startedAtMs",
+       "updatedAtMs",
+       "deadlineMs",
+       "nextResponsible",
+       "failurePhase",
+       "failureCategory"
+      ],
+      "type": "object"
+     },
+     "ok": {
+      "const": true
+     }
+    },
+    "required": [
+     "ok",
+     "migration"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "actor": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "category": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "phase": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "category",
+       "phase",
+       "actor"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "USER_AGENT_IMMUTABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_MIGRATION_BUSY",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": null,
+   "httpExposed": false,
+   "ipcParamValidation": "handler",
+   "mode": "unary",
+   "mutates": true,
+   "name": "agent.migrate.preflight",
+   "owner": "daemon.agent",
+   "paramsSchema": {
+    "additionalProperties": {
+     "type": [
+      "string",
+      "number",
+      "boolean",
+      "null",
+      "array",
+      "object"
+     ]
+    },
+    "properties": {
+     "agent": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "manifest": {
+      "type": [
+       "string",
+       "number",
+       "boolean",
+       "null",
+       "array",
+       "object"
+      ]
+     }
+    },
+    "required": [
+     "agent",
+     "manifest"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "agent": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "createdAtMs": {
+      "type": "integer"
+     },
+     "migrationId": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "ok": {
+      "const": true
+     },
+     "persisted": {
+      "const": true
+     },
+     "planDigest": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "ok",
+     "agent",
+     "migrationId",
+     "planDigest",
+     "createdAtMs",
+     "persisted"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "actor": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "category": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "phase": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "category",
+       "phase",
+       "actor"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "USER_AGENT_IMMUTABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_MIGRATION_BUSY",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": null,
+   "httpExposed": false,
+   "ipcParamValidation": "handler",
+   "mode": "unary",
+   "mutates": true,
+   "name": "agent.migrate.rollback",
+   "owner": "daemon.agent",
+   "paramsSchema": {
+    "additionalProperties": {
+     "type": [
+      "string",
+      "number",
+      "boolean",
+      "null",
+      "array",
+      "object"
+     ]
+    },
+    "properties": {
+     "agent": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "authorizationWindow": {
+      "type": [
+       "string",
+       "number",
+       "boolean",
+       "null",
+       "array",
+       "object"
+      ]
+     },
+     "migrationId": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "agent",
+     "migrationId",
+     "authorizationWindow"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "migration": {
+      "additionalProperties": false,
+      "properties": {
+       "actor": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "deadlineMs": {
+        "type": "integer"
+       },
+       "failureCategory": {
+        "minLength": 1,
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "failurePhase": {
+        "minLength": 1,
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "migrationId": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "nextResponsible": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "phase": {
+        "enum": [
+         "planned",
+         "staged",
+         "published",
+         "bound",
+         "complete",
+         "rolling-back",
+         "rolled-back",
+         "failed",
+         "rollback-failed"
+        ]
+       },
+       "planDigest": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "schemaVersion": {
+        "const": 1
+       },
+       "startedAtMs": {
+        "type": "integer"
+       },
+       "updatedAtMs": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "schemaVersion",
+       "migrationId",
+       "planDigest",
+       "actor",
+       "phase",
+       "startedAtMs",
+       "updatedAtMs",
+       "deadlineMs",
+       "nextResponsible",
+       "failurePhase",
+       "failureCategory"
+      ],
+      "type": "object"
+     },
+     "ok": {
+      "const": true
+     }
+    },
+    "required": [
+     "ok",
+     "migration"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
   },
   {
    "audience": [

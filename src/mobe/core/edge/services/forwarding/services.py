@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from mobe.kernel import ipc_errors
+from mobe.kernel import ipc_errors, is_valid_device_id
 
 from .policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError
 
@@ -129,8 +129,7 @@ def map_service_request(
     if (
         not isinstance(name, str)
         or not _IDENTIFIER.fullmatch(name)
-        or not isinstance(device_id, str)
-        or not _IDENTIFIER.fullmatch(device_id)
+        or not is_valid_device_id(device_id)
         or not isinstance(address, str)
         or not address.startswith("tc")
         or not isinstance(server_public, str)
@@ -213,8 +212,7 @@ def validate_service_mapping(value: object) -> dict[str, object]:
     if (
         not isinstance(name, str)
         or not _IDENTIFIER.fullmatch(name)
-        or not isinstance(device_id, str)
-        or not _IDENTIFIER.fullmatch(device_id)
+        or not is_valid_device_id(device_id)
     ):
         raise _invalid_response()
     _strict_int(value["remotePort"], minimum=1, maximum=65535)

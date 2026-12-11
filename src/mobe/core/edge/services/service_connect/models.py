@@ -10,7 +10,7 @@ from typing import Mapping
 from urllib.parse import urlsplit
 
 from mobe.core.runtime.agent.desired_state import ServiceGrantOrigin
-from mobe.kernel import ipc_errors
+from mobe.kernel import ipc_errors, is_valid_device_id
 
 
 SERVICE_NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}\Z")
@@ -87,6 +87,13 @@ def _identifier(value: object, label: str) -> str:
     return value
 
 
+def _device_id(value: object, label: str) -> str:
+    if not is_valid_device_id(value):
+        raise invalid_registry(f"{label} is invalid")
+    assert isinstance(value, str)
+    return value
+
+
 def _strict_int(
     value: object, label: str, *, minimum: int, maximum: int = 65535
 ) -> int:
@@ -132,7 +139,7 @@ class CatalogEntry:
         if not isinstance(value, Mapping) or set(value) != _ENTRY_FIELDS:
             raise invalid_registry()
         name = _identifier(value["name"], "service name")
-        device_id = _identifier(value["deviceId"], "device ID")
+        device_id = _device_id(value["deviceId"], "device ID")
         remote_port = _strict_int(
             value["remotePort"], "remote port", minimum=1
         )
@@ -266,7 +273,7 @@ class ProtectedDevice:
         }
         if not isinstance(value, Mapping) or set(value) != fields:
             raise invalid_registry("protected service record is invalid")
-        device_id = _identifier(value["deviceId"], "protected device ID")
+        device_id = _device_id(value["deviceId"], "protected device ID")
         server_public = value["serverPublic"]
         address = value["address"]
         if (

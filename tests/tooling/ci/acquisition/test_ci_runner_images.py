@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from tests.support.ci import _ci_download_scanner as scanner
+from tests.support.ci_download import github_gate_policy as policy
 from tests.support.ci_download import runners
 
 WF = ".github/workflows/fixture.yml"
@@ -94,6 +95,19 @@ def _unregistered_runs_on(workflow_dir: Path) -> list[tuple[str, str, str]]:
             except ValueError as exc:
                 unregistered.append((path.name, name, str(exc)))
     return unregistered
+
+
+def test_macos_e2e_is_a_registered_unhosted_runner_rejected_on_pull_requests():
+    """The isolated-E2E host label cannot be reached by pull-request code."""
+    assert "macos-e2e" in runners.HOST_RUNNER_LABELS
+    assert "macos-e2e" not in runners.GITHUB_HOSTED_VM_LABELS
+    workflow = {
+        "on": {"pull_request": {}},
+        "jobs": {"isolated-macos": {"runs-on": ["macos-e2e"], "steps": []}},
+    }
+    found = policy.unhosted_runner_offenders(workflow, "e2e-macos-isolated.yml")
+    assert len(found) == 1
+    assert "macos-e2e" in found[0].message
 
 
 def test_every_runs_on_label_is_registered():

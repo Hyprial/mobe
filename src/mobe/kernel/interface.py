@@ -347,7 +347,12 @@ from mobe.kernel.impl.primitives.managed_harness import (
     managed_harness_root,
     managed_harness_version_root,
 )
-from mobe.kernel.impl.primitives.node_identity import resolve_node_id
+from mobe.kernel.impl.primitives.node_identity import (
+    DEVICE_ID_MAX_LENGTH,
+    DEVICE_ID_PATTERN,
+    is_valid_device_id,
+    resolve_node_id,
+)
 from mobe.kernel.impl.primitives.outbound import (
     user_agent,
     with_user_agent,
@@ -667,6 +672,9 @@ __all__ = [
     "parse_orgfs_uri",
     "parse_user_uri",
     "is_own_user_uri",
+    "DEVICE_ID_MAX_LENGTH",
+    "DEVICE_ID_PATTERN",
+    "is_valid_device_id",
     "resolve_node_id",
     "PersistentConfigError",
     "PersistentConfigStore",
