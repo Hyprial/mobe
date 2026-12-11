@@ -26,6 +26,7 @@ README_SECTIONS = [
     "## 🗺️ Status and roadmap",
     "## 🤝 Contributing",
     "## 🔒 Security",
+    "## 🙏 Acknowledgements",
     "## 📄 License",
 ]
 README_ZH = "docs/i18n/README.zh-CN.md"
