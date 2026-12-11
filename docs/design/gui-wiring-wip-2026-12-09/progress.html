@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GUI 接线施工看板 · mobe</title>
+<style>
+:root{--bg:#f4f6f8;--surface:#fff;--surface-2:#f9fbfc;--fg:#142029;--muted:#5a6b77;--line:#dce3e8;--accent:#0b6b78;--run:#0a6975;--run-bg:#daf0f3;--review:#5c3d99;--review-bg:#ebe3fa;--ready:#825d0a;--ready-bg:#f9efd2;--wait:#4b5a65;--wait-bg:#e7ecef;--block:#a83828;--block-bg:#fae1dc;--done:#256b3b;--done-bg:#dcf0e2;--font:system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1419;--surface:#152028;--surface-2:#1b2832;--fg:#e5edf2;--muted:#92a4b0;--line:#263540;--accent:#58c4d1;--run:#6cd2de;--run-bg:#13363d;--review:#c1abef;--review-bg:#2c2244;--ready:#e6c66e;--ready-bg:#3b3013;--wait:#a8b7c2;--wait-bg:#233039;--block:#f29281;--block-bg:#421f1a;--done:#7dd196;--done-bg:#163623;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:14px;line-height:1.55}.wrap{max-width:1380px;margin:0 auto;padding:24px 20px 64px;display:flex;flex-direction:column;gap:18px}header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:16px;border-bottom:1px solid var(--line);padding-bottom:16px}h1{font-size:23px;margin:0}h2{font-size:16px;margin:0 0 12px}.sub{color:var(--muted);margin:6px 0 0;font-size:13px}.muted{color:var(--muted);font-size:12px}.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}code,.mono{font-family:var(--mono);font-size:12px;background:var(--surface-2);padding:1px 5px;border-radius:4px;border:1px solid var(--line);word-break:break-all}a{color:var(--accent);text-decoration:none;font-weight:600}a:hover{text-decoration:underline}.grid{display:grid;grid-template-columns:1.2fr 1fr;gap:16px}@media(max-width:960px){.grid{grid-template-columns:1fr}}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}.stat{background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:10px 12px}.stat b{display:block;font-size:22px;font-variant-numeric:tabular-nums}.stat span{font-size:12px;color:var(--muted)}.cols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}@media(max-width:1100px){.cols{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:640px){.cols{grid-template-columns:1fr}}.col{background:var(--surface-2);border:1px solid var(--line);border-radius:9px;padding:10px;min-height:120px}.col h3{font-size:13px;margin:0 0 8px;color:var(--muted);display:flex;justify-content:space-between}.tile{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--wait);border-radius:8px;padding:10px;margin-bottom:9px}.tile.doing{border-left-color:var(--run)}.tile.done{border-left-color:var(--done)}.tile.maybe{border-left-color:var(--ready)}.tile .id{font-family:var(--mono);font-size:11px;color:var(--muted)}.tile .title{font-weight:700;margin:2px 0 6px}.tile .meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap;background:var(--wait-bg);color:var(--wait)}.pill.done{background:var(--done-bg);color:var(--done)}.pill.run{background:var(--run-bg);color:var(--run)}.pill.review{background:var(--review-bg);color:var(--review)}.pill.block{background:var(--block-bg);color:var(--block)}.pill.ready{background:var(--ready-bg);color:var(--ready)}.bar{height:7px;border-radius:999px;background:var(--wait-bg);overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;background:var(--run)}.bar i.done{background:var(--done)}ul.check{list-style:none;margin:6px 0 0;padding:0;font-size:12px}ul.check li{padding:1px 0;color:var(--muted)}ul.check li.ok{color:var(--done)}details{margin-top:6px;font-size:12px}summary{cursor:pointer;color:var(--accent);font-weight:600}details p{white-space:pre-line;margin:5px 0}.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{text-align:left;padding:8px 7px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-size:12px;white-space:nowrap}.timeline{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow:auto}.event{display:grid;grid-template-columns:150px 1fr;gap:10px;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px}.event time{font-family:var(--mono);color:var(--muted)}.err{color:var(--block);font-size:12px}.live{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--done);margin-right:6px}.live.down{background:var(--block)}footer{color:var(--muted);font-size:12px}.stack{display:flex;flex-direction:column;gap:6px}.dec{font-size:12.5px;padding:6px 9px;border-left:3px solid var(--done);background:var(--surface-2);border-radius:4px}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header>
+  <div><h1>GUI 接线施工看板</h1><p class="sub">W1–W4 接线、契约跟随、测试与真 daemon 验收 · owner jjkysy · 计划 PR #536</p></div>
+  <div style="text-align:right"><div><span id="live" class="live"></span><span id="stamp">正在读取 Kanban</span></div><p class="muted" id="github-stamp"></p><div class="err" id="error" role="status"></div></div>
+</header>
+
+<div class="grid">
+  <section class="card"><h2>进度总览</h2><div class="stats" id="stats"></div></section>
+  <section class="card"><h2>基线</h2><div class="stack" id="baseline"></div></section>
+</div>
+
+<section class="card"><h2>当前施工</h2><div id="active"></div></section>
+
+<section class="card"><h2>卡片</h2><div class="cols" id="cols"></div></section>
+
+<section class="card"><h2>PR 与证据</h2><div class="tablewrap" id="prs"></div></section>
+
+<section class="card"><h2>最近事件</h2><div class="timeline" id="events"></div></section>
+
+<section class="card"><h2>只读文档</h2><div class="stack"><a href="01-current-state.md">01 历史基线</a><a href="02-task-list.md">02 初始任务</a><a href="03-options.md">03 历史选项</a><a href="04-kickoff.md">04 当前执行蓝本</a><a href="api/status">api/status</a></div></section>
+
+<footer>本机 Kanban 项目 gui-wiring · 页面每 15 秒刷新 · <a href="http://100.79.192.7:18827/">Daemon Request 看板</a> · <a href="http://100.79.192.7:18828/user-cell/">User Cell 看板</a></footer>
+<noscript>请启用 JavaScript，或打开 api/status。</noscript>
+</main>
+<script type="module">
+const $ = id => document.getElementById(id);
+const el = (tag, text = "", cls = "") => { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; return n; };
+const link = (url, text) => { const a = el("a", text || url); a.href = url; return a; };
+const short = sha => sha ? sha.slice(0, 12) : "待核实";
+const date = v => v ? new Date(v).toLocaleString("zh-CN", { hour12: false }) : "—";
+const prNum = artifact => artifact?.match(/\/pull\/(\d+)\/?$/)?.[1];
+const prState = pr => !pr ? ["待关联", ""] : pr.state === "MERGED" ? ["已合入 " + pr.base, "done"] : pr.state === "CLOSED" ? ["已关闭", "block"] : pr.draft ? ["Draft", "review"] : ["OPEN", "run"];
+const ciText = pr => !pr ? "" : pr.ci === "SUCCESS" ? "CI 通过" : pr.ci === "FAILURE" ? "CI 失败" : pr.ci === "PENDING" ? "CI 运行中" : "CI 待核实";
+const ciCls = pr => !pr ? "" : pr.ci === "SUCCESS" ? "done" : pr.ci === "FAILURE" ? "block" : "run";
+const checks = card => (card.checklist || []).map(line => { const ok = /^\s*[-*]?\s*\[[xX]\]/.test(line); return { text: line.replace(/^\s*[-*]?\s*\[[xX ]\]\s*/, ""), ok }; });
+const progress = card => { const c = checks(card); const ok = c.filter(x => x.ok).length; return { ok, total: c.length, pct: c.length ? Math.round(ok * 100 / c.length) : 0 }; };
+const archived = card => card.status === "completed" && card.stage === "done";
+const notesOf = card => (card.notes || []).slice(-2).reverse();
+const deps = card => (card.dependencies || []).join("、") || "—";
+
+function cardTile(card, github) {
+  const p = progress(card); const pr = github?.prs?.[prNum(card.artifact)];
+  const state = prState(pr); const tile = el("div", "", "tile " + (card.stage || ""));
+  const head = el("div");
+  head.append(el("div", card.id, "id"), el("div", card.title, "title"));
+  tile.append(head);
+  const meta = el("div", "meta");
+  meta.append(el("span", card.stage === "doing" ? "在做" : card.stage === "done" ? "已归档" : card.stage === "maybe" ? "搁置" : "待办", "pill " + (card.stage === "doing" ? "run" : card.stage === "done" ? "done" : card.stage === "maybe" ? "ready" : "")));
+  meta.append(el("span", "owner " + (card.owner || "无主"), "pill"));
+  if (p.total) meta.append(el("span", `验收 ${p.ok}/${p.total}`, "pill " + (p.ok === p.total ? "done" : "")));
+  if (card.artifact) { const a = link(card.artifact, "PR " + (prNum(card.artifact) ? "#" + prNum(card.artifact) : "链接")); meta.append(a); meta.append(el("span", state[0], "pill " + state[1])); if (pr) meta.append(el("span", ciText(pr), "pill " + ciCls(pr))); }
+  tile.append(meta);
+  if (p.total) { const bar = el("div", "", "bar"); const fill = el("i", "", p.ok === p.total ? "done" : ""); fill.style.width = p.pct + "%"; bar.append(fill); tile.append(bar); }
+  tile.append(el("div", "依赖：" + deps(card), "muted"));
+  if (card.body) tile.append(el("div", card.body.slice(0, 220), "muted"));
+  if (p.total) { const ul = el("ul", "", "check"); for (const c of checks(card)) ul.append(el("li", (c.ok ? "✓ " : "○ ") + c.text, c.ok ? "ok" : "")); tile.append(ul); }
+  const notes = notesOf(card); if (notes.length) { const d = el("details"); d.append(el("summary", "注记")); for (const n of notes) d.append(el("p", `${date(n.at)} ${n.text}`)); tile.append(d); }
+  return tile;
+}
+
+function render(board) {
+  const order = card => Number(card.title.match(/^(\d{2}) · /)?.[1] ?? 99);
+  const cards = [...(board.cards || [])].sort((a, b) => order(a) - order(b) || a.id.localeCompare(b.id));
+  const github = board.github || {};
+  $("stamp").textContent = "Kanban 读取于 " + date(board.kanbanReadAt);
+  $("live").className = "live" + (board.kanbanStale || github.error ? " down" : "");
+  $("github-stamp").textContent = github.updated ? "GitHub 读取于 " + date(github.updated) : "GitHub 证据读取中";
+  $("error").textContent = (board.kanbanStale ? "Kanban 数据已过期；" : "") + (github.error || "");
+  const count = s => cards.filter(c => c.stage === s).length;
+  const all = cards.reduce((a, c) => a + progress(c).total, 0), done = cards.reduce((a, c) => a + progress(c).ok, 0);
+  const stats = [["待办", count("todo")], ["在做", count("doing")], ["已归档", count("done")], ["搁置", count("maybe")], ["验收项", `${done}/${all}`]];
+  $("stats").replaceChildren(...stats.map(([k, v]) => { const d = el("div", "", "stat"); d.append(el("b", String(v)), el("span", k)); return d; }));
+  const base = $("baseline"); base.replaceChildren();
+  base.append(el("div", "dev " + short(github.dev), "mono"));
+  base.append(el("div", "执行蓝本 #536 · 新 GUI 已随 #569 合入 dev", "muted"));
+  base.append(el("div", "页面每 15 秒刷新；卡片更新后无需发版。", "muted"));
+
+  const active = cards.filter(c => c.stage === "doing");
+  $("active").replaceChildren(...(active.length ? active.map(c => cardTile(c, github)) : [el("div", "当前没有 doing 卡。", "muted")]));
+
+  $("cols").replaceChildren(...[["todo", "待办"], ["doing", "在做"], ["done", "已归档"], ["maybe", "搁置"]].map(([s, label]) => {
+    const col = el("div", "", "col"); const h = el("h3"); h.append(el("span", label), el("span", String(cards.filter(c => c.stage === s).length))); col.append(h);
+    const items = cards.filter(c => c.stage === s); if (!items.length) col.append(el("div", "—", "muted")); else items.forEach(c => col.append(cardTile(c, github)));
+    return col;
+  }));
+
+  const withPr = cards.filter(c => c.artifact && prNum(c.artifact));
+  const table = el("table"); const thead = el("thead"); const hr = el("tr"); ["卡", "PR", "状态", "base", "head", "CI", "合入"].forEach(x => hr.append(el("th", x))); thead.append(hr); table.append(thead);
+  const tbody = el("tbody");
+  for (const c of withPr) {
+    const n = prNum(c.artifact), pr = github.prs?.[n]; const tr = el("tr");
+    tr.append(el("td", c.id), el("td", "", ""), el("td"), el("td", pr?.base || "—"), el("td", short(pr?.head)), el("td", ciText(pr), ciCls(pr)), el("td", short(pr?.merge)));
+    tr.children[1].append(link(c.artifact, "#" + n)); const st = prState(pr); tr.children[2].append(el("span", st[0], "pill " + st[1]));
+    tbody.append(tr);
+  }
+  table.append(tbody); $("prs").replaceChildren(withPr.length ? table : el("div", "还没有关联 PR。", "muted"));
+
+  const events = cards.flatMap(c => (c.events || []).map(e => ({ ...e, id: c.id }))).sort((a, b) => (b.at || "").localeCompare(a.at || "")).slice(0, 30);
+  $("events").replaceChildren(...(events.length ? events.map(e => { const row = el("div", "", "event"); row.append(el("time", date(e.at)), el("div", `${e.id} ${e.text}`)); return row; }) : [el("div", "还没有事件。", "muted")]));
+}
+
+async function tick() {
+  try {
+    const response = await fetch("api/status", { cache: "no-store" });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    render(await response.json());
+  } catch (error) {
+    $("live").className = "live down"; $("error").textContent = "读取失败：" + error.message;
+  }
+}
+tick(); setInterval(tick, 15000);
+</script>
+</body>
+</html>
