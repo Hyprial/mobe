@@ -1,6 +1,6 @@
 # 网络成员统一与退组断网设计（2026-12-11）
 
-状态：第 1–7 节 2026-12-11 评审通过，裁定见第 7 节；第 8 节（个人 Tailnet，owner 2026-12-11 要求补充）同日评审通过，裁定见 8.10。本稿不含实现。基线：dev `e666059adf`；第 8 节读码基于 dev `057dce8f6a`。
+状态：第 1–7 节 2026-12-11 评审通过，裁定见第 7 节；第 8 节（个人 Tailnet，owner 2026-12-11 要求补充）同日评审通过，裁定见 8.10。分片 0–4 已实现（#631），实现中补充的裁定见第 7 节第 5–8 条；第 8 节尚未实现。基线：dev `e666059adf`；第 8 节读码基于 dev `057dce8f6a`。
 
 ## 0. 依据与约束
 
@@ -59,7 +59,7 @@ daemon 只有一个共享的 Zenoh 会话，它的连接集合由 `netendpoints/
 
 | 场景 | 结果 | 说明 |
 | --- | --- | --- |
-| 隔离 home、未加入任何组织的单机 daemon：连接集合为空、`membership-status` 无 tailnet | UNKNOWN | 本稿阶段未执行；列为实施分片 0 的第一项（隔离 home/socket/端口，不碰日常 daemon） |
+| 隔离 home、未加入任何组织的单机 daemon：无已分配槽位、无候选、探测不可达 | 槽位与候选 PASS；探测不可达 UNKNOWN | 分片 0 实测（dev `d63d519239`，真实边车加本地 labrelay，隔离 home/socket/端口）：`org.list` 为空；不加过滤的 `membership-status` 返回 `tailnets: []`、`member=false`；候选 0 个；槽位 `poolSize=32, free=32, assigned=[]`。单机没有对端，"探测不可达"由 N1 第 1 步覆盖。判据原为"连接集合为空"，2026-12-11 改为现在这三项：未入组的 daemon 的 `ps.zenoh.connect` 也列出 32 个预留的本地 hold-mode 槽位 socket（`DEFAULT_SLOT_POOL_SIZE`，与成员关系无关），所以连接集合的长度不能作判据 |
 | 同账号两台设备，未加入组织时互不可达；加入同一根组织后互通 | BLOCKED | 需要 staging 账号，只能经 dev 派发的 `staging` 环境使用；本机没有构建好的 Tailcat 边车（构建需受限的离线 Go 工具链）。列为验收场景 N1，由负责人排期 |
 
 ### 1.4 现有加入、退出与移除路径
@@ -128,8 +128,10 @@ revoke(target, device_id, *, operation_id) -> RevokeReceipt  # authority 侧：m
    - 写入后，OrgFS sync 层把更新向当前已连接的对端 publish 一次（`sync/space.py publish`）。
    - 本机只等 publish 返回，不等 authority 回执。
 2. **丢弃本地副本。** 即现有的 `settle_leave` → `_discard_member_replicas`，然后记入 `leftOrgs`。
-3. **关闭 Zenoh 连接。** 调用 `detach` 的 zenoh 一步：从连接集合里去掉该 tailnet 的候选，然后**强制重建**共享会话；连接集合变空时关闭会话。只有 `detach` 触发这次强制重建；普通 reconcile 中候选减少仍不重建，`test_a_pure_shrink_does_not_rebuild` 保持不变。
+3. **断开 Zenoh 连接。** 调用 `detach` 的 zenoh 一步：从连接集合里去掉该 tailnet 的候选，然后**强制重建**共享会话。没有其他可用端点时，以空的 connect 集合重建：会话不带任何拨号目标，daemon 的本机服务照常运行，不关闭会话，也不拆本机服务。只有 `detach` 触发这次强制重建；普通 reconcile 中候选减少仍不重建，`test_a_pure_shrink_does_not_rebuild` 保持不变。
 4. **清理本机的 Tailcat 成员关系。** 调用 `detach` 的 tailnet 一步，发 `tailnet-forget {operationId, tailnetId, left: true}`。
+
+第 3、4 步作为一个动作排在既有的 forwarding cadence 上串行执行：两步之间不会插进一次 tick 把离开中的 tailnet 的对端重新绑回槽位。`org.leave` 的调用方等这个动作完成，所以 `org.leave` 声明 60 s 的调用期限（`timeoutSeconds`），CLI 与 IPC client 以方法声明的期限为默认期限。
 
 - `left` 是新增参数：只允许非 authority 的成员使用，未关闭的 tailnet 也可以忘记。忘记后，store 删除该 tailnet 及其回执，同时删除租约、`suspended`、`codes` 和 `expanded`（与现有 forget 的收尾一致）。之后本机 roster 不存在，`memberReady=false`，原先登记的对端不再获准入。
 - authority 发 `left: true` 仍以 `LAST_AUTHORITY_REFUSED` 拒绝，与现有 `_binding` 拒绝 authority 退组一致。
@@ -158,6 +160,15 @@ revoke(target, device_id, *, operation_id) -> RevokeReceipt  # authority 侧：m
 - authority 离线时，leave 记录留在 OrgFS 中。authority 上线后，`forwarding.py` 的节流 sweep 照常读到它并补做，不需要额外机制。
 - `RemovalJournal` 是 operator 移除已有的持久日志，这里复用它，不新增。
 - 本人设备的 `SELF_REVOKE_REFUSED` 不变：authority 不会处理自己发出的 leave。
+
+实现时补充的四条规则（2026-12-11 评审裁定，测试见 `tests/daemon/org/network/records/test_leave_request_sweep.py`）：
+
+1. **中断后续做。** sweep 在 OrgFS 步之后被打断时，leave 记录已经删除，下一轮读不到它。sweep 因此还会扫 `RemovalJournal` 中该 tailnet 下 `reason='self-leave'`、停在 `orgfs-pending`、`tailnet-pending`、`revision-conflict` 或 `revision-confirmation` 的条目，从持久化的条目续做。这是读已有日志，不是新队列。
+2. **self-leave 遇 revision 冲突，下一轮 sweep 继续。** `member-revoke` 以 `REVISION_CONFLICT` 被拒时，条目停在 `revision-conflict`。下一轮 sweep 经既有的 `_refresh_revision` 进到 `revision-confirmation` 再撤销，证明不变：只撤销原目标，目标身份变了或设备换了代（replacement incarnation）仍然拦住。成员写 leave 记录时已经确认过，这里没有需要等待的操作者。
+3. **操作者的 `org.remove` 不自动重试。** 同样的冲突下，操作者发起的移除仍停在 `revision-conflict`，要操作者重新预览并确认。
+4. **遗留的操作者预览被替换。** authority 上若留有同一 tailnet、同一成员的未确认预览（`pending-confirmation` 或 `pending-authority`），sweep 用 self-leave 条目替换它。操作者之后再确认旧预览，会以 `REMOVAL_CONFIRMATION_STALE` 明确失败；重新预览得到的是已完成的回执。契约 `contract/org-network/README.md` 的 `org.remove` 一段写明了这两条，操作者由此知道确认为什么过期。
+
+**接受的后果（KP-374）**：第 2 条只撤销原目标。离开者在冲突之后、下一轮 sweep 之前新登记的设备不在原目标内，sweep 完成后它仍是 active，移除日志的 `revisionAudit` 把它列在 `unselectedDeviceIds`。规避是 owner 对该成员执行 `org.remove`。不为它加防御代码。
 
 ### 3.3 契约影响（Contract-Impact）
 
@@ -197,6 +208,9 @@ KP-372 的条件全部满足、测试先失败后通过之后，状态改为"已
 3. authority 离线时，退出的成员照常完成；authority 上线后的第一次 sweep 补做第 2 条。
 4. 退出子组织、或该 tailnet 仍被本机其他组织使用时，网络不变（`tailnetUnchanged: true`），回归测试保持绿色。
 5. 3.1 的残余情形（publish 时没有任何对端在线）不属于 KP-372 的关闭范围，已另登为 KP-373（不修，按设计接受），规避是 authority 执行 `org.remove`。
+6. 3.2 的接受后果（冲突之后新登记的设备保持 active）同样不属于关闭范围，另登为 KP-374（不修，按设计接受），规避是 owner 执行 `org.remove`。
+
+状态（2026-12-11）：第 1–4 条已由分片 1–4 的测试覆盖（#631）：Go membershiptest 与 base 对照；daemon 焦点测试先失败后通过。真实环境的部分仍待下面的 staging 验收。
 
 真实环境的双设备验收 N1/N2（N2：退组后对端不可达，authority 端 revoked）在 staging 上执行，结果按 PASS / FAIL / BLOCKED 报告。
 
@@ -211,7 +225,7 @@ KP-372 的条件全部满足、测试先失败后通过之后，状态改为"已
 | 2 | 网络成员接口：`resolve` / `attach` / `detach` / `revoke`；把 join 与 operator 移除现有的网络步骤迁到该接口，行为不变 |
 | 3 | 退组的四步编排与契约（3.1、3.3） |
 | 4 | authority sweep 按文档完成根组织 leave（3.2） |
-| 5 | KP-372 更新；staging 验收 N1/N2 交给负责人排期，实施到本片之前先报排期 |
+| 5 | KP-372 更新、KP-374 登记、本稿随实现修订；staging 验收 N1/N2 的 runner、工作流与场景文档（交接稿见 `org-network-staging-handoff-2026-12-11.md`），合入 dev 后由负责人派发 |
 
 ## 7. 评审裁定（2026-12-11）
 
@@ -219,6 +233,10 @@ KP-372 的条件全部满足、测试先失败后通过之后，状态改为"已
 2. 3.1 的残余情形登记为 KP-373，状态"不修，按设计接受"，规避是 authority 执行 `org.remove`。
 3. 新参数用 `tailnet-forget` 的 `left: true`，不做枚举。目前只有这一种含义，需要第二种时再改。
 4. personal kind 在分片 0–5 中保持空操作。随后 owner 2026-12-11 要求统一提供个人 Tailnet，作为下一阶段写在第 8 节。
+5. 1.3 第 1 行的判据改为"无已分配槽位、无候选、探测不可达"（原因见该行）。
+6. 退组的 Zenoh 一步以空的 connect 集合重建会话，不拆 daemon 的本机服务；第 3、4 步排在 forwarding cadence 上串行执行；`org.leave` 声明 60 s 调用期限（3.1）。
+7. 文档确认的 self-leave 遇 revision 冲突时，下一轮 sweep 经既有的 revision 刷新继续，证明不变；操作者的 `org.remove` 保持不自动重试；目标身份变化或设备换代仍然拦住（3.2）。
+8. sweep 可以替换遗留的未确认操作者预览，旧确认以 `REMOVAL_CONFIRMATION_STALE` 明确失败。由此带来的后果（冲突之后新登记的设备保持 active）接受，登记为 KP-374，规避是 owner 执行 `org.remove`（3.2）。
 
 ## 8. 个人 Tailnet（下一阶段）
 
