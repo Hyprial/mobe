@@ -300,12 +300,29 @@ def test_latest_completed_gate_red_is_not_ready_even_with_older_green(hub):
     assert "RED" in summary_of(files)
 
 
-def test_candidate_not_ancestor_of_latest_green_gate_is_not_ready(hub):
+def test_latest_completed_green_gate_not_covering_the_candidate_is_not_covered(hub):
     module, github, repo, files, _ = hub
     candidate = repo[2][2]
     github.listings = good_evidence(candidate, repo[2][0])
     assert module.main(["admit", candidate]) == 0
+    summary = summary_of(files)
     assert "ready=false" in output_of(files)
+    assert "NOT-COVERED `gate.yml`" in summary
+    assert "latest completed green gate does not cover the candidate" in summary
+    assert "- RED `gate.yml`" not in summary
+
+
+def test_a_green_gate_with_an_unreadable_head_is_an_error_not_red(hub):
+    module, github, repo, files, _ = hub
+    candidate = repo[2][2]
+    github.listings = good_evidence(candidate, candidate)
+    github.listings["gate.yml"][0]["head_sha"] = "not-a-full-sha"
+    assert module.main(["admit", candidate]) == 0
+    summary = summary_of(files)
+    assert "ready=false" in output_of(files)
+    assert "ERROR `gate.yml`" in summary
+    assert "names no full head commit" in summary
+    assert "- RED `gate.yml`" not in summary
 
 
 def test_e2e_title_for_another_sha_is_not_evidence(hub):
