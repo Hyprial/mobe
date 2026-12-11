@@ -45,7 +45,8 @@ Unit and fake-application smoke passes do not change those verdicts.
 | `scripts/build/package-macos-shell.sh` | Single candidate/local/formal packaging entry point; verifies the embedded installer source, stages legal resources, builds and smokes the thin app |
 | `scripts/build/macos-package/signed-collect.sh` | Fail-closed staged, signed-handoff and final collection helpers |
 | `scripts/build/client_packaging_manifest.py` | Emits normalized `manifest.json`; macOS requires `bootstrap-manifest.json` and keeps the established signing fields and DMG-only `artifacts` |
-| `packaging/clients/tauri.bundle.json` | Adds only `licenses/` to `Contents/Resources/licenses/`; there is no runtime resource mapping |
+| `packaging/clients/tauri.bundle.json` | Shared Linux/Windows overlay that adds only `runtime/`; the macOS script does not select it |
+| `packaging/clients/tauri.macos.bundle.json` | macOS-only overlay that adds only `licenses/` to `Contents/Resources/licenses/`; there is no runtime resource mapping |
 | `packaging/clients/smoke_bundle.py` | Black-box launch/stop smoke using an isolated shared script install selected by its receipt |
 | `packaging/clients/verify_runtime.py` | Isolation, daemon and process-cleanup helpers shared with the smoke; non-macOS runtime verification remains separate |
 | `packaging/clients/sign_bundle.py`, `packaging/clients/signing/` | Developer ID signing, notarization, stapling and final-artifact verification |
@@ -56,11 +57,20 @@ the launcher embeds. It is the only bootstrap metadata collected beside the
 DMG; there is no inventory of a bundled Python tree and no interpreter-launch
 manifest.
 
-## Build locally on a Mac
+## Package by hand
+
+`scripts/build/package-macos-shell.sh` is the single local packaging entry
+point. The two manual commands below supplement the established three-stage
+formal CI flow documented under "Developer ID signing and the three-stage
+formal flow"; formal CI exists and these instructions do not replace its
+keychain boundaries or approvals.
 
 Prerequisites are macOS 13 or newer on arm64, Xcode Command Line Tools, uv
 0.11.7, Rust/Cargo 1.93.1, Node 24 with npm, Git and a GIL-enabled Python 3.12
-selected through uv. These are host build tools; none is embedded in the app.
+selected through uv. The bundle declares `bundle.macOS.minimumSystemVersion`
+`13.0`, matching the `macosx_13_0_arm64` wheel-platform floor retained in
+`runtime-lock.json`; that compatibility entry does not put a wheel into the
+thin app. The build tools are host-provided and none is embedded in the app.
 The script also needs `codesign` and `hdiutil`. Network access is needed for
 host-side Rust tooling when `cargo install` cannot reuse the pinned tauri-cli.
 Legal staging itself is offline.
@@ -71,13 +81,22 @@ accept another major. `--tauri-cli-dir` may reuse exactly tauri-cli 2.12.2;
 without it the pinned tool is installed into a fresh temporary directory that
 is removed at exit.
 
-For a distributable source record, use a clean mainline checkout and pass the
-full source SHA. Set `MOBE_BUILD_SOURCE_REMOTE` to the public repository remote
-accepted by the build hook; the packaging script deliberately does not set it.
+For either manual form, use a clean mainline checkout, pass the full source SHA
+and provide an empty or new `--out`. The operator chooses the commit: it must
+be on `origin/dev`, or on `origin/main` for a release. The script never contacts
+the remote to prove ancestry, so each command checks it explicitly. For a
+release, replace the first line with
+`git fetch origin && git merge-base --is-ancestor <source-sha> origin/main || exit 1`.
+Run each block as a script (`bash -e`, or paste it into one); in an interactive
+shell `exit 1` closes the shell. Set `MOBE_BUILD_SOURCE_REMOTE` to the public
+repository remote accepted by the build hook; the packaging script deliberately
+does not set it. Both smokes need a logged-in window server and no other
+`mobe-desktop` running.
+
+Ad hoc (an internal candidate; no Developer ID, no notarization):
 
 ```sh
-git fetch origin
-git merge-base --is-ancestor <source-sha> origin/dev || exit 1
+git fetch origin && git merge-base --is-ancestor <source-sha> origin/dev || exit 1
 git checkout --detach <source-sha>
 MOBE_BUILD_SOURCE_REMOTE=https://github.com/Hyprial/mobe.git \
   bash scripts/build/package-macos-shell.sh \
@@ -87,6 +106,30 @@ MOBE_BUILD_SOURCE_REMOTE=https://github.com/Hyprial/mobe.git \
 Without `--developer-id`, this produces an ad-hoc candidate only. It reads no
 signing secret, does not notarize and does not publish. A quarantined ad-hoc
 DMG can be refused by Gatekeeper; this is not a signed-release substitute.
+
+Developer ID (signed, notarized and stapled) additionally needs one valid
+Developer ID Application identity and its notary profile in the unlocked login
+keychain. Use `--identity <sha1>` from
+`security find-identity -v -p codesigning`, or `--discover-identity` when
+exactly one such identity is installed:
+
+```sh
+git fetch origin && git merge-base --is-ancestor <source-sha> origin/dev || exit 1
+git checkout --detach <source-sha>
+MOBE_BUILD_SOURCE_REMOTE=https://github.com/Hyprial/mobe.git \
+  bash scripts/build/package-macos-shell.sh --developer-id \
+  --discover-identity --notary-profile <profile> \
+  --source-sha <source-sha> --out "$PWD/dist/shell-macos-signed"
+```
+
+Formal mode refuses `--skip-smoke`, has no ad-hoc fallback and collects only
+artifacts whose hashes match final verification. Each complete run spends two
+notary submissions, for the app and DMG. Each waits up to `sign_bundle.py`'s
+default 30 minutes; `--notary-timeout-minutes` can lengthen that wait, and one
+wait of 62 minutes has been observed. These commands deliberately use the
+default. A failed or timed-out run records spent submission IDs in
+`NOT-SIGNED.txt` and `sign-bundle.json`; query those IDs rather than blindly
+resubmitting.
 
 Useful options:
 
@@ -133,7 +176,7 @@ The staged formal flow additionally uses `stage-manifest.txt` and
 `signed-handoff.txt`. Failed builds write `NOT-BUILT.txt`; unfinished or failed
 signed runs write `NOT-SIGNED.txt`. An interrupted signed work/final copy is
 marked `UNFINISHED.txt`. None of those markers can be treated as a passing
-artifact.
+artifact: only an `--out` without `NOT-SIGNED.txt` or `NOT-BUILT.txt` counts.
 
 To emit the normalized release manifest:
 
