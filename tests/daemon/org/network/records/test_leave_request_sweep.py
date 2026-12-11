@@ -2,8 +2,11 @@
 # - Covers authority sweep completion of admitted root-org leave requests
 #   with reason 'self-leave', RemovalJournal resume after a member-revoke
 #   interruption, completion despite a pre-existing stale pending-confirmation
-#   preview journal, idempotent second sweep, and preserved SELF_REVOKE_REFUSED
-#   / LAST_AUTHORITY_REFUSED / admission / operator org.remove behaviour.
+#   preview journal, idempotent second sweep, preserved SELF_REVOKE_REFUSED /
+#   LAST_AUTHORITY_REFUSED / admission / operator org.remove behaviour,
+#   REVISION_CONFLICT refresh/advance vs operator no-auto-retry and
+#   identity/replacement guards, and stale operator preview rejection after
+#   sweep completion.
 """Authority sweep behaviour for root-org and sub-org leave requests."""
 
 from __future__ import annotations
@@ -21,7 +24,10 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     OrgFsDirectoryStore,
     leave_request_admitted,
 )
-from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from mobe.core.domain.cells.kinds.org.network.service import (
+    OrgNetworkError,
+    OrgNetworkService,
+)
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.services.forwarding.membership.removal import RemovalJournal
@@ -500,3 +506,296 @@ def test_authority_sweep_processes_sub_org_leave_request_upper_only(
     assert f"user:{BOB}" in _member_users(runtime, root_space_id)
     assert [params for op, params in sidecar.calls if op == "member-revoke"] == []
     assert sidecar.tailnets[root_space_id]["members"]["node-b"]["state"] == "active"
+
+
+def test_self_leave_revision_conflict_advances_on_next_sweep(
+    runtime: OrgFsRuntime, home: Path
+) -> None:
+    """Self-leave journal stopped by REVISION_CONFLICT advances on the next sweep for original targets only."""
+    sidecar = FakeMembershipSidecar()
+    events: list[tuple[str, dict[str, Any]]] = []
+    service = _service(
+        runtime,
+        home,
+        sidecar,
+        logger=lambda _level, _domain, event, **fields: events.append((event, fields)),
+    )
+    created = service.create(ROOT_ORG)
+    space_id = created["spaceId"]
+    acl_space_id = created["aclSpaceId"]
+
+    runtime.facade.invite(space_id, f"user:{BOB}", "rw")
+    runtime.facade.invite(acl_space_id, f"user:{BOB}", "ro")
+    sidecar.tailnets[space_id]["members"]["node-b"] = member(BOB, "node-b")
+    old_revision = sidecar.tailnets[space_id]["revision"]
+
+    store = OrgFsDirectoryStore(runtime.facade)
+    _write_admitted_leave_request(runtime, store, ROOT_ORG, space_id, BOB)
+
+    sidecar.failures["member-revoke"] = "REVISION_CONFLICT"
+    first = service.process_leave_requests(ROOT_ORG)
+
+    assert first == {"processed": [], "skipped": [], "unbound": []}
+    assert any(
+        event == "org.leaves.removal-failed" and fields.get("code") == "REVISION_CONFLICT"
+        for event, fields in events
+    )
+    assert sidecar.tailnets[space_id]["members"]["node-b"]["state"] == "active"
+    mid_journals = _removal_journals(home)
+    assert len(mid_journals) == 1
+    assert mid_journals[0]["phase"] == "revision-conflict"
+    assert mid_journals[0]["revisionConflictProof"] == "authority-rejected-before-commit"
+    assert mid_journals[0]["reason"] == "self-leave"
+    orig_op_id = mid_journals[0]["operationId"]
+
+    sidecar.failures.pop("member-revoke")
+    new_revision = old_revision + 1
+    sidecar.tailnets[space_id]["revision"] = new_revision
+    sidecar.tailnets[space_id]["members"]["node-b-extra"] = member(BOB, "node-b-extra")
+
+    second = service.process_leave_requests(ROOT_ORG)
+
+    assert [entry["user"] for entry in second["processed"]] == [BOB]
+    assert second["processed"][0]["removedDevices"] == ["node-b"]
+    assert second["skipped"] == []
+    assert sidecar.tailnets[space_id]["members"]["node-b"]["state"] == "tombstone"
+    assert sidecar.tailnets[space_id]["members"]["node-b-extra"]["state"] == "active"
+
+    revoke_calls = [params for op, params in sidecar.calls if op == "member-revoke"]
+    assert len(revoke_calls) == 2
+    assert revoke_calls[0]["operationId"] == orig_op_id
+    assert revoke_calls[1]["operationId"] == orig_op_id
+    assert revoke_calls[1]["deviceIds"] == ["node-b"]
+    assert revoke_calls[1]["expectedRevision"] == new_revision
+    assert revoke_calls[1]["reason"] == "self-leave"
+
+    final_journals = _removal_journals(home)
+    assert len(final_journals) == 1
+    assert final_journals[0]["phase"] == "complete"
+    assert final_journals[0]["reason"] == "self-leave"
+    assert len(final_journals[0]["revisionAudit"]) == 1
+    audit = final_journals[0]["revisionAudit"][-1]
+    assert audit["oldRevision"] == old_revision
+    assert audit["newRevision"] == new_revision
+    assert audit["remainingDeviceIds"] == ["node-b"]
+    assert audit["unselectedDeviceIds"] == ["node-b-extra"]
+    assert audit["operatorDeviceId"] == "node-a"
+
+    third = service.process_leave_requests(ROOT_ORG)
+    assert third == {"processed": [], "skipped": [], "unbound": []}
+    assert len([params for op, params in sidecar.calls if op == "member-revoke"]) == 2
+
+
+def test_operator_revision_conflict_does_not_auto_advance_on_sweep_or_retry(
+    runtime: OrgFsRuntime, home: Path
+) -> None:
+    """Operator org.remove REVISION_CONFLICT is never advanced by sweep or old-confirmation retry."""
+    sidecar = FakeMembershipSidecar()
+    service = _service(runtime, home, sidecar)
+    created = service.create(ROOT_ORG)
+    space_id = created["spaceId"]
+    acl_space_id = created["aclSpaceId"]
+
+    runtime.facade.invite(space_id, f"user:{BOB}", "rw")
+    runtime.facade.invite(acl_space_id, f"user:{BOB}", "ro")
+    sidecar.tailnets[space_id]["members"]["node-b"] = member(BOB, "node-b")
+
+    preview = service.remove(ROOT_ORG, BOB, confirmed=False)
+    assert preview["phase"] == "pending-confirmation"
+    assert preview["reason"] == "operator-removal"
+    assert preview["deviceIds"] == ["node-b"]
+
+    new_revision = sidecar.tailnets[space_id]["revision"] + 1
+    sidecar.tailnets[space_id]["revision"] = new_revision
+    with pytest.raises(OrgNetworkError) as conflict:
+        service.remove(
+            ROOT_ORG,
+            BOB,
+            confirmed=True,
+            operation_id=preview["operationId"],
+            device_ids=preview["deviceIds"],
+        )
+    assert conflict.value.code == "REVISION_CONFLICT"
+    assert len([params for op, params in sidecar.calls if op == "member-revoke"]) == 1
+    assert sidecar.tailnets[space_id]["members"]["node-b"]["state"] == "active"
+
+    swept = service.process_leave_requests(ROOT_ORG)
+    assert swept == {"processed": [], "skipped": [], "unbound": []}
+    assert len([params for op, params in sidecar.calls if op == "member-revoke"]) == 1
+    mid_journals = _removal_journals(home)
+    assert len(mid_journals) == 1
+    assert mid_journals[0]["phase"] == "revision-conflict"
+    assert mid_journals[0]["reason"] == "operator-removal"
+    assert sidecar.tailnets[space_id]["members"]["node-b"]["state"] == "active"
+
+    retried = service.remove(
+        ROOT_ORG,
+        BOB,
+        confirmed=True,
+        operation_id=preview["operationId"],
+        device_ids=preview["deviceIds"],
+    )
+    assert retried["phase"] == "revision-confirmation"
+    assert retried["revisionRefresh"]["newRevision"] == new_revision
+    assert len([params for op, params in sidecar.calls if op == "member-revoke"]) == 1
+    assert sidecar.tailnets[space_id]["members"]["node-b"]["state"] == "active"
+
+    swept_again = service.process_leave_requests(ROOT_ORG)
+    assert swept_again == {"processed": [], "skipped": [], "unbound": []}
+    assert len([params for op, params in sidecar.calls if op == "member-revoke"]) == 1
+    after_journals = _removal_journals(home)
+    assert len(after_journals) == 1
+    assert after_journals[0]["phase"] == "revision-confirmation"
+    assert after_journals[0]["reason"] == "operator-removal"
+
+
+def test_self_leave_revision_conflict_blocks_on_changed_target_identity(
+    runtime: OrgFsRuntime, home: Path
+) -> None:
+    """Self-leave conflict refresh refuses to revoke when a target device's identity changed."""
+    sidecar = FakeMembershipSidecar()
+    events: list[tuple[str, dict[str, Any]]] = []
+    service = _service(
+        runtime,
+        home,
+        sidecar,
+        logger=lambda _level, _domain, event, **fields: events.append((event, fields)),
+    )
+    created = service.create(ROOT_ORG)
+    space_id = created["spaceId"]
+    acl_space_id = created["aclSpaceId"]
+
+    runtime.facade.invite(space_id, f"user:{BOB}", "rw")
+    runtime.facade.invite(acl_space_id, f"user:{BOB}", "ro")
+    sidecar.tailnets[space_id]["members"]["node-b"] = member(BOB, "node-b")
+
+    store = OrgFsDirectoryStore(runtime.facade)
+    _write_admitted_leave_request(runtime, store, ROOT_ORG, space_id, BOB)
+
+    sidecar.failures["member-revoke"] = "REVISION_CONFLICT"
+    assert service.process_leave_requests(ROOT_ORG) == {
+        "processed": [],
+        "skipped": [],
+        "unbound": [],
+    }
+    assert _removal_journals(home)[0]["phase"] == "revision-conflict"
+    assert len([params for op, params in sidecar.calls if op == "member-revoke"]) == 1
+
+    sidecar.failures.pop("member-revoke")
+    sidecar.tailnets[space_id]["revision"] += 1
+    sidecar.tailnets[space_id]["members"]["node-b"]["masterPublic"] = key("rotated-master-node-b")
+    events.clear()
+
+    second = service.process_leave_requests(ROOT_ORG)
+
+    assert second == {"processed": [], "skipped": [], "unbound": []}
+    assert any(
+        event == "org.leaves.removal-failed" and fields.get("code") == "MEMBER_CONFLICT"
+        for event, fields in events
+    )
+    assert len([params for op, params in sidecar.calls if op == "member-revoke"]) == 1
+    assert _removal_journals(home)[0]["phase"] == "revision-conflict"
+    assert sidecar.tailnets[space_id]["members"]["node-b"]["state"] == "active"
+
+
+def test_self_leave_revision_conflict_blocks_on_replacement_incarnation(
+    runtime: OrgFsRuntime, home: Path
+) -> None:
+    """Self-leave conflict refresh refuses to revoke when a replacement device reuses target keys."""
+    sidecar = FakeMembershipSidecar()
+    events: list[tuple[str, dict[str, Any]]] = []
+    service = _service(
+        runtime,
+        home,
+        sidecar,
+        logger=lambda _level, _domain, event, **fields: events.append((event, fields)),
+    )
+    created = service.create(ROOT_ORG)
+    space_id = created["spaceId"]
+    acl_space_id = created["aclSpaceId"]
+
+    runtime.facade.invite(space_id, f"user:{BOB}", "rw")
+    runtime.facade.invite(acl_space_id, f"user:{BOB}", "ro")
+    sidecar.tailnets[space_id]["members"]["node-b"] = member(BOB, "node-b")
+
+    store = OrgFsDirectoryStore(runtime.facade)
+    _write_admitted_leave_request(runtime, store, ROOT_ORG, space_id, BOB)
+
+    sidecar.failures["member-revoke"] = "REVISION_CONFLICT"
+    assert service.process_leave_requests(ROOT_ORG) == {
+        "processed": [],
+        "skipped": [],
+        "unbound": [],
+    }
+    assert _removal_journals(home)[0]["phase"] == "revision-conflict"
+    assert len([params for op, params in sidecar.calls if op == "member-revoke"]) == 1
+
+    sidecar.failures.pop("member-revoke")
+    sidecar.tailnets[space_id]["revision"] += 1
+    replacement = dict(sidecar.tailnets[space_id]["members"]["node-b"])
+    replacement["deviceId"] = "node-b-replacement"
+    sidecar.tailnets[space_id]["members"]["node-b-replacement"] = replacement
+    events.clear()
+
+    second = service.process_leave_requests(ROOT_ORG)
+
+    assert second == {"processed": [], "skipped": [], "unbound": []}
+    assert any(
+        event == "org.leaves.removal-failed" and fields.get("code") == "MEMBER_CONFLICT"
+        for event, fields in events
+    )
+    assert len([params for op, params in sidecar.calls if op == "member-revoke"]) == 1
+    assert _removal_journals(home)[0]["phase"] == "revision-conflict"
+    assert sidecar.tailnets[space_id]["members"]["node-b"]["state"] == "active"
+    assert sidecar.tailnets[space_id]["members"]["node-b-replacement"]["state"] == "active"
+
+
+def test_stale_operator_preview_fails_after_sweep_completes_self_leave(
+    runtime: OrgFsRuntime, home: Path
+) -> None:
+    """Confirming an operator preview after sweep completes self-leave raises REMOVAL_CONFIRMATION_STALE."""
+    sidecar = FakeMembershipSidecar()
+    service = _service(runtime, home, sidecar)
+    created = service.create(ROOT_ORG)
+    space_id = created["spaceId"]
+    acl_space_id = created["aclSpaceId"]
+
+    runtime.facade.invite(space_id, f"user:{BOB}", "rw")
+    runtime.facade.invite(acl_space_id, f"user:{BOB}", "ro")
+    sidecar.tailnets[space_id]["members"]["node-b"] = member(BOB, "node-b")
+
+    preview = service.remove(ROOT_ORG, BOB, confirmed=False)
+    assert preview["phase"] == "pending-confirmation"
+    assert preview["reason"] == "operator-removal"
+    assert preview["deviceIds"] == ["node-b"]
+
+    store = OrgFsDirectoryStore(runtime.facade)
+    _write_admitted_leave_request(runtime, store, ROOT_ORG, space_id, BOB)
+
+    swept = service.process_leave_requests(ROOT_ORG)
+    assert [entry["user"] for entry in swept["processed"]] == [BOB]
+    assert swept["processed"][0]["removedDevices"] == ["node-b"]
+    assert swept["skipped"] == []
+    revoke_calls = [params for op, params in sidecar.calls if op == "member-revoke"]
+    assert len(revoke_calls) == 1
+    assert revoke_calls[0]["reason"] == "self-leave"
+    journals = _removal_journals(home)
+    assert len(journals) == 1
+    assert journals[0]["phase"] == "complete"
+    assert journals[0]["reason"] == "self-leave"
+
+    with pytest.raises(OrgNetworkError) as stale:
+        service.remove(
+            ROOT_ORG,
+            BOB,
+            confirmed=True,
+            operation_id=preview["operationId"],
+            device_ids=preview["deviceIds"],
+        )
+    assert stale.value.code == "REMOVAL_CONFIRMATION_STALE"
+    assert len([params for op, params in sidecar.calls if op == "member-revoke"]) == 1
+
+    repreview = service.remove(ROOT_ORG, BOB, confirmed=False)
+    assert repreview["phase"] == "complete"
+    assert repreview["reason"] == "self-leave"
+    assert len([params for op, params in sidecar.calls if op == "member-revoke"]) == 1

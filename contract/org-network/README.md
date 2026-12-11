@@ -229,7 +229,16 @@ and ACL space IDs and the target's seat in each space, including an absent seat
 and the `addedAt` of a present seat. A changed seat or an older unbound preview
 requires a new preview and confirmation. A completed whole-member receipt can
 be reused with no device targets only while the member is absent from both
-spaces.
+spaces. An operator's unconfirmed `org.remove` preview for a member whose
+admitted leave record the authority sweep completes is replaced by the
+`self-leave` removal; confirming the old preview then fails with
+`REMOVAL_CONFIRMATION_STALE` (previewing again returns the completed receipt,
+showing the member is already gone). After `REVISION_CONFLICT`, an operator
+removal returns a new preview (`revision-confirmation`) and requires a new
+confirmation with no automatic retry, whereas a `self-leave` removal advances
+on the next sweep through the same revision refresh, revoking only original
+targets still active and stopping on a changed target identity or a
+replacement incarnation.
 
 For selected-device removal through the owner Org Cell actor, the journal
 records Tailnet completion before updating the stored Cell device proofs. If
