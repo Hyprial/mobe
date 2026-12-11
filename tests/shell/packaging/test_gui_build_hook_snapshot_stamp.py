@@ -1,12 +1,13 @@
 """The wheel GUI stage accepts publish-stamped provenance without a checkout.
 
-``scripts/ci/github_publish.py`` snapshots are ``git archive`` extractions
+The retired Forgejo publish line's snapshots were ``git archive`` extractions
 with no ``.git``, so ``gui_build_hook._stage_gui`` cannot run the tracked-
 input, clean-source, and HEAD/remote checks a checkout build uses.  The
-snapshot step instead writes ``gui/gui-source.json`` (schema
-``mobe.gui-snapshot/v1``, see the stamp writer in
-``scripts/ci/github_publish_policy/guistamp.py``): the pinned 40-hex commit,
-the publish target remote, and a sha256 per shipped ``gui/`` file.
+snapshot step instead wrote ``gui/gui-source.json`` (schema
+``mobe.gui-snapshot/v1``; the writer
+``scripts/ci/github_publish_policy/guistamp.py`` is kept as these tests'
+fixture): the pinned 40-hex commit, the publish target remote, and a sha256
+per shipped ``gui/`` file.
 
 These tests drive a real snapshot-shaped tree (no ``.git``), the real stamp
 writer, and the recording npm stub, so the stamp validation and the build are

@@ -12,9 +12,12 @@ What is pinned here (spec: instruments-into-repo, 2026-09-19):
   ⑦ verdict_conj is the three-value version (0/2/1; a certain NO beats pending);
     values are split on the LAST `=`
   ⑨ devcheck.sh has exactly ONE docker spelling (the overridable variable)
-plus the regression found while moving: premerge.sh's ④ marker must live in the
-KEY, because on the value's tail it made the all-yes branch structurally
-unreachable.
+
+The five Forgejo-only instruments (intggate/onbranch/postmerge/premerge/
+tagaccept) were retired to scripts/archived/verify-forgejo/ on 2026-12-11
+(KP-191): every reading they produced came from the archived Forgejo
+instance, so their tests left with them. devcheck.sh and vlib.sh remain,
+and what is pinned above still applies to them.
 
 Stubs: `tea`/`docker`/joblog stubs below return canned bytes in the SHAPES the
 real endpoints/tools produce (the same shapes the scripts parse); they invent no
@@ -36,11 +39,6 @@ REPO = Path(__file__).resolve().parents[3]
 VERIFY = REPO / "scripts" / "verify"
 SCRIPTS = [
     "devcheck.sh",
-    "tagaccept.sh",
-    "intggate.sh",
-    "onbranch.sh",
-    "premerge.sh",
-    "postmerge.sh",
 ]
 
 pytestmark = pytest.mark.skipif(
@@ -54,10 +52,6 @@ INSTR_ENV_VARS = [
     "JOBLOG",
     "DOCKER",
     "FORGEJO_CONTAINER",
-    "OLD_INTG",
-    "BEFORE_ID",
-    "INTG_REPO",
-    "ONBRANCH_TASKS_FILE",
 ]
 
 
@@ -263,14 +257,8 @@ def test_classify_task_classes_and_inflight_priority():
 
 @pytest.mark.parametrize("script", SCRIPTS)
 def test_repo_root_missing_is_a_named_error(script, tmp_path):
-    args = {"devcheck.sh": ("1",), "tagaccept.sh": (), "intggate.sh": ("1", "b"),
-            "onbranch.sh": ("j",), "premerge.sh": ("1",), "postmerge.sh": ("1", "m", "p", "t")}[script]
-    env = {"VERIFY_OUTDIR": str(tmp_path)} if script == "premerge.sh" else None
-    if script == "premerge.sh":
-        # past the OUTDIR check, to reach the repo-root check
-        (tmp_path / "merge_p1.json").write_text('{"head_commit_id":"x"}')
-        (tmp_path / "merge_p1.coords").write_text("x\ny\n")
-    r = run_script(script, *args, env=env, cwd=tmp_path)
+    args = {"devcheck.sh": ("1",)}[script]
+    r = run_script(script, *args, cwd=tmp_path)
     assert r.returncode != 0
     assert "VERIFY_REPO_DIR" in r.stderr, f"{script}: {r.stderr[:300]}"
 
@@ -285,18 +273,7 @@ def test_need_repo_root_honours_env_and_cwd(tmp_path):
     assert r3.returncode == 0 and r3.stdout.strip() == str(REPO)
 
 
-# ── ③ JOBLOG: missing => rc 3 naming it (tagaccept checks it before any read) ──
-
-def test_tagaccept_joblog_missing_is_loud(rig):
-    r = run_script("tagaccept.sh", "0" * 40, cwd=rig.work)
-    assert r.returncode == 3
-    assert "JOBLOG" in r.stderr
-    r2 = run_script("tagaccept.sh", "0" * 40, env={"JOBLOG": "/nonexistent/joblog"},
-                    cwd=rig.work)
-    assert r2.returncode == 3 and "JOBLOG" in r2.stderr
-
-
-# ── ④ docker / forgejo container: missing => rc 3 naming it (devcheck) ──
+# ── ④ docker / forgejo container: missing => rc 3 naming it (devcheck) ──# ── ④ docker / forgejo container: missing => rc 3 naming it (devcheck) ──
 
 def test_devcheck_docker_missing_is_loud(rig, tmp_path):
     bin_dir = tmp_path / "bin"
@@ -392,185 +369,3 @@ def test_devcheck_joblog_missing_at_point_of_use(rig, tmp_path):
     assert r.returncode == 3
     assert "JOBLOG" in r.stderr
 
-
-# ── premerge: the all-yes branch must be REACHABLE (④ marker regression) ──
-
-def premerge_rig(rig, tmp_path):
-    outdir = tmp_path / "out"
-    outdir.mkdir(exist_ok=True)
-    (outdir / "merge_p1.json").write_text(json.dumps({
-        "Do": "merge", "head_commit_id": rig.head,
-        "MergeTitleField": "t", "MergeMessageField": "m",
-    }))
-    (outdir / "merge_p1.coords").write_text(f"{rig.head}\n{rig.dev}\n")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    write_stub(bin_dir, "tea", tea_stub_body(rig.head, EMPTY_TASKS))
-    return {"PATH": f"{bin_dir}:{os.environ['PATH']}",
-            "VERIFY_OUTDIR": str(outdir)}
-
-
-def test_premerge_all_yes_reaches_rc0(rig, tmp_path):
-    r = run_script("premerge.sh", "1", env=premerge_rig(rig, tmp_path), cwd=rig.work)
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert "⚠️由③决定" in r.stdout  # the marker survives — inside the KEY
-    assert "达成" in r.stdout
-
-
-def test_premerge_stale_dev_is_cannot_certify_rc1(rig, tmp_path):
-    env = premerge_rig(rig, tmp_path)
-    stale = (Path(env["VERIFY_OUTDIR"]) / "merge_p1.coords")
-    stale.write_text(f"{rig.head}\n{'0' * 40}\n")  # dev moved since render
-    r = run_script("premerge.sh", "1", env=env, cwd=rig.work)
-    assert r.returncode == 1
-    assert "CANNOT CERTIFY" in r.stdout
-
-
-def test_premerge_outdir_unset_is_loud(rig, tmp_path):
-    r = run_script("premerge.sh", "1", cwd=rig.work)
-    assert r.returncode == 3
-    assert "VERIFY_OUTDIR" in r.stderr
-
-
-# ── onbranch via its file seam: FOUND / NO-OCCURRENCE / empty window ──
-
-def onbranch_tasks(rig, runs):
-    f = Path(rig.work) / "tasks.json"
-    f.write_text(json.dumps({"workflow_runs": runs}))
-    return {"ONBRANCH_TASKS_FILE": str(f)}
-
-
-def test_onbranch_found_and_no_occurrence(rig):
-    runs = [
-        {"id": 1, "name": "unit", "status": "success", "run_number": 1,
-         "head_sha": rig.dev},
-        {"id": 2, "name": "unit", "status": "success", "run_number": 2,
-         "head_sha": rig.dev},
-        {"id": 3, "name": "gui", "status": "failure", "run_number": 1,
-         "head_sha": rig.dev},
-    ]
-    env = onbranch_tasks(rig, runs)
-    r = run_script("onbranch.sh", "gui", env=env, cwd=rig.work)
-    assert r.returncode == 0 and "FOUND — 1 run(s), 1 on-branch" in r.stdout
-    assert "CONTROL" in r.stdout  # the filter's positive control fired
-    r2 = run_script("onbranch.sh", "nonexistent-job", env=env, cwd=rig.work)
-    assert r2.returncode == 1 and "NO-OCCURRENCE" in r2.stdout
-
-
-def test_onbranch_empty_window_cannot_certify(rig):
-    env = onbranch_tasks(rig, [])
-    r = run_script("onbranch.sh", "unit", env=env, cwd=rig.work)
-    assert r.returncode == 3 and "CANNOT CERTIFY" in r.stdout
-
-
-# ── intggate: containment / continuity / tree, with and without a gap ──
-
-def intggate_env(rig, tmp_path):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    write_stub(bin_dir, "tea", tea_stub_body(rig.intg, EMPTY_TASKS, pr=2))
-    return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
-
-
-@pytest.fixture
-def intg_rig(rig):
-    # old intg head sits on dev; the new intg head merges feature ON TOP of it,
-    # so continuity (old intg is an ancestor) and containment (feature inside) both hold.
-    rig.old_intg = rig.commit("c.txt", "old intg\n", "oldintg", parent="dev")
-    git("checkout", "-q", "-b", "intg", "oldintg", cwd=rig.work)
-    git("merge", "-q", "--no-ff", "-m", "fold feature", "feature", cwd=rig.work)
-    rig.intg = git("rev-parse", "HEAD", cwd=rig.work)
-    git("push", "-q", "origin", "intg:intg", cwd=rig.work)
-    rig.outside = rig.commit("e.txt", "outside\n", "outside", parent="dev")
-    return rig
-
-
-def test_intggate_all_inside_rc0(intg_rig, tmp_path):
-    env = intggate_env(intg_rig, tmp_path)
-    env["OLD_INTG"] = intg_rig.old_intg
-    r = run_script("intggate.sh", "2", "feature", env=env, cwd=intg_rig.work)
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert "SELF-TEST" in r.stdout
-
-
-def test_intggate_missing_branch_head_rc1(intg_rig, tmp_path):
-    env = intggate_env(intg_rig, tmp_path)
-    env["OLD_INTG"] = intg_rig.old_intg
-    r = run_script("intggate.sh", "2", "feature", "outside", env=env,
-                   cwd=intg_rig.work)
-    assert r.returncode == 1
-    assert "is NOT inside the integration head" in r.stdout
-
-
-# ── tagaccept end-to-end on stubs: tag moved, green carries its summary ──
-
-def test_tagaccept_happy_path_and_docker_note(rig, tmp_path):
-    git("tag", "dev", rig.dev, cwd=rig.work)
-    git("push", "-q", "origin", "refs/tags/dev", cwd=rig.work)
-    tasks = json.dumps({"workflow_runs": [
-        {"id": 5, "name": "unit", "status": "success", "run_number": 9,
-         "head_sha": rig.dev},
-    ]})
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    write_stub(bin_dir, "tea", tea_stub_body(rig.head, tasks))
-    joblog = write_stub(bin_dir, "joblog", "printf '5123 passed in 41s\\n'")
-    env = {"PATH": f"{bin_dir}:{os.environ['PATH']}",
-           "JOBLOG": str(joblog), "BEFORE_ID": "0",
-           "DOCKER": "/nonexistent/docker"}  # ④: note line must NAME the gap
-    r = run_script("tagaccept.sh", rig.dev, env=env, cwd=rig.work)
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert "达成" in r.stdout
-    assert "guard-log line count UNREADABLE" in r.stdout
-    assert "DOCKER" in r.stdout
-
-
-def test_tagaccept_reads_the_summary_from_a_long_log(rig, tmp_path):
-    git("tag", "dev", rig.dev, cwd=rig.work)
-    git("push", "-q", "origin", "refs/tags/dev", cwd=rig.work)
-    tasks = json.dumps({"workflow_runs": [
-        {"id": 5, "name": "unit", "status": "success", "run_number": 9,
-         "head_sha": rig.dev},
-    ]})
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    write_stub(bin_dir, "tea", tea_stub_body(rig.head, tasks))
-    joblog = write_stub(bin_dir, "joblog", (
-        "printf '5123 passed in 41s\\n'\n"
-        "yes 'teardown line written after the summary' | head -n 20000"
-    ))
-    env = {"PATH": f"{bin_dir}:{os.environ['PATH']}",
-           "JOBLOG": str(joblog), "BEFORE_ID": "0",
-           "DOCKER": "/nonexistent/docker"}
-    r = run_script("tagaccept.sh", rig.dev, env=env, cwd=rig.work)
-    assert "NO summary line" not in r.stdout, r.stdout[-3000:] + r.stderr[-2000:]
-    assert "[③]=yes summary line present AND status=success: 5123 passed" in r.stdout
-    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
-    assert "达成" in r.stdout
-
-
-# ── postmerge end-to-end on stubs: the stale-base shape is named ──
-
-def test_postmerge_happy_and_stale_base(rig, tmp_path):
-    # a merge commit M with parents (pre-dev, head); tags/dev contains it
-    git("checkout", "-q", "dev", cwd=rig.work)
-    git("merge", "-q", "--no-ff", "-m", "t", "feature", cwd=rig.work)
-    merge = git("rev-parse", "HEAD", cwd=rig.work)
-    git("push", "-q", "origin", "dev", cwd=rig.work)
-    git("tag", "-f", "dev", merge, cwd=rig.work)
-    git("push", "-q", "-f", "origin", "refs/tags/dev", cwd=rig.work)
-    tree = git("rev-parse", "HEAD^{tree}", cwd=rig.work)
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    write_stub(bin_dir, "tea", tea_stub_body(rig.head, EMPTY_TASKS, title="t"))
-    env = {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
-    r = run_script("postmerge.sh", "1", merge, rig.dev, tree, env=env, cwd=rig.work)
-    assert r.returncode == 0, r.stdout + r.stderr
-    # stale base: claim the pre-merge dev head was something else
-    r2 = run_script("postmerge.sh", "1", merge, "0" * 40, tree, env=env,
-                    cwd=rig.work)
-    assert r2.returncode == 3  # the all-zero object is missing => unreadable, not "no"
-    other = rig.commit("z.txt", "other\n", "other", parent="dev~1")
-    r3 = run_script("postmerge.sh", "1", merge, other, tree, env=env, cwd=rig.work)
-    assert r3.returncode == 1
-    assert "FIRST-PARENT OFF" in r3.stdout

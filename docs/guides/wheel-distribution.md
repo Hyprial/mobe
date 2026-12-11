@@ -123,8 +123,9 @@ checkout 构建默认记录 `remote.origin.url`，内网构建者因此会把内
   （`wheel-release.yml` 的构建步骤已设置）。钩子只接受这一个值
   （`PUBLIC_SOURCE_REMOTE`，`src/mobe/gui/install/resources.py`）；
   空值、带凭据或其他值是构建错误；在无 `.git` 的快照树上设置同样是构建错误，因为
-  快照由 `gui/gui-source.json` 的 stamp 决定（其 remote 即 `github_publish.py` 的
-  `DEFAULT_TARGET_REMOTE`，测试钉成同值）。`sourceCommit` 不受影响。
+  快照由 `gui/gui-source.json` 的 stamp 决定（stamp 写入端已随 Forgejo 发布线退役，
+  读取端不把 stamp remote 与 `PUBLIC_SOURCE_REMOTE` 比对，只拒绝带凭据或 query
+  数据的 remote）。`sourceCommit` 不受影响。
 - 本地构建（含 `scripts/build/build-wheel.sh`）不设置：记录 checkout remote，保证内部
   开发者的 `mobe gui dev` 可用，钩子在 stderr 打印“仅限本地使用、不得分发”的 notice。
 - 发布守卫：`scripts/ci/wheel_source_remote.py` 在 `verify_tailcat_wheels.py`、
@@ -221,7 +222,7 @@ GitHub snapshot commit,其 commit message 记录原仓 source 为
 
 - 实验包 `mobe-0.0.1+spike1.g8cd97b4`(dev @ 8cd97b4)上传/装回/删除全通;
 - registry 版本字符串 `0.0.1+spike1.g8cd97b4` 一字未动;
-- 装回用隔离 venv + 精确 pin,命中 Forgejo(实验版 PyPI 不存在,回落
+- 装回用隔离 venv + 精确 pin,命中当时的 Forgejo registry(实验版 PyPI 不存在,回落
   会直接 unsatisfiable,判据天然自证无假绿);
 - 上传前置:发布账号须在具 packages write 的 team 内(否则 401
   reqPackageAccess)——不只 CI,手工上传同样需要。
@@ -230,5 +231,5 @@ GitHub snapshot commit,其 commit message 记录原仓 source 为
 
 正式发版的不可变 `vX.Y.Z` tag + release 对象是否另开一条 wheel 发布轨
 (如在过滤中加 `v*` 或单独 workflow)?当前 `wheel-release.yml` 只服务
-nightly/stable 轨;`v*` 不在其过滤内,up-gate 侧 `e2e-macos-isolated.yml` 的 `v*` 闸与
-本链路面无交集。
+nightly/stable 轨;`v*` 不在其过滤内,旧 `e2e-macos-isolated.yml` 的 `v*` 闸已随
+Forgejo 发布线退役,与本链路无交集。

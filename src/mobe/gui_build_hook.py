@@ -54,11 +54,12 @@ Decisions (2026-11-03, infra-ops/release-0.5.5.3.2, brief ``publish-gui``):
 
 * The public snapshot is a ``git archive`` extraction with no ``.git``, so
   ``_stage_gui`` gains a checkout-free path gated by the publish stamp
-  ``gui/gui-source.json`` that ``scripts/ci/github_publish.py`` writes into
-  every snapshot carrying ``gui/`` (schema ``mobe.gui-snapshot/v1``,
-  writer ``scripts/ci/github_publish_policy/guistamp.py``).  The stamp binds
-  every shipped ``gui/`` file by sha256 to the pinned internal commit and the
-  publish target remote.
+  ``gui/gui-source.json`` written into every snapshot carrying ``gui/``
+  (schema ``mobe.gui-snapshot/v1``; the writer
+  ``scripts/ci/github_publish_policy/guistamp.py`` retired with the Forgejo
+  publish line on 2026-12-11 and now only serves the reader's tests).  The
+  stamp binds every shipped ``gui/`` file by sha256 to the pinned internal
+  commit and the publish target remote.
 * The stamp replaces exactly the git-dependent checks (tracked inputs, clean
   source, ``rev-parse HEAD``, ``remote.origin.url``).  The lockfile
   requirement, fresh ``npm ci``, symlink rejection, dist checks, and the
@@ -525,8 +526,10 @@ class CustomBuildHook(BuildHookInterface):
         """Validate the publish stamp and return its ``(commit, remote)``.
 
         A snapshot tree has no ``.git``, so the only accepted provenance is
-        the stamp ``scripts/ci/github_publish.py`` writes into every snapshot
-        carrying ``gui/``.  Validation is fail-closed and byte-exact: the
+        the stamp written into every snapshot carrying ``gui/`` (writer:
+        ``scripts/ci/github_publish_policy/guistamp.py``, kept as a test
+        fixture after the Forgejo publish line retired).  Validation is
+        fail-closed and byte-exact: the
         stamp must list EVERY regular file under ``gui/`` (the stamp itself
         and the generated ``node_modules``/``dist`` trees aside) and every
         listed file must hash-match on disk, so inputs cannot drift between

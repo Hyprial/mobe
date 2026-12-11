@@ -172,7 +172,7 @@
 | KP-184 | `test_enforcement_faults.py` 的 `…ends_within_a_bound[a-derivation-stuck-on-the-push-of-that-port]` 偶发失败：最后一条断言 `fault_file.exists() is False`（与同文件其余用例一起跑时约 12%–23%，单独跑约 2%） | 已修复（#152，`70d5b5d1fa`，等待本次武装的故障被消费） |
 | KP-185 | `contract/run-all.sh --isolated-only` 在 dev 上固定红（11/14）：没有 daemon 时 `message send/ack/targets` 答 `NODE_ID_NOT_CONFIGURED`，runner 期望 `DAEMON_UNAVAILABLE` | 已修复（三条消息命令：runner 隔离环境补 `MOBE_DAEMON_AUTOSTART=0`，本 PR；`daemon-lifecycle/run.py` 缺 `cell_delivery`：#394） |
 | KP-190 | tailnet 凭据的本地登记 golden 里，已签名的 hex 报文仍带改名前的产品名 | 不修（私钥不在仓库里，无法重签；重新采集时替换） |
-| KP-191 | `scripts/verify/` 另有 5 个仪器的默认仓库仍是已归档的 Forgejo 仓库 | 待裁定（`devcheck.sh` 已改，其余未动，Forgejo 读数 BLOCKED） |
+| KP-191 | `scripts/verify/` 另有 5 个仪器的默认仓库仍是已归档的 Forgejo 仓库 | 已关闭（2026-12-11 裁定随 Forgejo 退役，5 个仪器已删除，原字节见 git 历史） |
 | KP-193 | 账号邀请拾取随 Casdoor 退役 | 已退役，使用显式邀请链接 |
 | KP-194 | 旧模型网关与新 OIDC issuer 的验收范围 | 已裁定（网关由 magpie-next D3 删除，OIDC 验收改走 UserInfo） |
 | KP-195 | 旧名门仍把 GitHub 组织路径的部分出现计入旧产品名额度 | 延后（本轮只放行公共仓库作为 `npx skills add` 的仓库参数） |
@@ -235,6 +235,7 @@
 | KP-297 | 进程 umask 为 002 时，自己造 supervisor unit 文件的测试失败：第一批 `tests/shell` 下 4 个文件 12 例（stop 不经 supervisor、start 自己 spawn），第二批 `tests/daemon/application/composition/service/` 下 4 个文件 14 例（unit 判为不归属）；umask 022 下全过，CI 绿 | 已修复（只改测试；机理是进程 umask：夹具用不带 `mode` 的 `mkdir` 与 `write_text` 造 unit 目录与文件，umask 002 下得 0775/0664，产品判为不安全。夹具改按产品写法 `mkdir(mode=0o700)` + `chmod(0o644)`，不改进程 umask；umask 002 下第一批焦点 5 个文件 14 failed → 40 passed，第二批焦点 6 个文件 15 failed → 1 failed / 112 passed，剩下的 1 例与 umask 无关） |
 | KP-298 | 交互式成员程序刚结束就 `agent.create existing=reuse`，偶发 `AGENT_ALREADY_RUNNING`：desired-state 已写 stopped，绑定与状态投影还没跟上 | 已修复（与 KP-281 同族，路径是 `_refuse_if_running`：只在活绑定是 interactive、且状态里同一成员 running 时，经 `confirm_member_observation` 确认后重读绑定；窗口用例先红 10/10 后绿，变异 5 种都被杀死） |
 | KP-299 | onboarding GUI 测试先绑端口 0 再关、把端口号交给 GUI 子进程，其间端口可被占，偶发 `GUI_PORT_IN_USE` | 已修复（只改测试：GUI 自己用 `--port 0`，端口从启动记录或会话 plan 读回；注入占用时基线 3 failed，修复后 4 passed） |
+| KP-430 | 残留门与 `rename.py` 的豁免规则不同步，allowlist 无法用工具重新生成 | 已登记（2026-12-11；Gap 3 手工纯缩减 7 个条目，工具保护规则待与门同步） |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -2162,9 +2163,9 @@
 - 现象：`scripts/verify/` 的 `intggate.sh`、`onbranch.sh`、`postmerge.sh`、`premerge.sh`、`tagaccept.sh` 里各写死了一个 Forgejo 仓库：组织是 Forgejo 上的旧组织，仓库名是产品更早的名字（改名前 `devcheck.sh` 的默认值也是它）。其中 `intggate.sh` 可以用环境变量 `INTG_REPO` 覆盖，其余 4 个不能。`devcheck.sh` 的默认值已改为现仓库（见该脚本头部的决定记录）。
 - 影响：这些仪器靠 `tea api` 读 Forgejo、靠 `docker` 读 Forgejo 的任务日志（`tagaccept.sh`）。Forgejo 已归档（R9），按读码它们在现行 checkout 上取不到读数、给不出判决；**实际运行未测（BLOCKED）**：需要已登录的 `tea` 与 Forgejo 容器，这两样在归档后都不再提供。它们不在任何 CI 工作流里（`.github/workflows/` 没有调用），所以合并门不受影响。`scripts/verify/README.md` 仍把它们列为现行工具，`INTG_REPO` 的默认值也还写着旧仓库。
 - 规避：改用 GitHub 上的对应读数（PR 页、Actions 页、分支保护页）；`intggate.sh` 可设 `INTG_REPO`，但读数仍来自 Forgejo，设了也解决不了。
-- 决定：待裁定。2026-12-03 的裁定只点了 `devcheck.sh`（t1rd：「scripts/verify/ 不动是针对 request contract 门的冻结快照讲的」），其余 5 个是随 Forgejo 一起退役、还是逐个把默认值改到现仓库，由负责人决定。裁定之前它们保持原字节：这些写法是受保护的 Forgejo 历史引用（R9），改名规则不动它们。
-- 依据：`scripts/verify/README.md`；`docs/design/product-rename-mobe-2026-12-03.md` R9；改名 PR #152。
-- 负责人：rename 线登记；裁定归负责人，裁定后在本条补上执行的线。
+- 决定：已关闭。2026-12-11 t1rd 裁定随 Forgejo 一起退役并直接删除这 5 个仪器：它们已不能工作，git 历史保留原字节，归档副本没有读者；不为死代码给残留门新增机制。同一条裁定删除 `scripts/ci/github_publish.py` 及其四个策略模块（原 D9 退役的收尾）。`scripts/verify/README.md` 只留 `devcheck.sh` 与 `vlib.sh`；`devcheck.sh` 帮助文本里指向 `premerge.sh` 的两行一并删除。上面的现象与影响按删除前的情况记录。
+- 依据：`scripts/verify/README.md`；`docs/design/product-rename-mobe-2026-12-03.md` R9；改名 PR #152；release-gaps Gap 3（2026-12-11）。
+- 负责人：rename 线登记；release-gaps Gap 3 于 2026-12-11 执行删除，本条关闭。
 
 ## KP-192 服务管理测试的夹具用真实家目录做「假」家目录，用户名恰为旧产品名时 `installed` 误报
 
@@ -3758,3 +3759,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：0.5.6 只登记，不修（2026-12-11）。在升级路径中重写 unit 要接入 service 安装，并处理已加载 unit 的换写与失败回退，不是小改动。
 - 依据：上述源码；`src/mobe/cli/commands/common/daemon_start.py` 中 `_launch_daemon_process`（第 458 行起）的说明：已装 unit 时 supervisor 是唯一启动方、不涉及安装，`pending_restart` 传 `autoinstall=False`；0.5.5.7 发布说明的 Upgrade notes（#600）；登记日期 2026-12-11。
 - 负责人：daemon service 维护者（release 线登记）。
+
+## KP-430 残留门与 `rename.py` 的豁免规则不同步，allowlist 无法用工具重新生成
+
+- 现象：`scripts/rename/rename.py allowlist` 在 dev（`e666059adf`）拒绝生成：`tests/integration/e2e/harness/diagnostics/test_e2e025_staging_login.py` 的两处 `hyprial-cli` 不在工具的保护规则内。同一 tree 上 `check_mobe_merge_residuals.py --base-ref refs/remotes/origin/dev` 是 residues=0、failures=0：门在 2026-12-05/07 之后认识精确 device client ID、GitHub 组织路径（KP-195）、公网下载 host 等豁免，`rename.py` 的保护规则没有同步。
+- 影响：`mobe_rename_allowlist.json` 不能再用工具整体重新生成。删除或改名任何在 ledger 里的文件，只能手工删条目；若强行用工具重建，会丢掉门认识而工具不认识的豁免，把合法文件判红。另外，门的 only-shrinks 比较不跟随 rename：纯移动一个带旧名的文件会同时报新路径 GROWTH 和旧路径计数为 0，所以移动这类文件前必须先有裁定。
+- 规避：只做纯缩减的手工删行（路径与计数必须与文件实际相符），然后用 `check_mobe_merge_residuals.py --base-ref <base>` 验证 residues=0、failures=0、无 GROWTH；不要为了通过门而新增豁免条目。
+- 决定：登记为已知不同步（2026-12-11，t1rd 裁定）。Gap 3 按裁定手工删除 7 个条目（5 个 verify 仪器、`scripts/ci/github_publish.py`、`scripts/verify/README.md`），不重生成、不改门。工具侧补齐与门一致的豁免规则另行处理；门是否跟随 100% 字节相同的 rename 也留待有需要时单独裁定，本次不为它新增机制。
+- 依据：`rename.py allowlist` 的报错原文；门在 origin/dev tree 上的 residues=0 / failures=0 运行记录（2026-12-11）；KP-195；release-gaps Gap 3。
+- 负责人：rename 线。
