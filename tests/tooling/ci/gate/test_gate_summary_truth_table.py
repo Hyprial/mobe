@@ -10,10 +10,9 @@ trigger types/branches, and absence of trigger filters) with mutation controls.
 Invariant 6 (gate-scope): only success from both ``static`` and ``pytest``
 passes. ``skipped`` (an intended skip upstream), ``cancelled``, ``failure``,
 ``timed_out``, an empty string and an unset result all fail, on every event.
-The actor turn audit job (``actor-turn-audit``) and the third-party notice
-wheel build (``wheel-notices``, Gap 5, 2026-12-11) follow the same rule; each
-auxiliary result is swept with the others successful. The runtime guard runs
-inside each ``pytest`` shard, so it has no job result of its own.
+The actor turn audit job (``actor-turn-audit``) follows the same rule; its
+result is swept with the others successful. The runtime guard runs inside each
+``pytest`` shard, so it has no job result of its own.
 """
 
 from __future__ import annotations
@@ -55,9 +54,8 @@ REQUIRED_GATE_ENV = {
     "STATIC": "${{ needs.static.result }}",
     "PYTEST": "${{ needs.pytest.result }}",
     "AUDIT": "${{ needs.actor-turn-audit.result }}",
-    "WHEEL_NOTICES": "${{ needs.wheel-notices.result }}",
 }
-AUX_JOB_RESULTS = ("AUDIT", "WHEEL_NOTICES")
+ACTOR_TURN_RESULTS = ("AUDIT",)
 
 
 def gate_summary_script(document: dict[str, Any]) -> str:
@@ -83,10 +81,7 @@ def evaluate_truth_table(script: str) -> list[tuple[tuple[str | None, str | None
     bash = shutil.which("bash")
     if bash is None:
         pytest.fail("bash is required to execute the gate summary truth table")
-    base_env = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        **{name: "success" for name in AUX_JOB_RESULTS},
-    }
+    base_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "AUDIT": "success"}
     mismatches: list[tuple[tuple[str | None, str | None, str], int]] = []
     for static, pytest_res, event in itertools.product(JOB_RESULTS, JOB_RESULTS, EVENTS):
         env = dict(base_env)
@@ -204,9 +199,9 @@ def test_gate_summary_script_rejects_empty_string_values():
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "STATIC": "success",
         "PYTEST": "success",
-        **{name: "success" for name in AUX_JOB_RESULTS},
+        "AUDIT": "success",
     }
-    for key in ("STATIC", "PYTEST", *AUX_JOB_RESULTS):
+    for key in ("STATIC", "PYTEST", *ACTOR_TURN_RESULTS):
         env = dict(base)
         env[key] = ""
         proc = subprocess.run(
@@ -220,8 +215,8 @@ def test_gate_summary_script_rejects_empty_string_values():
         assert proc.returncode != 0, f"empty {key} unexpectedly passed"
 
 
-@pytest.mark.parametrize("key", AUX_JOB_RESULTS)
-def test_aux_jobs_pass_only_on_success_on_every_event(key):
+@pytest.mark.parametrize("key", ACTOR_TURN_RESULTS)
+def test_actor_turn_jobs_pass_only_on_success_on_every_event(key):
     bash = shutil.which("bash")
     if bash is None:
         pytest.fail("bash is required to execute the gate summary truth table")

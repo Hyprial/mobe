@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from conftest import CARGO_LOCKS, write
+from tests.tooling.legal.notice_fixtures import CARGO_LOCKS, write
 import third_party_notices as notices
 
 

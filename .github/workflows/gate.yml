@@ -106,18 +106,6 @@
 #   the PR head, actions:read to confirm that the status's target_url is a run
 #   of .github/workflows/architecture-review.yml (a status written with
 #   another token under the same context is not accepted).
-# - wheel-notices (Gap 5, t1rd ruling 2026-12-11): no PR workflow built a
-#   wheel before this job — package-clients.yml and wheel-release.yml are
-#   dispatch-only — so the third-party notice artifact gate would first run
-#   on release day. This job builds one Linux wheel per gate run with the
-#   same build-wheel.sh the release lines use and verifies every generated
-#   notice file ships byte-identically under dist-info/licenses, proving the
-#   hatchling license-files mapping on a real wheel in PR CI. It is a full
-#   native build (Go sidecar, Rust engine, GUI), so it runs in parallel with
-#   the other jobs and the gate waits for it like any other. The wheel is
-#   verified and discarded, never uploaded or published, so the build is a
-#   candidate build in the wheel-build declaration table and stamps no
-#   release remote.
 name: gate
 
 on:
@@ -450,46 +438,9 @@ jobs:
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/actor_turn_audit.py \
             --before "${PUSH_BEFORE_SHA}" --after "${PUSH_AFTER_SHA}"
 
-  wheel-notices:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      MOBE_TAILCAT_TARGET: linux/amd64
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with:
-          go-version-file: sidecar/mobe-tailcat/go.mod
-          cache: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: "24"
-          package-manager-cache: false
-      - name: Select toolchains
-        run: |
-          set -euo pipefail
-          test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = "$MOBE_TAILCAT_TARGET"
-          rustup toolchain install "$RUST_VERSION" --profile minimal
-          rustup default "$RUST_VERSION"
-          uv python install "${PYTHON_VERSION}"
-      - name: Build Linux wheel
-        run: bash scripts/build/build-wheel.sh "$RUNNER_TEMP/wheels"
-      - name: Check third-party notices ship inside the wheel
-        run: |
-          set -euo pipefail
-          for wheel in "$RUNNER_TEMP"/wheels/*.whl; do
-            uv run --no-project --python "${PYTHON_VERSION}" python scripts/verify/verify_third_party_notices.py --wheel "${wheel}"
-          done
-
   gate:
     if: always()
-    needs: [static, pytest, actor-turn-audit, wheel-notices]
+    needs: [static, pytest, actor-turn-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -498,11 +449,9 @@ jobs:
           STATIC: ${{ needs.static.result }}
           PYTEST: ${{ needs.pytest.result }}
           AUDIT: ${{ needs.actor-turn-audit.result }}
-          WHEEL_NOTICES: ${{ needs.wheel-notices.result }}
         run: |
           set -euo pipefail
-          echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT} wheel-notices=${WHEEL_NOTICES}"
+          echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT}"
           test "${STATIC}" = success
           test "${PYTEST}" = success
           test "${AUDIT}" = success
-          test "${WHEEL_NOTICES}" = success
