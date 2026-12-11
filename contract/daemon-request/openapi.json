@@ -106081,6 +106081,862 @@
     },
     {
       "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_ERROR",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "agent-get-read"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": false,
+      "name": "agent.get",
+      "owner": "daemon.agent",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "additionalProperties": false,
+            "properties": {
+              "activityUnknown": {
+                "type": "boolean"
+              },
+              "actor": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "agentId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "blockReason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "blockedAgeMs": {
+                "type": "integer"
+              },
+              "blockedAtMs": {
+                "type": "integer"
+              },
+              "capabilities": {
+                "type": "object"
+              },
+              "config": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "discovery": {
+                        "const": "explicit-only"
+                      },
+                      "sharedCredentials": {
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "sources": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "path": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "required": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "required"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "sources",
+                      "discovery"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "createdAtMs": {
+                "type": "integer"
+              },
+              "cwd": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "displayName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "harness": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "harnessArgs": {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              "heartbeatAgeSeconds": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "hosted": {
+                "type": "boolean"
+              },
+              "hostedBy": {
+                "enum": [
+                  null,
+                  "transfer-receive",
+                  "host-invite"
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "idleAgeMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "lastActiveAtMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "lastHarness": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lastSessionId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "machine": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "model": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "owner": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "preferredHarness": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "provider": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "recoveryCleanup": {
+                "additionalProperties": false,
+                "properties": {
+                  "harness": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "liveness": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "processPid": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "runtime": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "sessionId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "source": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "source",
+                  "harness",
+                  "runtime",
+                  "sessionId",
+                  "processPid",
+                  "liveness"
+                ],
+                "type": "object"
+              },
+              "recoveryError": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errorType": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "harness": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "runtime": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "sessionId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "source": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "errorType",
+                  "error",
+                  "source",
+                  "harness",
+                  "runtime",
+                  "sessionId"
+                ],
+                "type": "object"
+              },
+              "recoveryStatus": {
+                "enum": [
+                  "failed",
+                  "cleaned"
+                ]
+              },
+              "restoreOverride": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "restoreStatus": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "restoreThresholdMs": {
+                "type": "integer"
+              },
+              "runState": {
+                "additionalProperties": false,
+                "properties": {
+                  "baseState": {
+                    "enum": [
+                      "unknown",
+                      "starting",
+                      "idle",
+                      "in-turn",
+                      "stopping",
+                      "not-running"
+                    ]
+                  },
+                  "certainty": {
+                    "enum": [
+                      "observed",
+                      "inferred",
+                      "unknown"
+                    ]
+                  },
+                  "coverage": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "permissionWait": {
+                        "type": "boolean"
+                      },
+                      "processExit": {
+                        "type": "boolean"
+                      },
+                      "producerActivity": {
+                        "type": "boolean"
+                      },
+                      "turnBoundaries": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "turnBoundaries",
+                      "permissionWait",
+                      "producerActivity",
+                      "processExit"
+                    ],
+                    "type": "object"
+                  },
+                  "epoch": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "lastActivityAtMs": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "lastKnown": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "baseState": {
+                            "type": "string"
+                          },
+                          "observedAtMs": {
+                            "type": "integer"
+                          },
+                          "runtimeIncarnation": {
+                            "type": "string"
+                          },
+                          "sinceMs": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "state": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "state",
+                          "baseState",
+                          "sinceMs",
+                          "observedAtMs",
+                          "runtimeIncarnation"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "observationHealth": {
+                    "enum": [
+                      "current",
+                      "stale",
+                      "unavailable",
+                      "partial",
+                      "resync-required"
+                    ]
+                  },
+                  "observedAtMs": {
+                    "type": "integer"
+                  },
+                  "policyRevision": {
+                    "type": "integer"
+                  },
+                  "providerBlocked": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "runtimeIncarnation": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "scope": {
+                    "enum": [
+                      "whole-session",
+                      "carrier-deliveries"
+                    ]
+                  },
+                  "sinceMs": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "state": {
+                    "enum": [
+                      "unknown",
+                      "starting",
+                      "idle",
+                      "in-turn",
+                      "stopping",
+                      "not-running",
+                      "blocked",
+                      "suspected-stuck"
+                    ]
+                  },
+                  "suspicions": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "thresholds": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "permissionLongAfterMs": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "quietAfterMs": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "turnLongAfterMs": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "turnLongAfterMs",
+                      "permissionLongAfterMs",
+                      "quietAfterMs"
+                    ],
+                    "type": "object"
+                  },
+                  "turnAgeMs": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "state",
+                  "baseState",
+                  "reason",
+                  "certainty",
+                  "scope",
+                  "observedAtMs",
+                  "sinceMs",
+                  "turnAgeMs",
+                  "lastActivityAtMs",
+                  "coverage",
+                  "observationHealth",
+                  "suspicions",
+                  "policyRevision",
+                  "providerBlocked",
+                  "thresholds",
+                  "lastKnown",
+                  "runtimeIncarnation",
+                  "epoch",
+                  "revision"
+                ],
+                "type": "object"
+              },
+              "runtime": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sessionId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sharedCredentials": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "authMode": {
+                      "const": "native-shared-link"
+                    },
+                    "code": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "error": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "harness": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "error",
+                        "warning",
+                        "ready"
+                      ]
+                    },
+                    "warning": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "harness",
+                    "authMode",
+                    "status"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "startupFailure": {
+                "additionalProperties": false,
+                "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+                "properties": {
+                  "code": {
+                    "const": "HARNESS_START_FAILED"
+                  },
+                  "failedAtMs": {
+                    "type": "integer"
+                  },
+                  "message": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "operationId": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "operationId",
+                  "code",
+                  "message",
+                  "failedAtMs"
+                ],
+                "type": "object"
+              },
+              "status": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "userActor": {
+                "description": "User address recorded for this agent.",
+                "minLength": 1,
+                "type": "string"
+              },
+              "userAgent": {
+                "const": true,
+                "description": "Present on the owner's user agent in an explicit inventory read."
+              },
+              "workerState": {
+                "enum": [
+                  "blocked",
+                  "dormant"
+                ]
+              }
+            },
+            "required": [
+              "uri",
+              "actor",
+              "owner",
+              "machine",
+              "cwd",
+              "config",
+              "provider",
+              "model",
+              "capabilities",
+              "harnessArgs",
+              "preferredHarness",
+              "lastHarness",
+              "lastSessionId",
+              "createdAtMs",
+              "hosted",
+              "hostedBy",
+              "status",
+              "harness",
+              "runtime",
+              "sessionId",
+              "heartbeatAgeSeconds"
+            ],
+            "type": "object"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok",
+          "agent"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "USER_AGENT_IMMUTABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_AGENT_GRANT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DOMAIN_COMMAND_TIMEOUT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PORT_CLOSING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PORT_OVERLOADED",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "agent-capability-grant-write"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "agent.grant",
+      "owner": "daemon.agent",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "capability": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "grantId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scope": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "actor",
+          "grantId",
+          "capability",
+          "scope",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "grant": {
+            "additionalProperties": false,
+            "properties": {
+              "actor": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "capability": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "entityToken": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "grantId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "grantedBy": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "revision": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "scope": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "actor",
+              "entityToken",
+              "grantId",
+              "capability",
+              "scope",
+              "grantedBy",
+              "revision"
+            ],
+            "type": "object"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok",
+          "grant"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
         "local-operator",
         "bound-agent"
       ],
@@ -106682,6 +107538,206 @@
           }
         }
       ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "agent-capability-grants-read"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": false,
+      "name": "agent.grants",
+      "owner": "daemon.agent",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "audit": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "grants"
+            ],
+            "type": "object"
+          },
+          {
+            "required": [
+              "journal"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "grants": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "capability": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "entityToken": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "grantId": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "grantedBy": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "revision": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "scope": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "actor",
+                "entityToken",
+                "grantId",
+                "capability",
+                "scope",
+                "grantedBy",
+                "revision"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "journal": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "type": "string"
+                },
+                "actor": {
+                  "type": "string"
+                },
+                "atMs": {
+                  "type": "integer"
+                },
+                "by": {
+                  "type": "string"
+                },
+                "capability": {
+                  "minLength": 1,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "entityToken": {
+                  "type": "string"
+                },
+                "grantId": {
+                  "type": "string"
+                },
+                "note": {
+                  "minLength": 1,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "revision": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "scope": {
+                  "minLength": 1,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "seq": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "seq",
+                "atMs",
+                "actor",
+                "entityToken",
+                "action",
+                "grantId",
+                "capability",
+                "scope",
+                "by",
+                "revision",
+                "note"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
     },
     {
       "audience": [
@@ -113607,6 +114663,242 @@
     },
     {
       "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_ERROR",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "agent-readiness-probe"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": false,
+      "name": "agent.readiness",
+      "owner": "daemon.agent",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "cwd": {
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expectLogin": {
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "forgejoHost": {
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "forgejoIdentity": {
+            "type": "boolean"
+          },
+          "harness": {
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "role": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "timeoutSeconds": {
+            "type": "number"
+          },
+          "tools": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "workPaths": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "role"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "pass",
+                    "blocked",
+                    "unknown"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "status",
+                "detail"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "configRevision": {
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "harness": {
+            "type": "string"
+          },
+          "identity": {
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limits": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "modeReason": {
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ok": {
+            "const": true
+          },
+          "publishedRevisions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "reloadRequired": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "role": {
+            "type": "string"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "not-ready"
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "ready",
+          "status",
+          "actor",
+          "harness",
+          "role",
+          "mode",
+          "running",
+          "configRevision",
+          "publishedRevisions",
+          "reloadRequired",
+          "identity",
+          "checks",
+          "limits",
+          "modeReason"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
         "local-operator",
         "bound-agent"
       ],
@@ -114585,6 +115877,291 @@
           }
         }
       ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "USER_AGENT_IMMUTABLE",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "agent-restore-policy-write"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "agent.restore-policy",
+      "owner": "daemon.agent",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "list": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "policy": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "agents"
+            ],
+            "type": "object"
+          },
+          {
+            "required": [
+              "actor",
+              "policy"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "agents": {
+            "additionalProperties": {
+              "enum": [
+                "active",
+                "always",
+                "never"
+              ]
+            },
+            "type": "object"
+          },
+          "degradedReason": {
+            "type": "string"
+          },
+          "ok": {
+            "const": true
+          },
+          "policy": {
+            "enum": [
+              "active",
+              "always",
+              "never"
+            ]
+          },
+          "restoreThresholdMs": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "restoreThresholdMs"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "agent-restore-threshold-write"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "agent.restore-threshold",
+      "owner": "daemon.agent",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "thresholdMs": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "thresholdMs"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "restoreThresholdMs": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "restoreThresholdMs"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_AGENT_GRANT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DOMAIN_COMMAND_TIMEOUT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PORT_CLOSING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PORT_OVERLOADED",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "agent-capability-revoke-write"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "agent.revoke",
+      "owner": "daemon.agent",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "grantId": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "actor",
+          "grantId"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "revoked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "revoked"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
     },
     {
       "audience": [
@@ -119207,6 +120784,101 @@
         "type": "object"
       },
       "retry": "safe"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "USER_AGENT_IMMUTABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DOMAIN_COMMAND_TIMEOUT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PORT_CLOSING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PORT_OVERLOADED",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "agent-unblock-write"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "agent.unblock",
+      "owner": "daemon.agent",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "changed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "actor",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
     },
     {
       "audience": [

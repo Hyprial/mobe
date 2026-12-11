@@ -65,15 +65,14 @@ CODE = "USER_AGENT_IMMUTABLE"
 REFUSED_CATALOG = frozenset({
     "agent.model.configure", "agent.model.cancel",
     "agent.attach", "agent.destroy.preview",
-    "agent.detach", "agent.harness-args.clear",
+    "agent.detach", "agent.grant", "agent.harness-args.clear",
     "agent.harness-args.set", "agent.provider.login",
-    "agent.rename", "agent.secret.grant",
-    "agent.start", "agent.stop",
+    "agent.rename", "agent.restore-policy", "agent.secret.grant",
+    "agent.start", "agent.stop", "agent.unblock",
 })
 REFUSED_LEGACY = frozenset({
-    "agent.config.rebind", "agent.grant", "agent.migrate.execute",
-    "agent.migrate.preflight", "agent.migrate.rollback", "agent.restore-policy",
-    "agent.unblock",
+    "agent.config.rebind", "agent.migrate.execute",
+    "agent.migrate.preflight", "agent.migrate.rollback",
 })
 REVOKES = frozenset({"agent.revoke", "agent.secret.revoke"})
 """Allowed on purpose: revocation only removes (``test_revoke_allowed``)."""
@@ -303,7 +302,7 @@ def test_the_code_refuses_exactly_the_listed_methods() -> None:
 def test_the_handler_refused_methods_are_exactly_these() -> None:
     assert admin.HANDLER_REFUSED == {
         "agent.harness-args.clear", "agent.harness-args.set",
-        "agent.provider.login",
+        "agent.provider.login", "agent.restore-policy",
     }
     assert admin.HANDLER_REFUSED <= REFUSED_CATALOG
 

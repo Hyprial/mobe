@@ -221,6 +221,14 @@ def test_agent_family_stays_partially_migrated() -> None:
         "agent.stop",
         "agent.start",
         "agent.rename",
+        "agent.get",
+        "agent.readiness",
+        "agent.grant",
+        "agent.grants",
+        "agent.revoke",
+        "agent.unblock",
+        "agent.restore-policy",
+        "agent.restore-threshold",
     }
     assert "message" not in MIGRATED_FAMILIES
 
