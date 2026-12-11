@@ -2,7 +2,19 @@
 
 本文是 ACC-1..6 的可执行入口说明；脚本只调度现有 `gui/tests/acceptance/*.acceptance.mjs`，不复制浏览器、daemon 或 Contract Mock 逻辑。
 
-## 矩阵
+## ACC-6 当前执行入口
+
+`--run ACC-6` 串行执行动态与通知 13 项（GUI14 注册的 `ACC-6-feed`）和其余 20 项（`ACC-6-remaining`）。单独取卡可按子项名称运行。查看当前 checkout 的可运行项用 `--list`。
+
+```sh
+TMPDIR=/tmp uv run --no-project --python 3.12 python scripts/verify/gui_wiring_acceptance.py --run ACC-6 --evidence /tmp/acc-6.json
+```
+
+GUI14 尚未合入时仍执行 20 项，汇总为 BLOCKED。两组命令均完成且取得浏览器验收记录后汇总为 PASS；任一组断言失败即为 FAIL。JSON 的 `parts` 记录两组判定，`commands` 保留实际命令和输出。运行结果见 [GUI15 实测](../notes/gui15-remaining-capabilities-2026-12-11.md)。
+
+## 初版矩阵
+
+下表保留各任务登记时的结论。ACC-6 的当前状态以上面的执行入口为准。
 
 | ID | 流程 | dev 状态 | 命令/依赖 |
 |---|---|---|---|
