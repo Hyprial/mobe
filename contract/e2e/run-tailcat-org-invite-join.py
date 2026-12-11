@@ -33,6 +33,15 @@ any daemon or login starts and reports BLOCKED on a mismatch.  This is a
 runner precondition, not product behaviour; KP-272 stays "not fixed".
 Production issuers are refused.
 
+Before starting ``mobe login``, ``_staging_login`` sets
+``MOBE_FORWARDING=off`` and assigns a device-shaped ``MOBE_NODE_ID``
+(``"d." + 32 hex chars``) synced to ``daemon.node_id``: the login-time
+daemon inherits the runner's loopback TCP listener (where default ``auto``
+forwarding fails serving start with ``FORWARDING_TARGET_INVALID``), and
+short role labels (``a`` / ``b``) fail the declared device-id schema.
+Post-login ``_configure_tailcat`` restores forwarding on with a private
+Unix listener.
+
 When ``org invite`` or ``org join`` fails, the tail of that command's
 stderr (at most 2000 characters, the invite link replaced by
 ``<invite-link>``) goes to the runner's own stderr.  The RESULT line and
@@ -44,6 +53,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import select
 import signal
 import subprocess
@@ -189,6 +199,8 @@ def _staging_login(
     write_profile(profile, mobe_home=home)
     daemon.env.pop("MOBE_OWNER", None)
     daemon.env.pop("MOBE_USER_ID", None)
+    login_node_id = "d." + secrets.token_hex(16)
+    daemon.node_id = login_node_id
     daemon.env.update(
         HOME=str(daemon.root),
         XDG_CONFIG_HOME=str(daemon.root / "config"),
@@ -196,6 +208,8 @@ def _staging_login(
         XDG_STATE_HOME=str(daemon.root / "local-state"),
         MOBE_TAILCAT_BINARY=binary,
         MOBE_INIT_READY_TIMEOUT="90",
+        MOBE_FORWARDING="off",
+        MOBE_NODE_ID=login_node_id,
     )
     argv = [str(daemon.executable), "login", "--no-open", "--json"]
     with TemporaryFile(mode="w+t", encoding="utf-8", dir=daemon.root) as stdout:

@@ -55,6 +55,16 @@ verification URL and the user code are written to the terminal
 (`/dev/tty`); tokens are never printed. A run without a terminal, an
 invalid profile, or the production issuer gives `RESULT BLOCKED`.
 
+Before starting `mobe login`, the runner sets `MOBE_FORWARDING=off` and
+sets both `daemon.node_id` and `MOBE_NODE_ID` to a device-shaped
+identifier (`d.<32 hex chars>`, matching `^[A-Za-z0-9][A-Za-z0-9._:-]*$`
+and 8+ characters). The login-time daemon inherits the runner's loopback
+TCP listener — where default `auto` forwarding fails serving start with
+`FORWARDING_TARGET_INVALID` — and the short role labels (`a` / `b`) are
+too short for the declared device-id schema. After login commits the
+identity, the login-time daemon stops and post-login setup restarts it
+with `MOBE_FORWARDING=on` and a private Unix listener.
+
 The login client must be `mobe`, and `--client-id` defaults to it. Once
 slice C wires the org join proof, mint always requests the proof client
 `mobe`, and a credential issued to another client cannot mint (KP-272).
