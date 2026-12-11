@@ -246,9 +246,12 @@ def _run_n1a(
         evidence["failedStep"] = error.step
         evidence["failedItem"] = error.item
         evidence["code"] = error.code
+        if error.detail:
+            evidence["detail"] = error.detail
         evidence["elapsedSeconds"] = elapsed
         return SegmentVerdict(
-            "N1a", "FAIL", step=error.step, item=error.item, code=error.code, elapsed_seconds=elapsed,
+            "N1a", "FAIL", step=error.step, item=error.item, code=error.code,
+            detail=error.detail, elapsed_seconds=elapsed,
         ), evidence
     except Exception as error:
         elapsed = elapsed_since(started)
@@ -407,9 +410,12 @@ def _run_n1b_and_n2(
             n1b_evidence["failedStep"] = error.step
             n1b_evidence["failedItem"] = error.item
             n1b_evidence["code"] = error.code
+            if error.detail:
+                n1b_evidence["detail"] = error.detail
             n1b_evidence["elapsedSeconds"] = n1b_elapsed
             n1b_verdict = SegmentVerdict(
-                "N1b", "FAIL", step=error.step, item=error.item, code=error.code, elapsed_seconds=n1b_elapsed,
+                "N1b", "FAIL", step=error.step, item=error.item, code=error.code,
+                detail=error.detail, elapsed_seconds=n1b_elapsed,
             )
             n2_verdict = blocked_for_prerequisite("N2", "N1b")
             n2_evidence["verdict"] = "BLOCKED"
@@ -476,8 +482,9 @@ def _run_n1b_and_n2(
             except ScenarioTimeout:
                 raise
             except ScenarioFailure as pre_err:
+                suffix = f" {pre_err.detail}" if pre_err.detail else ""
                 raise PrerequisiteUnavailable(
-                    f"precondition {pre_err.item} failed ({pre_err.code})"
+                    f"precondition {pre_err.item} failed ({pre_err.code}){suffix}"
                 ) from pre_err
 
             n2_evidence["preconditionsMet"] = True
@@ -631,12 +638,14 @@ def _run_n1b_and_n2(
             n2_evidence["failedStep"] = error.step
             n2_evidence["failedItem"] = error.item
             n2_evidence["code"] = error.code
+            if error.detail:
+                n2_evidence["detail"] = error.detail
             n2_evidence["elapsedSeconds"] = n2_elapsed
             return (
                 n1b_verdict,
                 SegmentVerdict(
                     "N2", "FAIL", step=error.step, item=error.item,
-                    code=error.code, elapsed_seconds=n2_elapsed,
+                    code=error.code, detail=error.detail, elapsed_seconds=n2_elapsed,
                 ),
                 n1b_evidence,
                 n2_evidence,
@@ -826,7 +835,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             verdicts = [
                 completed_map[seg]
                 if isinstance(completed_map, Mapping) and seg in completed_map
-                else SegmentVerdict(seg, "FAIL", step=error.step, item=error.item, code=error.code)
+                else SegmentVerdict(
+                    seg, "FAIL", step=error.step, item=error.item,
+                    code=error.code, detail=error.detail,
+                )
                 for seg in ("N1a", "N1b", "N2")
             ]
             for verdict in verdicts:
