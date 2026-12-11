@@ -5,8 +5,8 @@ leaves no output and no ``.unfinished`` directory, makes no ``codesign
 --sign`` and no ``notarytool`` call, and still writes evidence with the
 verdict REFUSED. Covered: not macOS arm64, a missing app, a malformed or
 absent identity, an explicit identity that is not a valid Developer ID
-Application identity, discovery that finds none or more than one, a runtime
-that does not match its manifest, an output or ``.unfinished`` directory
+Application identity, discovery that finds none or more than one, a missing
+or invalid bootstrap manifest, an output or ``.unfinished`` directory
 that already exists, a malformed notary profile name. Path refusals are
 usage errors (exit 2) that write nothing at all, evidence included: an
 output, ``.unfinished``, evidence or launch-check path inside the input app
@@ -145,10 +145,17 @@ def test_discovery_refuses_none_or_several(bench: Bench, identities: list) -> No
     assert APPLE_DEV not in json.dumps(bench.evidence_json())
 
 
-def test_refuses_a_runtime_that_does_not_match_its_manifest(bench: Bench) -> None:
-    init = bench.app / "Contents" / "Resources" / "runtime" / "lib" / "python3.12" / "site-packages" / "pkg" / "__init__.py"
-    init.write_text("VALUE = 2\n", encoding="utf-8")
-    _assert_refused(bench, sign_bundle.main(bench.argv()), "manifest")
+@pytest.mark.parametrize("damage", ["missing", "track", "installer"])
+def test_refuses_a_missing_or_invalid_bootstrap_manifest(bench: Bench, damage: str) -> None:
+    if damage == "missing":
+        bench.bootstrap.unlink()
+    elif damage == "track":
+        bench.bootstrap.write_text(bench.bootstrap.read_text(encoding="utf-8").replace('"stable"', '"internal"'), encoding="utf-8")
+    else:
+        manifest = json.loads(bench.bootstrap.read_text(encoding="utf-8"))
+        manifest["installerSha256"] = "0" * 64
+        bench.bootstrap.write_text(json.dumps(manifest), encoding="utf-8")
+    _assert_refused(bench, sign_bundle.main(bench.argv()), "bootstrap")
 
 
 @pytest.mark.parametrize("which", ["out", "unfinished"])

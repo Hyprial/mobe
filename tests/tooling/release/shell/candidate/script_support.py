@@ -5,9 +5,8 @@ developer and from the manual workflow. The tests either source it and call
 a single stage (the way the workflow's step scripts used to be run), or run it
 whole inside a throw-away repository whose PATH is built from scratch: fake
 ``uname``, ``sw_vers``, ``node``, ``npm``, ``uv``, ``cargo``, ``codesign``,
-``hdiutil`` and a fake ``scripts/build/build-wheel.sh``, plus links to the few
-real utilities the script calls, so the Node of the machine running the tests
-never leaks in. Every fake appends its command line to ``FAKE_LOG`` and fails
+``hdiutil``, plus links to the few real utilities the script calls, so the
+Node of the machine running the tests never leaks in. Every fake appends its command line to ``FAKE_LOG`` and fails
 when its key is listed in ``FAKE_FAIL``. It also appends the ``UV_PYTHON`` it
 sees and every ``APPLE_*`` / ``TAURI_SIGNING_*`` variable visible to it to
 ``FAKE_LOG.env``; the fake ``uv`` answers the interpreter query like a uv whose
@@ -22,9 +21,8 @@ SHA-256 of what it verified and of the dmg it "attached" and makes the
 ``--extract-to`` app; key ``verified_mismatch`` records a wrong dmg digest;
 with ``--mark-unfinished`` signing writes ``UNFINISHED.txt`` into the signed
 output and ``--verify-only`` into the ``--extract-to`` directory, as the real
-tool does) and for ``scripts/ci/wheel_source_remote.py``
-(key ``public_remote`` makes the wheel internal-only) and for
-``packaging/clients/signing/archives.py`` (key ``archives``). The fake
+tool does) and for ``packaging/clients/signing/archives.py`` (key
+``archives``). The fake
 ``hdiutil info`` prints ``FAKE_HDIUTIL_INFO`` (``%b`` escapes) and every
 ``hdiutil <verb>`` fails with key ``hdiutil_<verb>``; the fake Tauri build
 touches ``FAKE_HANG_BUILD`` and sleeps when it is set, and with
@@ -33,7 +31,7 @@ commit) changes the checkout during the build. A hanging fake smoke publishes
 ``FAKE_HANG_SMOKE`` after observing its sleeping child and records SIGINT
 before terminating by that signal. The key ``signed_build_info``
 makes the fake signing write no ``BUILD-INFO.txt``; key ``build_info_readonly``
-makes the fake wheel remote check replace ``dist/shell-macos/BUILD-INFO.txt``
+makes the fake post-sign verification replace ``dist/shell-macos/BUILD-INFO.txt``
 with a directory (an append that fails for every user, root included).
 """
 
@@ -49,7 +47,7 @@ from tests.tooling.release.shell.support import ROOT
 SCRIPT = ROOT / "scripts" / "build" / "package-macos-shell.sh"
 SIGNED_COLLECT = ROOT / "scripts" / "build" / "macos-package" / "signed-collect.sh"
 BASH = shutil.which("bash")
-REAL_TOOLS = ("basename", "cat", "chmod", "cp", "dirname", "find", "git", "grep", "ls", "mkdir", "mktemp", "ps", "rm", "rmdir", "sed", "sleep", "touch", "tr", "wc", "bash")
+REAL_TOOLS = ("basename", "cat", "chmod", "cp", "dirname", "find", "git", "grep", "ls", "mkdir", "mktemp", "mv", "ps", "rm", "rmdir", "sed", "sleep", "touch", "tr", "wc", "bash")
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "t",
     "GIT_AUTHOR_EMAIL": "t@example.test",
@@ -79,12 +77,12 @@ case "$*" in
     exit 0
     ;;
 esac
-prev=""; script=""; evidence=""; runtime=""; stop=""; out=""; extract=""; mode=sign; mark=""
+prev=""; script=""; evidence=""; stop=""; out=""; extract=""; app=""; mode=sign; mark=""
 for arg in "$@"; do
   case "${prev}" in
     --root-parent) echo "${arg}" >> "${FAKE_LOG}.parents" ;;
     --evidence) evidence="${arg}" ;;
-    --runtime) runtime="${arg}" ;;
+    --app) app="${arg}" ;;
     --stop) stop="${arg}" ;;
     --out) out="${arg}" ;;
     --extract-to) extract="${arg}" ;;
@@ -98,15 +96,6 @@ for arg in "$@"; do
   prev="${arg}"
 done
 case "${script}" in
-  stage_runtime.py)
-    fail stage
-    mkdir -p clients/native/src-tauri/runtime
-    echo '{"files": []}' > clients/native/src-tauri/runtime/runtime-manifest.json
-    ;;
-  verify_runtime.py)
-    case "${runtime}" in *.app/*) fail verify_bundle ;; *) fail verify_staged ;; esac
-    echo '{}' > "${evidence}"
-    ;;
   smoke_bundle.py)
     if [ -n "${FAKE_HANG_SMOKE:-}" ]; then
       interrupt_smoke() {
@@ -140,26 +129,26 @@ case "${script}" in
         sum() { shasum -a 256 "$1" | sed 's/ .*//'; }
         dmg_sum="$(sum "${out}/${dmg}")"
         case " ${FAKE_FAIL:-} " in *" verified_mismatch "*) dmg_sum="$(printf 'x' | shasum -a 256 | sed 's/ .*//')" ;; esac
-        printf '{\n  "finalCopy": {\n    "app": "%s",\n    "dmgSha256": "%s"\n  },\n  "verifiedSha256": {\n    "%s": "%s",\n    "SHA256SUMS": "%s",\n    "runtime-manifest.json": "%s"\n  }\n}\n' \
-          "${extract}/app/mobe.app" "${dmg_sum}" "${dmg}" "$(sum "${out}/${dmg}")" "$(sum "${out}/SHA256SUMS")" "$(sum "${out}/runtime-manifest.json")" > "${evidence}"
+        printf '{\n  "finalCopy": {\n    "app": "%s",\n    "dmgSha256": "%s"\n  },\n  "verifiedSha256": {\n    "%s": "%s",\n    "SHA256SUMS": "%s",\n    "bootstrap-manifest.json": "%s"\n  }\n}\n' \
+          "${extract}/app/mobe.app" "${dmg_sum}" "${dmg}" "$(sum "${out}/${dmg}")" "$(sum "${out}/SHA256SUMS")" "$(sum "${out}/bootstrap-manifest.json")" > "${evidence}"
+        case " ${FAKE_FAIL:-} " in *" build_info_readonly "*) rm -f dist/shell-macos/BUILD-INFO.txt; mkdir dist/shell-macos/BUILD-INFO.txt ;; esac
         if [ -n "${mark}" ]; then mkdir -p "${extract}"; echo "NOT a release: unfinished (fake)" > "${extract}/UNFINISHED.txt"; fi
         mkdir -p "${extract}/app/mobe.app/Contents"
         ;;
       sign)
         printf '{\n  "notary": [\n    {\n      "id": "11111111-2222-3333-4444-555555555555",\n      "label": "app"\n    },\n    {\n      "id": "66666666-7777-8888-9999-000000000000",\n      "label": "dmg"\n    }\n  ]\n}\n' > "${evidence}"
         fail sign
-        mkdir -p "${out}/app/mobe.app/Contents"
+        mkdir -p "${out}/app/mobe.app/Contents/Resources"
+        cp -R "${app%/*}/mobe.app/Contents/Resources/licenses" "${out}/app/mobe.app/Contents/Resources/"
         printf 'signed dmg' > "${out}/mobe_0.0.0_aarch64-signed.dmg"
-        echo '{"files": {"signed": true}}' > "${out}/runtime-manifest.json"
+        bootstrap="${app%/*}/bootstrap-manifest.json"
+        if [ ! -f "${bootstrap}" ]; then bootstrap=dist/shell-macos-work/bootstrap-manifest.json; fi
+        cp "${bootstrap}" "${out}/bootstrap-manifest.json"
         case " ${FAKE_FAIL:-} " in *" signed_build_info "*) ;; *) printf 'mobe desktop bundle, Developer ID signed (not ad hoc), notarized and stapled\nteam id: ABCDE12345\n' > "${out}/BUILD-INFO.txt" ;; esac
-        (cd "${out}" && shasum -a 256 mobe_0.0.0_aarch64-signed.dmg runtime-manifest.json > SHA256SUMS)
+        (cd "${out}" && shasum -a 256 mobe_0.0.0_aarch64-signed.dmg bootstrap-manifest.json > SHA256SUMS)
         if [ -n "${mark}" ]; then echo "NOT a release: unfinished (fake)" > "${out}/UNFINISHED.txt"; fi
         ;;
     esac
-    ;;
-  wheel_source_remote.py)
-    case " ${FAKE_FAIL:-} " in *" build_info_readonly "*) rm -f dist/shell-macos/BUILD-INFO.txt; mkdir dist/shell-macos/BUILD-INFO.txt ;; esac
-    fail public_remote
     ;;
   archives.py)
     fail archives
@@ -191,13 +180,14 @@ case "$1" in
       head) git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m moved ;;
     esac
     bundle=target/release/bundle
-    mkdir -p "${bundle}/macos/mobe.app/Contents/Resources/runtime" "${bundle}/dmg"
-    if [ -f runtime/runtime-manifest.json ]; then cp runtime/runtime-manifest.json "${bundle}/macos/mobe.app/Contents/Resources/runtime/"; fi
+    mkdir -p "${bundle}/macos/mobe.app/Contents/Resources" "${bundle}/dmg"
+    cp -R licenses "${bundle}/macos/mobe.app/Contents/Resources/"
     if [ -z "${FAKE_NO_DMG:-}" ]; then printf 'dmg bytes' > "${bundle}/dmg/mobe_0.0.0_aarch64.dmg"; fi
     ;;
 esac
 """
 FAKE_CODESIGN = FAKE_PRELUDE + r"""
+if [ "$1" = --verify ]; then fail verify_bundle; fi
 fail codesign
 if [ "$1" = -dv ]; then
   echo "Identifier=com.hyprial.mobe" >&2
@@ -210,14 +200,6 @@ case "$1" in
   -m) echo "${FAKE_UNAME_M:-arm64}" ;;
 esac
 """
-FAKE_WHEEL_BUILD = FAKE_PRELUDE + r"""
-fail wheel
-mkdir -p "$1"
-printf 'wheel' > "$1/mobe-0.0.0+gabcdef0-py3-none-macosx_13_0_arm64.whl"
-if [ -n "${FAKE_TWO_WHEELS:-}" ]; then printf 'wheel' > "$1/mobe-0.0.1-py3-none-macosx_13_0_arm64.whl"; fi
-"""
-
-
 def executable(path: Path, body: str) -> Path:
     """Write ``body`` as a bash script at ``path``, executable."""
 
@@ -262,6 +244,9 @@ def tools(root: Path) -> Path:
         assert real is not None, f"{name} is needed to run the package script"
         (bin_dir / name).symlink_to(real)
     _shasum(bin_dir)
+    real_diff = shutil.which("diff")
+    assert real_diff is not None, "diff is needed to run the package script"
+    executable(bin_dir / "diff", FAKE_PRELUDE + f'fail stage\ncase " ${{FAKE_FAIL:-}} " in *" verify_staged "*) case "$*" in *clients/native/src-tauri/licenses*) exit 3 ;; esac ;; esac\nexec {real_diff} "$@"')
     executable(bin_dir / "uname", FAKE_UNAME)
     executable(bin_dir / "sw_vers", 'echo "ProductVersion: 15.0"')
     executable(bin_dir / "uv", FAKE_UV)
@@ -272,7 +257,7 @@ def tools(root: Path) -> Path:
 
 
 def make_repo(root: Path) -> tuple[Path, str]:
-    """A git repository holding a copy of the script (and the signed collection it sources) and a fake wheel build; returns it and its HEAD."""
+    """A git repository with the packaging scripts, real installer bytes and an offline legal fixture."""
 
     repo = root / "repo"
     (repo / "scripts" / "build").mkdir(parents=True)
@@ -280,8 +265,12 @@ def make_repo(root: Path) -> tuple[Path, str]:
     shutil.copy(SCRIPT, repo / "scripts" / "build" / SCRIPT.name)
     (repo / "scripts" / "build" / SIGNED_COLLECT.parent.name).mkdir()
     shutil.copy(SIGNED_COLLECT, repo / "scripts" / "build" / SIGNED_COLLECT.parent.name / SIGNED_COLLECT.name)
-    executable(repo / "scripts" / "build" / "build-wheel.sh", FAKE_WHEEL_BUILD)
-    (repo / ".gitignore").write_text("dist/\nclients/native/src-tauri/target/\nclients/native/src-tauri/runtime/\n", encoding="utf-8")
+    shutil.copyfile(ROOT / "install.sh", repo / "install.sh")
+    legal = repo / "packaging" / "legal" / "dmg"
+    legal.mkdir(parents=True)
+    (legal / "THIRD_PARTY_NOTICES.html").write_text("<p>fake offline notices</p>\n", encoding="utf-8")
+    (legal / "mobe-native.txt").write_text("fake native notice\n", encoding="utf-8")
+    (repo / ".gitignore").write_text("dist/\nclients/native/src-tauri/target/\nclients/native/src-tauri/licenses/\n", encoding="utf-8")
     env = {**os.environ, **GIT_ENV}
     for command in (["init", "-q", "."], ["add", "."], ["commit", "-q", "-m", "init"]):
         subprocess.run(["git", *command], cwd=repo, env=env, check=True, capture_output=True)

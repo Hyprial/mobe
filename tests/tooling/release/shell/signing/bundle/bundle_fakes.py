@@ -12,8 +12,7 @@ The fake appends one JSON line per call to ``<state>/calls.jsonl`` (tool and
 argv). Signing changes bytes the way the real tool does: a signed file gets a
 trailer, a signed directory gets ``Contents/_CodeSignature/CodeResources``;
 ``<state>/signed.json`` remembers how each path was signed so ``codesign -dvv``
-and ``--extract-certificates`` can report it. A signed directory's call also
-records the SHA-256 of its runtime manifest at that moment. The tool gives
+and ``--extract-certificates`` can report it. The tool gives
 its children an environment built from nothing, so the launchers carry the
 state directory themselves and the behaviour knobs live in
 ``<state>/knobs.json`` (``Bench.knob``): ``FAKE_IDENTITIES`` (JSON list of
@@ -45,9 +44,8 @@ carries ``Signature=adhoc``). ``xattr`` only records its call. A signed director
 the digest of its tree (without ``_CodeSignature`` and the stapled ticket),
 so ``codesign --verify`` of any copy of it, the mounted one too, fails once a
 file changed; modes are not part of the seal. ``FAKE_TAMPER`` changes the app
-after its staple (``app-content``: a resource outside the runtime,
-``app-mode``: the mode of a runtime file) or only the dmg's copy
-(``image-content``, ``image-mode``). ``hdiutil attach`` copies what ``create``
+after its staple (``app-content``: a resource outside the executable code);
+the ``image-content`` knob changes only the dmg's copy. ``hdiutil attach`` copies what ``create``
 saw to the mount point and ``detach`` removes it.
 A path signed inside ``<out>.unfinished`` is also known under ``<out>``
 after the final rename (``--verify-only`` checks the finished directory);
@@ -66,9 +64,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-from tests.tooling.release.shell.support import load
-
-stage_runtime = load("stage_runtime")
+from tests.tooling.release.shell.support import ROOT
 
 TEAM = "ABCDE12345"
 PROFILE = "mobe-notary-test"
@@ -84,12 +80,11 @@ MACHO = struct.pack("<I", 0xFEEDFACF) + b"\x0c\x00\x00\x01"
 FAT = struct.pack(">II", 0xCAFEBABE, 2)
 FAT64 = struct.pack(">II", 0xCAFEBABF, 1)
 JAVA_CLASS = struct.pack(">IHH", 0xCAFEBABE, 0, 52)
-RUNTIME_MACHOS = {
-    "bin/python3.12",
-    "lib/libpython3.12.dylib",
-    "lib/python3.12/site-packages/pkg/_ext.cpython-312-darwin.so",
-    "lib/python3.12/site-packages/pkg/deep/deeper/_x.so",
-    "lib/python3.12/site-packages/pkg/noext_binary",
+INNER_MACHOS = {
+    "Contents/Frameworks/libmobe_helper.dylib",
+    "Contents/Library/HelperTools/mobe-helper",
+    "Contents/Resources/deep/deeper/_x.so",
+    "Contents/Resources/noext_binary",
 }
 FAKE_NAMES = ("codesign", "security", "xcrun", "hdiutil", "ditto", "spctl", "xattr", "uname")
 ROOT_CERT = b"fake apple root certificate"
@@ -143,8 +138,6 @@ def tamper(app, how):
     if how.endswith("content"):
         with open(Path(app) / "Contents" / "Resources" / "icon.icns", "ab") as stream:
             stream.write(b"tampered")
-    elif how.endswith("mode"):
-        (Path(app) / "Contents" / "Resources" / "runtime" / "lib" / "python3.12" / "site-packages" / "pkg" / "__init__.py").chmod(0o600)
 
 
 def option(name, default=None):
@@ -169,18 +162,11 @@ def record_of(target):
     return next((value for key, value in model.items() if key.replace(".unfinished/", "/") == target), None)
 
 
-def manifest_sha(target):
-    manifest = Path(target) / "Contents" / "Resources" / "runtime" / "runtime-manifest.json"
-    return hashlib.sha256(manifest.read_bytes()).hexdigest() if manifest.exists() else None
-
-
 def codesign():
     target = ARGS[-1]
     if "--sign" in ARGS:
         identity = option("--sign")
         entry = {"tool": "codesign", "name": "codesign-sign", "argv": ARGS}
-        if Path(target).is_dir():
-            entry["manifest_sha256"] = manifest_sha(target)
         log(entry)
         if failed("codesign-sign"):
             print(target + ": errSecInternalComponent", file=sys.stderr)
@@ -397,13 +383,15 @@ def write(path: Path, data: bytes, mode: int = 0o644) -> None:
     path.chmod(mode)
 
 
-def write_manifest(runtime: Path) -> None:
-    """(Re)write the runtime manifest the way stage_runtime.py does."""
+def write_bootstrap_manifest(root: Path) -> None:
+    """Write the thin-shell provenance for the repository's actual installer bytes."""
 
-    lock = {"python": "3.12.12", "pbsTag": "20261110", "targets": {"aarch64-apple-darwin": {"sha256": "b" * 64}}}
-    facts = {"file": f"mobe-{VERSION}-cp312-abi3-macosx_13_0_arm64.whl", "version": VERSION, "sha256": "c" * 64, "sourceCommit": COMMIT}
-    manifest = stage_runtime.build_manifest(runtime, lock, "aarch64-apple-darwin", facts)
-    write(runtime / stage_runtime.MANIFEST_NAME, (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode())
+    manifest = {
+        "sourceCommit": COMMIT,
+        "track": "stable",
+        "installerSha256": hashlib.sha256((ROOT / "install.sh").read_bytes()).hexdigest(),
+    }
+    write(root / "bootstrap-manifest.json", (json.dumps(manifest, indent=2) + "\n").encode())
 
 
 def make_app(root: Path) -> Path:
@@ -414,19 +402,17 @@ def make_app(root: Path) -> Path:
     write(contents / "Info.plist", plistlib.dumps({"CFBundleExecutable": "mobe-desktop", "CFBundleIdentifier": "com.hyprial.mobe", "CFBundleShortVersionString": VERSION}))
     write(contents / "MacOS" / "mobe-desktop", MACHO + b"main", 0o755)
     write(contents / "Resources" / "icon.icns", b"icns")
+    write(contents / "Resources" / "licenses" / "NOTICE.txt", b"offline shell notices\n")
     (contents / "Resources" / "main-link").symlink_to("../MacOS/mobe-desktop")
-    runtime = contents / "Resources" / "runtime"
-    write(runtime / "bin" / "python3.12", MACHO + b"python", 0o755)
-    write(runtime / "lib" / "libpython3.12.dylib", FAT + b"fat library")
-    site = runtime / "lib" / "python3.12" / "site-packages" / "pkg"
-    write(site / "_ext.cpython-312-darwin.so", MACHO + b"ext")
-    write(site / "deep" / "deeper" / "_x.so", MACHO + b"x")
-    write(site / "noext_binary", MACHO + b"no extension", 0o755)
-    write(site / "__init__.py", b"VALUE = 1\n")
-    write(site / "fake.so", b"a text file named like a library\n")
-    write(site / "Thing.class", JAVA_CLASS + b"java")
-    write_zip(site / "data.zip", {"readme.txt": b"plain text"})
-    write_manifest(runtime)
+    write(contents / "Frameworks" / "libmobe_helper.dylib", FAT + b"fat library")
+    write(contents / "Library" / "HelperTools" / "mobe-helper", MACHO + b"helper", 0o755)
+    write(contents / "Resources" / "deep" / "deeper" / "_x.so", MACHO + b"x")
+    write(contents / "Resources" / "noext_binary", MACHO + b"no extension", 0o755)
+    assets = contents / "Resources" / "pkg"
+    write(assets / "fake.so", b"a text file named like a library\n")
+    write(assets / "Thing.class", JAVA_CLASS + b"java")
+    write_zip(assets / "data.zip", {"readme.txt": b"plain text"})
+    write_bootstrap_manifest(root)
     return app
 
 
@@ -472,6 +458,7 @@ class Bench:
             launcher.write_text(f'#!/bin/sh\nFAKE_TOOL_NAME={name} FAKE_STATE="{self.state}" exec "{sys.executable}" -I "{fake}" "$@"\n', encoding="utf-8")
             launcher.chmod(0o755)
         self.app = make_app(tmp_path / "source")
+        self.bootstrap = self.app.parent / "bootstrap-manifest.json"
         self.out = tmp_path / "release" / "signed"
         self.out.parent.mkdir()
         self.unfinished = self.out.with_name(self.out.name + ".unfinished")
@@ -545,14 +532,13 @@ class Bench:
             (self.state / name).unlink(missing_ok=True)
         self.evidence.unlink(missing_ok=True)
 
-    def install(self, monkeypatch, module, runtime_check=None) -> Bench:
-        """Point ``module`` (sign_bundle) at this bench: tool PATH, HOME, root pin, launch-check stand-in."""
+    def install(self, monkeypatch, module) -> Bench:
+        """Point ``module`` (sign_bundle) at this bench: tool PATH, HOME and root pin."""
 
         for key, value in self.env.items():
             monkeypatch.setenv(key, value)
         monkeypatch.setenv("HOME", str(self.tmp))
         monkeypatch.setattr(module, "APPLE_ROOT_SHA256", hashlib.sha256(ROOT_CERT).hexdigest())
-        monkeypatch.setattr(module, "runtime_check", runtime_check or (lambda runtime, root_parent: (0, "PASS", {})))
         return self
 
     def logged(self, name: str) -> Path:
