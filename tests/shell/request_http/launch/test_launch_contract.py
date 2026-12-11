@@ -10,13 +10,13 @@ import pytest
 
 from mobe import __version__
 from mobe.daemon import daemon_catalog as local_catalog
-from mobe.core.edge.api.request_http import (
+from mobe.gui.request.request_http import (
     RequestHttpConfig,
     RequestHttpServer,
     serve,
 )
-from mobe.core.edge.api.request_http import __main__ as main_module
-from mobe.core.edge.api.request_http.config import Budgets
+from mobe.gui.request.request_http import __main__ as main_module
+from mobe.gui.request.request_http.config import Budgets
 
 OWNER = "native-host-owner"
 ACTOR = f"user:{OWNER}"
@@ -133,7 +133,7 @@ def test_serve_builds_one_server_without_a_host_for_a_operator_config(
 
 
 def test_native_host_key_is_refused_as_unknown(tmp_path: Path) -> None:
-    from mobe.core.edge.api.request_http.config import ConfigFailure, load_config
+    from mobe.gui.request.request_http.config import ConfigFailure, load_config
 
     path = _write_config(tmp_path)
     document = json.loads(path.read_text(encoding="utf-8"))
@@ -206,7 +206,7 @@ def test_bootstrap_subcommand_is_a_usage_error(tmp_path: Path) -> None:
 def test_a_local_bootstrap_principal_is_refused(tmp_path: Path) -> None:
     from dataclasses import replace
 
-    from mobe.core.edge.api.request_http.server import StartupRefusal
+    from mobe.gui.request.request_http.server import StartupRefusal
 
     config = replace(
         _config(tmp_path), principal_kind="local-bootstrap", owner=None, actor=None

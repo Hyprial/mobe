@@ -207,7 +207,7 @@ class Server:
         self.assertEqual(report["status"], "PASS", report)
 
     def test_recognized_lock_apis_pass_bounded_arguments_to_the_file_lock(self) -> None:
-        from mobe.core.edge.api.request_http.config import RuntimeLock
+        from mobe.gui.request.request_http.config import RuntimeLock
         from mobe.identity import IdentityTransactionLock
         from mobe.kernel import ProcessFileLock
 

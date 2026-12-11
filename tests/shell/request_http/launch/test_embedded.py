@@ -18,8 +18,8 @@ from typing import Any
 
 import pytest
 
-from mobe.core.edge.api.request_http import serve
-from mobe.core.edge.api.request_http.server import RequestHttpServer
+from mobe.gui.request.request_http import serve
+from mobe.gui.request.request_http.server import RequestHttpServer
 from tests.shell.request_http.launch.support import (
     ACTOR,
     CALLS,

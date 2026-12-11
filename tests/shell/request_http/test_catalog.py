@@ -10,7 +10,7 @@ from mobe.core.edge.api.request_catalog.daemon.declared import (
     declared_only_names,
 )
 from mobe.daemon import daemon_catalog as local_catalog
-from mobe.core.edge.api.request_http.catalog import (
+from mobe.gui.request.request_http.catalog import (
     CatalogProblem,
     build_view,
     canonical_digest,

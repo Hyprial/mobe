@@ -8,7 +8,7 @@ import stat
 
 import pytest
 
-from mobe.core.edge.api.request_http.config import (
+from mobe.gui.request.request_http.config import (
     ConfigFailure,
     RuntimeLock,
     load_config,

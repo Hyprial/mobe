@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 
 from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost
-from mobe.core.edge.api import request_http
-from mobe.core.edge.api.request_http.__main__ import main as request_http_main
+from mobe.gui.request import request_http
+from mobe.gui.request.request_http.__main__ import main as request_http_main
 from mobe.kernel import harden_private_path
 
 SOURCE = Path(__file__).resolve().parents[4] / "src" / "mobe"

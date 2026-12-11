@@ -53,7 +53,7 @@ def test_rename_is_served_over_http_under_the_agent_write_profile() -> None:
     # Owner decision: agents may rename over HTTP; same profile as
     # agent.create/agent.stop (identity none, never retried).
     from mobe.core.edge.api.request_catalog import daemon_catalog
-    from mobe.core.edge.api.request_http.catalog import build_view
+    from mobe.gui.request.request_http.catalog import build_view
 
     spec = METHOD_REGISTRY.get("agent.rename").spec  # type: ignore[union-attr]
     create = METHOD_REGISTRY.get("agent.create").spec  # type: ignore[union-attr]

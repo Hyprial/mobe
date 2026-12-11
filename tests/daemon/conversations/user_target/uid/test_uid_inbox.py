@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from mobe.core.edge.api.request_http.config import _actor as http_principal_actor
+from mobe.gui.request.request_http.config import _actor as http_principal_actor
 from mobe.core.app.identity.impl.alias_resolver import (
     AliasResolver, PeopleDirectoryAliasSource, StaticAliasSource, VerifiedPeopleBinding,
 )

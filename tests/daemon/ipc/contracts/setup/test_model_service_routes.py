@@ -112,7 +112,7 @@ def test_field_rotation_preserves_saved_connection_and_rejects_bad_key(app, bad_
 
 
 def test_connection_errors_have_http_status():
-    from mobe.core.edge.api.request_http.errors import status_for
+    from mobe.gui.request.request_http.errors import status_for
     from mobe.kernel import ipc_errors
 
     assert status_for(ipc_errors.MODEL_CONFIGURATION_CONFLICT) == 409

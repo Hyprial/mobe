@@ -14,8 +14,8 @@ import pytest
 
 from mobe import __version__
 from mobe.daemon import daemon_catalog as local_catalog
-from mobe.core.edge.api.request_http.config import Budgets, RequestHttpConfig
-from mobe.core.edge.api.request_http.server import RequestHttpServer, StartupRefusal
+from mobe.gui.request.request_http.config import Budgets, RequestHttpConfig
+from mobe.gui.request.request_http.server import RequestHttpServer, StartupRefusal
 
 OWNER = "h01-owner"
 NODE = "h01-node"

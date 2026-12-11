@@ -27,13 +27,13 @@ import pytest
 
 from mobe.daemon import DaemonOwnershipBusy
 from mobe.kernel import canonical_user_uri
-from mobe.core.edge.api.request_http.bootstrap import gui
-from mobe.core.edge.api.request_http.config import (
+from mobe.gui.request.request_http.bootstrap import gui
+from mobe.gui.request.request_http.config import (
     DEFAULT_BUDGETS,
     RequestHttpConfig,
     _budgets,
 )
-from mobe.core.edge.api.request_http.server import StartupRefusal
+from mobe.gui.request.request_http.server import StartupRefusal
 
 OWNER = "loop-owner@example.test"
 
