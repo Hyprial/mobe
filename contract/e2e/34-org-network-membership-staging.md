@@ -34,6 +34,11 @@
   full second round of `30.0 s` margin, because the first sweep after authority restart
   can run before OrgFS finishes syncing the leave record from the online peer `B`).
 - Reachability / held-connection closure probe window: `30.0 s`.
+  - Member-to-member pre-probe window (`B->C` and `C->B` in N2 preconditions): `90.0 s`
+    (`60.0 s` sidecar membership roster refresh period from
+    `sidecar/mobe-tailcat/internal/membership/runtime.go` plus the `30.0 s` probe window,
+    because an existing member learns of a newly joined member on its next roster
+    refresh). All four authority-involving pre-probes (`A↔B`, `A↔C`) keep `30.0 s`.
   - Pre-join unreachability probes poll for a fixed `10.0 s` hold period and require every
     answer to be clean (no exception, unmatched, `receivedCount == 0`).
   - Post-leave unreachability probes require `3` consecutive clean answers within the
@@ -179,6 +184,49 @@ Authority-online leg:
     `temporarily_unavailable`). Any off-allowlist value prints `[redacted]`. Free-text
     fields (`error`, `description`, `message`, `nextSteps`) are never printed; empty or
     non-JSON stdout is reported via `output=empty` or `output=not-json` without raising.
+  - Echo backend setup failures: `expose_and_connect_echo` creates
+    `root/echo-<service>` (`0o700`) before starting `EchoBackend`. If directory creation
+    or backend startup raises `OSError`, the segment fails with
+    `item=<service>.echo-backend code=ECHO_BACKEND_UNAVAILABLE` and
+    `stage=<directory|backend> errno=<NAME>` (`stage=directory` when `mkdir` raised,
+    `stage=backend` when `EchoBackend(...)` raised; `errno` comes from `errno.errorcode`,
+    prints `none` when `error.errno` is `None`, or `[redacted]` for any other unknown or
+    invalid value). No filesystem path is ever printed in the error message, `RESULT`
+    line, or evidence.
+  - Unexpected exception diagnostics (`code=UNEXPECTED_<ClassName>` and any other
+    exception caught by the N1a, N1b, N2, or top-level `main()` unexpected-error
+    handlers): append single-line space-separated tokens (no spaces inside a token) to
+    the `RESULT` line and store the identical string in that segment's (or top-level)
+    evidence `detail` field, in fixed order `errno=<NAME> role=<role> where=<location>
+    at=<location>` for `OSError` and `where=<location> at=<location>` for non-`OSError`
+    (with `at=` omitted when it is the same traceback entry as `where=` or when no entry
+    is in `contract/e2e/`). Filesystem paths are never printed, logged, or stored:
+    - `errno=<NAME>` (`OSError` only): POSIX errno name from `errno.errorcode` (for
+      example `ENOENT`), `none` when `error.errno` is `None` (for example `TimeoutError`,
+      `URLError`, or `AF_UNIX path too long`), or `[redacted]` for any other unknown or
+      invalid value.
+    - `role=<role>` (`OSError` only): fixed public role token classified from
+      `error.filename` (and `filename2`) against known run locations — `sidecar-binary`
+      (`MOBE_TAILCAT_BINARY`), `labrelay-binary` (`MOBE_TAILCAT_LABRELAY`),
+      `mobe-binary` (executable under test), `evidence-dir` (at or under
+      `MOBE_E2E_ARTIFACTS`), and under the run's temporary root: `daemon-socket`
+      (`<daemon>/state/daemon.sock`), `sidecar-address`
+      (`<daemon>/home/state/tailcat/address`), `membership-store`
+      (`<daemon>/home/tailnet/membership.json`), `node-id` (`<daemon>/home/node-id`),
+      `echo-socket` (`echo-*/echo-bridge.sock`), `probe-context`
+      (`<daemon>/probe-context-*.md`), `daemon-home` (other paths under
+      `<daemon>/home`), `daemon-state` (other paths under `<daemon>/state`), `run-root`
+      (other paths under the run temporary root); `none` when no filename is present;
+      `other` outside all known locations.
+    - `where=<module>.<function>:<line>` and `at=<module>.<function>:<line>`: extracted
+      by walking traceback entries (`tb.tb_lineno`, never `frame.f_lineno`) and keeping
+      entries whose code file is in `contract/e2e/`. `where=` uses the innermost kept
+      entry; `at=` uses the outermost kept entry and is omitted when it is the same entry
+      as `where=`. The name part (`<file stem>.<co_qualname>`) is allowlisted to
+      `[A-Za-z0-9_.<>-]` up to 96 characters and `<line>` must be an integer in
+      `1..999999` (decimal); if either check fails, the whole token value prints
+      `[redacted]`. Exceptions with no `contract/e2e/` entry print
+      `where=outside-runner` and omit `at=`.
 - Probe limits and positive controls:
   - `rosterPresent`, `memberReady`, and `registeredPeerAdmitted` are derived from
     `daemon.status` and the isolated home's persisted roster (`tailnet/membership.json`),
@@ -188,12 +236,18 @@ Authority-online leg:
   - Positive controls verify that the same inspectors read true/active/present in the same
     run: after join in N1b (on `A` and `B`) and in N2 preconditions (on `C`),
     `inspect_local_membership_state` must return `tailnetCount == 1`, `rosterPresent`,
-    `memberReady`, `registeredPeerAdmitted` all `true`, and `assignedSlotCount >= 1`
-    (otherwise `BLOCKED item=probe-control.<field>`); before each leave,
-    `read_authority_member_state` must read `active` on `A` (otherwise `BLOCKED
-    item=probe-control.authority-member-state`); and after `C`'s offline-authority leave
-    while `A` is still stopped, `orgfs.read` on online member `B` must observe
-    `directory/leaves/<C>.json` within the probe window (otherwise `FAIL
+    `memberReady`, and `registeredPeerAdmitted` all `true` (otherwise `BLOCKED
+    item=probe-control.<field>`). Forwarding slot assignment is checked per pair rather
+    than per node because only the dialing side of a pair holds an assigned slot while
+    the accepting side holds none: `assert_pair_slot_control` checks that at least one
+    side of the pair lists the other node's device id in `forwarding.slots.assigned[].peer`
+    (otherwise `BLOCKED item=probe-control.pairSlot`, returning only derived
+    `pairSlotAssigned` and `dialingSides` with no device ids), recorded under evidence
+    keys `probeControlPairAB` (N1b), `probeControlPairAC` (N2), and `probeControlPairBC`
+    (N2). Before each leave, `read_authority_member_state` must read `active` on `A`
+    (otherwise `BLOCKED item=probe-control.authority-member-state`); and after `C`'s
+    offline-authority leave while `A` is still stopped, `orgfs.read` on online member `B`
+    must observe `directory/leaves/<C>.json` within the probe window (otherwise `FAIL
     code=LEAVE_RECORD_NOT_PUBLISHED`).
 - Teardown and residual state on the staging identity service:
   - Teardown stops only processes started by the runner, deletes the disposable local

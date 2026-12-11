@@ -7,12 +7,22 @@
 #   so each file stays well under the 1000-line structural limit.
 # - Uses the exact sweep period constant 30.0 s cited from
 #   src/mobe/core/app/application/netendpoints/forwarding.py
-#   (_ORG_LEAVE_INTERVAL_SECONDS) without importing product internals.
+#   (_ORG_LEAVE_INTERVAL_SECONDS) without importing product internals, and
+#   pins MEMBER_ROSTER_REFRESH_SECONDS = 60.0 to match the sidecar membership
+#   refresh ticker in sidecar/mobe-tailcat/internal/membership/runtime.go
+#   (verified by test) so member-to-member pre-probes wait 90.0 s
+#   (MEMBER_ROSTER_REFRESH_SECONDS + PROBE_WINDOW_SECONDS).
 # - orgfs.read declares "unknown-doc" as its sole document-not-found error
 #   code in ORGFS_ERROR_CODES
 #   (src/mobe/core/edge/adapters/storage/replicated_spaces/api.py, exposed via
 #   daemon_catalog()); leave_record_present treats only "unknown-doc" as
 #   absent and lets every other RequestPortError propagate as a probe error.
+# - expose_and_connect_echo creates root/echo-<service_name> with mode 0o700
+#   before constructing EchoBackend (whose Unix socket binds inside that
+#   directory), and converts any directory or backend startup OSError into a
+#   secret-free ScenarioFailure (code=ECHO_BACKEND_UNAVAILABLE,
+#   stage=<directory|backend> errno=<NAME|none|[redacted]>) without ever
+#   including filesystem paths.
 """Daemon operations, reachability probes, and leave/sweep helpers for E2E-034."""
 
 from __future__ import annotations
@@ -39,6 +49,7 @@ from _org_network_membership_auth import (  # noqa: E402
     inspect_local_membership_state,
     read_authority_member_state,
 )
+from _org_network_membership_unexpected import sanitize_errno  # noqa: E402
 from _service_grant_fixture import (  # noqa: E402
     EchoBackend,
     free_port_from_endpoint,
@@ -49,6 +60,8 @@ AUTHORITY_SWEEP_PERIOD_SECONDS = 30.0
 SWEEP_WINDOW_SECONDS = 60.0
 ADDRESS_WAIT_SECONDS = 45.0
 PROBE_WINDOW_SECONDS = 30.0
+MEMBER_ROSTER_REFRESH_SECONDS = 60.0
+MEMBER_PROBE_WINDOW_SECONDS = MEMBER_ROSTER_REFRESH_SECONDS + PROBE_WINDOW_SECONDS
 PREJOIN_UNREACHABLE_HOLD_SECONDS = 10.0
 POSTLEAVE_CONSECUTIVE_CLEAN_REQUIRED = 3
 REQUEST_JOIN_WINDOW_SECONDS = 90.0
@@ -622,7 +635,27 @@ def expose_and_connect_echo(
 ) -> tuple[EchoBackend, int, int]:
     """Expose a loopback EchoBackend on server_daemon and connect client_daemon."""
 
-    backend = EchoBackend(root / f"echo-{service_name}")
+    backend_dir = root / f"echo-{service_name}"
+    try:
+        backend_dir.mkdir(mode=0o700, exist_ok=True)
+    except OSError as error:
+        raise ScenarioFailure(
+            "echo backend unavailable",
+            step=step,
+            item=f"{service_name}.echo-backend",
+            code="ECHO_BACKEND_UNAVAILABLE",
+            detail=f"stage=directory errno={sanitize_errno(error.errno)}",
+        ) from None
+    try:
+        backend = EchoBackend(backend_dir)
+    except OSError as error:
+        raise ScenarioFailure(
+            "echo backend unavailable",
+            step=step,
+            item=f"{service_name}.echo-backend",
+            code="ECHO_BACKEND_UNAVAILABLE",
+            detail=f"stage=backend errno={sanitize_errno(error.errno)}",
+        ) from None
     remote_port = free_port_from_endpoint(free_tcp_endpoint())
     try:
         exposed = daemon_request(
@@ -648,8 +681,8 @@ def expose_and_connect_echo(
             {
                 "org": org,
                 "port": remote_port,
-                "target": f"{client_identity.owner}/{client_identity.device_id}",
-                "serviceName": service_name,
+                "device": f"{client_identity.owner}/{client_identity.device_id}",
+                "name": service_name,
                 "protocol": "tcp",
             },
             timeout=20.0,
