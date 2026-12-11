@@ -3,6 +3,12 @@
 #   records memberAddedAt from the requester's current member row.  When the
 #   member table cannot be read the field is omitted rather than failing the
 #   leave; the owner's sweep then treats the request as stale.
+# - 2026-12-11, org-network-membership slice 4 (section 3.2): when the
+#   authority sweep invokes ``_removal(..., process_leave=True)`` for a root
+#   org, the admitted OrgFS leave record confirms the removal directly with
+#   ``reason='self-leave'`` and ``document_confirmed=True``.  Unfinished
+#   ``self-leave`` journals are discovered via ``_pending_self_leave_owners``
+#   so the next sweep finishes any interrupted revoke without new queues.
 """Org lifecycle operations over the sidecar's explicit membership API."""
 from __future__ import annotations
 
@@ -270,6 +276,11 @@ class TailnetLifecycle:
         except OrgFsError:
             return None
 
+    def _pending_self_leave_owners(self, tailnet_id):
+        journal = RemovalJournal(self._home, self._tailnet_raw_call,
+                                 local_device=self._node_id, operator=self._owner)
+        return journal.pending_self_leaves(tailnet_id)
+
     def _removal(self, org, user, *, confirmed=False,
                  operation_id=None, device_ids=None, process_leave=False, project_devices=None):
         from ..create.sub_org import effective_tailnet_id, sub_org_binding, sub_org_removal
@@ -316,6 +327,11 @@ class TailnetLifecycle:
             project_devices(space.space_id, receipt)
 
         try:
+            if process_leave:
+                return journal.remove(tailnet_id, user, confirmed=True, document_confirmed=True,
+                                      upper=upper, reason='self-leave',
+                                      can_replay_upper=can_replay_upper, member_seat=member_seat,
+                                      target=target)
             return journal.remove(tailnet_id, user, confirmed=confirmed, upper=upper,
                                   reason='operator-removal',
                                   operation_id=operation_id, device_ids=device_ids,

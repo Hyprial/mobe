@@ -201,8 +201,9 @@ turn, using the existing `orgfs-pending` journal for resume:
 3. When this is an owned root org with no other joined org on this device
    referencing its Tailnet, remove the departed Tailnet's candidates from the
    Zenoh connect set and force the shared Zenoh session to rebuild with only
-   remaining eligible endpoints, or close the shared session when none remain.
-   Ordinary reconcile on pure shrink retains its no-rebuild behaviour.
+   remaining eligible endpoints (or an empty connect set when none remain,
+   keeping local services running). Ordinary reconcile on pure shrink retains
+   its no-rebuild behaviour.
 4. Call local `tailnet-forget` with `left: true` and clear local redemption
    state. A missing sidecar membership (`MEMBERSHIP_NOT_INITIALIZED`) is
    treated as already completed so interrupted confirmations resume cleanly.
@@ -274,3 +275,18 @@ and invited again (a re-invite writes a new `addedAt`). The field is
 self-reported like the rest of the record; it guards against stale requests,
 not against a forging node. Requests written before this field existed are
 therefore never fulfilled automatically.
+
+On the authority device, the owner/admin sweep completes an admitted root-org
+leave record directly through the existing `RemovalJournal` in
+`orgfs -> zenoh -> tailnet` order with reason `self-leave`: the document itself
+is the confirmation, so OrgFS removes the member's directory and ACL rows and
+removes the leave record from view, the Zenoh marker is recorded, and
+`member-revoke` revokes the leaver's active devices. If the authority was
+offline when the member left, the leave record stays in OrgFS and is completed
+at the first sweep after the authority comes online. If a sweep is interrupted
+after the OrgFS step, the next sweep resumes and finishes the revoke from the
+persisted `RemovalJournal` entry without a new queue or timer. Leftover
+unconfirmed `pending-confirmation` previews do not deadlock completion, and
+`SELF_REVOKE_REFUSED` / `LAST_AUTHORITY_REFUSED` remain enforced so the
+authority never revokes its own device through a leave sweep. Admitted sub-org
+leave records stay upper-only (`tailnetUnchanged: true`, no `member-revoke`).
