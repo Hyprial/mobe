@@ -39,7 +39,7 @@ def _append_event(path: Path) -> str:
     )
 
 
-def _thin_app(tmp_path: Path, mode: str) -> ThinFixture:
+def _thin_app(tmp_path: Path, mode: str, *, fresh_success: bool = False) -> ThinFixture:
     log = tmp_path / "thin-calls.jsonl"
     built = fakes.runtime(tmp_path / "thin-tool-stage", mode, consume_after=0.3)
     tool_dir = tmp_path / "uv-tools"
@@ -92,6 +92,18 @@ def _thin_app(tmp_path: Path, mode: str) -> ThinFixture:
         "    tool_dir = os.environ.get('UV_TOOL_DIR') or str(Path(os.environ['XDG_DATA_HOME']) / 'uv' / 'tools') if os.environ.get('UV_TOOL_DIR') or os.environ.get('XDG_DATA_HOME') else str(Path(os.environ['HOME']) / '.local' / 'share' / 'uv' / 'tools')\n"
         "interpreter = Path(tool_dir) / 'mobe' / 'bin' / 'python'\n"
     )
+    if fresh_success:
+        resolve = resolve.replace(
+            "if not receipt_path.is_file():\n"
+            "    app_event('install', outcome='failed')\n"
+            "    print('Installing mobe failed: first install needs the download channel, uv bootstrap, Python and PyPI dependencies; see bootstrap.log and reopen to retry.', file=sys.stderr)\n"
+            "    raise SystemExit(1)\n",
+            "if not receipt_path.is_file():\n"
+            "    app_event('install', outcome='installed')\n"
+            "    receipt_path.write_text(json.dumps({'schema': 1, 'install': {'tool_dir': "
+            + repr(str(tool_dir))
+            + "}}) + '\\n', encoding='utf-8')\n",
+        )
     app_code = fakes.APP.replace(
         "import os, signal, subprocess, sys\n",
         "import json, os, signal, subprocess, sys\n",
@@ -140,9 +152,10 @@ def _prepare_thin(
     receipt: bool = True,
     legacy: bool = False,
     init: dict[str, Any] | None = None,
+    fresh_success: bool = False,
 ) -> ThinFixture:
     smoke = load("smoke_bundle")
-    fixture = _thin_app(tmp_path, mode)
+    fixture = _thin_app(tmp_path, mode, fresh_success=fresh_success)
     real_environment = smoke.verify.isolated_environment
     init_result = init or {"exit": 0, "payload": {"ok": True, "service": {"ok": True}}}
 
@@ -338,6 +351,23 @@ def test_exit_zero_service_not_ready_retries_init_on_the_same_home_without_reins
         assert len({(row["interpreter"], row["home"]) for row in calls if row["event"] == "cli"}) == 1
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def test_fresh_install_success_refreshes_the_receipt_interpreter_before_daemon_stop(tmp_path: Path, parent: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fixture = _prepare_thin(monkeypatch, tmp_path, "daemon", app_home=True, state=None, receipt=False, fresh_success=True)
+    code, line, evidence = _run_thin(fixture, parent, stop="sigterm", app_home=True, keep=True)
+    try:
+        assert (code, line) == (0, "PASS"), (evidence, (Path(evidence["kept"]) / "app.log").read_text(encoding="utf-8"))
+        assert evidence["daemonStop"]["graceful"] is True
+        assert not fakes.alive(evidence["daemonPid"])
+        assert evidence["daemonStop"]["fallbackKilled"] == [] and evidence["leftAtExit"] == []
+        assert [row["outcome"] for row in _events(fixture.log) if row["event"] == "install"] == ["installed"]
+        assert len(_calls(fixture.log, "init")) == 1 and len(_calls(fixture.log, "gui")) == 1
+        calls = _calls(fixture.log)
+        assert calls and {row["interpreter"] for row in calls} == {str(fixture.interpreter)}
+    finally:
+        if "kept" in evidence:
+            shutil.rmtree(Path(evidence["kept"]), ignore_errors=True)
 
 
 def test_fresh_install_failure_has_retry_ux_without_contacting_public_tools(tmp_path: Path, parent: Path, monkeypatch: pytest.MonkeyPatch) -> None:

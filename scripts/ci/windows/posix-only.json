@@ -32,7 +32,7 @@
       "path": "tests/tooling/release/shell/daemon/test_smoke_daemon.py",
       "kind": "file",
       "needs": ["macos-bundle"],
-      "evidence": "tests/tooling/release/shell/daemon/test_smoke_daemon.py:144 loads smoke_bundle; tests/tooling/release/shell/support.py:25 executes modules loaded this way, whose module-level line packaging/clients/smoke_bundle.py:130 reads signal.SIGHUP, which does not exist on Windows; the fixture parent in tests/tooling/release/shell/daemon/conftest.py:18 creates its root under /tmp"
+      "evidence": "tests/tooling/release/shell/daemon/test_smoke_daemon.py:157 loads smoke_bundle; tests/tooling/release/shell/support.py:25 executes modules loaded this way, whose module-level line packaging/clients/smoke_bundle.py:130 reads signal.SIGHUP, which does not exist on Windows; the fixture parent in tests/tooling/release/shell/daemon/conftest.py:18 creates its root under /tmp"
     },
     {
       "path": "tests/tooling/release/shell/daemon/test_smoke_interrupt.py",

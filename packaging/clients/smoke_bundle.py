@@ -284,6 +284,8 @@ def _drive(app: Path, steps: list[Step], evidence: dict[str, Any], held: _Held, 
     steps.append(Step("launch", "PASS" if home_ok else "FAIL", f"appeared after {appeared:.2f} s under <root>/{state.relative_to(root)} (home <root>/{expected_home.relative_to(root)}), consumed {consumed:.2f} s later; CLI children {len(cli)}; unused isolated dirs empty {unused_empty}"))
     if not home_ok:
         return
+    held.interpreter = _installed_interpreter(env)
+    interpreter = held.interpreter
     sockets = subprocess.run(["find", str(root), "-type", "s"], capture_output=True, text=True, check=False).stdout.split()
     evidence["sockets"] = [{"path": path.replace(str(root), "<root>"), "bytes": len(os.fsencode(path)), "bytesUnderRoot": len(os.fsencode(path)) - len(os.fsencode(str(root)))} for path in sockets]
     if second_start:
@@ -316,6 +318,8 @@ def _drive(app: Path, steps: list[Step], evidence: dict[str, Any], held: _Held, 
         if not problem and len(restart_cli) != 1:
             problem = f"the restarted app has {len(restart_cli)} CLI children, expected 1"
         if not problem:
+            held.interpreter = _installed_interpreter(env)
+            interpreter = held.interpreter
             problem, _ = _one_daemon(verify.home_daemons(root, state, interpreter), daemon_pid)
         steps.append(Step("restart", "FAIL" if problem else "PASS", problem or f"restarted app {restarted.pid} (launch.url appeared after {appeared:.2f} s, consumed {consumed:.2f} s later) is attached to the same daemon {daemon_pid}, still the only one"))
         if problem:
