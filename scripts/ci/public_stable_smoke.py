@@ -48,7 +48,8 @@ def check_install(root: Path, version: str, wheel: Path | None, channel: str) ->
         for subcommand in (["daemon", "upgrade"], ["daemon", "upgrade", "run"]):
             result = json.loads(subprocess.check_output([exe, *subcommand, "--json"], env=env, cwd=root))
             if (result.get("ok") is not True or result.get("skipped") is not True
-                    or result.get("upgraded") is not False or result.get("skipReason") != "uv tool upgrade mobe"):
+                    or result.get("upgraded") is not False or result.get("installKind") != "developer-index"
+                    or "uv tool upgrade mobe" not in str(result.get("skipReason"))):
                 raise ValueError(f"unexpected package index upgrade response from {' '.join(subcommand)}")
     elif channel == "r2":
         install = json.loads(receipt.read_text(encoding="utf-8-sig"))["install"]
