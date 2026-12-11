@@ -349,7 +349,12 @@ def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str) -> d
     bodies = {name: _asset_bytes(assets[name], f"source asset {name}") for name in sorted(expected)}
     combined = _json_bytes(bodies["clients-manifest.json"], "clients-manifest.json")
     platform = _json_bytes(bodies["manifest-macos-arm64.json"], "manifest-macos-arm64.json")
-    for key, value in (("sourceCommit", source_sha), ("track", "stable"), ("version", version)):
+    combined_source = combined.get("sourceCommit")
+    if combined_source != source_sha:
+        raise PublishError(f"combined manifest sourceCommit is {combined_source!r}, expected {source_sha!r}")
+    if platform.get("sourceCommit") != combined_source:
+        raise PublishError("platform manifest sourceCommit disagrees with the combined manifest")
+    for key, value in (("track", "stable"), ("version", version)):
         if combined.get(key) != value:
             raise PublishError(f"combined manifest {key} is {combined.get(key)!r}, expected {value!r}")
         if platform.get(key) != value:

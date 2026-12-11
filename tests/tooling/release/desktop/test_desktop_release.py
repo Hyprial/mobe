@@ -571,6 +571,16 @@ def test_publish_requires_exactly_the_four_prerelease_assets(hub, mutation) -> N
     assert_no_writes(github)
 
 
+def test_publish_rejects_a_self_consistent_bundle_for_another_source_commit(hub) -> None:
+    module, github, _tracks, _files, _state = hub
+    github.combined["sourceCommit"] = "b" * 40
+    github.platform["sourceCommit"] = "b" * 40
+    github.refresh_source()
+    with pytest.raises(module.PublishError, match="combined manifest sourceCommit"):
+        module.publish(TAG, SHA, github.next_id)
+    assert_no_writes(github)
+
+
 @pytest.mark.parametrize(
     ("path", "value"),
     [
