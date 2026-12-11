@@ -320,3 +320,40 @@ def test_an_answer_never_pairs_a_pending_view_with_a_stopped_stage():
                 operation["state"] == "pending"
                 and operation["completion"]["stage"] == "stopped"
             )
+
+
+def test_short_host_name_device_id_completes_and_validates_against_catalog(open_driven):
+    from jsonschema import Draft202012Validator
+
+    from mobe.core.edge.api.request_catalog.onboarding.schemas import AUTH_GET_RESULT
+    from mobe.identity import DeviceRecord, write_device_record
+
+    class ShortNodeIdDevice:
+        def ensure(self, *, home, owner):
+            device = DeviceRecord(
+                "mbp",
+                owner,
+                "nodekey:test-server",
+                "nodekey:test-client",
+                key_generation=1,
+            )
+            write_device_record(home, device)
+            return device
+
+    identity = PendingIdentity()
+    running = open_driven(identity=identity, provisioner=ShortNodeIdDevice())
+    begun = begin_serving(running)
+    parked = _wait(running, begun)
+    wait_parked(running)
+
+    identity.release()
+    assert running.wait() == "promote"
+    running.host.dispatcher.first_login.promoted(complete=lambda: None)
+    answer = parked.wait(5)
+
+    Draft202012Validator(AUTH_GET_RESULT).validate(answer)
+    operation = answer["operation"]
+    assert operation["state"] == "authenticated"
+    assert operation["completion"]["stage"] == "serving"
+    assert operation["completion"]["device"]["ready"] is True
+    assert operation["completion"]["device"]["deviceId"] == "mbp"

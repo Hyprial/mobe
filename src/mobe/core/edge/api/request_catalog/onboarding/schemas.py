@@ -23,6 +23,11 @@ contract-diff tool calls the in-place change to the ``oneOf`` variant BREAKING
 reshaping the schema around it.  ``waitSeconds`` is honoured only on the daemon's
 own wire: it is ``x-mobe-http-forbidden``, so the HTTP projection (and the GUI
 forwarding host, which holds its own lock while it forwards) cannot send it.
+
+Decision (device id length, 2026-12-11): ``DEVICE_ID`` uses ``minLength: 1`` with
+the same ``maxLength`` (200) and ``pattern``.  The device id equals the node id
+in ``<home>/node-id``, which existing installs wrote from host names that can be
+shorter than 8 characters.
 """
 
 from __future__ import annotations
@@ -172,7 +177,7 @@ USERNAME = {
 }
 DEVICE_ID = {
     "type": "string",
-    "minLength": 8,
+    "minLength": 1,
     "maxLength": 200,
     "pattern": r"^[A-Za-z0-9][A-Za-z0-9._:-]*$",
 }

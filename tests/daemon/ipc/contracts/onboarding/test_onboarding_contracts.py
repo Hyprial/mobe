@@ -578,3 +578,58 @@ def test_existing_declarations_without_the_optional_field_are_unchanged() -> Non
 def test_phase_caller_rejects_empty_unknown_old_or_duplicate_pairs(pairs) -> None:
     with pytest.raises(MethodSpecError):
         PhaseCallerSpec(pairs=pairs)
+
+
+@pytest.mark.parametrize("device_id", ["a", "mbp", "p-a", "d.0123456789abcdef0123456789abcdef"])
+def test_device_id_schema_accepts_short_host_name_ids(device_id: str) -> None:
+    from mobe.core.edge.api.request_catalog.onboarding.schemas import (
+        AUTH_GET_RESULT,
+        DEVICE_ID,
+        DEVICE_RESULT,
+    )
+
+    assert DEVICE_ID["minLength"] == 1
+    assert Draft202012Validator(DEVICE_ID).is_valid(device_id)
+    assert not Draft202012Validator(DEVICE_ID).is_valid("")
+    assert not Draft202012Validator(DEVICE_ID).is_valid("-bad")
+    assert Draft202012Validator(DEVICE_RESULT).is_valid(
+        {
+            "ok": True,
+            "operationId": "op-0123456789abcdef",
+            "receiptId": "rcpt-0123456789abcdef",
+            "identityCommitted": True,
+            "deviceReady": True,
+            "deviceId": device_id,
+            "retryable": False,
+        }
+    )
+    assert Draft202012Validator(AUTH_GET_RESULT).is_valid(
+        {
+            "ok": True,
+            "operation": {
+                "operationId": "op-0123456789abcdef",
+                "kind": "login",
+                "state": "authenticated",
+                "owner": "alice",
+                "receiptId": "rcpt-0123456789abcdef",
+                "verification": None,
+                "completion": {
+                    "stage": "serving",
+                    "identity": {
+                        "mode": "oidc",
+                        "issuer": "https://issuer.example.test",
+                        "source": "profile",
+                    },
+                    "device": {
+                        "ready": True,
+                        "deviceId": device_id,
+                        "keyGeneration": 1,
+                        "userKey": {"state": "unbound", "code": "USER_KEY_UNBOUND"},
+                        "error": None,
+                        "retry": None,
+                    },
+                    "failure": None,
+                },
+            },
+        }
+    )
