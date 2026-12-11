@@ -32,9 +32,8 @@ acceptance. As of 2026-12-11:
   recovery, auto-upgrade and cleanup acceptance on a real DMG are **UNMEASURED**;
 - real Developer ID signing/notarization/stapling end-to-end for the thin shell
   is **BLOCKED** for t2bn Gap 4;
-- legal PR #627 is still a dependency. Its generated `packaging/legal/dmg/`
-  tree is not merged into `dev`; real staging needs that merged dependency or
-  an explicitly identified acceptance integration. Packaging does not generate
+- legal PR #627 is merged into `dev`, including its generated
+  `packaging/legal/dmg/` tree and offline verifier. Packaging does not generate
   legal notices and must not silently substitute another tree.
 
 Unit and fake-application smoke passes do not change those verdicts.
