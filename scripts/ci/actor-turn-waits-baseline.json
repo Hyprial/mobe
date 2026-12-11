@@ -125,6 +125,13 @@
     },
     {
       "kind": "callback",
+      "module": "mobe.core.edge.services.forwarding.membership.impl.network",
+      "spelling": "redial",
+      "target": "mobe.core.domain.cells.kinds.org.network.ipc:_build_service.<locals>.request_redial",
+      "reason": "membership.attach 的 redial 形参由 org network 的 _connect_tailnet_peers 传入 OrgNetworkService._request_redial；调用点自 service 移入 membership 公共面后等待仍在 org turn 内（盲区 3，A1 路径）"
+    },
+    {
+      "kind": "callback",
       "module": "mobe.core.edge.adapters.platform.lark.outbound.reactions",
       "spelling": "self.completion",
       "target": "mobe.core.edge.adapters.platform.lark.outbound.reactions:ReactionEffectsRuntime.__init__.<locals>.completion",
