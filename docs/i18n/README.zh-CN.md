@@ -265,6 +265,34 @@ uv run ruff check .
 请不要在公开 issue 中报告安全问题。请通过私有渠道联系 maintainer，只附复现所需的最小、已脱敏证据，
 不要附带真实凭据或生产数据。
 
+## 🙏 致谢
+
+mobe 建立在众多开源 maintainer 与贡献者的工作之上，在此致谢。
+
+- **核心运行时**
+  - [Python](https://www.python.org/)、[JSONSchema](https://github.com/python-jsonschema/jsonschema)、[PyYAML](https://github.com/yaml/pyyaml)、[filelock](https://github.com/tox-dev/filelock) 与 [packaging](https://github.com/pypa/packaging) — 语言运行时、数据校验、配置、进程锁与版本处理。
+  - [Zenoh](https://github.com/eclipse-zenoh/zenoh-python) — 点对点传输与 presence。
+  - [PyCRDT](https://github.com/y-crdt/pycrdt) — OrgFS 的复制文档状态。
+  - [PyCasbin](https://github.com/casbin/pycasbin) — 授权与访问控制。
+  - [cryptography](https://github.com/pyca/cryptography) — 加密密钥与安全消息。
+  - [Model Context Protocol Python SDK](https://github.com/modelcontextprotocol/python-sdk) 与 [TypeSafe SDK](https://github.com/typesafe-ai/typesafe-sdk-python) — 面向 harness 的工具与类型化 AI 能力。
+  - [Typer](https://github.com/fastapi/typer) 与 [Rich](https://github.com/Textualize/rich) — 命令行界面与终端输出。
+- **网络**
+  - [Tailcat](https://github.com/tailscale/tailcat)、[Tailscale](https://github.com/tailscale/tailscale) 与 [WireGuard](https://github.com/tailscale/wireguard-go) — 随包 sidecar 的设备连接与转发。
+  - [HTTPX](https://github.com/encode/httpx) 与 [WebSockets](https://github.com/python-websockets/websockets) — HTTP 与实时通信客户端。
+  - [FastAPI](https://github.com/fastapi/fastapi)、[Uvicorn](https://github.com/Kludex/uvicorn) 与 [httptools](https://github.com/MagicStack/httptools) — HTTP 服务与协议处理。
+  - [Lark OpenAPI SDK](https://github.com/larksuite/oapi-sdk-python) — Lark 平台适配器。
+- **GUI 与桌面端**
+  - [React](https://react.dev/)、[Radix UI](https://github.com/radix-ui/primitives)、[shadcn/ui](https://github.com/shadcn-ui/ui) 与 [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) — 共享网页界面。
+  - [Phosphor Icons](https://github.com/phosphor-icons/react)、[Geist](https://github.com/vercel/geist-font) 与 [Noto Sans SC](https://fontsource.org/) — 界面图标与多语言字体。
+  - [Swagger UI](https://github.com/swagger-api/swagger-ui) — 随包 API 文档查看器。
+  - [Tauri](https://github.com/tauri-apps/tauri) — 原生桌面与移动端 shell。
+  - [PyO3](https://github.com/pyo3/pyo3)、[Ractor](https://github.com/slawlor/ractor) 与 [Tokio](https://github.com/tokio-rs/tokio) — 原生 actor 引擎及其 Python 绑定。
+- **工具与运维**
+  - [hc (herdr-core)](https://github.com/herdrdev/herdr-core) — 交互式 agent 的持久终端。
+  - [magpie](https://github.com/yetone/magpie) — 本地模型网关与 provider 路由。
+  - [uv](https://github.com/astral-sh/uv) 与 [python-build-standalone](https://github.com/astral-sh/python-build-standalone) — Python 安装、包管理与可再分发 CPython 运行时。
+
 ## 📄 许可证
 
 mobe 采用 [Apache License 2.0](../../LICENSE) 授权。Copyright 2026 Hyprial Tech.
