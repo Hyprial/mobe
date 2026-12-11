@@ -274,6 +274,7 @@ def test_verdict_mapping_kp365_fail_and_unmet_prerequisite_blocked(runner: dict[
     kp365_line = format_result_line(kp365)
     assert kp365_line.startswith("RESULT N1a FAIL(KP-365) ")
     assert "MEMBER_CONFLICT" in kp365_line and "KP-365" in kp365_line
+    assert kp365_line.endswith("known=KP-365 not-a-regression exit-code=unaffected revisit=P6")
 
     other = classify_n1a("ORG_REQUESTS_CLOSED")
     assert other.status == "FAIL"
@@ -282,6 +283,8 @@ def test_verdict_mapping_kp365_fail_and_unmet_prerequisite_blocked(runner: dict[
     other_line = format_result_line(other)
     assert other_line.startswith("RESULT N1a FAIL ")
     assert "FAIL(KP-365)" not in other_line
+    assert "exit-code=unaffected" not in other_line
+    assert "revisit=P6" not in other_line
 
     n1b_fail = SegmentVerdict("N1b", "FAIL", step="step3-probe", item="probe-a-to-b", code="PROBE_TIMEOUT")
     n2_blocked = runner["blocked_for_prerequisite"]("N2", "N1b")
@@ -311,15 +314,16 @@ def test_evidence_and_output_redact_all_account_and_secret_sentinels(
             "sentinel-bearer-token-xyz",
             "sentinel-private-key-pem",
         }
+        base_kp365 = runner["classify_n1a_join_error"]("MEMBER_CONFLICT")
         verdicts = [
             SegmentVerdict(
-                "N1a",
-                "FAIL(KP-365)",
-                step="join",
-                item="org.request",
-                code="MEMBER_CONFLICT",
+                base_kp365.segment,
+                base_kp365.status,
+                step=base_kp365.step,
+                item=base_kp365.item,
+                code=base_kp365.code,
                 detail=(
-                    f"accounts[0] {SENTINEL_ACCOUNTS[0]['email']} "
+                    f"{base_kp365.detail} accounts[0] {SENTINEL_ACCOUNTS[0]['email']} "
                     f"{SENTINEL_ACCOUNTS[0]['password']} SENTINEL-OTP-424242"
                 ),
             ),
@@ -360,8 +364,11 @@ def test_evidence_and_output_redact_all_account_and_secret_sentinels(
     result_lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
     assert len(result_lines) == 3
     assert result_lines[0].startswith("RESULT N1a FAIL(KP-365) ")
+    assert "exit-code=unaffected" in result_lines[0] and "revisit=P6" in result_lines[0]
     assert result_lines[1].startswith("RESULT N1b PASS ")
     assert result_lines[2].startswith("RESULT N2 PASS ")
+    for line in result_lines[1:]:
+        assert "exit-code=unaffected" not in line and "revisit=P6" not in line
 
     evidence_files = list(artifacts.glob("e2e-034-evidence-*.json"))
     assert len(evidence_files) == 1

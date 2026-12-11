@@ -125,7 +125,10 @@ Authority-online leg:
   - `N1a`: `PASS` when `uidEqual=true`, `deviceIdDiffers=true`, pre-join probes fail both
     ways, and post-join probes pass both ways. Failing at step 2 join with
     `MEMBER_CONFLICT` before personal tailnet P6 reports `FAIL(KP-365)` (expected, not a
-    regression). Any other failure reports `FAIL` naming step, item, and public code.
+    regression) with `exit-code=unaffected revisit=P6` on its `RESULT` line, meaning this
+    verdict alone does not change the exit code (other segments still can); the rule is
+    revisited at personal tailnet P6. Any other failure reports `FAIL` naming step, item,
+    and public code.
   - `N1b`: `PASS` when pre-join isolation holds and post-join bidirectional probes pass;
     any failure reports `FAIL` naming step, item, and public code.
   - `N2`: `PASS` only when steps 1–7 all pass (including the mandatory offline leg). Any
@@ -133,7 +136,10 @@ Authority-online leg:
     failure before the legs) reports `BLOCKED`, never `PASS` and never skipped.
 - Exit code: `1` if any segment reports unexpected `FAIL`; `3` if any segment reports
   `BLOCKED` (with no unexpected `FAIL`); `0` when all segments `PASS` (or `N1a` reports
-  expected `FAIL(KP-365)` with `N1b` and `N2` both `PASS`).
+  expected `FAIL(KP-365)` with `N1b` and `N2` both `PASS`). The `N1a` `FAIL(KP-365)`
+  `RESULT` line carries `exit-code=unaffected revisit=P6` so log readers can see that this
+  verdict alone does not alter the exit code (other segments still can) and that the rule
+  is revisited at personal tailnet P6.
 - Strict redaction: stdout, stderr, and the filtered evidence JSON contain only derived
   booleans, counts, states, public error codes, and durations — never usernames, emails
   (not even local parts), passwords, one-time codes, invite links, tokens, private keys,
