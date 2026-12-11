@@ -1,0 +1,662 @@
+# Decision record (Slice 5 staging acceptance E2E-034, 2026-12-11):
+# - Holds the reusable daemon IPC, reachability probe (org.fetch neighbors
+#   and fresh-TCP EchoBackend), org.request join, org.leave preview/confirm,
+#   and authority-sweep wait helpers for E2E-034 so each file stays well under
+#   the 1000-line structural limit.
+# - Uses the exact sweep period constant 30.0 s cited from
+#   src/mobe/core/app/application/netendpoints/forwarding.py
+#   (_ORG_LEAVE_INTERVAL_SECONDS) without importing product internals.
+"""Daemon operations, reachability probes, and leave/sweep helpers for E2E-034."""
+
+from __future__ import annotations
+
+import runpy
+import secrets
+import subprocess
+import time
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from _daemon_runner import IsolatedDaemon, free_tcp_endpoint
+from _org_network_membership_auth import (
+    LoggedInIdentity,
+    ScenarioFailure,
+    inspect_local_membership_state,
+    read_authority_member_state,
+)
+from _service_grant_fixture import (
+    EchoBackend,
+    free_port_from_endpoint,
+    probe_echo,
+)
+from mobe.kernel import RequestPortError, daemon_request_once, ipc_errors
+
+AUTHORITY_SWEEP_PERIOD_SECONDS = 30.0
+SWEEP_WINDOW_SECONDS = 60.0
+ADDRESS_WAIT_SECONDS = 45.0
+PROBE_WINDOW_SECONDS = 30.0
+REQUEST_JOIN_WINDOW_SECONDS = 90.0
+SERVICE_WAIT_SECONDS = 60.0
+LEAVE_CONFIRM_TIMEOUT_SECONDS = 60.0
+
+TAILCAT = runpy.run_path(str(Path(__file__).with_name("run-tailcat-org-invite-join.py")))
+
+
+class ScenarioTimeout(ScenarioFailure):
+    """The runner's outer deadline expired."""
+
+
+def elapsed_since(started: float) -> float:
+    return round(max(0.0, time.monotonic() - started), 3)
+
+
+def daemon_request(
+    daemon: IsolatedDaemon,
+    method: str,
+    params: dict[str, Any],
+    *,
+    timeout: float = 20.0,
+) -> dict[str, Any]:
+    result = daemon_request_once(
+        method,
+        params,
+        socket_path=daemon.root / "state" / "daemon.sock",
+        timeout=timeout,
+    )
+    if not isinstance(result, dict):
+        raise ScenarioFailure(
+            f"{method} returned non-object",
+            step="ipc",
+            item=method,
+            code="INVALID_RESPONSE",
+        )
+    return result
+
+
+def wait_until(
+    description: str,
+    probe: Callable[[], Any],
+    accept: Callable[[Any], bool],
+    *,
+    timeout: float,
+    step: str,
+    item: str,
+    code: str = "TIMEOUT",
+) -> Any:
+    deadline = time.monotonic() + timeout
+    last_value: Any = None
+    while time.monotonic() < deadline:
+        try:
+            last_value = probe()
+        except ScenarioTimeout:
+            raise
+        except (
+            RequestPortError,
+            ipc_errors.TransientDaemonError,
+            AssertionError,
+            OSError,
+            subprocess.SubprocessError,
+        ):
+            last_value = None
+        else:
+            if accept(last_value):
+                return last_value
+        time.sleep(0.5)
+    raise ScenarioFailure(f"{description} timed out", step=step, item=item, code=code)
+
+
+def _org_context_markdown(publisher: str, version: int) -> str:
+    return (
+        "# Org context\n\n"
+        "E2E-034 reachability challenge.\n\n"
+        "```yaml\n"
+        "meta:\n"
+        f"  version: {version}\n"
+        "  issued_at: 2026-12-11\n"
+        f"  publisher: {publisher}\n"
+        "lines:\n"
+        "  - {line: probe, owner: probe}\n"
+        "members: []\n"
+        "routing: []\n"
+        "norms:\n"
+        "  autonomy: [x]\n"
+        "  escalation: y\n"
+        "  etiquette: z\n"
+        "residents: []\n"
+        "```\n"
+    )
+
+
+class ProbeCounter:
+    """Monotonic challenge version and random publisher nonce generator."""
+
+    def __init__(self) -> None:
+        self._version = 1
+
+    def next_nonce(self) -> tuple[str, int]:
+        self._version += 1
+        return f"probe-{secrets.token_hex(8)}", self._version
+
+
+def _seed_probe_context(daemon: IsolatedDaemon, publisher: str, version: int) -> None:
+    seed_path = daemon.root / f"probe-context-{version}.md"
+    seed_path.write_text(_org_context_markdown(publisher, version), encoding="utf-8")
+    result = daemon.command("org", "context", "import", str(seed_path), "--force", "--json")
+    if result.get("ok") is not True or result.get("adopted") is not True:
+        raise ScenarioFailure(
+            "failed to adopt org-context challenge",
+            step="probe",
+            item="org.context.import",
+            code="PROBE_SEED_FAILED",
+        )
+
+
+def _fetch_neighbors_once(daemon: IsolatedDaemon, *, timeout_seconds: float = 2.0) -> dict[str, Any]:
+    return daemon_request(
+        daemon,
+        "org.fetch",
+        {"timeoutSeconds": timeout_seconds, "requestMode": "neighbors"},
+        timeout=timeout_seconds + 10.0,
+    )
+
+
+def probe_neighbors_reachable(
+    sender: IsolatedDaemon,
+    receiver: IsolatedDaemon,
+    counter: ProbeCounter,
+    *,
+    timeout: float,
+    step: str,
+    item: str,
+) -> dict[str, Any]:
+    """Prove receiver fetches sender's fresh random org-context challenge over the mesh."""
+
+    publisher, version = counter.next_nonce()
+    _seed_probe_context(sender, publisher, version)
+
+    def _matches(result: Any) -> bool:
+        if not isinstance(result, dict):
+            return False
+        candidates = result.get("candidates")
+        if not isinstance(candidates, list):
+            return False
+        return any(
+            isinstance(cand, dict)
+            and cand.get("source") == sender.node_id
+            and cand.get("publisher") == publisher
+            and cand.get("version") == version
+            for cand in candidates
+        )
+
+    started = time.monotonic()
+    wait_until(
+        f"{item} neighbors probe",
+        lambda: _fetch_neighbors_once(receiver, timeout_seconds=2.0),
+        _matches,
+        timeout=timeout,
+        step=step,
+        item=item,
+        code="PROBE_UNREACHABLE",
+    )
+    return {"reachable": True, "elapsedSeconds": elapsed_since(started)}
+
+
+def probe_neighbors_unreachable(
+    sender: IsolatedDaemon,
+    receiver: IsolatedDaemon,
+    counter: ProbeCounter,
+    *,
+    window_seconds: float,
+    step: str,
+    item: str,
+    require_settled_unreachable: bool = False,
+) -> dict[str, Any]:
+    """Verify sender->receiver org.fetch neighbors returns no matching answer."""
+
+    publisher, version = counter.next_nonce()
+    _seed_probe_context(sender, publisher, version)
+    started = time.monotonic()
+    deadline = started + window_seconds
+
+    def _is_unmatched(result: dict[str, Any]) -> bool:
+        candidates = result.get("candidates")
+        if not isinstance(candidates, list):
+            return True
+        return not any(
+            isinstance(cand, dict)
+            and cand.get("source") == sender.node_id
+            and cand.get("publisher") == publisher
+            for cand in candidates
+        )
+
+    if require_settled_unreachable:
+        while time.monotonic() < deadline:
+            try:
+                result = _fetch_neighbors_once(receiver, timeout_seconds=2.0)
+            except (RequestPortError, ipc_errors.TransientDaemonError, OSError):
+                return {"reachable": False, "elapsedSeconds": elapsed_since(started)}
+            if _is_unmatched(result) and result.get("receivedCount", 0) == 0:
+                return {"reachable": False, "elapsedSeconds": elapsed_since(started)}
+            time.sleep(0.5)
+        raise ScenarioFailure(
+            f"{item} remained reachable after disconnect",
+            step=step,
+            item=item,
+            code="STILL_REACHABLE",
+        )
+
+    result = _fetch_neighbors_once(receiver, timeout_seconds=2.0)
+    if not _is_unmatched(result) or result.get("receivedCount", 0) != 0:
+        raise ScenarioFailure(
+            f"{item} unexpectedly reachable",
+            step=step,
+            item=item,
+            code="UNEXPECTEDLY_REACHABLE",
+        )
+    return {"reachable": False, "elapsedSeconds": elapsed_since(started)}
+
+
+def assert_no_peer_state(
+    daemon: IsolatedDaemon,
+    *,
+    step: str,
+    item: str,
+) -> dict[str, Any]:
+    """Assert org.list empty, unfiltered roster empty, 0 assigned slots, 0 candidates."""
+
+    orgs_result = daemon_request(daemon, "org.list", {})
+    orgs = orgs_result.get("orgs")
+    if not isinstance(orgs, list) or len(orgs) != 0:
+        raise ScenarioFailure(
+            f"{item} org.list is not empty",
+            step=step,
+            item=f"{item}.org.list",
+            code="ORG_LIST_NON_EMPTY",
+        )
+    state = inspect_local_membership_state(daemon.root / "home", daemon.ps())
+    if state["tailnetCount"] != 0 or state["rosterPresent"]:
+        raise ScenarioFailure(
+            f"{item} membership roster is not empty",
+            step=step,
+            item=f"{item}.roster",
+            code="ROSTER_NON_EMPTY",
+        )
+    if state["assignedSlotCount"] != 0 or state["candidateCount"] != 0:
+        raise ScenarioFailure(
+            f"{item} has unexpected assigned slots or candidates",
+            step=step,
+            item=f"{item}.slots",
+            code="SLOTS_NON_EMPTY",
+        )
+    return state
+
+
+def join_via_org_request(
+    joiner: IsolatedDaemon,
+    address: str,
+    *,
+    timeout: float = REQUEST_JOIN_WINDOW_SECONDS,
+) -> tuple[bool, dict[str, Any] | None, str | None]:
+    """Run normal org.request polling until joined or rejected with a public code."""
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            result = daemon_request(joiner, "org.request", {"address": address}, timeout=60.0)
+            return True, result, None
+        except RequestPortError as error:
+            code = error.code or "UNCLASSIFIED"
+            if code in ("REQUEST_PENDING", "RATE_LIMITED"):
+                delay_ms = 2000
+                data = getattr(error, "data", None)
+                if isinstance(data, Mapping) and isinstance(data.get("retryAfterMs"), int):
+                    delay_ms = data["retryAfterMs"]
+                sleep_s = max(0.5, min(10.0, delay_ms / 1000.0))
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False, None, code
+                time.sleep(min(sleep_s, remaining))
+                continue
+            return False, None, code
+        except ipc_errors.TransientDaemonError as error:
+            code = error.code or "TRANSIENT"
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False, None, code
+            time.sleep(min(1.0, remaining))
+    return False, None, "REQUEST_TIMEOUT"
+
+
+def leave_preview_and_confirm(
+    daemon: IsolatedDaemon,
+    org: str,
+    *,
+    step: str,
+    request_fn: Callable[..., dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Execute org.leave preview then confirmed org.leave and validate receipt."""
+
+    call = request_fn or daemon_request
+    try:
+        preview = call(
+            daemon, "org.leave", {"org": org}, timeout=LEAVE_CONFIRM_TIMEOUT_SECONDS,
+        )
+    except RequestPortError as error:
+        raise ScenarioFailure(
+            f"{step} org.leave preview failed",
+            step=step,
+            item="org.leave.preview",
+            code=error.code or "LEAVE_PREVIEW_FAILED",
+        ) from error
+
+    if preview.get("phase") != "pending-confirmation":
+        raise ScenarioFailure(
+            f"{step} org.leave preview did not return pending-confirmation",
+            step=step,
+            item="org.leave.preview.phase",
+            code="LEAVE_PREVIEW_PHASE",
+        )
+    operation_id = preview.get("operationId")
+    device_ids = preview.get("deviceIds")
+    if not isinstance(operation_id, str) or not operation_id or not isinstance(device_ids, list):
+        raise ScenarioFailure(
+            f"{step} org.leave preview missing operationId or deviceIds",
+            step=step,
+            item="org.leave.preview.operationId",
+            code="LEAVE_PREVIEW_INVALID",
+        )
+
+    try:
+        receipt = call(
+            daemon,
+            "org.leave",
+            {
+                "org": org,
+                "confirmed": True,
+                "operationId": operation_id,
+                "deviceIds": device_ids,
+            },
+            timeout=LEAVE_CONFIRM_TIMEOUT_SECONDS,
+        )
+    except RequestPortError as error:
+        raise ScenarioFailure(
+            f"{step} org.leave confirm failed",
+            step=step,
+            item="org.leave.confirm",
+            code=error.code or "LEAVE_CONFIRM_FAILED",
+        ) from error
+
+    if receipt.get("phase") != "complete":
+        raise ScenarioFailure(
+            f"{step} org.leave confirm did not complete",
+            step=step,
+            item="org.leave.confirm.phase",
+            code="LEAVE_INCOMPLETE",
+        )
+    if receipt.get("tailnetUnchanged") is not False:
+        raise ScenarioFailure(
+            f"{step} org.leave returned tailnetUnchanged!=false",
+            step=step,
+            item="tailnetUnchanged",
+            code="TAILNET_UNCHANGED_TRUE",
+        )
+    if not isinstance(receipt.get("operationId"), str) or not receipt["operationId"]:
+        raise ScenarioFailure(
+            f"{step} org.leave missing operationId",
+            step=step,
+            item="operationId",
+            code="MISSING_OPERATION_ID",
+        )
+    return {
+        "phase": "complete",
+        "tailnetUnchanged": False,
+        "hasOperationId": True,
+    }
+
+
+def leave_record_present_on_authority(
+    authority: IsolatedDaemon,
+    space_id: str,
+    member_owner: str,
+) -> bool:
+    """Check via public orgfs.read whether directory/leaves/<owner>.json still exists."""
+
+    path = f"directory/leaves/{member_owner}.json"
+    try:
+        daemon_request(authority, "orgfs.read", {"spaceId": space_id, "path": path}, timeout=10.0)
+        return True
+    except RequestPortError:
+        return False
+
+
+def expose_and_connect_echo(
+    root: Path,
+    server_daemon: IsolatedDaemon,
+    client_daemon: IsolatedDaemon,
+    client_identity: LoggedInIdentity,
+    org: str,
+    service_name: str,
+    *,
+    step: str,
+) -> tuple[EchoBackend, int, int]:
+    """Expose a loopback EchoBackend on server_daemon and connect client_daemon."""
+
+    backend = EchoBackend(root / f"echo-{service_name}")
+    remote_port = free_port_from_endpoint(free_tcp_endpoint())
+    try:
+        exposed = daemon_request(
+            server_daemon,
+            "network.expose",
+            {
+                "port": remote_port,
+                "target": backend.target,
+                "proxyProtocol": "v2",
+            },
+            timeout=20.0,
+        )
+        if not isinstance(exposed.get("exposure"), dict):
+            raise ScenarioFailure(
+                "network.expose returned no exposure",
+                step=step,
+                item="network.expose",
+                code="EXPOSE_FAILED",
+            )
+        daemon_request(
+            server_daemon,
+            "service.grant",
+            {
+                "org": org,
+                "port": remote_port,
+                "target": f"{client_identity.owner}/{client_identity.device_id}",
+                "serviceName": service_name,
+                "protocol": "tcp",
+            },
+            timeout=20.0,
+        )
+        wait_until(
+            f"{service_name} service guide",
+            lambda: daemon_request(client_daemon, "service.guide", {"name": service_name}),
+            lambda res: isinstance(res, dict)
+            and isinstance(res.get("entry"), dict)
+            and res["entry"].get("remotePort") == remote_port,
+            timeout=SERVICE_WAIT_SECONDS,
+            step=step,
+            item=f"{service_name}.guide",
+            code="SERVICE_GUIDE_TIMEOUT",
+        )
+        connected = daemon_request(client_daemon, "service.connect", {"name": service_name}, timeout=20.0)
+        svc = connected.get("service") if isinstance(connected.get("service"), dict) else {}
+        local_port = svc.get("localPort")
+        if not isinstance(local_port, int) or local_port <= 0:
+            raise ScenarioFailure(
+                "service.connect returned no localPort",
+                step=step,
+                item=f"{service_name}.connect",
+                code="SERVICE_CONNECT_FAILED",
+            )
+        challenge = f"e2e-034-{secrets.token_hex(8)}".encode()
+        wait_until(
+            f"{service_name} fresh TCP echo challenge",
+            lambda: probe_echo(local_port, challenge),
+            lambda outcome: outcome == "echo",
+            timeout=PROBE_WINDOW_SECONDS,
+            step=step,
+            item=f"{service_name}.echo",
+            code="TCP_PROBE_FAILED",
+        )
+        return backend, remote_port, local_port
+    except BaseException:
+        backend.close()
+        raise
+
+
+def configure_and_start_daemon(
+    daemon: IsolatedDaemon,
+    identity: LoggedInIdentity,
+    *,
+    listen: str,
+    binary: str,
+    derp: dict[str, Any],
+    issuer: str,
+    protected: set[str],
+) -> None:
+    daemon.env["MOBE_USER_ID"] = identity.user_id
+    TAILCAT["_configure_tailcat"](
+        daemon,
+        owner=identity.owner,
+        listen=listen,
+        binary=binary,
+        derp=derp,
+        loopback_identity=False,
+        staging_issuer=issuer,
+    )
+    daemon.start()
+    address = wait_until(
+        "sidecar address file",
+        lambda: TAILCAT["_read_address"](daemon),
+        lambda value: isinstance(value, str) and bool(value),
+        timeout=ADDRESS_WAIT_SECONDS,
+        step="startup",
+        item="sidecar.address",
+        code="ADDRESS_TIMEOUT",
+    )
+    if isinstance(address, str) and address:
+        protected.add(address)
+
+
+def create_accepting_root_org(
+    authority: IsolatedDaemon,
+    org_name: str,
+    *,
+    protected: set[str],
+    step: str,
+) -> tuple[str, str]:
+    created = authority.command("org", "create", org_name, "--json")
+    if created.get("ok") is not True or created.get("devicePublished") is not True:
+        raise ScenarioFailure(
+            "org create failed", step=step, item="org.create", code="ORG_CREATE_FAILED",
+        )
+    space_id = created.get("spaceId")
+    if not isinstance(space_id, str) or not space_id:
+        raise ScenarioFailure(
+            "org create returned no spaceId", step=step, item="org.create", code="ORG_CREATE_FAILED",
+        )
+    daemon_request(authority, "org.request_policy.set", {"org": org_name, "accept": True}, timeout=30.0)
+    addr_resp = daemon_request(authority, "org.address", {"org": org_name}, timeout=20.0)
+    address = addr_resp.get("address")
+    if not isinstance(address, str) or not address:
+        raise ScenarioFailure(
+            "org.address returned no address", step=step, item="org.address", code="ORG_ADDRESS_FAILED",
+        )
+    protected.add(address)
+    return space_id, address
+
+
+def cleanup_org_on_authority(authority: IsolatedDaemon, org_name: str) -> None:
+    try:
+        if not (authority.root / "state" / "daemon.sock").exists():
+            return
+        try:
+            daemon_request(authority, "org.request_policy.set", {"org": org_name, "accept": False}, timeout=15.0)
+        except Exception:
+            pass
+        preview = daemon_request(authority, "org.delete", {"org": org_name}, timeout=15.0)
+        op_id = preview.get("operationId")
+        if isinstance(op_id, str) and op_id:
+            daemon_request(
+                authority,
+                "org.delete",
+                {"org": org_name, "confirmed": True, "operationId": op_id},
+                timeout=30.0,
+            )
+    except Exception:
+        pass
+
+
+def stop_daemons(daemons: Sequence[IsolatedDaemon]) -> None:
+    for daemon in daemons:
+        try:
+            daemon.stop()
+            daemon.wait_stopped()
+        except Exception:
+            pass
+
+
+def assert_post_restart_detached(
+    daemon: IsolatedDaemon,
+    space_id: str,
+    registered_peer_device_id: str,
+    registered_peer_keys: Sequence[str],
+    *,
+    step: str,
+    item: str,
+) -> dict[str, Any]:
+    state = inspect_local_membership_state(
+        daemon.root / "home",
+        daemon.ps(),
+        space_id=space_id,
+        registered_peer_device_id=registered_peer_device_id,
+        registered_peer_derived_keys=registered_peer_keys,
+    )
+    for field_name in ("rosterPresent", "memberReady", "registeredPeerAdmitted"):
+        if state[field_name] is not False:
+            raise ScenarioFailure(
+                f"{item} {field_name} remained true after restart",
+                step=step,
+                item=f"{item}.{field_name}",
+                code="POST_RESTART_ADMITTED",
+            )
+    return state
+
+
+def wait_authority_revoked_and_leave_deleted(
+    authority: IsolatedDaemon,
+    space_id: str,
+    target_device_id: str,
+    target_owner: str,
+    *,
+    step: str,
+    item: str,
+) -> dict[str, Any]:
+    started = time.monotonic()
+
+    def _probe() -> tuple[str, bool]:
+        state = read_authority_member_state(authority.root / "home", space_id, target_device_id)
+        leave_present = leave_record_present_on_authority(authority, space_id, target_owner)
+        return state, leave_present
+
+    state, leave_present = wait_until(
+        f"{item} authority sweep",
+        _probe,
+        lambda pair: pair[0] == "revoked" and pair[1] is False,
+        timeout=SWEEP_WINDOW_SECONDS,
+        step=step,
+        item=item,
+        code="AUTHORITY_SWEEP_INCOMPLETE",
+    )
+    return {
+        "memberState": state,
+        "leaveRecordPresent": leave_present,
+        "elapsedSeconds": elapsed_since(started),
+    }

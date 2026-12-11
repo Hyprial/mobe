@@ -1,0 +1,138 @@
+# E2E-034: org network membership and leave cutoff staging acceptance (N1a / N1b / N2)
+
+## Preconditions
+
+- [REAL ENV] Dispatched manually via `.github/workflows/staging-org-network-e2e.yml`
+  (`workflow_dispatch`) from `refs/heads/dev` with `environment: staging`.
+  `real_environment_required: true`.
+- Built from the dispatched SHA on a single GitHub-hosted `ubuntu-latest` runner:
+  - `MOBE_TAILCAT_BINARY` — real `mobe-tailcat` sidecar binary (`./cmd/mobe-tailcat`).
+  - `MOBE_TAILCAT_LABRELAY` — real local DERP relay binary (`./cmd/mobe-tailcat-labrelay`).
+- Staging identity configuration injected only on the runner step:
+  - `MOBE_STAGING_ISSUER` and `MOBE_PROD_ISSUER` — canonical HTTPS origins that must
+    differ, and `MOBE_STAGING_ISSUER` must not match the built-in production issuer.
+  - `MOBE_STAGING_ACCOUNTS_JSON` — JSON object whose `origin` equals
+    `MOBE_STAGING_ISSUER` (never `MOBE_PROD_ISSUER`) and whose `accounts` array has at
+    least 3 verified staging accounts matching the `scripts/ci/staging-oidc-e2e.mjs`
+    shape (`U1 = accounts[0]`, `U2 = accounts[1]`, `U3 = accounts[2]`).
+- `MOBE_STAGING_IMAP_JSON` is not read by the runner and not injected by the workflow.
+  If the staging identity service replies `EMAIL_NOT_VERIFIED` or `emailVerified` is not
+  `true`, the affected segment reports `BLOCKED` (`accounts[<i>] email not verified`).
+- Every daemon runs in a fresh isolated `MOBE_HOME` / `HARNESS_STATE_DIR` with
+  `MOBE_PEER_DISCOVERY=0`, `MOBE_ZENOH_GOSSIP=0`, `MOBE_USAGE_DISABLE=1`, no manual
+  `MOBE_ZENOH_CONNECT`, and `MOBE_TAILCAT_DERP` pinned to this run's local labrelay.
+- Missing or invalid startup preconditions emit three `RESULT <segment> BLOCKED ...`
+  lines naming only the missing item (never any credential content) and exit `3`.
+
+## Timing windows and cited constants
+
+- Authority leave-request sweep period: `30.0 s`, cited from
+  `_ORG_LEAVE_INTERVAL_SECONDS = 30.0` in
+  `src/mobe/core/app/application/netendpoints/forwarding.py` (called by
+  `_process_org_leave_requests_throttled` → `process_leave_requests_for_app`).
+- Authority sweep window (N2 steps 3 and 7): `60.0 s` (`30.0 s` sweep period plus one
+  full second round of `30.0 s` margin, because the first sweep after authority restart
+  can run before OrgFS finishes syncing the leave record from the online peer `B`).
+- Reachability / held-connection closure probe window: `30.0 s`.
+- `org.request` polling window: `90.0 s`.
+- Overall runner deadline: `1200 s`.
+
+## Steps
+
+### Segment N1a: same-account dual-device isolation before join and join attempt
+
+1. Log in two fresh isolated homes (`A` and `B`) non-interactively with `accounts[0]`
+   (`POST /api/auth/sign-in/email` → `GET /api/auth/get-session` →
+   `GET /api/auth/device` → `POST /api/auth/device/approve`). Record only the derived
+   comparisons `uidEqual=true` and `deviceIdDiffers=true`.
+2. Start both daemons on the local labrelay. Verify on both: `org.list` is empty,
+   unfiltered sidecar roster is empty, assigned slots = `0`, candidates = `0` (never
+   judged by `ps.zenoh.connect` length, which includes 32 hold-mode sockets). Run
+   bidirectional `org.fetch(requestMode="neighbors")` probes with fresh random
+   `org-context` publisher nonces (`A→B`, `B→A`); both must fail.
+3. `A` creates a root org, enables `org.request_policy.set --accept`, and reads
+   `org.address`. `B` joins via normal `org.request` (no pre-seeded roster or manual
+   seats). Record any rejection's public error code and step.
+4. If `B` joins, run fresh bidirectional `A→B` and `B→A` probes with new random values.
+
+### Segment N1b: two-account isolation before join, normal join, and reachability after join
+
+1. Log in `A` (`accounts[0]`) and `B` (`accounts[1]`) into fresh isolated homes and
+   verify distinct uids and device IDs.
+2. Start both daemons and verify pre-join isolation on both: empty `org.list`, empty
+   unfiltered roster, `0` assigned slots, `0` candidates, and failed `A→B` / `B→A`
+   `org.fetch(requestMode="neighbors")` probes.
+3. `A` creates a root org, enables `org.request_policy.set --accept`, and shares
+   `org.address`. `B` joins via normal `org.request`.
+4. Within the probe window, prove bidirectional reachability using fresh random
+   challenges:
+   - `org.fetch(requestMode="neighbors")` in both directions (`A→B` and `B→A`), proving
+     the exact pre-join probe form succeeds after join;
+   - brand-new per-challenge TCP streams via `network.expose` + `service.grant` +
+     `service.connect` (`EchoBackend`) in both directions, never reusing an old socket.
+
+### Segment N2: leave cutoff and authority revocation (offline leg first, then online leg)
+
+Preconditions (unmet ⇒ `BLOCKED`, never `PASS` or `FAIL`): N1b passed; `A` (`accounts[0]`)
+is root org authority; `B` (`accounts[1]`) and `C` (`accounts[2]`) both joined the same
+root org via `org.request`; bidirectional probes pass for `A↔B`, `A↔C`, and `B↔C`; none
+of `A`, `B`, `C` has any other org referencing this tailnet; `A` is online.
+
+Authority-offline catch-up leg (mandatory; N2 cannot be `PASS` without steps 1–3):
+
+1. Stop `A` while keeping `B` online as the OrgFS peer holding the org space. `C` runs
+   `org.leave` preview and confirms it. Require `phase=complete`,
+   `tailnetUnchanged=false`, and a non-empty `operationId`.
+2. While `A` is still stopped, restart `C`'s daemon. Require on `C`:
+   `rosterPresent=false`, `memberReady=false`, and `registeredPeerAdmitted=false`.
+3. Restart `A`. Once `A` is ready and bidirectional `A↔B` connectivity is re-established,
+   start the `60.0 s` sweep window and require `C` to transition from `active` to
+   `revoked` (`tombstone`) on `A` and `directory/leaves/<C>.json` to be deleted on `A`.
+
+Authority-online leg:
+
+4. With `A` online, re-verify bidirectional `A↔B` probes and open a verified held TCP
+   connection between `A` and `B`. `B` runs `org.leave` preview and confirms it. Require
+   `phase=complete`, `tailnetUnchanged=false`, and a non-empty `operationId`.
+5. Within the probe window: require the held TCP connection to close, a fresh TCP probe
+   to fail, and fresh `A→B` and `B→A` `org.fetch(requestMode="neighbors")` probes to fail.
+6. Restart `B`'s daemon. Require on `B`: `rosterPresent=false`, `memberReady=false`,
+   and `registeredPeerAdmitted=false`.
+7. Within the `60.0 s` sweep window on `A`: require `B` to transition from `active` to
+   `revoked` (`tombstone`) on `A` and `directory/leaves/<B>.json` to be deleted on `A`.
+
+## Assertions
+
+- Exactly one `RESULT <segment> PASS|FAIL|FAIL(KP-365)|BLOCKED ...` line is emitted for
+  each of `N1a`, `N1b`, and `N2`.
+- Verdict rules:
+  - `N1a`: `PASS` when `uidEqual=true`, `deviceIdDiffers=true`, pre-join probes fail both
+    ways, and post-join probes pass both ways. Failing at step 2 join with
+    `MEMBER_CONFLICT` before personal tailnet P6 reports `FAIL(KP-365)` (expected, not a
+    regression). Any other failure reports `FAIL` naming step, item, and public code.
+  - `N1b`: `PASS` when pre-join isolation holds and post-join bidirectional probes pass;
+    any failure reports `FAIL` naming step, item, and public code.
+  - `N2`: `PASS` only when steps 1–7 all pass (including the mandatory offline leg). Any
+    unmet precondition (including N1b not passing, `B`/`C` join failure, or `B↔C` probe
+    failure before the legs) reports `BLOCKED`, never `PASS` and never skipped.
+- Exit code: `1` if any segment reports unexpected `FAIL`; `3` if any segment reports
+  `BLOCKED` (with no unexpected `FAIL`); `0` when all segments `PASS` (or `N1a` reports
+  expected `FAIL(KP-365)` with `N1b` and `N2` both `PASS`).
+- Strict redaction: stdout, stderr, and the filtered evidence JSON contain only derived
+  booleans, counts, states, public error codes, and durations — never usernames, emails
+  (not even local parts), passwords, one-time codes, invite links, tokens, private keys,
+  raw status output, or unfiltered logs.
+- Teardown stops only processes started by the runner and cleans up created root orgs and
+  mailbox policies.
+
+## Not covered
+
+- KP-373 (leaving an org when zero other peers are online so no peer receives the leave
+  broadcast): accepted by design and out of scope for N2.
+- Sub-org or shared-tailnet leave (`tailnetUnchanged=true`) and operator `org.remove`:
+  covered by unit/integration tests, not repeated in this staging scenario.
+- Email verification / IMAP OTP delivery: out of scope; staging accounts must already be
+  email-verified.
+- Cross-host public DERP / multi-machine WAN routing: all daemons share one runner and
+  one local labrelay DERP.
+- Re-joining an org after leaving (`B` and `C` leave once each; neither rejoins).

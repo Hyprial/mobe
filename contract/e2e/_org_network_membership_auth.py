@@ -1,0 +1,785 @@
+# Decision record (Slice 5 staging acceptance E2E-034, 2026-12-11):
+# - Ports the exact issuer exclusion checks, account shape regex
+#   (^tester-[1-5]@[a-z0-9.-]+$), and BetterAuth device approval sequence
+#   (/api/auth/sign-in/email -> /api/auth/get-session -> /api/auth/device ->
+#   /api/auth/device/approve) from scripts/ci/staging-oidc-e2e.mjs into a
+#   pure-stdlib Python helper so the runner needs no Node subprocess and
+#   never diverges on issuer validation.
+# - Never reads or references any IMAP secret (Addendum 1 section 2):
+#   EMAIL_NOT_VERIFIED or emailVerified != True raises PrerequisiteUnavailable
+#   with "accounts[<i>] email not verified", yielding BLOCKED rather than FAIL.
+# - Accounts are addressed strictly by index (0, 1, 2). Error messages, RESULT
+#   lines, and evidence files never contain usernames, emails (not even the
+#   local part), passwords, one-time codes, invite links, tokens, private keys,
+#   raw status output, or unfiltered logs.
+# - Exit code rule: unexpected FAIL -> 1; any BLOCKED without unexpected FAIL
+#   -> 3; all PASS or N1a FAIL(KP-365) with N1b PASS and N2 PASS -> 0, because
+#   N1a failing with MEMBER_CONFLICT before P6 is expected and not a regression.
+"""Preconditions, staging device approval, verdicts, redaction, and state probes for E2E-034."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from tempfile import TemporaryFile
+from threading import Thread
+from typing import Any
+from urllib.parse import urlencode, urlsplit
+
+from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE
+from mobe.daemon import DEFAULT_PROFILE, NetworkProfile, write_profile
+from mobe.identity import DeviceRecord, read_onboarding_identity
+
+TAILCAT_BINARY_ENV = "MOBE_TAILCAT_BINARY"
+LABRELAY_ENV = "MOBE_TAILCAT_LABRELAY"
+STAGING_ISSUER_ENV = "MOBE_STAGING_ISSUER"
+PROD_ISSUER_ENV = "MOBE_PROD_ISSUER"
+STAGING_ACCOUNTS_ENV = "MOBE_STAGING_ACCOUNTS_JSON"
+
+REQUIRED_ACCOUNTS = 3
+LOGIN_TIMEOUT_SECONDS = 180
+HTTP_TIMEOUT_SECONDS = 15.0
+SEGMENT_NAMES = ("N1a", "N1b", "N2")
+
+_EMAIL_RE = re.compile(r"^tester-[1-5]@[a-z0-9.-]+$", re.IGNORECASE)
+_BEARER_OR_INVITE_RE = re.compile(
+    r"(?:mobe://join#[^\s\"']+|Bearer\s+\S+|nodekey:[0-9a-fA-F]{16,}|tc[A-Za-z0-9_-]{16,}|-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----)"
+)
+
+
+class ScenarioFailure(AssertionError):
+    """A scenario failure with structured, secret-free step/item metadata."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        step: str = "execution",
+        item: str = "check",
+        code: str = "FAILED",
+    ) -> None:
+        super().__init__(message)
+        self.step = step
+        self.item = item
+        self.code = code
+
+
+class PrerequisiteUnavailable(RuntimeError):
+    """A missing or invalid staging prerequisite that produces BLOCKED."""
+
+
+@dataclass(frozen=True, slots=True)
+class StagingAccount:
+    """One indexed staging account; never serialized into logs or evidence."""
+
+    index: int
+    email: str
+    password: str
+    username: str = ""
+
+    def secret_literals(self) -> tuple[str, ...]:
+        """Sensitive substrings that must never appear in outputs or artifacts."""
+
+        values: list[str] = [self.email, self.password]
+        local, _, domain = self.email.partition("@")
+        if local:
+            values.append(local)
+        if domain:
+            values.append(domain)
+        if self.username:
+            values.append(self.username)
+        return tuple(item for item in values if item)
+
+
+@dataclass(frozen=True, slots=True)
+class PreconditionConfig:
+    """Validated startup inputs for E2E-034."""
+
+    tailcat_binary: str
+    labrelay_binary: str
+    staging_issuer: str
+    prod_issuer: str
+    accounts: tuple[StagingAccount, ...]
+
+    def secret_literals(self) -> tuple[str, ...]:
+        values: list[str] = []
+        for account in self.accounts:
+            values.extend(account.secret_literals())
+        return tuple(values)
+
+
+@dataclass(frozen=True, slots=True)
+class LoggedInIdentity:
+    """Committed identity adopted after non-interactive staging login."""
+
+    account_index: int
+    owner: str
+    user_id: str
+    device_id: str
+    device: DeviceRecord
+
+    def secret_literals(self) -> tuple[str, ...]:
+        values = [self.owner, self.user_id, self.device_id]
+        if self.device.client_public:
+            values.append(self.device.client_public)
+        if self.device.server_public:
+            values.append(self.device.server_public)
+        return tuple(item for item in values if item)
+
+
+@dataclass(frozen=True, slots=True)
+class SegmentVerdict:
+    """Structured verdict for one segment (N1a, N1b, or N2)."""
+
+    segment: str
+    status: str
+    step: str = ""
+    item: str = ""
+    code: str = ""
+    detail: str = ""
+    elapsed_seconds: float | None = None
+    extra: Mapping[str, Any] = field(default_factory=dict)
+
+
+def _canonical_https_origin(value: object) -> str | None:
+    if not isinstance(value, str) or not value.startswith("https://"):
+        return None
+    parts = urlsplit(value)
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or parts.path not in ("", )
+        or parts.query
+        or parts.fragment
+    ):
+        return None
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    netloc = parts.hostname if port is None else f"{parts.hostname}:{port}"
+    origin = f"https://{netloc}"
+    return origin if origin == value else None
+
+
+def validate_preconditions(environ: Mapping[str, str]) -> PreconditionConfig:
+    """Validate binaries, issuers, and staging accounts; raise PrerequisiteUnavailable."""
+
+    binary = environ.get(TAILCAT_BINARY_ENV, "").strip()
+    if not binary or not Path(binary).is_file():
+        raise PrerequisiteUnavailable(f"missing {TAILCAT_BINARY_ENV}")
+
+    labrelay = environ.get(LABRELAY_ENV, "").strip()
+    if not labrelay or not Path(labrelay).is_file():
+        raise PrerequisiteUnavailable(f"missing {LABRELAY_ENV}")
+
+    staging_raw = environ.get(STAGING_ISSUER_ENV, "").strip()
+    prod_raw = environ.get(PROD_ISSUER_ENV, "").strip()
+    staging_issuer = _canonical_https_origin(staging_raw)
+    prod_issuer = _canonical_https_origin(prod_raw)
+    if staging_issuer is None:
+        raise PrerequisiteUnavailable(f"invalid or missing {STAGING_ISSUER_ENV} issuer")
+    if prod_issuer is None:
+        raise PrerequisiteUnavailable(f"invalid or missing {PROD_ISSUER_ENV} issuer")
+    if staging_issuer == prod_issuer:
+        raise PrerequisiteUnavailable(
+            f"duplicate issuer: {STAGING_ISSUER_ENV} equals {PROD_ISSUER_ENV}"
+        )
+    default_host = (urlsplit(DEFAULT_PROFILE.issuer).hostname or "").rstrip(".")
+    staging_host = (urlsplit(staging_issuer).hostname or "").rstrip(".")
+    if default_host and staging_host == default_host:
+        raise PrerequisiteUnavailable(
+            f"{STAGING_ISSUER_ENV} matches built-in production issuer"
+        )
+
+    raw_accounts = environ.get(STAGING_ACCOUNTS_ENV, "").strip()
+    if not raw_accounts:
+        raise PrerequisiteUnavailable(f"missing {STAGING_ACCOUNTS_ENV}")
+    try:
+        parsed = json.loads(raw_accounts)
+    except ValueError:
+        raise PrerequisiteUnavailable(f"unparseable {STAGING_ACCOUNTS_ENV}") from None
+    if not isinstance(parsed, dict):
+        raise PrerequisiteUnavailable(f"invalid {STAGING_ACCOUNTS_ENV} object")
+
+    origin = parsed.get("origin")
+    if not isinstance(origin, str) or origin != staging_issuer or origin == prod_issuer:
+        raise PrerequisiteUnavailable(
+            f"{STAGING_ACCOUNTS_ENV} origin does not match {STAGING_ISSUER_ENV}"
+        )
+
+    items = parsed.get("accounts")
+    if not isinstance(items, list) or len(items) < REQUIRED_ACCOUNTS:
+        found = len(items) if isinstance(items, list) else 0
+        raise PrerequisiteUnavailable(
+            f"{STAGING_ACCOUNTS_ENV} requires at least {REQUIRED_ACCOUNTS} accounts (found {found})"
+        )
+
+    validated: list[StagingAccount] = []
+    for index in range(REQUIRED_ACCOUNTS):
+        entry = items[index]
+        if not isinstance(entry, dict):
+            raise PrerequisiteUnavailable(f"accounts[{index}] is not an object")
+        email = entry.get("email")
+        password = entry.get("password")
+        username = entry.get("username")
+        if not isinstance(email, str) or _EMAIL_RE.fullmatch(email) is None:
+            raise PrerequisiteUnavailable(f"accounts[{index}] invalid email shape")
+        if not isinstance(password, str) or not password:
+            raise PrerequisiteUnavailable(f"accounts[{index}] missing password")
+        validated.append(
+            StagingAccount(
+                index=index,
+                email=email,
+                password=password,
+                username=username if isinstance(username, str) else "",
+            )
+        )
+
+    return PreconditionConfig(
+        tailcat_binary=binary,
+        labrelay_binary=labrelay,
+        staging_issuer=staging_issuer,
+        prod_issuer=prod_issuer,
+        accounts=tuple(validated),
+    )
+
+
+HttpRequestFn = Callable[
+    ...,
+    tuple[int, dict[str, Any], list[str]],
+]
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
+
+
+def default_http_request(
+    url: str,
+    *,
+    method: str,
+    headers: dict[str, str],
+    body: bytes | None,
+) -> tuple[int, dict[str, Any], list[str]]:
+    """Send one JSON HTTP request without following redirects."""
+
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    try:
+        with opener.open(req, timeout=HTTP_TIMEOUT_SECONDS) as response:
+            status = int(response.status)
+            raw = response.read().decode("utf-8", errors="replace")
+            set_cookies = list(response.headers.get_all("Set-Cookie") or [])
+    except urllib.error.HTTPError as error:
+        status = int(error.code)
+        raw = error.read().decode("utf-8", errors="replace")
+        set_cookies = list(error.headers.get_all("Set-Cookie") or []) if error.headers else []
+    except (OSError, ValueError) as error:
+        raise ScenarioFailure(
+            "staging identity request failed",
+            step="login",
+            item="http",
+            code="IDENTITY_HTTP_ERROR",
+        ) from error
+    try:
+        parsed = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        parsed = {}
+    if not isinstance(parsed, dict):
+        parsed = {}
+    return status, parsed, set_cookies
+
+
+def _parse_set_cookie(cookies: dict[str, str], header_values: Iterable[str]) -> None:
+    for header in header_values:
+        pair = header.split(";", 1)[0].strip()
+        if "=" in pair:
+            name, _, _ = pair.partition("=")
+            if name:
+                cookies[name] = pair
+
+
+def approve_device_code(
+    issuer: str,
+    account: StagingAccount | Mapping[str, Any],
+    user_code: str,
+    *,
+    account_index: int,
+    http_request: HttpRequestFn = default_http_request,
+) -> None:
+    """Approve one OIDC device user code via BetterAuth session endpoints."""
+
+    email = account.email if isinstance(account, StagingAccount) else str(account.get("email", ""))
+    password = account.password if isinstance(account, StagingAccount) else str(account.get("password", ""))
+    cookies: dict[str, str] = {}
+
+    def session_call(path: str, payload: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+        headers: dict[str, str] = {"accept": "application/json", "origin": issuer}
+        if cookies:
+            headers["cookie"] = "; ".join(cookies.values())
+        body: bytes | None = None
+        method = "GET"
+        if payload is not None:
+            method = "POST"
+            headers["content-type"] = "application/json"
+            body = json.dumps(payload).encode("utf-8")
+        status, data, set_cookies = http_request(
+            issuer + path, method=method, headers=headers, body=body,
+        )
+        _parse_set_cookie(cookies, set_cookies)
+        return status, data
+
+    status, sign_in = session_call(
+        "/api/auth/sign-in/email", {"email": email, "password": password},
+    )
+    if sign_in.get("code") == "EMAIL_NOT_VERIFIED":
+        raise PrerequisiteUnavailable(f"accounts[{account_index}] email not verified")
+    if not (200 <= status < 300) or not cookies:
+        raise ScenarioFailure(
+            f"accounts[{account_index}] staging sign-in failed",
+            step="login",
+            item=f"accounts[{account_index}].sign-in",
+            code="STAGING_SIGN_IN_FAILED",
+        )
+
+    sess_status, session = session_call("/api/auth/get-session")
+    user = session.get("user") if isinstance(session.get("user"), dict) else {}
+    if not (200 <= sess_status < 300) or user.get("email") != email:
+        raise ScenarioFailure(
+            f"accounts[{account_index}] staging session mismatch",
+            step="login",
+            item=f"accounts[{account_index}].session",
+            code="STAGING_SESSION_MISMATCH",
+        )
+    if user.get("emailVerified") is not True:
+        raise PrerequisiteUnavailable(f"accounts[{account_index}] email not verified")
+
+    query = urlencode({"user_code": user_code})
+    dev_status, _ = session_call(f"/api/auth/device?{query}")
+    if not (200 <= dev_status < 300):
+        raise ScenarioFailure(
+            f"accounts[{account_index}] device request lookup failed",
+            step="login",
+            item=f"accounts[{account_index}].device-lookup",
+            code="STAGING_DEVICE_NOT_FOUND",
+        )
+
+    app_status, _ = session_call("/api/auth/device/approve", {"userCode": user_code})
+    if not (200 <= app_status < 300):
+        raise ScenarioFailure(
+            f"accounts[{account_index}] device approval failed",
+            step="login",
+            item=f"accounts[{account_index}].device-approve",
+            code="STAGING_DEVICE_APPROVE_FAILED",
+        )
+
+
+def staging_login_account(
+    daemon: Any,
+    profile: NetworkProfile,
+    binary: str,
+    account: StagingAccount,
+    *,
+    checked_result_fn: Callable[[subprocess.CompletedProcess[str], str], dict[str, Any]],
+    approve_fn: Callable[..., None] = approve_device_code,
+    protected: set[str] | None = None,
+) -> LoggedInIdentity:
+    """Run non-interactive mobe login in an isolated home and adopt its identity."""
+
+    home = daemon.root / "home"
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    write_profile(profile, mobe_home=home)
+    daemon.env.pop("MOBE_OWNER", None)
+    daemon.env.pop("MOBE_USER_ID", None)
+    daemon.env.update(
+        HOME=str(daemon.root),
+        XDG_CONFIG_HOME=str(daemon.root / "config"),
+        XDG_CACHE_HOME=str(daemon.root / "cache"),
+        XDG_STATE_HOME=str(daemon.root / "local-state"),
+        MOBE_TAILCAT_BINARY=binary,
+        MOBE_INIT_READY_TIMEOUT="90",
+    )
+    argv = [str(daemon.executable), "login", "--no-open", "--json"]
+    approval_errors: list[BaseException] = []
+    approved_once = [False]
+
+    def consume_challenge(stream: Any) -> None:
+        if stream is None:
+            return
+        for raw_line in stream:
+            try:
+                event = json.loads(raw_line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict) or event.get("event") != "device":
+                continue
+            uri = event.get("verificationUri")
+            user_code = event.get("userCode")
+            if isinstance(user_code, str) and user_code and protected is not None:
+                protected.add(user_code)
+            if isinstance(uri, str) and uri and protected is not None:
+                protected.add(uri)
+            if approved_once[0]:
+                continue
+            if not isinstance(uri, str) or not isinstance(user_code, str) or not user_code:
+                approval_errors.append(
+                    ScenarioFailure(
+                        f"accounts[{account.index}] missing device verification challenge",
+                        step="login",
+                        item=f"accounts[{account.index}].challenge",
+                        code="INVALID_DEVICE_CHALLENGE",
+                    )
+                )
+                return
+            parts = urlsplit(uri)
+            origin = _canonical_https_origin(
+                f"{parts.scheme}://{parts.hostname}"
+                + (f":{parts.port}" if parts.port is not None else "")
+                if parts.scheme == "https" and parts.hostname
+                else ""
+            )
+            if origin != profile.issuer or parts.username is not None or parts.password is not None:
+                approval_errors.append(
+                    PrerequisiteUnavailable(
+                        f"accounts[{account.index}] verification URI origin mismatch"
+                    )
+                )
+                return
+            approved_once[0] = True
+            try:
+                approve_fn(
+                    profile.issuer,
+                    account,
+                    user_code,
+                    account_index=account.index,
+                )
+            except BaseException as error:
+                approval_errors.append(error)
+
+    with TemporaryFile(mode="w+t", encoding="utf-8", dir=daemon.root) as stdout:
+        with subprocess.Popen(
+            argv,
+            env=daemon.env,
+            stdin=subprocess.DEVNULL,
+            stdout=stdout,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        ) as process:
+            reader = Thread(target=consume_challenge, args=(process.stderr,), daemon=True)
+            reader.start()
+            try:
+                deadline = time.monotonic() + LOGIN_TIMEOUT_SECONDS
+                while process.poll() is None:
+                    if approval_errors:
+                        process.terminate()
+                        break
+                    if time.monotonic() >= deadline:
+                        process.kill()
+                        raise ScenarioFailure(
+                            f"accounts[{account.index}] login timed out",
+                            step="login",
+                            item=f"accounts[{account.index}].timeout",
+                            code="LOGIN_TIMEOUT",
+                        )
+                    time.sleep(0.1)
+                status = process.wait(timeout=10)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                reader.join(timeout=5)
+        stdout.seek(0)
+        completed = subprocess.CompletedProcess(argv, status, stdout.read())
+
+    if approval_errors:
+        raise approval_errors[0]
+    try:
+        result = checked_result_fn(completed, "auth.login.begin")
+    except AssertionError as error:
+        raise ScenarioFailure(
+            f"accounts[{account.index}] login failed",
+            step="login",
+            item=f"accounts[{account.index}].login",
+            code="LOGIN_FAILED",
+        ) from error
+
+    identity = result.get("identity")
+    snapshot, device, subject = read_onboarding_identity(home)
+    if (
+        not isinstance(identity, dict)
+        or identity.get("committed") is not True
+        or identity.get("issuer") != profile.issuer
+        or snapshot.issuer != profile.issuer
+        or device is None
+        or subject is None
+        or snapshot.owner != device.owner
+    ):
+        raise ScenarioFailure(
+            f"accounts[{account.index}] login receipt and committed identity disagree",
+            step="login",
+            item=f"accounts[{account.index}].identity",
+            code="IDENTITY_MISMATCH",
+        )
+    daemon.node_id = device.device_id
+    daemon.env.update(
+        MOBE_NODE_ID=device.device_id,
+        MOBE_OWNER=snapshot.owner,
+        MOBE_USER_ID=snapshot.user_id,
+    )
+    daemon.stop()
+    daemon.wait_stopped()
+    logged = LoggedInIdentity(
+        account_index=account.index,
+        owner=snapshot.owner,
+        user_id=snapshot.user_id,
+        device_id=device.device_id,
+        device=device,
+    )
+    if protected is not None:
+        protected.update(logged.secret_literals())
+    return logged
+
+
+def classify_n1a_join_error(code: str, *, item: str = "org.request") -> SegmentVerdict:
+    """Classify an N1a join rejection: MEMBER_CONFLICT is FAIL(KP-365), others FAIL."""
+
+    if code == "MEMBER_CONFLICT":
+        return SegmentVerdict(
+            segment="N1a",
+            status="FAIL(KP-365)",
+            step="join",
+            item=item,
+            code=code,
+            detail="known=KP-365 not-a-regression",
+        )
+    return SegmentVerdict(
+        segment="N1a",
+        status="FAIL",
+        step="join",
+        item=item,
+        code=code or "UNCLASSIFIED",
+        detail="unexpected-join-failure",
+    )
+
+
+def blocked_for_prerequisite(segment: str, prerequisite: str, *, reason: str = "") -> SegmentVerdict:
+    """Build a BLOCKED verdict for a segment whose prerequisite did not pass."""
+
+    detail = f"prerequisite={prerequisite}"
+    if reason:
+        detail = f"{detail} {reason}"
+    return SegmentVerdict(
+        segment=segment,
+        status="BLOCKED",
+        step="precondition",
+        item=prerequisite,
+        code="PREREQUISITE_UNMET",
+        detail=detail,
+    )
+
+
+def redact_text(text: str, forbidden: Iterable[str]) -> str:
+    """Scrub any known sensitive literals and credential patterns from text."""
+
+    cleaned = _BEARER_OR_INVITE_RE.sub("[redacted]", text)
+    ordered = sorted({item for item in forbidden if isinstance(item, str) and len(item) >= 3}, key=len, reverse=True)
+    for token in ordered:
+        if token in cleaned:
+            cleaned = cleaned.replace(token, "[redacted]")
+    return cleaned
+
+
+def redact_structure(value: Any, forbidden: Iterable[str]) -> Any:
+    """Recursively redact every string inside a JSON-compatible structure."""
+
+    tokens = tuple(sorted({item for item in forbidden if isinstance(item, str) and len(item) >= 3}, key=len, reverse=True))
+
+    def _walk(node: Any) -> Any:
+        if isinstance(node, str):
+            return redact_text(node, tokens)
+        if isinstance(node, dict):
+            return {redact_text(str(k), tokens): _walk(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [_walk(item) for item in node]
+        if isinstance(node, tuple):
+            return [_walk(item) for item in node]
+        return node
+
+    return _walk(value)
+
+
+def format_result_line(verdict: SegmentVerdict, *, forbidden: Iterable[str] = ()) -> str:
+    """Render one canonical RESULT <segment> <status> ... line."""
+
+    parts = [f"RESULT {verdict.segment} {verdict.status}"]
+    if verdict.step:
+        parts.append(f"step={verdict.step}")
+    if verdict.item:
+        parts.append(f"item={verdict.item}")
+    if verdict.code:
+        parts.append(f"code={verdict.code}")
+    if verdict.elapsed_seconds is not None:
+        parts.append(f"elapsed={verdict.elapsed_seconds:.2f}s")
+    if verdict.detail:
+        parts.append(verdict.detail)
+    return redact_text(" ".join(parts), forbidden)
+
+
+def compute_exit_code(verdicts: Sequence[SegmentVerdict]) -> int:
+    """Return 1 on unexpected FAIL, 3 on BLOCKED, and 0 on PASS (or N1a FAIL(KP-365))."""
+
+    if any(v.status == "FAIL" for v in verdicts):
+        return 1
+    if any(v.status == "BLOCKED" for v in verdicts):
+        return 3
+    if any(v.status == "FAIL(KP-365)" and v.segment != "N1a" for v in verdicts):
+        return 1
+    return 0
+
+
+def read_membership_store(home: Path) -> dict[str, Any]:
+    """Read the isolated home's sidecar membership.json store if present."""
+
+    path = home / "tailnet" / "membership.json"
+    if not path.is_file():
+        return {}
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def inspect_local_membership_state(
+    home: Path,
+    ps_snapshot: Mapping[str, Any],
+    *,
+    space_id: str | None = None,
+    registered_peer_device_id: str | None = None,
+    registered_peer_derived_keys: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Derive secret-free membership probes from daemon.status and membership.json."""
+
+    forwarding = ps_snapshot.get("forwarding")
+    forwarding_map = forwarding if isinstance(forwarding, Mapping) else {}
+    readiness = forwarding_map.get("readiness")
+    readiness_map = readiness if isinstance(readiness, Mapping) else {}
+    slots = forwarding_map.get("slots")
+    slots_map = slots if isinstance(slots, Mapping) else {}
+    assigned = slots_map.get("assigned")
+    peers = forwarding_map.get("peers")
+
+    store = read_membership_store(home)
+    raw_tailnets = store.get("tailnets")
+    tailnets = raw_tailnets if isinstance(raw_tailnets, dict) else {}
+
+    roster_present = False
+    tailnet_row: dict[str, Any] | None = None
+    if space_id is not None:
+        candidate = tailnets.get(space_id)
+        if isinstance(candidate, dict):
+            roster_present = True
+            tailnet_row = candidate
+    else:
+        roster_present = len(tailnets) > 0
+
+    member_ready = readiness_map.get("member") is True
+    if tailnet_row is not None and tailnet_row.get("closed") is True:
+        member_ready = False
+
+    wanted_keys = {k for k in registered_peer_derived_keys if isinstance(k, str) and k}
+    peer_admitted = False
+    if member_ready and tailnet_row is not None:
+        raw_members = tailnet_row.get("members")
+        member_values = (
+            raw_members.values()
+            if isinstance(raw_members, dict)
+            else raw_members
+            if isinstance(raw_members, list)
+            else ()
+        )
+        for member in member_values:
+            if not isinstance(member, dict) or member.get("state") != "active":
+                continue
+            if registered_peer_device_id and member.get("deviceId") == registered_peer_device_id:
+                peer_admitted = True
+                break
+            by_server = member.get("clientPublicByServer")
+            if wanted_keys and isinstance(by_server, dict) and any(
+                val in wanted_keys for val in by_server.values()
+            ):
+                peer_admitted = True
+                break
+
+    return {
+        "tailnetCount": len(tailnets),
+        "rosterPresent": roster_present,
+        "memberReady": member_ready,
+        "assignedSlotCount": len(assigned) if isinstance(assigned, list) else 0,
+        "candidateCount": len(peers) if isinstance(peers, list) else 0,
+        "registeredPeerAdmitted": peer_admitted,
+    }
+
+
+def read_authority_member_state(home: Path, space_id: str, device_id: str) -> str:
+    """Return 'active', 'revoked', or 'absent' for device_id in authority's membership.json."""
+
+    store = read_membership_store(home)
+    tailnets = store.get("tailnets")
+    if not isinstance(tailnets, dict):
+        return "absent"
+    tailnet = tailnets.get(space_id)
+    if not isinstance(tailnet, dict):
+        return "absent"
+    raw_members = tailnet.get("members")
+    if isinstance(raw_members, dict):
+        row = raw_members.get(device_id)
+    elif isinstance(raw_members, list):
+        row = next(
+            (item for item in raw_members if isinstance(item, dict) and item.get("deviceId") == device_id),
+            None,
+        )
+    else:
+        row = None
+    if not isinstance(row, dict):
+        return "absent"
+    state = row.get("state")
+    if state == "active":
+        return "active"
+    if state in ("tombstone", "revoked"):
+        return "revoked"
+    return "absent"
+
+
+def extract_peer_derived_keys(home: Path, space_id: str, device_id: str) -> tuple[str, ...]:
+    """Read a member's derived client keys from membership.json for local admission comparison."""
+
+    store = read_membership_store(home)
+    tailnets = store.get("tailnets")
+    if not isinstance(tailnets, dict):
+        return ()
+    tailnet = tailnets.get(space_id)
+    if not isinstance(tailnet, dict):
+        return ()
+    members = tailnet.get("members")
+    row = members.get(device_id) if isinstance(members, dict) else None
+    if not isinstance(row, dict):
+        return ()
+    by_server = row.get("clientPublicByServer")
+    if not isinstance(by_server, dict):
+        return ()
+    return tuple(val for val in by_server.values() if isinstance(val, str) and val)
