@@ -16,6 +16,10 @@
 #   ``link`` and ``command`` with the ``mobe://join#v2.<p>`` deep link and no
 #   longer reads the profile.  ``deepLink`` stays, equal to ``link``; removing
 #   it is a separate contract decision.
+# - Org network membership slice 4 (2026-12-11): ``process_leave_requests``
+#   completes admitted root-org leave records directly via ``RemovalJournal``
+#   (``reason='self-leave'``) and resumes any interrupted ``self-leave``
+#   journals on the next sweep once OrgFS has hidden the member's leave row.
 """Org lifecycle and network views over OrgFS with injected transport hooks."""
 
 from __future__ import annotations
@@ -623,13 +627,22 @@ class OrgNetworkService(TailnetLifecycle):
                 )
                 skipped.append(org)
                 continue
-            for user, record in sorted(requests.items()):
-                if not leave_request_admitted(self._store, self._log, org, user):
-                    continue
+            is_sub = sub_org_binding(self._fs, self._home, org)[0] is not None
+            handled_users: set[str] = set()
+            candidates = [
+                (user, record.get("requestedAt"))
+                for user, record in sorted(requests.items())
+                if leave_request_admitted(self._store, self._log, org, user)
+            ]
+            if not is_sub:
+                handled_users = {user.removeprefix("user:") for user, _ in candidates}
+                for owner in self._pending_self_leave_owners(space.space_id):
+                    if owner not in handled_users:
+                        candidates.append((owner, None))
+            for user, requested_at in candidates:
                 try:
-                    is_sub = sub_org_binding(self._fs, self._home, org)[0] is not None
                     operation = self._removal(
-                        org, user, confirmed=False, process_leave=is_sub
+                        org, user, confirmed=not is_sub, process_leave=True
                     )
                     if operation['phase'] != 'complete':
                         skipped.append(org)
@@ -643,7 +656,7 @@ class OrgNetworkService(TailnetLifecycle):
                         "org": org,
                         "user": user,
                         "removedDevices": removed_devices,
-                        "requestedAt": record.get("requestedAt"),
+                        "requestedAt": requested_at,
                     }
                 )
         if processed:

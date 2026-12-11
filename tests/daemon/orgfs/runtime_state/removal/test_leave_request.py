@@ -1,18 +1,13 @@
-# Decisions (phase F4, item 1, real-node finding R2-4, 2026-11-25):
-# - The owner "not processing" a member's leave request is not an OrgFS
-#   fault.  On the state runtime the request written by the leaving member
+# Decisions (phase F4, item 1, real-node finding R2-4, 2026-11-25;
+# updated org-network-membership slice 4, 2026-12-11):
+# - On the state runtime the leave request written by the leaving member
 #   reaches the owner, ``list_leave_requests`` returns it and
 #   ``leave_request_admitted`` (author set, ``memberAddedAt``) admits it.
-# - The owner's sweep then previews the removal through ``RemovalJournal``
-#   with ``confirmed=False``: the journal stays ``pending-confirmation`` and
-#   the sweep reports the org as skipped without any ``org.leaves.*`` event.
-#   That has been the org layer's rule since the sidecar membership contract
-#   (``test_process_leave_requests_retains_members_until_confirmation``); the
-#   owner confirms with the journal's operation id and only then the member
-#   row is marked removed, the request is deleted and the member sees it.
-# - The test pins that chain across two in-process nodes so a later change
-#   to either side shows up here; the silent skip is reported, not fixed
-#   (``org/**`` is out of this package's scope).
+# - Since slice 4 (org-network-membership design §3.2), the admitted root-org
+#   leave document is itself the confirmation: the owner's sweep completes
+#   ``RemovalJournal`` directly with ``reason='self-leave'``, removing the
+#   member row, hiding the leave request, emitting ``org.leaves.processed``,
+#   and propagating the removal to the member.
 """A member's leave request on the state runtime, end to end."""
 
 from __future__ import annotations
@@ -72,7 +67,7 @@ def _journals(home: Path) -> list[dict[str, Any]]:
     return [json.loads(path.read_text()) for path in (home / "tailnet/removals").glob("*.json")]
 
 
-def test_a_leave_request_reaches_the_owner_and_waits_for_its_confirmation(
+def test_a_leave_request_reaches_the_owner_and_completes_on_sweep(
     peers: Peers, tmp_path: Path
 ) -> None:
     owner = peers.add("node-a", f"user:{OWNER}")
@@ -101,18 +96,23 @@ def test_a_leave_request_reaches_the_owner_and_waits_for_its_confirmation(
     assert leave_request_admitted(owner_store, lambda *_a, **_k: None, ORG, CAROL)
 
     logs.clear()
-    assert service.process_leave_requests() == {"processed": [], "skipped": [ORG], "unbound": []}
-    assert [event for event in logs if event.startswith("org.leaves.")] == []
+    assert service.process_leave_requests() == {
+        "processed": [
+            {
+                "org": ORG,
+                "user": CAROL,
+                "removedDevices": [],
+                "requestedAt": "t1",
+            }
+        ],
+        "skipped": [],
+        "unbound": [],
+    }
+    assert "org.leaves.processed" in logs
     (journal,) = _journals(home)
-    assert journal["phase"] == "pending-confirmation"
+    assert journal["phase"] == "complete"
+    assert journal["reason"] == "self-leave"
     assert journal["owner"] == CAROL
-    assert carol.author in _users(owner.fs, space_id)
-
-    confirmed = service.remove(
-        ORG, CAROL, confirmed=True, operation_id=journal["operationId"], device_ids=journal["deviceIds"]
-    )
-
-    assert confirmed["phase"] == "complete"
     assert _users(owner.fs, space_id) == {owner.author}
     assert owner_store.list_leave_requests(ORG) == {}
 
@@ -120,3 +120,4 @@ def test_a_leave_request_reaches_the_owner_and_waits_for_its_confirmation(
         assert carol.author not in _users(carol.fs, space_id)
 
     eventually(carol_sees_it)
+    assert service.process_leave_requests() == {"processed": [], "skipped": [], "unbound": []}
