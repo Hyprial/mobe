@@ -1,7 +1,7 @@
 # 计划：把 `request_http` 与 `http_contract` 迁入 `gui/`（M1 的 GUI host 部分）
 
 - 日期：2026-12-11
-- 状态：计划待审，未开工；机械搬迁在计划获准后单独成一个提交
+- 状态：2026-12-11 获准并实施（第 12 节三点均已裁定：位置 `gui/request/`，独立入口选 A，`http_contract` 一起迁）
 - 取代：#431 中「3 条 M1 `edge` 行」这一层（#431 自 2026-12-08 起为草稿且无人认领）
 - 上游：[目标模块结构与迁移](module-structure-target-2026-12-03.md)、[架构边界与依赖规则](architecture-boundaries-2026-12-03.md)、[AST 迁移工具链](ast-migration-toolchain-2026-12-03.md)
 - 度量基点：`origin/dev` `80c048c409efe84c2f65cc7e0c0d89e2284dedc9`（一次性探针树，不提交）；分支基点 `e666059adf2ea4aa287345fab026eb80578dcff8`
@@ -90,7 +90,7 @@
 
 | 文件 | 改动 | 为什么不能放进提交 1 |
 |---|---|---|
-| `scripts/ci/check_method_registration.py` | `HTTP_APP` 与 `_METHOD_NAME` 的路径改为新位置，并在路径不存在时失败 | 现在对不存在的路径静默跳过：迁移后不改它不会报错，只是 HTTP 方法名那部分检查悄悄失效。用旧路径跑这个门仍然 `PASS`，已实测 |
+| `scripts/ci/check_method_registration.py` | `HTTP_APP` 与 `_METHOD_NAME` 的路径改为新位置；`collect()` 原来只扫 `src/mobe/core`，新增扫描根 `src/mobe/gui/request`；两个 HTTP 校验文件不存在时报 `missing-http-validator` 失败 | 现在对不存在的路径静默跳过：迁移后不改它不会报错，只是 HTTP 方法名那部分检查悄悄失效。用旧路径跑这个门仍然 `PASS`，已实测 |
 | `scripts/ci/check_unbounded_waits.py:59` | `RuntimeLock` 的模块名 | 字符串里的模块路径 |
 | `scripts/ci/module_boundaries_rules.py` | `DECLARED_CORE_FACES` 去掉两个模块 | 规则语义 |
 | `.github/workflows/windows-smoke.yml:25` | 路径过滤 | 路径字符串 |
@@ -133,7 +133,7 @@ AGENTS.md（第 30、51、66、98 行）与 `gui-dev-mode.md`（第 26、570、5
   - `scripts/ci/module-boundary-baseline.json`、`scripts/ci/module_boundaries_rules.py`。
   - `contract/http-request/validate.py`、`contract/http-request/README.md`。
   - 以字符串形式引用 `mobe.core.edge.api.request_http` 的测试。
-  - 2026-12-11 已发对齐消息，列出以上文件并请对方确认是否会改；答复待收，收到后登记在这里。
+  - 2026-12-11 答复：该线不改 `check_method_registration.py`，只删 `legacy-method-baseline.json` 的行；不改 `module_boundaries_rules.py` 与 `mobe.cli` 的账本行；不碰 `contract/http-request/validate.py` 与 README；新增的契约测试不导入 `request_http`。它指出 `collect()` 只扫 `src/mobe/core`，只改两条路径常量不够，提交 2 已加扫描根。谁先合谁不等，后合的 rebase。
 - `intg/gui-rework`：已全部在 dev，远端分支不存在。
 
 ## 10. 验证计划
@@ -171,8 +171,9 @@ AGENTS.md（第 30、51、66、98 行）与 `gui-dev-mode.md`（第 26、570、5
 - 删除独立入口（见第 7 节）。
 - 两个包内部的拆分、改名或公共面重整。
 
-## 12. 请裁定
+## 12. 裁定（2026-12-11）
 
-1. §3.1：确认 `gui/request/` 是负责人裁定的位置，并同意在本 PR 里修订 §6.5 与 Q2。
-2. §7：独立入口保留并改路径（建议 A），还是删除。
-3. `http_contract` 与 `request_http` 一起迁（§3 已给依据）；只迁 `request_http` 会留下一条 M1 边。
+1. §3.1：确认位置为 `gui/request/`，依据是负责人 2026-12-03 对 Q2 的裁定（#431 正文：move `request_http` into `gui/` with no M1 exception）。同一 PR 单独一个提交修订 §6.5 与 §9 Q2。
+2. §7：选 A，保留 `serve` 入口并改为新路径，行为不变；删除另议。
+3. `http_contract` 与 `request_http` 一起迁。
+4. 合并前须有第 10 节 85 个相关测试文件在真实分支上的实测结果。
