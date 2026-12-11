@@ -27,7 +27,7 @@ MIGRATION_SOURCE = inspect.getsource(agents_migration)
 
 def test_the_table_names_are_not_declarations() -> None:
     assert ROUTER_ONLY_METHODS.isdisjoint(REGISTERED)
-    assert len(ROUTER_ONLY_METHODS) == 36
+    assert len(ROUTER_ONLY_METHODS) == 32
 
 
 def test_the_table_equals_the_branches_of_the_router() -> None:
@@ -53,10 +53,10 @@ def test_a_branch_removed_from_the_router_is_reported_stale_in_the_table() -> No
 
 
 def test_a_branch_added_to_the_agent_migration_handler_is_reported() -> None:
-    anchor = 'elif method in {"agent.migrate.execute", "agent.migrate.rollback"}:'
+    anchor = 'if method == "agent.migrate.preflight":'
     assert anchor in MIGRATION_SOURCE
     added = MIGRATION_SOURCE.replace(
-        anchor, 'elif method == "agent.migrate.scratch":\n                pass\n            ' + anchor, 1
+        anchor, 'if method == "agent.migrate.scratch":\n                pass\n            ' + anchor, 1
     )
     names = router_branch_names({agents_migration.__name__: added})
     assert disagreement(names, REGISTERED, ROUTER_ONLY_METHODS) == (

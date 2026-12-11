@@ -1,5 +1,7 @@
 """Membership migration markers and reusable schema validation."""
+import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -64,7 +66,29 @@ def test_new_methods_can_be_declared_without_migrating_their_whole_family() -> N
     assert "outbox" not in MIGRATED_FAMILIES
     assert "message.query" in METHOD_REGISTRY
     assert "message.send" in METHOD_REGISTRY
+    assert {
+        "agent.config.rebind",
+        "agent.migrate.preflight",
+        "agent.migrate.execute",
+        "agent.migrate.rollback",
+    } <= MIGRATED_METHODS
+    assert "agent" not in MIGRATED_FAMILIES
     assert MIGRATED_FAMILIES == {"daemon", "identity", "orgfs", "user", "userKey"}
+
+
+def test_b2_ledger_accounting_and_prefix_retirement() -> None:
+    root = Path(__file__).resolve().parents[5]
+    baseline = json.loads(
+        (root / "scripts/ci/legacy-method-baseline.json").read_text(encoding="utf-8")
+    )
+    assert len(baseline["methods"]) == 34
+    assert set(baseline["prefixes"]) == {"routine.", "workflow.history."}
+    assert {
+        "agent.config.rebind",
+        "agent.migrate.preflight",
+        "agent.migrate.execute",
+        "agent.migrate.rollback",
+    }.isdisjoint(baseline["methods"])
 
 
 def test_orgfs_family_exactly_matches_registered_migrated_and_bridge_methods() -> None:

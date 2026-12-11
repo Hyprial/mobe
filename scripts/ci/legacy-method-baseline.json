@@ -1,9 +1,5 @@
 {
   "methods": [
-    "agent.config.rebind",
-    "agent.migrate.execute",
-    "agent.migrate.preflight",
-    "agent.migrate.rollback",
     "autoupdate.trigger",
     "dispatch.matrix.resolve",
     "down",
@@ -41,8 +37,6 @@
   ],
   "policy": "Frozen literal method names/prefixes of the daemon IPC dispatch at A-03 (comparisons, membership, prefixes, *_METHODS tables, resolved string constants). New entries are declarations (MethodSpec) or rejected; this ledger may only shrink as families migrate.",
   "prefixes": [
-    "agent.",
-    "agent.migrate.",
     "routine.",
     "workflow.history."
   ],

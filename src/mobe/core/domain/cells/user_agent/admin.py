@@ -12,11 +12,10 @@
 #   grant methods stay refused.  The revokes are the literal
 #   ``NEVER_REFUSED``; a test pins it to the agent methods whose last
 #   segment is ``revoke``, so a new one fails there until it is decided.
-# - Legacy router ``agent.*`` methods never reach the catalog dispatcher, so
-#   the router's one legacy ``agent.*`` branch asks ``refuse_legacy_agent_method``
-#   with the literal ``LEGACY_TARGET_PARAMS`` (config rebind and migrate).
-#   The legacy-backed restore-policy binding keeps its entry and calls the
-#   same helper itself because its read form is parameter-dependent.
+# - Config rebind and home migration use the generic spec-driven refusal above.
+#   Only the parameter-dependent legacy-backed restore-policy binding keeps a
+#   ``LEGACY_TARGET_PARAMS`` entry and calls ``refuse_legacy_agent_method``
+#   itself because its read form is selected by ``list is True``.
 #   ``agent.restore-policy`` with ``list`` exactly ``true`` is the handler's
 #   read form and passes (UA1g); any other ``list`` value reaches the write.
 # - One stable answer: ``USER_AGENT_IMMUTABLE``, declared by every refused
@@ -63,7 +62,7 @@ __all__ = [
     "user_agent_row_fields",
 ]
 
-_FAMILY = "agent."
+_FAMILY = "agent"
 _TARGET_PARAMS = ("name", "actor", "agent")
 _NOT_REFUSED = frozenset({"agent.create"})
 _ALWAYS_REFUSED = frozenset({"agent.destroy.preview"})
@@ -86,10 +85,6 @@ HANDLER_REFUSED = frozenset({
 
 
 LEGACY_TARGET_PARAMS: Mapping[str, str] = {
-    "agent.config.rebind": "name",
-    "agent.migrate.execute": "agent",
-    "agent.migrate.preflight": "agent",
-    "agent.migrate.rollback": "agent",
     "agent.restore-policy": "name",
 }
 """Legacy router methods refused for the user agent, and the param naming it."""
@@ -99,7 +94,13 @@ def refused_target_param(spec: Any) -> str | None:
     """The param naming the target agent when *spec* is refused for a user agent."""
 
     method = str(getattr(spec, "name", ""))
-    if not method.startswith(_FAMILY) or method in _NOT_REFUSED or method in NEVER_REFUSED:
+    family, separator, _ = method.partition(".")
+    if (
+        family != _FAMILY
+        or not separator
+        or method in _NOT_REFUSED
+        or method in NEVER_REFUSED
+    ):
         return None
     if str(spec.name) in CELL_DOCUMENT_EXEMPT:
         return None
@@ -119,7 +120,7 @@ def _refuse_named(app: Any, method: str, target: object) -> None:
         agent = agents.get(target)
     except Exception:  # noqa: BLE001 - the method's own path reports a bad name
         return
-    refuse_user_agent_change(agent, method.removeprefix(_FAMILY))
+    refuse_user_agent_change(agent, method.partition(".")[2])
 
 
 def refuse_user_agent_method(app: Any, spec: Any, params: Mapping[str, Any]) -> None:

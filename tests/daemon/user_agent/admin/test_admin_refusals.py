@@ -69,11 +69,10 @@ REFUSED_CATALOG = frozenset({
     "agent.harness-args.set", "agent.provider.login",
     "agent.rename", "agent.restore-policy", "agent.secret.grant",
     "agent.start", "agent.stop", "agent.unblock",
-})
-REFUSED_LEGACY = frozenset({
     "agent.config.rebind", "agent.migrate.execute",
     "agent.migrate.preflight", "agent.migrate.rollback",
 })
+REFUSED_LEGACY = frozenset()
 REVOKES = frozenset({"agent.revoke", "agent.secret.revoke"})
 """Allowed on purpose: revocation only removes (``test_revoke_allowed``)."""
 NAME_GATED = frozenset({"agent.create"})
@@ -309,10 +308,14 @@ def test_the_handler_refused_methods_are_exactly_these() -> None:
 
 def test_every_refused_catalog_method_declares_the_code() -> None:
     for name in REFUSED_CATALOG:
-        declared = {error.code for error in METHOD_REGISTRY.get(name).spec.errors}
+        binding = METHOD_REGISTRY.get(name)
+        assert binding is not None, name
+        declared = {error.code for error in binding.spec.errors}
         assert CODE in declared, name
     for name in REVOKES & set(METHOD_REGISTRY.names):
-        declared = {error.code for error in METHOD_REGISTRY.get(name).spec.errors}
+        binding = METHOD_REGISTRY.get(name)
+        assert binding is not None, name
+        declared = {error.code for error in binding.spec.errors}
         assert CODE not in declared, name
     assert getattr(ipc_errors, "USER_AGENT_IMMUTABLE", None) == CODE
 

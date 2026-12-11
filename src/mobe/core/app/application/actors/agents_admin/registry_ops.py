@@ -65,7 +65,12 @@ class _AgentRegistryOpsMixin:
             name = self.agents.native_actor(_required_string(params.get("name"), "name"))
             require_agent_name_available(self, name)
             refuse_custody_launch(self.agents.get(name), method, params, owner=self.owner)
-        if method.startswith("agent.migrate.") or method == "agent.config.rebind":
+        if method in {
+            "agent.config.rebind",
+            "agent.migrate.preflight",
+            "agent.migrate.execute",
+            "agent.migrate.rollback",
+        }:
             return self._handle_agent_migration(method, params)
         if method in ("agent.grant", "agent.revoke", "agent.grants"):
             # L0: the local host operator records these facts. This ledger is

@@ -14,9 +14,9 @@ their existing behavior and static network-call visibility.
 the registry and migrated-name refusals, a name that is neither ``shutdown`` nor
 in ``ROUTER_ONLY_METHODS`` is refused ``METHOD_NOT_FOUND`` before any inline
 branch runs.  The table is the admission list the bootstrap host also reads; a
-test keeps it equal to the branches below.  ``agent.migrate.<unknown>`` and
-``routine.<unknown>`` run a parameter or ownership check before their refusal,
-so they bypass the guard and keep answering exactly as they did.
+test keeps it equal to the branches below.  ``routine.<unknown>`` runs an
+ownership check before its refusal, so it bypasses the guard and keeps answering
+exactly as it did.
 """
 from __future__ import annotations
 import hashlib
@@ -24,10 +24,6 @@ import os
 from typing import Any
 from mobe import __version__
 from mobe.core.app.autoupdate import SCHEDULE
-from mobe.identity import (
-    AgentError,
-    AgentHomeError as RegistryHomeError,
-)
 from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, MODEL_GATEWAY_KIND, ipc_errors, process_parent_pid
 from mobe.kernel import (
     canonical_user_uri,
@@ -38,9 +34,6 @@ from mobe.core.edge.services.forwarding  import (
     ForwardingSidecarError,
     validate_exposure_target,
     validate_peer_key_address,
-)
-from mobe.core.app.composition  import (
-    DomainCommandError,
 )
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
@@ -56,7 +49,7 @@ from mobe.kernel.interface import (
     IPC_MESSAGE_READ_BODY,
     IPC_MESSAGE_SETTLE_HINT,
 )
-_NAMES_CHECKED_BEFORE_REFUSAL = ("agent.migrate.", "routine.")
+_NAMES_CHECKED_BEFORE_REFUSAL = ("routine.",)
 _RESTORE_GATE_LIGHT_METHODS = frozenset({"ping", "shutdown", "daemon.catalog"})
 _IPC_STATS_METHODS = frozenset(
     {
@@ -470,22 +463,6 @@ class _IpcDispatchMixin:
             return self._ipc_outbox_prune(params)
         if method == "down":
             return self._ipc_down(params)
-        if method.startswith("agent.") and method not in METHOD_REGISTRY:
-            if method == "agent.config.rebind" and _trusted_message_origin == "worker":
-                raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "config rebind requires local operator IPC")
-            from mobe.core.domain.cells.user_agent.admin import refuse_legacy_agent_method
-
-            refuse_legacy_agent_method(self, method, params)
-            # One boundary for the agent RPCs: the registry raises its own
-            # typed errors, and every one of them already carries the IPC code
-            # it should surface as. Translating here keeps handle()'s contract
-            # (DaemonRequestError, always) without restating those codes.
-            try:
-                return self._handle_agent(method, params)
-            except (AgentError, DomainCommandError) as error:
-                raise DaemonRequestError(error.code, str(error), data=getattr(error, "data", None)) from error
-            except RegistryHomeError as error:
-                raise DaemonRequestError(AgentError.code, str(error)) from error
         if method == "shutdown":
             return self._ipc_shutdown(params)
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}")

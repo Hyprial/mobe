@@ -60,6 +60,7 @@ MIGRATED_METHODS = frozenset(
         'agent.cell.get',
         'agent.cell.update',
         'agent.create',
+        'agent.config.rebind',
         'agent.detach',
         'agent.destroy',
         'agent.destroy.preview',
@@ -74,6 +75,9 @@ MIGRATED_METHODS = frozenset(
         'agent.harness-args.set',
         'agent.harness-args.validate',
         'agent.list',
+        'agent.migrate.execute',
+        'agent.migrate.preflight',
+        'agent.migrate.rollback',
         'agent.model.configure',
         'agent.model.status',
         'agent.model.cancel',
@@ -253,10 +257,6 @@ MIGRATED_FAMILIES = frozenset({"daemon", "identity", "orgfs", "user", "userKey"}
 
 ROUTER_ONLY_METHODS = frozenset(
     {
-        'agent.config.rebind',
-        'agent.migrate.execute',
-        'agent.migrate.preflight',
-        'agent.migrate.rollback',
         'autoupdate.trigger',
         'dispatch.matrix.resolve',
         'down',
