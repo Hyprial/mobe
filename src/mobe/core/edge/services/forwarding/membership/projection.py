@@ -7,8 +7,10 @@ import time
 from mobe.identity import read_device_record
 
 
-def active_members(status: dict[str, Any]):
+def active_members(status: dict[str, Any], *, exclude_tailnet_id: str | None = None):
     for tailnet in status.get("tailnets", []):
+        if exclude_tailnet_id is not None and tailnet.get("tailnetId") == exclude_tailnet_id:
+            continue
         if tailnet.get("memberReady") is not True:
             continue
         for member in tailnet.get("members", []):
@@ -16,9 +18,15 @@ def active_members(status: dict[str, Any]):
                 yield member
 
 
-def candidates(status: dict[str, Any], *, master_public: str, device_id: str) -> dict[str, str]:
+def candidates(
+    status: dict[str, Any],
+    *,
+    master_public: str,
+    device_id: str,
+    exclude_tailnet_id: str | None = None,
+) -> dict[str, str]:
     peers = {}
-    for member in active_members(status):
+    for member in active_members(status, exclude_tailnet_id=exclude_tailnet_id):
         peer = member["deviceId"]
         if peer == device_id or not member.get("address"):
             continue
@@ -36,15 +44,19 @@ def status_for_app(app: Any, *, timeout: float | None = None) -> dict[str, Any]:
     return supervisor.membership_request("membership-status", {}, timeout=timeout)
 
 
-def candidates_for_app(app: Any) -> dict[str, str]:
+def candidates_for_app(app: Any, *, exclude_tailnet_id: str | None = None) -> dict[str, str]:
     if getattr(app, "_forwarding_supervisor", None) is None:
         return {}
     try:
         record = read_device_record(app.mobe_home)
         if record is None:
             return {}
-        return candidates(status_for_app(app), master_public=record.client_public,
-                          device_id=record.device_id)
+        return candidates(
+            status_for_app(app),
+            master_public=record.client_public,
+            device_id=record.device_id,
+            exclude_tailnet_id=exclude_tailnet_id,
+        )
     except Exception as error:
         log = getattr(app, "_log", None)
         if log:

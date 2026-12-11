@@ -859,6 +859,41 @@
         "src/mobe/core/edge/adapters/provider/magpie/grants.py",
         "tests/tooling/ci/runner/test_service_grant_model_e2e.py"
       ]
+    },
+    {
+      "id": "E2E-034",
+      "title": "org network membership isolation, join, and leave cutoff over staging OIDC and real Tailcat sidecars",
+      "document": "34-org-network-membership-staging.md",
+      "runner": "run-org-network-membership.py",
+      "executable": true,
+      "real_environment_required": true,
+      "assertions": [
+        "startup preconditions verify sidecar/labrelay binaries, staging-vs-prod issuer exclusion, and at least three staging accounts by index only without reading MOBE_STAGING_IMAP_JSON",
+        "N1a verifies same-account equal uid and distinct device id, pre-join unreachability, and classifies MEMBER_CONFLICT at org.request join as FAIL(KP-365) while non-KP-365 failures report FAIL",
+        "N1b proves two-account pre-join unreachability (0 assigned slots, 0 candidates, failed bidirectional probes) and post-join bidirectional reachability via org.fetch neighbors and fresh per-challenge TCP streams",
+        "N2 runs the mandatory authority-offline catch-up leg first (C leaves while A is stopped and B stays online; restarted C has rosterPresent=false, memberReady=false, registeredPeerAdmitted=false; restarted A revokes C and deletes C's leave record within the 60 s sweep window)",
+        "N2 then runs the authority-online leg (held TCP connection between A and B closes on B's leave, new bidirectional probes fail, restarted B has all three admission probes false, and A revokes B and deletes B's leave record within the 60 s sweep window)",
+        "stdout, stderr, and the filtered evidence JSON emit exactly one RESULT line per segment (N1a, N1b, N2) and never contain usernames, emails, local parts, passwords, codes, invite links, tokens, private keys, or unfiltered logs"
+      ],
+      "covers": [
+        "src/mobe/core/domain/cells/kinds/org/network/lifecycle/**",
+        "src/mobe/core/domain/cells/kinds/org/network/request/**",
+        "src/mobe/core/edge/services/forwarding/membership/**",
+        "src/mobe/core/app/application/netendpoints/forwarding.py",
+        "src/mobe/core/app/application/netendpoints/org_admission.py",
+        "sidecar/mobe-tailcat/internal/membership/**",
+        "sidecar/mobe-tailcat/internal/engine/**",
+        "contract/org-network/**",
+        "contract/e2e/run-org-network-membership.py",
+        "contract/e2e/_org_network_membership_auth.py",
+        "contract/e2e/_org_network_membership_probes.py",
+        "contract/e2e/34-org-network-membership-staging.md",
+        "contract/e2e/run-tailcat-org-invite-join.py",
+        "contract/e2e/_daemon_runner.py",
+        "contract/e2e/_tailcat_isolation.py",
+        "contract/e2e/_service_grant_fixture.py",
+        ".github/workflows/staging-org-network-e2e.yml"
+      ]
     }
   ],
   "coverage_schema": "mobe-e2e-coverage/v1"

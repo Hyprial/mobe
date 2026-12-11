@@ -13827,7 +13827,7 @@
       },
       "examples": [
         {
-          "description": "a member's local departure preview that leaves the tailnet unchanged",
+          "description": "a member's local departure preview for an exclusive root org whose tailnet detaches on confirmation",
           "kind": "success",
           "name": "pending-confirmation",
           "params": {
@@ -13845,7 +13845,7 @@
             "phase": "pending-confirmation",
             "spaceId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
             "tailnetId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
-            "tailnetUnchanged": true
+            "tailnetUnchanged": false
           }
         },
         {

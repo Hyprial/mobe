@@ -31,7 +31,7 @@ from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, membershi
 OPERATIONS = frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
     "membership-status", "invite-create", "invite-redeem", "authority-repin", "org-admission-fetch",
-    "org-leave-notice", "tailnet-shutdown", "tailnet-forget",
+    "tailnet-shutdown", "tailnet-forget",
 })
 CAPABILITIES = frozenset({"tailnet-membership-v1", "tailnet-control-v1", "unix-inbound-v1"})
 CONTROL_FRAME_MAX_BYTES = 1 << 20

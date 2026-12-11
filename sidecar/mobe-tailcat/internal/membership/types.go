@@ -59,11 +59,6 @@ type AdmissionFetchParams struct {
 	SpaceID   string `json:"spaceId"`
 }
 
-type LeaveNoticeParams struct {
-	TailnetID string `json:"tailnetId"`
-	SpaceID   string `json:"spaceId"`
-}
-
 type AdmissionFetchResult struct {
 	TailnetID         string          `json:"tailnetId"`
 	SpaceID           string          `json:"spaceId"`
@@ -230,7 +225,8 @@ type ShutdownParams struct {
 type ForgetParams struct {
 	OperationID string `json:"operationId"`
 	TailnetID   string `json:"tailnetId"`
-	OrgDeleted  bool   `json:"orgDeleted"`
+	OrgDeleted  bool   `json:"orgDeleted,omitempty"`
+	Left        bool   `json:"left,omitempty"`
 }
 type Roster struct {
 	TailnetID    string    `json:"tailnetId"`

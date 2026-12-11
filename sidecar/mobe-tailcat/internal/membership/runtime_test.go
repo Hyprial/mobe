@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,94 +13,25 @@ import (
 	"tailscale.com/types/key"
 )
 
-func TestLeaveNoticeWritesOnceWithoutAReply(t *testing.T) {
-	a, b := identity("a"), identity("b")
-	member := openTest(t, b)
-	initStore(t, member, a)
-	if err := member.ApplyRoster(Roster{TailnetID: "tn", Authority: authority(a), Revision: 1, Members: []Member{row(a), row(b)}, LeaseSeconds: 300}, time.Now()); err != nil {
-		t.Fatal(err)
+func TestRetiredOrgLeaveNoticeIsRejected(t *testing.T) {
+	if IsOp("org-leave-notice") {
+		t.Fatal("org-leave-notice must be retired")
 	}
-	frame := make(chan []byte, 1)
-	attempts := 0
-	member.dial = func(_ context.Context, pin Authority) (net.Conn, error) {
-		attempts++
-		if pin != authority(a) {
-			t.Fatal("left the pinned authority")
-		}
-		client, server := net.Pipe()
-		go func() {
-			defer server.Close()
-			data, err := bufio.NewReader(server).ReadBytes('\n')
-			if err == nil {
-				frame <- data
-			}
-		}()
-		return client, nil
+	local := []byte(`{"v":7,"op":"org-leave-notice","requestId":"notice","params":{"tailnetId":"tn","spaceId":"tn"}}`)
+	if _, err := Parse(local, false); Code(err) != "BAD_REQUEST" {
+		t.Fatalf("local parse code = %q, want BAD_REQUEST", Code(err))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	_, err := member.Execute(ctx, request("org-leave-notice", map[string]string{"tailnetId": "tn", "spaceId": "child"}))
-	if err != nil || attempts != 1 {
-		t.Fatalf("notice attempt count = %d, error = %v", attempts, err)
-	}
-	select {
-	case data := <-frame:
-		parsed, err := Parse(data, true)
-		if err != nil || parsed.Sender == nil || *parsed.Sender != b || parsed.Op != "org-leave-notice" {
-			t.Fatalf("invalid framed notice: %v", err)
-		}
-	case <-ctx.Done():
-		t.Fatal("notice frame did not arrive")
-	}
-}
-
-func TestLeaveNoticeRequiresTheCurrentRegisteredPeer(t *testing.T) {
-	a, b := identity("a"), identity("b")
-	manager := openTest(t, a)
-	initStore(t, manager, a, a, b)
-	derived := key.NewNode().Public().String()
-	announce := request("member-announce", AnnounceParams{
-		OperationID: "announce", TailnetID: "tn", Address: b.Address,
-		ClientPublicByServer: map[string]string{a.ServerPublic: derived},
+	sender := identity("b")
+	remote, _ := json.Marshal(Request{
+		V:         1,
+		Op:        "org-leave-notice",
+		RequestID: "notice",
+		Sender:    &sender,
+		Params:    marshal(map[string]string{"tailnetId": "tn", "spaceId": "tn"}),
 	})
-	manager.mu.Lock()
-	_, err := manager.localLocked(announce, b, derived, true)
-	manager.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
+	if _, err := Parse(remote, true); Code(err) != "BAD_REQUEST" {
+		t.Fatalf("remote parse code = %q, want BAD_REQUEST", Code(err))
 	}
-	probe := func(sender Sender, transportPeer, want string) {
-		t.Helper()
-		before := string(marshal(manager.store))
-		client, server := net.Pipe()
-		defer client.Close()
-		_ = client.SetDeadline(time.Now().Add(time.Second))
-		received := make(chan string, 1)
-		go func() { received <- manager.ServeControl(server, transportPeer) }()
-		r := request("org-leave-notice", map[string]string{"tailnetId": "tn", "spaceId": "child"})
-		r.V, r.Sender = 1, &sender
-		if err := json.NewEncoder(client).Encode(r); err != nil {
-			t.Fatal(err)
-		}
-		buf := make([]byte, 1)
-		if n, err := client.Read(buf); n != 0 || err != io.EOF {
-			t.Fatalf("notice produced a wire reply: %d %v", n, err)
-		}
-		if got := <-received; got != want {
-			t.Fatalf("diagnostic target = %q, want %q", got, want)
-		}
-		if string(marshal(manager.store)) != before {
-			t.Fatal("notice modified the membership store")
-		}
-	}
-	probe(b, derived, "child")
-	probe(b, key.NewNode().Public().String(), "")
-	probe(identity("unknown"), derived, "")
-	invoke(t, manager, "member-revoke", RevokeParams{
-		OperationID: "revoke", TailnetID: "tn", DeviceIDs: []string{b.DeviceID},
-		ExpectedRevision: manager.store.Tailnets["tn"].Revision, Confirmed: true, Reason: "test",
-	})
-	probe(b, derived, "")
 }
 
 func TestControlResponseRequiresCompleteFrame(t *testing.T) {
@@ -569,6 +499,104 @@ func TestTailnetForgetRefusesTheAuthorityOfAnOpenTailnet(t *testing.T) {
 	invoke(t, m, "tailnet-forget", ForgetParams{OperationID: "forget", TailnetID: "tn", OrgDeleted: false})
 	if m.store.Tailnets["tn"] != nil {
 		t.Fatal("authority could not forget its closed tailnet")
+	}
+}
+
+func redeemIntoTailnet(t *testing.T) (*Manager, string) {
+	t.Helper()
+	a, b := identity("a"), identity("b")
+	auth := openTest(t, a)
+	initStore(t, auth, a, a)
+	auth.SetMemberAdmitProvider(func(context.Context, MemberAdmitParams) error { return nil })
+	inv := createInviteV3(t, auth, "inv-left", "tn", "tn", time.Now().Add(time.Hour).UnixMilli())
+	memberPeer := key.NewNode().Public().String()
+	dial := func(context.Context, Authority) (net.Conn, error) {
+		client, server := net.Pipe()
+		go auth.ServeControl(server, memberPeer)
+		return client, nil
+	}
+	member, err := Open(filepath.Join(t.TempDir(), "state", "membership.json"), b, func(string) (string, error) { return memberPeer, nil }, dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { member.Close() })
+	invoke(t, member, "invite-redeem", RedeemParams{OperationID: "redeem-left", Invite: inv})
+	authPeer := member.store.Tailnets["tn"].Members[a.DeviceID].ClientPublicByServer[b.ServerPublic]
+	if authPeer == "" || !member.Admits(authPeer) || member.leases["tn"].IsZero() {
+		t.Fatal("redeemed member is not admitting the authority")
+	}
+	return member, authPeer
+}
+
+func TestTailnetForgetLeftAllowsMemberToForgetOpenTailnet(t *testing.T) {
+	m, authPeer := redeemIntoTailnet(t)
+	data, err := m.Execute(context.Background(), request("tailnet-forget", map[string]any{"operationId": "forget-left", "tailnetId": "tn", "left": true}))
+	if err != nil {
+		t.Fatalf("tailnet-forget left failed: %v", err)
+	}
+	var out struct {
+		TailnetID string `json:"tailnetId"`
+		Forgotten bool   `json:"forgotten"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil || out.TailnetID != "tn" || !out.Forgotten {
+		t.Fatalf("unexpected forget result: %s (%v)", data, err)
+	}
+	var status Status
+	json.Unmarshal(invoke(t, m, "membership-status", struct {
+		TailnetID string `json:"tailnetId,omitempty"`
+	}{}), &status)
+	if len(status.Tailnets) != 0 {
+		t.Fatalf("membership-status still lists tailnets: %+v", status.Tailnets)
+	}
+	if m.Admits(authPeer) {
+		t.Fatal("former authority peer is still admitted")
+	}
+	if _, ok := m.leases["tn"]; ok {
+		t.Fatal("lease for forgotten tailnet still exists")
+	}
+}
+
+func TestTailnetForgetLeftRefusesAuthorityOfOpenTailnet(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	m := openTest(t, a)
+	initStore(t, m, a, a, b)
+	if _, err := m.Execute(context.Background(), request("tailnet-forget", map[string]any{"operationId": "forget-auth-left", "tailnetId": "tn", "left": true})); Code(err) != "LAST_AUTHORITY_REFUSED" {
+		t.Fatalf("authority forget with left=true = %v, want LAST_AUTHORITY_REFUSED", err)
+	}
+	if tn := m.store.Tailnets["tn"]; tn == nil || tn.Closed {
+		t.Fatal("refused forget changed the open tailnet")
+	}
+}
+
+func TestTailnetForgetWithoutProofRefusesOpenTailnet(t *testing.T) {
+	m, _ := redeemIntoTailnet(t)
+	if _, err := m.Execute(context.Background(), request("tailnet-forget", map[string]any{"operationId": "forget-none", "tailnetId": "tn", "orgDeleted": false})); Code(err) != "CONFIRMATION_REQUIRED" {
+		t.Fatalf("forget without flags = %v, want CONFIRMATION_REQUIRED", err)
+	}
+	if m.store.Tailnets["tn"] == nil {
+		t.Fatal("refused forget removed the tailnet")
+	}
+}
+
+func TestTailnetForgetLeftRepeatReturnsNotInitialized(t *testing.T) {
+	m, _ := redeemIntoTailnet(t)
+	ctx := context.Background()
+	if _, err := m.Execute(ctx, request("tailnet-forget", map[string]any{"operationId": "forget-left-1", "tailnetId": "tn", "left": true})); err != nil {
+		t.Fatalf("initial forget failed: %v", err)
+	}
+	if _, err := m.Execute(ctx, request("tailnet-forget", map[string]any{"operationId": "forget-left-2", "tailnetId": "tn", "left": true})); Code(err) != "MEMBERSHIP_NOT_INITIALIZED" {
+		t.Fatalf("repeat forget = %v, want MEMBERSHIP_NOT_INITIALIZED", err)
+	}
+}
+
+func TestTailnetForgetValidationRejectsUnknownKeysAndBothFalse(t *testing.T) {
+	m, _ := redeemIntoTailnet(t)
+	ctx := context.Background()
+	if _, err := m.Execute(ctx, request("tailnet-forget", map[string]any{"operationId": "forget-both-false", "tailnetId": "tn", "orgDeleted": false, "left": false})); Code(err) != "CONFIRMATION_REQUIRED" {
+		t.Fatalf("both flags false = %v, want CONFIRMATION_REQUIRED", err)
+	}
+	if _, err := m.Execute(ctx, request("tailnet-forget", map[string]any{"operationId": "forget-extra", "tailnetId": "tn", "left": true, "extra": true})); Code(err) != "BAD_REQUEST" {
+		t.Fatalf("unknown key = %v, want BAD_REQUEST", err)
 	}
 }
 

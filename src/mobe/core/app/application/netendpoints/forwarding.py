@@ -551,17 +551,56 @@ class _ForwardingOpsMixin:
     def _org_leave_clear_redemption(self, tailnet_id: str) -> None:
         ForwardingSidecarSupervisor.org_leave_clear_redemption(self.mobe_home, tailnet_id)
 
-    def _org_leave_notice(self, tailnet_id: str, space_id: str) -> None:
-        supervisor = self._forwarding_supervisor
-        if supervisor is None:
+    def _detach_zenoh_tailnet(self, tailnet_id: str) -> None:
+        """Remove a detaching tailnet's endpoints and force Zenoh rebuild."""
+        backend = self._forwarding_backend() if hasattr(self, "_forwarding_backend") else None
+        remaining_forwarding: tuple[str, ...] = ()
+        remaining_endpoint_peers: dict[str, str] = {}
+        if backend is not None:
+            if getattr(backend, "slot_mode", False):
+                if getattr(self, "_forwarding_supervisor", None) is not None:
+                    reconcile_slot_bindings(
+                        self, reason="detach", exclude_tailnet_id=tailnet_id
+                    )
+                    by_index = backend.slot_locators()
+                    remaining_assignments = slot_store_for_app(self).assignments
+                    remaining_endpoint_peers = {
+                        peer: by_index[slot]
+                        for peer, slot in sorted(remaining_assignments.items())
+                        if slot in by_index
+                    }
+                remaining_forwarding = backend.list_reachable_endpoints()
+            else:
+                remaining_forwarding = backend.list_reachable_endpoints()
+        configured = getattr(self, "_connect_configured", ())
+        discovered = getattr(self, "_connect_discovered", ())
+        connect = merge_endpoints(configured, remaining_forwarding, discovered)
+        transport = getattr(self, "_transport", None)
+        if transport is None:
+            self._forwarding_effective = remaining_forwarding
+            self._forwarding_dialed = remaining_forwarding
+            self._forwarding_redial_attempted = None
+            self.zenoh_connect = connect
             return
-        try:
-            supervisor.membership_request("org-leave-notice", {"tailnetId": tailnet_id, "spaceId": space_id})
-        except ForwardingSidecarError as error:
-            category = "not-admitted" if error.code in {
-                "MEMBER_REVOKED", "AUTHORITY_REQUIRED", "MEMBERSHIP_NOT_INITIALIZED",
-            } else "unavailable"
-            self._log("debug", "org", "org.leave.notice_skipped", category=category)
+        started_at = time.monotonic()
+        transport.reconfigure_connect(connect)
+        set_endpoint_peers = getattr(transport, "set_endpoint_peers", None)
+        if callable(set_endpoint_peers):
+            set_endpoint_peers(remaining_endpoint_peers)
+        self._forwarding_effective = remaining_forwarding
+        self._forwarding_dialed = remaining_forwarding
+        self._forwarding_redial_attempted = None
+        self.zenoh_connect = connect
+        self._log(
+            "info",
+            "zenoh",
+            "zenoh.forwarding.detached",
+            tailnetId=tailnet_id,
+            action="rebuilt",
+            dialed=list(remaining_forwarding),
+            connect=len(connect),
+            durationMs=int((time.monotonic() - started_at) * 1000),
+        )
 
     def _retry_degraded_redemption_throttled(self) -> None:
         """Finish a degraded pending invite redemption once its backoff allows.
@@ -708,7 +747,7 @@ class _ForwardingOpsMixin:
             ):
                 cadence = BoundedCadence(
                     "forwarding-reconcile",
-                    lambda _observed_at_ms: self._reconcile_forwarding_endpoints(),
+                    lambda observed_at_ms: self._run_forwarding_cadence_step(observed_at_ms),
                     self._on_forwarding_tick_completed,
                     actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
                 )
@@ -783,6 +822,89 @@ class _ForwardingOpsMixin:
                 reason=reason, admission=admission.value,
             )
         return True
+
+    def _run_forwarding_cadence_step(self, observed_at_ms: int) -> None:
+        """Execute serialized detach actions before any tick reconcile on the cadence."""
+        actions = self._forwarding_reconcile_requests.take_actions()
+        if actions:
+            max_action_ms = max(item.requested_at_ms for item in actions)
+            for item in actions:
+                assert item.action is not None
+                started_at = time.monotonic()
+                try:
+                    outcome = item.action()
+                except BaseException as error:
+                    if item.waiter is not None:
+                        item.waiter.ok = False
+                        item.waiter.exception = error
+                        item.waiter.done.set()
+                    self._log(
+                        "warn", "org", item.event,
+                        ok=False,
+                        code=getattr(error, "code", type(error).__name__),
+                        durationMs=int((time.monotonic() - started_at) * 1000),
+                        **item.fields,
+                    )
+                else:
+                    if item.waiter is not None:
+                        item.waiter.ok = True
+                        item.waiter.result = outcome
+                        item.waiter.done.set()
+                    self._log(
+                        "info", "org", item.event,
+                        ok=True,
+                        code=None,
+                        durationMs=int((time.monotonic() - started_at) * 1000),
+                        **item.fields,
+                    )
+            if (
+                observed_at_ms <= max_action_ms
+                and self._forwarding_reconcile_requests.pending() == 0
+            ):
+                return
+        self._reconcile_forwarding_endpoints()
+
+    def _run_forwarding_detach(
+        self, action: Any, *, timeout: float = 30.0, **fields: Any
+    ) -> Any:
+        """Run Zenoh detach and tailnet-forget on the existing forwarding cadence."""
+        cadence = self._ensure_forwarding_cadence(require_supervisor=False)
+        if cadence is None:
+            raise ForwardingSidecarError(
+                "forwarding cadence is closing",
+                code="FORWARDING_UNAVAILABLE",
+            )
+        waiter = ReconcileWaiter()
+        observed_at_ms = self._forwarding_reconcile_requests.record(
+            "org-leave-detach", waiter=waiter, action=action, **fields
+        )
+        admission = cadence.submit(observed_at_ms)
+        if admission is AdmissionResult.CLOSED:
+            closing_error = ForwardingSidecarError(
+                "forwarding cadence is closing",
+                code="FORWARDING_UNAVAILABLE",
+            )
+            self._forwarding_reconcile_requests.fail_actions(closing_error)
+            raise closing_error
+        if admission is AdmissionResult.OVERLOADED:
+            self._log(
+                "warn", "daemon", "forwarding.reconcile_request_deferred",
+                reason="org-leave-detach", admission=admission.value,
+            )
+        if not waiter.done.wait(timeout):
+            raise ForwardingSidecarError(
+                f"forwarding detach did not complete within {timeout:g}s",
+                code=ipc_errors.FORWARDING_RECONCILE_TIMEOUT,
+                details={"reason": "org-leave-detach", "timeoutSeconds": timeout},
+            )
+        if not waiter.ok:
+            if waiter.exception is not None:
+                raise waiter.exception
+            raise ForwardingSidecarError(
+                f"forwarding detach failed: {waiter.detail}",
+                code=waiter.code or ipc_errors.FORWARDING_RECONCILE_FAILED,
+            )
+        return waiter.result
 
     def _await_forwarding_reconcile(
         self, reason: str, *, timeout: float, **fields: Any

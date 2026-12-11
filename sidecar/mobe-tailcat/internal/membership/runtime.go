@@ -52,13 +52,13 @@ func readControlFrame(reader io.Reader) ([]byte, int, error) {
 
 // ServeControl handles exactly one bounded frame. The engine owns the listener
 // and resolves peer from the actual Tailcat transport, never request JSON.
-func (m *Manager) ServeControl(conn net.Conn, peer string) string {
+func (m *Manager) ServeControl(conn net.Conn, peer string) {
 	defer conn.Close()
 	deadline := time.Now().Add(Timeout)
 	_ = conn.SetDeadline(deadline)
 	frame, _, err := readControlFrame(conn)
 	if err != nil {
-		return ""
+		return
 	}
 	r, err := Parse(frame, true)
 	if err == nil && r.Op == admissionFetchOp {
@@ -66,7 +66,7 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) string {
 		defer cancel()
 		data, err := m.serveAdmissionDescription(ctx, r, peer)
 		_ = json.NewEncoder(conn).Encode(response(r, data, err))
-		return ""
+		return
 	}
 	if err == nil && r.Op == "invite-redeem" {
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
@@ -89,7 +89,7 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) string {
 		}
 		r.V = 1
 		_ = json.NewEncoder(conn).Encode(response(r, data, err))
-		return ""
+		return
 	}
 	var data json.RawMessage
 	if err == nil {
@@ -98,15 +98,6 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) string {
 			err = fail("MEMBERSHIP_STORE_INVALID")
 		} else {
 			data, err = m.localLocked(r, *r.Sender, peer, true)
-		}
-		if r.Op == "org-leave-notice" {
-			m.mu.Unlock()
-			if err != nil {
-				return ""
-			}
-			var notice LeaveNoticeParams
-			_ = json.Unmarshal(r.Params, &notice)
-			return notice.SpaceID
 		}
 		hook := m.changed
 		id, _ := paramsIdentity(r)
@@ -125,7 +116,6 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) string {
 	}
 	r.V = 1
 	_ = json.NewEncoder(conn).Encode(response(r, data, err))
-	return ""
 }
 
 func (m *Manager) fetchAdmissionDescription(ctx context.Context, pin Authority, r Request, self Sender) (json.RawMessage, error) {
@@ -187,30 +177,6 @@ func (m *Manager) serveAdmissionDescription(ctx context.Context, r Request, peer
 		err = ValidateResult(admissionFetchOp, result)
 	}
 	return result, err
-}
-
-func (m *Manager) sendLeaveNotice(ctx context.Context, pin Authority, r Request, self Sender) (json.RawMessage, error) {
-	if m.dial == nil {
-		return nil, fail("AUTHORITY_UNREACHABLE")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	conn, err := m.dial(ctx, pin)
-	if err != nil {
-		return nil, fail("AUTHORITY_UNREACHABLE")
-	}
-	defer conn.Close()
-	deadline, _ := ctx.Deadline()
-	if conn.SetWriteDeadline(deadline) != nil {
-		return nil, fail("AUTHORITY_UNREACHABLE")
-	}
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
-	r.V, r.Sender = 1, &self
-	if json.NewEncoder(conn).Encode(r) != nil {
-		return nil, fail("AUTHORITY_UNREACHABLE")
-	}
-	return json.RawMessage(`{}`), nil
 }
 
 func (m *Manager) exchange(ctx context.Context, pin Authority, r Request, self Sender) (json.RawMessage, error) {

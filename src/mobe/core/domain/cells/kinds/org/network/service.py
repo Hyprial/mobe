@@ -16,6 +16,10 @@
 #   ``link`` and ``command`` with the ``mobe://join#v2.<p>`` deep link and no
 #   longer reads the profile.  ``deepLink`` stays, equal to ``link``; removing
 #   it is a separate contract decision.
+# - Org network membership slice 4 (2026-12-11): ``process_leave_requests``
+#   completes admitted root-org leave records directly via ``RemovalJournal``
+#   (``reason='self-leave'``) and resumes any interrupted ``self-leave``
+#   journals on the next sweep once OrgFS has hidden the member's leave row.
 """Org lifecycle and network views over OrgFS with injected transport hooks."""
 
 from __future__ import annotations
@@ -50,8 +54,6 @@ from mobe.core.domain.cells.kinds.org.network.create import (
 )
 from mobe.core.domain.cells.kinds.org.network.create.sub_org import (
     create_meta_payload,
-    effective_tailnet_id,
-    link_tailnet_id,
     list_orgs_payload,
     resolve_sub_org_context,
     sub_org_binding,
@@ -177,7 +179,8 @@ class OrgNetworkService(TailnetLifecycle):
         discard_member_replicas: Callable[..., None] | None = None,
         leave_authority_pin: Callable[[str], str | None] | None = None,
         leave_clear_redemption: Callable[[str], None] | None = None,
-        leave_notice: Callable[[str, str], None] | None = None,
+        detach_zenoh: Callable[[str], None] | None = None,
+        run_detach: Callable[..., Any] | None = None,
         request_mailbox_ports: Any | None = None,
         deployed_issuer: Callable[[], str | None] | None = None,
         on_request_policy_changed: Callable[[str, str, bool], None] | None = None,
@@ -228,7 +231,8 @@ class OrgNetworkService(TailnetLifecycle):
         self._discard_member_replicas = discard_member_replicas
         self._leave_authority_pin = leave_authority_pin
         self._leave_clear_redemption = leave_clear_redemption
-        self._leave_notice = leave_notice
+        self._detach_zenoh = detach_zenoh
+        self._run_detach = run_detach
         self._request_mailbox_ports = request_mailbox_ports
         self._deployed_issuer = deployed_issuer
         self._on_request_policy_changed = on_request_policy_changed
@@ -515,13 +519,13 @@ class OrgNetworkService(TailnetLifecycle):
         return leave_org(self, org, confirmed=confirmed, operation_id=operation_id, device_ids=device_ids)
 
     def leave_prepare(self, org: str, *, confirmed: bool = False, operation_id: str | None = None,
-                      device_ids: list[str] | None = None) -> tuple[dict[str, Any], bool]:
-        """Preview, or persist a confirmed departure as pending; true when its notice is due."""
+                      device_ids: list[str] | None = None) -> dict[str, Any]:
+        """Preview, or persist a confirmed departure as pending."""
         return prepare_leave(self, org, confirmed=confirmed, operation_id=operation_id, device_ids=device_ids)
 
-    def leave_settle(self, org: str, operation_id: str, *, notice: bool) -> None:
-        """Send a due departure notice and discard the local replicas; never inside an actor turn."""
-        settle_leave(self, org, operation_id, notice=notice)
+    def leave_settle(self, org: str, operation_id: str) -> None:
+        """Write/publish leave, discard local replicas, then detach Zenoh and Tailcat."""
+        settle_leave(self, org, operation_id)
 
     def leave_complete(self, org: str, operation_id: str) -> dict[str, Any]:
         """Record a settled departure as complete."""
@@ -623,13 +627,22 @@ class OrgNetworkService(TailnetLifecycle):
                 )
                 skipped.append(org)
                 continue
-            for user, record in sorted(requests.items()):
-                if not leave_request_admitted(self._store, self._log, org, user):
-                    continue
+            is_sub = sub_org_binding(self._fs, self._home, org)[0] is not None
+            handled_users: set[str] = set()
+            candidates = [
+                (user, record.get("requestedAt"))
+                for user, record in sorted(requests.items())
+                if leave_request_admitted(self._store, self._log, org, user)
+            ]
+            if not is_sub:
+                handled_users = {user.removeprefix("user:") for user, _ in candidates}
+                for owner in self._pending_self_leave_owners(space.space_id):
+                    if owner not in handled_users:
+                        candidates.append((owner, None))
+            for user, requested_at in candidates:
                 try:
-                    is_sub = sub_org_binding(self._fs, self._home, org)[0] is not None
                     operation = self._removal(
-                        org, user, confirmed=False, process_leave=is_sub
+                        org, user, confirmed=not is_sub, process_leave=True
                     )
                     if operation['phase'] != 'complete':
                         skipped.append(org)
@@ -643,7 +656,7 @@ class OrgNetworkService(TailnetLifecycle):
                         "org": org,
                         "user": user,
                         "removedDevices": removed_devices,
-                        "requestedAt": record.get("requestedAt"),
+                        "requestedAt": requested_at,
                     }
                 )
         if processed:
@@ -712,10 +725,7 @@ class OrgNetworkService(TailnetLifecycle):
 
     def _execute_step(self, link: InviteLink, kind: str, *, attempt: JoinAttempt) -> str:
         if kind == "connect-inviter":
-            for peer, address in sorted(self._tailnet_candidates(link_tailnet_id(link)).items()):
-                self._require_map_peer()(peer, address)
-            if self._request_redial is not None:
-                self._request_redial()
+            self._connect_join_peers(link)
             return "tailnet redeemed; selected roster candidates mapped"
         if kind == "join-org":
             attempt.join_spaces()
@@ -728,12 +738,8 @@ class OrgNetworkService(TailnetLifecycle):
                 return f"skipped ({error.code}); publish_self will register it"
             return "registered this device in the org directory"
         if kind == "connect-members":
-            peers = self._directory_peers_of(link.org)
-            for peer, address in sorted(peers.items()):
-                self._require_map_peer()(peer, address)
-            if self._request_redial is not None:
-                self._request_redial()
-            return f"mapped {len(peers)} member device(s)"
+            receipt = self._connect_org_peers(link.org)
+            return f"mapped {len(receipt.mapped_peers)} member device(s)"
         raise OrgNetworkError(
             ipc_errors.INVALID_ARGUMENT, f"unknown bootstrap step {kind!r}"
         )
@@ -850,12 +856,6 @@ class OrgNetworkService(TailnetLifecycle):
             return False
         self._store.put_device(org, device)
         return True
-
-    def _directory_peers_of(self, org: str) -> dict[str, str]:
-        space_id = self._require_space(org).space_id
-        return self._tailnet_candidates(
-            effective_tailnet_id(self._fs, self._home, org, space_id=space_id)
-        )
 
     def _add_directory_peer(
         self,

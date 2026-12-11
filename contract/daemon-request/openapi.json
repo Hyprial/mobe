@@ -61894,7 +61894,7 @@
                   }
                 },
                 "pending-confirmation": {
-                  "description": "a member's local departure preview that leaves the tailnet unchanged",
+                  "description": "a member's local departure preview for an exclusive root org whose tailnet detaches on confirmation",
                   "summary": "pending-confirmation",
                   "value": {
                     "org": "group-mobe-dev"
@@ -61959,7 +61959,7 @@
                       "phase": "pending-confirmation",
                       "spaceId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
                       "tailnetId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
-                      "tailnetUnchanged": true
+                      "tailnetUnchanged": false
                     }
                   ],
                   "properties": {
@@ -62123,6 +62123,7 @@
                       "type": "string"
                     },
                     "tailnetUnchanged": {
+                      "description": "True when the local tailnet is left unchanged (sub-org, personal target, shared root tailnet still referenced by another local org, or zero-device org.remove); false when org.leave detaches an exclusive root tailnet.",
                       "type": "boolean"
                     },
                     "targetIdentityDigests": {
@@ -62699,7 +62700,7 @@
         },
         "x-mobe-examples": [
           {
-            "description": "a member's local departure preview that leaves the tailnet unchanged",
+            "description": "a member's local departure preview for an exclusive root org whose tailnet detaches on confirmation",
             "kind": "success",
             "name": "pending-confirmation",
             "params": {
@@ -62717,7 +62718,7 @@
               "phase": "pending-confirmation",
               "spaceId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
               "tailnetId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
-              "tailnetUnchanged": true
+              "tailnetUnchanged": false
             }
           },
           {
@@ -62754,7 +62755,8 @@
         },
         "x-mobe-mode": "unary",
         "x-mobe-mutates": true,
-        "x-mobe-retry": "never"
+        "x-mobe-retry": "never",
+        "x-mobe-timeout-seconds": 60
       }
     },
     "/daemon/request/org.list": {
@@ -65414,6 +65416,7 @@
                       "type": "string"
                     },
                     "tailnetUnchanged": {
+                      "description": "True when the local tailnet is left unchanged (sub-org, personal target, shared root tailnet still referenced by another local org, or zero-device org.remove); false when org.leave detaches an exclusive root tailnet.",
                       "type": "boolean"
                     },
                     "targetIdentityDigests": {
@@ -148255,6 +148258,7 @@
             "type": "string"
           },
           "tailnetUnchanged": {
+            "description": "True when the local tailnet is left unchanged (sub-org, personal target, shared root tailnet still referenced by another local org, or zero-device org.remove); false when org.leave detaches an exclusive root tailnet.",
             "type": "boolean"
           },
           "targetIdentityDigests": {
@@ -148286,12 +148290,13 @@
         "type": "object"
       },
       "retry": "never",
+      "timeoutSeconds": 60,
       "x-mobe-example-gaps": {
         "empty": "the departure producer returns a receipt or a typed error; it has no legal empty result"
       },
       "x-mobe-examples": [
         {
-          "description": "a member's local departure preview that leaves the tailnet unchanged",
+          "description": "a member's local departure preview for an exclusive root org whose tailnet detaches on confirmation",
           "kind": "success",
           "name": "pending-confirmation",
           "params": {
@@ -148309,7 +148314,7 @@
             "phase": "pending-confirmation",
             "spaceId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
             "tailnetId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
-            "tailnetUnchanged": true
+            "tailnetUnchanged": false
           }
         },
         {
@@ -150426,6 +150431,7 @@
             "type": "string"
           },
           "tailnetUnchanged": {
+            "description": "True when the local tailnet is left unchanged (sub-org, personal target, shared root tailnet still referenced by another local org, or zero-device org.remove); false when org.leave detaches an exclusive root tailnet.",
             "type": "boolean"
           },
           "targetIdentityDigests": {

@@ -1,3 +1,16 @@
+# Decisions (org-network-membership slice 4, 2026-12-11):
+# - Authority sweep of an admitted root-org leave record passes
+#   ``document_confirmed=True`` and ``reason='self-leave'``: the OrgFS leave
+#   record is the confirmation, so no ``confirmed=False`` preview is written
+#   and any leftover unconfirmed preview (``pending-confirmation`` or
+#   ``pending-authority``) is discarded and replaced cleanly without
+#   ``REMOVAL_CONFIRMATION_STALE``.
+# - Interrupted ``self-leave`` removals persist their existing journal phases
+#   (``orgfs-pending``, ``tailnet-pending``, ``revision-conflict``,
+#   ``revision-confirmation``) and are resumed on the next sweep via
+#   ``pending_self_leaves(tailnet_id)`` without introducing any new queue,
+#   timer, retry loop, or intent file.  OrgFS -> Zenoh -> Tailnet ordering
+#   and operator ``org.remove`` semantics remain unchanged.
 """Durable, confirmed OrgFS → Zenoh marker → tailnet revoke orchestration."""
 from __future__ import annotations
 
@@ -10,6 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from mobe.kernel import fsync_directory, ipc_errors, lock_exclusive, unlock
+from .impl import MembershipTarget, resolve, revoke
 from .settings import durable_json_write as atomic_json_write
 from ..policy import ForwardingSidecarError
 
@@ -28,6 +42,13 @@ def _key_digests(row):
 
 
 class RemovalJournal:
+    _RESUMABLE_SELF_LEAVE_PHASES = frozenset({
+        'orgfs-pending',
+        'tailnet-pending',
+        'revision-conflict',
+        'revision-confirmation',
+    })
+
     def __init__(self, home: Path, rpc, *, local_device: str, operator: str | None = None):
         self.root = Path(home) / 'tailnet' / 'removals'
         self.rpc = rpc
@@ -39,10 +60,14 @@ class RemovalJournal:
                operation_id: str | None = None, device_ids: list[str] | None = None,
                can_replay_upper: Callable[[], bool] | None = None,
                member_seat: Callable[[], dict] | None = None,
-               project_devices: Callable[[dict], None] | None = None) -> dict:
-        if confirmed and (not isinstance(operation_id, str) or not operation_id
-                          or not isinstance(device_ids, list)
-                          or any(not isinstance(device, str) for device in device_ids)):
+               project_devices: Callable[[dict], None] | None = None,
+               target: MembershipTarget | None = None,
+               document_confirmed: bool = False) -> dict:
+        if confirmed and not document_confirmed and (
+            not isinstance(operation_id, str) or not operation_id
+            or not isinstance(device_ids, list)
+            or any(not isinstance(device, str) for device in device_ids)
+        ):
             self._stale_confirmation()
         owner = owner.removeprefix('user:')
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -52,11 +77,40 @@ class RemovalJournal:
         try:
             lock_exclusive(descriptor)
             operation = self._remove(path, tailnet_id, owner, confirmed, upper, only_device, reason,
-                                     operation_id, device_ids, can_replay_upper, member_seat, project_devices)
+                                     operation_id, device_ids, can_replay_upper, member_seat, project_devices,
+                                     target=target, document_confirmed=document_confirmed)
             return {key: value for key, value in operation.items() if key not in ('_memberSeat', '_cellProjection')}
         finally:
             unlock(descriptor)
             os.close(descriptor)
+
+    def pending_self_leaves(self, tailnet_id: str) -> tuple[str, ...]:
+        """Return owners with unfinished ``self-leave`` journals for ``tailnet_id``."""
+        if not self.root.exists():
+            return ()
+        owners: list[str] = []
+        for path in sorted(self.root.glob('*.json')):
+            descriptor = os.open(path.with_suffix('.lock'), os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                lock_exclusive(descriptor)
+                try:
+                    operation = json.loads(path.read_text())
+                except (OSError, ValueError):
+                    continue
+                if (
+                    not isinstance(operation, dict)
+                    or operation.get('tailnetId') != tailnet_id
+                    or operation.get('reason') != 'self-leave'
+                    or operation.get('phase') not in self._RESUMABLE_SELF_LEAVE_PHASES
+                ):
+                    continue
+                owner = operation.get('owner')
+                if isinstance(owner, str) and owner:
+                    owners.append(owner)
+            finally:
+                unlock(descriptor)
+                os.close(descriptor)
+        return tuple(sorted(set(owners)))
 
     def forget_tailnet(self, tailnet_id: str) -> int:
         """Drop every pending/completed journal entry for a deleted tailnet.
@@ -205,27 +259,38 @@ class RemovalJournal:
         return operation
 
     def _remove(self, path, tailnet_id, owner, confirmed, upper, only_device, reason,
-                operation_id, device_ids, can_replay_upper, member_seat, project_devices):
+                operation_id, device_ids, can_replay_upper, member_seat, project_devices,
+                *, target: MembershipTarget | None = None, document_confirmed: bool = False):
         try:
             operation = json.loads(path.read_text())
         except FileNotFoundError:
             operation = None
-        selected = operation.get('selectedDeviceIds') if operation and confirmed else None
+        selected = operation.get('selectedDeviceIds') if operation and confirmed and not document_confirmed else None
         if not confirmed and only_device is None and device_ids is not None:
             selected = self._normalize_selection(device_ids)
         track_projection = selected is not None and project_devices is not None
-        if confirmed and (operation is None or operation['operationId'] != operation_id
-                          or operation['deviceIds'] != device_ids):
+        if confirmed and not document_confirmed and (
+            operation is None or operation['operationId'] != operation_id
+            or operation['deviceIds'] != device_ids
+        ):
             self._stale_confirmation()
         if operation and operation['phase'] == 'complete':
             projection = operation.get('_cellProjection')
-            if (projection == 'pending' or (projection == 'complete' and confirmed)) and self._can_project(
-                operation, member_seat
-            ):
+            if not document_confirmed and (
+                projection == 'pending' or (projection == 'complete' and confirmed)
+            ) and self._can_project(operation, member_seat):
                 if project_devices is None or selected != operation['selectedDeviceIds']:
                     self._stale_confirmation()
                 return self._finish_projection(path, operation, project_devices)
-            if confirmed:
+            if confirmed and not document_confirmed:
+                self._stale_confirmation()
+        if document_confirmed and operation is not None:
+            if operation['phase'] in ('pending-confirmation', 'pending-authority'):
+                operation = None
+            elif (
+                operation['phase'] != 'complete'
+                and operation.get('selectedDeviceIds') is not None
+            ):
                 self._stale_confirmation()
         if (not confirmed and operation and operation['phase'] != 'complete'
                 and selected != operation.get('selectedDeviceIds')):
@@ -252,10 +317,15 @@ class RemovalJournal:
                 return operation
             if self.local_device in targets and only_device != self.local_device:
                 raise ForwardingSidecarError('Local device requires an explicit self-leave.', code='SELF_REVOKE_REFUSED')
+            initial_phase = 'pending-confirmation'
+            initial_confirmed = False
+            if document_confirmed:
+                initial_phase = 'orgfs-pending' if tailnet['role'] == 'authority' else 'pending-authority'
+                initial_confirmed = tailnet['role'] == 'authority'
             operation = {'operationId': uuid.uuid4().hex, 'tailnetId': tailnet_id,
                          'owner': owner, 'deviceIds': targets, 'expectedRevision': tailnet['revision'],
                          'authorityDeviceId': tailnet['authorityDeviceId'], 'role': tailnet['role'],
-                         'phase': 'pending-confirmation', 'reason': reason, 'confirmed': False,
+                         'phase': initial_phase, 'reason': reason, 'confirmed': initial_confirmed,
                          'targetIdentityDigests': {row['deviceId']: _identity_digest(row)
                              for row in tailnet['members'] if row['deviceId'] in targets},
                          'targetKeyDigests': sorted({digest for row in tailnet['members']
@@ -278,7 +348,8 @@ class RemovalJournal:
             atomic_json_write(path, operation)
             # Even confirmed=True must first return this new preview. No
             # automatic retry or target expansion follows a conflict.
-            return operation
+            if not document_confirmed:
+                return operation
         if operation['phase'] == 'revision-confirmation':
             if not confirmed:
                 return operation
@@ -324,21 +395,27 @@ class RemovalJournal:
         if operation['phase'] != 'tailnet-pending':
             return operation
         pending_targets = operation.get('pendingDeviceIds', operation['deviceIds'])
-        if not pending_targets:
+        resolved_target = target if target is not None else resolve(space_id=operation['tailnetId'], kind='root')
+        try:
+            receipt = revoke(
+                resolved_target,
+                pending_targets,
+                operation_id=operation['operationId'],
+                rpc=self.rpc,
+                expected_revision=operation['expectedRevision'],
+                reason=operation['reason'],
+                confirmed=True,
+            )
+        except ForwardingSidecarError as error:
+            if error.code == 'REVISION_CONFLICT':
+                operation.update(phase='revision-conflict', confirmed=False,
+                                 revisionConflictProof='authority-rejected-before-commit')
+                atomic_json_write(path, operation)
+            raise
+        if receipt.tailnet_unchanged:
             operation['tailnetUnchanged'] = True
         else:
-            params = {key: operation[key] for key in (
-                'operationId', 'tailnetId', 'expectedRevision', 'reason')}
-            params['confirmed'] = True
-            params['deviceIds'] = pending_targets
-            try:
-                operation['result'] = self.rpc('member-revoke', params)
-            except ForwardingSidecarError as error:
-                if error.code == 'REVISION_CONFLICT':
-                    operation.update(phase='revision-conflict', confirmed=False,
-                                     revisionConflictProof='authority-rejected-before-commit')
-                    atomic_json_write(path, operation)
-                raise
+            operation['result'] = receipt.result
         operation['phase'] = 'complete'
         if selected is not None and '_memberSeat' in operation:
             operation['_cellProjection'] = 'pending'

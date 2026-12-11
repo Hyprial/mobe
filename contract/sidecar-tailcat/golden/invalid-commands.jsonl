@@ -37,7 +37,6 @@
 {"v":7,"op":"member-revoke","requestId":"r","params":{"operationId":"op","tailnetId":"org-space","deviceIds":["b"],"expectedRevision":1,"reason":"missing confirmation"}}
 {"v":7,"op":"membership-status","requestId":"r","params":null}
 {"v":7,"op":"org-admission-fetch","requestId":"r","params":{"tailnetId":"org-space"}}
-{"v":7,"op":"org-leave-notice","requestId":"r","params":{"tailnetId":"org-space"}}
 {"v":7,"op":"status","extra":1}
 {"v":7,"op":"map-peer","peer":"a","address":"tcPlaceholder"}
 {"v":7,"op":"map-peer","peer":"a","address":"tcPlaceholder","slot":"relative"}

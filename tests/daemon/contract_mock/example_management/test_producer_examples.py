@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from types import SimpleNamespace
 
+from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 from mobe.core.domain.cells.kinds.org.network.status.view import network_view
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
@@ -265,10 +266,11 @@ def _leave_service(tmp_path, local, table):
         fs.invite(acl.space_id, "user:alice", "ro")
         service = _removal_service(tmp_path / "home", local, table)
         service._fs = fs
+        service._store = OrgFsDirectoryStore(fs)
         service._log = lambda *_args, **_fields: None
         service._leave_authority_pin = None
         service._leave_clear_redemption = None
-        service._leave_notice = None
+        service._detach_zenoh = None
         service._discard_member_replicas = None
         del service._require_space
         yield service

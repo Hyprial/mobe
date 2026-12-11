@@ -174,34 +174,71 @@ The aggregate view also carries `unavailableOrgs` and `dataProblems`:
 
 ## Leave requests
 
-A member leaving an org (`org.leave`, CLI `mobe org leave`) departs on its
-own node: the Tailnet is not changed and no leave request is filed. The preview
-(`phase: pending-confirmation`) carries `tailnetUnchanged: true`, the org's
-Tailnet authority as `authorityDeviceId`, an `operationId` and `deviceIds`. For
-a root org `deviceIds` lists this node's active device in the org's Tailnet; it
-is `[]` when there is none and for a sub-org. A confirmation must repeat the
-previewed `operationId` and `deviceIds`; anything else, or a preview whose
-binding has changed since, is refused with `REMOVAL_CONFIRMATION_STALE`.
+A member leaving an org (`org.leave`, CLI `mobe org leave`) runs in
+`orgfs -> zenoh -> tailnet` order on the leaving device. The preview
+(`phase: pending-confirmation`) carries `tailnetUnchanged`, the org's
+Tailnet authority as `authorityDeviceId`, an `operationId` and `deviceIds`.
+`tailnetUnchanged` reflects whether local network teardown will happen: it is
+`false` when leaving a root org whose Tailnet is not referenced by any other
+joined org on this device, and `true` for a sub-org, personal target, or a
+root org whose Tailnet is still referenced by another joined org on this
+device. For a root org `deviceIds` lists this node's active device in the
+org's Tailnet; it is `[]` when there is none and for a sub-org. A confirmation
+must repeat the previewed `operationId` and `deviceIds`; anything else, or a
+preview whose binding has changed since, is refused with
+`REMOVAL_CONFIRMATION_STALE`.
 
-A confirmed leave discards this node's local replicas of the org's directory
-and ACL spaces, records the org in `leftOrgs` and completes with
-`phase: complete`. If the discard is interrupted, the same confirmation finishes
-it, and the OrgFS runtime resumes it when it starts. After the confirmation is
-recorded, the node sends one departure notice to the pinned Tailnet authority,
-which only logs it; a failed notice does not fail the leave. A node that is the
-org's Tailnet authority, live or pinned, is refused with
-`LAST_AUTHORITY_REFUSED` ("Transfer the pinned Tailnet authority before
-leaving."). The organization owner is refused with the same code and must
-delete or transfer the org first.
+A confirmed leave executes four idempotent steps outside the org cell actor
+turn, using the existing `orgfs-pending` journal for resume:
 
-Leaving does not remove the member's directory and ACL seats. An owner or admin
-removes them with a whole-member `org.remove`. An empty-target whole-member
-preview binds the current directory and
-ACL space IDs and the target's seat in each space, including an absent seat
+1. Write a self-authored leave request at `directory/leaves/<user>.json`
+   carrying `org`, `user`, `deviceId`, `requestedAt`, `memberAddedAt` (copied
+   verbatim from `addedAt` of the requester's current directory member row) and
+   `operationId`, then publish that update once to currently connected OrgFS
+   peers without waiting for an authority ACK, outbox, retries or durable queue.
+2. Discard this node's local replicas of the org's directory and ACL spaces and
+   record the org in `leftOrgs`.
+3. When this is an owned root org with no other joined org on this device
+   referencing its Tailnet, remove the departed Tailnet's candidates from the
+   Zenoh connect set and force the shared Zenoh session to rebuild with only
+   remaining eligible endpoints (or an empty connect set when none remain,
+   keeping local services running). Ordinary reconcile on pure shrink retains
+   its no-rebuild behaviour.
+4. Call local `tailnet-forget` with `left: true` and clear local redemption
+   state. A missing sidecar membership (`MEMBERSHIP_NOT_INITIALIZED`) is
+   treated as already completed so interrupted confirmations resume cleanly.
+
+If any step after recording `orgfs-pending` is interrupted, repeating the exact
+confirmation resumes from the first unfinished step, and the OrgFS runtime
+resumes replica cleanup on start. A node that is the org's Tailnet authority,
+live or pinned, is refused with `LAST_AUTHORITY_REFUSED` ("Transfer the pinned
+Tailnet authority before leaving."). The organization owner is refused with the
+same code and must delete or transfer the org first. Leaving a deleted org or
+closed Tailnet preserves the existing `org-deleted` local cleanup path using
+`orgDeleted: true`.
+
+Residual offline case (KP-373, accepted by design): if no peer is connected
+when step 1 publishes the leave request, step 2 discards the local replica and
+steps 3-4 still disconnect this device locally, while the authority does not
+receive the record and retains the device as `active` until an owner or admin
+runs `org.remove`.
+
+An owner or admin can also remove seats directly with a whole-member
+`org.remove`. An empty-target whole-member preview binds the current directory
+and ACL space IDs and the target's seat in each space, including an absent seat
 and the `addedAt` of a present seat. A changed seat or an older unbound preview
 requires a new preview and confirmation. A completed whole-member receipt can
 be reused with no device targets only while the member is absent from both
-spaces.
+spaces. An operator's unconfirmed `org.remove` preview for a member whose
+admitted leave record the authority sweep completes is replaced by the
+`self-leave` removal; confirming the old preview then fails with
+`REMOVAL_CONFIRMATION_STALE` (previewing again returns the completed receipt,
+showing the member is already gone). After `REVISION_CONFLICT`, an operator
+removal returns a new preview (`revision-confirmation`) and requires a new
+confirmation with no automatic retry, whereas a `self-leave` removal advances
+on the next sweep through the same revision refresh, revoking only original
+targets still active and stopping on a changed target identity or a
+replacement incarnation.
 
 For selected-device removal through the owner Org Cell actor, the journal
 records Tailnet completion before updating the stored Cell device proofs. If
@@ -212,9 +249,8 @@ generations must still match. An active reuse of a selected device ID or its
 keys makes the original confirmation stale. The recovery step is available for
 removals whose journal captured the seat generations and the Cell checkpoint.
 
-Nodes before this change filed a leave request at
-`directory/leaves/<user>.json`, a protected document whose path user is the
-requester. The record is a JSON object written by the requester's node:
+The self-authored leave record at `directory/leaves/<user>.json` is a protected
+document whose path user is the requester:
 
 ```json
 {
@@ -222,17 +258,18 @@ requester. The record is a JSON object written by the requester's node:
   "user": "bob@example",
   "deviceId": "node-b",
   "requestedAt": "2026-10-03T12:00:00+00:00",
-  "memberAddedAt": "2026-10-01T08:30:00.123456Z"
+  "memberAddedAt": "2026-10-01T08:30:00.123456Z",
+  "operationId": "00000000000000000000000000000001"
 }
 ```
 
-`memberAddedAt` was copied verbatim from `addedAt` of the requester's current
-member row in the org's directory space at the moment the request was filed.
-The writer omitted it only when that row could not be read; such a request is
+`memberAddedAt` is copied verbatim from `addedAt` of the requester's current
+member row in the org's directory space at the moment the departure is bound.
+The writer omits it only when that row could not be read; such a request is
 never fulfilled.
 
-The owner/admin sweep (`process_leave_requests`) still processes leave requests
-that already exist. It admits a request only when:
+The owner/admin sweep (`process_leave_requests`) admits a leave request only
+when:
 
 - the filename names a valid user;
 - the document's authors are exactly that user; and
@@ -247,3 +284,18 @@ and invited again (a re-invite writes a new `addedAt`). The field is
 self-reported like the rest of the record; it guards against stale requests,
 not against a forging node. Requests written before this field existed are
 therefore never fulfilled automatically.
+
+On the authority device, the owner/admin sweep completes an admitted root-org
+leave record directly through the existing `RemovalJournal` in
+`orgfs -> zenoh -> tailnet` order with reason `self-leave`: the document itself
+is the confirmation, so OrgFS removes the member's directory and ACL rows and
+removes the leave record from view, the Zenoh marker is recorded, and
+`member-revoke` revokes the leaver's active devices. If the authority was
+offline when the member left, the leave record stays in OrgFS and is completed
+at the first sweep after the authority comes online. If a sweep is interrupted
+after the OrgFS step, the next sweep resumes and finishes the revoke from the
+persisted `RemovalJournal` entry without a new queue or timer. Leftover
+unconfirmed `pending-confirmation` previews do not deadlock completion, and
+`SELF_REVOKE_REFUSED` / `LAST_AUTHORITY_REFUSED` remain enforced so the
+authority never revokes its own device through a leave sweep. Admitted sub-org
+leave records stay upper-only (`tailnetUnchanged: true`, no `member-revoke`).

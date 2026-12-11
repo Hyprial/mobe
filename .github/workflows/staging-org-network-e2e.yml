@@ -1,0 +1,79 @@
+# Decision record (E2E-034 org network membership staging acceptance, 2026-12-11):
+# - Implements the staging workflow specified in
+#   docs/design/org-network-staging-handoff-2026-12-11.md
+#   ("执行位置与证据", "账号形态与已知限制").
+# - Manual workflow_dispatch only; the credentialed job is restricted to
+#   refs/heads/dev and environment: staging with a read-only contents token and
+#   its own concurrency group.
+# - Injects only MOBE_STAGING_ACCOUNTS_JSON (plus MOBE_STAGING_ISSUER and
+#   MOBE_PROD_ISSUER vars) on the runner step; never injects any IMAP secret.
+# - Builds the native Rust actor engine, mobe-tailcat, and
+#   mobe-tailcat-labrelay from the dispatched SHA on ubuntu-latest, runs
+#   contract/e2e/run-org-network-membership.py, and uploads only the filtered
+#   e2e-034 evidence JSON artifact.
+# - Action versions reuse the exact 40-hex commit SHAs already pinned in this
+#   repository (checkout, setup-uv, setup-go, upload-artifact).
+name: Staging Org Network E2E
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-org-network-e2e
+  cancel-in-progress: false
+
+jobs:
+  staging-org-network:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+      - name: Install the locked environment and native engine
+        env:
+          RUST_VERSION: "1.93.1"
+        run: |
+          set -euo pipefail
+          uv sync --locked --python 3.12
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh
+          uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)'
+      - name: Build Tailcat sidecar and labrelay from dispatched SHA
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/sidecar-bin"
+          (
+            cd sidecar/mobe-tailcat
+            go build -mod=readonly -trimpath -o "${RUNNER_TEMP}/sidecar-bin/mobe-tailcat" ./cmd/mobe-tailcat
+            go build -mod=readonly -trimpath -o "${RUNNER_TEMP}/sidecar-bin/mobe-tailcat-labrelay" ./cmd/mobe-tailcat-labrelay
+          )
+      - name: Run E2E-034 org network membership staging acceptance
+        env:
+          MOBE_STAGING_ISSUER: ${{ vars.MOBE_STAGING_ISSUER }}
+          MOBE_PROD_ISSUER: ${{ vars.MOBE_PROD_ISSUER }}
+          MOBE_STAGING_ACCOUNTS_JSON: ${{ secrets.MOBE_STAGING_ACCOUNTS_JSON }}
+          MOBE_TAILCAT_BINARY: ${{ runner.temp }}/sidecar-bin/mobe-tailcat
+          MOBE_TAILCAT_LABRELAY: ${{ runner.temp }}/sidecar-bin/mobe-tailcat-labrelay
+          MOBE_E2E_ARTIFACTS: ${{ runner.temp }}/staging-org-network-evidence
+          MOBE_BIN: ${{ github.workspace }}/.venv/bin/mobe
+        run: uv run --locked --no-sync --python 3.12 python contract/e2e/run-org-network-membership.py
+      - name: Upload filtered E2E-034 evidence
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: staging-org-network-e2e-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staging-org-network-evidence/e2e-034-evidence-*.json
+          retention-days: 7
+          if-no-files-found: warn

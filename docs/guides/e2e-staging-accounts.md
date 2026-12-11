@@ -37,5 +37,7 @@
 
 - `.github/workflows/staging-oidc-e2e.yml`（`workflow_dispatch`）：discovery、设备登录与访问令牌校验，
   使用 `MOBE_STAGING_ACCOUNTS_JSON`。
+- `.github/workflows/staging-org-network-e2e.yml`（`workflow_dispatch`）：E2E-034 网络成员隔离、加入与退组断网验收（N1a/N1b/N2），
+  使用 `MOBE_STAGING_ACCOUNTS_JSON`。
 
 新增消费者时在此表追加一行。
