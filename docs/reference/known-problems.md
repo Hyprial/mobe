@@ -256,6 +256,7 @@
 | KP-367 | 历史账号的登录名含冒号或首尾空白时，组织加入申请返回 `ORG_REQUEST_OWNER_UNSUPPORTED` | 本版在签发前拒绝，保留原始身份 |
 | KP-368 | 申请获批后，`org.request` 同步执行加入，耗时可超过会话 host 的 15 秒请求期限，调用方得到结果未知 | 本版保留已加入记录，再次查询返回同一结果；后台加入在 0.5.6 之后 |
 | KP-369 | authority daemon 重启后，申请端兑换邀请约需 15 秒；推测原因是复用了池中旧的 Tailcat client | 0.5.6 之后先分段计时证实，再决定是否在对端重启后重建 client |
+| KP-372 | 退出最后一个组织并重启后，本机 Go roster 仍在、`memberReady=true`，原已登记对端仍获准入，远端设备仍为 `active` | 不修，待 owner 定；规避：authority 远端撤销该设备 |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 待修（0.5.5.5 发版后开 PR；bad-port 表与 Contract Mock 同一来源） |
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | a、b 已随 #518 合入 dev；c 已定位到 `keep` 保留的终端，修复覆盖新启动的 Codex 成员 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
@@ -3455,6 +3456,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 规避：KP-368 的已加入记录让用户再次查询时得到「已加入」。
 - 决定：负责人 2026-12-10 裁定放到 0.5.6 之后。先在 `dialControl` 里分别计时 `Ping` 与 `DialTCPPort`，并记录邀请中的 authority 地址和当时的新地址，证实原因后，再决定是否在对端重启后重建池中 client。
 - 负责人：org-cell 维护线（2026-12-10）。
+
+## KP-372 退出最后一个组织后，本机仍接受原 Tailnet 的对端
+
+- 现象：按 `contract/org-network/README.md`，`org.leave` 不改 Tailnet（预览带 `tailnetUnchanged: true`），只丢弃本机目录与 ACL 副本并记入 `leftOrgs`。本机退出最后一个引用某 Tailnet 的组织，再重启 daemon 后：Go sidecar 的 roster 仍在，`memberReady=true`，此前已登记的对端仍获准入。authority 侧该设备仍为 `active`，目录 `rw`、ACL `ro` 席位保留。
+- 影响：设备已退出组织，传输层准入却没有收回；在远端撤销之前，它仍接受原组织对端的 Tailcat 连接。
+- 规避：由该 Tailnet 的 authority 远端撤销此设备。撤销后准入被拒，设备记为 `tombstone`。
+- 依据：隔离 home 中的实测，顺序为：加入根组织及其子组织，先退根组织，此时重启仍正确保留子组织的准入；再退出最后一个本机子组织并重启，出现上述现象。另有一版本机清退实现（持久清退意图、启动时消费、权威指纹与代次栅栏），在同一入口复跑时得到 `rosterPresent=false`、`memberReady=false`、`registeredPeerAdmitted=false`。它与 2026-12-06 退组裁定（本机立即完成、单次 best-effort 通知、无重试或队列）冲突，重加路径也早于 2026-12-09 的 `org.request` 裁定，因此不重做；提交保留在分支 `backup/org-d3-kp260`。dev 上没有依赖它的调用方。
+- 决定：不修，状态待 owner 定：是否收回这一安全面，由 owner 决定。`backup/org-d3-kp260` 保留到 owner 决定之后。
+- 负责人：org-cell 维护线（2026-12-11）。
 
 ## KP-400 Codex 载体在途投递测试未在 2 秒内开始回合
 
