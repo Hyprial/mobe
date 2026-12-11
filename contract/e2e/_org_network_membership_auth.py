@@ -24,12 +24,12 @@
 #   revisited at personal tailnet P6).
 # - Login-time environment: staging_login_account sets MOBE_FORWARDING=off and
 #   assigns a device-shaped MOBE_NODE_ID ("d." + 32 hex chars, matching
-#   ^[A-Za-z0-9][A-Za-z0-9._:-]*$ and 8..200 chars) synced to daemon.node_id
+#   ^[A-Za-z0-9][A-Za-z0-9._:-]*$ and 1..200 chars) synced to daemon.node_id
 #   before starting mobe login, because the login-time daemon inherits the
 #   runner's TCP listener (where auto forwarding fails with
-#   FORWARDING_TARGET_INVALID) and short runner labels like n1a-a fail the
-#   declared device-id schema. Post-login configure_and_start_daemon switches
-#   back to forwarding=on with a Unix listener.
+#   FORWARDING_TARGET_INVALID) and a minted-form id matches production
+#   devices. Post-login configure_and_start_daemon switches back to
+#   forwarding=on with a Unix listener.
 # - Redacted diagnostics: LOGIN_FAILED, LOGIN_TIMEOUT, BetterAuth approval
 #   failures, and cf-mitigated edge challenges attach allowlisted key=value
 #   detail tokens formatted by _org_network_membership_login_reason.py so

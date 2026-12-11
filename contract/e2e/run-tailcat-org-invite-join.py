@@ -37,8 +37,8 @@ Before starting ``mobe login``, ``_staging_login`` sets
 ``MOBE_FORWARDING=off`` and assigns a device-shaped ``MOBE_NODE_ID``
 (``"d." + 32 hex chars``) synced to ``daemon.node_id``: the login-time
 daemon inherits the runner's loopback TCP listener (where default ``auto``
-forwarding fails serving start with ``FORWARDING_TARGET_INVALID``), and
-short role labels (``a`` / ``b``) fail the declared device-id schema.
+forwarding fails serving start with ``FORWARDING_TARGET_INVALID``), and a
+minted-form id matches production devices.
 Post-login ``_configure_tailcat`` restores forwarding on with a private
 Unix listener.
 
