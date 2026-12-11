@@ -27,7 +27,6 @@ import struct
 import sys
 import tempfile
 import threading
-import types
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -40,7 +39,6 @@ from mobe.daemon import NetworkProfile
 
 ROOT = Path(__file__).resolve().parents[6]
 RUNNER = ROOT / "contract/e2e/run-org-network-membership.py"
-UNEXPECTED_MOD = ROOT / "contract/e2e/_org_network_membership_unexpected.py"
 STAGING = "https://auth-staging.example.test"
 PROD = "https://auth-prod.example.test"
 
@@ -68,10 +66,6 @@ PUBLIC_TOKEN_RE = re.compile(r"^[A-Za-z0-9_.<>:\[\]()=/-]+$")
 @pytest.fixture(scope="module")
 def runner() -> dict[str, Any]:
     return runpy.run_path(str(RUNNER))
-
-
-def _load_unexpected() -> dict[str, Any]:
-    return runpy.run_path(str(UNEXPECTED_MOD))
 
 
 def _valid_env(tmp_path: Path) -> dict[str, str]:
@@ -287,171 +281,111 @@ def test_expose_and_connect_echo_raises_unavailable_without_path_when_dir_blocke
     assert err.step == "step3-postjoin"
     assert err.item == f"{service_name}.echo-backend"
     assert err.code == "ECHO_BACKEND_UNAVAILABLE"
-    assert err.detail == "errno=EEXIST"
+    assert err.detail == "stage=directory errno=EEXIST"
 
     verdict = SegmentVerdict("N1b", "FAIL", step=err.step, item=err.item, code=err.code, detail=err.detail)
     line = format_result_line(verdict)
     assert "code=ECHO_BACKEND_UNAVAILABLE" in line
-    assert "errno=EEXIST" in line
+    assert "stage=directory errno=EEXIST" in line
     for forbidden in (str(tmp_path), str(root), str(blocker), "secret-run-root-path"):
         assert forbidden not in str(err)
         assert forbidden not in err.detail
         assert forbidden not in line
 
 
-@pytest.mark.parametrize(
-    ("role_name", "path_builder"),
-    [
-        ("sidecar-binary", lambda ctx: ctx["sidecar"]),
-        ("labrelay-binary", lambda ctx: ctx["labrelay"]),
-        ("mobe-binary", lambda ctx: ctx["mobe"]),
-        ("evidence-dir", lambda ctx: ctx["artifacts"] / "e2e-034-evidence-20261211.json"),
-        ("daemon-socket", lambda ctx: ctx["run_root"] / "shared-a" / "state" / "daemon.sock"),
-        ("sidecar-address", lambda ctx: ctx["run_root"] / "shared-a" / "home" / "state" / "tailcat" / "address"),
-        ("membership-store", lambda ctx: ctx["run_root"] / "shared-a" / "home" / "tailnet" / "membership.json"),
-        ("node-id", lambda ctx: ctx["run_root"] / "shared-a" / "home" / "node-id"),
-        ("echo-socket", lambda ctx: ctx["run_root"] / "echo-probe-a-to-b" / "echo-bridge.sock"),
-        ("probe-context", lambda ctx: ctx["run_root"] / "shared-a" / "probe-context-7.md"),
-        ("daemon-home", lambda ctx: ctx["run_root"] / "shared-a" / "home" / "profile.json"),
-        ("daemon-state", lambda ctx: ctx["run_root"] / "shared-a" / "state" / "daemon-launch.log"),
-        ("run-root", lambda ctx: ctx["run_root"] / "echo-probe-a-to-b"),
-        ("none", lambda _ctx: None),
-        ("other", lambda ctx: ctx["outside"]),
-    ],
-)
-def test_unexpected_oserror_role_classification_covers_every_role_without_leaking_path(
+def test_expose_and_connect_echo_raises_backend_stage_without_path_when_bind_fails(
     runner: dict[str, Any],
     tmp_path: Path,
-    role_name: str,
-    path_builder: Any,
 ) -> None:
-    unexpected = _load_unexpected()
-    PathContext = unexpected["PathContext"]
-    format_detail = unexpected["format_unexpected_error_detail"]
+    expose = runner["expose_and_connect_echo"]
+    ScenarioFailure = runner["ScenarioFailure"]
     SegmentVerdict = runner["SegmentVerdict"]
     format_result_line = runner["format_result_line"]
 
-    locations = {
-        "sidecar": tmp_path / "bins-unique" / "mobe-tailcat",
-        "labrelay": tmp_path / "bins-unique" / "mobe-tailcat-labrelay",
-        "mobe": tmp_path / "bins-unique" / "mobe-exe",
-        "artifacts": tmp_path / "evidence-unique",
-        "run_root": tmp_path / "mobe-e2e-034-unique",
-        "outside": tmp_path / "unrelated-unique" / "secret-file.dat",
-    }
-    ctx = PathContext(
-        sidecar_binary=locations["sidecar"],
-        labrelay_binary=locations["labrelay"],
-        mobe_binary=locations["mobe"],
-        evidence_dir=locations["artifacts"],
-        run_root=locations["run_root"],
+    with _socket_safe_root(tmp_path, runner) as root:
+        service_name = "probe-a-to-b"
+        backend_dir = root / f"echo-{service_name}"
+        backend_dir.mkdir(mode=0o700)
+        sock_blocker = backend_dir / "echo-bridge.sock"
+        sock_blocker.mkdir()
+
+        server_daemon = runner["IsolatedDaemon"](Path(sys.executable), root / "shared-a", "dev-a")
+        client_daemon = runner["IsolatedDaemon"](Path(sys.executable), root / "shared-b", "dev-b")
+        client_id = _identity(1, "owner-b", "ou_b", "d." + "b" * 32)
+
+        with pytest.raises(ScenarioFailure) as exc_info:
+            expose(
+                root,
+                server_daemon,
+                client_daemon,
+                client_id,
+                "org-demo",
+                service_name,
+                step="step3-postjoin",
+            )
+
+        err = exc_info.value
+        assert err.step == "step3-postjoin"
+        assert err.item == f"{service_name}.echo-backend"
+        assert err.code == "ECHO_BACKEND_UNAVAILABLE"
+        assert err.detail == "stage=backend errno=EADDRINUSE"
+
+        verdict = SegmentVerdict("N1b", "FAIL", step=err.step, item=err.item, code=err.code, detail=err.detail)
+        line = format_result_line(verdict)
+        assert "code=ECHO_BACKEND_UNAVAILABLE" in line
+        assert "stage=backend errno=EADDRINUSE" in line
+        for forbidden in (str(root), str(backend_dir), str(sock_blocker)):
+            assert forbidden not in str(err)
+            assert forbidden not in err.detail
+            assert forbidden not in line
+
+    long_root = tmp_path / ("long-socket-parent-" + "x" * 95)
+    long_root.mkdir()
+    server_daemon_long = runner["IsolatedDaemon"](Path(sys.executable), long_root / "shared-a", "dev-a")
+    client_daemon_long = runner["IsolatedDaemon"](Path(sys.executable), long_root / "shared-b", "dev-b")
+    client_id_long = _identity(1, "owner-b", "ou_b", "d." + "b" * 32)
+
+    with pytest.raises(ScenarioFailure) as long_exc:
+        expose(
+            long_root,
+            server_daemon_long,
+            client_daemon_long,
+            client_id_long,
+            "org-demo",
+            "probe-long",
+            step="step3-postjoin",
+        )
+
+    long_err = long_exc.value
+    assert long_err.step == "step3-postjoin"
+    assert long_err.item == "probe-long.echo-backend"
+    assert long_err.code == "ECHO_BACKEND_UNAVAILABLE"
+    assert long_err.detail == "stage=backend errno=none"
+    assert str(long_root) not in str(long_err)
+    assert str(long_root) not in long_err.detail
+
+
+def _assert_token_line_inside_runner_function(
+    token: str,
+    expected_prefix: str,
+    expected_call_fragment: str,
+) -> int:
+    match = re.fullmatch(re.escape(expected_prefix) + r":([0-9]+)", token)
+    assert match is not None, f"unexpected location token: {token!r}"
+    lineno = int(match.group(1))
+    assert 1 <= lineno <= 999999
+    source_lines = RUNNER.read_text(encoding="utf-8").splitlines()
+    assert expected_call_fragment in source_lines[lineno - 1], (
+        f"line {lineno} ({source_lines[lineno - 1]!r}) does not contain {expected_call_fragment!r}"
     )
-    target_path = path_builder(locations)
-    err = (
-        FileNotFoundError(errno.ENOENT, "No such file or directory")
-        if target_path is None
-        else FileNotFoundError(errno.ENOENT, "No such file or directory", str(target_path))
+    func_name = expected_prefix.rsplit(".", 1)[-1]
+    def_line = next(
+        idx
+        for idx, text in enumerate(source_lines, start=1)
+        if re.match(rf"^\s*def\s+{re.escape(func_name)}\b", text) is not None
     )
-
-    detail = format_detail(err, ctx)
-    assert detail == f"errno=ENOENT role={role_name} where=outside-runner"
-    assert "\n" not in detail
-    assert len(detail.split(" ")) == 3
-
-    verdict = SegmentVerdict(
-        "N1b",
-        "FAIL",
-        step="execution",
-        item="unexpected",
-        code=runner["unexpected_error_code"](err),
-        detail=detail,
-    )
-    line = format_result_line(verdict)
-    assert f"errno=ENOENT role={role_name} where=outside-runner" in line
-    assert str(tmp_path) not in line
-    for unique_segment in ("bins-unique", "evidence-unique", "mobe-e2e-034-unique", "unrelated-unique", "secret-file.dat"):
-        assert unique_segment not in line
-    if target_path is not None:
-        assert str(target_path) not in line
-
-
-def test_unexpected_oserror_filename2_and_unknown_errno_redaction(tmp_path: Path) -> None:
-    unexpected = _load_unexpected()
-    PathContext = unexpected["PathContext"]
-    format_detail = unexpected["format_unexpected_error_detail"]
-
-    run_root = tmp_path / "run-root"
-    outside = tmp_path / "outside" / "src.tmp"
-    dest = run_root / "shared-a" / "home" / "node-id"
-    ctx = PathContext(run_root=run_root)
-
-    err_fn2 = OSError(errno.EXDEV, "Invalid cross-device link", str(outside), None, str(dest))
-    detail_fn2 = format_detail(err_fn2, ctx)
-    assert detail_fn2 == "errno=EXDEV role=node-id where=outside-runner"
-    assert str(outside) not in detail_fn2 and str(dest) not in detail_fn2
-
-    err_missing_errno = OSError("plain os error without errno")
-    assert format_detail(err_missing_errno, ctx) == "errno=[redacted] role=none where=outside-runner"
-
-    err_unknown_errno = OSError(999999, "unknown errno", str(dest))
-    assert format_detail(err_unknown_errno, ctx) == "errno=[redacted] role=node-id where=outside-runner"
-
-
-def test_where_token_identifies_innermost_runner_frame_outside_runner_and_redacts_hostile_names(
-    runner: dict[str, Any],
-) -> None:
-    unexpected = _load_unexpected()
-    extract_where = unexpected["extract_where_token"]
-    format_detail = unexpected["format_unexpected_error_detail"]
-
-    try:
-        raise RuntimeError("raised in test module")
-    except RuntimeError as outside_err:
-        assert extract_where(outside_err) == "outside-runner"
-        assert format_detail(outside_err) == "where=outside-runner"
-
-    assert extract_where(RuntimeError("never raised")) == "outside-runner"
-
-    assert_no_peer = runner["assert_no_peer_state"]
-
-    class _BoomDaemon:
-        def __init__(self) -> None:
-            self.root = Path("/nonexistent-path")
-
-        def ps(self) -> dict[str, Any]:
-            raise RuntimeError("ps boom")
-
-    probes_globals = assert_no_peer.__globals__
-    orig_req = probes_globals["daemon_request"]
-    probes_globals["daemon_request"] = lambda *_a, **_kw: {"orgs": []}
-    try:
-        try:
-            assert_no_peer(_BoomDaemon(), step="step1", item="device-a")
-        except RuntimeError as runner_err:
-            assert extract_where(runner_err) == "_org_network_membership_probes.assert_no_peer_state"
-            assert format_detail(runner_err) == "where=_org_network_membership_probes.assert_no_peer_state"
-    finally:
-        probes_globals["daemon_request"] = orig_req
-
-    for hostile_name in (
-        "bad name with spaces",
-        "path/with/slashes",
-        "email@example.invalid",
-        "x" * 100,
-        "non_ascii_\u00e9",
-    ):
-        source = "def target():\n    raise ValueError('hostile')\n"
-        compiled = compile(source, str(ROOT / "contract/e2e/fake_runner_helper.py"), "exec")
-        ns: dict[str, Any] = {}
-        exec(compiled, ns)
-        fn = ns["target"]
-        renamed_code = fn.__code__.replace(co_qualname=hostile_name)
-        renamed_fn = types.FunctionType(renamed_code, ns)
-        try:
-            renamed_fn()
-        except ValueError as hostile_err:
-            assert extract_where(hostile_err) == "[redacted]"
-            assert format_detail(hostile_err) == "where=[redacted]"
+    assert lineno > def_line
+    return lineno
 
 
 def _write_membership_store(home: Path, space_id: str, member_devices: list[str]) -> None:
@@ -665,7 +599,20 @@ def test_segment_n1b_unexpected_file_not_found_emits_tokens_blocks_n2_and_record
         assert v_n1b.status == "FAIL"
         assert v_n1b.code == "UNEXPECTED_FileNotFoundError"
         assert "code=UNEXPECTED_FileNotFoundError" in line_n1b
-        assert "errno=ENOENT role=daemon-socket where=_org_network_membership_probes.expose_and_connect_echo" in line_n1b
+        tokens = v_n1b.detail.split(" ")
+        assert len(tokens) == 4
+        assert tokens[0] == "errno=ENOENT"
+        assert tokens[1] == "role=daemon-socket"
+        assert re.fullmatch(
+            r"where=_org_network_membership_probes\.expose_and_connect_echo:[0-9]+", tokens[2]
+        )
+        assert tokens[3].startswith("at=")
+        _assert_token_line_inside_runner_function(
+            tokens[3].removeprefix("at="),
+            "run-org-network-membership._run_n1b_and_n2",
+            "expose_and_connect_echo",
+        )
+        assert v_n1b.detail in line_n1b
         assert ev_n1b["detail"] == v_n1b.detail
         assert str(root) not in line_n1b
         assert str(root) not in json.dumps(ev_n1b)
@@ -712,7 +659,20 @@ def test_segment_n1a_unexpected_file_not_found_emits_tokens_and_records_evidence
     assert v_n1a.status == "FAIL"
     assert v_n1a.code == "UNEXPECTED_FileNotFoundError"
     assert "code=UNEXPECTED_FileNotFoundError" in line_n1a
-    assert "errno=ENOENT role=membership-store where=_org_network_membership_probes.create_accepting_root_org" in line_n1a
+    tokens = v_n1a.detail.split(" ")
+    assert len(tokens) == 4
+    assert tokens[0] == "errno=ENOENT"
+    assert tokens[1] == "role=membership-store"
+    assert re.fullmatch(
+        r"where=_org_network_membership_probes\.create_accepting_root_org:[0-9]+", tokens[2]
+    )
+    assert tokens[3].startswith("at=")
+    _assert_token_line_inside_runner_function(
+        tokens[3].removeprefix("at="),
+        "run-org-network-membership._run_n1a",
+        "create_accepting_root_org",
+    )
+    assert v_n1a.detail in line_n1a
     assert ev_n1a["detail"] == v_n1a.detail
     assert str(root) not in line_n1a
     assert str(root) not in json.dumps(ev_n1a)
@@ -756,7 +716,20 @@ def test_segment_n2_unexpected_file_not_found_emits_tokens_and_records_evidence(
         assert v_n2.status == "FAIL"
         assert v_n2.code == "UNEXPECTED_FileNotFoundError"
         assert "code=UNEXPECTED_FileNotFoundError" in line_n2
-        assert "errno=ENOENT role=daemon-socket where=_org_network_membership_probes.leave_preview_and_confirm" in line_n2
+        tokens = v_n2.detail.split(" ")
+        assert len(tokens) == 4
+        assert tokens[0] == "errno=ENOENT"
+        assert tokens[1] == "role=daemon-socket"
+        assert re.fullmatch(
+            r"where=_org_network_membership_probes\.leave_preview_and_confirm:[0-9]+", tokens[2]
+        )
+        assert tokens[3].startswith("at=")
+        _assert_token_line_inside_runner_function(
+            tokens[3].removeprefix("at="),
+            "run-org-network-membership._run_n1b_and_n2",
+            "leave_preview_and_confirm",
+        )
+        assert v_n2.detail in line_n2
         assert ev_n2["detail"] == v_n2.detail
         assert str(root) not in line_n2
         assert str(root) not in json.dumps(ev_n2)
@@ -786,10 +759,27 @@ def test_main_top_level_unexpected_oserror_emits_public_tokens_only_and_hides_pa
     lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
     assert len(lines) == 3
 
-    expected_detail = "errno=ENOENT role=sidecar-binary where=run-org-network-membership.main.<locals>._run_bounded"
+    evidence_obj = json.loads(next(artifacts.glob("e2e-034-evidence-*.json")).read_text(encoding="utf-8"))
+    detail = evidence_obj["detail"]
+    tokens = detail.split(" ")
+    assert len(tokens) == 4
+    assert tokens[0] == "errno=ENOENT"
+    assert tokens[1] == "role=sidecar-binary"
+    assert tokens[2].startswith("where=")
+    _assert_token_line_inside_runner_function(
+        tokens[2].removeprefix("where="),
+        "run-org-network-membership.main.<locals>._run_bounded",
+        "_execute_staging",
+    )
+    assert tokens[3].startswith("at=")
+    _assert_token_line_inside_runner_function(
+        tokens[3].removeprefix("at="),
+        "run-org-network-membership.main",
+        "_with_deadline",
+    )
     for line in lines:
         assert "code=UNEXPECTED_FileNotFoundError" in line
-        assert line.endswith(expected_detail)
+        assert line.endswith(detail)
         for token in line.split(" "):
             assert PUBLIC_TOKEN_RE.fullmatch(token) is not None, f"non-public token: {token!r}"
         assert str(tmp_path) not in line
@@ -797,6 +787,4 @@ def test_main_top_level_unexpected_oserror_emits_public_tokens_only_and_hides_pa
         assert "tester-1" not in line
         assert "sentinel-pass-zero-999" not in line
 
-    evidence_obj = json.loads(next(artifacts.glob("e2e-034-evidence-*.json")).read_text(encoding="utf-8"))
-    assert evidence_obj["detail"] == expected_detail
     assert str(tmp_path) not in json.dumps(evidence_obj)

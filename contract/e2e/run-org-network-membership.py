@@ -24,10 +24,11 @@
 # - Every segment and main() catch foreign exceptions so raw subprocess
 #   stdout/stderr or tracebacks never reach logs; each unexpected-error
 #   handler attaches redacted detail tokens (errno=, role= for OSError, plus
-#   where=) formatted by _org_network_membership_unexpected.py to both the
-#   RESULT line and the evidence detail field without printing paths.
-#   ScenarioTimeout unwinds through segments so completed verdicts are
-#   preserved and unfinished segments become FAIL OVERALL_TIMEOUT.
+#   where= and optional at= carrying tb_lineno) formatted by
+#   _org_network_membership_unexpected.py to both the RESULT line and the
+#   evidence detail field without printing paths. ScenarioTimeout unwinds
+#   through segments so completed verdicts are preserved and unfinished
+#   segments become FAIL OVERALL_TIMEOUT.
 # - Uses a plain tempfile.TemporaryDirectory under short_temp_root() rather
 #   than scenario_tempdir / preserve_failure_state: disposable homes hold
 #   staging credentials and must be deleted on every exit path (including

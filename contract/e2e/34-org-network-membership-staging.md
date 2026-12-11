@@ -182,18 +182,24 @@ Authority-online leg:
   - Echo backend setup failures: `expose_and_connect_echo` creates
     `root/echo-<service>` (`0o700`) before starting `EchoBackend`. If directory creation
     or backend startup raises `OSError`, the segment fails with
-    `item=<service>.echo-backend code=ECHO_BACKEND_UNAVAILABLE` and `errno=<NAME>` (from
-    `errno.errorcode`, or `[redacted]` when unknown or missing). No filesystem path is
-    ever printed in the error message, `RESULT` line, or evidence.
+    `item=<service>.echo-backend code=ECHO_BACKEND_UNAVAILABLE` and
+    `stage=<directory|backend> errno=<NAME>` (`stage=directory` when `mkdir` raised,
+    `stage=backend` when `EchoBackend(...)` raised; `errno` comes from `errno.errorcode`,
+    prints `none` when `error.errno` is `None`, or `[redacted]` for any other unknown or
+    invalid value). No filesystem path is ever printed in the error message, `RESULT`
+    line, or evidence.
   - Unexpected exception diagnostics (`code=UNEXPECTED_<ClassName>` and any other
     exception caught by the N1a, N1b, N2, or top-level `main()` unexpected-error
     handlers): append single-line space-separated tokens (no spaces inside a token) to
     the `RESULT` line and store the identical string in that segment's (or top-level)
-    evidence `detail` field, in fixed order `errno=<NAME> role=<role> where=<location>`
-    for `OSError` and `where=<location>` for non-`OSError`. Filesystem paths are never
-    printed, logged, or stored:
+    evidence `detail` field, in fixed order `errno=<NAME> role=<role> where=<location>
+    at=<location>` for `OSError` and `where=<location> at=<location>` for non-`OSError`
+    (with `at=` omitted when it is the same traceback entry as `where=` or when no entry
+    is in `contract/e2e/`). Filesystem paths are never printed, logged, or stored:
     - `errno=<NAME>` (`OSError` only): POSIX errno name from `errno.errorcode` (for
-      example `ENOENT`), or `[redacted]` when unknown or missing.
+      example `ENOENT`), `none` when `error.errno` is `None` (for example `TimeoutError`,
+      `URLError`, or `AF_UNIX path too long`), or `[redacted]` for any other unknown or
+      invalid value.
     - `role=<role>` (`OSError` only): fixed public role token classified from
       `error.filename` (and `filename2`) against known run locations — `sidecar-binary`
       (`MOBE_TAILCAT_BINARY`), `labrelay-binary` (`MOBE_TAILCAT_LABRELAY`),
@@ -207,10 +213,15 @@ Authority-online leg:
       `<daemon>/home`), `daemon-state` (other paths under `<daemon>/state`), `run-root`
       (other paths under the run temporary root); `none` when no filename is present;
       `other` outside all known locations.
-    - `where=<module>.<function>`: innermost traceback frame in `contract/e2e/`
-      (`<file stem>.<co_qualname>`), allowlisted to `[A-Za-z0-9_.<>-]` up to 96
-      characters; any other value prints `[redacted]`, and exceptions with no
-      `contract/e2e/` frame print `where=outside-runner`.
+    - `where=<module>.<function>:<line>` and `at=<module>.<function>:<line>`: extracted
+      by walking traceback entries (`tb.tb_lineno`, never `frame.f_lineno`) and keeping
+      entries whose code file is in `contract/e2e/`. `where=` uses the innermost kept
+      entry; `at=` uses the outermost kept entry and is omitted when it is the same entry
+      as `where=`. The name part (`<file stem>.<co_qualname>`) is allowlisted to
+      `[A-Za-z0-9_.<>-]` up to 96 characters and `<line>` must be an integer in
+      `1..999999` (decimal); if either check fails, the whole token value prints
+      `[redacted]`. Exceptions with no `contract/e2e/` entry print
+      `where=outside-runner` and omit `at=`.
 - Probe limits and positive controls:
   - `rosterPresent`, `memberReady`, and `registeredPeerAdmitted` are derived from
     `daemon.status` and the isolated home's persisted roster (`tailnet/membership.json`),

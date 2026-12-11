@@ -1,5 +1,5 @@
 # Decision record (E2E-034 unexpected-error redaction, 2026-12-11):
-# - Isolates pure unexpected-exception classification and errno/role/where
+# - Isolates pure unexpected-exception classification and errno/role/where/at
 #   formatting from run-org-network-membership.py so every E2E-034 code file
 #   stays well under the 1000-line structural limit.
 # - Pure functions only: performs no filesystem I/O beyond os.fspath/os.fsdecode
@@ -7,11 +7,17 @@
 #   never follows symlinks, and never raises on missing or hostile paths.
 # - Strict allowlist redaction: raw paths, exception messages, and tracebacks
 #   are never printed, logged, or stored. Errno names come solely from
-#   errno.errorcode, roles come from a fixed 15-value enum, and where= takes
-#   only the innermost contract/e2e frame's <stem>.<co_qualname> matching
-#   [A-Za-z0-9_.<>-]{1,96} (ASCII), falling back to outside-runner or
-#   [redacted].
-"""Redacted errno, path role, and runner frame tokens for unexpected E2E-034 errors."""
+#   errno.errorcode, None maps to "none" (distinct from "[redacted]" for unknown
+#   or invalid errno values), and roles come from a fixed 15-value enum.
+# - Traceback walking inspects tb entries (tb.tb_lineno, never frame.f_lineno,
+#   because the handler frame's f_lineno points into the except block rather
+#   than the raising call). Keeps entries whose code file is in contract/e2e/:
+#   where=<stem>.<qualname>:<line> from the innermost entry and
+#   at=<stem>.<qualname>:<line> from the outermost entry (omitted when the same
+#   entry as where= or when no entry is in contract/e2e/). Name must match
+#   [A-Za-z0-9_.<>-]{1,96} (ASCII) and line must be an int in 1..999999; if
+#   either fails the whole token becomes [redacted].
+"""Redacted errno, path role, and runner traceback location tokens for E2E-034."""
 
 from __future__ import annotations
 
@@ -22,6 +28,8 @@ import re
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
+from types import TracebackType
+from typing import Any
 
 REDACTED = "[redacted]"
 OUTSIDE_RUNNER = "outside-runner"
@@ -29,6 +37,7 @@ OUTSIDE_RUNNER = "outside-runner"
 _WHERE_RE = re.compile(r"[A-Za-z0-9_.<>-]{1,96}", re.ASCII)
 _ERRNO_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,31}", re.ASCII)
 _RUNNER_DIR = posixpath.normpath(os.fspath(Path(__file__).parent).replace("\\", "/"))
+_MAX_LINENO = 999999
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,8 +97,10 @@ def _is_in_contract_e2e(filename: str) -> bool:
 
 
 def sanitize_errno(value: object) -> str:
-    """Map an integer errno to its POSIX name from errno.errorcode, else [redacted]."""
+    """Map an integer errno to its POSIX name, None to 'none', else [redacted]."""
 
+    if value is None:
+        return "none"
     if isinstance(value, int) and not isinstance(value, bool):
         name = errno.errorcode.get(value)
         if isinstance(name, str) and _ERRNO_NAME_RE.fullmatch(name) is not None:
@@ -158,30 +169,58 @@ def classify_error_role(error: OSError, context: PathContext | None = None) -> s
     return "other"
 
 
-def extract_where_token(error: BaseException) -> str:
-    """Return <module>.<co_qualname> for the innermost contract/e2e frame."""
-
-    frames = []
+def _kept_runner_entries(error: BaseException) -> list[TracebackType]:
+    kept: list[TracebackType] = []
     tb = error.__traceback__
     while tb is not None:
-        frames.append(tb.tb_frame)
+        co_filename = tb.tb_frame.f_code.co_filename
+        if isinstance(co_filename, str) and _is_in_contract_e2e(co_filename):
+            kept.append(tb)
         tb = tb.tb_next
+    return kept
 
-    for frame in reversed(frames):
-        code = frame.f_code
-        co_filename = code.co_filename
-        if not isinstance(co_filename, str) or not _is_in_contract_e2e(co_filename):
-            continue
-        normalized = _normalize_path(co_filename)
-        if normalized is None:
-            return REDACTED
-        module = PurePosixPath(normalized).stem
-        function = getattr(code, "co_qualname", None) or code.co_name
-        if not isinstance(module, str) or not module or not isinstance(function, str) or not function:
-            return REDACTED
-        candidate = f"{module}.{function}"
-        return candidate if _WHERE_RE.fullmatch(candidate) is not None else REDACTED
-    return OUTSIDE_RUNNER
+
+def _format_location(tb: Any) -> str:
+    code = tb.tb_frame.f_code
+    normalized = _normalize_path(code.co_filename)
+    if normalized is None:
+        return REDACTED
+    module = PurePosixPath(normalized).stem
+    function = getattr(code, "co_qualname", None) or code.co_name
+    if not isinstance(module, str) or not module or not isinstance(function, str) or not function:
+        return REDACTED
+    name = f"{module}.{function}"
+    if _WHERE_RE.fullmatch(name) is None:
+        return REDACTED
+    lineno = tb.tb_lineno
+    if not isinstance(lineno, int) or isinstance(lineno, bool) or not (1 <= lineno <= _MAX_LINENO):
+        return REDACTED
+    return f"{name}:{lineno}"
+
+
+def extract_location_tokens(error: BaseException) -> tuple[str, str | None]:
+    """Return (where, at) tokens from innermost and outermost contract/e2e tb entries."""
+
+    kept = _kept_runner_entries(error)
+    if not kept:
+        return OUTSIDE_RUNNER, None
+    where = _format_location(kept[-1])
+    at = _format_location(kept[0]) if len(kept) >= 2 else None
+    return where, at
+
+
+def extract_where_token(error: BaseException) -> str:
+    """Return <module>.<co_qualname>:<line> for the innermost contract/e2e entry."""
+
+    where, _ = extract_location_tokens(error)
+    return where
+
+
+def extract_at_token(error: BaseException) -> str | None:
+    """Return <module>.<co_qualname>:<line> for the outermost entry when distinct."""
+
+    _, at = extract_location_tokens(error)
+    return at
 
 
 def format_unexpected_error_detail(
@@ -190,9 +229,12 @@ def format_unexpected_error_detail(
 ) -> str:
     """Format single-line redacted detail tokens for an unexpected exception."""
 
-    where = extract_where_token(error)
+    where, at = extract_location_tokens(error)
+    tokens: list[str] = []
     if isinstance(error, OSError):
-        err_name = sanitize_errno(error.errno)
-        role = classify_error_role(error, context)
-        return f"errno={err_name} role={role} where={where}"
-    return f"where={where}"
+        tokens.append(f"errno={sanitize_errno(error.errno)}")
+        tokens.append(f"role={classify_error_role(error, context)}")
+    tokens.append(f"where={where}")
+    if at is not None:
+        tokens.append(f"at={at}")
+    return " ".join(tokens)

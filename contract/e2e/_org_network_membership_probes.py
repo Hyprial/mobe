@@ -15,9 +15,10 @@
 #   absent and lets every other RequestPortError propagate as a probe error.
 # - expose_and_connect_echo creates root/echo-<service_name> with mode 0o700
 #   before constructing EchoBackend (whose Unix socket binds inside that
-#   directory), and converts any directory/backend startup OSError into a
-#   secret-free ScenarioFailure (code=ECHO_BACKEND_UNAVAILABLE, errno=<NAME>)
-#   without ever including filesystem paths.
+#   directory), and converts any directory or backend startup OSError into a
+#   secret-free ScenarioFailure (code=ECHO_BACKEND_UNAVAILABLE,
+#   stage=<directory|backend> errno=<NAME|none|[redacted]>) without ever
+#   including filesystem paths.
 """Daemon operations, reachability probes, and leave/sweep helpers for E2E-034."""
 
 from __future__ import annotations
@@ -631,6 +632,15 @@ def expose_and_connect_echo(
     backend_dir = root / f"echo-{service_name}"
     try:
         backend_dir.mkdir(mode=0o700, exist_ok=True)
+    except OSError as error:
+        raise ScenarioFailure(
+            "echo backend unavailable",
+            step=step,
+            item=f"{service_name}.echo-backend",
+            code="ECHO_BACKEND_UNAVAILABLE",
+            detail=f"stage=directory errno={sanitize_errno(error.errno)}",
+        ) from None
+    try:
         backend = EchoBackend(backend_dir)
     except OSError as error:
         raise ScenarioFailure(
@@ -638,7 +648,7 @@ def expose_and_connect_echo(
             step=step,
             item=f"{service_name}.echo-backend",
             code="ECHO_BACKEND_UNAVAILABLE",
-            detail=f"errno={sanitize_errno(error.errno)}",
+            detail=f"stage=backend errno={sanitize_errno(error.errno)}",
         ) from None
     remote_port = free_port_from_endpoint(free_tcp_endpoint())
     try:
