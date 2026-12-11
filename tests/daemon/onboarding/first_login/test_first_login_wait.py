@@ -468,3 +468,5 @@ def test_serving_start_failure_records_error_code_on_parked_first_login_run(
         assert operation["completion"]["failure"] is None
     else:
         assert operation["completion"]["failure"]["code"] == expected_code
+        assert getattr(caught[0], "__notes__", []) == []
+        assert getattr(caught[0].__cause__, "__notes__", []) == []
