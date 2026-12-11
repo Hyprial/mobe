@@ -177,3 +177,102 @@ def test_a_wait_whose_transport_fails_is_an_unknown_outcome_and_is_not_retried(m
     assert payload["code"] == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
     assert payload["data"]["nextSteps"] == ["mobe daemon status", "mobe login"]
     assert world.methods == ["ping", "auth.login.begin", "auth.operation.get"]
+
+
+def test_serving_start_failure_in_launch_log_reports_real_code(make_world):
+    world = make_world(cell="ownerless", phase="bootstrap")
+    world.answers["auth.operation.get"] = [
+        answer(state="authenticated", stage="stopped", device=None)
+    ]
+    (world.state / "daemon-launch.log").write_text(
+        "mobe-launch-boundary:ca15c33a2a7446cd9a8418e8882ef402\n"
+        + json.dumps(
+            {
+                "ok": False,
+                "code": "FORWARDING_TARGET_INVALID",
+                "error": (
+                    "Managed networking requires a private Unix listener or a "
+                    "Windows loopback TCP listener; use forwarding=off for an "
+                    "isolated TCP lab."
+                ),
+                "pid": 4242,
+                "epoch": "epoch-serving",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    payload = _failure(world, world.login("--no-open"))
+
+    assert payload["code"] == "FORWARDING_TARGET_INVALID"
+    assert "Managed networking requires" in payload["error"]
+    assert payload["data"]["state"] == "authenticated"
+    assert payload["data"]["stage"] == "stopped"
+    assert payload["data"]["identityCommitted"] is True
+    assert payload["data"]["nextSteps"] == ["mobe daemon start"]
+    assert "logPath" not in payload["data"]
+    assert str(world.state) not in json.dumps(payload)
+
+
+def test_serving_start_failure_never_leaks_paths_or_exception_text_from_launch_log(make_world):
+    world = make_world(cell="ownerless", phase="bootstrap")
+    world.answers["auth.operation.get"] = [
+        answer(state="authenticated", stage="stopped", device=None)
+    ]
+    (world.state / "daemon-launch.log").write_text(
+        "mobe-launch-boundary:ca15c33a2a7446cd9a8418e8882ef402\n"
+        + json.dumps(
+            {
+                "ok": False,
+                "code": "BOOTSTRAP_LIFECYCLE_FAILED",
+                "error": "[Errno 13] Permission denied: '/home/alice/.mobe/secret.key'",
+                "pid": 4242,
+                "epoch": "epoch-serving",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    payload = _failure(world, world.login("--no-open"))
+
+    assert payload["code"] == "BOOTSTRAP_LIFECYCLE_FAILED"
+    assert "/home/alice" not in json.dumps(payload)
+    assert "Errno 13" not in json.dumps(payload)
+    assert payload["data"]["state"] == "authenticated"
+    assert payload["data"]["stage"] == "stopped"
+    assert payload["data"]["identityCommitted"] is True
+    assert payload["data"]["nextSteps"] == ["mobe daemon start"]
+
+
+@pytest.mark.parametrize(
+    "log_content",
+    [
+        "mobe-launch-boundary:ca15c33a2a7446cd9a8418e8882ef402\n",
+        json.dumps({"ok": False, "code": "FORWARDING_TARGET_INVALID", "error": "no boundary"}) + "\n",
+        "mobe-launch-boundary:ca15c33a2a7446cd9a8418e8882ef402\n"
+        + json.dumps(
+            {
+                "ok": False,
+                "code": "FORWARDING_TARGET_INVALID",
+                "error": "from another daemon",
+                "pid": 999999,
+            }
+        )
+        + "\n",
+    ],
+    ids=["no-failure-line", "missing-boundary", "other-pid"],
+)
+def test_serving_start_without_matching_launch_failure_stays_unknown(make_world, log_content):
+    world = make_world(cell="ownerless", phase="bootstrap")
+    world.answers["auth.operation.get"] = [
+        answer(state="authenticated", stage="stopped", device=None)
+    ]
+    (world.state / "daemon-launch.log").write_text(log_content, encoding="utf-8")
+
+    payload = _failure(world, world.login("--no-open"))
+
+    assert payload["code"] == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+    assert payload["data"]["identityCommitted"] is True
+    assert payload["data"]["nextSteps"] == ["mobe daemon start"]

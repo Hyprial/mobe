@@ -32,6 +32,10 @@
 #   leads to (the 2026-11-16 decision in ``lifecycle/recovery.py``, which now also
 #   runs after a promoted start).  ``retry`` therefore says ``serving-start`` and
 #   never promises a loop or any other retry.
+# - Auth failure messages (2026-12-11).  ``_MESSAGES`` shares the authored
+#   pre-commit auth failure table from ``onboarding.lifecycle.identity`` so
+#   ``completion.failure`` and ``operation.error`` stay aligned without copying
+#   exception text or issuer claims.
 """The projection of one daemon-driven first login."""
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.app.onboarding.lifecycle.identity import AUTH_FAILURE_MESSAGES
 from mobe.kernel import ipc_errors
 
 __all__ = [
@@ -59,6 +64,7 @@ _CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 _DEFAULT_CODE = ipc_errors.DAEMON_ERROR
 _GENERIC = "the first login stopped before the daemon was serving"
 _MESSAGES = {
+    **AUTH_FAILURE_MESSAGES,
     ipc_errors.DEVICE_ENSURE_FAILED: "the device could not be registered during this login",
     ipc_errors.SUBMIT_OUTCOME_UNKNOWN: "the device registration outcome is unknown",
     ipc_errors.IDENTITY_UNBOUND: "the committed identity has no readable device record",

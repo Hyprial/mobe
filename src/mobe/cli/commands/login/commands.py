@@ -53,7 +53,7 @@ def login(
 
     def operation() -> CliResult:
         services = get_services()
-        route = _login_route(services)
+        route, daemon_pid = _probe_login_route(services)
         if route in {_FIRST, _LAUNCH}:
             started = False
             if route == _LAUNCH:
@@ -62,12 +62,15 @@ def login(
                     ready_timeout=ready_timeout, autoinstall=False
                 )
                 started = not launched.already_running
+                launched_pid = getattr(launched, "pid", None)
+                daemon_pid = launched_pid if type(launched_pid) is int else None
             return CliResult(
                 _first_login(
                     services,
                     started=started,
                     no_open=no_open,
                     json_output=json_output,
+                    daemon_pid=daemon_pid,
                 )
             )
         started = False
@@ -174,7 +177,13 @@ _LAUNCH_RELOGIN = "launch-relogin"
 
 
 def _login_route(services) -> str:
-    """Which route ``mobe login`` takes, decided before anything is locked.
+    """Which route ``mobe login`` takes, decided before anything is locked."""
+
+    return _probe_login_route(services)[0]
+
+
+def _probe_login_route(services) -> tuple[str, int | None]:
+    """Which route ``mobe login`` takes and the probed daemon pid, if any.
 
     One ``ping`` (``_daemon_probe`` never starts a daemon) and the local owner
     decide.  A bootstrap daemon, or a serving daemon while this home has no
@@ -205,22 +214,24 @@ def _login_route(services) -> str:
 
     from mobe.daemon import node_owner_or_none
 
+    raw_pid = probe.get("pid") if isinstance(probe, dict) else None
+    probed_pid = raw_pid if type(raw_pid) is int else None
     home = services._mobe_home()
     if isinstance(probe, dict) and probe.get("phase") == "bootstrap":
-        return _FIRST
+        return _FIRST, probed_pid
     try:
         owner = node_owner_or_none(mobe_home=home)
     except ValueError:
-        return _OWNED
+        return _OWNED, probed_pid
     if owner is not None:
         if probe is None and probe_error is None:
-            return _LAUNCH_RELOGIN
-        return _OWNED
+            return _LAUNCH_RELOGIN, None
+        return _OWNED, probed_pid
     if probe_error is not None:
         raise probe_error
     if probe is None and not home.is_dir():
-        return _LAUNCH
-    return _FIRST if probe is not None else _LAUNCH
+        return _LAUNCH, None
+    return (_FIRST, probed_pid) if probe is not None else (_LAUNCH, None)
 
 
 def _initialize_missing_home(services) -> None:
@@ -240,13 +251,21 @@ def _finalize_daemon_login(services, response: JsonObject) -> JsonObject:
 
 
 def _first_login(
-    services, *, started: bool, no_open: bool, json_output: bool
+    services,
+    *,
+    started: bool,
+    no_open: bool,
+    json_output: bool,
+    daemon_pid: int | None = None,
 ) -> JsonObject:
     """The daemon-run first login, then the same follow-ups as every login."""
     from mobe.cli.commands.login.first_login import run_first_login
 
     response = run_first_login(
-        no_open=no_open, json_output=json_output, started=started
+        no_open=no_open,
+        json_output=json_output,
+        started=started,
+        daemon_pid=daemon_pid,
     )
     return _finalize_daemon_login(services, response)
 
