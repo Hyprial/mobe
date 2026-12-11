@@ -25,6 +25,12 @@
 #   stdout/stderr or tracebacks never reach logs; ScenarioTimeout unwinds
 #   through segments so completed verdicts are preserved and unfinished
 #   segments become FAIL OVERALL_TIMEOUT.
+# - Uses a plain tempfile.TemporaryDirectory under short_temp_root() rather
+#   than scenario_tempdir / preserve_failure_state: disposable homes hold
+#   staging credentials and must be deleted on every exit path (including
+#   ScenarioTimeout and unexpected errors), no unredacted daemon-launch.log is
+#   preserved, and no skipped file paths are printed; failed runs are diagnosed
+#   from the RESULT lines and the filtered e2e-034-evidence-*.json artifact.
 # - Never references any IMAP secret; never prints or writes usernames,
 #   emails (not even the local part), passwords, codes, invite links, tokens,
 #   private keys, raw status output, or unfiltered logs.
@@ -39,6 +45,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -52,7 +59,6 @@ from _daemon_runner import (  # noqa: E402
     artifacts_root,
     free_tcp_endpoint,
     mobe_executable,
-    scenario_tempdir,
     short_temp_root,
 )
 from _org_network_membership_auth import (  # noqa: E402
@@ -684,7 +690,11 @@ def _execute_staging(
     }
     completed: dict[str, SegmentVerdict] = {}
     try:
-        with scenario_tempdir(SCENARIO.lower(), directory=short_temp_root()) as root:
+        with tempfile.TemporaryDirectory(
+            prefix=f"mobe-{SCENARIO.lower()}-",
+            dir=short_temp_root(),
+        ) as temporary:
+            root = Path(temporary)
             v_n1a, ev_n1a = _run_n1a(root, executable, config, profile, derp, counter, protected)
             completed["N1a"] = v_n1a
             evidence["N1a"] = ev_n1a

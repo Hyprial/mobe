@@ -157,8 +157,13 @@ Authority-online leg:
     code=LEAVE_RECORD_NOT_PUBLISHED`).
 - Teardown and residual state on the staging identity service:
   - Teardown stops only processes started by the runner, deletes the disposable local
-    homes and Tailcat device keys, closes each created org's request policy
+    homes and Tailcat device keys on every exit path (including timeout and unexpected
+    errors), closes each created org's request policy
     (`org.request_policy.set --closed`), and deletes the created root orgs.
+  - No daemon log is preserved on a failed run, because `state/daemon-launch.log` is
+    unredacted and the shared preservation helper prints skipped file paths; a failed run
+    is diagnosed from the `RESULT` lines and the filtered `e2e-034-evidence-*.json`
+    artifact.
   - Each `mobe login` completes OIDC device authorization against the staging identity
     service (`/api/auth/device/code` → `/api/auth/sign-in/email` →
     `/api/auth/device/approve` → `/api/auth/oauth2/token` with `offline_access`, plus

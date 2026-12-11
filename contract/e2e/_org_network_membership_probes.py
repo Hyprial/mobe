@@ -20,24 +20,30 @@ from __future__ import annotations
 import runpy
 import secrets
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from _daemon_runner import IsolatedDaemon, free_tcp_endpoint
-from _org_network_membership_auth import (
+from mobe.kernel import RequestPortError, daemon_request_once, ipc_errors
+
+_SIBLINGS = str(Path(__file__).resolve().parent)
+if _SIBLINGS not in sys.path:
+    sys.path.insert(0, _SIBLINGS)
+
+from _daemon_runner import IsolatedDaemon, free_tcp_endpoint  # noqa: E402
+from _org_network_membership_auth import (  # noqa: E402
     LoggedInIdentity,
     ScenarioFailure,
     inspect_local_membership_state,
     read_authority_member_state,
 )
-from _service_grant_fixture import (
+from _service_grant_fixture import (  # noqa: E402
     EchoBackend,
     free_port_from_endpoint,
     probe_echo,
 )
-from mobe.kernel import RequestPortError, daemon_request_once, ipc_errors
 
 AUTHORITY_SWEEP_PERIOD_SECONDS = 30.0
 SWEEP_WINDOW_SECONDS = 60.0

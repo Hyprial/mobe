@@ -14,6 +14,7 @@ Decision record (E2E-034 org network membership staging acceptance, 2026-12-11):
 
 from __future__ import annotations
 
+import ast
 import json
 import runpy
 import sys
@@ -879,3 +880,74 @@ def test_no_external_doc_references_and_scenario_states_limits() -> None:
     assert "membership.json" in doc_text
     assert "not from a live admission attempt" in doc_text.lower() or "persisted" in doc_text.lower()
     assert "staging identity service" in doc_text.lower()
+
+
+def test_no_failure_preservation_and_disposable_root_removed_on_timeout_and_error(
+    runner: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    tree = ast.parse(RUNNER.read_text(encoding="utf-8"), filename=str(RUNNER))
+    forbidden_calls = {"scenario_tempdir", "preserve_failure_state"}
+    called = {
+        getattr(node.func, "id", getattr(node.func, "attr", None))
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute))
+    }
+    assert not (called & forbidden_calls), f"unexpected preservation call(s): {called & forbidden_calls}"
+
+    ScenarioTimeout = runner["ScenarioTimeout"]
+    SegmentVerdict = runner["SegmentVerdict"]
+
+    for mode in ("timeout", "unexpected_error"):
+        case_dir = tmp_path / mode
+        case_dir.mkdir()
+        artifacts = _apply_env(monkeypatch, _valid_env(case_dir), case_dir)
+        main_globals = runner["main"].__globals__
+        seen_roots: list[Path] = []
+
+        class _RootRecordingDaemon:
+            def __init__(self, _exe: Any, root: Path, *_a: Any, **_kw: Any) -> None:
+                self.root = root
+                seen_roots.append(root.parent)
+                (root / "home" / "secrets").mkdir(parents=True, exist_ok=True)
+                (root / "home" / "secrets" / "login.json").write_text("secret-token", encoding="utf-8")
+                (root / "state").mkdir(parents=True, exist_ok=True)
+                (root / "state" / "daemon-launch.log").write_text("raw-log", encoding="utf-8")
+                self.env: dict[str, str] = {}
+                self.node_id = "dev-x"
+
+            def stop(self) -> None:
+                return None
+
+            def wait_stopped(self) -> None:
+                return None
+
+        def _fake_n1a(root: Path, *_a: Any, **_kw: Any) -> tuple[Any, dict[str, Any]]:
+            if mode == "unexpected_error":
+                _RootRecordingDaemon(None, root / "n1a-a")
+                raise RuntimeError("boom-outside-segment")
+            return SegmentVerdict("N1a", "PASS"), {"verdict": "PASS"}
+
+        def _timeout_login(*_a: Any, **_kw: Any) -> Any:
+            raise ScenarioTimeout("deadline", step="deadline", item="overall", code="OVERALL_TIMEOUT")
+
+        monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
+        monkeypatch.setitem(main_globals, "IsolatedDaemon", _RootRecordingDaemon)
+        monkeypatch.setitem(main_globals, "_run_n1a", _fake_n1a)
+        monkeypatch.setitem(main_globals, "staging_login_account", _timeout_login)
+        monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
+        monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: None)
+
+        rc = runner["main"]([])
+        assert rc == 1
+        captured = capsys.readouterr()
+        assert seen_roots, f"expected scenario root to be created in {mode}"
+        scenario_root = seen_roots[0]
+        assert not scenario_root.exists()
+        combined = captured.out + captured.err
+        assert str(scenario_root) not in combined
+        assert "failure state" not in combined
+        assert "daemon-launch.log" not in combined
+        assert "login.json" not in combined
+        entries = list(artifacts.iterdir())
+        assert len(entries) == 1 and entries[0].is_file()
+        assert entries[0].name.startswith("e2e-034-evidence-") and entries[0].suffix == ".json"
