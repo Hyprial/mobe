@@ -70,10 +70,10 @@ stays exactly one JSON object.
   `data.state: "failed"`; nothing was written. When the identity is committed and
   the daemon stops during serving start, the result has
   `data.identityCommitted: true` and `data.nextSteps: ["mobe daemon start"]`; its
-  code is the code on the failure line that the same daemon process (matching
-  pid) wrote to its launch log (for example `FORWARDING_TARGET_INVALID`), with
-  one fixed message that names only the code, and without such a line the code is
-  `SUBMIT_OUTCOME_UNKNOWN`. A serving daemon on a home with no owner
+  code is the code the daemon recorded in `completion.failure` on the parked
+  `auth.operation.get` reply (for example `FORWARDING_TARGET_INVALID`), with one
+  fixed message that names only the code, and when no specific code was recorded
+  (none, or generic `DAEMON_ERROR`) the code is `SUBMIT_OUTCOME_UNKNOWN`. A serving daemon on a home with no owner
   refuses with the daemon's own `IDENTITY_CONFLICT`. `login --no-daemon` does not
   exist.
 - `mobe provider login <provider> --subscription` is one daemon operation in

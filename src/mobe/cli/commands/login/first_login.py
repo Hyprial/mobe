@@ -36,13 +36,15 @@
 #   ``tests/shell/login/daemon_first/test_contract.py`` (precedent:
 #   ``common/ensure/scope.py``).
 # - Browser.  The one existing opener of the login engine, under its public name.
-# - Serving-start launch failure (2026-12-11).  When the identity committed and
-#   the daemon stopped during serving start, ``_failure`` reuses
-#   ``daemon_start.read_daemon_launch_failure`` to surface the daemon's failure
-#   code plus one fixed sentence naming only that code (no per-code text is
-#   copied from the daemon) instead of ``SUBMIT_OUTCOME_UNKNOWN``, keeping
-#   ``state``, ``stage``, ``identityCommitted`` and ``nextSteps`` in ``data``
-#   with no paths or exception text.
+# - Serving-start launch failure (2026-12-11).  When the identity
+#   committed and the daemon stopped during serving start, the daemon records
+#   its structured failure code in ``completion.failure`` on the parked
+#   ``auth.operation.get`` response before closing the bootstrap wire.  When
+#   that code is a non-empty string other than generic ``DAEMON_ERROR``,
+#   ``_failure`` raises that code plus one fixed sentence naming only the code
+#   (no daemon text is copied and no launch log is read or polled) instead of
+#   ``SUBMIT_OUTCOME_UNKNOWN``, keeping ``state``, ``stage``, ``failure``,
+#   ``identityCommitted`` and ``nextSteps`` in ``data``.
 # - Login code never names an adapter.
 """First login from the CLI: one daemon operation, rendered."""
 
@@ -52,7 +54,7 @@ from typing import Any
 
 import typer
 
-from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
+from mobe.error.codes import DAEMON_ERROR, SUBMIT_OUTCOME_UNKNOWN
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
 from mobe.cli.output import notice, progress, report_error, warn
@@ -84,7 +86,6 @@ def run_first_login(
     no_open: bool,
     json_output: bool,
     started: bool,
-    daemon_pid: int | None = None,
 ) -> JsonObject:
     """Begin, wait once and map the daemon's terminal state to the login result."""
 
@@ -109,7 +110,6 @@ def run_first_login(
         verification if isinstance(verification, dict) else {},
         started=started,
         json_output=json_output,
-        daemon_pid=daemon_pid,
     )
 
 
@@ -222,7 +222,6 @@ def _result(
     *,
     started: bool,
     json_output: bool,
-    daemon_pid: int | None = None,
 ) -> JsonObject:
     operation = answer.get("operation") if isinstance(answer, dict) else None
     if not isinstance(operation, dict):
@@ -234,20 +233,7 @@ def _result(
         return _success(
             services, operation, completion, verification, started=started, json_output=json_output
         )
-    raise _failure(
-        services, state, completion, operation.get("error"), daemon_pid=daemon_pid
-    )
-
-
-def _launch_failure(
-    services: Any, *, daemon_pid: int | None = None
-) -> tuple[str, str] | None:
-    from mobe.cli.commands.common.daemon_start import read_daemon_launch_failure
-
-    state_dir_fn = getattr(services, "_state_dir", None)
-    if not callable(state_dir_fn):
-        return None
-    return read_daemon_launch_failure(state_dir_fn(), expected_pid=daemon_pid)
+    raise _failure(services, state, completion, operation.get("error"))
 
 
 def _failure(
@@ -255,8 +241,6 @@ def _failure(
     state: object,
     completion: dict[str, Any],
     op_error: object = None,
-    *,
-    daemon_pid: int | None = None,
 ) -> Exception:
     stage = completion.get("stage")
     data: dict[str, Any] = {"state": state, "stage": stage}
@@ -294,10 +278,18 @@ def _failure(
         )
     else:
         data["nextSteps"] = ["mobe daemon start"] if committed else ["mobe login"]
-        if committed:
-            launch_failure = _launch_failure(services, daemon_pid=daemon_pid)
-            if launch_failure is not None:
-                return services.CliError(launch_failure[0], launch_failure[1], data)
+        if committed and isinstance(failure, dict):
+            failure_code = failure.get("code")
+            if (
+                isinstance(failure_code, str)
+                and failure_code
+                and failure_code != DAEMON_ERROR
+            ):
+                return services.CliError(
+                    failure_code,
+                    f"the daemon stopped during serving start and reported {failure_code}",
+                    data,
+                )
         message = "the daemon stopped before this login was serving"
     return services.CliError(SUBMIT_OUTCOME_UNKNOWN, message, data)
 
