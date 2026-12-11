@@ -442,6 +442,10 @@ def test_user_key_projection_rejects_an_empty_code():
         "USERINFO_UNAVAILABLE",
         "USERINFO_INVALID",
         "TOKEN_RESPONSE_INVALID",
+        "TOKEN_ENDPOINT_ERROR",
+        "ISSUER_UNREACHABLE",
+        "OWNER_INVALID",
+        "PERMIT_EXPIRED",
     ],
 )
 def test_auth_failure_after_tokens_keeps_its_code_and_logs_without_secrets(

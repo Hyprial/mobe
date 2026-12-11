@@ -389,6 +389,10 @@ def test_quiesce_registration_is_refused_after_promotion(tmp_path):
         "USERINFO_UNAVAILABLE",
         "USERINFO_INVALID",
         "TOKEN_RESPONSE_INVALID",
+        "TOKEN_ENDPOINT_ERROR",
+        "ISSUER_UNREACHABLE",
+        "OWNER_INVALID",
+        "PERMIT_EXPIRED",
     ],
 )
 def test_poll_authentication_preserves_precommit_auth_failure_code(tmp_path, error_code):
@@ -436,5 +440,28 @@ def test_poll_authentication_still_downgrades_failure_to_unknown_on_partial_comm
         record = runtime.get_operation(context, begin.operation_id)
         assert record.state == "unknown"
         assert record.error is None
+    finally:
+        runtime.close()
+
+
+def test_poll_authentication_fails_closed_on_unmapped_error_code(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    failed = IdentityPublicState(
+        "op-auth-0001",
+        "failed",
+        error_code="SOMETHING_ELSE",
+        error_message="unmapped raw detail",
+    )
+    runtime = _admit(home, FakeIdentity([failed]))
+    surface = _surface()
+    context = CallContext(surface=surface, phase="bootstrap", caller="local-bootstrap")
+    try:
+        begin = _begin(runtime, surface)
+        runtime.poll_authentication(surface=surface)
+        record = runtime.get_operation(context, begin.operation_id)
+        assert record.state == "unknown"
+        assert record.error is None
+        assert runtime.phase == "awaiting-auth"
     finally:
         runtime.close()
