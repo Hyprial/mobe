@@ -493,7 +493,7 @@ def serve(argv: Sequence[str] | None = None) -> int:
     try:
         if in_process:
             from .local import EXIT_WATCHER_FAILED, LocalDaemon
-            from ...core.edge.api.request_http import StartupRefusal
+            from ..request.request_http import StartupRefusal
 
             try:
                 local = LocalDaemon.open(

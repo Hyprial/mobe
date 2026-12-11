@@ -54,7 +54,7 @@ from mobe.kernel import (
     validate_method_example_sets,
 )
 from mobe.core.app.daemon_wiring import daemon_dependencies
-from mobe.core.edge.api.request_http.catalog import _unsupported_reason
+from mobe.gui.request.request_http.catalog import _unsupported_reason
 
 OWNER = "lifecycle-owner"
 NODE = "lifecycle-node"

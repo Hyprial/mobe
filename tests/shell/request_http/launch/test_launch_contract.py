@@ -10,13 +10,13 @@ import pytest
 
 from mobe import __version__
 from mobe.daemon import daemon_catalog as local_catalog
-from mobe.core.edge.api.request_http import (
+from mobe.gui.request.request_http import (
     RequestHttpConfig,
     RequestHttpServer,
     serve,
 )
-from mobe.core.edge.api.request_http import __main__ as main_module
-from mobe.core.edge.api.request_http.config import Budgets
+from mobe.gui.request.request_http import __main__ as main_module
+from mobe.gui.request.request_http.config import Budgets
 
 OWNER = "native-host-owner"
 ACTOR = f"user:{OWNER}"
@@ -125,15 +125,15 @@ def test_serve_builds_one_server_without_a_host_for_a_operator_config(
         served["server"] = server
         return 0
 
-    monkeypatch.setattr("mobe.core.edge.api.request_http.RequestHttpServer", FakeServer)
-    monkeypatch.setattr("mobe.core.edge.api.request_http._serve_server", fake_serve_server)
+    monkeypatch.setattr("mobe.gui.request.request_http.RequestHttpServer", FakeServer)
+    monkeypatch.setattr("mobe.gui.request.request_http._serve_server", fake_serve_server)
     assert serve(_write_config(tmp_path)) == 0
     assert constructor == {"kwargs": {}}
     assert isinstance(served["server"], FakeServer)
 
 
 def test_native_host_key_is_refused_as_unknown(tmp_path: Path) -> None:
-    from mobe.core.edge.api.request_http.config import ConfigFailure, load_config
+    from mobe.gui.request.request_http.config import ConfigFailure, load_config
 
     path = _write_config(tmp_path)
     document = json.loads(path.read_text(encoding="utf-8"))
@@ -169,13 +169,13 @@ def test_external_promotion_modules_are_gone() -> None:
     import importlib
 
     with pytest.raises(ModuleNotFoundError):
-        importlib.import_module("mobe.core.edge.api.request_http.bootstrap.external")
+        importlib.import_module("mobe.gui.request.request_http.bootstrap.external")
     assert not hasattr(
-        importlib.import_module("mobe.core.edge.api.request_http.catalog"),
+        importlib.import_module("mobe.gui.request.request_http.catalog"),
         "host_contract_document",
     )
     assert "nativeHost" not in importlib.import_module(
-        "mobe.core.edge.api.request_http.config"
+        "mobe.gui.request.request_http.config"
     ).CONFIG_KEYS
 
 
@@ -206,7 +206,7 @@ def test_bootstrap_subcommand_is_a_usage_error(tmp_path: Path) -> None:
 def test_a_local_bootstrap_principal_is_refused(tmp_path: Path) -> None:
     from dataclasses import replace
 
-    from mobe.core.edge.api.request_http.server import StartupRefusal
+    from mobe.gui.request.request_http.server import StartupRefusal
 
     config = replace(
         _config(tmp_path), principal_kind="local-bootstrap", owner=None, actor=None
@@ -225,7 +225,7 @@ def test_the_ownerless_http_login_host_is_gone() -> None:
     assert "BootstrapHttpHost" not in daemon_face.__all__
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module("mobe.core.app.application.onboarding.http")
-    package = importlib.import_module("mobe.core.edge.api.request_http.bootstrap")
+    package = importlib.import_module("mobe.gui.request.request_http.bootstrap")
     assert not hasattr(package, "bootstrap_http")
     assert not hasattr(package, "serve_bootstrap")
     assert not (ROOT / "contract" / "wire" / "daemon-login-http-bootstrap.md").exists()
@@ -237,10 +237,10 @@ def test_every_face_name_resolves_without_loading_bootstrap_gui() -> None:
 
     probe = (
         "import json, sys\n"
-        "import mobe.core.edge.api.request_http as face\n"
-        "gui = 'mobe.core.edge.api.request_http.bootstrap.gui'\n"
+        "import mobe.gui.request.request_http as face\n"
+        "gui = 'mobe.gui.request.request_http.bootstrap.gui'\n"
         "resolved = [name for name in face.__all__ if getattr(face, name, None) is not None]\n"
-        "from mobe.core.edge.api.request_http import catalog, server\n"
+        "from mobe.gui.request.request_http import catalog, server\n"
         "same = [face.CatalogProblem is catalog.CatalogProblem, face.build_view is catalog.build_view,"
         " face.Rebound is server.Rebound]\n"
         "print(json.dumps({'names': sorted(face.__all__), 'resolved': sorted(resolved),"
@@ -273,7 +273,7 @@ def test_the_http_post_reply_response_is_gone() -> None:
     import importlib
 
     with pytest.raises(ModuleNotFoundError):
-        importlib.import_module("mobe.core.edge.api.request_http.bootstrap.response")
-    app_module = importlib.import_module("mobe.core.edge.api.request_http.app")
+        importlib.import_module("mobe.gui.request.request_http.bootstrap.response")
+    app_module = importlib.import_module("mobe.gui.request.request_http.app")
     assert not hasattr(app_module, "after_reply_response")
     assert not hasattr(app_module, "InitializeResponse")

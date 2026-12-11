@@ -22,7 +22,7 @@ on:
       - "src/mobe/kernel/impl/ipc/**"
       - "src/mobe/kernel/impl/primitives/node_identity.py"
       - "src/mobe/core/edge/api/ipc/**"
-      - "src/mobe/core/edge/api/request_http/**"
+      - "src/mobe/gui/request/request_http/**"
       - "src/mobe/core/edge/adapters/harness/pi/**"
       - "src/mobe/core/app/bootstrap/**"
       - "src/mobe/core/app/lifecycle/**"

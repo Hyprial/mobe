@@ -68,7 +68,7 @@ adapter 接入 Lark 等外部平台，PAC 负责声明式派单与跟踪（不�
   `backend_endpoint` 为空串（`record_version` 仍为 1）。`contract-mock` driver 仍另起一个 Node 子进程。文件式 authority 读取与
   `MOBE_GUI_AUTHORITY_PATH` 已删除（owner 2026-11-20 批准）：host 的 authority 只来自进程内的 `on_rebound` 交接
   （daemon driver）或启动时固定的 endpoint+token（contract-mock 或一致性测试宿主），
-  `python -m mobe.core.edge.api.request_http serve` 仍存在，但只服务 `local-operator` 配置；给它 `local-gui` 配置时以 `CONFIG_INVALID` 退出码 2 拒绝（GUI 主体只由会话 host 在自己的进程内提供）。
+  `python -m mobe.gui.request.request_http serve` 仍存在，但只服务 `local-operator` 配置；给它 `local-gui` 配置时以 `CONFIG_INVALID` 退出码 2 拒绝（GUI 主体只由会话 host 在自己的进程内提供）。
 - 修改产品或测试结构时先执行 `uv run --no-project --python 3.12 python scripts/ci/check_structural_limits.py`
   与 `uv run --no-project --python 3.12 python scripts/ci/check_module_boundaries.py`；它们也是早期 CI 硬门。
 

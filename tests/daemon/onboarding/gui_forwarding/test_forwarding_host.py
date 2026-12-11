@@ -23,7 +23,7 @@ from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
 from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.edge.api.request_catalog.daemon.declared import DECLARED_ONLY_REASON, declared_only_names
-from mobe.core.edge.api.request_http.catalog import build_view
+from mobe.gui.request.request_http.catalog import build_view
 
 OWNER = "forwarding-owner@example.test"
 CALLABLE_BOOTSTRAP = (

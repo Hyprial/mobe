@@ -23,7 +23,7 @@ import pytest
 from mobe.gui.host.config import HostConfig, Principal
 from mobe.gui.host.envelope import HostFailure
 from mobe.gui.host.upstream import UpstreamClient
-from mobe.core.edge.api.request_http.server import RequestHttpServer
+from mobe.gui.request.request_http.server import RequestHttpServer
 from tests.shell.request_http.launch.support import (
     ACTOR,
     BASE,
