@@ -32,3 +32,4 @@
 {"v":7,"op":"mailbox-open","requestId":"mailbox-open-1","authorityServerPublic":"nodekey:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210","binding":{"requestId":"req-1","mailboxId":"mb-1","org":"acme","uid":"sub-oidc-9876"},"ciphertext":"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3ODkwMTIzNDU2Nzg5MA"}
 {"v":7,"op":"tailnet-shutdown","requestId":"tailnet-shutdown-1","params":{"operationId":"delete-org-1","tailnetId":"org-space","expectedRevision":3,"confirmed":true,"reason":"org-delete"}}
 {"v":7,"op":"tailnet-forget","requestId":"tailnet-forget-1","params":{"operationId":"forget-delete-org-1","tailnetId":"org-space","orgDeleted":true}}
+{"v":7,"op":"tailnet-forget","requestId":"tailnet-forget-left-1","params":{"operationId":"forget-leave-org-1","tailnetId":"org-space","left":true}}

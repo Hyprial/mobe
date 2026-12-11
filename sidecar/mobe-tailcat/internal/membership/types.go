@@ -230,7 +230,8 @@ type ShutdownParams struct {
 type ForgetParams struct {
 	OperationID string `json:"operationId"`
 	TailnetID   string `json:"tailnetId"`
-	OrgDeleted  bool   `json:"orgDeleted"`
+	OrgDeleted  bool   `json:"orgDeleted,omitempty"`
+	Left        bool   `json:"left,omitempty"`
 }
 type Roster struct {
 	TailnetID    string    `json:"tailnetId"`

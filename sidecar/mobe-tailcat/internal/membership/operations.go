@@ -564,7 +564,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		if !current.Closed && isAuthority(current.Authority, m.self) {
 			return nil, fail("LAST_AUTHORITY_REFUSED")
 		}
-		if !current.Closed && !p.OrgDeleted {
+		if !current.Closed && !p.OrgDeleted && !p.Left {
 			return nil, fail("CONFIRMATION_REQUIRED")
 		}
 		delete(next.Tailnets, id)
