@@ -260,6 +260,7 @@
 | KP-370 | 加入的 redial 等待与同一 org actor 上的目录发布成环，偶发 10 s 超时，并被折成 `DAEMON_ERROR` | 修复中（拆环、`org.join`/`org.request` 声明两个 reconcile 码、折叠前记原始码；0.5.6 之后） |
 | KP-371 | 新成员入链瞬间，owner 以它为 supplier 拉取，记 `orgfs.sync.failed`（`no-holder-online`） | 只登记观察，不修（不影响结果） |
 | KP-372 | 退出最后一个组织并重启后，本机 Go roster 仍在、`memberReady=true`，原已登记对端仍获准入，远端设备仍为 `active` | 不修，待 owner 定；规避：authority 远端撤销该设备 |
+| KP-373 | 退组时没有在线对端，leave 记录发不出，远端设备仍为 `active` | 不修，按设计接受；规避：authority 执行 `org.remove` |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 已修复（#618，2026-12-11 合入）：host 命中 bad port 时保留该监听并重新绑定 0，上限 8 次，超限报 `GUI_BIND_FAILED`；bad-port 表与 Contract Mock 同源，测试钉住 |
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | a、b 已随 #518 合入 dev；c 已定位到 `keep` 保留的终端，修复覆盖新启动的 Codex 成员 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
@@ -3498,6 +3499,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 规避：由该 Tailnet 的 authority 远端撤销此设备。撤销后准入被拒，设备记为 `tombstone`。
 - 依据：隔离 home 中的实测，顺序为：加入根组织及其子组织，先退根组织，此时重启仍正确保留子组织的准入；再退出最后一个本机子组织并重启，出现上述现象。另有一版本机清退实现（持久清退意图、启动时消费、权威指纹与代次栅栏），在同一入口复跑时得到 `rosterPresent=false`、`memberReady=false`、`registeredPeerAdmitted=false`。它与 2026-12-06 退组裁定（本机立即完成、单次 best-effort 通知、无重试或队列）冲突，重加路径也早于 2026-12-09 的 `org.request` 裁定，因此不重做；提交保留在分支 `backup/org-d3-kp260`。dev 上没有依赖它的调用方。
 - 决定：不修，状态待 owner 定：是否收回这一安全面，由 owner 决定。`backup/org-d3-kp260` 保留到 owner 决定之后。
+- 负责人：org-cell 维护线（2026-12-11）。
+
+## KP-373 退组时没有在线对端，leave 记录发不出，远端设备仍为 active
+
+- 现象（设计接受的情形，尚未实现）：按 `docs/design/org-network-membership-2026-12-11.md` 第 3.1 节，成员退组时先写 OrgFS leave 记录，向当前已连接的对端 publish 一次，接着丢弃本机副本、断开 Zenoh、忘记本机 Tailnet。如果 publish 时没有任何对端在线，这条记录不会再从本机发出，authority 读不到它，也就不会撤销该设备。
+- 影响：本机已经断网，但 authority 端该设备仍为 `active`，成员行和席位保留，直到有人手工移除。
+- 规避：authority 执行 `org.remove`（CLI `mobe org remove`）移除该成员。
+- 依据：2026-12-06 退组裁定：本机立即完成，不加持久队列、重试或防御代码。
+- 决定：不修，按设计接受（2026-12-11 设计评审裁定）。
 - 负责人：org-cell 维护线（2026-12-11）。
 
 ## KP-400 Codex 载体在途投递测试未在 2 秒内开始回合
