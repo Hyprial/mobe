@@ -348,3 +348,170 @@ def test_unnamed_grant_has_no_connectable_entry(world: dict[str, Any]) -> None:
 
     assert source.entries() == ()
     assert world["events"].names().count("service.grant.rejected") == 1
+
+
+def test_minted_node_id_grant_round_trips_through_derive_guide_and_connect(
+    tmp_path: Path, actor_host
+) -> None:
+    from mobe.core.domain.cells.kinds.org.network.device_key import ensure_encryption_key
+    from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
+    from mobe.core.domain.cells.service_grants import ExposureRef
+    from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+    from mobe.core.edge.services.forwarding.services import (
+        map_service_request,
+        validate_service_mapping,
+    )
+    from mobe.core.runtime.agent.desired_state.services import ServiceRegistryEntry
+    from mobe.identity import DeviceRecord, DirectoryDevice, write_device_record
+    from mobe.kernel.impl.primitives.node_identity import mint_node_id
+    from tests.daemon.service_grants.binding import bound_grantor, pin_account
+    from tests.daemon.service_grants.consumer.support import (
+        device_uid,
+        write_user_provider,
+    )
+
+    alice_home = tmp_path / "alice-mint-home"
+    bob_home = tmp_path / "bob-mint-home"
+    alice_home.mkdir(mode=0o700)
+    bob_home.mkdir(mode=0o700)
+    grantor_id = mint_node_id(alice_home)
+    recipient_id = mint_node_id(bob_home)
+    assert grantor_id.startswith("d.") and len(grantor_id) == 34
+    assert recipient_id.startswith("d.") and len(recipient_id) == 34
+
+    def _provision_home(home: Path, *, owner: str, device_id: str, label: str) -> Path:
+        home.mkdir(mode=0o700)
+        pin_account(home, owner)
+        write_device_record(
+            home,
+            DeviceRecord(
+                device_id=device_id,
+                owner=owner,
+                server_public="nodekey:" + "a" * 64,
+                client_public="nodekey:" + "b" * 64,
+                device_uid=device_uid(owner, device_id),
+                name=label,
+            ),
+        )
+        (home / "secrets" / "providers").mkdir(mode=0o700)
+        return home
+
+    alice_acct = _provision_home(
+        tmp_path / "alice-acct", owner="alice", device_id=grantor_id, label="alice-laptop"
+    )
+    bob_acct = _provision_home(
+        tmp_path / "bob-acct", owner="bob", device_id=recipient_id, label="bob-laptop"
+    )
+    alice_state = tmp_path / "alice-state"
+    bob_state = tmp_path / "bob-state"
+    alice_keys = ensure_encryption_key(alice_acct, alice_state)
+    bob_keys = ensure_encryption_key(bob_acct, bob_state)
+    assert alice_keys is not None and bob_keys is not None
+
+    runtime = OrgFsRuntime(tmp_path / "orgfs-mint", node_id=grantor_id, author="user:alice")
+    controller = FakeController()
+    state = FakeStatePort()
+    events = Recorder()
+    clock = Clock()
+    service: ServiceManager | None = None
+    try:
+        store = OrgFsDirectoryStore(runtime.facade)
+        space = runtime.facade.create_space(ORG)
+        runtime.facade.invite(space.space_id, "user:bob", "rw")
+        store.ensure_org_directory_roots(ORG)
+        store.put_device(
+            ORG,
+            DirectoryDevice(
+                device_id=grantor_id,
+                owner="alice",
+                server_public="nodekey:" + "61" * 32,
+                client_public="nodekey:" + "c5" * 32,
+                address=f"tc{grantor_id.replace('.', '')}PrivateAddressForTests",
+                key_generation=1,
+                updated_at="2026-12-11T00:00:00+00:00",
+                encryption_key_id=alice_keys["keyId"],
+                encryption_public_key=alice_keys["publicKey"],
+            ),
+        )
+        with as_author(runtime, "bob"):
+            store.put_device(
+                ORG,
+                DirectoryDevice(
+                    device_id=recipient_id,
+                    owner="bob",
+                    server_public="nodekey:" + "62" * 32,
+                    client_public="nodekey:" + "c6" * 32,
+                    address=f"tc{recipient_id.replace('.', '')}PrivateAddressForTests",
+                    key_generation=1,
+                    updated_at="2026-12-11T00:00:00+00:00",
+                    encryption_key_id=bob_keys["keyId"],
+                    encryption_public_key=bob_keys["publicKey"],
+                ),
+            )
+        write_user_provider(alice_acct, "gateway", {"API_KEY": SECRET})
+
+        grantor_service = ServiceGrantService(
+            store=store,
+            home=alice_acct,
+            owner="alice",
+            bound_grantor=bound_grantor(alice_acct, "alice"),
+            local_device_id=grantor_id,
+            lookup_exposure=lambda port: ExposureRef(port) if port == PORT else None,
+            now_ms=clock,
+        )
+        made = grantor_service.grant(
+            org=ORG,
+            port=PORT,
+            device=f"bob/{recipient_id}",
+            name="echo",
+            protocol="tcp",
+            note="Echo service on minted device id",
+            credential={"entryId": "gateway", "fieldName": "API_KEY"},
+        )
+        assert made["grant"]["service"]["deviceId"] == grantor_id
+
+        source = GrantConsumer(
+            orgfs=runtime.facade,
+            home=bob_acct,
+            state_dir=bob_state,
+            owner="bob",
+            device_id=recipient_id,
+            now_ms=clock,
+            logger=events,
+        )
+        source.refresh()
+
+        assert events.of("service.grant.rejected") == []
+        assert len(source.entries()) == 1
+        assert source.entries()[0].entry.device_id == grantor_id
+
+        world_view = {
+            "runtime": runtime,
+            "state": state,
+            "controller": controller,
+            "access": tmp_path / "bob-acct" / "state" / "tailcat" / "service-access.json",
+            "actor_host": actor_host,
+        }
+        service = service_manager(world_view, source)
+
+        guide = service.handle("service.guide", {"name": "echo"})["entry"]
+        assert guide["deviceId"] == grantor_id
+        assert guide["remotePort"] == PORT
+        assert ServiceRegistryEntry.from_json(guide).device_id == grantor_id
+
+        connected = service.handle("service.connect", {"name": "echo"})
+        assert connected["service"]["state"] == "listening"
+        assert connected["service"]["deviceId"] == grantor_id
+        [(_op, map_args)] = controller.calls
+        wire_request = map_service_request("req-minted", *map_args)
+        assert wire_request["deviceId"] == grantor_id
+        wire_observation = {
+            key: value
+            for key, value in connected["service"].items()
+            if key not in {"state", "errorCode"}
+        }
+        assert validate_service_mapping(wire_observation)["deviceId"] == grantor_id
+    finally:
+        if service is not None:
+            service.close(2.0)
+        runtime.close()

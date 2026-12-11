@@ -81,8 +81,12 @@ Identifiers (`service.deviceId`, `recipient.owner`, `recipient.deviceId`, and
 the `<owner>` path segment) are non-empty strings of at most 256 characters,
 equal to their trimmed form, not `.` or `..`, not starting with `@` (selector
 syntax), without `/`, `\` or `:`, and without control characters
-(U+0000–U+001F, U+007F) or UTF-16 surrogates. The org is named by its
-directory-space name, `group-<name>`.
+(U+0000–U+001F, U+007F) or UTF-16 surrogates. When derived into a
+service-connect entry and protected device, `service.deviceId` is additionally
+checked against the shared service-layer device-id rule
+(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`, length 1..200, accepting minted
+`d.<32 hex>` node IDs); `service.name` keeps `[a-z0-9][a-z0-9_-]{0,62}`. The
+org is named by its directory-space name, `group-<name>`.
 
 Meaning:
 

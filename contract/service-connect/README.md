@@ -10,8 +10,11 @@ be expressed as field lists alone. The settled source is
 
 The public catalog entry is exactly
 `{name,deviceId,remotePort,protocol,localPort,usage,env,auth,guide}`. Entries
-live at the root of the pinned orgfs services space. Names and device IDs match
-`[a-z0-9][a-z0-9_-]{0,62}`. Ports are integers, never booleans: remote ports
+live at the root of the pinned orgfs services space. Service names match
+`[a-z0-9][a-z0-9_-]{0,62}`. Device IDs follow the shared device-id rule
+(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`, length 1..200, accepting minted
+`d.<32 hex>` node IDs; cross-language pin in `device-id-samples.json`). Ports
+are integers, never booleans: remote ports
 are 1..65535 and a non-null preferred local port is 1024..65535. Protocol is
 `tcp` or `http`; both are byte-for-byte TCP. All keys are required. Unknown,
 duplicate, legacy target/tailnet/address/PSK, unsafe env-template, and
