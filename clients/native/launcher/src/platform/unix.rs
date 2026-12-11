@@ -50,6 +50,21 @@ use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_WAIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn fail_next_wait_for_test() {
+    FAIL_NEXT_WAIT.set(true);
+}
+
+#[cfg(test)]
+fn take_wait_fault() -> bool {
+    FAIL_NEXT_WAIT.replace(false)
+}
+
 pub struct Process {
     pid: libc::pid_t,
 }
@@ -60,6 +75,10 @@ impl Process {
     }
 
     pub fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
+        #[cfg(test)]
+        if take_wait_fault() {
+            return Err(io::ErrorKind::Other.into());
+        }
         let mut raw = 0;
         let result = unsafe { libc::waitpid(self.pid, &mut raw, libc::WNOHANG) };
         match result {

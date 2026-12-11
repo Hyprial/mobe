@@ -11,6 +11,12 @@
 //! - Child stdout/stderr travel through bounded channels and fixed-size reads.
 //!   Timeout, overflow, and I/O failures all use the existing planned stop/reap
 //!   path. Typed errors and the webview never receive arbitrary child output.
+//! - Default-home absence is observed before creation; a matching ready record
+//!   alone returns to init. Explicit homes retain their inherited state root,
+//!   while the default home drops an unrelated inherited state override.
+//! - Only NotFound proves that a tool environment is absent. An app-owned
+//!   installing record may adopt a valid receipt's authoritative tool root;
+//!   other state/receipt mismatches remain fail closed.
 
 use super::receipt::{resolve_install, ResolveError, ResolvedInstall};
 use super::state::{read_state, write_state, BootstrapRecord, StateError};
@@ -20,7 +26,7 @@ use super::{
 };
 use crate::child::{spawn_captured, CaptureEvent, ChildProcess, StopBudget};
 use crate::command::{LaunchCommand, INSTALLED_PREFIX};
-use crate::home::EnvChange;
+use crate::home::{ensure_app_home, EnvChange};
 use std::ffi::OsString;
 use std::fmt::{Display, Formatter};
 #[cfg(unix)]
@@ -120,18 +126,24 @@ impl ProcessRunner for ChildProcessRunner {
                 }
             }
         }
-        if child
-            .wait_for_exit(remaining(deadline).unwrap_or(Duration::ZERO))
-            .map_err(|_| ProcessError::Io)?
-            .is_none()
-        {
+        let status = match child.wait_for_exit(remaining(deadline).unwrap_or(Duration::ZERO)) {
+            Ok(status) => status,
+            Err(_) => {
+                stop_after_error(&child, request.stop_budget);
+                return Err(ProcessError::Io);
+            }
+        };
+        if status.is_none() {
             stop_after_error(&child, request.stop_budget);
             return Err(ProcessError::Timeout);
         }
-        let status = child
-            .stop_with(request.stop_budget)
-            .map_err(|_| ProcessError::Io)?
-            .code();
+        let status = match child.stop_with(request.stop_budget) {
+            Ok(status) => status.code(),
+            Err(_) => {
+                stop_after_error(&child, request.stop_budget);
+                return Err(ProcessError::Io);
+            }
+        };
         Ok(ProcessOutput {
             status,
             stdout,
@@ -153,7 +165,13 @@ fn append_bounded(output: &mut Vec<u8>, bytes: Vec<u8>, limit: usize) -> Result<
 }
 
 fn stop_after_error(child: &ChildProcess, budget: StopBudget) {
-    let _ = child.stop_with(budget);
+    let cleaned = match child.stop_with(budget) {
+        Ok(_) => true,
+        Err(_) => child.kill_and_reap().is_ok(),
+    };
+    if !cleaned {
+        eprintln!("mobe bootstrap child cleanup did not complete");
+    }
 }
 
 pub struct BootstrapConfig {
@@ -176,6 +194,7 @@ pub enum BootstrapError {
     RetryInit,
     Repair(BootstrapRepair),
     State,
+    Home,
     Lock,
 }
 
@@ -190,6 +209,7 @@ impl Display for BootstrapError {
             }
             Self::Repair(error) => Display::fmt(error, f),
             Self::State => f.write_str("the shell bootstrap state could not be written safely"),
+            Self::Home => f.write_str("the app home could not be created safely"),
             Self::Lock => {
                 f.write_str("concurrent shell bootstrap attempts could not be serialized")
             }
@@ -210,8 +230,19 @@ pub fn prepare_gui(
     {
         return Ok(LaunchCommand::new(program));
     }
+    let home_missing = match fs::symlink_metadata(&config.home) {
+        Ok(_) => false,
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    };
+    if !has_explicit_home(config) {
+        let changes = [EnvChange::Set(
+            OsString::from("MOBE_HOME"),
+            config.home.clone().into_os_string(),
+        )];
+        ensure_app_home(&changes).map_err(|_| BootstrapError::Home)?;
+    }
     let _lock = BootstrapLock::acquire(&config.state_path)?;
-    let record = read_state(&config.state_path).map_err(map_state_read)?;
+    let mut record = read_state(&config.state_path).map_err(map_state_read)?;
     if let Some(record) = &record {
         if record.home != config.home {
             return Err(BootstrapError::Repair(BootstrapRepair::ConflictingState));
@@ -236,19 +267,42 @@ pub fn prepare_gui(
             .map(|install| &install.tool_dir)
             .unwrap_or(&config.tool_dir);
         if &record.tool_dir != expected_tool_dir {
-            return Err(BootstrapError::Repair(BootstrapRepair::ConflictingState));
+            if record.state != BootstrapState::Installing || resolved.is_none() {
+                return Err(BootstrapError::Repair(BootstrapRepair::ConflictingState));
+            }
         }
+    }
+    if record
+        .as_ref()
+        .is_some_and(|record| record.state == BootstrapState::Installing)
+    {
+        if let Some(install) = resolved.as_ref() {
+            record.as_mut().unwrap().tool_dir = install.tool_dir.clone();
+        }
+    }
+    if home_missing
+        && record
+            .as_ref()
+            .is_some_and(|record| record.state == BootstrapState::Ready)
+    {
+        let tool_dir = record.as_ref().unwrap().tool_dir.clone();
+        write_record(config, BootstrapState::Installed, &tool_dir)?;
+        record.as_mut().unwrap().state = BootstrapState::Installed;
     }
     let state = record
         .as_ref()
         .map(|record| record.state)
         .unwrap_or(BootstrapState::Missing);
+    let tool_environment_exists = match resolved.as_ref() {
+        Some(_) => false,
+        None => tool_environment_exists(config).map_err(|_| BootstrapError::State)?,
+    };
     let facts = BootstrapFacts {
         install: resolved.as_ref().map(|install| ExistingInstall {
             installed_version: install.installed_version.clone(),
             interpreter_exists: true,
         }),
-        tool_environment_exists: tool_environment_exists(config),
+        tool_environment_exists,
         state,
     };
     let decision = bootstrap_decision(&facts).map_err(BootstrapError::Repair)?;
@@ -270,8 +324,12 @@ fn installed_command(install: &ResolvedInstall) -> LaunchCommand {
     LaunchCommand::new(&install.interpreter).with_prefix(INSTALLED_PREFIX)
 }
 
-fn tool_environment_exists(config: &BootstrapConfig) -> bool {
-    fs::symlink_metadata(config.tool_dir.join("mobe")).is_ok()
+fn tool_environment_exists(config: &BootstrapConfig) -> io::Result<bool> {
+    match fs::symlink_metadata(config.tool_dir.join("mobe")) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 fn write_record(
@@ -375,13 +433,20 @@ fn initialize(
     }
 }
 
+fn has_explicit_home(config: &BootstrapConfig) -> bool {
+    std::env::var_os("MOBE_HOME")
+        .is_some_and(|value| !value.is_empty() && PathBuf::from(value) == config.home)
+}
+
 fn with_home(config: &BootstrapConfig, command: LaunchCommand) -> LaunchCommand {
     let mut environment = command.environment().to_vec();
     environment.push(EnvChange::Set(
         OsString::from("MOBE_HOME"),
         config.home.clone().into_os_string(),
     ));
-    environment.push(EnvChange::Remove(OsString::from("HARNESS_STATE_DIR")));
+    if !has_explicit_home(config) {
+        environment.push(EnvChange::Remove(OsString::from("HARNESS_STATE_DIR")));
+    }
     command.with_environment(environment)
 }
 

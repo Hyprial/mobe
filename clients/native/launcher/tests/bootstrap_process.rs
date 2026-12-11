@@ -7,12 +7,14 @@
 //!   `ChildProcessRunner` must use the existing child/process-group implementation.
 //! - The fake runner never replaces receipt, state, logging, or transition logic.
 //!   Real temporary files and the real one-shot child runner cover those boundaries.
+//! - Every test in this binary shares the process-environment lock; tests that
+//!   change home/state variables restore their prior values on every exit path.
 //! - Unix process behavior is measured here. Windows remains unmeasured.
 
 use mobe_shell_launcher::{
-    prepare_gui, BootstrapConfig, BootstrapError, BootstrapRepair, ChildProcessRunner, EnvChange,
-    LaunchCommand, ProcessError, ProcessOutput, ProcessRequest, ProcessRunner, StopBudget,
-    CLI_ARGS, INSTALLED_PREFIX,
+    app_environment, apply_environment, ensure_app_home, prepare_gui, BootstrapConfig,
+    BootstrapError, BootstrapRepair, ChildProcessRunner, EnvChange, LaunchCommand, ProcessError,
+    ProcessOutput, ProcessRequest, ProcessRunner, StopBudget, CLI_ARGS, INSTALLED_PREFIX,
 };
 use serde_json::{json, Value};
 use std::ffi::OsString;
@@ -30,6 +32,38 @@ const QUICK: StopBudget = StopBudget {
     stdin_grace: Duration::from_millis(100),
     term_grace: Duration::from_millis(100),
 };
+static PROCESS_ENV: Mutex<()> = Mutex::new(());
+
+struct EnvironmentSnapshot {
+    home: Option<OsString>,
+    state: Option<OsString>,
+}
+
+impl EnvironmentSnapshot {
+    fn new() -> Self {
+        Self {
+            home: std::env::var_os("MOBE_HOME"),
+            state: std::env::var_os("HARNESS_STATE_DIR"),
+        }
+    }
+}
+
+impl Drop for EnvironmentSnapshot {
+    fn drop(&mut self) {
+        match &self.home {
+            Some(value) => std::env::set_var("MOBE_HOME", value),
+            None => std::env::remove_var("MOBE_HOME"),
+        }
+        match &self.state {
+            Some(value) => std::env::set_var("HARNESS_STATE_DIR", value),
+            None => std::env::remove_var("HARNESS_STATE_DIR"),
+        }
+    }
+}
+
+fn env_guard() -> MutexGuard<'static, ()> {
+    lock(&PROCESS_ENV)
+}
 
 struct Fixture {
     _dir: TempDir,
@@ -243,7 +277,98 @@ fn assert_private(path: &Path) {
 }
 
 #[test]
+fn explicit_home_and_external_state_are_shared_by_init_service_and_gui() {
+    let _env_guard = env_guard();
+    let _environment = EnvironmentSnapshot::new();
+    let fixture = Fixture::new();
+    fixture.install("0.5.6");
+    fixture.write_state("installed");
+    let state_dir = fixture.home.with_file_name("external-state");
+    let base = vec![
+        (
+            OsString::from("MOBE_HOME"),
+            fixture.home.clone().into_os_string(),
+        ),
+        (
+            OsString::from("HARNESS_STATE_DIR"),
+            state_dir.clone().into_os_string(),
+        ),
+    ];
+    std::env::set_var("MOBE_HOME", &fixture.home);
+    std::env::set_var("HARNESS_STATE_DIR", &state_dir);
+    let changes =
+        app_environment(Some(fixture.home.as_os_str()), Some(&fixture.user_home)).unwrap();
+    let runner = FakeRunner::new(|request| {
+        assert!(is_init(request));
+        Ok(output(0, r#"{"service":{"ok":true}}"#))
+    });
+
+    let gui = prepare_gui(&fixture.config(), &runner)
+        .unwrap()
+        .with_environment(changes);
+    let calls = runner.calls();
+    assert_eq!(calls.len(), 1);
+    let mut init_environment = apply_environment(base.clone(), calls[0].command.environment());
+    let mut gui_environment = apply_environment(base.clone(), gui.environment());
+    init_environment.sort();
+    gui_environment.sort();
+    std::env::remove_var("MOBE_HOME");
+    std::env::remove_var("HARNESS_STATE_DIR");
+    assert_eq!(init_environment, gui_environment);
+    assert_eq!(
+        init_environment,
+        vec![
+            (
+                OsString::from("HARNESS_STATE_DIR"),
+                state_dir.into_os_string()
+            ),
+            (OsString::from("MOBE_HOME"), fixture.home.into_os_string()),
+        ]
+    );
+}
+
+#[test]
+fn default_home_removes_unrelated_state_for_init_service_and_gui() {
+    let _env_guard = env_guard();
+    let _environment = EnvironmentSnapshot::new();
+    let fixture = Fixture::new();
+    fixture.install("0.5.6");
+    let home = fixture.user_home.join(".mobe");
+    fs::create_dir_all(&home).unwrap();
+    write_state(&fixture.state, "installed", &home, &fixture.tool_dir);
+    let mut config = fixture.config();
+    config.home = home.clone();
+    let inherited_state = fixture.home.with_file_name("unrelated-state");
+    std::env::remove_var("MOBE_HOME");
+    std::env::set_var("HARNESS_STATE_DIR", &inherited_state);
+    let changes = app_environment(None, Some(&fixture.user_home)).unwrap();
+    let runner = FakeRunner::new(|request| {
+        assert!(is_init(request));
+        Ok(output(0, r#"{"service":{"ok":true}}"#))
+    });
+
+    let gui = prepare_gui(&config, &runner)
+        .unwrap()
+        .with_environment(changes);
+    let calls = runner.calls();
+    assert_eq!(calls.len(), 1);
+    let base = vec![(
+        OsString::from("HARNESS_STATE_DIR"),
+        inherited_state.into_os_string(),
+    )];
+    let init_environment = apply_environment(base.clone(), calls[0].command.environment());
+    let gui_environment = apply_environment(base, gui.environment());
+    std::env::remove_var("HARNESS_STATE_DIR");
+    assert_eq!(init_environment, gui_environment);
+    assert_eq!(
+        init_environment,
+        vec![(OsString::from("MOBE_HOME"), home.into_os_string())]
+    );
+}
+
+#[test]
 fn fresh_install_runs_exact_processes_and_writes_ready_last() {
+    let _env_guard = env_guard();
     let fixture = Fixture::new();
     let runner = FakeRunner::succeeding(&fixture);
     let command = prepare_gui(&fixture.config(), &runner).unwrap();
@@ -282,6 +407,7 @@ fn fresh_install_runs_exact_processes_and_writes_ready_last() {
 
 #[test]
 fn app_owned_installing_resumes_even_with_an_unreceipted_partial_tool_environment() {
+    let _env_guard = env_guard();
     let fixture = Fixture::new();
     fixture.write_state("installing");
     create_interpreter(&fixture.tool_dir);
@@ -294,7 +420,57 @@ fn app_owned_installing_resumes_even_with_an_unreceipted_partial_tool_environmen
 }
 
 #[test]
+fn installing_adopts_authoritative_receipt_root_and_only_initializes() {
+    let _env_guard = env_guard();
+    let fixture = Fixture::new();
+    let predicted = fixture.tool_dir.clone();
+    let authoritative = fixture.tool_dir.with_file_name("configured-uv-tools");
+    let installed = create_interpreter(&authoritative);
+    write_receipt(&fixture.receipt, &authoritative, "0.5.6");
+    write_state(&fixture.state, "installing", &fixture.home, &predicted);
+    let state = fixture.state.clone();
+    let expected_tool_dir = authoritative.clone();
+    let runner = FakeRunner::new(move |request| {
+        assert!(is_init(request));
+        assert_state(&state, "installed");
+        assert_eq!(state_value(&state)["tool_dir"], json!(expected_tool_dir));
+        Ok(output(0, r#"{"service":{"ok":true}}"#))
+    });
+
+    let command = prepare_gui(&fixture.config(), &runner).unwrap();
+
+    assert_eq!(command.program(), installed);
+    assert_eq!(runner.installer_calls(), 0);
+    assert_eq!(runner.init_calls(), 1);
+    fixture.assert_state("ready");
+    assert_eq!(
+        state_value(&fixture.state)["tool_dir"],
+        json!(authoritative)
+    );
+}
+
+#[test]
+fn non_installing_receipt_root_mismatches_remain_fail_closed() {
+    let _env_guard = env_guard();
+    for state in ["installed", "ready"] {
+        let fixture = Fixture::new();
+        let authoritative = fixture.tool_dir.with_file_name("configured-uv-tools");
+        write_receipt(&fixture.receipt, &authoritative, "0.5.6");
+        fixture.write_state(state);
+        let runner = FakeRunner::new(|_| panic!("conflicting state must not run"));
+        let error = prepare_gui(&fixture.config(), &runner).unwrap_err();
+        assert!(matches!(
+            error,
+            BootstrapError::Repair(BootstrapRepair::ConflictingState)
+        ));
+        assert!(runner.calls().is_empty());
+        fixture.assert_state(state);
+    }
+}
+
+#[test]
 fn installed_retries_only_init() {
+    let _env_guard = env_guard();
     let fixture = Fixture::new();
     let installed = fixture.install("0.5.6");
     fixture.write_state("installed");
@@ -307,7 +483,82 @@ fn installed_retries_only_init() {
 }
 
 #[test]
+fn deleted_ready_home_is_reinitialized_without_reinstall_before_ensure_app_home() {
+    let _env_guard = env_guard();
+    let fixture = Fixture::new();
+    let installed = fixture.install("0.5.6");
+    let home = fixture.user_home.join(".mobe");
+    fs::create_dir_all(&home).unwrap();
+    write_state(&fixture.state, "ready", &home, &fixture.tool_dir);
+    let mut config = fixture.config();
+    config.home = home.clone();
+    let changes = app_environment(None, Some(&fixture.user_home)).unwrap();
+    fs::remove_dir(&home).unwrap();
+
+    let state = fixture.state.clone();
+    let expected_home = home.clone();
+    let runner = FakeRunner::new(move |request| {
+        assert!(is_init(request));
+        assert!(expected_home.is_dir());
+        assert_state(&state, "installed");
+        Ok(output(0, r#"{"service":{"ok":true}}"#))
+    });
+    let command = prepare_gui(&config, &runner).unwrap();
+    ensure_app_home(&changes).unwrap();
+
+    assert_eq!(command.program(), installed);
+    assert_eq!(runner.init_calls(), 1);
+    assert_eq!(runner.installer_calls(), 0);
+    fixture.assert_state("ready");
+}
+
+#[test]
+fn deleted_explicit_ready_home_is_not_recreated_by_the_shell() {
+    let _env_guard = env_guard();
+    let _environment = EnvironmentSnapshot::new();
+    let fixture = Fixture::new();
+    fixture.install("0.5.6");
+    fixture.write_state("ready");
+    fs::remove_dir(&fixture.home).unwrap();
+    std::env::set_var("MOBE_HOME", &fixture.home);
+    let changes =
+        app_environment(Some(fixture.home.as_os_str()), Some(&fixture.user_home)).unwrap();
+    let home = fixture.home.clone();
+    let state = fixture.state.clone();
+    let runner = FakeRunner::new(move |request| {
+        assert!(is_init(request));
+        assert!(!home.exists());
+        assert_state(&state, "installed");
+        Ok(output(0, r#"{"service":{"ok":true}}"#))
+    });
+
+    prepare_gui(&fixture.config(), &runner).unwrap();
+    ensure_app_home(&changes).unwrap();
+
+    assert!(!fixture.home.exists());
+    assert_eq!(runner.init_calls(), 1);
+    assert_eq!(runner.installer_calls(), 0);
+    fixture.assert_state("ready");
+}
+
+#[test]
+fn invalid_default_home_fails_before_any_bootstrap_process() {
+    let _env_guard = env_guard();
+    let fixture = Fixture::new();
+    fs::remove_dir(&fixture.home).unwrap();
+    fs::write(&fixture.home, "not a directory").unwrap();
+    let runner = FakeRunner::new(|_| panic!("invalid home must not run bootstrap"));
+
+    let error = prepare_gui(&fixture.config(), &runner).unwrap_err();
+
+    assert!(matches!(error, BootstrapError::Home));
+    assert!(runner.calls().is_empty());
+    assert!(!fixture.state.exists());
+}
+
+#[test]
 fn ready_with_matching_home_and_receipt_launches_without_bootstrap_processes() {
+    let _env_guard = env_guard();
     let fixture = Fixture::new();
     let installed = fixture.install("0.5.6");
     fixture.write_state("ready");
@@ -320,6 +571,7 @@ fn ready_with_matching_home_and_receipt_launches_without_bootstrap_processes() {
 
 #[test]
 fn valid_older_and_newer_installs_never_reinstall() {
+    let _env_guard = env_guard();
     for version in ["0.0.1", "999.99.99"] {
         let fixture = Fixture::new();
         let installed = fixture.install(version);
@@ -333,6 +585,7 @@ fn valid_older_and_newer_installs_never_reinstall() {
 
 #[test]
 fn unreceipted_tool_environment_fails_closed_without_install_or_force() {
+    let _env_guard = env_guard();
     let fixture = Fixture::new();
     create_interpreter(&fixture.tool_dir);
     let runner = FakeRunner::new(|_| panic!("repair must not spawn a process"));
@@ -347,7 +600,27 @@ fn unreceipted_tool_environment_fails_closed_without_install_or_force() {
 }
 
 #[test]
+fn tool_directory_permission_error_fails_closed_before_installing_or_running() {
+    let _env_guard = env_guard();
+    let fixture = Fixture::new();
+    create_interpreter(&fixture.tool_dir);
+    let runner = FakeRunner::new(|_| Err(ProcessError::Io));
+    fs::set_permissions(&fixture.tool_dir, fs::Permissions::from_mode(0o000)).unwrap();
+    let result = prepare_gui(&fixture.config(), &runner);
+    fs::set_permissions(&fixture.tool_dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let error = result.unwrap_err();
+    assert!(matches!(
+        error,
+        BootstrapError::State | BootstrapError::Repair(_)
+    ));
+    assert!(runner.calls().is_empty());
+    assert!(!fixture.state.exists());
+}
+
+#[test]
 fn valid_receipt_with_missing_interpreter_fails_closed_without_install_or_force() {
+    let _env_guard = env_guard();
     let fixture = Fixture::new();
     fixture.install("0.5.6");
     fs::remove_file(interpreter(&fixture.tool_dir)).unwrap();
@@ -365,6 +638,7 @@ fn valid_receipt_with_missing_interpreter_fails_closed_without_install_or_force(
 
 #[test]
 fn malformed_or_conflicting_state_never_turns_into_a_fresh_install() {
+    let _env_guard = env_guard();
     let malformed = Fixture::new();
     fs::create_dir_all(malformed.state.parent().unwrap()).unwrap();
     fs::write(&malformed.state, "{not JSON").unwrap();
@@ -389,6 +663,7 @@ fn malformed_or_conflicting_state_never_turns_into_a_fresh_install() {
 
 #[test]
 fn every_init_failure_preserves_installed_and_retries_init_without_reinstall() {
+    let _env_guard = env_guard();
     for (label, failure) in [
         ("nonzero", output(9, r#"{"service":{"ok":true}}"#)),
         ("malformed", output(0, "not JSON")),
@@ -414,6 +689,7 @@ fn every_init_failure_preserves_installed_and_retries_init_without_reinstall() {
 
 #[test]
 fn install_failure_leaves_resumable_installing_and_never_false_ready() {
+    let _env_guard = env_guard();
     let fixture = Fixture::new();
     let runner = FakeRunner::new(|_| Ok(output(1, "download failed")));
     let error = prepare_gui(&fixture.config(), &runner).unwrap_err();
@@ -431,6 +707,7 @@ fn install_failure_leaves_resumable_installing_and_never_false_ready() {
 
 #[test]
 fn install_and_init_have_independent_finite_timeouts() {
+    let _env_guard = env_guard();
     let installing = Fixture::new();
     let install_runner = FakeRunner::new(|_| Err(ProcessError::Timeout));
     let error = prepare_gui(&installing.config(), &install_runner).unwrap_err();
@@ -453,6 +730,7 @@ fn install_and_init_have_independent_finite_timeouts() {
 
 #[test]
 fn near_simultaneous_bootstrap_runs_at_most_one_installer_and_one_home() {
+    let _env_guard = env_guard();
     let fixture = Fixture::new();
     let config = fixture.config();
     let receipt = fixture.receipt.clone();
@@ -501,6 +779,7 @@ fn near_simultaneous_bootstrap_runs_at_most_one_installer_and_one_home() {
 
 #[test]
 fn bootstrap_logs_are_private_bounded_and_stage_errors_hide_process_output() {
+    let _env_guard = env_guard();
     let fixture = Fixture::new();
     let secret = "CREDENTIAL-MUST-NOT-REACH-THE-WEBVIEW";
     let runner = FakeRunner::new(move |_| {
@@ -527,6 +806,7 @@ fn bootstrap_logs_are_private_bounded_and_stage_errors_hide_process_output() {
 
 #[test]
 fn launcher_override_bypasses_every_bootstrap_state_and_process_step() {
+    let _env_guard = env_guard();
     let fixture = Fixture::new();
     fixture.install("0.5.6");
     fixture.write_state("ready");
@@ -549,6 +829,7 @@ fn launcher_override_bypasses_every_bootstrap_state_and_process_step() {
 
 #[test]
 fn real_runner_passes_fixed_args_and_stdin_then_closes_stdin() {
+    let _env_guard = env_guard();
     let request = ProcessRequest {
         command: LaunchCommand::new("/bin/sh")
             .with_prefix(["-c", "printf '%s\\n' \"$0\" \"$@\"\ncat\n"]),
@@ -568,6 +849,7 @@ fn real_runner_passes_fixed_args_and_stdin_then_closes_stdin() {
 
 #[test]
 fn real_runner_propagates_exit_status() {
+    let _env_guard = env_guard();
     let request = ProcessRequest {
         command: LaunchCommand::new("/bin/sh").with_prefix(["-c", "exit 7"]),
         args: Vec::new(),
@@ -581,6 +863,7 @@ fn real_runner_propagates_exit_status() {
 
 #[test]
 fn real_runner_bounds_output_before_an_unbounded_line_is_buffered() {
+    let _env_guard = env_guard();
     let body =
         "i=0\nwhile [ $i -lt 128 ]; do printf xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; i=$((i+1)); done\n";
     let request = ProcessRequest {
@@ -599,6 +882,7 @@ fn real_runner_bounds_output_before_an_unbounded_line_is_buffered() {
 
 #[test]
 fn real_runner_timeout_stops_and_reaps_the_existing_process_group() {
+    let _env_guard = env_guard();
     let dir = tempdir().unwrap();
     let leader_file = dir.path().join("leader.pid");
     let grandchild_file = dir.path().join("grandchild.pid");

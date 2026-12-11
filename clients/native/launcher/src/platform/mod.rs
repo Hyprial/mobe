@@ -23,6 +23,8 @@ use std::fs::File;
 
 #[cfg(unix)]
 mod unix;
+#[cfg(all(test, unix))]
+pub(crate) use unix::fail_next_wait_for_test;
 #[cfg(unix)]
 pub use unix::{spawn_child, Process};
 

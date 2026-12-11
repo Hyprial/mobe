@@ -113,9 +113,6 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
         Ok(changes) => changes,
         Err(_) => return show_error(&app, "NO_HOME"),
     };
-    if let Err(_) = ensure_app_home(&changes) {
-        return show_error(&app, "APP_HOME_INVALID");
-    }
     let home = explicit_home
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -161,9 +158,12 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
         },
     );
     let command = match prepare_gui(&config, &ChildProcessRunner) {
-        Ok(command) => command.with_environment(changes),
+        Ok(command) => command.with_environment(changes.clone()),
         Err(error) => return show_error(&app, bootstrap_error_code(&error)),
     };
+    if let Err(_) = ensure_app_home(&changes) {
+        return show_error(&app, "APP_HOME_INVALID");
+    }
     if shell.stopping.load(Ordering::SeqCst) {
         return;
     }
@@ -218,6 +218,7 @@ fn bootstrap_error_code(error: &BootstrapError) -> &'static str {
         BootstrapError::RetryInit => "RETRY_INIT",
         BootstrapError::Repair(_) => "BOOTSTRAP_REPAIR",
         BootstrapError::State => "BOOTSTRAP_STATE",
+        BootstrapError::Home => "APP_HOME_INVALID",
         BootstrapError::Lock => "BOOTSTRAP_LOCK",
     }
 }

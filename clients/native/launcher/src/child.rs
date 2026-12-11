@@ -32,6 +32,9 @@
 //! - After the startup record, at most one more line may follow: a failure line
 //!   explaining why the session ended (contract/cli/gui-startup-record.v1.json).
 //!   `wait_session_end` returns it together with the exit status.
+//! - Captured bootstrap wait/stop errors always retry the planned cleanup and
+//!   escalate to a final group kill/reap if that cleanup fails. The test-only
+//!   wait/stop faults are thread-local and never exist in production builds.
 
 use crate::command::LaunchCommand;
 use crate::platform;
@@ -52,6 +55,21 @@ use std::time::{Duration, Instant};
 pub const CLI_ARGS: &[&str] = &["gui", "--no-open", "--json", "--port", "0", "--stdin-stop"];
 const POLL: Duration = Duration::from_millis(25);
 const EXIT_REPORT_GRACE: Duration = Duration::from_secs(2);
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn fail_next_stop_for_test() {
+    FAIL_NEXT_STOP.set(true);
+}
+
+#[cfg(test)]
+fn take_stop_fault() -> bool {
+    FAIL_NEXT_STOP.replace(false)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StopBudget {
@@ -233,6 +251,10 @@ impl ChildProcess {
     }
 
     pub fn stop_with(&self, budget: StopBudget) -> Result<ExitStatus, LauncherError> {
+        #[cfg(test)]
+        if take_stop_fault() {
+            return Err(LauncherError::Io);
+        }
         lock(&self.inner.stdin).take();
         let status = match self.wait_for_exit(budget.stdin_grace)? {
             Some(status) => status,
@@ -249,6 +271,12 @@ impl ChildProcess {
         };
         self.reclaim_group(budget.term_grace);
         Ok(status)
+    }
+
+    pub(crate) fn kill_and_reap(&self) -> Result<ExitStatus, LauncherError> {
+        lock(&self.inner.stdin).take();
+        self.inner.process.kill_group();
+        self.wait_blocking()
     }
 
     fn reclaim_group(&self, grace: Duration) {
@@ -497,6 +525,88 @@ mod tests {
             CLI_ARGS,
             ["gui", "--no-open", "--json", "--port", "0", "--stdin-stop"]
         );
+    }
+
+    #[cfg(unix)]
+    fn run_captured(
+        body: &str,
+    ) -> Result<crate::bootstrap::ProcessOutput, crate::bootstrap::ProcessError> {
+        let request = crate::bootstrap::ProcessRequest {
+            command: LaunchCommand::new("/bin/sh").with_prefix(["-c", body]),
+            args: Vec::new(),
+            stdin: Vec::new(),
+            timeout: Duration::from_secs(5),
+            stop_budget: StopBudget {
+                stdin_grace: Duration::from_millis(100),
+                term_grace: Duration::from_millis(100),
+            },
+            output_limit: 1024,
+        };
+        crate::bootstrap::ProcessRunner::run(&crate::bootstrap::ChildProcessRunner, &request)
+    }
+
+    #[cfg(unix)]
+    fn read_pid(path: &std::path::Path) -> i32 {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    fn assert_pid_gone(pid: i32) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let alive = || unsafe { libc::kill(pid, 0) == 0 };
+        while alive() && Instant::now() < deadline {
+            thread::sleep(POLL);
+        }
+        if alive() {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            panic!("process {pid} survived bootstrap cleanup");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn captured_wait_error_still_kills_and_reaps_term_ignoring_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let leader_file = dir.path().join("leader.pid");
+        let grandchild_file = dir.path().join("grandchild.pid");
+        let body = format!(
+            "trap '' TERM\necho $$ > '{}'\nsleep 300 </dev/null >&- 2>&- &\necho $! > '{}'\nexec 0</dev/null 1>&- 2>&-\nwhile :; do sleep 1; done\n",
+            leader_file.display(),
+            grandchild_file.display()
+        );
+        crate::platform::fail_next_wait_for_test();
+        let result = run_captured(&body);
+        let leader = read_pid(&leader_file);
+        let grandchild = read_pid(&grandchild_file);
+
+        assert_pid_gone(leader);
+        assert_pid_gone(grandchild);
+        assert!(matches!(result, Err(crate::bootstrap::ProcessError::Io)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn captured_final_stop_error_still_kills_term_ignoring_grandchild() {
+        let dir = tempfile::tempdir().unwrap();
+        let leader_file = dir.path().join("leader.pid");
+        let grandchild_file = dir.path().join("grandchild.pid");
+        let body = format!(
+            "( trap '' TERM; exec 0</dev/null 1>&- 2>&-; while :; do sleep 1; done ) &\necho $! > '{}'\necho $$ > '{}'\nexec 1>&- 2>&-\nexit 0\n",
+            grandchild_file.display(),
+            leader_file.display()
+        );
+        fail_next_stop_for_test();
+        let result = run_captured(&body);
+        let leader = read_pid(&leader_file);
+        let grandchild = read_pid(&grandchild_file);
+
+        assert_pid_gone(leader);
+        assert_pid_gone(grandchild);
+        assert!(matches!(result, Err(crate::bootstrap::ProcessError::Io)));
     }
 
     #[cfg(windows)]
