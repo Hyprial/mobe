@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+# Decision record (nightly auto-promotion, Gap 1, owner plan D4-D8/D13):
+# - Three subcommands match the three jobs of release-nightly-promote.yml.
+#   admit reads the four evidence items and writes ready=true/false; promote
+#   makes the one write of the whole script, Tracks.nightly(candidate), and
+#   reports the read-back tag; publish dispatches wheel-release twice at the
+#   read-back nightly SHA.  Evidence is never re-read between admit and
+#   promote (Q1-1), and promote never repeats admit's dev-history check:
+#   the job guard ready == 'true' already contains it.
+# - The track is the literal nightly.  No argument, environment variable or
+#   input can select another track: the job token may dispatch any track of
+#   wheel-release, so the dispatch target is not a variable.  The stable
+#   floor inside Tracks.nightly may move the tag past the candidate; that is
+#   why publish takes the read-back SHA, never the candidate.
+# - Evidence rules (D4/D5/D6/D13): nightly-full needs a completed successful
+#   schedule or dispatch run whose head_sha is the candidate; the dev gate is
+#   judged by its latest completed dev-push run only (an in-progress run is
+#   no verdict, a red latest run is RED even when an older green one exists)
+#   and the candidate must be an ancestor of that run's head; each E2E needs
+#   a completed successful dispatch on dev whose display_title names the
+#   exact candidate.  No time window.  A missing item is MISSING, a present
+#   but failing or mismatched one is RED; both mean NOT-READY, exit 0, and
+#   the tag stays where it is.  The promoter never dispatches nightly-full
+#   itself: missing evidence is reported, not manufactured.
+# - Publication mirrors internal_publish.run() at the read-back SHA: the
+#   public SHA256SUMS decides NO-PUBLISH (404 means unpublished, any other
+#   read error fails), stage and publish are bound by the four staged inputs,
+#   a track that advanced during a stage is restaged at most MAX_STAGES
+#   times, a track that moved back or forked fails at once.  The tag is never
+#   written here.  Track-neutral helpers come from internal_publish unchanged
+#   (D14); the track-baked dispatch/verified/stage_artifact/track_sha are
+#   nightly versions because their titles and artifact names carry the track.
+# - The publish job's first step gates on the read-back nightly output, not
+#   on promoted: a previous run that moved the tag but failed to publish
+#   leaves promoted empty on the retry, and gating on promoted would skip
+#   publication forever.  The policy guard string forbids adding that clause
+#   to the job's if, so the gate is a step, pinned by the workflow tests.
+"""Promote a validated dev candidate to nightly and publish its wheels; dispatch only."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from internal_publish import (
+    MAX_STAGES,
+    SHA,
+    PublishError,
+    gh,
+    manifest_digest,
+    public_manifest,
+    published_sha7,
+    report,
+    repo,
+    wait_for,
+)
+from internal_track import require_dev_history
+from r2_upload import PUBLIC_BASE
+from release_tracks import TrackError, Tracks
+
+TRACK = "nightly"
+WORKFLOW = "wheel-release.yml"
+GATE = "gate.yml"
+NIGHTLY_FULL = "nightly-full.yml"
+E2E_LARK = "e2e-lark-credentialed.yml"
+E2E_MACOS = "e2e-macos-isolated.yml"
+
+
+def _runs(workflow: str) -> list[dict]:
+    answer = json.loads(gh(f"repos/{repo()}/actions/workflows/{workflow}/runs", "-f", "per_page=100"))
+    rows = answer.get("workflow_runs")
+    if not isinstance(rows, list):
+        raise PublishError(f"the run listing of {workflow} is unreadable")
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _same_repo(run: dict) -> bool:
+    return (run.get("head_repository") or {}).get("full_name") == repo()
+
+
+def _verdict(verdict: str, run: dict | None = None, detail: str = "") -> dict:
+    return {"verdict": verdict, "run_id": (run or {}).get("id"), "detail": detail}
+
+
+def _nightly_full(candidate: str) -> dict:
+    runs = [
+        run for run in _runs(NIGHTLY_FULL)
+        if run.get("path") == f".github/workflows/{NIGHTLY_FULL}"
+        and run.get("event") in ("schedule", "workflow_dispatch")
+        and run.get("head_sha") == candidate
+        and run.get("status") == "completed"
+        and _same_repo(run)
+    ]
+    for run in runs:
+        if run.get("conclusion") == "success":
+            return _verdict("PASS", run)
+    if runs:
+        return _verdict("RED", runs[0], "no successful nightly-full run of the candidate")
+    return _verdict("MISSING", detail="no completed nightly-full run of the candidate")
+
+
+def _dev_gate(tracks: Tracks, candidate: str) -> dict:
+    runs = [
+        run for run in _runs(GATE)
+        if run.get("path") == f".github/workflows/{GATE}"
+        and run.get("event") == "push"
+        and run.get("head_branch") == "dev"
+        and run.get("status") == "completed"
+        and _same_repo(run)
+    ]
+    if not runs:
+        return _verdict("MISSING", detail="no completed dev-push gate run")
+    latest = runs[0]
+    if latest.get("conclusion") != "success":
+        return _verdict("RED", latest, "the latest completed dev-push gate is not green")
+    head = str(latest.get("head_sha") or "")
+    if not SHA.fullmatch(head):
+        return _verdict("RED", latest, "the gate run names no full head commit")
+    tracks.network("fetch", "--no-tags", tracks.remote, head)
+    if not tracks.ancestor(candidate, head):
+        return _verdict("RED", latest, "the candidate is not an ancestor of the latest green gate")
+    return _verdict("PASS", latest)
+
+
+def _e2e(workflow: str, title: str, candidate: str) -> dict:
+    expected = f"{title} {candidate}"
+    runs = [
+        run for run in _runs(workflow)
+        if run.get("path") == f".github/workflows/{workflow}"
+        and run.get("event") == "workflow_dispatch"
+        and run.get("head_branch") == "dev"
+        and run.get("status") == "completed"
+        and run.get("display_title") == expected
+        and _same_repo(run)
+    ]
+    for run in runs:
+        if run.get("conclusion") == "success":
+            return _verdict("PASS", run)
+    if runs:
+        return _verdict("RED", runs[0], f"no successful run titled {expected!r}")
+    return _verdict("MISSING", detail=f"no completed run titled {expected!r}")
+
+
+def admit(tracks: Tracks, candidate: str) -> int:
+    """Verify dev history and the four evidence items; write ready=true/false."""
+
+    if not SHA.fullmatch(candidate):
+        raise TrackError("nightly candidate must be a full commit SHA")
+    require_dev_history(tracks, candidate)
+    checks = [
+        (NIGHTLY_FULL, _nightly_full(candidate)),
+        (GATE, _dev_gate(tracks, candidate)),
+        (E2E_LARK, _e2e(E2E_LARK, "E2E Lark credentialed", candidate)),
+        (E2E_MACOS, _e2e(E2E_MACOS, "E2E macOS isolated", candidate)),
+    ]
+    lines = [f"Nightly promotion evidence for `{candidate}`:", ""]
+    for name, check in checks:
+        run_id = f" run={check['run_id']}" if check["run_id"] else ""
+        detail = f" — {check['detail']}" if check["detail"] else ""
+        line = f"- {check['verdict']} `{name}`{run_id}{detail}"
+        lines.append(line)
+        print(line)
+    ready = all(check["verdict"] == "PASS" for _, check in checks)
+    if not ready:
+        print("NOT-READY: nightly stays where it is; no evidence is dispatched or manufactured")
+    report("\n".join(lines) + "\n", output=f"ready={'true' if ready else 'false'}\n")
+    return 0
+
+
+def promote(tracks: Tracks, candidate: str) -> int:
+    """The one write: Tracks.nightly(candidate); report the read-back tag."""
+
+    before = tracks.tag(TRACK)[1]
+    tracks.nightly(candidate)
+    after = tracks.tag(TRACK)[1]
+    if not SHA.fullmatch(after):
+        raise PublishError(f"nightly resolves to {after or '<absent>'}, not a full commit SHA")
+    moved = after if after != before else ""
+    lines = [
+        f"Nightly promotion for candidate `{candidate}`:",
+        "",
+        f"- Candidate: `{candidate}`",
+        f"- Promoted: `{moved or '<no move>'}`",
+        f"- Read-back nightly: `{after}`",
+    ]
+    print("\n".join(lines))
+    report("\n".join(lines) + "\n", output=f"nightly={after}\n")
+    return 0
+
+
+def track_sha(tracks: Tracks) -> str:
+    """Return the peeled commit of the nightly tag; fail unless it is a full SHA."""
+
+    _raw, sha = tracks.tag(TRACK)
+    if not SHA.fullmatch(sha):
+        raise PublishError(f"nightly resolves to {sha or '<absent>'}, not a full commit SHA")
+    return sha
+
+
+def dispatch(sha: str, *, dry_run: bool, staged: dict | None = None) -> int:
+    """Dispatch wheel-release for the nightly track at ``sha``; return the run id."""
+
+    fields = [
+        "-f", "ref=dev",
+        "-F", "return_run_details=true",
+        "-f", f"inputs[track]={TRACK}",
+        "-f", f"inputs[sha]={sha}",
+        "-f", f"inputs[dry_run]={'true' if dry_run else 'false'}",
+    ]
+    if staged is not None:
+        if dry_run:
+            raise PublishError("a stage takes no staged inputs")
+        for key in ("staged_run_id", "staged_run_attempt", "staged_artifact_id", "staged_manifest_sha256"):
+            fields += ["-f", f"inputs[{key}]={staged[key]}"]
+    endpoint = f"repos/{repo()}/actions/workflows/{WORKFLOW}/dispatches"
+    answer = gh("--method", "POST", "-H", "X-GitHub-Api-Version: 2022-11-28", endpoint, *fields)
+    try:
+        run_id = json.loads(answer)["workflow_run_id"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise PublishError(f"the dispatch did not return a workflow run id: {answer[:200]!r}") from error
+    if type(run_id) is not int or run_id < 1:
+        raise PublishError(f"the dispatch returned an invalid run id: {run_id!r}")
+    print(f"dispatched {WORKFLOW} dry_run={str(dry_run).lower()} for {sha} as run {run_id}")
+    return run_id
+
+
+def verified(run: dict, run_id: int, sha: str, *, dry_run: bool) -> dict:
+    """Require the run to be the successful nightly wheel-release of ``sha``."""
+
+    expected = {
+        "path": f".github/workflows/{WORKFLOW}",
+        "head_branch": "dev",
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "success",
+        "display_title": f"wheel-release {TRACK} {sha} dry_run={str(dry_run).lower()}",
+    }
+    wrong = sorted(key for key, value in expected.items() if run.get(key) != value)
+    if wrong:
+        raise PublishError(f"run {run_id} is not the successful {WORKFLOW} of {sha}: {wrong} differ")
+    if not _same_repo(run):
+        raise PublishError(f"run {run_id} belongs to another repository")
+    if not SHA.fullmatch(str(run.get("head_sha"))):
+        raise PublishError(f"run {run_id} names no full commit as its head")
+    return run
+
+
+def stage_artifact(run_id: int, attempt: int, sha: str) -> int:
+    """Return the id of the one unexpired artifact named for this stage run, attempt and SHA."""
+
+    name = f"mobe-wheels-{TRACK}-{sha}-{attempt}"
+    endpoint = f"repos/{repo()}/actions/runs/{run_id}/artifacts"
+    answer = json.loads(gh(endpoint, "--method", "GET", "-f", f"name={name}"))
+    rows = answer.get("artifacts")
+    if not isinstance(rows, list):
+        raise PublishError(f"the artifact listing of run {run_id} is unreadable")
+    matches = [row for row in rows if row.get("name") == name]
+    if len(matches) != 1 or matches[0].get("expired") is not False:
+        raise PublishError(f"expected one unexpired artifact named {name} in run {run_id}, found {len(matches)}")
+    artifact_id = matches[0].get("id")
+    if type(artifact_id) is not int or artifact_id < 1:
+        raise PublishError(f"artifact {name} has an invalid id: {artifact_id!r}")
+    return artifact_id
+
+
+def stage(sha: str) -> tuple[int, int, int, str]:
+    """Stage ``sha``: return (run id, attempt, artifact id, manifest digest)."""
+
+    run_id = dispatch(sha, dry_run=True)
+    run = verified(wait_for(run_id), run_id, sha, dry_run=True)
+    attempt = run.get("run_attempt")
+    if type(attempt) is not int or attempt < 1:
+        raise PublishError(f"run {run_id} has an invalid run_attempt: {attempt!r}")
+    artifact_id = stage_artifact(run_id, attempt, sha)
+    return run_id, attempt, artifact_id, manifest_digest(artifact_id)
+
+
+def publish(tracks: Tracks, sha: str) -> int:
+    """Publish the nightly wheels of the read-back ``sha``; never writes a ref."""
+
+    if not SHA.fullmatch(sha):
+        raise PublishError("publish takes the full read-back nightly commit SHA")
+    manifest_url = f"{PUBLIC_BASE}/wheel/{TRACK}/SHA256SUMS"
+    try:
+        current = published_sha7(public_manifest(manifest_url))
+    except FileNotFoundError:
+        current = ""
+    if current == sha[:7]:
+        print(f"NO-PUBLISH: nightly wheels already at {sha}")
+        return 0
+    staged_sha = sha
+    for _stage_number in range(1, MAX_STAGES + 1):
+        run_id, attempt, artifact_id, digest = stage(staged_sha)
+        now = track_sha(tracks)
+        if now != staged_sha:
+            if not tracks.ancestor(staged_sha, now):
+                raise PublishError(f"nightly moved from {staged_sha} to {now}, which is not ahead of it")
+            print(f"nightly advanced from {staged_sha} to {now} while run {run_id} staged; restaging")
+            staged_sha = now
+            continue
+        staged = {"staged_sha": staged_sha, "staged_run_id": str(run_id), "staged_run_attempt": str(attempt),
+                  "staged_artifact_id": str(artifact_id), "staged_manifest_sha256": digest}
+        publish_run = dispatch(staged_sha, dry_run=False, staged=staged)
+        succeeded = wait_for(publish_run).get("conclusion") == "success"
+        if succeeded:
+            summary = (
+                f"Nightly wheel publication: `{staged_sha}`\n\n"
+                f"- Stage run: `{run_id}` (artifact `{artifact_id}`)\n"
+                f"- Publish run: `{publish_run}`\n"
+                f"- SHA256SUMS SHA-256: `{digest}`\n"
+            )
+            report(summary, output=f"published={staged_sha}\n")
+            return 0
+        now = track_sha(tracks)
+        if now == staged_sha:
+            raise PublishError(f"publish run {publish_run} failed and nightly is unchanged at {now}")
+        if not tracks.ancestor(staged_sha, now):
+            raise PublishError(f"nightly moved from {staged_sha} to {now}, which is not ahead of it")
+        print(f"publish run {publish_run} went stale; nightly advanced to {now}; restaging")
+        staged_sha = now
+    raise PublishError(f"nightly advanced {MAX_STAGES} times during this run; giving up until the next run")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("admit", "promote", "publish"):
+        sub = commands.add_parser(name)
+        sub.add_argument("sha", help="Full 40-character commit SHA")
+    args = parser.parse_args(argv)
+    try:
+        tracks = Tracks()
+        if args.command == "admit":
+            return admit(tracks, args.sha)
+        if args.command == "promote":
+            return promote(tracks, args.sha)
+        return publish(tracks, args.sha)
+    except PublishError as error:
+        print(f"nightly-promote: {error}", file=sys.stderr)
+        return 1
+    except TrackError as error:
+        print(f"nightly-promote: release-tracks: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

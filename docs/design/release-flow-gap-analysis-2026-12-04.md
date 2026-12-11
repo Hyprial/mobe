@@ -10,8 +10,9 @@
 
 2026-12-11 补齐：Forgejo 遗留已清完。`scripts/ci/github_publish.py` 与其四个策略模块按 D9 删除，`scripts/verify/` 的 5 个 Forgejo 仪器按 KP-191 裁定随 Forgejo 一并删除（原字节均由 git 历史保留，不留归档副本）；`docs/guides/wheel-distribution.md` 的 Forgejo 表述改为历史语气；`src/` 中 forgejo 字样逐个分类，两处指向退役写入端的 docstring 已同步，其余为 agent 工具配置，不动。
 
+2026-12-11 补齐（Gap 1）：`nightly` 自动晋升已由 `release-nightly-promote.yml` 与 `scripts/ci/nightly_promote.py` 实现：维护者在 dev 上手动 dispatch，`dry_run` 默认 true；nightly-full、最近完成的 dev push gate、E2E-004、macOS isolated E2E 四项证据全 PASS 才经 `Tracks.nightly` 移动 tag，再以读回的 nightly 两段式派发 `wheel-release.yml`；证据不全时 NOT-READY，tag 不动。
+
 仍未完成：
-- `nightly` 轨道没有自动推进工作流（`release-nightly-promote.yml` 未建），由维护者在证据齐全后运行 `scripts/ci/release_tracks.py --nightly <SHA>`。
 - `e2e-macos-isolated.yml` / `e2e-macos-credentialed.yml` 未迁入；macOS 上的隔离与凭据 E2E 目前在本地运行。
 - 桌面包的 Developer ID 签名与公证尚未接入正式发布。
 
