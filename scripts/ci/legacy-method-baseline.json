@@ -1,8 +1,6 @@
 {
   "methods": [
     "agent.config.rebind",
-    "agent.destroy",
-    "agent.destroy.preview",
     "agent.get",
     "agent.grant",
     "agent.grants",
@@ -13,12 +11,10 @@
     "agent.restore-policy",
     "agent.restore-threshold",
     "agent.revoke",
-    "agent.secret.revoke",
     "agent.unblock",
     "autoupdate.trigger",
     "dispatch.matrix.resolve",
     "down",
-    "management.adapter.remove",
     "message.ack",
     "message.pending.list",
     "message.pending.wait",
