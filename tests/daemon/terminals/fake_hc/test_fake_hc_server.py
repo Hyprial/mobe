@@ -1,5 +1,7 @@
 from pathlib import Path
+import threading
 
+from mobe.core.app.terminals.client.events import HcEventSubscription
 from mobe.core.app.terminals.client.rpc import HcClient
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 
@@ -32,3 +34,56 @@ def test_fake_server_lifecycle_helpers_mark_lost_terminals(tmp_path: Path) -> No
         lost = client.terminal_get(terminal.address)
         assert lost.state == "lost"
         assert lost.reason == "holder_lost"
+
+
+def test_subscribe_response_precedes_concurrent_broadcast(tmp_path: Path) -> None:
+    endpoint = tmp_path / "hc.sock"
+    seam_calls = 0
+    terminal_address: list[str] = []
+    broadcast_threads: list[threading.Thread] = []
+    broadcast_started = threading.Event()
+    broadcast_errors: list[BaseException] = []
+    server_ref: list[FakeHcServer] = []
+
+    def trigger_broadcast() -> None:
+        nonlocal seam_calls
+        seam_calls += 1
+        server = server_ref[0]
+        address = terminal_address[0]
+
+        def run_broadcast() -> None:
+            broadcast_started.set()
+            try:
+                server.emit_status(address, {"state": "working"})
+            except BaseException as error:
+                broadcast_errors.append(error)
+
+        broadcaster = threading.Thread(target=run_broadcast, daemon=True)
+        broadcast_threads.append(broadcaster)
+        broadcaster.start()
+        assert broadcast_started.wait(timeout=2.0)
+        broadcaster.join(timeout=0.1)
+
+    with FakeHcServer(endpoint, before_subscribe_response=trigger_broadcast) as server:
+        server_ref.append(server)
+        client = HcClient(endpoint)
+        terminal = client.terminal_run(["pi"], name="member")
+        terminal_address.append(terminal.address)
+        subscription = HcEventSubscription(HcClient(endpoint), read_timeout=1.0)
+        try:
+            assert seam_calls == 1
+            assert len(broadcast_threads) == 1
+            broadcast_threads[0].join(timeout=2.0)
+            assert not broadcast_threads[0].is_alive()
+            assert broadcast_errors == []
+            assert [item.address for item in subscription.snapshot.terminals] == [
+                terminal.address
+            ]
+            assert subscription.snapshot.terminals[0].status is None
+            event = subscription.next_event()
+            assert event.type == "status"
+            assert event.terminal == terminal.address
+            assert event.data == {"status": {"state": "working"}}
+            assert event.seq > subscription.snapshot.seq
+        finally:
+            subscription.close()
