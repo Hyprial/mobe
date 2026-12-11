@@ -1,4 +1,19 @@
-"""In-process wire-compatible hc server for daemon unit tests."""
+"""In-process wire-compatible hc server for daemon unit tests.
+
+Subscription handshake ordering:
+- ``events.subscribe`` registers the new ``_Subscription`` and writes the
+  subscribe response (and any coalesced ``initial_subscription_event``) under
+  a single ``self._lock`` critical section.
+- Broadcasters also acquire ``self._lock`` before iterating
+  ``self._subscriptions`` and then acquire ``_Subscription.lock`` when writing.
+  Holding ``self._lock`` across registration and response write keeps a single
+  lock order (``self._lock`` -> ``_Subscription.lock``), guarantees the
+  subscribe response is always the first frame on the stream, and ensures no
+  broadcast started concurrently with or after the handshake is lost.
+- The optional ``before_subscribe_response`` constructor hook is a test seam
+  invoked for ``events.subscribe`` after registration and before writing the
+  response so tests can deterministically interleave a concurrent broadcast.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +22,7 @@ import json
 from pathlib import Path
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from mobe.kernel import listen_local_ipc
@@ -60,7 +75,13 @@ class _Subscription:
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def send(self, frame: Mapping[str, Any]) -> None:
-        data = json.dumps(frame, separators=(",", ":")).encode() + b"\n"
+        self.send_frames(frame)
+
+    def send_frames(self, *frames: Mapping[str, Any]) -> None:
+        data = b"".join(
+            json.dumps(frame, separators=(",", ":")).encode() + b"\n"
+            for frame in frames
+        )
         with self.lock:
             self.stream.sendall(data)
 
@@ -80,6 +101,7 @@ class FakeHcServer:
         heartbeat_interval: float | None = None,
         initial_subscription_event: Mapping[str, Any] | None = None,
         terminal_run_events: Sequence[str] | None = None,
+        before_subscribe_response: Callable[[], None] | None = None,
     ) -> None:
         self.endpoint = Path(endpoint)
         self.version = version
@@ -92,6 +114,7 @@ class FakeHcServer:
             else None
         )
         self.terminal_run_events = tuple(terminal_run_events or ())
+        self._before_subscribe_response = before_subscribe_response
         self._core = {"id": "fake-core-id", "name": "fake-core"}
         self._holders = [dict(holder) for holder in holders or ()]
         self.server_pid = server_pid
@@ -251,10 +274,10 @@ class FakeHcServer:
                 return
             with self._lock:
                 self.frames.append(dict(frame))
-            response, subscription = self._handle_request(frame, stream)
-            if subscription is not None and self.initial_subscription_event is not None:
-                self._send_initial_subscription(stream, response)
+            if frame.get("method") == "events.subscribe":
+                subscription = self._handle_subscribe_and_respond(frame, stream)
             else:
+                response, subscription = self._handle_request(frame, stream)
                 self._send_response(stream, response)
             if subscription is None:
                 return
@@ -267,6 +290,29 @@ class FakeHcServer:
                     if subscription in self._subscriptions:
                         self._subscriptions.remove(subscription)
             stream.close()
+
+    def _handle_subscribe_and_respond(
+        self, frame: Mapping[str, Any], stream: Any
+    ) -> _Subscription | None:
+        with self._lock:
+            response, subscription = self._handle_request(frame, stream)
+            if subscription is None:
+                self._send_response(stream, response)
+                return None
+            try:
+                if self._before_subscribe_response is not None:
+                    self._before_subscribe_response()
+                if self.initial_subscription_event is not None:
+                    self._send_initial_subscription_locked(
+                        subscription, response, self.initial_subscription_event
+                    )
+                else:
+                    subscription.send(response)
+            except BaseException:
+                if subscription in self._subscriptions:
+                    self._subscriptions.remove(subscription)
+                raise
+            return subscription
 
     def _handle_request(self, frame: Mapping[str, Any], stream: Any) -> tuple[dict[str, Any], _Subscription | None]:
         request_id = frame.get("id")
@@ -508,26 +554,24 @@ class FakeHcServer:
     def _send_response(self, stream: Any, response: Mapping[str, Any]) -> None:
         stream.sendall(json.dumps(response, separators=(",", ":")).encode() + b"\n")
 
-    def _send_initial_subscription(
-        self, stream: Any, response: Mapping[str, Any]
+    def _send_initial_subscription_locked(
+        self,
+        subscription: _Subscription,
+        response: Mapping[str, Any],
+        initial_event: Mapping[str, Any],
     ) -> None:
-        with self._lock:
-            self._seq += 1
-            event = {
-                "jsonrpc": "2.0",
-                "method": "event",
-                "params": {
-                    "seq": self._seq,
-                    "terminal": self.initial_subscription_event.get("terminal"),
-                    "type": self.initial_subscription_event.get("type"),
-                    "data": self.initial_subscription_event.get("data", {}),
-                },
-            }
-        payload = b"".join(
-            json.dumps(frame, separators=(",", ":")).encode() + b"\n"
-            for frame in (response, event)
-        )
-        stream.sendall(payload)
+        self._seq += 1
+        event = {
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "seq": self._seq,
+                "terminal": initial_event.get("terminal"),
+                "type": initial_event.get("type"),
+                "data": initial_event.get("data", {}),
+            },
+        }
+        subscription.send_frames(response, event)
 
     def _receive_frame(self, stream: Any) -> Mapping[str, Any] | None:
         buffer = bytearray()

@@ -1,6 +1,6 @@
 # 网络成员线交接稿（2026-12-11）
 
-本稿记录网络成员线在分片 0–5 合入 dev 之后的现场：dev 上已有什么、还差哪一步验收、相关已知问题的状态，以及个人 Tailnet（P0–P7）的顺序与前置项。设计与全部裁定在[网络成员设计](org-network-membership-2026-12-11.md)，staging 验收的场景与确认在[staging 验收交接稿](org-network-staging-handoff-2026-12-11.md)；三处不一致时以设计稿为准，并回来改本稿。
+本稿记录网络成员线在分片 0–5 合入 dev 之后的现场：dev 上已有什么、staging 验收的结果、相关已知问题的状态，以及个人 Tailnet（P0–P7）的顺序与前置项。设计与全部裁定在[网络成员设计](org-network-membership-2026-12-11.md)，staging 验收的场景与确认在[staging 验收交接稿](org-network-staging-handoff-2026-12-11.md)；三处不一致时以设计稿为准，并回来改本稿。
 
 ## 1. dev 上已有的内容
 
@@ -17,17 +17,25 @@
 
 分片 5 不改产品源码、边车与 GUI。
 
-## 2. 还差的一步：E2E-034 的真实执行
+## 2. E2E-034 的真实执行
 
-E2E-034 从未在 GitHub 上执行过。本地只能跑到前置检查（没有 staging 凭据时三段都报 BLOCKED，退出码 3），真实结果是 UNKNOWN。
+E2E-034 已在 staging 上执行（2026-12-11）：工作流 `Staging Org Network E2E` 的运行 `48870691560`，dev `d7bfdfb4c5`，结论 success。
+
+| 段 | RESULT 行 |
+| --- | --- |
+| N1a | `FAIL(KP-365)`，`code=MEMBER_CONFLICT`，`elapsed=108.95s`，`exit-code=unaffected revisit=P6`（预期，见下） |
+| N1b | `PASS`，`elapsed=113.02s`，`bidirectional=ok` |
+| N2 | `PASS`，`elapsed=136.96s`，`offline-leg=ok online-leg=ok` |
+
+本地只能跑到前置检查（没有 staging 凭据时三段都报 BLOCKED，退出码 3）；真实结果只来自 staging 上的执行。以后重新派发时，下面几条照旧适用：
 
 - 派发：#633 合入 dev 之后，由负责人在 dev 上手工派发工作流 `Staging Org Network E2E`（`.github/workflows/staging-org-network-e2e.yml`）。读凭据的 job 只在 `refs/heads/dev` 上运行，绑定 `environment: staging`。
 - 判读：每段恰好一行 `RESULT <段> PASS|FAIL|FAIL(KP-365)|BLOCKED ...`，规则见 `contract/e2e/34-org-network-membership-staging.md` 的 Assertions。BLOCKED 不是 PASS。
 - N1a（同账号两台设备）在 P6 之前预期报 `FAIL(KP-365)`，不算回归。这一行带 `exit-code=unaffected revisit=P6`：它本身不改变退出码，其余两段仍然决定退出码。
 - 失败时没有 daemon 日志可看：runner 不保存失败现场，隔离 home 在每条退出路径上都删除，公开的 job 日志里只有 RESULT 行，产物只有筛选后的 `e2e-034-evidence-*.json`（保留 7 天）。定位靠 RESULT 行里的步骤、项目和公开错误码。
-- 首次执行还有两项未知：工作流本身（构建原生引擎、边车与 labrelay，再跑 runner）没有在 GitHub 上跑过；加入之后 `org.fetch` 在 staging daemon 上返回的邻居形态没有实测过。
+- 执行之前的两项未知已由上面的运行给出结果：工作流本身（构建原生引擎、边车与 labrelay，再跑 runner）在 GitHub 上跑完，三段都输出了 RESULT 行；加入之后以 `org.fetch` 邻居探测判定的双向可达在 N1b 与 N2 中通过。
 
-结果出来之后：
+按结果的处理：
 
 | 结果 | 下一步 |
 | --- | --- |
@@ -35,16 +43,18 @@ E2E-034 从未在 GitHub 上执行过。本地只能跑到前置检查（没有 
 | 任一段 FAIL（N1a 的 `FAIL(KP-365)` 除外） | 按 RESULT 行的步骤与错误码定位，修复走新的短分支，先写失败测试 |
 | 任一段 BLOCKED | 按该行写明的缺项处理（账号数量、邮箱未验证、issuer、二进制等），补齐后重新派发；不改判为 PASS |
 
+上面的运行属于第一行：KP-372 已改为已修复，设计第 5 节的状态行已同步。
+
 ## 3. 已知问题的状态
 
 | 编号 | 状态（2026-12-11） | 说明 |
 | --- | --- | --- |
-| KP-372 | 修复中 | 实现已在 dev（#631），关闭条件见设计第 5 节。第 1–4 条已由 Go membershiptest 与 daemon 焦点测试覆盖；真实环境的 N1/N2 未跑，跑出 PASS 之前不改为已修。分支 `backup/org-d3-kp260` 保留到 owner 决定之后，不移植其中的代码 |
+| KP-372 | 已修复 | 实现已在 dev（#631），关闭条件见设计第 5 节。第 1–4 条已由 Go membershiptest 与 daemon 焦点测试覆盖；staging 运行 `48870691560`（dev `d7bfdfb4c5`）的 N1b、N2 均为 PASS。分支 `backup/org-d3-kp260` 的去留由 owner 决定，不移植其中的代码 |
 | KP-373 | 不修，按设计接受 | 退组时没有任何对端在线，leave 记录发不出，authority 端设备仍为 `active`。规避：authority 执行 `org.remove` |
 | KP-374 | 不修，按设计接受 | 本人退组的撤销遇 revision 冲突后，离开者在下一轮 sweep 之前新登记的设备保持 `active`。规避：owner 对该成员执行 `org.remove` |
 | KP-365 | 未修 | 现有成员的第二台设备加入组织时收到 `MEMBER_CONFLICT`。由个人 Tailnet 的 P6 关闭，关闭条件见设计 8.7 |
 
-KP-373 与 KP-374 不属于 KP-372 的关闭范围，KP-372 改为已修时这两条保持原状。
+KP-373 与 KP-374 不属于 KP-372 的关闭范围，KP-372 改为已修复后这两条保持原状。
 
 ## 4. 个人 Tailnet：P0–P7 的顺序与前置项
 
@@ -70,7 +80,7 @@ P6 完成时要回头改的一处：E2E-034 的 N1a 现在把 `MEMBER_CONFLICT` 
 
 ## 5. 未测与本地限制
 
-- UNKNOWN：E2E-034 在 staging 上的真实结果（第 2 节）。
+- 已测：E2E-034 在 staging 上的结果见第 2 节。N1a 的 PASS 要等 P6 关闭 KP-365，在那之前是 `FAIL(KP-365)`。
 - UNKNOWN：N3、N4（个人 Tailnet 尚未实现）。
 - 本地无法复现、以 CI 为准的检查，逐项写在 #631 的正文里；合入前 #631 在 `1053c00099` 上的 gate、static、actor turn 审计与四个 pytest 分片全绿。
 - 分片的静态检查除结构、边界、Ruff、行内注释、契约影响、旧名残留与术语之外，还要跑 `scripts/ci/actor_turn_waits.py ast` 与 `scripts/ci/actor_turn_waits.py ledger`：早先的分片检查清单里没有前者，分片 5 起补上。

@@ -1,6 +1,6 @@
 # 网络成员统一与退组断网设计（2026-12-11）
 
-状态：第 1–7 节 2026-12-11 评审通过，裁定见第 7 节；第 8 节（个人 Tailnet，owner 2026-12-11 要求补充）同日评审通过，裁定见 8.10。分片 0–5 已合入 dev（#631），实现中补充的裁定见第 7 节第 5–8 条；staging 验收 N1/N2 尚未执行；第 8 节尚未实现。线的现状、已知问题状态与第 8 节的前置项见[线交接稿](org-network-membership-line-handoff-2026-12-11.md)。基线：dev `e666059adf`；第 8 节读码基于 dev `057dce8f6a`。
+状态：第 1–7 节 2026-12-11 评审通过，裁定见第 7 节；第 8 节（个人 Tailnet，owner 2026-12-11 要求补充）同日评审通过，裁定见 8.10。分片 0–5 已合入 dev（#631），实现中补充的裁定见第 7 节第 5–8 条；staging 验收 E2E-034 已在 dev `d7bfdfb4c5` 上执行（运行 `48870691560`）：N1b、N2 为 PASS，N1a 为预期的 `FAIL(KP-365)`，KP-372 已改为已修复（见第 5 节）；第 8 节尚未实现。线的现状、已知问题状态与第 8 节的前置项见[线交接稿](org-network-membership-line-handoff-2026-12-11.md)。基线：dev `e666059adf`；第 8 节读码基于 dev `057dce8f6a`。
 
 ## 0. 依据与约束
 
@@ -210,9 +210,17 @@ KP-372 的条件全部满足、测试先失败后通过之后，状态改为"已
 5. 3.1 的残余情形（publish 时没有任何对端在线）不属于 KP-372 的关闭范围，已另登为 KP-373（不修，按设计接受），规避是 authority 执行 `org.remove`。
 6. 3.2 的接受后果（冲突之后新登记的设备保持 active）同样不属于关闭范围，另登为 KP-374（不修，按设计接受），规避是 owner 执行 `org.remove`。
 
-状态（2026-12-11）：第 1–4 条已由分片 1–4 的测试覆盖（#631）：Go membershiptest 与 base 对照；daemon 焦点测试先失败后通过。真实环境的部分仍待下面的 staging 验收。
+状态（2026-12-11）：第 1–4 条已由分片 1–4 的测试覆盖（#631）：Go membershiptest 与 base 对照；daemon 焦点测试先失败后通过。真实环境的部分由下面的 staging 验收给出：N1b、N2 均为 PASS，KP-372 已改为已修复，原条目保留。
 
 真实环境的双设备验收 N1/N2（N2：退组后对端不可达，authority 端 revoked）在 staging 上执行，结果按 PASS / FAIL / BLOCKED 报告。
+
+执行记录（2026-12-11）：工作流 `Staging Org Network E2E` 的运行 `48870691560`，dev `d7bfdfb4c5`，结论 success。
+
+| 段 | RESULT 行 |
+| --- | --- |
+| N1a | `FAIL(KP-365)`，`code=MEMBER_CONFLICT`，`elapsed=108.95s`，`exit-code=unaffected revisit=P6`（预期，属于 KP-365） |
+| N1b | `PASS`，`elapsed=113.02s`，`bidirectional=ok` |
+| N2 | `PASS`，`elapsed=136.96s`，`offline-leg=ok online-leg=ok` |
 
 ## 6. 实施分片（批准后）
 
