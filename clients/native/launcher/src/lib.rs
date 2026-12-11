@@ -15,6 +15,7 @@
 //! - The returned launch URL is redacted in `Debug`/`Display`; only
 //!   `LaunchUrl::as_str` exposes it, for the webview.
 
+mod bootstrap;
 mod child;
 mod command;
 mod handoff;
@@ -23,10 +24,14 @@ mod origin;
 mod platform;
 mod record;
 
+pub use bootstrap::{
+    bootstrap_decision, init_service_ready, BootstrapDecision, BootstrapFacts, BootstrapRepair,
+    BootstrapState, ExistingInstall,
+};
 pub use child::{
     spawn, ChildProcess, ChildStatus, LauncherError, SessionEnd, StopBudget, CLI_ARGS,
 };
-pub use command::{resolve_command, LaunchCommand, NoRuntime, RUNTIME_INTERPRETER, RUNTIME_PREFIX};
+pub use command::{resolve_command, LaunchCommand, ResolveError, INSTALLED_PREFIX};
 pub use handoff::{read_handoff, HandoffError, LaunchUrl};
 pub use home::{
     app_environment, apply_environment, ensure_app_home, AppHomeError, EnvChange, NoHome,

@@ -1,19 +1,18 @@
 //! Which `MOBE_HOME` the app's `mobe gui` child uses.
 //!
-//! Decisions (macos-handoff.md stage 3; #2840 merge comment, obligation 3;
-//! packaging/clients/README.md "App home"):
-//! - The app has its own home, separate from the CLI's default `~/.mobe`:
-//!   the daemon requires an exact package-version match and one lock holder
-//!   per home, and the app carries its own mobe version.
-//! - Location `<user home>/.mobe` (`len(<user home>) + 11` bytes). Unix
-//!   sockets the product binds under a home: `<home>/state/daemon.sock`
+//! Decisions (desktop shared-install plan sections 1, 4, and 7):
+//! - App and CLI share one installed mobe and one home. The default is exactly
+//!   the CLI's `<user home>/.mobe`; an explicit non-empty `MOBE_HOME` still wins.
+//!   A valid script install is never separated or replaced because shell and
+//!   installed package versions differ.
+//! - Location `<user home>/.mobe` adds six bytes (`/.mobe`) to the user home.
+//!   Unix sockets the product binds under a home: `<home>/state/daemon.sock`
 //!   (home + 18 bytes, against the macOS AF_UNIX limit of 103, i.e. 104 with
 //!   the NUL) and, when a DSH TUI agent runtime starts,
 //!   `<home>/state/dsh-tui-<16 hex>/bridge.sock` (home + 43, which DSH caps at
 //!   100 bytes itself); `tailnet/zenoh.sock` is shorter, smolvm and tmux
 //!   sockets live under `/tmp`. With `~/.mobe` the daemon socket fits a
-//!   user home of up to 74 bytes and the DSH socket one of up to 46 bytes
-//!   (a 39-character user name under the 7-byte macOS user-home prefix).
+//!   user home of up to 79 bytes and the DSH socket one of up to 51 bytes.
 //!   `~/Library/Application Support/com.hyprial.mobe` (the user home
 //!   plus 50 bytes) would fit the daemon socket only up to a 35-byte user home and the
 //!   DSH socket up to 7 bytes, i.e. never, so it was not taken.
@@ -45,7 +44,7 @@
 //!   the status page as `LauncherError::AppHome`, not as the generic
 //!   "launcher process I/O failed".
 //! - No user home (none resolvable, or not absolute) is a typed error shown on
-//!   the status page; the app never falls back to the CLI's default home.
+//!   the status page; the app never guesses or searches for another home.
 //! - Pure function of its inputs (no environment reads), like `command`.
 //! - Windows (PR #3106 real-machine run, 2026-11-23): "absolute" is the
 //!   platform's own notion, so a user home must carry a drive or UNC prefix

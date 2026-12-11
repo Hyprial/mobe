@@ -1,30 +1,23 @@
-//! Which program the shell starts as `mobe gui`.
+//! Which installed program the shell starts as `mobe gui`.
 //!
-//! Decisions (shell-6.md §B.3 step 3, OD-11):
-//! - `MOBE_SHELL_LAUNCHER`, when set and not empty, names the program and is
-//!   started with the fixed CLI arguments only (tests, development, and release
-//!   builds alike: same trust as the user's environment).
-//! - Otherwise the bundled runtime `<resources>/runtime/bin/python3.12`
-//!   (Unix) or `<resources>/runtime/python.exe` (Windows PBS layout, S3
-//!   2026-12-09) is started with `-I -m mobe.cli` followed by the fixed
-//!   arguments.
-//! - Neither present is a typed error the shell shows on its status page; the
-//!   shell never falls back to a `python3.12` found on `PATH`.
-//! - Resolution is a pure function of its inputs (no environment reads), so
-//!   tests need no process-global state.
-//! - A command carries environment changes (`home::app_environment`) that the
-//!   spawn applies on top of the shell's own environment, whichever program
-//!   was resolved; the shell's process environment itself is never modified.
+//! Decisions (desktop shared-install plan section 5; retained OD-11):
+//! - A non-empty `MOBE_SHELL_LAUNCHER` wins before receipt parsing and receives
+//!   no interpreter prefix. It is the explicit development/test trust override.
+//! - Otherwise bounded receipt resolution selects an absolute installed tool
+//!   interpreter, launched with exactly `-I -m mobe.cli` before fixed GUI args.
+//! - Missing or malformed receipts and unusable interpreters fail closed. There
+//!   is no resource-directory, bundled-runtime, PATH-Python, or console-script
+//!   fallback. Resolution has no process-global environment reads.
+//! - A command carries environment changes (`home::app_environment`) applied by
+//!   the child layer without mutating the shell's own process environment.
 
+use crate::bootstrap::receipt::resolve_interpreter;
+pub use crate::bootstrap::receipt::ResolveError;
 use crate::home::EnvChange;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-#[cfg(windows)]
-pub const RUNTIME_INTERPRETER: &str = "runtime\\python.exe";
-#[cfg(not(windows))]
-pub const RUNTIME_INTERPRETER: &str = "runtime/bin/python3.12";
-pub const RUNTIME_PREFIX: &[&str] = &["-I", "-m", "mobe.cli"];
+pub const INSTALLED_PREFIX: &[&str] = &["-I", "-m", "mobe.cli"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchCommand {
@@ -77,10 +70,7 @@ pub struct NoRuntime;
 
 impl std::fmt::Display for NoRuntime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(
-            "no bundled runtime was found and MOBE_SHELL_LAUNCHER is not set; \
-             this build cannot start mobe gui",
-        )
+        f.write_str("no usable installed mobe runtime was resolved")
     }
 }
 
@@ -88,16 +78,16 @@ impl std::error::Error for NoRuntime {}
 
 pub fn resolve_command(
     launcher_override: Option<&OsStr>,
-    resource_dir: Option<&Path>,
-) -> Result<LaunchCommand, NoRuntime> {
+    receipt_path: &Path,
+    uv_tool_dir: Option<&Path>,
+    xdg_data_home: Option<&Path>,
+    user_home: Option<&Path>,
+) -> Result<LaunchCommand, ResolveError> {
     if let Some(program) = launcher_override.filter(|value| !value.is_empty()) {
         return Ok(LaunchCommand::new(program));
     }
-    let interpreter = resource_dir
-        .map(|dir| dir.join(RUNTIME_INTERPRETER))
-        .filter(|path| path.is_file())
-        .ok_or(NoRuntime)?;
-    Ok(LaunchCommand::new(interpreter).with_prefix(RUNTIME_PREFIX))
+    let interpreter = resolve_interpreter(receipt_path, uv_tool_dir, xdg_data_home, user_home)?;
+    Ok(LaunchCommand::new(interpreter).with_prefix(INSTALLED_PREFIX))
 }
 
 #[cfg(test)]
