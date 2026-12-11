@@ -8,7 +8,7 @@ import anyio
 import pytest
 from starlette.requests import Request
 
-from mobe.core.edge.api.request_http.app import _discard_oversized_body
+from mobe.gui.request.request_http.app import _discard_oversized_body
 
 
 def _server():

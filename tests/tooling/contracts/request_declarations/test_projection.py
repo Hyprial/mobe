@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
-from mobe.core.edge.api.request_http.catalog import (
+from mobe.gui.request.request_http.catalog import (
     DECLARATION_FIELDS,
     OPTIONAL_DECLARATION_FIELDS,
     declaration_digest,

@@ -29,7 +29,7 @@ from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
 from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost
 from mobe.kernel import canonical_user_uri, ipc_errors
 from mobe.core.edge.api.request_catalog.daemon.declared import DECLARED_ONLY_REASON, declared_only_names
-from mobe.core.edge.api.request_http.config import (
+from mobe.gui.request.request_http.config import (
     DEFAULT_BUDGETS,
     RequestHttpConfig,
     _budgets,

@@ -1,4 +1,4 @@
-"""``python -m mobe.core.edge.api.request_http serve --config <absolute path>``."""
+"""``python -m mobe.gui.request.request_http serve --config <absolute path>``."""
 
 from __future__ import annotations
 

@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 
 from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost
-from mobe.core.edge.api import request_http
-from mobe.core.edge.api.request_http.__main__ import main as request_http_main
+from mobe.gui.request import request_http
+from mobe.gui.request.request_http.__main__ import main as request_http_main
 from mobe.kernel import harden_private_path
 
 SOURCE = Path(__file__).resolve().parents[4] / "src" / "mobe"
@@ -23,7 +23,7 @@ CHILD_MODULES = (
         "kernel/impl/ipc/gui_host.py", {"daemon_request_once"}, id="gui_host.py"
     ),
     pytest.param(
-        "core/edge/api/request_http/bootstrap/gui.py", {"GuiRuntimeHost"}, id="gui.py"
+        "gui/request/request_http/bootstrap/gui.py", {"GuiRuntimeHost"}, id="gui.py"
     ),
     pytest.param(
         "gui/host/local/__init__.py", {"open_gui_host", "RequestHttpServer"}, id="local"

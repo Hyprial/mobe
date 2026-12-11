@@ -22,7 +22,7 @@ from mobe.core.edge.api.request_catalog.daemon.declared import (
     declared_only_names,
 )
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, daemon_openapi
-from mobe.core.edge.api.request_http.catalog import build_view
+from mobe.gui.request.request_http.catalog import build_view
 from mobe.daemon import daemon_catalog as local_catalog
 from mobe.kernel import DaemonRequestError
 

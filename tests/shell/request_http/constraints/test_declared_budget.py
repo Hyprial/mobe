@@ -11,10 +11,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.edge.api.http_contract import project_catalog
-from mobe.core.edge.api.request_http import server as carrier
-from mobe.core.edge.api.request_http.catalog import CatalogProblem, _validate_entry, declaration_document, http_contract_document
-from mobe.core.edge.api.request_http.server import RequestHttpServer
+from mobe.gui.request.http_contract import project_catalog
+from mobe.gui.request.request_http import server as carrier
+from mobe.gui.request.request_http.catalog import CatalogProblem, _validate_entry, declaration_document, http_contract_document
+from mobe.gui.request.request_http.server import RequestHttpServer
 from tests.shell.request_http.test_server import _config, _entries, _fake
 
 _JOINED = {"org": "group-test", "spaceId": "space-test",

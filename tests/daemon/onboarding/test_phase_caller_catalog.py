@@ -24,7 +24,7 @@ from mobe.core.edge.api.request_catalog.onboarding.specs import (
     BOOTSTRAP_ONLY,
 )
 from mobe.kernel import export_catalog
-from mobe.core.edge.api.request_http.catalog import (
+from mobe.gui.request.request_http.catalog import (
     declaration_digest as http_declaration_digest,
     declaration_document as http_declaration_document,
 )
