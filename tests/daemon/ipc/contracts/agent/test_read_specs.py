@@ -91,6 +91,14 @@ def test_the_two_reads_are_declared_by_exact_name_and_the_family_stays_open() ->
             "agent.cell.get",
             "agent.cell.update",
             "agent.tui.attach",
+            "agent.get",
+            "agent.readiness",
+            "agent.grant",
+            "agent.grants",
+            "agent.revoke",
+            "agent.unblock",
+            "agent.restore-policy",
+            "agent.restore-threshold",
         }
     )
     assert "agent" not in MIGRATED_FAMILIES
@@ -114,8 +122,16 @@ def test_the_two_reads_are_declared_by_exact_name_and_the_family_stays_open() ->
         "agent.secret.provider-list",
         "agent.secret.revoke",
         "agent.rename",
+        "agent.get",
+        "agent.readiness",
+        "agent.grant",
+        "agent.grants",
+        "agent.revoke",
+        "agent.unblock",
+        "agent.restore-policy",
+        "agent.restore-threshold",
     } | {name for name in declared_only_names() if name.startswith("agent.")}
-    assert METHOD_REGISTRY.get("agent.get") is None
+    assert METHOD_REGISTRY.get("agent.get") is not None
     for name in ("agent.secret.grant", ):
         assert METHOD_REGISTRY.get(name).spec.mutates is True
 

@@ -4,7 +4,8 @@
 #   ``actor`` or ``agent`` param is refused for the user agent by the catalog
 #   dispatcher, after parameter validation and the binding's preauthorize.
 #   Today that is start, stop, rename, destroy preview, attach, detach,
-#   harness-args set/clear, the credential login method and secret grant.
+#   harness-args set/clear, the credential login method, secret and capability
+#   grants, unblock and restore policy.
 # - Revocation is never refused (PR 2941, after ``org.acl.revoke``): the
 #   capability and secret revokes only remove, and a grant an
 #   older build wrote for the user agent must stay removable.  The matching
@@ -13,17 +14,16 @@
 #   segment is ``revoke``, so a new one fails there until it is decided.
 # - Legacy router ``agent.*`` methods never reach the catalog dispatcher, so
 #   the router's one legacy ``agent.*`` branch asks ``refuse_legacy_agent_method``
-#   with the literal ``LEGACY_TARGET_PARAMS`` (config rebind, migrate, capability
-#   grant, ensure-home, resume restore, runtime context, unblock and the
-#   restore policy).  The legacy family is frozen by the method
-#   registration gate, so a literal list cannot silently miss a new method.
+#   with the literal ``LEGACY_TARGET_PARAMS`` (config rebind and migrate).
+#   The legacy-backed restore-policy binding keeps its entry and calls the
+#   same helper itself because its read form is parameter-dependent.
 #   ``agent.restore-policy`` with ``list`` exactly ``true`` is the handler's
 #   read form and passes (UA1g); any other ``list`` value reaches the write.
 # - One stable answer: ``USER_AGENT_IMMUTABLE``, declared by every refused
 #   catalog method.  Authorization keeps precedence: a method whose handler
-#   authorizes its caller itself (the literal ``HANDLER_REFUSED``: harness-args
-#   set/clear and the credential login) is skipped by the dispatcher
-#   and refuses the user agent in its handler, after that check,
+#   authorizes its caller itself, or whose read/write form depends on params
+#   (the literal ``HANDLER_REFUSED``), is skipped by the dispatcher and
+#   refuses the user agent in its binding or handler after that check,
 #   so a caller refused for authorization on an ordinary agent is refused the
 #   same way on the user agent.
 # - ``agent.create`` takes
@@ -80,18 +80,17 @@ HANDLER_REFUSED = frozenset({
     "agent.harness-args.clear",
     "agent.harness-args.set",
     "agent.provider.login",
+    "agent.restore-policy",
 })
 """Methods that authorize their caller in the handler and refuse the user agent there."""
 
 
 LEGACY_TARGET_PARAMS: Mapping[str, str] = {
     "agent.config.rebind": "name",
-    "agent.grant": "actor",
     "agent.migrate.execute": "agent",
     "agent.migrate.preflight": "agent",
     "agent.migrate.rollback": "agent",
     "agent.restore-policy": "name",
-    "agent.unblock": "name",
 }
 """Legacy router methods refused for the user agent, and the param naming it."""
 

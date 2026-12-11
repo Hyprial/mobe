@@ -278,4 +278,8 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/request_catalog/model/__init__.py": ("resident", ("new-module: model configuration coordination and request contract",)),
     "daemon/impl/request_catalog/model/examples.py": ("resident", ("new-module: model configuration coordination and request contract",)),
     "daemon/impl/request_catalog/model/schemas.py": ("resident", ("new-module: model configuration coordination and request contract",)),
+    "daemon/impl/request_catalog/agent/admin/__init__.py": ("resident", ("new-module: legacy agent administration MethodSpec bindings",)),
+    "daemon/impl/request_catalog/agent/admin/schemas.py": ("resident", ("new-module: legacy agent administration MethodSpec bindings",)),
+    "daemon/impl/request_catalog/agent/admin/specs.py": ("resident", ("new-module: legacy agent administration MethodSpec bindings",)),
+    "daemon/impl/request_catalog/agent/admin/bindings.py": ("resident", ("new-module: legacy agent administration MethodSpec bindings",)),
 }
