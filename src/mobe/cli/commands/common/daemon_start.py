@@ -7,18 +7,6 @@
 #   daemon_spawn.prepare_private_state_dir (create-then-harden), not a plain
 #   ``mkdir(mode=0o700)``: on CPython 3.12.4+ (gh-118486) Windows that mkdir
 #   applies an OWNER RIGHTS DACL which bootstrap admission rejects as ``unsafe-acl``.
-# - Serving-start failure reporting (2026-12-11): ``_daemon_launch_log_summary``
-#   also records the validated uppercase ``code`` from a ``{"ok": false}``
-#   failure line written by ``mobe daemon run --json`` only when
-#   ``expected_pid`` is a positive int matching the line's integer ``pid``
-#   (never copying untrusted error or data text; calls without
-#   ``expected_pid`` keep dev behaviour for ``MOBE_HOME_IN_USE`` and
-#   ``IDENTITY_SOURCE_UNAVAILABLE``).  ``read_daemon_launch_failure`` reuses
-#   ``_daemon_launch_log_summary`` over ``daemon-launch.log`` after checking
-#   its ``mobe-launch-boundary:<id>`` header, fails closed when
-#   ``expected_pid`` is not a positive int, and returns only the code plus one
-#   fixed sentence (``the daemon stopped during serving start and reported
-#   <CODE>``); no per-code text is copied from the daemon.
 """Daemon process lifecycle: launch, startup evidence, stop/teardown receipts."""
 
 from __future__ import annotations
@@ -40,15 +28,13 @@ from datetime import UTC, datetime
 from mobe.error import codes
 from mobe.kernel import ipc_errors
 import json
-from mobe.kernel import lock_exclusive, probe_process
+from mobe.kernel import lock_exclusive
 import os
-import re
 import shutil
 from mobe.kernel import resolve_node_id
 import subprocess
 import sys
 import threading
-import time
 
 from mobe.cli.commands.common.support import JsonObject, CliError
 _SAFE_DAEMON_STARTUP_EVENTS = frozenset(
@@ -107,10 +93,6 @@ _SAFE_DAEMON_STARTUP_EVENTS = frozenset(
 
 
 _DAEMON_LOG_READ_BYTES = 64 * 1024
-_LAUNCH_BOUNDARY_PREFIX = b"mobe-launch-boundary:"
-_LAUNCH_ERROR_CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
-_LAUNCH_FAILURE_WAIT_SECONDS = 2.0
-_LAUNCH_FAILURE_POLL_SECONDS = 0.02
 
 
 def _daemon_startup_phase_summary(
@@ -196,11 +178,7 @@ def _daemon_startup_failure_evidence(
 
 
 def _daemon_launch_log_summary(
-    stream: Any,
-    *,
-    marker: bytes,
-    offset: int,
-    expected_pid: int | None = None,
+    stream: Any, *, marker: bytes, offset: int
 ) -> JsonObject:
     """Classify one launch log without returning attacker-controlled text."""
 
@@ -248,16 +226,7 @@ def _daemon_launch_log_summary(
             and event not in events
         ):
             events.append(event)
-        entry_pid = entry.get("pid")
-        pid_matched = (
-            type(expected_pid) is int
-            and expected_pid > 0
-            and type(entry_pid) is int
-            and entry_pid == expected_pid
-        )
-        if entry.get("code") == codes.MOBE_HOME_IN_USE and (
-            expected_pid is None or pid_matched
-        ):
+        if entry.get("code") == codes.MOBE_HOME_IN_USE:
             data = entry.get("data")
             if (
                 isinstance(data, dict)
@@ -269,23 +238,18 @@ def _daemon_launch_log_summary(
                     "code": codes.MOBE_HOME_IN_USE,
                     "data": {"path": data["path"], "pid": data["pid"]},
                 }
-        elif (
+        if (
             entry.get("ok") is False
             and entry.get("code") == codes.IDENTITY_SOURCE_UNAVAILABLE
             and entry.get("data") == {
                 "reason": "casdoor-retired",
                 "guide": "docs/guides/migration-casdoor-to-oidc.md",
             }
-            and (expected_pid is None or pid_matched)
         ):
             startup_error = {
                 "code": codes.IDENTITY_SOURCE_UNAVAILABLE,
                 "data": entry["data"],
             }
-        elif entry.get("ok") is False and pid_matched:
-            code = entry.get("code")
-            if isinstance(code, str) and _LAUNCH_ERROR_CODE.fullmatch(code) is not None:
-                startup_error = {"code": code}
     summary: JsonObject = {
         "logAvailable": True,
         "daemonEvents": events,
@@ -296,67 +260,6 @@ def _daemon_launch_log_summary(
     if startup_error is not None:
         summary["startupError"] = startup_error
     return summary
-
-
-def _process_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        probe_process(pid)
-    except (ProcessLookupError, OSError):
-        return False
-    return True
-
-
-def _read_launch_failure_once(
-    log_path: Path, *, expected_pid: int
-) -> tuple[bool, tuple[str, str] | None]:
-    try:
-        with log_path.open("rb") as stream:
-            marker = stream.readline(128)
-            if not marker.startswith(_LAUNCH_BOUNDARY_PREFIX) or not marker.endswith(b"\n"):
-                return False, None
-            summary = _daemon_launch_log_summary(
-                stream,
-                marker=marker,
-                offset=len(marker),
-                expected_pid=expected_pid,
-            )
-    except OSError:
-        return False, None
-    startup_error = summary.get("startupError")
-    if not isinstance(startup_error, dict):
-        return True, None
-    code = startup_error.get("code")
-    if not isinstance(code, str) or _LAUNCH_ERROR_CODE.fullmatch(code) is None:
-        return True, None
-    return True, (code, f"the daemon stopped during serving start and reported {code}")
-
-
-def read_daemon_launch_failure(
-    state_dir: Path,
-    *,
-    expected_pid: int | None = None,
-    wait_seconds: float = _LAUNCH_FAILURE_WAIT_SECONDS,
-) -> tuple[str, str] | None:
-    """Return ``(code, fixed_message)`` from ``daemon-launch.log`` via the launch-log parser."""
-
-    if type(expected_pid) is not int or expected_pid <= 0:
-        return None
-    log_path = Path(state_dir) / "daemon-launch.log"
-    deadline = time.monotonic() + max(0.0, wait_seconds)
-    while True:
-        has_boundary, failure = _read_launch_failure_once(log_path, expected_pid=expected_pid)
-        if failure is not None:
-            return failure
-        if not has_boundary:
-            return None
-        if not _process_alive(expected_pid):
-            _, final_failure = _read_launch_failure_once(log_path, expected_pid=expected_pid)
-            return final_failure
-        if time.monotonic() >= deadline:
-            return None
-        time.sleep(_LAUNCH_FAILURE_POLL_SECONDS)
 
 
 def _discard_launch_capture(capture_path: Path) -> None:
