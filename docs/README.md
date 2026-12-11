@@ -87,6 +87,7 @@ Frontend work: [frontend components](guides/frontend-components.md),
 - [Agent lifecycle and routine decoupling](design/agent-lifecycle-routine-decoupling-wip-2026-11-30.md) · [Implementation and merge evidence](design/routine-detach/implementation-tracker.md#合并证据)
 - [Product rename: mobe → mobe](design/product-rename-mobe-2026-12-03.md) — one breaking rename of the command, package, home (`~/.mobe`), `MOBE_*` variables, wire identifiers and the earlier name mobe; company identifiers stay.
 - [PyPI release: stable only](design/pypi-release-stable-2026-12-03.md) — Stable wheels use the full PEP 440 `<VERSION>` from the `v<VERSION>` tag. Nightly and internal stay on GitHub Releases and R2.
+- [Org Cell, shared space and replicated storage](design/org-cell-2026-12-03.md) — roster and document authority, Storage Port semantics, and migration order.
 - [PAC workflow](design/design-pac-workflow.md) ·
   [PAC v2 graph/flag reactor](design/design-pac-graph-flag-reactor.md) ·
   [PAC expand](design/pac-expand/design-pac-expand.md)
