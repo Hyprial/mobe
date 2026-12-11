@@ -32,6 +32,7 @@ import (
 )
 
 var serviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+var deviceIdentifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$`)
 
 const (
 	// MaxServiceConnections is the per-mapping cap across active and in-flight
@@ -81,7 +82,7 @@ type mappedService struct {
 }
 
 func validateServiceRequest(request ServiceRequest) error {
-	if !serviceName.MatchString(request.Name) || !serviceName.MatchString(request.DeviceID) {
+	if !serviceName.MatchString(request.Name) || !deviceIdentifier.MatchString(request.DeviceID) {
 		return fmt.Errorf("%w: invalid service identity", ErrBadInput)
 	}
 	if request.RemotePort < 1 || request.RemotePort > 65535 || request.RecordGeneration < 1 ||
