@@ -1,6 +1,6 @@
 # 网络成员统一与退组断网设计（2026-12-11）
 
-状态：设计稿，待审；本稿不含实现。基线：dev `e666059adf`。
+状态：2026-12-11 评审通过，方向与五点均已批准，裁定见第 7 节；本稿不含实现。基线：dev `e666059adf`。
 
 ## 0. 依据与约束
 
@@ -93,7 +93,7 @@ MembershipTarget
 ```
 
 - `kind="sub"` 时，`tailnetId` 指向根 tailnet，`networkOwned=false`，网络操作是空操作。这沿用现有的 `effective_tailnet_id` 和 `sub_org_binding`。
-- `kind="personal"` 时，`tailnetId=None`，网络操作是空操作。由于 1.1 的结论（不存在个人 tailnet），这里只占位；将来若引入个人 tailnet，只需改解析数据。
+- `kind="personal"` 时，`tailnetId=None`，网络操作是空操作。由于 1.1 的结论（不存在个人 tailnet），这里只占位。本设计不新建个人 tailnet；如果需要，另开设计，届时只需改解析数据。
 - 引用判定：只有本机没有任何其他已加入的组织解析到同一个 `tailnetId` 时，detach 才真正断网。这沿用 `_clear_exclusive_redemption` 现有的判定，并以 OrgFS 中本机的组织列表为准。
 
 ### 2.2 接口（daemon 内部，不公开）
@@ -134,7 +134,7 @@ revoke(target, device_id, *, operation_id) -> RevokeReceipt  # authority 侧：m
 - `left` 是新增参数：只允许非 authority 的成员使用，未关闭的 tailnet 也可以忘记。忘记后，store 删除该 tailnet 及其回执，同时删除租约、`suspended`、`codes` 和 `expanded`（与现有 forget 的收尾一致）。之后本机 roster 不存在，`memberReady=false`，原先登记的对端不再获准入。
 - authority 发 `left: true` 仍以 `LAST_AUTHORITY_REFUSED` 拒绝，与现有 `_binding` 拒绝 authority 退组一致。
 - 第 3、4 步只在 2.1 的引用判定成立时执行。子组织和 personal 走空操作，回执里 `tailnetUnchanged: true`。
-- `org-leave-notice` 不再需要：authority 改由读 leave 记录得知退组。该操作是保留到兼容窗口结束，还是随实现删除，**待审决**。
+- 删除 `org-leave-notice`：leave 记录经 OrgFS 送达后，它是一套重复的机制。随实现删除 daemon 的调用、边车的处理和 `contract/sidecar-tailcat` 中对应的 golden。
 
 **中断与恢复**：沿用现有的 `orgfs-pending` 回执。同一个确认会从第一个未完成的步骤继续。每一步都是幂等的：
 
@@ -145,7 +145,7 @@ revoke(target, device_id, *, operation_id) -> RevokeReceipt  # authority 侧：m
 
 不新增其他队列，也不加重试。
 
-**残余情形（明确接受，不加防御）**：如果第 1 步 publish 时没有任何对端在线，第 2 步丢弃副本后这条记录就不会再从本机发出。这时本机已经断网，但 authority 端该设备仍是 active，即 KP-372 的"远端仍 active"那一半。规避办法是 authority 侧 `org.remove`。该情形写进契约和 KP-372 的关闭说明。
+**残余情形（明确接受，不加防御）**：如果第 1 步 publish 时没有任何对端在线，第 2 步丢弃副本后这条记录就不会再从本机发出。这时本机已经断网，但 authority 端该设备仍是 active，即 KP-372 的"远端仍 active"那一半。规避办法是 authority 侧 `org.remove`。该情形登记为 KP-373（不修，按设计接受），并写进契约。
 
 ### 3.2 authority 设备
 
@@ -166,7 +166,7 @@ revoke(target, device_id, *, operation_id) -> RevokeReceipt  # authority 侧：m
 | `contract/org-network/README.md` "Leave requests" | 改写为：退组会写 leave 记录、断开本机网络；预览和回执中的 `tailnetUnchanged` 反映实际是否断网——根组织且引用判定成立时为 `false`，子组织或该 tailnet 仍被本机其他组织使用时为 `true`；authority 按记录撤销设备；写明 3.1 的残余情形 |
 | `contract/daemon-request/openapi.json`（7 处 `tailnetUnchanged`） | 更新 `org.leave` 的说明与示例；由 `request_catalog/org/removal_specs.py`、`management_examples/examples.py` 生成，改源头后重新生成 |
 | `src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json` | 随声明同步 |
-| `contract/sidecar-tailcat/golden/commands.jsonl` | `tailnet-forget` 增加 `left` 参数，并补充成功和拒绝两种 golden |
+| `contract/sidecar-tailcat/golden/commands.jsonl` | `tailnet-forget` 增加 `left` 参数，并补充成功和拒绝两种 golden；删除 `org-leave-notice` |
 | `contract/tailcat-admission/README.md` | 更新其中引用 `tailnetUnchanged` 的段落：退组后不再准入 |
 
 字段名 `tailnetUnchanged` 保留，只改语义，所以属于"改变已发布字段语义"，须同步 `contract/`。
@@ -196,7 +196,7 @@ KP-372 的条件全部满足、测试先失败后通过之后，状态改为"已
 2. authority 在线时，在下一次 sweep 内，该设备在 authority 端从 active 变为 revoked，leave 记录被删除。
 3. authority 离线时，退出的成员照常完成；authority 上线后的第一次 sweep 补做第 2 条。
 4. 退出子组织、或该 tailnet 仍被本机其他组织使用时，网络不变（`tailnetUnchanged: true`），回归测试保持绿色。
-5. 3.1 的残余情形（publish 时没有任何对端在线）写进契约和 KP-372 的关闭说明，规避仍是 authority `org.remove`。它是否另登一条 KP，**待审决**。
+5. 3.1 的残余情形（publish 时没有任何对端在线）不属于 KP-372 的关闭范围，已另登为 KP-373（不修，按设计接受），规避是 authority 执行 `org.remove`。
 
 真实环境的双设备验收 N1/N2（N2：退组后对端不可达，authority 端 revoked）在 staging 上执行，结果按 PASS / FAIL / BLOCKED 报告。
 
@@ -211,10 +211,11 @@ KP-372 的条件全部满足、测试先失败后通过之后，状态改为"已
 | 2 | 网络成员接口：`resolve` / `attach` / `detach` / `revoke`；把 join 与 operator 移除现有的网络步骤迁到该接口，行为不变 |
 | 3 | 退组的四步编排与契约（3.1、3.3） |
 | 4 | authority sweep 按文档完成根组织 leave（3.2） |
-| 5 | KP-372 更新；staging 验收 N1/N2 交给负责人排期 |
+| 5 | KP-372 更新；staging 验收 N1/N2 交给负责人排期，实施到本片之前先报排期 |
 
-## 7. 待审决点
+## 7. 评审裁定（2026-12-11）
 
-1. `org-leave-notice` 是保留到兼容窗口结束，还是随实现删除。
-2. 3.1 的残余情形是否另登一条 KP。
-3. 新参数命名用 `tailnet-forget` 的 `left: true`，还是改成 `reason: "left" | "orgDeleted"`（后者需要迁移 `orgDeleted`）。本稿倾向 `left`，因为它不动已发布字段。
+1. 删除 `org-leave-notice`：leave 记录经 OrgFS 送达后，它是重复机制。
+2. 3.1 的残余情形登记为 KP-373，状态"不修，按设计接受"，规避是 authority 执行 `org.remove`。
+3. 新参数用 `tailnet-forget` 的 `left: true`，不做枚举。目前只有这一种含义，需要第二种时再改。
+4. personal kind 保持空操作，本设计不新建个人 tailnet；如果需要，另开设计。

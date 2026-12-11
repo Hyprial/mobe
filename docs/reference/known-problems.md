@@ -256,6 +256,7 @@
 | KP-367 | 历史账号的登录名含冒号或首尾空白时，组织加入申请返回 `ORG_REQUEST_OWNER_UNSUPPORTED` | 本版在签发前拒绝，保留原始身份 |
 | KP-368 | 申请获批后，`org.request` 同步执行加入，耗时可超过会话 host 的 15 秒请求期限，调用方得到结果未知 | 本版保留已加入记录，再次查询返回同一结果；后台加入在 0.5.6 之后 |
 | KP-369 | authority daemon 重启后，申请端兑换邀请约需 15 秒；推测原因是复用了池中旧的 Tailcat client | 0.5.6 之后先分段计时证实，再决定是否在对端重启后重建 client |
+| KP-373 | 退组时没有在线对端，leave 记录发不出，远端设备仍为 `active` | 不修，按设计接受；规避：authority 执行 `org.remove` |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 已修复（0.5.6 之后开 PR）：host 命中 bad port 时保留该监听并重新绑定 0，上限 8 次，超限报 `GUI_BIND_FAILED`；bad-port 表与 Contract Mock 同源，测试钉住 |
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | a、b 已随 #518 合入 dev；c 已定位到 `keep` 保留的终端，修复覆盖新启动的 Codex 成员 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
@@ -3463,6 +3464,15 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 规避：KP-368 的已加入记录让用户再次查询时得到「已加入」。
 - 决定：负责人 2026-12-10 裁定放到 0.5.6 之后。先在 `dialControl` 里分别计时 `Ping` 与 `DialTCPPort`，并记录邀请中的 authority 地址和当时的新地址，证实原因后，再决定是否在对端重启后重建池中 client。
 - 负责人：org-cell 维护线（2026-12-10）。
+
+## KP-373 退组时没有在线对端，leave 记录发不出，远端设备仍为 active
+
+- 现象（设计接受的情形，尚未实现）：按 `docs/design/org-network-membership-2026-12-11.md` 第 3.1 节，成员退组时先写 OrgFS leave 记录，向当前已连接的对端 publish 一次，接着丢弃本机副本、断开 Zenoh、忘记本机 Tailnet。如果 publish 时没有任何对端在线，这条记录不会再从本机发出，authority 读不到它，也就不会撤销该设备。
+- 影响：本机已经断网，但 authority 端该设备仍为 `active`，成员行和席位保留，直到有人手工移除。
+- 规避：authority 执行 `org.remove`（CLI `mobe org remove`）移除该成员。
+- 依据：2026-12-06 退组裁定：本机立即完成，不加持久队列、重试或防御代码。
+- 决定：不修，按设计接受（2026-12-11 设计评审裁定）。
+- 负责人：org-cell 维护线（2026-12-11）。
 
 ## KP-400 Codex 载体在途投递测试未在 2 秒内开始回合
 
