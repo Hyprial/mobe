@@ -160,6 +160,34 @@ def test_an_unexpected_failure_keeps_its_own_string_code(monkeypatch, tmp_path):
     assert loop.hosts[0].closed
 
 
+def test_recording_failure_attaches_note_without_replacing_launch_error(monkeypatch, tmp_path):
+    class Refused(Exception):
+        code = "SOME_REFUSAL"
+
+    class BrokenController:
+        def latest(self):
+            raise RuntimeError("recorder broke")
+
+    original = Refused("nope")
+
+    def boom():
+        raise original
+
+    loop = _Loop(monkeypatch, tmp_path, [wire.PROMOTE], on_run=boom)
+    loop.hosts[0].dispatcher.first_login = BrokenController()
+
+    with pytest.raises(lifecycle.BootstrapLaunchError) as refused:
+        loop.run()
+
+    assert refused.value.code == "SOME_REFUSAL"
+    assert refused.value.__cause__ is original
+    notes = getattr(original, "__notes__", [])
+    assert len(notes) == 1
+    assert "RuntimeError" in notes[0]
+    assert "recorder broke" not in notes[0]
+    assert loop.hosts[0].closed
+
+
 @pytest.mark.parametrize("code", [None, 7, ""])
 def test_a_non_string_failure_code_becomes_the_lifecycle_code(monkeypatch, tmp_path, code):
     def boom():
