@@ -15,8 +15,11 @@
 # - Evidence rules (D4/D5/D6/D13): nightly-full needs a completed successful
 #   schedule or dispatch run whose head_sha is the candidate; the dev gate is
 #   judged by its latest completed dev-push run only (an in-progress run is
-#   no verdict, a red latest run is RED even when an older green one exists)
-#   and the candidate must be an ancestor of that run's head; each E2E needs
+#   no verdict, a red latest run is RED even when an older green one exists).
+#   A successful latest gate whose head does not contain the candidate is
+#   NOT-COVERED, not RED: its own green verdict says nothing about the newer
+#   candidate. A malformed green-run head is ERROR. The candidate must be an
+#   ancestor of that run's head; each E2E needs
 #   a completed successful dispatch on dev whose display_title names the
 #   exact candidate.  No time window.  A missing item is MISSING, a present
 #   but failing or mismatched one is RED, and an API or JSON read failure is
@@ -124,10 +127,10 @@ def _dev_gate(tracks: Tracks, candidate: str) -> dict:
         return _verdict("RED", latest, "the latest completed dev-push gate is not green")
     head = str(latest.get("head_sha") or "")
     if not SHA.fullmatch(head):
-        return _verdict("RED", latest, "the gate run names no full head commit")
+        return _verdict("ERROR", latest, "the gate run names no full head commit")
     tracks.network("fetch", "--no-tags", tracks.remote, head)
     if not tracks.ancestor(candidate, head):
-        return _verdict("RED", latest, "the candidate is not an ancestor of the latest green gate")
+        return _verdict("NOT-COVERED", latest, "the latest completed green gate does not cover the candidate")
     return _verdict("PASS", latest)
 
 
