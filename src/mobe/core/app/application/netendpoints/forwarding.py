@@ -743,19 +743,6 @@ class _ForwardingOpsMixin:
                 durationMs=completion.duration_ms,
             )
 
-    def _close_forwarding_cadences(self) -> None:
-        """Drain org upkeep, then the forwarding reconcile, before sidecar teardown."""
-
-        for attribute, label in (
-            ("_org_maintenance_cadence", "org maintenance"),
-            ("_forwarding_cadence", "forwarding effects"),
-        ):
-            cadence = getattr(self, attribute, None)
-            if cadence is not None:
-                if not cadence.close(5.0):
-                    raise RuntimeError(f"{label} did not drain; refusing unsafe sidecar teardown")
-                setattr(self, attribute, None)
-
     def _on_forwarding_tick_completed(
         self, completion: CadenceCompleted[None]
     ) -> None:
