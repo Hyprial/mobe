@@ -260,7 +260,7 @@
 | KP-369 | authority daemon 重启后，申请端兑换邀请约需 15 秒；推测原因是复用了池中旧的 Tailcat client | 0.5.6 之后先分段计时证实，再决定是否在对端重启后重建 client |
 | KP-370 | 加入的 redial 等待与同一 org actor 上的目录发布成环，偶发 10 s 超时，并被折成 `DAEMON_ERROR` | 修复中（拆环、`org.join`/`org.request` 声明两个 reconcile 码、折叠前记原始码；0.5.6 之后） |
 | KP-371 | 新成员入链瞬间，owner 以它为 supplier 拉取，记 `orgfs.sync.failed`（`no-holder-online`） | 只登记观察，不修（不影响结果） |
-| KP-372 | 退出最后一个组织并重启后，本机 Go roster 仍在、`memberReady=true`，原已登记对端仍获准入，远端设备仍为 `active` | 修复中（#631：退组断开本机网络，authority 按 leave 记录撤销设备；staging 验收 N1/N2 待跑）；验收前的规避：authority 远端撤销该设备 |
+| KP-372 | 退出最后一个组织并重启后，本机 Go roster 仍在、`memberReady=true`，原已登记对端仍获准入，远端设备仍为 `active` | 已修复（#631：退组断开本机网络，authority 按 leave 记录撤销设备；staging 运行 `48870691560` 在 dev `d7bfdfb4c5` 上的 E2E-034 N1b、N2 PASS） |
 | KP-373 | 退组时没有在线对端，leave 记录发不出，远端设备仍为 `active` | 不修，按设计接受；规避：authority 执行 `org.remove` |
 | KP-374 | 本人退组的撤销遇 revision 冲突后，离开者在下一轮 sweep 之前新登记的设备不在原目标内，sweep 完成后仍为 `active` | 不修，按设计接受；规避：owner 对该成员执行 `org.remove` |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 已修复（#618，2026-12-11 合入）：host 命中 bad port 时保留该监听并重新绑定 0，上限 8 次，超限报 `GUI_BIND_FAILED`；bad-port 表与 Contract Mock 同源，测试钉住 |
@@ -3508,6 +3508,11 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
   - 依据：Go `sidecar/mobe-tailcat/internal/membership/runtime_test.go` 的 `TestTailnetForgetLeft*`；daemon `tests/daemon/org/network/lifecycle/departure/test_leave_orchestration.py`、`tests/daemon/forwarding/redial/test_detach_zenoh.py`、`tests/daemon/org/network/records/test_leave_request_sweep.py`，先失败后通过。
   - 未测：真实环境双设备验收 N1/N2（退组后对端不可达、authority 端 revoked、authority 离线且另有成员在线时的补做）在 staging 执行，UNKNOWN，结果出来前本条不改为已修。关闭条件见该设计第 5 节。
   - 不属于本条关闭范围的两种残余情形另登为 KP-373、KP-374。`backup/org-d3-kp260` 仍保留到 owner 决定之后。
+- 更新（2026-12-11，已修复）：staging 验收 E2E-034 在 dev `d7bfdfb4c5` 上执行，工作流 `Staging Org Network E2E` 的运行 `48870691560` 结论为 success。上一条更新里"未测"的部分由这次执行给出结果，设计第 5 节的关闭条件满足，本条改为已修复：
+  - N1b `PASS`（`elapsed=113.02s bidirectional=ok`）：两个账号的设备加入前互不可达，加入后双向可达。
+  - N2 `PASS`（`elapsed=136.96s offline-leg=ok online-leg=ok`）。authority 离线、另有成员在线时退组：退出者重启后 `rosterPresent=false`、`memberReady=false`、`registeredPeerAdmitted=false`，authority 上线后在 sweep 窗口内把该设备从 `active` 改为 `revoked` 并删除 leave 记录。authority 在线时退组：已建立的连接关闭，双向探测失败，退出者重启后同样三项为 false，authority 在 sweep 窗口内撤销该设备。
+  - N1a `FAIL(KP-365)`（`code=MEMBER_CONFLICT`，`exit-code=unaffected revisit=P6`）：KP-365 的已知结果，不属于本条，随 P6 复查。
+  - KP-373、KP-374 保持原状。分支 `backup/org-d3-kp260` 的去留仍由 owner 决定。
 - 负责人：org-cell 维护线（2026-12-11）。
 
 ## KP-373 退组时没有在线对端，leave 记录发不出，远端设备仍为 active
