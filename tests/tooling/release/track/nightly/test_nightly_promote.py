@@ -237,6 +237,43 @@ def test_admit_ready_when_all_four_evidence_pass(hub):
     assert github.dispatches == []
 
 
+def test_evidence_run_listing_is_an_explicit_get(hub):
+    module, github, *_ = hub
+    assert module._runs("nightly-full.yml") == []
+    (call,) = github.calls
+    assert call[call.index("--method") + 1] == "GET"
+    assert call[call.index("-f") + 1] == "per_page=100"
+
+
+@pytest.mark.parametrize("failed_workflow", ["nightly-full.yml", "gate.yml", *E2E])
+def test_an_evidence_read_error_is_not_ready_without_a_traceback(hub, failed_workflow, monkeypatch, capsys):
+    module, github, repo, files, _ = hub
+    candidate = repo[2][2]
+    github.listings = good_evidence(candidate, candidate)
+    original_gh = module.gh
+    attempted_listings = []
+
+    def sometimes_failing_gh(*argv):
+        attempted_listings.extend(arg for arg in argv if "/workflows/" in arg and arg.endswith("/runs"))
+        if any(arg.endswith(f"/workflows/{failed_workflow}/runs") for arg in argv):
+            raise module.PublishError("HTTP 405: evidence listing refused")
+        return original_gh(*argv)
+
+    monkeypatch.setattr(module, "gh", sometimes_failing_gh)
+    assert module.main(["admit", candidate]) == 0
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.out + captured.err
+    assert "NOT-READY" in captured.out
+    assert "ready=false" in output_of(files)
+    summary = summary_of(files)
+    assert f"ERROR `{failed_workflow}`" in summary
+    assert "evidence read failed" in summary
+    assert summary.count("HTTP 405: evidence listing refused") == 1
+    assert len(attempted_listings) == 4
+    assert github.dispatches == []
+    assert remote(repo, "nightly") == repo[2][0]
+
+
 @pytest.mark.parametrize("missing", ["nightly-full.yml", "gate.yml", *E2E])
 def test_any_missing_evidence_is_not_ready_and_moves_nothing(hub, missing):
     module, github, repo, files, _ = hub
