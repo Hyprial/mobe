@@ -1,7 +1,7 @@
 """Offline H-02 exporter: daemon catalog JSON -> canonical HTTP OpenAPI.
 
 Usage:
-    uv run python -m mobe.core.edge.api.http_contract \
+    uv run python -m mobe.gui.request.http_contract \
         --catalog catalog.json --out http-openapi.json --digest
 
 ``catalog.json`` is the payload of ``GET /daemon/request`` (or any object with

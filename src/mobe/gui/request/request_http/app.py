@@ -52,7 +52,7 @@ from mobe.kernel import (
     daemon_request_examples,
     ipc_errors,
 )
-from mobe.core.edge.api.http_contract import project_catalog
+from mobe.gui.request.http_contract import project_catalog
 
 from .catalog import HTTP_CONTRACT_VERSION
 

@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from mobe.core.edge.api.request_http.server import RequestHttpServer
+from mobe.gui.request.request_http.server import RequestHttpServer
 from tests.shell.request_http.test_server import _config, _entries, _fake
 
 
@@ -19,7 +19,7 @@ def test_method_keeps_its_original_carrier_budget(tmp_path, monkeypatch):
     server = RequestHttpServer(_config(tmp_path), request_once=request)
     server.start()
     try:
-        from mobe.core.edge.api.request_http import server as carrier
+        from mobe.gui.request.request_http import server as carrier
         with monkeypatch.context() as patch:
             patch.setattr(carrier, 'time', SimpleNamespace(monotonic=lambda: 102.0))
             result = server._invoke('agent.secret.provider-list', 'original-budget', 100.0, {}, None)

@@ -14,9 +14,9 @@ from mobe.kernel.impl.ipc import gui_host
 from mobe.core.app.application.onboarding.bootstrap.dispatcher import ACCOUNT_REQUIRED
 from mobe.core.edge.api.request_catalog.daemon.declared import DECLARED_ONLY_REASON, declared_only_names
 from mobe.kernel import DaemonRequestError
-from mobe.core.edge.api.request_http import catalog as request_catalog
-from mobe.core.edge.api.request_http.catalog import build_view
-from mobe.core.edge.api.request_http.server import RequestHttpServer
+from mobe.gui.request.request_http import catalog as request_catalog
+from mobe.gui.request.request_http.catalog import build_view
+from mobe.gui.request.request_http.server import RequestHttpServer
 
 from .support import OWNER, gui_config, get, install_daemon, new_host, post, write_home
 

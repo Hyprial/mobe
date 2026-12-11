@@ -9,7 +9,7 @@ import pytest
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, daemon_openapi
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.edge.adapters.platform.lark.contracts.lifecycle import ADAPTER_START_TIMEOUT
-from mobe.core.edge.api.request_http.catalog import build_view
+from mobe.gui.request.request_http.catalog import build_view
 from mobe.daemon import daemon_catalog
 
 
