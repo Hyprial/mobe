@@ -139181,6 +139181,261 @@
     },
     {
       "audience": [
+        "local-operator",
+        "bound-agent",
+        "adapter",
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "claimedIdentity"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "sender"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "target"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "alias",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "alias": {
+                "type": "string"
+              },
+              "candidates": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "candidates"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "consumer-message-acknowledgement"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "message.ack",
+      "owner": "daemon.inbox",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "messageId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "onBehalfOf": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "acknowledged": {
+            "type": "boolean"
+          },
+          "code": {
+            "enum": [
+              "MESSAGE_ACK_UNAVAILABLE",
+              "MESSAGE_ALREADY_SETTLED"
+            ]
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "messageId",
+          "acknowledged"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
         "local-operator"
       ],
       "confirmation": "none",
@@ -139666,6 +139921,583 @@
     },
     {
       "audience": [
+        "local-operator",
+        "bound-agent",
+        "adapter",
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "claimedIdentity"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "sender"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "target"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "alias",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "alias": {
+                "type": "string"
+              },
+              "candidates": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "candidates"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "consumer-pending-list-fetch"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "message.pending.list",
+      "owner": "daemon.inbox",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "fetched": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "onBehalfOf": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "daemonEpoch": {
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "bodyBytes": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "conversationId": {
+                  "type": "string"
+                },
+                "deliveryId": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "intent": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "message",
+                    "notice"
+                  ]
+                },
+                "messageId": {
+                  "type": "string"
+                },
+                "origin": {
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null",
+                      "array",
+                      "object"
+                    ]
+                  },
+                  "type": "object"
+                },
+                "summary": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "messageId",
+                "deliveryId",
+                "conversationId",
+                "from",
+                "to",
+                "intent",
+                "kind",
+                "summary",
+                "bodyBytes",
+                "origin"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok",
+          "messages",
+          "daemonEpoch"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent",
+        "adapter",
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "claimedIdentity"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "sender"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "target"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "alias",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "alias": {
+                "type": "string"
+              },
+              "candidates": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "candidates"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "consumer-pending-wait"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": false,
+      "name": "message.pending.wait",
+      "owner": "daemon.inbox",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "holdMs": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "knownMessageIds": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "onBehalfOf": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "daemonEpoch": {
+            "type": "string"
+          },
+          "held": {
+            "type": "boolean"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok",
+          "changed",
+          "held",
+          "daemonEpoch"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
         "local-operator"
       ],
       "confirmation": "none",
@@ -140030,6 +140862,780 @@
           "params": {}
         }
       ]
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent",
+        "adapter",
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "claimedIdentity"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "sender"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "target"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "alias",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "alias": {
+                "type": "string"
+              },
+              "candidates": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "candidates"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "MESSAGE_BODY_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "messageId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "messageId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "consumer-message-body-fetch"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "message.read_body",
+      "owner": "daemon.inbox",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "messageId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "onBehalfOf": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bodyBytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "fetched": {
+            "type": "boolean"
+          },
+          "from": {
+            "type": "string"
+          },
+          "intent": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "ok": {
+            "const": true
+          },
+          "origin": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "type": "object"
+          },
+          "pending": {
+            "type": "boolean"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "messageId",
+          "conversationId",
+          "from",
+          "to",
+          "intent",
+          "summary",
+          "message",
+          "bodyBytes",
+          "origin",
+          "pending",
+          "fetched"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent",
+        "adapter",
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "claimedIdentity"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "sender"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "target"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "alias",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "alias": {
+                "type": "string"
+              },
+              "candidates": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "candidates"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SUMMARY_REQUIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "field",
+                  "reason",
+                  "maxBytes"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "summaryBytes",
+                  "maxBytes"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "field": {
+                "const": "summary"
+              },
+              "maxBytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "summaryBytes": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "MESSAGE_REPLY_RESOURCES_UNSUPPORTED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "MESSAGE_REPLY_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "TARGET_IS_NODE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local id address with no live agent, or a local name nothing on this node claims, is refused (fatal)."
+        },
+        {
+          "code": "CONVERSATION_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "conversationId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "conversationId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "CONVERSATION_NOT_MEMBER",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "conversationId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "conversationId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "consumer-message-reply"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "message.reply",
+      "owner": "daemon.inbox",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "mentions": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "messageId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "noMention": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "onBehalfOf": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "resourcePaths": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "summary": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "acknowledged": {
+            "type": "boolean"
+          },
+          "code": {
+            "enum": [
+              "REPLY_ALREADY_SUBMITTED",
+              "REPLY_SETTLEMENT_PENDING",
+              "REPLY_DELIVERY_PENDING",
+              "DELIVERY_RETRY_EXHAUSTED",
+              "TTL_EXPIRED",
+              "TARGET_UNRESOLVED",
+              "MESSAGE_ACK_UNAVAILABLE",
+              "MESSAGE_ALREADY_SETTLED"
+            ]
+          },
+          "hint": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "queued": {
+            "type": "boolean"
+          },
+          "replied": {
+            "type": "boolean"
+          },
+          "replyMessageId": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "settled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "messageId",
+          "replyMessageId",
+          "replied",
+          "acknowledged",
+          "queued"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
     },
     {
       "audience": [
@@ -141962,6 +143568,262 @@
       "x-mobe-mock-echo": {
         "idempotencyKey": "commandId"
       }
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent",
+        "adapter",
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "claimedIdentity"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "sender"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "target"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "alias",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "alias": {
+                "type": "string"
+              },
+              "candidates": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "candidates"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "consumer-settlement-hint"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": false,
+      "name": "message.settle_hint",
+      "owner": "daemon.inbox",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "messageId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "onBehalfOf": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "hint": {
+            "enum": [
+              "ack",
+              "keep"
+            ]
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "ok": {
+            "const": true
+          },
+          "pending": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "messageId",
+          "hint",
+          "pending"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
     },
     {
       "audience": [
@@ -168181,6 +170043,122 @@
           "params": []
         }
       ]
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "outbox-terminal-prune"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "outbox.prune",
+      "owner": "daemon.inbox",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "dryRun": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "dryRun": {
+            "type": "boolean"
+          },
+          "ok": {
+            "const": true
+          },
+          "pruned": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "attempts": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "createdAtMs": {
+                  "type": "integer"
+                },
+                "messageId": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "recipient": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "messageId",
+                "recipient",
+                "reason",
+                "createdAtMs",
+                "attempts"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "prunedCount": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "remainingCount": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "dryRun",
+          "pruned",
+          "prunedCount",
+          "remainingCount"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
     },
     {
       "audience": [

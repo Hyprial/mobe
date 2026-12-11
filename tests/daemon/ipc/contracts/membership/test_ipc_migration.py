@@ -76,18 +76,25 @@ def test_new_methods_can_be_declared_without_migrating_their_whole_family() -> N
     assert MIGRATED_FAMILIES == {"daemon", "identity", "orgfs", "user", "userKey"}
 
 
-def test_b2_ledger_accounting_and_prefix_retirement() -> None:
+def test_b3_ledger_accounting_and_prefix_retirement() -> None:
     root = Path(__file__).resolve().parents[5]
     baseline = json.loads(
         (root / "scripts/ci/legacy-method-baseline.json").read_text(encoding="utf-8")
     )
-    assert len(baseline["methods"]) == 34
+    assert len(baseline["methods"]) == 27
     assert set(baseline["prefixes"]) == {"routine.", "workflow.history."}
     assert {
         "agent.config.rebind",
         "agent.migrate.preflight",
         "agent.migrate.execute",
         "agent.migrate.rollback",
+        "message.pending.list",
+        "message.pending.wait",
+        "message.read_body",
+        "message.settle_hint",
+        "message.ack",
+        "message.reply",
+        "outbox.prune",
     }.isdisjoint(baseline["methods"])
 
 

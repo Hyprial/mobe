@@ -241,7 +241,6 @@ def test_surviving_legacy_router_branches_are_not_removed_with_agent() -> None:
         'if method == "worker.channel.request":',
         'if method == "autoupdate.trigger":',
         'if method == "ps":',
-        'if method == "outbox.prune":',
         'if method == "down":',
         'if method == "shutdown":',
     ):

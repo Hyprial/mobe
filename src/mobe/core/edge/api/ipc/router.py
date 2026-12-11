@@ -407,10 +407,6 @@ class _IpcDispatchMixin:
             return self._ipc_autoupdate_trigger()
         if method == "ps":
             return self._ipc_ps(params)
-        if method == "message.pending.list":
-            return self._ipc_message_pending_list(method, params, _trusted_message_origin=_trusted_message_origin)
-        if method == "message.pending.wait":
-            return self._ipc_message_pending_wait(method, params, _trusted_message_origin=_trusted_message_origin)
         if method.startswith("routine.") and method not in METHOD_REGISTRY:
             routine_caller = self._workflow_caller(params)
             if (
@@ -451,16 +447,6 @@ class _IpcDispatchMixin:
             return self._ipc_pac_write(method, params)
         if method in ("workflow.status", "workflow.node.inspect", "workflow.cancel", "workflow.history.status"):
             return self._ipc_workflow_status_group(method, params)
-        if method == "message.reply":
-            return self._ipc_message_reply(method, params, _trusted_message_origin=_trusted_message_origin)
-        if method == "message.ack":
-            return self._ipc_message_ack(method, params, _trusted_message_origin=_trusted_message_origin)
-        if method == IPC_MESSAGE_READ_BODY:
-            return self._ipc_message_read_body(method, params, _trusted_message_origin=_trusted_message_origin)
-        if method == IPC_MESSAGE_SETTLE_HINT:
-            return self._ipc_message_settle_hint(method, params, _trusted_message_origin=_trusted_message_origin)
-        if method == "outbox.prune":
-            return self._ipc_outbox_prune(params)
         if method == "down":
             return self._ipc_down(params)
         if method == "shutdown":

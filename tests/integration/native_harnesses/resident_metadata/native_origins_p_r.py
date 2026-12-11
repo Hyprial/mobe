@@ -286,4 +286,8 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/request_catalog/agent/migration/schemas.py": ("resident", ("new-module: legacy agent migration MethodSpec bindings",)),
     "daemon/impl/request_catalog/agent/migration/specs.py": ("resident", ("new-module: legacy agent migration MethodSpec bindings",)),
     "daemon/impl/request_catalog/agent/migration/bindings.py": ("resident", ("new-module: legacy agent migration MethodSpec bindings",)),
+    "daemon/impl/request_catalog/message/consumer/__init__.py": ("resident", ("new-module: legacy message consumer MethodSpec bindings",)),
+    "daemon/impl/request_catalog/message/consumer/schemas.py": ("resident", ("new-module: legacy message consumer MethodSpec bindings",)),
+    "daemon/impl/request_catalog/message/consumer/specs.py": ("resident", ("new-module: legacy message consumer MethodSpec bindings",)),
+    "daemon/impl/request_catalog/message/consumer/bindings.py": ("resident", ("new-module: legacy message consumer MethodSpec bindings",)),
 }
