@@ -260,10 +260,7 @@ mod tests {
             assert_eq!(
                 changes,
                 vec![
-                    EnvChange::Set(
-                        "MOBE_HOME".into(),
-                        someone().join(".mobe").into_os_string()
-                    ),
+                    EnvChange::Set("MOBE_HOME".into(), someone().join(".mobe").into_os_string()),
                     EnvChange::Remove("HARNESS_STATE_DIR".into()),
                 ]
             );
@@ -271,12 +268,12 @@ mod tests {
     }
 
     #[test]
-    fn app_home_is_never_the_cli_default_home() {
+    fn app_home_is_the_cli_default_home() {
         let changes = app_environment(None, Some(&someone())).unwrap();
         let EnvChange::Set(_, value) = &changes[0] else {
             panic!("first change sets the home");
         };
-        assert_ne!(Path::new(value), someone().join(".mobe"));
+        assert_eq!(Path::new(value), someone().join(".mobe"));
     }
 
     #[test]
@@ -311,9 +308,9 @@ mod tests {
             };
             PathBuf::from(value)
         };
-        let daemon = home_of(74).join("state/daemon.sock");
+        let daemon = home_of(79).join("state/daemon.sock");
         assert_eq!(daemon.as_os_str().len(), 103);
-        let bridge = home_of(46).join(format!("state/dsh-tui-{}/bridge.sock", "0".repeat(16)));
+        let bridge = home_of(51).join(format!("state/dsh-tui-{}/bridge.sock", "0".repeat(16)));
         assert_eq!(bridge.as_os_str().len(), 100);
     }
 
