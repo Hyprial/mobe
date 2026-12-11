@@ -34,7 +34,6 @@ from threading import Thread
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
-from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE
 from mobe.daemon import DEFAULT_PROFILE, NetworkProfile, write_profile
 from mobe.identity import DeviceRecord, read_onboarding_identity
 

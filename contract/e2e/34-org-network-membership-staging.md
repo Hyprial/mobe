@@ -73,6 +73,14 @@
 
 ### Segment N2: leave cutoff and authority revocation (offline leg first, then online leg)
 
+Why the order matters: `org.leave` publishes the self-authored leave record once to the
+peers connected at that moment and the leaving device immediately discards its local
+OrgFS replicas before detaching. When the authority (`A`) is offline, another online
+member (`B`) must still be in the org to receive and hold `C`'s leave record so `A` can
+sync it upon restart; therefore `C`'s offline-authority leave must run before `B` leaves.
+A leave executed with no other member online is KP-373 (accepted by design) and is
+outside this scenario.
+
 Preconditions (unmet ⇒ `BLOCKED`, never `PASS` or `FAIL`): N1b passed; `A` (`accounts[0]`)
 is root org authority; `B` (`accounts[1]`) and `C` (`accounts[2]`) both joined the same
 root org via `org.request`; bidirectional probes pass for `A↔B`, `A↔C`, and `B↔C`; none
