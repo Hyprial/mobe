@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import signal
 import threading
 import time
@@ -109,6 +110,51 @@ def test_the_bootstrap_manifest_is_copied_unchanged_and_no_runtime_is_introduced
     assert final == before
     assert not (bench.out / "app" / "mobe.app" / "Contents" / "Resources" / "runtime").exists()
     assert (bench.out / "app" / "mobe.app" / "Contents" / "Resources" / "licenses" / "NOTICE.txt").read_bytes() == b"offline shell notices\n"
+
+
+def test_direct_candidate_reads_the_canonical_work_bootstrap(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    installer = sign_bundle.INSTALLER.read_bytes()
+    repo = bench.tmp / "candidate-repo"
+    app = repo / "clients" / "native" / "src-tauri" / "target" / "release" / "bundle" / "macos" / "mobe.app"
+    app.parent.mkdir(parents=True)
+    shutil.copytree(bench.app, app)
+    canonical = repo / "dist" / "shell-macos-work" / "bootstrap-manifest.json"
+    canonical.parent.mkdir(parents=True)
+    canonical.write_bytes(bench.bootstrap.read_bytes())
+    (repo / "install.sh").write_bytes(installer)
+    monkeypatch.setattr(sign_bundle, "INSTALLER", repo / "install.sh")
+    bench.app = app
+
+    assert _run(bench) == 0, bench.evidence_json()
+    assert not (app.parent / "bootstrap-manifest.json").exists()
+    assert (bench.out / "bootstrap-manifest.json").read_bytes() == canonical.read_bytes()
+
+
+def test_staged_app_missing_beside_bootstrap_is_refused(bench: Bench) -> None:
+    bench.bootstrap.unlink()
+
+    assert _run(bench) == 2
+    assert not bench.signs()
+    assert not bench.out.exists() and not bench.unfinished.exists()
+    assert any("bootstrap" in problem for problem in bench.evidence_json()["problems"])
+
+
+def test_unrelated_app_cannot_borrow_the_candidate_work_bootstrap(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    installer = sign_bundle.INSTALLER.read_bytes()
+    manifest = bench.bootstrap.read_bytes()
+    bench.bootstrap.unlink()
+    repo = bench.tmp / "unrelated-repo"
+    canonical = repo / "dist" / "shell-macos-work" / "bootstrap-manifest.json"
+    canonical.parent.mkdir(parents=True)
+    canonical.write_bytes(manifest)
+    (repo / "install.sh").write_bytes(installer)
+    monkeypatch.setattr(sign_bundle, "INSTALLER", repo / "install.sh")
+
+    assert _run(bench) == 2
+    assert canonical.is_file()
+    assert not bench.signs()
+    assert not bench.out.exists() and not bench.unfinished.exists()
+    assert any("bootstrap" in problem for problem in bench.evidence_json()["problems"])
 
 
 def test_the_app_is_notarized_and_stapled_before_the_dmg_is_built_signed_notarized_and_stapled(bench: Bench) -> None:

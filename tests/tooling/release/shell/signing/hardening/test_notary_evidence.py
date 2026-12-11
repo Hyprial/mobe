@@ -67,9 +67,14 @@ def _killed(bench: Bench, marker: str) -> tuple[subprocess.Popen[str], str]:
             time.sleep(0.05)
         os.killpg(process.pid, signal.SIGKILL)
     finally:
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGKILL)
-        output, _ = process.communicate(timeout=60)
+        try:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+        finally:
+            output, _ = process.communicate(timeout=60)
     return process, output
 
 
@@ -95,9 +100,14 @@ def test_a_sigkill_of_the_process_group_during_the_wait_leaves_the_submission_id
         _wait_for(bench.state / "hang-started")
         os.killpg(process.pid, signal.SIGKILL)
     finally:
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGKILL)
-        output, _ = process.communicate(timeout=60)
+        try:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+        finally:
+            output, _ = process.communicate(timeout=60)
     assert process.returncode == -signal.SIGKILL
     submitted = [line.split()[0] for line in (bench.state / "submitted.txt").read_text(encoding="utf-8").splitlines()]
     evidence = bench.evidence_json()
