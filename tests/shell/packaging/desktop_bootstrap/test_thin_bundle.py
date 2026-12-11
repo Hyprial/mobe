@@ -21,13 +21,6 @@ def test_tauri_overlay_maps_only_licenses_and_removes_runtime() -> None:
     assert "runtime/" not in overlay["bundle"]["resources"]
 
 
-def test_macos_packaging_selects_the_thin_overlay() -> None:
-    script = (ROOT / "scripts" / "build" / "package-macos-shell.sh").read_text(encoding="utf-8")
-
-    assert "--config ../../../packaging/clients/tauri.macos.bundle.json" in script
-    assert "--config ../../../packaging/clients/tauri.bundle.json" not in script
-
-
 def test_base_tauri_config_does_not_reintroduce_runtime_resources() -> None:
     config_path = ROOT / "clients" / "native" / "src-tauri" / "tauri.conf.json"
     config = json.loads(config_path.read_text(encoding="utf-8"))

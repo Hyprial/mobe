@@ -84,7 +84,7 @@ def test_the_stages_of_the_plan_run_in_order() -> None:
     assert sequence == STAGES
     code = _code()
     order = [
-        "cargo tauri build --bundles app,dmg --config ../../../packaging/clients/tauri.bundle.json",
+        "cargo tauri build --bundles app,dmg --config ../../../packaging/clients/tauri.macos.bundle.json",
         "codesign --verify --deep --strict",
         "--stop sigterm --second-start",
         "--stop kill9 --app-home",

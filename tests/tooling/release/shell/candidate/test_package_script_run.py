@@ -65,7 +65,7 @@ def test_a_full_run_goes_through_the_stages_in_order_and_collects_the_candidate(
     log = fake_log(repo)
     assert _classified(log) == EXPECTED_ORDER
     assert "tauri build in src-tauri with CI=true" in log
-    assert any(line.startswith("cargo tauri build --bundles app,dmg --config ../../../packaging/clients/tauri.bundle.json -- --locked") for line in log)
+    assert any(line.startswith("cargo tauri build --bundles app,dmg --config ../../../packaging/clients/tauri.macos.bundle.json -- --locked") for line in log)
     rows = _summary(result.stdout)
     assert set(rows.values()) == {"PASSED"} and "collect" in rows and len(rows) == 12
     out = repo / "dist" / "shell-macos"
