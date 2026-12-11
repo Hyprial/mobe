@@ -219,13 +219,26 @@ def cmd_emit_macos(args: argparse.Namespace) -> int:
     if len(dmgs) != 1:
         sys.exit(f"expected exactly one .dmg in {out_dir}, found {[p.name for p in dmgs]}")
     dmg = dmgs[0]
-    runtime_manifest = out_dir / "runtime-manifest.json"
-    if not runtime_manifest.is_file():
-        sys.exit(f"missing {runtime_manifest}")
+    bootstrap_manifest = out_dir / "bootstrap-manifest.json"
+    if not bootstrap_manifest.is_file():
+        sys.exit(f"missing {bootstrap_manifest}")
+    try:
+        bootstrap = json.loads(bootstrap_manifest.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        sys.exit(f"invalid bootstrap manifest {bootstrap_manifest}: {error}")
+    if not isinstance(bootstrap, dict):
+        sys.exit(f"invalid bootstrap manifest {bootstrap_manifest}: expected a JSON object")
+    if bootstrap.get("sourceCommit") != os.environ["SOURCE_SHA"]:
+        sys.exit("bootstrap manifest sourceCommit mismatch")
+    if bootstrap.get("track") != "stable":
+        sys.exit(f"bootstrap manifest track must be stable, got {bootstrap.get('track')!r}")
+    installer_sha256 = _sha256_file(Path(__file__).resolve().parents[2] / "install.sh")
+    if bootstrap.get("installerSha256") != installer_sha256:
+        sys.exit("bootstrap manifest installerSha256 does not match the actual install.sh bytes")
 
     evidence_files = sorted(
         p.name for p in out_dir.glob("*.json")
-        if p.name not in {"manifest.json", "runtime-manifest.json"}
+        if p.name not in {"manifest.json", "bootstrap-manifest.json"}
     )
 
     extra_fields: dict[str, Any] = {}
@@ -278,7 +291,6 @@ def cmd_emit_macos(args: argparse.Namespace) -> int:
             "notarized": True,
             "stapled": True,
             "notaryProfile": os.environ.get("NOTARY_PROFILE") or "mobe-notary",
-            "notarySubmissions": submissions,
             "notarySubmissionIds": [item["id"] for item in submissions],
             "distributable": "yes",
         }
@@ -313,10 +325,13 @@ def cmd_emit_macos(args: argparse.Namespace) -> int:
                 "sha256": _sha256_file(dmg),
             }
         ],
-        "runtimeManifest": {
-            "filename": runtime_manifest.name,
-            "bytes": runtime_manifest.stat().st_size,
-            "sha256": _sha256_file(runtime_manifest),
+        "bootstrapManifest": {
+            "filename": bootstrap_manifest.name,
+            "bytes": bootstrap_manifest.stat().st_size,
+            "sha256": _sha256_file(bootstrap_manifest),
+            "sourceCommit": bootstrap["sourceCommit"],
+            "track": bootstrap["track"],
+            "installerSha256": bootstrap["installerSha256"],
         },
         "evidenceFiles": evidence_files,
         **extra_fields,

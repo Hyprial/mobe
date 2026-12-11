@@ -18,62 +18,22 @@
 #   packaging/clients/signing/archives.py on the built app (read only), so an
 #   archive the signing tool would refuse fails the ordinary build, and
 #   BUILD-INFO.txt says `signing: ad hoc` and `distributable: no`.
-# - With --developer-id (milestone 2 of Developer ID signing, owner decision
-#   2026-11-19, KP-100): the same build, then packaging/clients/sign_bundle.py
-#   signs, notarizes and staples a copy of the app and builds the signed dmg.
-#   Every Apple tool call (codesign --sign, notarytool, stapler, spctl) is
-#   inside sign_bundle.py and its signing/ modules; this script only calls
-#   it, in three stages that
-#   exist only in this mode. The identity is explicit: --identity <40-hex
-#   SHA-1> or --discover-identity (the single valid Developer ID Application
-#   identity, sign_bundle's discovery); the notary profile is explicit
-#   (--notary-profile); --source-sha is required (a signed artifact names a
-#   clean commit) and --skip-smoke is refused (the smokes are part of the
-#   proof). Malformed values exit 2 before anything runs. Signed stages:
-#   source host node toolchain sign_preflight tauri_cli wheel stage
-#   verify_staged build_app verify_bundle sign verify_signed smoke_sigterm
-#   smoke_kill9 collect. sign_preflight (`sign_bundle.py --check-only`: the
-#   identity is valid, a bounded 120 s test signature of a scratch file
-#   succeeds, the notary profile answers `history`, no submission) runs
-#   before the long build so a locked keychain or a wrong identity or
-#   profile fails in minutes. verify_bundle still checks the ad-hoc build;
-#   sign (two notary submissions, app zip then dmg, sign_bundle's order and
-#   its wait, default 30 minutes, --notary-timeout-minutes to lengthen)
-#   writes under the work directory; verify_signed (`--verify-only`) re-runs
-#   codesign --verify --deep --strict, both Gatekeeper assessments, stapler
-#   validate of app and dmg, the checksums and the launch check on that final
-#   output, then attaches the final dmg read-only, copies the app out with
-#   ditto to dist/shell-macos-work/final, gives the copy a quarantine
-#   attribute and detaches; both smokes launch THAT copy (signing/modes.py).
-#   Mounts under the signed work directories are detached before they are
-#   removed (a SIGKILLed run can leave one attached).
-# - Fail closed in that mode: any failed stage fails the run (exit 1); there
-#   is no path that falls back to ad hoc. Collect copies the signed dmg
-#   (`mobe_<version>_aarch64-signed.dmg`), the regenerated
-#   runtime-manifest.json and SHA256SUMS only when every stage passed and
-#   they are the verified files, and
-#   BUILD-INFO.txt then carries sign_bundle's record (signing method, Team ID,
-#   notary submission ids) and whether the artifact is distributable. The
-#   ad-hoc dmg of build_app is never collected in this mode: an ad-hoc file
-#   in the output of a signed run could be taken for its product, and a run
-#   without the switch builds an ad-hoc package. On any failure the signed
-#   work directory is removed (a notarized dmg whose smokes failed is not a
-#   release) and NOT-SIGNED.txt names the first stage that did not succeed
-#   and the notary submission ids spent; the evidence JSON stays.
-# - Distributable means the wheel inside records the public source remote:
-#   collect checks the built wheel with scripts/ci/wheel_source_remote.py and
-#   BUILD-INFO.txt says no, or "internal verification only": owner decision
-#   2026-11-19, until the repository has moved to GitHub signed packages are
-#   not distributed externally (the recorded commit may not exist on the
-#   public remote, and an installed `mobe gui dev` fetches it there);
-#   after the move an externally distributed package must be built from a
-#   commit that already exists on GitHub. The build never contacts GitHub.
-#   The identity SHA-1 is never printed (`<identity>`, as sign_bundle.py
-#   records it). This script never chooses the remote: the
-#   caller sets the build hook's variable (the "Package by hand" commands set
-#   it to the repository's public remote constant), as for any wheel build.
+# - With --developer-id (owner 2026-11-19, KP-100): sign_bundle.py signs,
+#   notarizes and staples the app and DMG. Identity, notary profile and clean
+#   --source-sha are explicit; --skip-smoke is refused and no ad-hoc fallback
+#   exists. sign_preflight checks the identity and profile before the build.
+#   verify_signed checks the final DMG, extracts its app with quarantine, and
+#   both smokes launch that copy. Mounts are detached before signed work is
+#   removed. collect accepts only hashes recorded by verify_signed.
+# - Signed failures remove signed work and the collected DMG, bootstrap
+#   manifest and checksums. NOT-SIGNED.txt names the blocker and spent notary
+#   submissions; UNFINISHED.txt remains after interruption until collect passes.
+# - Formal output is internal verification only until an operator confirms the
+#   recorded source commit exists on the public remote. The build never contacts
+#   GitHub and never prints the signing identity SHA-1. The bootstrap manifest
+#   replaces the retired wheel/runtime evidence throughout collection.
 # - Stages, in this order, each announced with `==> <id>`: source, host,
-#   node, toolchain, tauri_cli, wheel, stage, verify_staged, build_app,
+#   node, toolchain, tauri_cli, stage, verify_staged, build_app,
 #   verify_bundle, smoke_sigterm, smoke_kill9, collect. The first failing
 #   stage stops the build path (later stages are reported as not run);
 #   collect always runs, so evidence survives a failed run. The two smokes
@@ -90,12 +50,10 @@
 #   0.11.7, cargo 1.93.1, tauri-cli 2.12.2, Node major 24 and Python 3.12.
 #   Version checks compare the exact version word, so 0.11.70 does not pass
 #   for 0.11.7. The Python pin is exported as UV_PYTHON before any other
-#   command, so it covers every uv call the script and its helpers make
-#   (build-wheel.sh, stage_runtime.py, the verifiers); the job environment of
-#   the old workflow carried it and the script did not (Mac verification
-#   2026-11-18: a uv defaulting to a free-threaded 3.14 failed the wheel
-#   stage). The toolchain stage prints the interpreter uv actually selects
-#   and refuses anything but a 3.12 with the GIL.
+#   command, so it covers every uv call the script and its helpers make. The
+#   toolchain stage prints the interpreter uv actually selects and refuses
+#   anything but a 3.12 with the GIL; this interpreter runs packaging helpers
+#   on the host and is never embedded in the app.
 # - Signing is switched off at the source: at start the script unsets every
 #   APPLE_* variable (Tauri signs and notarizes from APPLE_SIGNING_IDENTITY,
 #   APPLE_CERTIFICATE*, APPLE_API_*, APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID)
@@ -122,11 +80,9 @@
 #   decision on PR #2889, 2026-11-17). --tauri-cli-dir is a developer
 #   convenience: it names the directory and reuses an install whose version
 #   is exactly the pin.
-# - The locked PBS archive is cached under $CI_CACHE_ROOT/pbs-cache when the
-#   runner provides CI_CACHE_ROOT, and under dist/shell-macos-work/pbs-cache
-#   otherwise (owner decision 2026-11-18: GitHub Releases downloads stalled
-#   from the Mac host; a persistent, SHA-256-verified archive removes that
-#   download). stage_runtime.py verifies size and SHA-256 before reuse.
+# - Owner 2026-12-11: no wheel, PBS archive or Python runtime is built, staged,
+#   cached or embedded. stage verifies root install.sh, writes its stable-track
+#   bootstrap manifest, and stages only the offline packaging/legal/dmg tree.
 # - --source-sha <40-hex>: refuse (exit 2, before any stage) unless HEAD is
 #   that commit and the tree is clean (untracked files count). Without it a
 #   local build from a dirty tree
@@ -137,7 +93,7 @@
 #   and is reported as SKIPPED, never as passed; the manual smoke commands
 #   are in packaging/clients/README.md.
 # - Collect copies only what exists, writes SHA256SUMS only for a dmg and
-#   runtime-manifest.json that are present (never an empty file; run 50856
+#   bootstrap-manifest.json that are present (never an empty file; run 50856
 #   uploaded a lone 0-byte SHA256SUMS), and when the build did not succeed
 #   writes NOT-BUILT.txt naming the first stage that did not succeed with
 #   every build-path stage's outcome. A missing dmg after a successful build
@@ -174,13 +130,12 @@
 #   (review 38872: this file had reached the 1000-line limit).
 # - The file can be sourced without running (the tests call single stages with
 #   fake tools on PATH); init_paths recomputes every path from ROOT.
-# - S4b (t1rd / owner 2026-12-10): three-stage formal CI split so zero build,
-#   verification, smoke, or bundled-Python code runs while the signing keychain
-#   is unlocked: (1) `--build-only` (locked); (2) `--developer-id --from-staged
+# - S4b (t1rd / owner 2026-12-10): three-stage formal CI split so no build,
+#   verification, smoke or app launch runs while the signing keychain is
+#   unlocked: (1) `--build-only` (locked); (2) `--developer-id --from-staged
 #   <staged> --skip-prenotarize-launch` (unlocked: ONLY sign_preflight, sign
-#   without pre-notarize runtime-launch, and unverified handoff); (3) `--smoke-
-#   signed <signed-stage>` (after `if: always()` lock: keychain-free
-#   verify_signed incl. runtime-launch, both smokes, fail-closed collect_signed).
+#   without pre-notarize launch, and unverified handoff); (3) `--smoke-signed
+#   <signed-stage>` (after keychain lock: verify_signed, both smokes, collect).
 #   Candidate and local single-invocation `--developer-id` modes are unchanged.
 # - Works on the bash 3.2 of macOS: no associative arrays, mapfile, or
 #   empty-array expansion under `set -u`.
@@ -214,7 +169,7 @@ clear_signing_variables
 init_paths() {
     DEFAULT_OUT="${ROOT}/dist/shell-macos"
     WORK="${ROOT}/dist/shell-macos-work"
-    WHEEL_DIR="${WORK}/wheel"
+    BOOTSTRAP="${WORK}/bootstrap-manifest.json"
     BUNDLE="${ROOT}/clients/native/src-tauri/target/release/bundle"
     APP="${BUNDLE}/macos/mobe.app"
     SIGNED="${WORK}/signed"
@@ -222,7 +177,6 @@ init_paths() {
 }
 
 init_paths
-WHEEL_GLOB="*-macosx_13_0_arm64.whl"
 source "$(dirname "${BASH_SOURCE[0]}")/macos-package/signed-collect.sh"
 
 OUT=""
@@ -248,8 +202,8 @@ Usage: scripts/build/package-macos-shell.sh [options]
 
 Package the native shell as mobe.app and .dmg on a macOS arm64 Mac:
 host check, Node 24 selection, pinned toolchain check, tauri-cli install,
-wheel, runtime staging and verification, cargo tauri build, signature and
-bundle check, the two launch smokes, collection of the results.
+bootstrap and legal staging, cargo tauri build, signature and bundle check,
+the two launch smokes, collection of the results.
 Without --developer-id: an ad-hoc signed candidate only, no Developer ID
 signing, no notarization, no publishing, no upload, no secret.
 
@@ -264,8 +218,8 @@ Options:
   --skip-smoke           skip the two launch smokes (a machine without a
                          window server); reported as SKIPPED, never as passed
   --build-only           run build and bundle verification stages only, staging
-                         mobe.app, wheel, and build metadata into --out without
-                         signing or smokes (for locked-keychain CI builds)
+                         mobe.app, bootstrap manifest, and build metadata into
+                         --out without signing or smokes (for locked-keychain CI)
   --smoke-signed <dir>   verify a --from-staged unverified handoff directory
                          (verify_signed --extract-to), run both launch smokes on
                          the quarantined signed app copy, and collect the final
@@ -286,9 +240,9 @@ Developer ID signing (off unless --developer-id is given):
                          handoff for post-lock --smoke-signed
   --skip-prenotarize-launch
                          with --developer-id --from-staged: forward to
-                         sign_bundle.py so no bundled Python runs while the
-                         keychain is unlocked (post-lock verify_signed still
-                         runs runtime-launch)
+                         sign_bundle.py so no app launches while the keychain
+                         is unlocked (post-lock verify_signed still runs its
+                         final launch check)
   --identity <40-hex>    SHA-1 of the Developer ID Application identity
   --discover-identity    use the single valid Developer ID Application identity
   --notary-profile <p>   name of the stored notary credentials profile
@@ -516,7 +470,7 @@ stage_node() {
             esac
         fi
     done
-    echo "the wheel's GUI build needs Node ${NODE_MAJOR}: node on PATH is ${current} and no node and npm reporting v${NODE_MAJOR} in ${NODE24_BIN_CANDIDATES}"
+    echo "native packaging Node ${NODE_MAJOR}: node on PATH is ${current} and no node and npm reporting v${NODE_MAJOR} in ${NODE24_BIN_CANDIDATES}"
     echo "install it on the host with: brew install node@${NODE_MAJOR}"
     exit 1
 }
@@ -539,12 +493,12 @@ stage_toolchain() {
     version_word_is "${cargo_out}" cargo "${CARGO_VERSION}" || { echo "unexpected cargo: ${cargo_out} (pinned ${CARGO_VERSION})"; exit 1; }
     case "$(node --version)" in
         v${NODE_MAJOR}.*) echo "$(command -v node) $(node --version)" ;;
-        *) echo "the wheel's GUI build needs Node ${NODE_MAJOR}, found $(node --version)"; exit 1 ;;
+        *) echo "native packaging Node ${NODE_MAJOR}, found $(node --version)"; exit 1 ;;
     esac
     npm_node="$(npm version --json | grep '"node":' | tr -d ' ",')"
     case "${npm_node}" in
         node:${NODE_MAJOR}.*) echo "$(command -v npm) $(npm --version) ${npm_node}" ;;
-        *) echo "npm runs under ${npm_node}; the wheel's GUI build needs Node ${NODE_MAJOR} ($(command -v npm))"; exit 1 ;;
+        *) echo "npm runs under ${npm_node}; native packaging Node ${NODE_MAJOR} ($(command -v npm))"; exit 1 ;;
     esac
     python_out="$(uv run --no-project python -c 'import sys, sysconfig; print("%s %s gil-disabled=%s" % (sys.executable, ".".join(str(part) for part in sys.version_info[:3]), sysconfig.get_config_var("Py_GIL_DISABLED") or 0))')"
     echo "python (UV_PYTHON=${UV_PYTHON:-unset}) ${python_out}"
@@ -577,29 +531,64 @@ stage_tauri_cli() {
     echo "${installed}"
 }
 
-stage_wheel() {
-    cd "${ROOT}"
-    rm -rf "${WHEEL_DIR}"
-    bash scripts/build/build-wheel.sh "${WHEEL_DIR}"
-    test "$(find "${WHEEL_DIR}" -maxdepth 1 -name "${WHEEL_GLOB}" | wc -l | tr -d ' ')" -eq 1
+bootstrap_value() {
+    sed -n "s/^ *\"$2\": \"\([^\"]*\)\",*$/\1/p" "$1" | sed -n '1p'
+}
+
+current_source_commit() {
+    if [ -f "${WORK}/source-info.txt" ]; then
+        sed -n 's/^commit=//p' "${WORK}/source-info.txt"
+    elif [ -n "${SOURCE_SHA}" ]; then
+        printf '%s\n' "${SOURCE_SHA}"
+    else
+        git -C "${ROOT}" rev-parse HEAD 2>/dev/null || printf 'unknown\n'
+    fi
+}
+
+write_bootstrap_manifest() {
+    local commit installer_sha
+    [ -f "${ROOT}/install.sh" ] && [ ! -L "${ROOT}/install.sh" ] || { echo "missing regular installer ${ROOT}/install.sh"; exit 1; }
+    commit="$(current_source_commit)"
+    installer_sha="$(file_sha256 "${ROOT}/install.sh")"
+    printf '{\n  "sourceCommit": "%s",\n  "track": "stable",\n  "installerSha256": "%s"\n}\n' \
+        "${commit}" "${installer_sha}" > "${BOOTSTRAP}.tmp"
+    mv "${BOOTSTRAP}.tmp" "${BOOTSTRAP}"
+}
+
+verify_bootstrap_manifest() {
+    local manifest="$1" expected_commit="${2:-}" installer_sha
+    [ -f "${manifest}" ] && [ ! -L "${manifest}" ] || { echo "missing regular bootstrap manifest ${manifest}"; return 1; }
+    [ "$(bootstrap_value "${manifest}" track)" = stable ] || { echo "bootstrap manifest track must be stable: ${manifest}"; return 1; }
+    installer_sha="$(file_sha256 "${ROOT}/install.sh")"
+    [ "$(bootstrap_value "${manifest}" installerSha256)" = "${installer_sha}" ] || { echo "bootstrap manifest installerSha256 does not match install.sh: ${manifest}"; return 1; }
+    if [ -n "${expected_commit}" ]; then
+        [ "$(bootstrap_value "${manifest}" sourceCommit)" = "${expected_commit}" ] || { echo "bootstrap manifest sourceCommit mismatch: ${manifest}"; return 1; }
+    fi
 }
 
 stage_stage() {
-    local wheel cache_root
+    local legal="${ROOT}/packaging/legal/dmg" destination="${ROOT}/clients/native/src-tauri/licenses" staged
     cd "${ROOT}"
-    wheel="$(find "${WHEEL_DIR}" -maxdepth 1 -name "${WHEEL_GLOB}" -print -quit)"
-    cache_root="${CI_CACHE_ROOT:-${WORK}}"
-    uv run --no-project --python "${PYTHON_VERSION}" python packaging/clients/stage_runtime.py \
-        --target aarch64-apple-darwin --wheel "${wheel}" \
-        --cache-dir "${cache_root}/pbs-cache"
+    [ -d "${legal}" ] && [ ! -L "${legal}" ] || { echo "missing real legal directory ${legal}"; exit 1; }
+    [ -z "$(find "${legal}" -type l -print -quit)" ] || { echo "legal input contains a symlink: ${legal}"; exit 1; }
+    [ -z "$(find "${legal}" ! -type d ! -type f -print -quit)" ] || { echo "legal input contains a non-regular entry: ${legal}"; exit 1; }
+    [ -n "$(find "${legal}" -type f -print -quit)" ] || { echo "legal input is empty: ${legal}"; exit 1; }
+    staged="$(mktemp -d "${WORK}/licenses.XXXXXX")"
+    cp -R "${legal}/." "${staged}/"
+    diff -r "${legal}" "${staged}"
+    rm -rf "${destination}"
+    mkdir -p "$(dirname "${destination}")"
+    mv "${staged}" "${destination}"
+    rm -rf "${ROOT}/clients/native/src-tauri/runtime"
+    write_bootstrap_manifest
 }
 
 stage_verify_staged() {
     cd "${ROOT}"
-    short_parent hsv
-    uv run --no-project --python "${PYTHON_VERSION}" python packaging/clients/verify_runtime.py \
-        --runtime clients/native/src-tauri/runtime --root-parent "${TEMP_PARENT}" \
-        --evidence "${OUT}/verify-staged.json"
+    verify_bootstrap_manifest "${BOOTSTRAP}" "$(current_source_commit)"
+    diff -r packaging/legal/dmg clients/native/src-tauri/licenses
+    [ ! -e clients/native/src-tauri/runtime ] || { echo "staged shell contains a runtime"; exit 1; }
+    printf '{"verdict":"PASS"}\n' > "${OUT}/verify-staged.json"
 }
 
 stage_build_app() {
@@ -613,28 +602,32 @@ stage_verify_bundle() {
     codesign --verify --deep --strict --verbose=2 "${APP}"
     codesign -dv "${APP}" 2>&1 | grep -E '^(Identifier|Signature)='
     uv run --no-project --python "${PYTHON_VERSION}" python packaging/clients/signing/archives.py --app "${APP}"
-    short_parent hsv
-    uv run --no-project --python "${PYTHON_VERSION}" python packaging/clients/verify_runtime.py \
-        --runtime "${APP}/Contents/Resources/runtime" --root-parent "${TEMP_PARENT}" \
-        --evidence "${OUT}/verify-bundle.json"
+    verify_bootstrap_manifest "${BOOTSTRAP}" "$(current_source_commit)"
+    [ ! -e "${APP}/Contents/Resources/runtime" ] || { echo "built app contains a runtime"; exit 1; }
+    diff -r packaging/legal/dmg "${APP}/Contents/Resources/licenses"
+    printf '{"verdict":"PASS"}\n' > "${OUT}/verify-bundle.json"
 }
 
 stage_smoke_sigterm() {
     cd "${ROOT}"
+    verify_bootstrap_manifest "${BOOTSTRAP}" "$(current_source_commit)"
     short_parent hsm
     uv run --no-project --python "${PYTHON_VERSION}" python packaging/clients/smoke_bundle.py \
         --app "${APP}" \
         --root-parent "${TEMP_PARENT}" --stop sigterm --second-start \
         --evidence "${OUT}/smoke-sigterm.json"
+    verify_bootstrap_manifest "${BOOTSTRAP}" "$(current_source_commit)"
 }
 
 stage_smoke_kill9() {
     cd "${ROOT}"
+    verify_bootstrap_manifest "${BOOTSTRAP}" "$(current_source_commit)"
     short_parent hsm
     uv run --no-project --python "${PYTHON_VERSION}" python packaging/clients/smoke_bundle.py \
         --app "${APP}" \
         --root-parent "${TEMP_PARENT}" --stop kill9 --app-home \
         --evidence "${OUT}/smoke-kill9.json"
+    verify_bootstrap_manifest "${BOOTSTRAP}" "$(current_source_commit)"
 }
 
 APP_DATA_ENTRIES="WebKit/com.hyprial.mobe
@@ -715,8 +708,9 @@ stage_collect() {
         echo "build succeeded but no dmg"
         exit 1
     fi
-    if [ "$(status_of stage)" = success ] && [ -f clients/native/src-tauri/runtime/runtime-manifest.json ]; then
-        cp clients/native/src-tauri/runtime/runtime-manifest.json "${OUT}/"
+    if [ "$(status_of stage)" = success ]; then
+        verify_bootstrap_manifest "${BOOTSTRAP}" "$(current_source_commit)"
+        cp "${BOOTSTRAP}" "${OUT}/bootstrap-manifest.json"
     fi
     if [ "${build}" != success ]; then
         write_not_built
@@ -724,7 +718,7 @@ stage_collect() {
     write_build_info
     printf '%s\n' 'signing: ad hoc (Tauri, signingIdentity "-"); no Developer ID, not notarized' 'distributable: no (an ad-hoc candidate for internal testing)' >> "${OUT}/BUILD-INFO.txt"
     rm -f "${OUT}/SHA256SUMS"
-    for file in "${OUT}"/*.dmg "${OUT}/runtime-manifest.json"; do
+    for file in "${OUT}"/*.dmg "${OUT}/bootstrap-manifest.json"; do
         if [ -f "${file}" ]; then
             (cd "${OUT}" && shasum -a 256 "${file##*/}") >> "${OUT}/SHA256SUMS"
         fi
@@ -765,6 +759,7 @@ remove_signed_work() {
 
 stage_sign() {
     cd "${ROOT}"
+    verify_bootstrap_manifest "${BOOTSTRAP}" "${SOURCE_SHA}"
     remove_signed_work
     short_parent hss
     set -- --app "${APP}" "${IDENTITY_ARG}" --notary-profile "${NOTARY_PROFILE}" \
@@ -776,6 +771,7 @@ stage_sign() {
         set -- "$@" --skip-prenotarize-launch
     fi
     uv run --no-project --python "${PYTHON_VERSION}" python packaging/clients/sign_bundle.py "$@" --mark-unfinished
+    verify_bootstrap_manifest "${SIGNED}/bootstrap-manifest.json" "${SOURCE_SHA}"
     test -f "${SIGNED}/UNFINISHED.txt"
 }
 
@@ -791,14 +787,16 @@ stage_verify_signed() {
     set -- "$@" --out "${SIGNED}" --evidence "${OUT}/verify-signed.json" \
         --root-parent "${TEMP_PARENT}" --extract-to "${FINAL}" --mark-unfinished
     uv run --no-project --python "${PYTHON_VERSION}" python packaging/clients/sign_bundle.py "$@"
+    verify_bootstrap_manifest "${SIGNED}/bootstrap-manifest.json" "${SOURCE_SHA}"
+    matches_verified verifiedSha256 bootstrap-manifest.json "${SIGNED}/bootstrap-manifest.json"
     test -f "${FINAL}/UNFINISHED.txt"
 }
 
-BUILD_PATH="source host node toolchain tauri_cli wheel stage verify_staged build_app"
-ALL_STAGES="source host node toolchain tauri_cli wheel stage verify_staged build_app verify_bundle smoke_sigterm smoke_kill9 collect"
-BUILD_ONLY_STAGES="source host node toolchain tauri_cli wheel stage verify_staged build_app verify_bundle collect"
-SIGNED_BUILD_PATH="source host node toolchain sign_preflight tauri_cli wheel stage verify_staged build_app"
-SIGNED_STAGES="source host node toolchain sign_preflight tauri_cli wheel stage verify_staged build_app verify_bundle sign verify_signed smoke_sigterm smoke_kill9 collect"
+BUILD_PATH="source host node toolchain tauri_cli stage verify_staged build_app"
+ALL_STAGES="source host node toolchain tauri_cli stage verify_staged build_app verify_bundle smoke_sigterm smoke_kill9 collect"
+BUILD_ONLY_STAGES="source host node toolchain tauri_cli stage verify_staged build_app verify_bundle collect"
+SIGNED_BUILD_PATH="source host node toolchain sign_preflight tauri_cli stage verify_staged build_app"
+SIGNED_STAGES="source host node toolchain sign_preflight tauri_cli stage verify_staged build_app verify_bundle sign verify_signed smoke_sigterm smoke_kill9 collect"
 SIGN_ONLY_BUILD_PATH="source host sign_preflight"
 SIGN_ONLY_STAGES="source host sign_preflight sign collect"
 SMOKE_SIGNED_BUILD_PATH="source host verify_signed"
@@ -944,7 +942,6 @@ main() {
         build_stage tauri_cli
         PATH="${TAURI_CLI_DIR}/bin:${PATH}"
         export PATH
-        build_stage wheel
         build_stage stage
         build_stage verify_staged
         build_stage build_app

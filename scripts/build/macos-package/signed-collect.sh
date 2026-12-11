@@ -1,33 +1,19 @@
 # shellcheck shell=bash
-# Collection of a --developer-id run of scripts/build/package-macos-shell.sh,
-# sourced by it (never run on its own; it uses that script's variables and
-# status functions).
+# Signed and staged collection for scripts/build/package-macos-shell.sh.
 #
 # Decision record (file header; no other comments by repository rule):
-# - Moved out of package-macos-shell.sh unchanged (PR #2980 review 38872:
-#   that file had reached the 1000-line limit); the decisions on signed
-#   collection are in its header and in packaging/clients/README.md
-#   "Developer ID signing".
-# - Two changes from the same review: the signed record for BUILD-INFO.txt is
-#   assembled before anything is appended, and when it cannot be (the signed
-#   output has no BUILD-INFO.txt) the dmg, manifest and SHA256SUMS already
-#   copied into --out are removed and the run fails like any other collect
-#   failure (signed work removed, NOT-SIGNED.txt naming collect), so
-#   NOT-SIGNED.txt's "no dmg was collected" stays true. An append to
-#   BUILD-INFO.txt that fails removes the copies too and fails collect. A passing collect also
-# - S4b (t1rd / owner 2026-12-10): adds `collect_build_only`, `validate_sign_only_dir`,
-#   `prepare_sign_only`, `collect_signed_handoff`, `validate_smoke_signed_dir`, and
-#   `prepare_smoke_signed` so CI splits formal packaging into three stages:
-#   1) `--build-only` (keychain locked): dependency install, build, bundle verify;
-#   2) `--developer-id --from-staged <dir>` (keychain unlocked): ONLY
-#      sign_preflight, sign (notarize/staple), and an explicitly unverified
-#      handoff record (NO verify_signed, NO launch smokes, NO release collection
-#      while unlocked);
-#   3) `--smoke-signed <dir>` (after `if: always()` keychain lock): runs
-#      verify_signed (keychain-free --verify-only --extract-to), smoke_sigterm,
-#      smoke_kill9 on the quarantined signed app copy, and fail-closed
-#      `collect_signed` (any verify or smoke failure removes signed work and
-#      collects zero DMG/manifest/SHA256SUMS).
+# - Owner 2026-12-11: the macOS package is a thin native shell. Every staged,
+#   signed and collected manifest is bootstrap-manifest.json, pinned to the
+#   actual root install.sh bytes and the fixed stable first-install track.
+# - The three-stage formal flow keeps the keychain unlocked only for
+#   sign_preflight, sign and the explicitly unverified handoff. Post-lock
+#   verify_signed, both smokes and collect fail closed and collect no DMG or
+#   checksums after any failure.
+# - A signed collect accepts only the DMG, bootstrap manifest and SHA256SUMS
+#   whose hashes verify_signed recorded. BUILD-INFO.txt is assembled before
+#   append; any failure removes collected files and preserves NOT-SIGNED.txt.
+# - This file is sourced by package-macos-shell.sh and uses its path,
+#   bootstrap-validation and status functions. It is never run on its own.
 
 SMOKE_SIGNED_STAGED_DIR=""
 SMOKE_SIGNED_SIGNED_DIR=""
@@ -74,11 +60,12 @@ matches_verified() {
 collect_verified() {
     local name="${1##*/}"
     cp "$1" "${OUT}/" || return 1
-    cp "${SIGNED}/runtime-manifest.json" "${OUT}/" || return 1
-    (cd "${OUT}" && shasum -a 256 "${name}" runtime-manifest.json) > "${OUT}/SHA256SUMS" || return 1
+    cp "${SIGNED}/bootstrap-manifest.json" "${OUT}/" || return 1
+    verify_bootstrap_manifest "${OUT}/bootstrap-manifest.json" "${SOURCE_SHA}" || return 1
+    (cd "${OUT}" && shasum -a 256 "${name}" bootstrap-manifest.json) > "${OUT}/SHA256SUMS" || return 1
     matches_verified verifiedSha256 "${name}" "${OUT}/${name}" || return 1
     matches_verified finalCopy dmgSha256 "${OUT}/${name}" || return 1
-    matches_verified verifiedSha256 runtime-manifest.json "${OUT}/runtime-manifest.json" || return 1
+    matches_verified verifiedSha256 bootstrap-manifest.json "${OUT}/bootstrap-manifest.json" || return 1
     matches_verified verifiedSha256 SHA256SUMS "${OUT}/SHA256SUMS" || return 1
 }
 
@@ -93,13 +80,7 @@ write_not_signed() {
 }
 
 distribution_line() {
-    local wheel
-    wheel="$(find "${WHEEL_DIR}" -maxdepth 1 -name "${WHEEL_GLOB}" -print -quit)"
-    if [ -n "${wheel}" ] && uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/wheel_source_remote.py "${wheel}" >&2; then
-        echo "distributable: internal verification only (Developer ID signed, notarized and stapled, clean tree at the requested source sha, the wheel records the public source remote). External distribution needs the recorded commit to exist on the public remote, which this build does not check; until the repository has moved to GitHub, signed packages are not distributed externally (owner decision 2026-11-19, KP-100)"
-    else
-        echo "distributable: no (the wheel does not record the public source remote: for internal testers only, not for distribution)"
-    fi
+    echo "distributable: internal verification only (Developer ID signed, notarized and stapled, clean tree at the requested source sha). External distribution needs the recorded commit to exist on the public remote, which this build does not check"
 }
 
 signed_record() {
@@ -110,7 +91,7 @@ signed_record() {
 }
 
 remove_collected() {
-    rm -f "${OUT}/${1##*/}" "${OUT}/runtime-manifest.json" "${OUT}/SHA256SUMS"
+    rm -f "${OUT}/${1##*/}" "${OUT}/bootstrap-manifest.json" "${OUT}/SHA256SUMS"
 }
 
 stage_manifest_value() {
@@ -122,30 +103,25 @@ file_sha256() {
 }
 
 collect_build_only() {
-    local wheel="" wheel_count=0 runtime_manifest="" commit="unknown"
+    local commit="unknown"
     write_build_info
     printf '%s\n' 'signing: none (--build-only staged output; awaiting --from-staged)' 'distributable: no (unsigned build-only staging directory)' >> "${OUT}/BUILD-INFO.txt"
     if [ "${FAILED}" -ne 0 ] || [ "$(status_of build_app)" != success ] || [ "$(status_of verify_bundle)" != success ]; then
-        rm -rf "${OUT}/mobe.app" "${OUT}/stage-manifest.txt"
+        rm -rf "${OUT}/mobe.app"
+        rm -f "${OUT}/stage-manifest.txt" "${OUT}/bootstrap-manifest.json"
         write_not_built
         ls -l "${OUT}"
         [ "${FAILED}" -ne 0 ] || exit 1
         return 0
     fi
-    wheel_count="$(find "${WHEEL_DIR}" -maxdepth 1 -name "${WHEEL_GLOB}" | wc -l | tr -d ' ')"
-    if [ "${wheel_count}" -ne 1 ]; then
-        echo "expected exactly 1 wheel matching ${WHEEL_GLOB} in ${WHEEL_DIR}, found ${wheel_count}"
+    if [ ! -d "${APP}" ]; then
+        echo "missing built app under ${APP}"
         exit 1
     fi
-    wheel="$(find "${WHEEL_DIR}" -maxdepth 1 -name "${WHEEL_GLOB}" -print -quit)"
-    runtime_manifest="${APP}/Contents/Resources/runtime/runtime-manifest.json"
-    if [ ! -d "${APP}" ] || [ ! -f "${runtime_manifest}" ]; then
-        echo "missing built app or runtime-manifest.json under ${APP}"
-        exit 1
-    fi
+    verify_bootstrap_manifest "${BOOTSTRAP}" "$(current_source_commit)"
     rm -rf "${OUT}/mobe.app"
     cp -RPp "${APP}" "${OUT}/mobe.app"
-    cp "${wheel}" "${OUT}/${wheel##*/}"
+    cp "${BOOTSTRAP}" "${OUT}/bootstrap-manifest.json"
     cp "${WORK}/source-info.txt" "${OUT}/source-info.txt"
     cp "${WORK}/tool-versions.txt" "${OUT}/tool-versions.txt"
     commit="$(sed -n 's/^commit=//p' "${WORK}/source-info.txt")"
@@ -153,16 +129,14 @@ collect_build_only() {
         echo "mode=build-only"
         echo "source_sha=${commit}"
         echo "app=mobe.app"
-        echo "wheel=${wheel##*/}"
-        echo "runtime_manifest_sha256=$(file_sha256 "${OUT}/mobe.app/Contents/Resources/runtime/runtime-manifest.json")"
-        echo "wheel_sha256=$(file_sha256 "${OUT}/${wheel##*/}")"
+        echo "bootstrap_manifest_sha256=$(file_sha256 "${OUT}/bootstrap-manifest.json")"
     } > "${OUT}/stage-manifest.txt"
     ls -l "${OUT}"
 }
 
 validate_sign_only_dir() {
     [ -n "${SIGN_ONLY_DIR}" ] || return 0
-    local manifest="" mode="" staged_sha="" app_name="" wheel_name="" expected_rt_sha="" expected_wheel_sha="" wheel_count=0
+    local manifest="" mode="" staged_sha="" app_name="" expected_bootstrap_sha="" req=""
     SIGN_ONLY_DIR="$(absolute "${SIGN_ONLY_DIR}")"
     [ -d "${SIGN_ONLY_DIR}" ] || refuse "--from-staged directory does not exist: ${SIGN_ONLY_DIR}"
     [ ! -e "${SIGN_ONLY_DIR}/NOT-BUILT.txt" ] || refuse "--from-staged directory contains NOT-BUILT.txt: ${SIGN_ONLY_DIR}"
@@ -175,21 +149,10 @@ validate_sign_only_dir() {
     app_name="$(stage_manifest_value "${manifest}" app)"
     [ "${app_name}" = "mobe.app" ] || refuse "--from-staged manifest app entry must be mobe.app, got ${app_name:-missing}"
     [ -d "${SIGN_ONLY_DIR}/mobe.app" ] || refuse "--from-staged directory is missing mobe.app: ${SIGN_ONLY_DIR}"
-    [ -f "${SIGN_ONLY_DIR}/mobe.app/Contents/Resources/runtime/runtime-manifest.json" ] || refuse "--from-staged mobe.app is missing runtime-manifest.json"
-    expected_rt_sha="$(stage_manifest_value "${manifest}" runtime_manifest_sha256)"
-    [ -n "${expected_rt_sha}" ] && [ "${expected_rt_sha}" = "$(file_sha256 "${SIGN_ONLY_DIR}/mobe.app/Contents/Resources/runtime/runtime-manifest.json")" ] || refuse "--from-staged runtime-manifest.json sha256 mismatch"
-    wheel_name="$(stage_manifest_value "${manifest}" wheel)"
-    case "${wheel_name}" in
-        ""|*/*|..|.) refuse "--from-staged manifest wheel entry is invalid: ${wheel_name:-missing}" ;;
-        *-macosx_13_0_arm64.whl) ;;
-        *) refuse "--from-staged wheel ${wheel_name} does not match ${WHEEL_GLOB}" ;;
-    esac
-    [ -f "${SIGN_ONLY_DIR}/${wheel_name}" ] || refuse "--from-staged directory is missing staged wheel: ${wheel_name}"
-    wheel_count="$(find "${SIGN_ONLY_DIR}" -maxdepth 1 -name "${WHEEL_GLOB}" | wc -l | tr -d ' ')"
-    [ "${wheel_count}" -eq 1 ] || refuse "--from-staged directory must contain exactly 1 wheel, found ${wheel_count}"
-    expected_wheel_sha="$(stage_manifest_value "${manifest}" wheel_sha256)"
-    [ -n "${expected_wheel_sha}" ] && [ "${expected_wheel_sha}" = "$(file_sha256 "${SIGN_ONLY_DIR}/${wheel_name}")" ] || refuse "--from-staged wheel sha256 mismatch"
-    local req
+    [ ! -e "${SIGN_ONLY_DIR}/mobe.app/Contents/Resources/runtime" ] || refuse "--from-staged mobe.app contains a runtime"
+    verify_bootstrap_manifest "${SIGN_ONLY_DIR}/bootstrap-manifest.json" "${SOURCE_SHA}" || refuse "--from-staged bootstrap manifest is invalid"
+    expected_bootstrap_sha="$(stage_manifest_value "${manifest}" bootstrap_manifest_sha256)"
+    [ -n "${expected_bootstrap_sha}" ] && [ "${expected_bootstrap_sha}" = "$(file_sha256 "${SIGN_ONLY_DIR}/bootstrap-manifest.json")" ] || refuse "--from-staged bootstrap-manifest.json sha256 mismatch"
     for req in source-info.txt tool-versions.txt verify-staged.json verify-bundle.json; do
         [ -f "${SIGN_ONLY_DIR}/${req}" ] || refuse "--from-staged directory is missing required build artifact ${req}"
     done
@@ -197,7 +160,7 @@ validate_sign_only_dir() {
 
 prepare_sign_only() {
     APP="${SIGN_ONLY_DIR}/mobe.app"
-    WHEEL_DIR="${SIGN_ONLY_DIR}"
+    BOOTSTRAP="${SIGN_ONLY_DIR}/bootstrap-manifest.json"
     cp "${SIGN_ONLY_DIR}/tool-versions.txt" "${WORK}/tool-versions.txt"
     cp "${SIGN_ONLY_DIR}/verify-staged.json" "${OUT}/verify-staged.json"
     cp "${SIGN_ONLY_DIR}/verify-bundle.json" "${OUT}/verify-bundle.json"
@@ -214,8 +177,10 @@ collect_signed_handoff() {
         if [ -z "${dmg}" ] || [ ! -f "${dmg}" ]; then
             echo "every signing stage passed but there is no signed dmg in ${SIGNED}"
             dmg=""
-        elif [ ! -d "${SIGNED}/app/mobe.app" ] || [ ! -f "${SIGNED}/runtime-manifest.json" ] || [ ! -f "${SIGNED}/SHA256SUMS" ] || [ ! -f "${SIGNED}/BUILD-INFO.txt" ] || [ ! -f "${OUT}/sign-bundle.json" ] || [ ! -f "${OUT}/sign-preflight.json" ]; then
+        elif [ ! -d "${SIGNED}/app/mobe.app" ] || [ ! -f "${SIGNED}/bootstrap-manifest.json" ] || [ ! -f "${SIGNED}/SHA256SUMS" ] || [ ! -f "${SIGNED}/BUILD-INFO.txt" ] || [ ! -f "${OUT}/sign-bundle.json" ] || [ ! -f "${OUT}/sign-preflight.json" ]; then
             echo "signed handoff is incomplete under ${SIGNED} or ${OUT}"
+            dmg=""
+        elif ! verify_bootstrap_manifest "${SIGNED}/bootstrap-manifest.json" "${SOURCE_SHA}"; then
             dmg=""
         fi
     fi
@@ -230,7 +195,7 @@ collect_signed_handoff() {
             echo "signed_dir=${SIGNED}"
             echo "dmg=${dmg##*/}"
             echo "dmg_sha256=$(file_sha256 "${dmg}")"
-            echo "runtime_manifest_sha256=$(file_sha256 "${SIGNED}/runtime-manifest.json")"
+            echo "bootstrap_manifest_sha256=$(file_sha256 "${SIGNED}/bootstrap-manifest.json")"
             echo "build_info_sha256=$(file_sha256 "${SIGNED}/BUILD-INFO.txt")"
             echo "sign_bundle_sha256=$(file_sha256 "${OUT}/sign-bundle.json")"
         } > "${OUT}/signed-handoff.txt"
@@ -268,7 +233,7 @@ collect_signed_handoff() {
 validate_smoke_signed_dir() {
     [ -n "${SMOKE_SIGNED_DIR}" ] || return 0
     local manifest="" mode="" verified="" staged_sha="" staged_dir="" signed_dir=""
-    local dmg_name="" expected_dmg_sha="" expected_rt_sha="" expected_bi_sha="" expected_sb_sha="" wheel_count=0 req=""
+    local dmg_name="" expected_dmg_sha="" expected_bootstrap_sha="" expected_bi_sha="" expected_sb_sha="" req=""
     SMOKE_SIGNED_DIR="$(absolute "${SMOKE_SIGNED_DIR}")"
     [ -d "${SMOKE_SIGNED_DIR}" ] || refuse "--smoke-signed directory does not exist: ${SMOKE_SIGNED_DIR}"
     manifest="${SMOKE_SIGNED_DIR}/signed-handoff.txt"
@@ -284,8 +249,9 @@ validate_smoke_signed_dir() {
     [ -n "${staged_dir}" ] && [ -d "${staged_dir}" ] || refuse "--smoke-signed staged_dir is missing: ${staged_dir:-missing}"
     [ -n "${signed_dir}" ] && [ -d "${signed_dir}" ] || refuse "--smoke-signed signed_dir is missing: ${signed_dir:-missing}"
     [ -d "${signed_dir}/app/mobe.app" ] || refuse "--smoke-signed signed app is missing: ${signed_dir}/app/mobe.app"
-    wheel_count="$(find "${staged_dir}" -maxdepth 1 -name "${WHEEL_GLOB}" | wc -l | tr -d ' ')"
-    [ "${wheel_count}" -eq 1 ] || refuse "--smoke-signed staged_dir must contain exactly 1 wheel, found ${wheel_count}"
+    [ ! -e "${signed_dir}/app/mobe.app/Contents/Resources/runtime" ] || refuse "--smoke-signed signed app contains a runtime"
+    verify_bootstrap_manifest "${staged_dir}/bootstrap-manifest.json" "${SOURCE_SHA}" || refuse "--smoke-signed staged bootstrap manifest is invalid"
+    verify_bootstrap_manifest "${signed_dir}/bootstrap-manifest.json" "${SOURCE_SHA}" || refuse "--smoke-signed signed bootstrap manifest is invalid"
     dmg_name="$(stage_manifest_value "${manifest}" dmg)"
     case "${dmg_name}" in
         ""|*/*|..|.) refuse "--smoke-signed manifest dmg entry is invalid: ${dmg_name:-missing}" ;;
@@ -293,13 +259,12 @@ validate_smoke_signed_dir() {
         *) refuse "--smoke-signed dmg ${dmg_name} is not an aarch64 signed dmg" ;;
     esac
     [ -f "${signed_dir}/${dmg_name}" ] || refuse "--smoke-signed signed dmg is missing: ${signed_dir}/${dmg_name}"
-    [ -f "${signed_dir}/runtime-manifest.json" ] || refuse "--smoke-signed runtime-manifest.json is missing under ${signed_dir}"
     [ -f "${signed_dir}/SHA256SUMS" ] || refuse "--smoke-signed SHA256SUMS is missing under ${signed_dir}"
     [ -f "${signed_dir}/BUILD-INFO.txt" ] || refuse "--smoke-signed BUILD-INFO.txt is missing under ${signed_dir}"
     expected_dmg_sha="$(stage_manifest_value "${manifest}" dmg_sha256)"
     [ -n "${expected_dmg_sha}" ] && [ "${expected_dmg_sha}" = "$(file_sha256 "${signed_dir}/${dmg_name}")" ] || refuse "--smoke-signed signed dmg sha256 mismatch"
-    expected_rt_sha="$(stage_manifest_value "${manifest}" runtime_manifest_sha256)"
-    [ -n "${expected_rt_sha}" ] && [ "${expected_rt_sha}" = "$(file_sha256 "${signed_dir}/runtime-manifest.json")" ] || refuse "--smoke-signed runtime-manifest.json sha256 mismatch"
+    expected_bootstrap_sha="$(stage_manifest_value "${manifest}" bootstrap_manifest_sha256)"
+    [ -n "${expected_bootstrap_sha}" ] && [ "${expected_bootstrap_sha}" = "$(file_sha256 "${signed_dir}/bootstrap-manifest.json")" ] || refuse "--smoke-signed bootstrap-manifest.json sha256 mismatch"
     expected_bi_sha="$(stage_manifest_value "${manifest}" build_info_sha256)"
     [ -n "${expected_bi_sha}" ] && [ "${expected_bi_sha}" = "$(file_sha256 "${signed_dir}/BUILD-INFO.txt")" ] || refuse "--smoke-signed BUILD-INFO.txt sha256 mismatch"
     for req in source-info.txt tool-versions.txt verify-staged.json verify-bundle.json sign-preflight.json sign-bundle.json; do
@@ -313,7 +278,7 @@ validate_smoke_signed_dir() {
 
 prepare_smoke_signed() {
     SIGNED="${SMOKE_SIGNED_SIGNED_DIR}"
-    WHEEL_DIR="${SMOKE_SIGNED_STAGED_DIR}"
+    BOOTSTRAP="${SIGNED}/bootstrap-manifest.json"
     cp "${SMOKE_SIGNED_DIR}/tool-versions.txt" "${WORK}/tool-versions.txt"
     cp "${SMOKE_SIGNED_DIR}/verify-staged.json" "${OUT}/verify-staged.json"
     cp "${SMOKE_SIGNED_DIR}/verify-bundle.json" "${OUT}/verify-bundle.json"
