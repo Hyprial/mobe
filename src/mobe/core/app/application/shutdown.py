@@ -530,12 +530,14 @@ class _ShutdownMixin:
                     "dispatch runtime did not drain; refusing unsafe domain teardown"
                 )
             self._dispatch_cadence = None
+        org_maintenance = getattr(self, "_org_maintenance_cadence", None)
+        if org_maintenance is not None:
+            if not org_maintenance.close(5.0):
+                raise RuntimeError("org maintenance did not drain; refusing unsafe sidecar teardown")
+            self._org_maintenance_cadence = None
         if self._forwarding_cadence is not None:
-            cadence = self._forwarding_cadence
-            if not cadence.close(5.0):
-                raise RuntimeError(
-                    "forwarding effects did not drain; refusing unsafe sidecar teardown"
-                )
+            if not self._forwarding_cadence.close(5.0):
+                raise RuntimeError("forwarding effects did not drain; refusing unsafe sidecar teardown")
             self._forwarding_cadence = None
         admission_cadence = getattr(self, "_service_admission_cadence", None)
         if admission_cadence is not None:

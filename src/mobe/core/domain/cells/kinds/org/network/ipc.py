@@ -11,7 +11,8 @@ Decision record (service grant device encryption key, 2026-11-26: the published 
   one construction point of the network service, so the ``org.*`` handlers,
   ``publish_self_for_app`` and the per-org actor all publish the pair and no
   caller has to remember it.  ``publish_self_for_app`` has one caller, the
-  forwarding maintenance tick, which runs it on the first tick and whenever
+  org-maintenance cadence the maintenance tick submits (never the forwarding
+  cadence a join waits on, KP-370), which runs it on the first tick and whenever
   the sidecar address changes, and otherwise at most every ten seconds.
 - The reader is bound to the home, the state directory, and a per-app in-memory
   ``EncryptionKeyCache`` keyed by ``(user_id, device_uid)`` so steady-state
@@ -26,6 +27,13 @@ Decision record (service grant device encryption key, 2026-11-26: the published 
   here: this path needs an org to publish into and a sidecar address.
 - ``invalid_device_diagnostics`` is public for other modules; the underscore
   alias remains only for the org callers that still import it.
+
+Decision record (KP-370, 2026-12-11):
+- A bootstrap redial waits at most ``JOIN_REDIAL_WAIT_SECONDS`` (10 s, further
+  bounded by the join budget) for the forwarding reconcile.  It is the redial's
+  own limit, no longer borrowed from the membership-status sidecar budget; the
+  value is unchanged because the reconcile the join waits on no longer queues
+  behind the join's own org actor.
 """
 
 from __future__ import annotations
@@ -77,6 +85,8 @@ from mobe.core.domain.cells.kinds.org.cell_actor.sync import (
     lookup_owner_org_cell,
     owner_org_cell_bound,
 )
+
+JOIN_REDIAL_WAIT_SECONDS = 10.0
 
 
 def invalid_device_diagnostics(app: Any) -> InvalidDeviceQuarantine:
@@ -164,7 +174,7 @@ def _build_service(
         # Bootstrap steps need the redial done before the next step, but it
         # runs on the single-owner cadence, bounded, never on this thread.
         try:
-            timeout = REQUEST_MEMBERSHIP_WAIT_SECONDS
+            timeout = JOIN_REDIAL_WAIT_SECONDS
             if service._join_budget is not None:
                 timeout = service._join_budget.remaining("redial", timeout)
             app._await_forwarding_reconcile("org-join", timeout=timeout)
