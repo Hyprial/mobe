@@ -18,7 +18,10 @@
 #   raw status output, or unfiltered logs.
 # - Exit code rule: unexpected FAIL -> 1; any BLOCKED without unexpected FAIL
 #   -> 3; all PASS or N1a FAIL(KP-365) with N1b PASS and N2 PASS -> 0, because
-#   N1a failing with MEMBER_CONFLICT before P6 is expected and not a regression.
+#   N1a failing with MEMBER_CONFLICT before personal tailnet P6 is expected
+#   and not a regression. The N1a FAIL(KP-365) RESULT line carries
+#   exit-code=unaffected revisit=P6 (other segments still affect the exit code;
+#   revisited at personal tailnet P6).
 """Preconditions, staging device approval, verdicts, redaction, and state probes for E2E-034."""
 
 from __future__ import annotations
@@ -582,7 +585,7 @@ def classify_n1a_join_error(code: str, *, item: str = "org.request") -> SegmentV
             step="join",
             item=item,
             code=code,
-            detail="known=KP-365 not-a-regression",
+            detail="known=KP-365 not-a-regression exit-code=unaffected revisit=P6",
         )
     return SegmentVerdict(
         segment="N1a",
@@ -658,7 +661,12 @@ def format_result_line(verdict: SegmentVerdict, *, forbidden: Iterable[str] = ()
 
 
 def compute_exit_code(verdicts: Sequence[SegmentVerdict]) -> int:
-    """Return 1 on unexpected FAIL, 3 on BLOCKED, and 0 on PASS (or N1a FAIL(KP-365))."""
+    """Return 1 on unexpected FAIL, 3 on BLOCKED, and 0 on PASS (or N1a FAIL(KP-365)).
+
+    N1a FAIL(KP-365) carries exit-code=unaffected revisit=P6: it alone does not
+    change the exit code (other segments still can); revisited at personal
+    tailnet P6.
+    """
 
     if any(v.status == "FAIL" for v in verdicts):
         return 1
