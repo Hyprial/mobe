@@ -34,6 +34,11 @@
 #   failures, and cf-mitigated edge challenges attach allowlisted key=value
 #   detail tokens formatted by _org_network_membership_login_reason.py so
 #   public RESULT lines stay diagnosable without leaking URLs or account data.
+# - Per-node joined positive control checks tailnetCount, rosterPresent,
+#   memberReady, and registeredPeerAdmitted (returned state still carries
+#   assignedSlotCount); forwarding slot assignment is checked per pair in
+#   _org_network_membership_control.py because only the dialing side of a pair
+#   holds an assigned slot.
 """Preconditions, staging device approval, verdicts, redaction, and state probes for E2E-034."""
 
 from __future__ import annotations
@@ -901,10 +906,6 @@ def assert_joined_membership_control(
         ("rosterPresent", state.get("rosterPresent") is True),
         ("memberReady", state.get("memberReady") is True),
         ("registeredPeerAdmitted", state.get("registeredPeerAdmitted") is True),
-        (
-            "assignedSlotCount",
-            isinstance(state.get("assignedSlotCount"), int) and state["assignedSlotCount"] >= 1,
-        ),
     )
     for field_name, passed in checks:
         if not passed:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import runpy
 import sys
 from pathlib import Path
@@ -23,6 +24,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+
+from tests.integration.e2e.harness.diagnostics.e2e034.test_daemon_request_schemas import (
+    assert_valid_daemon_request_params,
+)
 
 ROOT = Path(__file__).resolve().parents[5]
 RUNNER = ROOT / "contract/e2e/run-org-network-membership.py"
@@ -458,6 +463,7 @@ def test_leave_receipt_tailnet_unchanged_true_fails_naming_step_and_item(
     fake_daemon = runner["IsolatedDaemon"](Path(sys.executable), tmp_path / "b", "b")
 
     def fake_request(_daemon: Any, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        assert_valid_daemon_request_params(method, params)
         assert method == "org.leave"
         if params.get("confirmed") is True:
             return {"phase": "complete", "tailnetUnchanged": True, "operationId": "op-123"}
@@ -526,11 +532,19 @@ def test_uncaught_command_assertion_error_with_secrets_never_leaks_and_emits_thr
     assert len(result_lines) == 3
     assert result_lines[0].startswith("RESULT N1a FAIL ")
     assert "UNEXPECTED_AssertionError" in result_lines[0]
+    assert re.search(
+        r"where=_org_network_membership_probes\.create_accepting_root_org:[0-9]+ "
+        r"at=run-org-network-membership\._run_n1a:[0-9]+$",
+        result_lines[0],
+    )
+    assert str(tmp_path) not in result_lines[0]
     assert "Traceback" not in captured.out and "Traceback" not in captured.err
 
     evidence_files = list(artifacts.glob("e2e-034-evidence-*.json"))
     assert len(evidence_files) == 1
     evidence_text = evidence_files[0].read_text(encoding="utf-8")
+    evidence_obj = json.loads(evidence_text)
+    assert result_lines[0].endswith(evidence_obj["N1a"]["detail"])
     assert "Traceback" not in evidence_text
     for secret in SENTINEL_SECRETS:
         assert secret not in captured.out
@@ -615,8 +629,19 @@ def test_main_last_resort_catch_emits_three_results_without_traceback_or_secrets
     result_lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
     assert len(result_lines) == 3
     assert all("UNEXPECTED_RuntimeError" in line for line in result_lines)
+    assert all(
+        re.search(
+            r"where=run-org-network-membership\.main\.<locals>\._run_bounded:[0-9]+ "
+            r"at=run-org-network-membership\.main:[0-9]+$",
+            line,
+        )
+        for line in result_lines
+    )
+    assert all(str(tmp_path) not in line for line in result_lines)
     assert "Traceback" not in captured.out and "Traceback" not in captured.err
     evidence_text = next(artifacts.glob("e2e-034-evidence-*.json")).read_text(encoding="utf-8")
+    evidence_obj = json.loads(evidence_text)
+    assert all(line.endswith(evidence_obj["detail"]) for line in result_lines)
     assert "Traceback" not in evidence_text
     for secret in SENTINEL_SECRETS:
         assert secret not in captured.out
@@ -732,15 +757,21 @@ def test_leave_record_probe_treats_only_unknown_doc_as_absent_and_checks_online_
     ScenarioFailure = runner["ScenarioFailure"]
     fake_daemon = runner["IsolatedDaemon"](Path(sys.executable), tmp_path / "b", "b")
 
-    assert leave_present(fake_daemon, "sp-1", "owner-c", request_fn=lambda *_a, **_k: {"text": "{}"}) is True
+    def _present_request(_daemon: Any, method: str, params: dict[str, Any], **_k: Any) -> dict[str, Any]:
+        assert_valid_daemon_request_params(method, params)
+        return {"text": "{}"}
 
-    def raise_unknown_doc(*_a: Any, **_k: Any) -> Any:
+    assert leave_present(fake_daemon, "sp-1", "owner-c", request_fn=_present_request) is True
+
+    def raise_unknown_doc(_daemon: Any, method: str, params: dict[str, Any], **_k: Any) -> Any:
+        assert_valid_daemon_request_params(method, params)
         raise RequestPortError("unknown-doc", "missing")
 
     assert leave_present(fake_daemon, "sp-1", "owner-c", request_fn=raise_unknown_doc) is False
 
     for non_absent_code in ("unavailable", "unknown-space", "INVALID_ARGUMENT", "not-a-member"):
-        def raise_other(*_a: Any, _code: str = non_absent_code, **_k: Any) -> Any:
+        def raise_other(_daemon: Any, method: str, params: dict[str, Any], _code: str = non_absent_code, **_k: Any) -> Any:
+            assert_valid_daemon_request_params(method, params)
             raise RequestPortError(_code, "error")
 
         with pytest.raises(RequestPortError):
@@ -769,7 +800,8 @@ def test_leave_record_probe_treats_only_unknown_doc_as_absent_and_checks_online_
     wait_sweep = runner["wait_authority_revoked_and_leave_deleted"]
     calls = [0]
 
-    def busy_then_unknown(*_a: Any, **_k: Any) -> Any:
+    def busy_then_unknown(_daemon: Any, method: str, params: dict[str, Any], **_k: Any) -> Any:
+        assert_valid_daemon_request_params(method, params)
         calls[0] += 1
         if calls[0] == 1:
             raise RequestPortError("unavailable", "busy")
