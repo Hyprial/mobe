@@ -145,14 +145,17 @@ addresses or derived keys. A member that applies a closed roster stores it as
 closed and drops its lease. `membership-status` rows carry a Boolean `closed`
 (`memberReady:false` when closed).
 
-`tailnet-forget` `{operationId, tailnetId, orgDeleted}` is local only (remote
-peers cannot reach it). It removes the local store entry and every receipt of
-that tailnet and keeps no receipt of its own, so a repeat returns
-`MEMBERSHIP_NOT_INITIALIZED`. A closed tailnet can always be forgotten. An open
-one can be forgotten only with the daemon's `orgDeleted:true` proof (the OrgFS
-`deleted` marker), otherwise `CONFIRMATION_REQUIRED`, and never by its
-authority: the authority of an open tailnet gets `LAST_AUTHORITY_REFUSED` and
-must shut it down first.
+`tailnet-forget` `{operationId, tailnetId, orgDeleted?, left?}` is local only
+(remote peers cannot reach it). It removes the local store entry, every receipt
+of that tailnet, and its in-memory lease and suspension state, keeping no
+receipt of its own so a repeat returns `MEMBERSHIP_NOT_INITIALIZED`. Once
+forgotten, the tailnet is no longer listed in `membership-status` and its former
+peers are no longer admitted by this sidecar. A closed tailnet can always be
+forgotten. An open one can be forgotten only by a non-authority member with
+either `orgDeleted:true` (the OrgFS `deleted` marker) or `left:true` (the member
+left the org); with neither flag set it returns `CONFIRMATION_REQUIRED`. The
+authority of an open tailnet cannot use `orgDeleted:true` or `left:true`: it
+always gets `LAST_AUTHORITY_REFUSED` and must shut the tailnet down first.
 
 The daemon's org deletion (`org.delete`) runs only on the authority, as the
 sidecar reports it (`role: "authority"`). It reads the unfiltered
@@ -164,7 +167,8 @@ with the preview before it writes the OrgFS tombstone, then calls
 closed roster stays fetchable (OrgFS sync rides tailnet admission); the owner
 removes it with `org.leave`, which calls `tailnet-forget`. Members call
 `tailnet-forget` with `orgDeleted:true` from `org.leave` once they observe the
-`deleted` marker or a closed roster.
+`deleted` marker or a closed roster, or with `left:true` when this device leaves
+its last org using that tailnet.
 
 Sidecar refusal codes surface through Python unchanged: the network service
 raises them as `OrgNetworkError(code)` and IPC returns that code as the daemon
@@ -178,8 +182,8 @@ sidecar), `FORWARD_PROTOCOL` (the sidecar exited) and
 without error data (the daemon drops sidecar diagnostics from `org.delete`
 errors so a declared code is never rewritten); `org.leave` declares
 `LAST_AUTHORITY_REFUSED`, which the daemon raises itself before calling the
-sidecar. The daemon always sends `confirmed:true` and `orgDeleted:true`, so
-`CONFIRMATION_REQUIRED` is not reachable through it. `org.invite` and
+sidecar. The daemon always sends `confirmed:true` and either `orgDeleted:true`
+or `left:true`, so `CONFIRMATION_REQUIRED` is not reachable through it. `org.invite` and
 `org.remove` refuse an org with the `deleted` marker (`ORG_ALREADY_DELETED`)
 before a closed tailnet could answer `MEMBER_REVOKED`; redeeming an invite of a
 closed tailnet fails as before with `INVITE_INVALID` (the invite is revoked) or

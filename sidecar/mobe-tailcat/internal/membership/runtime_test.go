@@ -572,6 +572,104 @@ func TestTailnetForgetRefusesTheAuthorityOfAnOpenTailnet(t *testing.T) {
 	}
 }
 
+func redeemIntoTailnet(t *testing.T) (*Manager, string) {
+	t.Helper()
+	a, b := identity("a"), identity("b")
+	auth := openTest(t, a)
+	initStore(t, auth, a, a)
+	auth.SetMemberAdmitProvider(func(context.Context, MemberAdmitParams) error { return nil })
+	inv := createInviteV3(t, auth, "inv-left", "tn", "tn", time.Now().Add(time.Hour).UnixMilli())
+	memberPeer := key.NewNode().Public().String()
+	dial := func(context.Context, Authority) (net.Conn, error) {
+		client, server := net.Pipe()
+		go auth.ServeControl(server, memberPeer)
+		return client, nil
+	}
+	member, err := Open(filepath.Join(t.TempDir(), "state", "membership.json"), b, func(string) (string, error) { return memberPeer, nil }, dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { member.Close() })
+	invoke(t, member, "invite-redeem", RedeemParams{OperationID: "redeem-left", Invite: inv})
+	authPeer := member.store.Tailnets["tn"].Members[a.DeviceID].ClientPublicByServer[b.ServerPublic]
+	if authPeer == "" || !member.Admits(authPeer) || member.leases["tn"].IsZero() {
+		t.Fatal("redeemed member is not admitting the authority")
+	}
+	return member, authPeer
+}
+
+func TestTailnetForgetLeftAllowsMemberToForgetOpenTailnet(t *testing.T) {
+	m, authPeer := redeemIntoTailnet(t)
+	data, err := m.Execute(context.Background(), request("tailnet-forget", map[string]any{"operationId": "forget-left", "tailnetId": "tn", "left": true}))
+	if err != nil {
+		t.Fatalf("tailnet-forget left failed: %v", err)
+	}
+	var out struct {
+		TailnetID string `json:"tailnetId"`
+		Forgotten bool   `json:"forgotten"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil || out.TailnetID != "tn" || !out.Forgotten {
+		t.Fatalf("unexpected forget result: %s (%v)", data, err)
+	}
+	var status Status
+	json.Unmarshal(invoke(t, m, "membership-status", struct {
+		TailnetID string `json:"tailnetId,omitempty"`
+	}{}), &status)
+	if len(status.Tailnets) != 0 {
+		t.Fatalf("membership-status still lists tailnets: %+v", status.Tailnets)
+	}
+	if m.Admits(authPeer) {
+		t.Fatal("former authority peer is still admitted")
+	}
+	if _, ok := m.leases["tn"]; ok {
+		t.Fatal("lease for forgotten tailnet still exists")
+	}
+}
+
+func TestTailnetForgetLeftRefusesAuthorityOfOpenTailnet(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	m := openTest(t, a)
+	initStore(t, m, a, a, b)
+	if _, err := m.Execute(context.Background(), request("tailnet-forget", map[string]any{"operationId": "forget-auth-left", "tailnetId": "tn", "left": true})); Code(err) != "LAST_AUTHORITY_REFUSED" {
+		t.Fatalf("authority forget with left=true = %v, want LAST_AUTHORITY_REFUSED", err)
+	}
+	if tn := m.store.Tailnets["tn"]; tn == nil || tn.Closed {
+		t.Fatal("refused forget changed the open tailnet")
+	}
+}
+
+func TestTailnetForgetWithoutProofRefusesOpenTailnet(t *testing.T) {
+	m, _ := redeemIntoTailnet(t)
+	if _, err := m.Execute(context.Background(), request("tailnet-forget", map[string]any{"operationId": "forget-none", "tailnetId": "tn", "orgDeleted": false})); Code(err) != "CONFIRMATION_REQUIRED" {
+		t.Fatalf("forget without flags = %v, want CONFIRMATION_REQUIRED", err)
+	}
+	if m.store.Tailnets["tn"] == nil {
+		t.Fatal("refused forget removed the tailnet")
+	}
+}
+
+func TestTailnetForgetLeftRepeatReturnsNotInitialized(t *testing.T) {
+	m, _ := redeemIntoTailnet(t)
+	ctx := context.Background()
+	if _, err := m.Execute(ctx, request("tailnet-forget", map[string]any{"operationId": "forget-left-1", "tailnetId": "tn", "left": true})); err != nil {
+		t.Fatalf("initial forget failed: %v", err)
+	}
+	if _, err := m.Execute(ctx, request("tailnet-forget", map[string]any{"operationId": "forget-left-2", "tailnetId": "tn", "left": true})); Code(err) != "MEMBERSHIP_NOT_INITIALIZED" {
+		t.Fatalf("repeat forget = %v, want MEMBERSHIP_NOT_INITIALIZED", err)
+	}
+}
+
+func TestTailnetForgetValidationRejectsUnknownKeysAndBothFalse(t *testing.T) {
+	m, _ := redeemIntoTailnet(t)
+	ctx := context.Background()
+	if _, err := m.Execute(ctx, request("tailnet-forget", map[string]any{"operationId": "forget-both-false", "tailnetId": "tn", "orgDeleted": false, "left": false})); Code(err) != "CONFIRMATION_REQUIRED" {
+		t.Fatalf("both flags false = %v, want CONFIRMATION_REQUIRED", err)
+	}
+	if _, err := m.Execute(ctx, request("tailnet-forget", map[string]any{"operationId": "forget-extra", "tailnetId": "tn", "left": true, "extra": true})); Code(err) != "BAD_REQUEST" {
+		t.Fatalf("unknown key = %v, want BAD_REQUEST", err)
+	}
+}
+
 func TestMemberFetchesClosedRosterRemotelyAfterAuthorityRestart(t *testing.T) {
 	a, b := identity("a"), identity("b")
 	authority := openTest(t, a)
