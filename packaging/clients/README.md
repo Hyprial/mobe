@@ -329,9 +329,10 @@ The default remains ad hoc. A local single-invocation formal run requires a
 clean `--source-sha`, one valid Developer ID Application identity and an
 existing notarytool credential profile in an unlocked keychain:
 
+With `MOBE_BUILD_SOURCE_REMOTE` set as documented above:
+
 ```sh
-MOBE_BUILD_SOURCE_REMOTE=https://github.com/Hyprial/mobe.git \
-  bash scripts/build/package-macos-shell.sh --developer-id \
+bash scripts/build/package-macos-shell.sh --developer-id \
   --discover-identity --notary-profile <profile> \
   --source-sha <source-sha> --out "$PWD/dist/shell-macos-signed"
 ```
@@ -393,6 +394,7 @@ as stated above.
 | --- | --- | --- |
 | `/Applications/mobe.app` or the copied test app | Native shell only | — |
 | `~/.mobe` | Shared app/CLI home, identity, messages and daemon state | yes |
+| `~/Library/Application Support/com.hyprial.mobe` | Daemon socket on macOS | yes |
 | `${XDG_CONFIG_HOME:-~/.config}/mobe/install.json` | Shared script-install receipt and tool locator | yes |
 | `${XDG_CONFIG_HOME:-~/.config}/mobe/shell-bootstrap.json` and its lock | App-owned resumable bootstrap bookkeeping | yes |
 | uv tool directory and console entry point, normally `~/.local/share/uv/tools/mobe` and `~/.local/bin/mobe` | Shared installed mobe used by both app and CLI | yes, when their uv/HOME inputs are redirected |
