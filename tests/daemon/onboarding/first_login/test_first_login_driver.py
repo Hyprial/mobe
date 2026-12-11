@@ -491,4 +491,4 @@ def test_auth_failure_after_tokens_keeps_its_code_and_logs_without_secrets(
         if error_code in record.getMessage()
     ]
     assert matching_logs
-    assert any("IdentityError" in line for line in matching_logs)
+    assert f"first login stopped: {error_code} (auth operation)" in matching_logs

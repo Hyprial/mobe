@@ -39,7 +39,8 @@
 # - Serving-start launch failure (2026-12-11).  When the identity committed and
 #   the daemon stopped during serving start, ``_failure`` reuses
 #   ``daemon_start.read_daemon_launch_failure`` to surface the daemon's failure
-#   code and authored message instead of ``SUBMIT_OUTCOME_UNKNOWN``, keeping
+#   code plus one fixed sentence naming only that code (no per-code text is
+#   copied from the daemon) instead of ``SUBMIT_OUTCOME_UNKNOWN``, keeping
 #   ``state``, ``stage``, ``identityCommitted`` and ``nextSteps`` in ``data``
 #   with no paths or exception text.
 # - Login code never names an adapter.

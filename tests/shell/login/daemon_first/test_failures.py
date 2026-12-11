@@ -184,17 +184,18 @@ def test_serving_start_failure_in_launch_log_reports_real_code(make_world):
     world.answers["auth.operation.get"] = [
         answer(state="authenticated", stage="stopped", device=None)
     ]
+    daemon_error_text = (
+        "Managed networking requires a private Unix listener or a "
+        "Windows loopback TCP listener; use forwarding=off for an "
+        "isolated TCP lab."
+    )
     (world.state / "daemon-launch.log").write_text(
         "mobe-launch-boundary:ca15c33a2a7446cd9a8418e8882ef402\n"
         + json.dumps(
             {
                 "ok": False,
                 "code": "FORWARDING_TARGET_INVALID",
-                "error": (
-                    "Managed networking requires a private Unix listener or a "
-                    "Windows loopback TCP listener; use forwarding=off for an "
-                    "isolated TCP lab."
-                ),
+                "error": daemon_error_text,
                 "pid": 4242,
                 "epoch": "epoch-serving",
             }
@@ -206,7 +207,12 @@ def test_serving_start_failure_in_launch_log_reports_real_code(make_world):
     payload = _failure(world, world.login("--no-open"))
 
     assert payload["code"] == "FORWARDING_TARGET_INVALID"
-    assert "Managed networking requires" in payload["error"]
+    assert (
+        payload["error"]
+        == "the daemon stopped during serving start and reported FORWARDING_TARGET_INVALID"
+    )
+    assert daemon_error_text not in json.dumps(payload)
+    assert "Managed networking requires" not in json.dumps(payload)
     assert payload["data"]["state"] == "authenticated"
     assert payload["data"]["stage"] == "stopped"
     assert payload["data"]["identityCommitted"] is True
@@ -238,6 +244,10 @@ def test_serving_start_failure_never_leaks_paths_or_exception_text_from_launch_l
     payload = _failure(world, world.login("--no-open"))
 
     assert payload["code"] == "BOOTSTRAP_LIFECYCLE_FAILED"
+    assert (
+        payload["error"]
+        == "the daemon stopped during serving start and reported BOOTSTRAP_LIFECYCLE_FAILED"
+    )
     assert "/home/alice" not in json.dumps(payload)
     assert "Errno 13" not in json.dumps(payload)
     assert payload["data"]["state"] == "authenticated"
@@ -261,8 +271,17 @@ def test_serving_start_failure_never_leaks_paths_or_exception_text_from_launch_l
             }
         )
         + "\n",
+        "mobe-launch-boundary:ca15c33a2a7446cd9a8418e8882ef402\n"
+        + json.dumps(
+            {
+                "ok": False,
+                "code": "FORWARDING_TARGET_INVALID",
+                "error": "missing pid field",
+            }
+        )
+        + "\n",
     ],
-    ids=["no-failure-line", "missing-boundary", "other-pid"],
+    ids=["no-failure-line", "missing-boundary", "other-pid", "missing-pid"],
 )
 def test_serving_start_without_matching_launch_failure_stays_unknown(make_world, log_content):
     world = make_world(cell="ownerless", phase="bootstrap")
@@ -276,3 +295,61 @@ def test_serving_start_without_matching_launch_failure_stays_unknown(make_world,
     assert payload["code"] == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
     assert payload["data"]["identityCommitted"] is True
     assert payload["data"]["nextSteps"] == ["mobe daemon start"]
+
+
+def test_serving_start_without_daemon_pid_stays_unknown(make_world):
+    world = make_world(cell="ownerless", phase=None)
+    world.answers["auth.operation.get"] = [
+        answer(state="authenticated", stage="stopped", device=None)
+    ]
+    (world.state / "daemon-launch.log").write_text(
+        "mobe-launch-boundary:ca15c33a2a7446cd9a8418e8882ef402\n"
+        + json.dumps(
+            {
+                "ok": False,
+                "code": "FORWARDING_TARGET_INVALID",
+                "error": "stale launch failure",
+                "pid": 4242,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    payload = _failure(world, world.login("--no-open"))
+
+    assert payload["code"] == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+    assert payload["data"]["identityCommitted"] is True
+    assert payload["data"]["nextSteps"] == ["mobe daemon start"]
+
+
+def test_daemon_start_launch_log_summary_ignores_generic_failure_without_expected_pid(tmp_path):
+    from mobe.cli.commands.common import daemon_start
+
+    stream, capture, marker, offset = daemon_start._daemon_launch_capture(tmp_path)
+    try:
+        stream.write(
+            (
+                json.dumps(
+                    {
+                        "ok": False,
+                        "code": "FORWARDING_TARGET_INVALID",
+                        "error": "sensitive daemon detail",
+                        "pid": 4242,
+                    }
+                )
+                + "\n"
+            ).encode("utf-8")
+        )
+        summary = daemon_start._daemon_launch_log_summary(
+            stream, marker=marker, offset=offset
+        )
+        assert summary == {
+            "logAvailable": True,
+            "daemonEvents": [],
+            "recentLog": None,
+        }
+        assert "sensitive daemon detail" not in json.dumps(summary)
+    finally:
+        stream.close()
+        capture.unlink(missing_ok=True)

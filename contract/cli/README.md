@@ -64,7 +64,16 @@ stays exactly one JSON object.
   the keys `ok, identity, device, daemon, migration, pending, verificationUri,
   userCode` (plus `nextSteps`); a device that cannot be registered is exit 0 with
   `device.ready: false` and `device.retry: "serving-start"`; Ctrl-C after the
-  identity is committed exits 130. A serving daemon on a home with no owner
+  identity is committed exits 130. A login that ends before the identity is
+  committed with a failure the daemon recorded on the auth operation returns that
+  operation's code and fixed message (for example `USER_ID_INVALID`), with
+  `data.state: "failed"`; nothing was written. When the identity is committed and
+  the daemon stops during serving start, the result has
+  `data.identityCommitted: true` and `data.nextSteps: ["mobe daemon start"]`; its
+  code is the code on the failure line that the same daemon process (matching
+  pid) wrote to its launch log (for example `FORWARDING_TARGET_INVALID`), with
+  one fixed message that names only the code, and without such a line the code is
+  `SUBMIT_OUTCOME_UNKNOWN`. A serving daemon on a home with no owner
   refuses with the daemon's own `IDENTITY_CONFLICT`. `login --no-daemon` does not
   exist.
 - `mobe provider login <provider> --subscription` is one daemon operation in

@@ -62,8 +62,8 @@
 # - Auth failures returned via state (2026-12-11).  When ``poll_authentication``
 #   records a terminal ``failed`` operation with an authored error code, the
 #   driver stops the run with that code (populating ``completion.failure``) and
-#   emits the same ``first login stopped: <code> (<ExceptionClass>)`` warning so
-#   the daemon log names the failure without leaking claims or issuer text.
+#   emits ``first login stopped: <code> (auth operation)`` so the daemon log
+#   names the failure without leaking claims or issuer text.
 # - Login code never names an adapter.
 """The daemon-owned driver of a login that runs until the daemon serves."""
 
@@ -78,12 +78,7 @@ from hashlib import sha256
 from typing import Any
 from uuid import uuid4
 
-from mobe.identity import (
-    IdentityBegin,
-    IdentityError,
-    read_device_record,
-    read_identity_snapshot,
-)
+from mobe.identity import IdentityBegin, read_device_record, read_identity_snapshot
 from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 from mobe.core.app.onboarding.runtime import BootstrapRuntime
@@ -423,7 +418,7 @@ class FirstLogin:
         if not isinstance(raw_code, str) or not raw_code:
             return
         code = authored_error(raw_code)["code"]
-        _LOG.warning("first login stopped: %s (%s)", code, IdentityError.__name__)
+        _LOG.warning("first login stopped: %s (auth operation)", code)
         run.stop(code)
 
     def _abort(self, driven: _Driven, error: Exception) -> None:
