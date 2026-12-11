@@ -35,4 +35,6 @@
 {"v":7,"event":"org-member-admit","requestId":"admit-1","data":{"tailnetId":"org-space","spaceId":"org-space","inviteId":"invite-1","owner":"bob","deviceId":"laptop","peer":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}
 {"v":7,"event":"mailbox-sealed","requestId":"mailbox-seal-1","authorityServerPublic":"nodekey:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210","ciphertext":"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3ODkwMTIzNDU2Nzg5MA"}
 {"v":7,"event":"mailbox-opened","requestId":"mailbox-open-1","expiresAtMs":1793076000000,"payload":"placeholder-payload-not-a-secret"}
+{"v":7,"event":"membership-result","requestId":"tailnet-forget-left-1","op":"tailnet-forget","data":{"forgotten":true,"tailnetId":"org-space"}}
+{"v":7,"event":"error","code":"LAST_AUTHORITY_REFUSED","message":"Membership operation failed.","requestId":"tailnet-forget-left-authority-1","op":"tailnet-forget"}
 {"v":7,"event":"exited"}
