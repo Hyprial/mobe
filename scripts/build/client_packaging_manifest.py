@@ -291,6 +291,7 @@ def cmd_emit_macos(args: argparse.Namespace) -> int:
             "notarized": True,
             "stapled": True,
             "notaryProfile": os.environ.get("NOTARY_PROFILE") or "mobe-notary",
+            "notarySubmissions": submissions,
             "notarySubmissionIds": [item["id"] for item in submissions],
             "distributable": "yes",
         }

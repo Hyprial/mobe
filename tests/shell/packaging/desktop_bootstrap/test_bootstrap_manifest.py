@@ -33,6 +33,7 @@ FORMAL_SIGNING_KEYS = {
     "notarized",
     "stapled",
     "notaryProfile",
+    "notarySubmissions",
     "notarySubmissionIds",
     "distributable",
 }
@@ -175,10 +176,17 @@ def test_formal_signing_shape_and_dmg_artifact_stay_release_compatible(tmp_path:
         "notarized": True,
         "stapled": True,
         "notaryProfile": "mobe-notary",
+        "notarySubmissions": [
+            {"label": "app", "id": APP_NOTARY_ID, "status": "Accepted"},
+            {"label": "dmg", "id": DMG_NOTARY_ID, "status": "Accepted"},
+        ],
         "notarySubmissionIds": [APP_NOTARY_ID, DMG_NOTARY_ID],
         "distributable": "yes",
     }
-    assert "notarySubmissions" not in signing
+    assert signing["notarySubmissions"] == [
+        {"label": "app", "id": APP_NOTARY_ID, "status": "Accepted"},
+        {"label": "dmg", "id": DMG_NOTARY_ID, "status": "Accepted"},
+    ]
     assert "runtimeManifest" not in manifest
     assert manifest["bootstrapManifest"]["track"] == "stable"
     assert [item["filename"] for item in manifest["artifacts"]] == [dmg.name]
