@@ -1,6 +1,6 @@
-# E2E-004 飞书受控运行：自托管 macOS runner 运维手册
+# E2E-004 飞书受控运行：自托管 Linux ARM64 runner 运维手册
 
-状态：2026-12-08 起草。工作流 `.github/workflows/e2e-lark-credentialed.yml` 与本文
+状态：2026-12-08 起草；2026-12-12 按实测更正 runner 为 Linux ARM64，原文写成 macOS 是文档错误（KP-431）。工作流 `.github/workflows/e2e-lark-credentialed.yml` 与本文
 同一 PR 提交，合入 dev 后才能触发（顺序见 d)）；runner 注册、`lark-e2e` 环境配置与首轮验收由运维者按本文完成，完成前该工作流一律
 BLOCKED（红）或 NOT-RUN（红），不会出现绿色。
 
@@ -14,7 +14,7 @@ E2E-004（`contract/e2e/run-feishu-roundtrip.py`，契约见
 `contract/e2e/04-feishu-roundtrip.md`）用一个真实的飞书测试用户经 `lark-cli` 发消息，
 由隔离的 Python adapter 持有批准测试 App 的连接，验证用户 → adapter → harness →
 adapter 往返。测试用户的登录是交互式设备授权，托管 runner 上做不了，所以这条场景跑在
-一台由运维者维护登录状态的自托管 Mac 上。
+一台由运维者维护登录状态的自托管 Linux ARM64 主机上。
 
 工作流只能从 `dev` 手动派发，派发后无需环境审批，按 runner 可用性和并发组排队执行。
 2026-12-09 起，`lark-e2e` 环境只保留 Deployment branches 策略（仅 `dev`），不再配置
@@ -31,10 +31,10 @@ fork 工作流。
 - 证据上传前逐文件检查 App secret、群聊 id 与 token 形状，命中即失败且不上传；
 - 同一时间只允许一次运行（并发组不取消），因为测试 App 的事件流只能被一个连接持有；
 - 每次运行的目录都在 `RUNNER_TEMP` 下，最后一步 `if: always()` 清理。唯一例外是场景
-  自己的工作根：运行器有意放在 `/private/tmp`，因为嵌套 daemon 的 socket 路径必须在
-  macOS 104 字节上限内；它由运行器自己删除，被杀掉的运行留下的由清理步骤删除。
+  自己的工作根：运行器有意使用短临时目录，避免嵌套 daemon 的 socket 路径超过平台上限；
+  它由运行器自己删除，被杀掉的运行留下的由清理步骤删除。
 
-## a) 在 Mac 上注册 GitHub Actions runner
+## a) 在 Linux ARM64 主机上注册 GitHub Actions runner
 
 1. **用组织 runner group，不用仓库级 runner。** 只有 runner group 能限定“只服务所选
    工作流”。在组织设置 → Actions → Runner groups 新建一个组（例如 `lark-e2e`）：
@@ -45,11 +45,11 @@ fork 工作流。
 
    如果组织设置里没有 runner group 的 Selected workflows 选项，**不要退回到仓库级
    runner 直接上线**：仓库级 runner 无法按工作流限定，先报负责人决定。
-2. **专用的非管理员 macOS 用户。** 在 `<runner-host>` 上新建标准（非管理员）用户
+2. **专用的非管理员 Linux 用户。** 在 `<runner-host>` 上新建标准（非管理员）用户
    `<runner-user>`，只用于这个 runner；runner 目录、`lark-cli` 与其登录都放在这个
    用户下。
 3. **主机前置条件（以 `<runner-user>` 安装）：**
-   - Xcode Command Line Tools（提供 `git` 与本机编译链接所需工具）；
+   - `git`、C 编译器与链接器（由运维者按 Linux 发行版安装）；
    - `rustup`：工作流会执行 `rustup toolchain install 1.93.1 --profile minimal` 并
      构建原生引擎（`scripts/build/build_native_engine.sh`），缺 `rustup` 时作业在安装
      步骤失败（NOT-RUN）；
@@ -63,22 +63,24 @@ fork 工作流。
      --runnergroup lark-e2e --labels lark-e2e --name <runner-name> --unattended
    ```
 
-   runner 以自定义标签 `lark-e2e` 注册，GitHub 另外自动加上默认的 `self-hosted` 与
-   `macOS` 标签。工作流只按一个标签选择 runner：`runs-on: lark-e2e`（与仓库其他
+   runner 以自定义标签 `lark-e2e` 注册，GitHub 另外自动加上默认的 `self-hosted`、`Linux`
+   与 `ARM64` 标签。工作流只按一个标签选择 runner：`runs-on: lark-e2e`（与仓库其他
    自托管 runner 如 `release-macos-arm64` 相同，标签登记在
    `tests/support/ci_download/runners.py` 的 `HOST_RUNNER_LABELS`）。只有带
    `lark-e2e` 标签的 runner 能接这个作业，GitHub 托管 runner 永远不带这个标签。
    不要把 `lark-e2e` 标签加到别的 runner 上。
-5. **常驻服务。** 在 runner 目录执行：
+5. **常驻服务。** 由运维者按 GitHub 官方 runner 文档安装并启动 systemd 服务；安装服务
+   所需的管理员操作不等于让作业用户成为管理员：
 
    ```bash
-   ./svc.sh install && ./svc.sh start
+   sudo ./svc.sh install <runner-user>
+   sudo ./svc.sh start
    ```
 
    服务会记下安装时的 `PATH`（runner 目录下的 `.path`）。先装好 `rustup` 与
    `lark-cli` 再装服务；之后改了 `PATH`，就更新 `.path` 并
-   `./svc.sh stop && ./svc.sh start`。macOS 上该服务是 `<runner-user>` 的用户级
-   launchd 服务，以 GitHub 官方 runner 文档为准确认它在无人登录时的行为。
+   `sudo ./svc.sh stop && sudo ./svc.sh start`。以 GitHub 官方 runner 文档为准确认服务
+   在主机重启后自动启动，无需图形登录。
 
 ## b) 安装 lark-cli 并登录测试用户
 

@@ -12,8 +12,10 @@
 
 2026-12-11 补齐（Gap 1）：`nightly` 自动晋升已由 `release-nightly-promote.yml` 与 `scripts/ci/nightly_promote.py` 实现：维护者在 dev 上手动 dispatch，`dry_run` 默认 true；nightly-full、最近完成的 dev push gate、E2E-004、macOS isolated E2E 四项证据全 PASS 才经 `Tracks.nightly` 移动 tag，再以读回的 nightly 两段式派发 `wheel-release.yml`；证据不全时 NOT-READY，tag 不动。
 
+2026-12-12 补齐 Gap 2 实现：`e2e-macos-isolated.yml` 已迁入 GitHub Actions，在专用、非签名 macOS 账户的 `macos-e2e` runner 上手动执行 E2E-007 与 E2E-011 的自动化前缀；工作流不引用凭据，E2E-011 的真人扫码部分仍明确排除。runner 注册后的真实试跑仍需单独批准，试跑成功前 nightly 的该项证据保持 MISSING。
+
 仍未完成：
-- `e2e-macos-isolated.yml` / `e2e-macos-credentialed.yml` 未迁入；macOS 上的隔离与凭据 E2E 目前在本地运行。
+- 其他 credentialed macOS E2E 场景未迁入；它们需要各自的宿主登录状态与凭据决定，不在 Gap 2 的隔离工作流范围内。
 - 桌面包的 Developer ID 签名与公证尚未接入正式发布。
 
 相关设计与规则：[发布规则](../guides/release-rules.md)、
