@@ -334,6 +334,7 @@ if TYPE_CHECKING:
         ActorEvent as ActorEvent,
         daemon_request_declarations as daemon_request_declarations,
         daemon_request_examples as daemon_request_examples,
+        SchemaValidator as SchemaValidator,
         ActorEventKind as ActorEventKind,
         ActorHandle as ActorHandle,
         ActorHost as ActorHost,

@@ -636,16 +636,11 @@ def test_device_id_schema_accepts_short_host_name_ids(device_id: str) -> None:
 
 
 def test_device_id_schema_matches_kernel_rule_on_shared_samples() -> None:
-    """Confirm ``DEVICE_ID`` matches ``is_valid_device_id`` on shared samples.
-
-    The ``trailing-newline`` sample is excluded because Python's ``jsonschema``
-    evaluates ``pattern`` with ``re.search``, where ``$`` also matches before
-    one trailing line feed; that validator difference is tracked separately.
-    """
+    """Confirm ``DEVICE_ID`` matches ``is_valid_device_id`` on shared samples."""
     from pathlib import Path
 
     from mobe.core.edge.api.request_catalog.onboarding.schemas import DEVICE_ID
-    from mobe.kernel import is_valid_device_id
+    from mobe.kernel import SchemaValidator, is_valid_device_id
 
     samples_path = (
         Path(__file__).resolve().parents[5]
@@ -656,15 +651,13 @@ def test_device_id_schema_matches_kernel_rule_on_shared_samples() -> None:
     samples = json.loads(samples_path.read_text(encoding="utf-8"))["samples"]
     labels = {sample["label"] for sample in samples}
     assert "trailing-newline" in labels
-    validator = Draft202012Validator(DEVICE_ID)
+    validator = SchemaValidator(DEVICE_ID)
     compared = 0
     for sample in samples:
         candidate = sample["id"]
         expected = sample["valid"]
         label = sample["label"]
         assert is_valid_device_id(candidate) is expected, label
-        if label == "trailing-newline":
-            continue
         assert validator.is_valid(candidate) is expected, label
         compared += 1
-    assert compared >= 30
+    assert compared == len(samples)

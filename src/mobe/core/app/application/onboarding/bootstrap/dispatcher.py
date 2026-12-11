@@ -65,7 +65,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import FormatChecker
 
 from mobe import __version__
 from mobe.core.app.onboarding.runtime import BootstrapRuntime
@@ -74,6 +74,7 @@ from mobe.core.edge.api.request_catalog.onboarding.specs import AUTH_OPERATION_G
 from mobe.core.app.configuration.network_profile import issuer_transport
 from mobe.kernel import (
     DaemonRequestError,
+    SchemaValidator,
     ipc_errors,
     resolve_node_id,
 )
@@ -109,20 +110,20 @@ def _plain(value: Any) -> Any:
 
 
 @lru_cache(maxsize=None)
-def _params_validator() -> Draft202012Validator:
-    return Draft202012Validator(
+def _params_validator() -> SchemaValidator:
+    return SchemaValidator(
         _plain(AUTH_OPERATION_GET_SPEC.params_schema), format_checker=FormatChecker()
     )
 
 
 @lru_cache(maxsize=None)
-def _result_validator() -> Draft202012Validator:
-    return Draft202012Validator(
+def _result_validator() -> SchemaValidator:
+    return SchemaValidator(
         _plain(AUTH_OPERATION_GET_SPEC.result_schema), format_checker=FormatChecker()
     )
 
 
-def _refuse(validator: Draft202012Validator, value: Any, kind: str) -> None:
+def _refuse(validator: SchemaValidator, value: Any, kind: str) -> None:
     """Refuse ``value`` against the declared schema exactly as the registry does.
 
     The parked wait answers without the registry, so it validates the same

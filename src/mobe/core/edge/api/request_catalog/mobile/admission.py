@@ -7,12 +7,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import FormatChecker
 
 from mobe import __version__
 from mobe.kernel import (
     DaemonRequestError,
     MethodSpec,
+    SchemaValidator,
     canonical_user_uri,
     ipc_errors,
     project_http_params_schema,
@@ -69,7 +70,7 @@ _RPC_ALLOWED_KEYS = _RPC_REQUIRED_KEYS | frozenset({"revision", "operationKey"})
 TargetHostResolver = Callable[[Any, str], str | None]
 
 _VALIDATOR_LOCK = threading.Lock()
-_SCHEMA_VALIDATORS: dict[tuple[str, str], Draft202012Validator] = {}
+_SCHEMA_VALIDATORS: dict[tuple[str, str], SchemaValidator] = {}
 _FORMAT_CHECKER = FormatChecker()
 
 
@@ -117,11 +118,11 @@ def project_mobile_params_schema(spec: MethodSpec) -> dict[str, Any]:
     return projected
 
 
-def _validator_for(cache_key: tuple[str, str], schema: Mapping[str, Any]) -> Draft202012Validator:
+def _validator_for(cache_key: tuple[str, str], schema: Mapping[str, Any]) -> SchemaValidator:
     with _VALIDATOR_LOCK:
         validator = _SCHEMA_VALIDATORS.get(cache_key)
         if validator is None:
-            validator = Draft202012Validator(dict(schema), format_checker=_FORMAT_CHECKER)
+            validator = SchemaValidator(dict(schema), format_checker=_FORMAT_CHECKER)
             _SCHEMA_VALIDATORS[cache_key] = validator
         return validator
 

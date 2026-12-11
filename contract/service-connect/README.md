@@ -13,7 +13,8 @@ The public catalog entry is exactly
 live at the root of the pinned orgfs services space. Service names match
 `[a-z0-9][a-z0-9_-]{0,62}`. Device IDs follow the shared device-id rule
 (`^[A-Za-z0-9][A-Za-z0-9._:-]*$`, length 1..200, accepting minted
-`d.<32 hex>` node IDs; cross-language pin in `device-id-samples.json`). Ports
+`d.<32 hex>` node IDs; cross-language pin in `device-id-samples.json`). Pattern
+anchors follow ECMA-262: `$` matches only at the end of the value. Ports
 are integers, never booleans: remote ports
 are 1..65535 and a non-null preferred local port is 1024..65535. Protocol is
 `tcp` or `http`; both are byte-for-byte TCP. All keys are required. Unknown,
