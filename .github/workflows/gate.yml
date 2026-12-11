@@ -163,13 +163,11 @@ jobs:
           set -euo pipefail
           for gate in check_network_reachability check_unbounded_waits \
               check_windows_portability check_node_net_apis \
-              check_node_platform_idioms check_import_ratchet; do
+              check_node_platform_idioms check_import_ratchet \
+              check_third_party_notices; do
             echo "== ${gate}"
             uv run --no-project --python "${PYTHON_VERSION}" python "scripts/ci/${gate}.py"
           done
-      - name: Third-party notices match the lockfiles
-        run: |
-          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_third_party_notices.py
       - name: Actor turn waits (${{ github.sha }})
         run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/actor_turn_waits.py ast
       - name: Old product names outside the whitelist
