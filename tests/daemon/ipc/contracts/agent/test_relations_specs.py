@@ -235,6 +235,14 @@ def test_the_four_reads_are_declared_bound_and_read_only() -> None:
             "agent.cell.get",
             "agent.cell.update",
             "agent.tui.attach",
+            "agent.get",
+            "agent.readiness",
+            "agent.grant",
+            "agent.grants",
+            "agent.revoke",
+            "agent.unblock",
+            "agent.restore-policy",
+            "agent.restore-threshold",
         }
     )
 

@@ -1,17 +1,9 @@
 {
   "methods": [
     "agent.config.rebind",
-    "agent.get",
-    "agent.grant",
-    "agent.grants",
     "agent.migrate.execute",
     "agent.migrate.preflight",
     "agent.migrate.rollback",
-    "agent.readiness",
-    "agent.restore-policy",
-    "agent.restore-threshold",
-    "agent.revoke",
-    "agent.unblock",
     "autoupdate.trigger",
     "dispatch.matrix.resolve",
     "down",
