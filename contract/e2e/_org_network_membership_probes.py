@@ -1,11 +1,18 @@
-# Decision record (Slice 5 staging acceptance E2E-034, 2026-12-11):
+# Decision record (E2E-034 org network membership staging acceptance, 2026-12-11):
 # - Holds the reusable daemon IPC, reachability probe (org.fetch neighbors
 #   and fresh-TCP EchoBackend), org.request join, org.leave preview/confirm,
-#   and authority-sweep wait helpers for E2E-034 so each file stays well under
-#   the 1000-line structural limit.
+#   and authority-sweep wait helpers for
+#   docs/design/org-network-staging-handoff-2026-12-11.md
+#   ("N1：加入前互不可达，加入后互通", "N2：退组后不可达，authority 端撤销")
+#   so each file stays well under the 1000-line structural limit.
 # - Uses the exact sweep period constant 30.0 s cited from
 #   src/mobe/core/app/application/netendpoints/forwarding.py
 #   (_ORG_LEAVE_INTERVAL_SECONDS) without importing product internals.
+# - orgfs.read declares "unknown-doc" as its sole document-not-found error
+#   code in ORGFS_ERROR_CODES
+#   (src/mobe/core/edge/adapters/storage/replicated_spaces/api.py, exposed via
+#   daemon_catalog()); leave_record_present treats only "unknown-doc" as
+#   absent and lets every other RequestPortError propagate as a probe error.
 """Daemon operations, reachability probes, and leave/sweep helpers for E2E-034."""
 
 from __future__ import annotations
@@ -36,15 +43,37 @@ AUTHORITY_SWEEP_PERIOD_SECONDS = 30.0
 SWEEP_WINDOW_SECONDS = 60.0
 ADDRESS_WAIT_SECONDS = 45.0
 PROBE_WINDOW_SECONDS = 30.0
+PREJOIN_UNREACHABLE_HOLD_SECONDS = 10.0
+POSTLEAVE_CONSECUTIVE_CLEAN_REQUIRED = 3
 REQUEST_JOIN_WINDOW_SECONDS = 90.0
 SERVICE_WAIT_SECONDS = 60.0
 LEAVE_CONFIRM_TIMEOUT_SECONDS = 60.0
+ORGFS_NOT_FOUND_CODE = "unknown-doc"
 
 TAILCAT = runpy.run_path(str(Path(__file__).with_name("run-tailcat-org-invite-join.py")))
 
 
-class ScenarioTimeout(ScenarioFailure):
-    """The runner's outer deadline expired."""
+class ScenarioTimeout(RuntimeError):
+    """The runner's outer deadline expired; never caught as a segment failure."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        step: str = "deadline",
+        item: str = "overall",
+        code: str = "OVERALL_TIMEOUT",
+    ) -> None:
+        super().__init__(message)
+        self.step = step
+        self.item = item
+        self.code = code
+
+
+def held_connection_closed_outcome(outcome: str) -> bool:
+    """Accept only echo_outcome's closed-peer value ('closed'); timeout/error are not closure."""
+
+    return outcome == "closed"
 
 
 def elapsed_since(started: float) -> float:
@@ -102,7 +131,10 @@ def wait_until(
         else:
             if accept(last_value):
                 return last_value
-        time.sleep(0.5)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.5, remaining))
     raise ScenarioFailure(f"{description} timed out", step=step, item=item, code=code)
 
 
@@ -211,18 +243,51 @@ def probe_neighbors_unreachable(
     step: str,
     item: str,
     require_settled_unreachable: bool = False,
+    hold_seconds: float = PREJOIN_UNREACHABLE_HOLD_SECONDS,
+    poll_interval: float = 0.5,
+    seed_fn: Callable[[IsolatedDaemon, str, int], None] | None = None,
+    fetch_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Verify sender->receiver org.fetch neighbors returns no matching answer."""
+    """Verify sender->receiver org.fetch neighbors returns clean unmatched answers.
 
+    Pre-join mode polls for a fixed hold period requiring every answer to be
+    clean (no exception, unmatched, receivedCount == 0). Post-leave mode
+    requires POSTLEAVE_CONSECUTIVE_CLEAN_REQUIRED consecutive clean answers
+    within window_seconds; any exception or match resets the counter.
+    """
+
+    seed = seed_fn or _seed_probe_context
+    fetch = fetch_fn or _fetch_neighbors_once
     publisher, version = counter.next_nonce()
-    _seed_probe_context(sender, publisher, version)
-    started = time.monotonic()
-    deadline = started + window_seconds
+    try:
+        seed(sender, publisher, version)
+    except ScenarioTimeout:
+        raise
+    except ScenarioFailure:
+        raise
+    except (
+        RequestPortError,
+        ipc_errors.TransientDaemonError,
+        OSError,
+        subprocess.SubprocessError,
+        AssertionError,
+    ):
+        raise ScenarioFailure(
+            f"{item} probe seed failed",
+            step=step,
+            item=item,
+            code="PROBE_ERROR",
+        ) from None
 
-    def _is_unmatched(result: dict[str, Any]) -> bool:
+    started = time.monotonic()
+
+    def _is_clean_unreachable(result: Mapping[str, Any]) -> bool:
+        received_count = result.get("receivedCount")
+        if received_count != 0:
+            return False
         candidates = result.get("candidates")
         if not isinstance(candidates, list):
-            return True
+            return candidates is None
         return not any(
             isinstance(cand, dict)
             and cand.get("source") == sender.node_id
@@ -231,14 +296,49 @@ def probe_neighbors_unreachable(
         )
 
     if require_settled_unreachable:
-        while time.monotonic() < deadline:
+        deadline = started + window_seconds
+        consecutive_clean = 0
+        had_any_clean = False
+        saw_reachable = False
+        while True:
             try:
-                result = _fetch_neighbors_once(receiver, timeout_seconds=2.0)
-            except (RequestPortError, ipc_errors.TransientDaemonError, OSError):
-                return {"reachable": False, "elapsedSeconds": elapsed_since(started)}
-            if _is_unmatched(result) and result.get("receivedCount", 0) == 0:
-                return {"reachable": False, "elapsedSeconds": elapsed_since(started)}
-            time.sleep(0.5)
+                result = fetch(receiver, timeout_seconds=2.0)
+            except ScenarioTimeout:
+                raise
+            except (
+                RequestPortError,
+                ipc_errors.TransientDaemonError,
+                OSError,
+                subprocess.SubprocessError,
+                AssertionError,
+            ):
+                consecutive_clean = 0
+            else:
+                if not isinstance(result, Mapping):
+                    consecutive_clean = 0
+                elif _is_clean_unreachable(result):
+                    had_any_clean = True
+                    consecutive_clean += 1
+                    if consecutive_clean >= POSTLEAVE_CONSECUTIVE_CLEAN_REQUIRED:
+                        return {
+                            "reachable": False,
+                            "consecutiveClean": consecutive_clean,
+                            "elapsedSeconds": elapsed_since(started),
+                        }
+                else:
+                    saw_reachable = True
+                    consecutive_clean = 0
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(poll_interval, remaining))
+        if not had_any_clean and not saw_reachable:
+            raise ScenarioFailure(
+                f"{item} probe never returned a clean answer",
+                step=step,
+                item=item,
+                code="PROBE_ERROR",
+            )
         raise ScenarioFailure(
             f"{item} remained reachable after disconnect",
             step=step,
@@ -246,15 +346,50 @@ def probe_neighbors_unreachable(
             code="STILL_REACHABLE",
         )
 
-    result = _fetch_neighbors_once(receiver, timeout_seconds=2.0)
-    if not _is_unmatched(result) or result.get("receivedCount", 0) != 0:
-        raise ScenarioFailure(
-            f"{item} unexpectedly reachable",
-            step=step,
-            item=item,
-            code="UNEXPECTEDLY_REACHABLE",
-        )
-    return {"reachable": False, "elapsedSeconds": elapsed_since(started)}
+    hold_deadline = started + min(hold_seconds, window_seconds)
+    clean_answers = 0
+    while True:
+        try:
+            result = fetch(receiver, timeout_seconds=2.0)
+        except ScenarioTimeout:
+            raise
+        except (
+            RequestPortError,
+            ipc_errors.TransientDaemonError,
+            OSError,
+            subprocess.SubprocessError,
+            AssertionError,
+        ):
+            raise ScenarioFailure(
+                f"{item} probe failed during pre-join hold",
+                step=step,
+                item=item,
+                code="PROBE_ERROR",
+            ) from None
+        if not isinstance(result, Mapping):
+            raise ScenarioFailure(
+                f"{item} probe returned non-object",
+                step=step,
+                item=item,
+                code="PROBE_ERROR",
+            )
+        if not _is_clean_unreachable(result):
+            raise ScenarioFailure(
+                f"{item} unexpectedly reachable",
+                step=step,
+                item=item,
+                code="UNEXPECTEDLY_REACHABLE",
+            )
+        clean_answers += 1
+        remaining = hold_deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(poll_interval, remaining))
+    return {
+        "reachable": False,
+        "cleanAnswers": clean_answers,
+        "elapsedSeconds": elapsed_since(started),
+    }
 
 
 def assert_no_peer_state(
@@ -348,7 +483,7 @@ def leave_preview_and_confirm(
             step=step,
             item="org.leave.preview",
             code=error.code or "LEAVE_PREVIEW_FAILED",
-        ) from error
+        ) from None
 
     if preview.get("phase") != "pending-confirmation":
         raise ScenarioFailure(
@@ -385,7 +520,7 @@ def leave_preview_and_confirm(
             step=step,
             item="org.leave.confirm",
             code=error.code or "LEAVE_CONFIRM_FAILED",
-        ) from error
+        ) from None
 
     if receipt.get("phase") != "complete":
         raise ScenarioFailure(
@@ -415,19 +550,56 @@ def leave_preview_and_confirm(
     }
 
 
-def leave_record_present_on_authority(
-    authority: IsolatedDaemon,
+def leave_record_present(
+    daemon: IsolatedDaemon,
     space_id: str,
     member_owner: str,
+    *,
+    request_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> bool:
-    """Check via public orgfs.read whether directory/leaves/<owner>.json still exists."""
+    """Check via public orgfs.read whether directory/leaves/<owner>.json exists.
 
+    Treats only the declared not-found code ('unknown-doc') as absent; any
+    other RequestPortError propagates so callers treat it as a probe error.
+    """
+
+    call = request_fn or daemon_request
     path = f"directory/leaves/{member_owner}.json"
     try:
-        daemon_request(authority, "orgfs.read", {"spaceId": space_id, "path": path}, timeout=10.0)
+        call(daemon, "orgfs.read", {"spaceId": space_id, "path": path}, timeout=10.0)
         return True
-    except RequestPortError:
-        return False
+    except RequestPortError as error:
+        if error.code == ORGFS_NOT_FOUND_CODE:
+            return False
+        raise
+
+
+def wait_leave_record_present(
+    daemon: IsolatedDaemon,
+    space_id: str,
+    member_owner: str,
+    *,
+    timeout: float = PROBE_WINDOW_SECONDS,
+    step: str,
+    item: str,
+    request_fn: Callable[..., dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Positive control: confirm directory/leaves/<owner>.json is readable on daemon."""
+
+    started = time.monotonic()
+    wait_until(
+        f"{item} leave record presence",
+        lambda: leave_record_present(daemon, space_id, member_owner, request_fn=request_fn),
+        lambda present: present is True,
+        timeout=timeout,
+        step=step,
+        item=item,
+        code="LEAVE_RECORD_NOT_PUBLISHED",
+    )
+    return {
+        "leaveRecordPresent": True,
+        "elapsedSeconds": elapsed_since(started),
+    }
 
 
 def expose_and_connect_echo(
@@ -638,12 +810,13 @@ def wait_authority_revoked_and_leave_deleted(
     *,
     step: str,
     item: str,
+    request_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     started = time.monotonic()
 
     def _probe() -> tuple[str, bool]:
         state = read_authority_member_state(authority.root / "home", space_id, target_device_id)
-        leave_present = leave_record_present_on_authority(authority, space_id, target_owner)
+        leave_present = leave_record_present(authority, space_id, target_owner, request_fn=request_fn)
         return state, leave_present
 
     state, leave_present = wait_until(

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-# Decision record (Slice 5 staging acceptance E2E-034, 2026-12-11):
+# Decision record (E2E-034 org network membership staging acceptance, 2026-12-11):
 # - Implements the N1a, N1b, and N2 staging acceptance runner specified in
-#   docs/design/org-network-staging-handoff-2026-12-11.md (commit 3a10c8707f).
+#   docs/design/org-network-staging-handoff-2026-12-11.md
+#   ("执行位置与证据", "账号形态与已知限制", "N1：加入前互不可达，加入后互通",
+#   "N2：退组后不可达，authority 端撤销").
 # - Reuses IsolatedDaemon (_daemon_runner.py), labrelay and Tailcat sidecar
 #   configuration (run-tailcat-org-invite-join.py), EchoBackend / TCP echo
 #   probes (_service_grant_fixture.py), and checked_result
@@ -12,12 +14,17 @@
 #   60.0 s sweep window for N2 steps 3 and 7.
 # - Every "must be unreachable" probe uses the same org.fetch(requestMode=
 #   "neighbors") form with fresh random publisher nonces that is also proven to
-#   succeed post-join (Addendum 1 section 3 condition 2). Post-join N1b and N2
+#   succeed post-join; pre-join holds for 10.0 s with every answer clean, and
+#   post-leave requires 3 consecutive clean answers. Post-join N1b and N2
 #   additionally verify brand-new per-challenge TCP streams and a held TCP
 #   connection via network.expose + service.grant + service.connect.
 # - N2 runs the mandatory authority-offline catch-up leg first (steps 1-3,
 #   with B remaining online as the OrgFS peer carrying C's leave record) and
 #   the authority-online leg second (steps 4-7, with held connection closure).
+# - Every segment and main() catch foreign exceptions so raw subprocess
+#   stdout/stderr or tracebacks never reach logs; ScenarioTimeout unwinds
+#   through segments so completed verdicts are preserved and unfinished
+#   segments become FAIL OVERALL_TIMEOUT.
 # - Never references any IMAP secret; never prints or writes usernames,
 #   emails (not even the local part), passwords, codes, invite links, tokens,
 #   private keys, raw status output, or unfiltered logs.
@@ -54,6 +61,8 @@ from _org_network_membership_auth import (  # noqa: E402
     ScenarioFailure,
     SegmentVerdict,
     approve_device_code as approve_device_code,
+    assert_authority_member_active_control,
+    assert_joined_membership_control,
     blocked_for_prerequisite,
     classify_n1a_join_error,
     compute_exit_code,
@@ -63,6 +72,7 @@ from _org_network_membership_auth import (  # noqa: E402
     read_authority_member_state as read_authority_member_state,
     redact_structure,
     staging_login_account,
+    unexpected_error_code,
     validate_preconditions,
 )
 from _org_network_membership_probes import (  # noqa: E402
@@ -80,12 +90,15 @@ from _org_network_membership_probes import (  # noqa: E402
     daemon_request,
     elapsed_since,
     expose_and_connect_echo,
+    held_connection_closed_outcome,
     join_via_org_request,
     leave_preview_and_confirm,
+    leave_record_present as leave_record_present,
     probe_neighbors_reachable,
     probe_neighbors_unreachable,
     stop_daemons,
     wait_authority_revoked_and_leave_deleted,
+    wait_leave_record_present,
     wait_until,
 )
 from _service_grant_fixture import (  # noqa: E402
@@ -210,12 +223,16 @@ def _run_n1a(
         return SegmentVerdict(
             "N1a", "PASS", detail="uidEqual=true deviceIdDiffers=true", elapsed_seconds=elapsed,
         ), evidence
+    except ScenarioTimeout:
+        raise
     except PrerequisiteUnavailable as error:
         elapsed = elapsed_since(started)
+        blocked_item = error.item or "login"
         evidence["verdict"] = "BLOCKED"
+        evidence["failedItem"] = blocked_item
         evidence["elapsedSeconds"] = elapsed
         return SegmentVerdict(
-            "N1a", "BLOCKED", step="precondition", item="login", detail=str(error), elapsed_seconds=elapsed,
+            "N1a", "BLOCKED", step="precondition", item=blocked_item, detail=str(error), elapsed_seconds=elapsed,
         ), evidence
     except ScenarioFailure as error:
         elapsed = elapsed_since(started)
@@ -226,6 +243,17 @@ def _run_n1a(
         evidence["elapsedSeconds"] = elapsed
         return SegmentVerdict(
             "N1a", "FAIL", step=error.step, item=error.item, code=error.code, elapsed_seconds=elapsed,
+        ), evidence
+    except Exception as error:
+        elapsed = elapsed_since(started)
+        code = unexpected_error_code(error)
+        evidence["verdict"] = "FAIL"
+        evidence["failedStep"] = "execution"
+        evidence["failedItem"] = "unexpected"
+        evidence["code"] = code
+        evidence["elapsedSeconds"] = elapsed
+        return SegmentVerdict(
+            "N1a", "FAIL", step="execution", item="unexpected", code=code, elapsed_seconds=elapsed,
         ), evidence
     finally:
         if org_created:
@@ -241,6 +269,9 @@ def _run_n1b_and_n2(
     derp: dict[str, Any],
     counter: ProbeCounter,
     protected: set[str],
+    *,
+    completed_verdicts: dict[str, SegmentVerdict] | None = None,
+    live_evidence: dict[str, Any] | None = None,
 ) -> tuple[SegmentVerdict, SegmentVerdict, dict[str, Any], dict[str, Any]]:
     n1b_started = time.monotonic()
     n1b_evidence: dict[str, Any] = {"authorityAccountIndex": 0, "memberAccountIndex": 1}
@@ -326,16 +357,40 @@ def _run_n1b_and_n2(
             )
             backends.append(backend_b)
             n1b_evidence["postJoinTcpBidirectional"] = True
+            b_keys_on_a = extract_peer_derived_keys(daemon_a.root / "home", space_id, id_b.device_id)
+            a_keys_on_b = extract_peer_derived_keys(daemon_b.root / "home", space_id, id_a.device_id)
+            n1b_evidence["probeControlA"] = assert_joined_membership_control(
+                daemon_a.root / "home",
+                daemon_a.ps(),
+                space_id=space_id,
+                registered_peer_device_id=id_b.device_id,
+                registered_peer_derived_keys=b_keys_on_a,
+            )
+            n1b_evidence["probeControlB"] = assert_joined_membership_control(
+                daemon_b.root / "home",
+                daemon_b.ps(),
+                space_id=space_id,
+                registered_peer_device_id=id_a.device_id,
+                registered_peer_derived_keys=a_keys_on_b,
+            )
             n1b_elapsed = elapsed_since(n1b_started)
             n1b_evidence["verdict"] = "PASS"
             n1b_evidence["elapsedSeconds"] = n1b_elapsed
             n1b_verdict = SegmentVerdict("N1b", "PASS", detail="bidirectional=ok", elapsed_seconds=n1b_elapsed)
+            if completed_verdicts is not None:
+                completed_verdicts["N1b"] = n1b_verdict
+            if live_evidence is not None:
+                live_evidence["N1b"] = n1b_evidence
+        except ScenarioTimeout:
+            raise
         except PrerequisiteUnavailable as error:
             n1b_elapsed = elapsed_since(n1b_started)
+            blocked_item = error.item or "login"
             n1b_evidence["verdict"] = "BLOCKED"
+            n1b_evidence["failedItem"] = blocked_item
             n1b_evidence["elapsedSeconds"] = n1b_elapsed
             n1b_verdict = SegmentVerdict(
-                "N1b", "BLOCKED", step="precondition", item="login", detail=str(error), elapsed_seconds=n1b_elapsed,
+                "N1b", "BLOCKED", step="precondition", item=blocked_item, detail=str(error), elapsed_seconds=n1b_elapsed,
             )
             n2_verdict = blocked_for_prerequisite("N2", "N1b")
             n2_evidence["verdict"] = "BLOCKED"
@@ -349,6 +404,20 @@ def _run_n1b_and_n2(
             n1b_evidence["elapsedSeconds"] = n1b_elapsed
             n1b_verdict = SegmentVerdict(
                 "N1b", "FAIL", step=error.step, item=error.item, code=error.code, elapsed_seconds=n1b_elapsed,
+            )
+            n2_verdict = blocked_for_prerequisite("N2", "N1b")
+            n2_evidence["verdict"] = "BLOCKED"
+            return n1b_verdict, n2_verdict, n1b_evidence, n2_evidence
+        except Exception as error:
+            n1b_elapsed = elapsed_since(n1b_started)
+            code = unexpected_error_code(error)
+            n1b_evidence["verdict"] = "FAIL"
+            n1b_evidence["failedStep"] = "execution"
+            n1b_evidence["failedItem"] = "unexpected"
+            n1b_evidence["code"] = code
+            n1b_evidence["elapsedSeconds"] = n1b_elapsed
+            n1b_verdict = SegmentVerdict(
+                "N1b", "FAIL", step="execution", item="unexpected", code=code, elapsed_seconds=n1b_elapsed,
             )
             n2_verdict = blocked_for_prerequisite("N2", "N1b")
             n2_evidence["verdict"] = "BLOCKED"
@@ -387,19 +456,38 @@ def _run_n1b_and_n2(
                     orgs_list = daemon_request(d_node, "org.list", {}).get("orgs")
                     if not isinstance(orgs_list, list) or len(orgs_list) != 1:
                         raise PrerequisiteUnavailable(f"node {label} has unexpected extra orgs")
+                a_keys_on_c = extract_peer_derived_keys(daemon_c.root / "home", space_id, id_a.device_id)
+                n2_evidence["probeControlC"] = assert_joined_membership_control(
+                    daemon_c.root / "home",
+                    daemon_c.ps(),
+                    space_id=space_id,
+                    registered_peer_device_id=id_a.device_id,
+                    registered_peer_derived_keys=a_keys_on_c,
+                )
+                n2_evidence["probeControlAuthorityC"] = assert_authority_member_active_control(
+                    daemon_a.root / "home", space_id, id_c.device_id,
+                )
+            except ScenarioTimeout:
+                raise
             except ScenarioFailure as pre_err:
                 raise PrerequisiteUnavailable(
                     f"precondition {pre_err.item} failed ({pre_err.code})"
                 ) from pre_err
 
-            a_keys_on_c = extract_peer_derived_keys(daemon_c.root / "home", space_id, id_a.device_id)
-            a_keys_on_b = extract_peer_derived_keys(daemon_b.root / "home", space_id, id_a.device_id)
             n2_evidence["preconditionsMet"] = True
 
             daemon_a.stop()
             daemon_a.wait_stopped()
             n2_evidence["step1OfflineLeaveC"] = leave_preview_and_confirm(
                 daemon_c, org_name, step="step1-offline-leave-c",
+            )
+            n2_evidence["step1LeaveRecordOnB"] = wait_leave_record_present(
+                daemon_b,
+                space_id,
+                id_c.owner,
+                timeout=PROBE_WINDOW_SECONDS,
+                step="step1-offline-leave-c",
+                item="leave-record-on-online-member",
             )
 
             daemon_c.stop()
@@ -443,6 +531,9 @@ def _run_n1b_and_n2(
                 code="HELD_CONNECTION_FAILED",
             )
 
+            n2_evidence["probeControlAuthorityB"] = assert_authority_member_active_control(
+                daemon_a.root / "home", space_id, id_b.device_id,
+            )
             n2_evidence["step4OnlineLeaveB"] = leave_preview_and_confirm(
                 daemon_b, org_name, step="step4-online-leave-b",
             )
@@ -452,7 +543,7 @@ def _run_n1b_and_n2(
             wait_until(
                 "held TCP connection closure",
                 lambda: echo_outcome(held_conn, f"after-{secrets.token_hex(4)}".encode()),
-                lambda outcome: outcome in ("closed", "echo-error"),
+                held_connection_closed_outcome,
                 timeout=PROBE_WINDOW_SECONDS,
                 step="step5-cutoff",
                 item="held-connection-closed",
@@ -511,14 +602,18 @@ def _run_n1b_and_n2(
                 "N2", "PASS", detail="offline-leg=ok online-leg=ok", elapsed_seconds=n2_elapsed,
             )
             return n1b_verdict, n2_verdict, n1b_evidence, n2_evidence
+        except ScenarioTimeout:
+            raise
         except PrerequisiteUnavailable as error:
             n2_elapsed = elapsed_since(n2_started)
+            blocked_item = error.item or "setup"
             n2_evidence["verdict"] = "BLOCKED"
+            n2_evidence["failedItem"] = blocked_item
             n2_evidence["elapsedSeconds"] = n2_elapsed
             return (
                 n1b_verdict,
                 SegmentVerdict(
-                    "N2", "BLOCKED", step="precondition", item="setup",
+                    "N2", "BLOCKED", step="precondition", item=blocked_item,
                     detail=str(error), elapsed_seconds=n2_elapsed,
                 ),
                 n1b_evidence,
@@ -536,6 +631,23 @@ def _run_n1b_and_n2(
                 SegmentVerdict(
                     "N2", "FAIL", step=error.step, item=error.item,
                     code=error.code, elapsed_seconds=n2_elapsed,
+                ),
+                n1b_evidence,
+                n2_evidence,
+            )
+        except Exception as error:
+            n2_elapsed = elapsed_since(n2_started)
+            code = unexpected_error_code(error)
+            n2_evidence["verdict"] = "FAIL"
+            n2_evidence["failedStep"] = "execution"
+            n2_evidence["failedItem"] = "unexpected"
+            n2_evidence["code"] = code
+            n2_evidence["elapsedSeconds"] = n2_elapsed
+            return (
+                n1b_verdict,
+                SegmentVerdict(
+                    "N2", "FAIL", step="execution", item="unexpected",
+                    code=code, elapsed_seconds=n2_elapsed,
                 ),
                 n1b_evidence,
                 n2_evidence,
@@ -570,16 +682,33 @@ def _execute_staging(
         "sweepPeriodSeconds": AUTHORITY_SWEEP_PERIOD_SECONDS,
         "sweepWindowSeconds": SWEEP_WINDOW_SECONDS,
     }
+    completed: dict[str, SegmentVerdict] = {}
     try:
         with scenario_tempdir(SCENARIO.lower(), directory=short_temp_root()) as root:
             v_n1a, ev_n1a = _run_n1a(root, executable, config, profile, derp, counter, protected)
+            completed["N1a"] = v_n1a
+            evidence["N1a"] = ev_n1a
             v_n1b, v_n2, ev_n1b, ev_n2 = _run_n1b_and_n2(
-                root, executable, config, profile, derp, counter, protected,
+                root,
+                executable,
+                config,
+                profile,
+                derp,
+                counter,
+                protected,
+                completed_verdicts=completed,
+                live_evidence=evidence,
             )
-        evidence["N1a"] = ev_n1a
+        completed["N1b"] = v_n1b
+        completed["N2"] = v_n2
         evidence["N1b"] = ev_n1b
         evidence["N2"] = ev_n2
         return [v_n1a, v_n1b, v_n2], redact_structure(evidence, protected), protected
+    except ScenarioTimeout as timeout_err:
+        timeout_err.completed_verdicts = dict(completed)  # type: ignore[attr-defined]
+        timeout_err.partial_evidence = redact_structure(evidence, protected)  # type: ignore[attr-defined]
+        timeout_err.extra_protected = set(protected)  # type: ignore[attr-defined]
+        raise
     finally:
         TAILCAT["_stop_labrelay"](labrelay)
 
@@ -641,11 +770,68 @@ def main(argv: Sequence[str] | None = None) -> int:
             pass
 
     try:
-        config = validate_preconditions(os.environ)
-    except PrerequisiteUnavailable as error:
-        reason = str(error)
+        try:
+            config = validate_preconditions(os.environ)
+        except PrerequisiteUnavailable as error:
+            reason = str(error)
+            verdicts = [
+                SegmentVerdict(seg, "BLOCKED", step="precondition", item="startup", detail=reason)
+                for seg in ("N1a", "N1b", "N2")
+            ]
+            for verdict in verdicts:
+                print(format_result_line(verdict, forbidden=forbidden), flush=True)
+            _write_evidence(
+                {
+                    "scenario": SCENARIO,
+                    "sha": _git_sha(),
+                    "preconditionBlocked": reason,
+                    "verdicts": {v.segment: v.status for v in verdicts},
+                },
+                forbidden,
+            )
+            return 3
+
+        forbidden.extend(config.secret_literals())
+
+        def _run_bounded() -> int:
+            outcome = _execute_staging(config)
+            if len(outcome) == 3:
+                verdicts, evidence, extra_protected = outcome
+                forbidden.extend(extra_protected)
+            else:
+                verdicts, evidence = outcome
+            sanitized_evidence = redact_structure(evidence, forbidden)
+            for verdict in verdicts:
+                print(format_result_line(verdict, forbidden=forbidden), flush=True)
+            _write_evidence(sanitized_evidence, forbidden)
+            return compute_exit_code(verdicts)
+
+        try:
+            return _with_deadline(OVERALL_TIMEOUT_SECONDS, _run_bounded)
+        except ScenarioTimeout as error:
+            completed_map = getattr(error, "completed_verdicts", {})
+            extra = getattr(error, "extra_protected", ())
+            forbidden.extend(extra)
+            partial = getattr(error, "partial_evidence", {})
+            verdicts = [
+                completed_map[seg]
+                if isinstance(completed_map, Mapping) and seg in completed_map
+                else SegmentVerdict(seg, "FAIL", step=error.step, item=error.item, code=error.code)
+                for seg in ("N1a", "N1b", "N2")
+            ]
+            for verdict in verdicts:
+                print(format_result_line(verdict, forbidden=forbidden), flush=True)
+            timeout_evidence: dict[str, Any] = dict(partial) if isinstance(partial, Mapping) else {}
+            timeout_evidence["scenario"] = SCENARIO
+            timeout_evidence["sha"] = _git_sha()
+            timeout_evidence["timeout"] = error.code
+            timeout_evidence["verdicts"] = {v.segment: v.status for v in verdicts}
+            _write_evidence(timeout_evidence, forbidden)
+            return 1
+    except Exception as error:
+        code = unexpected_error_code(error)
         verdicts = [
-            SegmentVerdict(seg, "BLOCKED", step="precondition", item="startup", detail=reason)
+            SegmentVerdict(seg, "FAIL", step="execution", item="unexpected", code=code)
             for seg in ("N1a", "N1b", "N2")
         ]
         for verdict in verdicts:
@@ -654,42 +840,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             {
                 "scenario": SCENARIO,
                 "sha": _git_sha(),
-                "preconditionBlocked": reason,
-                "verdicts": {v.segment: v.status for v in verdicts},
-            },
-            forbidden,
-        )
-        return 3
-
-    forbidden.extend(config.secret_literals())
-
-    def _run_bounded() -> int:
-        outcome = _execute_staging(config)
-        if len(outcome) == 3:
-            verdicts, evidence, extra_protected = outcome
-            forbidden.extend(extra_protected)
-        else:
-            verdicts, evidence = outcome
-        sanitized_evidence = redact_structure(evidence, forbidden)
-        for verdict in verdicts:
-            print(format_result_line(verdict, forbidden=forbidden), flush=True)
-        _write_evidence(sanitized_evidence, forbidden)
-        return compute_exit_code(verdicts)
-
-    try:
-        return _with_deadline(OVERALL_TIMEOUT_SECONDS, _run_bounded)
-    except ScenarioTimeout as error:
-        verdicts = [
-            SegmentVerdict(seg, "FAIL", step=error.step, item=error.item, code=error.code)
-            for seg in ("N1a", "N1b", "N2")
-        ]
-        for verdict in verdicts:
-            print(format_result_line(verdict, forbidden=forbidden), flush=True)
-        _write_evidence(
-            {
-                "scenario": SCENARIO,
-                "sha": _git_sha(),
-                "timeout": error.code,
+                "unexpectedErrorCode": code,
                 "verdicts": {v.segment: v.status for v in verdicts},
             },
             forbidden,

@@ -34,8 +34,16 @@
   full second round of `30.0 s` margin, because the first sweep after authority restart
   can run before OrgFS finishes syncing the leave record from the online peer `B`).
 - Reachability / held-connection closure probe window: `30.0 s`.
+  - Pre-join unreachability probes poll for a fixed `10.0 s` hold period and require every
+    answer to be clean (no exception, unmatched, `receivedCount == 0`).
+  - Post-leave unreachability probes require `3` consecutive clean answers within the
+    `30.0 s` window; any exception or match resets the consecutive count, and an exception
+    is never counted as evidence of unreachability.
+  - Held TCP connection closure accepts only `echo_outcome == "closed"` (never timeout or
+    error).
 - `org.request` polling window: `90.0 s`.
-- Overall runner deadline: `1200 s`.
+- Overall runner deadline: `1200 s` (preserves already-completed segment verdicts and
+  marks every unfinished segment `FAIL code=OVERALL_TIMEOUT`).
 
 ## Steps
 
@@ -129,9 +137,36 @@ Authority-online leg:
 - Strict redaction: stdout, stderr, and the filtered evidence JSON contain only derived
   booleans, counts, states, public error codes, and durations — never usernames, emails
   (not even local parts), passwords, one-time codes, invite links, tokens, private keys,
-  raw status output, or unfiltered logs.
-- Teardown stops only processes started by the runner and cleans up created root orgs and
-  mailbox policies.
+  raw status output, or unfiltered logs. Every segment and `main()` catch foreign
+  exceptions so raw subprocess output or tracebacks never reach logs.
+- Probe limits and positive controls:
+  - `rosterPresent`, `memberReady`, and `registeredPeerAdmitted` are derived from
+    `daemon.status` and the isolated home's persisted roster (`tailnet/membership.json`),
+    not from a live admission attempt. Live admission is covered by the step 5
+    reachability probes (held TCP closure, fresh TCP probe, and `org.fetch` neighbor
+    probes) and by the Go membership tests (`sidecar/mobe-tailcat/internal/membershiptest/`).
+  - Positive controls verify that the same inspectors read true/active/present in the same
+    run: after join in N1b (on `A` and `B`) and in N2 preconditions (on `C`),
+    `inspect_local_membership_state` must return `tailnetCount == 1`, `rosterPresent`,
+    `memberReady`, `registeredPeerAdmitted` all `true`, and `assignedSlotCount >= 1`
+    (otherwise `BLOCKED item=probe-control.<field>`); before each leave,
+    `read_authority_member_state` must read `active` on `A` (otherwise `BLOCKED
+    item=probe-control.authority-member-state`); and after `C`'s offline-authority leave
+    while `A` is still stopped, `orgfs.read` on online member `B` must observe
+    `directory/leaves/<C>.json` within the probe window (otherwise `FAIL
+    code=LEAVE_RECORD_NOT_PUBLISHED`).
+- Teardown and residual state on the staging identity service:
+  - Teardown stops only processes started by the runner, deletes the disposable local
+    homes and Tailcat device keys, closes each created org's request policy
+    (`org.request_policy.set --closed`), and deletes the created root orgs.
+  - Each `mobe login` completes OIDC device authorization against the staging identity
+    service (`/api/auth/device/code` → `/api/auth/sign-in/email` →
+    `/api/auth/device/approve` → `/api/auth/oauth2/token` with `offline_access`, plus
+    user-key certificate registration when enabled), which leaves staging device login
+    sessions / refresh tokens (and closed org-request mailbox records) on the staging
+    identity service. Matching existing staging consumers (`scripts/ci/staging-oidc-e2e.mjs`,
+    E2E-025, E2E-033), the runner does not revoke remote staging device login sessions at
+    teardown.
 
 ## Not covered
 

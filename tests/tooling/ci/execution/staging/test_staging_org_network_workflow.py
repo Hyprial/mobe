@@ -1,6 +1,8 @@
 """Policy assertions for .github/workflows/staging-org-network-e2e.yml.
 
-Decision record (Slice 5 staging acceptance, 2026-12-11):
+Decision record (E2E-034 org network membership staging acceptance, 2026-12-11):
+- Implements policy coverage for docs/design/org-network-staging-handoff-2026-12-11.md
+  ("执行位置与证据", "账号形态与已知限制").
 - Placed in tests/tooling/ci/execution/staging/ because
   tests/tooling/ci/execution/ is already at the 7-file structural limit.
 - Pins manual dispatch only, dev-only staging environment, read-only token,

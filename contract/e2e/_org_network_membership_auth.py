@@ -1,13 +1,17 @@
-# Decision record (Slice 5 staging acceptance E2E-034, 2026-12-11):
+# Decision record (E2E-034 org network membership staging acceptance, 2026-12-11):
+# - Implements preconditions, staging login, verdict mapping, redaction, and
+#   local/authority membership inspection for
+#   docs/design/org-network-staging-handoff-2026-12-11.md
+#   ("执行位置与证据", "账号形态与已知限制", "N1", "N2").
 # - Ports the exact issuer exclusion checks, account shape regex
 #   (^tester-[1-5]@[a-z0-9.-]+$), and BetterAuth device approval sequence
 #   (/api/auth/sign-in/email -> /api/auth/get-session -> /api/auth/device ->
 #   /api/auth/device/approve) from scripts/ci/staging-oidc-e2e.mjs into a
 #   pure-stdlib Python helper so the runner needs no Node subprocess and
 #   never diverges on issuer validation.
-# - Never reads or references any IMAP secret (Addendum 1 section 2):
-#   EMAIL_NOT_VERIFIED or emailVerified != True raises PrerequisiteUnavailable
-#   with "accounts[<i>] email not verified", yielding BLOCKED rather than FAIL.
+# - Never reads or references any IMAP secret: EMAIL_NOT_VERIFIED or
+#   emailVerified != True raises PrerequisiteUnavailable with
+#   "accounts[<i>] email not verified", yielding BLOCKED rather than FAIL.
 # - Accounts are addressed strictly by index (0, 1, 2). Error messages, RESULT
 #   lines, and evidence files never contain usernames, emails (not even the
 #   local part), passwords, one-time codes, invite links, tokens, private keys,
@@ -36,6 +40,7 @@ from urllib.parse import urlencode, urlsplit
 
 from mobe.daemon import DEFAULT_PROFILE, NetworkProfile, write_profile
 from mobe.identity import DeviceRecord, read_onboarding_identity
+from mobe.kernel import RequestPortError
 
 TAILCAT_BINARY_ENV = "MOBE_TAILCAT_BINARY"
 LABRELAY_ENV = "MOBE_TAILCAT_LABRELAY"
@@ -73,6 +78,20 @@ class ScenarioFailure(AssertionError):
 
 class PrerequisiteUnavailable(RuntimeError):
     """A missing or invalid staging prerequisite that produces BLOCKED."""
+
+    def __init__(self, message: str, *, item: str = "") -> None:
+        super().__init__(message)
+        self.item = item
+
+
+def unexpected_error_code(error: BaseException) -> str:
+    """Derive a secret-free public failure code from any foreign exception."""
+
+    if isinstance(error, RequestPortError):
+        raw_code = getattr(error, "code", None)
+        if isinstance(raw_code, str) and raw_code.strip():
+            return raw_code.strip()
+    return f"UNEXPECTED_{type(error).__name__}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -508,13 +527,13 @@ def staging_login_account(
         raise approval_errors[0]
     try:
         result = checked_result_fn(completed, "auth.login.begin")
-    except AssertionError as error:
+    except AssertionError:
         raise ScenarioFailure(
             f"accounts[{account.index}] login failed",
             step="login",
             item=f"accounts[{account.index}].login",
             code="LOGIN_FAILED",
-        ) from error
+        ) from None
 
     identity = result.get("identity")
     snapshot, device, subject = read_onboarding_identity(home)
@@ -782,3 +801,55 @@ def extract_peer_derived_keys(home: Path, space_id: str, device_id: str) -> tupl
     if not isinstance(by_server, dict):
         return ()
     return tuple(val for val in by_server.values() if isinstance(val, str) and val)
+
+
+def assert_joined_membership_control(
+    home: Path,
+    ps_snapshot: Mapping[str, Any],
+    *,
+    space_id: str,
+    registered_peer_device_id: str,
+    registered_peer_derived_keys: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Positive control: verify inspect_local_membership_state reads joined state as true."""
+
+    state = inspect_local_membership_state(
+        home,
+        ps_snapshot,
+        space_id=space_id,
+        registered_peer_device_id=registered_peer_device_id,
+        registered_peer_derived_keys=registered_peer_derived_keys,
+    )
+    checks: tuple[tuple[str, bool], ...] = (
+        ("tailnetCount", state.get("tailnetCount") == 1),
+        ("rosterPresent", state.get("rosterPresent") is True),
+        ("memberReady", state.get("memberReady") is True),
+        ("registeredPeerAdmitted", state.get("registeredPeerAdmitted") is True),
+        (
+            "assignedSlotCount",
+            isinstance(state.get("assignedSlotCount"), int) and state["assignedSlotCount"] >= 1,
+        ),
+    )
+    for field_name, passed in checks:
+        if not passed:
+            raise PrerequisiteUnavailable(
+                f"probe-control.{field_name} did not read joined state",
+                item=f"probe-control.{field_name}",
+            )
+    return state
+
+
+def assert_authority_member_active_control(
+    authority_home: Path,
+    space_id: str,
+    device_id: str,
+) -> str:
+    """Positive control: verify read_authority_member_state reads 'active' before leave."""
+
+    state = read_authority_member_state(authority_home, space_id, device_id)
+    if state != "active":
+        raise PrerequisiteUnavailable(
+            "probe-control.authority-member-state did not read active",
+            item="probe-control.authority-member-state",
+        )
+    return state
