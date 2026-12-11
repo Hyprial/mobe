@@ -72,7 +72,7 @@ def test_admission_precedes_scope_client(app, monkeypatch, params, origin, code)
 
 
 def test_real_http_reads_observation_without_scope_application(app, observations, tmp_path):
-    from mobe.core.edge.api.request_http.server import RequestHttpServer
+    from mobe.gui.request.request_http.server import RequestHttpServer
     from tests.shell.request_http.test_agent_reference import _config, _fake_request_once, _post
 
     discovery = _fake_request_once([])

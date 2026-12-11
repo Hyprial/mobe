@@ -259,7 +259,7 @@
 | KP-370 | 加入的 redial 等待与同一 org actor 上的目录发布成环，偶发 10 s 超时，并被折成 `DAEMON_ERROR` | 修复中（拆环、`org.join`/`org.request` 声明两个 reconcile 码、折叠前记原始码；0.5.6 之后） |
 | KP-371 | 新成员入链瞬间，owner 以它为 supplier 拉取，记 `orgfs.sync.failed`（`no-holder-online`） | 只登记观察，不修（不影响结果） |
 | KP-373 | 退组时没有在线对端，leave 记录发不出，远端设备仍为 `active` | 不修，按设计接受；规避：authority 执行 `org.remove` |
-| KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 已修复（0.5.6 之后开 PR）：host 命中 bad port 时保留该监听并重新绑定 0，上限 8 次，超限报 `GUI_BIND_FAILED`；bad-port 表与 Contract Mock 同源，测试钉住 |
+| KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 已修复（#618，2026-12-11 合入）：host 命中 bad port 时保留该监听并重新绑定 0，上限 8 次，超限报 `GUI_BIND_FAILED`；bad-port 表与 Contract Mock 同源，测试钉住 |
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | a、b 已随 #518 合入 dev；c 已定位到 `keep` 保留的终端，修复覆盖新启动的 Codex 成员 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
 | KP-311 | 成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径时抛 `InvalidAgentNameError`，回执永不确认，`hooks.member_turn_retry` 持续刷屏（实测 6 分 23 秒 63,197 行） | 已修复（#515，2026-12-09 合入 dev） |
@@ -3355,7 +3355,7 @@
 - 现象：`mobe gui --port 0`（原生壳固定这样启动：`clients/native/launcher/src/child.rs` 的 `CLI_ARGS`）由 Python 会话 host 绑定端口 0。`src/mobe/gui/host/__main__.py` 的 `_listen` 直接接受内核分到的端口，不检查它是否在 Fetch 规范的 bad-port 表里。分到这类端口（≥1024 的共 19 个：1719、1720、1723、2049、3659、4045、4190、5060、5061、6000、6566、6665–6669、6679、6697、10080）时，host 正常启动并在启动记录里报这个端口，但浏览器与 Node fetch 按规范拒绝连接，GUI 打不开。
 - 何时命中：只在临时端口范围包含上述端口的主机上。Linux 默认 32768–60999、macOS 默认 49152–65535，都不包含，不会命中。范围配成 1024–65535 时，若端口均匀分配，每次绑定命中约 19/64512 ≈ 0.03%。Contract Mock 同类问题（#492）报告的实测值约为每端口 0.13%：一台开发机、范围 1024–65535，`listen(0)` 3,000 次命中 4 次，95% 区间约 0.04%–0.34%。0.03% 是理论值，与该区间不矛盾。
 - 依据：读代码（`_listen` 只做 bind + listen）。Contract Mock 已有同机制的实证：#492 用真实 socket 显式绑 6666，Node fetch 以 `bad port` 拒绝。Python host 的自然复现：UNKNOWN（本机范围 32768–60999 不含 bad port）。浏览器与原生壳 webview 对 host 端口的拒连：UNKNOWN（按规范推断，未实测）。
-- 同一写法的测试侧位置：`gui/tests/support/python-host.ts` 也以端口 0 启动 Python host。
+- 测试侧：`gui/tests/support/python-host.ts` 以 `serve --port 0` 启动同一个 Python host（`mobe.gui.host`），绑定走同一个 `serve` 路径，随本修复一并覆盖，没有另外的测试侧问题。
 - 影响：命中时 GUI 与原生壳窗口打不开；daemon 不受影响。
 - 规避：重启 GUI（换一个端口）；或显式传一个非 bad port 的 `--port`。
 - 修法（决定）：host 绑定端口 0 后，若分到的端口在 bad-port 表里，保持该监听不关（避免内核再次分到同一端口）并重新绑定 0，有次数上限，超限报错；返回前关闭所有保留的监听；显式非 0 端口照用。与 #492 的 `bindAvoidingRefusedPorts`（`gui/contract-mock/serve.ts`，上限 8 次）同一做法。先红后绿：注入固定返回 bad port 的绑定。bad-port 表与 Contract Mock 的 `FETCH_REFUSED_PORTS` 保持同一来源，动手前与 GUI 重构线对齐。
@@ -3367,7 +3367,7 @@
   - 读 `serve.ts` 的辅助函数先用已知答案核对：植入的增、删端口与改上限都能读出，两个一致性测试随之失败。
   - 调用方焦点集 48 个文件 1185 项通过。
 - 仍未实测：Python host 在临时端口范围含 bad port 的主机上的自然复现（本机范围 32768–60999 不含）；真实浏览器与原生壳 webview 对 host 端口的拒连（按规范与 #492 的 Node fetch 实证推断）。两项都是 UNKNOWN。
-- 决定：已修复，待合入（2026-12-11）。
+- 决定：已修复，#618 于 2026-12-11 合入 dev。
 - 负责人：GUI 会话 host 边界线（boundary-gui-host）。
 
 ## KP-309 Codex 交互成员终端被杀后旧载体零间隔重复 register，成员随后卡在 TERMINAL_STILL_FINISHING

@@ -39,12 +39,12 @@ from mobe.kernel import (
     canonical_user_uri,
     ipc_errors,
 )
-from mobe.core.edge.api.request_http.config import (
+from mobe.gui.request.request_http.config import (
     DEFAULT_BUDGETS,
     RequestHttpConfig,
     _budgets,
 )
-from mobe.core.edge.api.request_http.server import RequestHttpServer
+from mobe.gui.request.request_http.server import RequestHttpServer
 
 
 def _home(tmp_path: Path, *, owner: str | None) -> Path:
@@ -236,7 +236,7 @@ def test_loopback_http_requires_the_gui_host(tmp_path):
         source=home,
         principal_kind="local-gui",
     )
-    from mobe.core.edge.api.request_http.server import StartupRefusal
+    from mobe.gui.request.request_http.server import StartupRefusal
 
     with pytest.raises(StartupRefusal) as refused:
         RequestHttpServer(config, request_once=lambda *args, **kwargs: {})

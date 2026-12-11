@@ -5,8 +5,8 @@ from threading import Event
 
 from mobe import __version__
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
-from mobe.core.edge.api.request_http.config import Budgets, RequestHttpConfig
-from mobe.core.edge.api.request_http.server import RequestHttpServer
+from mobe.gui.request.request_http.config import Budgets, RequestHttpConfig
+from mobe.gui.request.request_http.server import RequestHttpServer
 from mobe.kernel import DaemonRequestError
 from tests.daemon.org.cell_actor.test_org_cell_actor import joined_org as joined_org
 from tests.integration.request_http.conftest import HttpProcess, Isolation

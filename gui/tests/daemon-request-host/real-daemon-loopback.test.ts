@@ -181,7 +181,7 @@ async function startRealServices(): Promise<{ readonly endpoint: string; readonl
 
   const httpLog = join(root, 'request-http.log');
   const http = startPython([
-    '-m', 'mobe.core.edge.api.request_http', 'serve', '--config', configPath,
+    '-m', 'mobe.gui.request.request_http', 'serve', '--config', configPath,
   ], env, httpLog);
   cleanups.push(() => stopChild(http));
   const serverJson = join(root, 'runtime', 'server.json');

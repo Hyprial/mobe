@@ -35,7 +35,7 @@ from mobe.core.edge.api.request_catalog.registry import (
     MethodRegistry,
 )
 from mobe.kernel import DaemonRequestError, ipc_errors
-from mobe.core.edge.api.request_http.catalog import build_view
+from mobe.gui.request.request_http.catalog import build_view
 
 PING = {
     "version": "test",
