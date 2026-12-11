@@ -279,7 +279,8 @@ def _build_service(
         discard_member_replicas=getattr(runtime, "discard_member_replicas", None),
         leave_authority_pin=getattr(app, "_org_leave_authority_pin", None),
         leave_clear_redemption=getattr(app, "_org_leave_clear_redemption", None),
-        leave_notice=getattr(app, "_org_leave_notice", None),
+        detach_zenoh=getattr(app, "_detach_zenoh_tailnet", None),
+        run_detach=getattr(app, "_run_forwarding_detach", None),
         request_mailbox_ports=getattr(app, "_request_mailbox_ports", None),
         deployed_issuer=lambda: getattr(app, "user_issuer", None),
         on_request_policy_changed=getattr(app, "_on_org_request_policy_changed", None),
@@ -777,11 +778,13 @@ def process_leave_requests_for_app(app: Any) -> dict:
         return {"processed": [], "skipped": []}
 
 
-def directory_peers_for_app(app: Any) -> dict[str, str]:
+def directory_peers_for_app(
+    app: Any, *, exclude_tailnet_id: str | None = None
+) -> dict[str, str]:
     """Compatibility call name; candidates come exclusively from the sidecar."""
     from mobe.core.edge.services.forwarding.membership.projection import candidates_for_app
 
-    return candidates_for_app(app)
+    return candidates_for_app(app, exclude_tailnet_id=exclude_tailnet_id)
 
 
 def _access_changed(app: Any, reason: str, result: Any, **fields: Any) -> Any:

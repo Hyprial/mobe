@@ -59,11 +59,6 @@ type AdmissionFetchParams struct {
 	SpaceID   string `json:"spaceId"`
 }
 
-type LeaveNoticeParams struct {
-	TailnetID string `json:"tailnetId"`
-	SpaceID   string `json:"spaceId"`
-}
-
 type AdmissionFetchResult struct {
 	TailnetID         string          `json:"tailnetId"`
 	SpaceID           string          `json:"spaceId"`

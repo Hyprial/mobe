@@ -7,6 +7,9 @@ handler forwards to the existing ``ipc_org_*`` entry point; no lifecycle or
 authorization logic is copied.  ``org.delete`` is the OC7 two-phase deletion:
 a preview call binds a durable journal operation, and only the confirmation
 carrying its ``operationId`` executes (tombstone, tailnet shutdown, cleanup).
+Declared call deadline (2026-12-11): ``org.leave`` declares
+``call_timeout_seconds=60`` because it waits up to 5 s for leave-record flush
+plus up to 30 s for forwarding-cadence detach.
 """
 
 from __future__ import annotations
@@ -204,7 +207,14 @@ _REMOVAL_RESULT = {
         "revisionConflictProof": _STRING,
         "upperLayerReceipt": _STRING,
         "zenohDeny": _STRING,
-        "tailnetUnchanged": _BOOL,
+        "tailnetUnchanged": {
+            "type": "boolean",
+            "description": (
+                "True when the local tailnet is left unchanged (sub-org, personal target, "
+                "shared root tailnet still referenced by another local org, or zero-device "
+                "org.remove); false when org.leave detaches an exclusive root tailnet."
+            ),
+        },
         "result": {"type": "object"},
     },
     "required": ["org", "spaceId"],
@@ -360,6 +370,7 @@ ORG_LEAVE_SPEC = MethodSpec(
     http_binding=HttpBinding(IdentityBinding("none")),
     confirmation="none",
     idempotency=IdempotencySpec(mode="never", scope="org-leave"),
+    call_timeout_seconds=60,
 )
 
 ORG_REMOVE_SPEC = MethodSpec(

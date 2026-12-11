@@ -237,13 +237,15 @@ def test_member_leave_confirms_local_cleanup_without_revoking_other_devices(
         result = confirm_removal(bob.leave, "group-acme")
     assert result["phase"] == "complete"
     assert result["deviceIds"] == ["node-b"]
-    assert result["tailnetUnchanged"] is True
+    assert result["tailnetUnchanged"] is False
     assert discarded == ["group-acme"]
     assert table["members"]["node-b"]["state"] == "active"
     assert table["members"]["node-c"]["state"] == "active"
     assert peers.unmapped == []
     assert [d.device_id for d in store.list_devices("group-acme")] == [NODE_ID, "node-b", "node-c"]
-    assert store.list_leave_requests("group-acme") == {}
+    requests = store.list_leave_requests("group-acme")
+    assert set(requests) == {BOB}
+    assert requests[BOB]["operationId"] == result["operationId"]
     assert read_left_orgs(home) == ["group-acme"]
     assert bob.list()["orgs"] == []
 

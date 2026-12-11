@@ -368,8 +368,8 @@ class OrgCellActor:
         operation_id: str | None = None,
         device_ids: list[str] | None = None,
     ) -> dict[str, Any]:
-        def _prepare() -> tuple[dict[str, Any], bool]:
-            result, notice = self._service_factory().leave_prepare(
+        def _prepare() -> dict[str, Any]:
+            result = self._service_factory().leave_prepare(
                 self._org,
                 confirmed=confirmed,
                 operation_id=operation_id,
@@ -377,12 +377,12 @@ class OrgCellActor:
             )
             if result.get("phase") != "orgfs-pending":
                 self._refresh_snapshot(retired=result.get("phase") == "complete")
-            return result, notice
+            return result
 
-        result, notice = self._dispatch(_prepare)
+        result = self._dispatch(_prepare)
         if result.get("phase") != "orgfs-pending":
             return result
-        self._service_factory().leave_settle(self._org, result["operationId"], notice=notice)
+        self._service_factory().leave_settle(self._org, result["operationId"])
 
         def _complete() -> dict[str, Any]:
             receipt = self._service_factory().leave_complete(self._org, result["operationId"])

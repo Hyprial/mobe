@@ -105,7 +105,7 @@ def org_ipc(tmp_path, monkeypatch):
         invite=settle,
         join=settle,
         leave=settle,
-        leave_prepare=lambda *args, **kwargs: (settle(), False),
+        leave_prepare=settle,
         remove=settle,
         delete=settle,
         network=settle,
@@ -173,8 +173,7 @@ def test_actor_timeout_survives_ipc_rendering(org_ipc, monkeypatch, method, para
     assert commands[0].done.wait(5)
     assert blocker.done.is_set() and blocker.error is None
     assert commands[0].error is None
-    expected = ({"org": _ORG}, False) if method == "org.leave" else {"org": _ORG}
-    assert commands[0].outcome == expected
+    assert commands[0].outcome == {"org": _ORG}
 
 
 def test_only_org_methods_that_dispatch_the_actor_declare_its_timeout():

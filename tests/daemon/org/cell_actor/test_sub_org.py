@@ -577,7 +577,10 @@ def test_sub_org_leave_and_repair_preserve_inherited_tailnet(tmp_path: Path) -> 
         assert left["phase"] == "complete"
         assert left["tailnetUnchanged"] is True
         assert saved.read_bytes() == root_credentials
-        assert process_leave_requests_for_app(app_a)["processed"] == []
+        swept = process_leave_requests_for_app(app_a)["processed"]
+        assert [(item["org"], item["user"], item["removedDevices"]) for item in swept] == [
+            ("group-dept", BOB_OWNER, []),
+        ]
         assert "group-root" in _network_orgs(app_b)
         assert "group-dept" not in _network_orgs(app_b)
 
