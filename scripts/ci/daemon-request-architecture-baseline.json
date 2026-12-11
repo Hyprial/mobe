@@ -1414,30 +1414,6 @@
     },
     {
       "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/agent/config_rebind/__init__.py",
-      "subject": "agent_config_rebind.operation:agent.config.rebind",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/agent/home.py",
-      "subject": "agent_migrate_execute.operation:agent.migrate.execute",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/agent/home.py",
-      "subject": "agent_migrate_preflight.operation:agent.migrate.preflight",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/agent/home.py",
-      "subject": "agent_migrate_rollback.operation:agent.migrate.rollback",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
       "path": "src/mobe/cli/commands/agent/runtime/down.py",
       "subject": "agent_stop.operation:down",
       "count": 1

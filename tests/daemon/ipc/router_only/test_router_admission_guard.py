@@ -112,7 +112,7 @@ def test_an_unknown_name_gets_the_answer_it_got_without_the_guard(
     [
         ("no.such.method", ("refused", ipc_errors.METHOD_NOT_FOUND)),
         ("agent.bogus", ("refused", ipc_errors.METHOD_NOT_FOUND)),
-        ("agent.migrate.bogus", ("refused", ipc_errors.INVALID_ARGUMENT)),
+        ("agent.migrate.bogus", ("refused", ipc_errors.METHOD_NOT_FOUND)),
         ("routine.bogus", ("refused", ipc_errors.METHOD_NOT_FOUND)),
         ("workflow.bogus", ("refused", ipc_errors.METHOD_NOT_FOUND)),
     ],
@@ -122,7 +122,7 @@ def test_an_unknown_name_answers_as_the_serving_daemon_always_did(method, expect
 
 
 @pytest.mark.parametrize(
-    "method", [n for n in UNKNOWN_NAMES if not n.startswith(("agent.migrate.", "routine."))]
+    "method", [n for n in UNKNOWN_NAMES if not n.startswith("routine.")]
 )
 def test_an_unknown_name_is_refused_before_any_branch_runs(method) -> None:
     router = _Router()

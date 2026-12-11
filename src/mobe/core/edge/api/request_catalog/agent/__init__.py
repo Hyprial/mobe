@@ -60,6 +60,7 @@ from .admin import BINDINGS as ADMIN_BINDINGS
 from .cell import CELL_BINDINGS
 from .entity import agent_status_row, translated_agent_errors
 from .harness_args import BINDINGS as HARNESS_ARGS_BINDINGS
+from .migration import BINDINGS as MIGRATION_BINDINGS
 
 JsonObject = dict[str, Any]
 
@@ -84,6 +85,10 @@ PARTIAL_MIGRATED_METHODS = frozenset(
         "agent.unblock",
         "agent.restore-policy",
         "agent.restore-threshold",
+        "agent.config.rebind",
+        "agent.migrate.preflight",
+        "agent.migrate.execute",
+        "agent.migrate.rollback",
     }
 )
 
@@ -328,6 +333,7 @@ AGENT_BINDINGS = (
     *HARNESS_ARGS_BINDINGS,
     *CELL_BINDINGS,
     *ADMIN_BINDINGS,
+    *MIGRATION_BINDINGS,
 )
 
 __all__ = [

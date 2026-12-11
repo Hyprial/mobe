@@ -99,6 +99,10 @@ def test_the_two_reads_are_declared_by_exact_name_and_the_family_stays_open() ->
             "agent.unblock",
             "agent.restore-policy",
             "agent.restore-threshold",
+            "agent.config.rebind",
+            "agent.migrate.preflight",
+            "agent.migrate.execute",
+            "agent.migrate.rollback",
         }
     )
     assert "agent" not in MIGRATED_FAMILIES
