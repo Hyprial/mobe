@@ -733,11 +733,13 @@ async def test_rejected_turn_report_keeps_pulses_and_never_degrades_delivery(
             super().__init__([])
             self.report_attempts = 0
             self.accept_after = 3
+            self.allow_accept = anyio.Event()
 
         async def report_turns(self, report_ids: tuple[str, ...]) -> dict[str, object]:
             self.report_attempts += 1
             if self.report_attempts < self.accept_after:
                 raise DaemonRequestRejected("INVALID_ARGUMENT", "unknown method")
+            await self.allow_accept.wait()
             return {"ok": True}
 
     adapter = RejectingTurnAdapter()
@@ -759,6 +761,7 @@ async def test_rejected_turn_report_keeps_pulses_and_never_degrades_delivery(
         assert len(tuple(turn_signal_dir.iterdir())) == 1
         assert adapter.forced_polls == 0
         assert adapter.refreshes == 0
+        adapter.allow_accept.set()
         await _until(lambda: adapter.report_attempts >= 3)
         await _until(lambda: not tuple(turn_signal_dir.iterdir()))
         assert adapter.forced_polls == 0
