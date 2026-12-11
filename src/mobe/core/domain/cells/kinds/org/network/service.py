@@ -175,7 +175,8 @@ class OrgNetworkService(TailnetLifecycle):
         discard_member_replicas: Callable[..., None] | None = None,
         leave_authority_pin: Callable[[str], str | None] | None = None,
         leave_clear_redemption: Callable[[str], None] | None = None,
-        leave_notice: Callable[[str, str], None] | None = None,
+        detach_zenoh: Callable[[str], None] | None = None,
+        run_detach: Callable[..., Any] | None = None,
         request_mailbox_ports: Any | None = None,
         deployed_issuer: Callable[[], str | None] | None = None,
         on_request_policy_changed: Callable[[str, str, bool], None] | None = None,
@@ -226,7 +227,8 @@ class OrgNetworkService(TailnetLifecycle):
         self._discard_member_replicas = discard_member_replicas
         self._leave_authority_pin = leave_authority_pin
         self._leave_clear_redemption = leave_clear_redemption
-        self._leave_notice = leave_notice
+        self._detach_zenoh = detach_zenoh
+        self._run_detach = run_detach
         self._request_mailbox_ports = request_mailbox_ports
         self._deployed_issuer = deployed_issuer
         self._on_request_policy_changed = on_request_policy_changed
@@ -513,13 +515,13 @@ class OrgNetworkService(TailnetLifecycle):
         return leave_org(self, org, confirmed=confirmed, operation_id=operation_id, device_ids=device_ids)
 
     def leave_prepare(self, org: str, *, confirmed: bool = False, operation_id: str | None = None,
-                      device_ids: list[str] | None = None) -> tuple[dict[str, Any], bool]:
-        """Preview, or persist a confirmed departure as pending; true when its notice is due."""
+                      device_ids: list[str] | None = None) -> dict[str, Any]:
+        """Preview, or persist a confirmed departure as pending."""
         return prepare_leave(self, org, confirmed=confirmed, operation_id=operation_id, device_ids=device_ids)
 
-    def leave_settle(self, org: str, operation_id: str, *, notice: bool) -> None:
-        """Send a due departure notice and discard the local replicas; never inside an actor turn."""
-        settle_leave(self, org, operation_id, notice=notice)
+    def leave_settle(self, org: str, operation_id: str) -> None:
+        """Write/publish leave, discard local replicas, then detach Zenoh and Tailcat."""
+        settle_leave(self, org, operation_id)
 
     def leave_complete(self, org: str, operation_id: str) -> dict[str, Any]:
         """Record a settled departure as complete."""

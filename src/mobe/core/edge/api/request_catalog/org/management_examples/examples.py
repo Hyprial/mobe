@@ -319,7 +319,7 @@ _LEAVE_SET = MethodExampleSet(
         MethodExample(
             name="pending-confirmation",
             kind="success",
-            description="a member's local departure preview that leaves the tailnet unchanged",
+            description="a member's local departure preview for an exclusive root org whose tailnet detaches on confirmation",
             params={"org": _ORG},
             result={
                 "org": _ORG,
@@ -327,7 +327,7 @@ _LEAVE_SET = MethodExampleSet(
                 "tailnetId": _LEAVE_SPACE,
                 "owner": "alice",
                 "deviceIds": ["node-1"],
-                "tailnetUnchanged": True,
+                "tailnetUnchanged": False,
                 "authorityDeviceId": "node-authority",
                 "operationId": "00000000000000000000000000000001",
                 "phase": "pending-confirmation",

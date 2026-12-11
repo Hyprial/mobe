@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import ExitStack
 import errno
+from functools import lru_cache
 import json
 import math
 import os
@@ -84,6 +85,35 @@ def _daemon_ipc_roundtrip_seconds() -> float:
     if not math.isfinite(value) or not 0.0 < value <= _DAEMON_IPC_ROUNDTRIP_MAX_SECONDS:
         return _DAEMON_IPC_ROUNDTRIP_SECONDS
     return value
+
+
+@lru_cache(maxsize=1)
+def _declared_method_timeouts() -> dict[str, float]:
+    from mobe.kernel.impl.contracts.daemon.request_declarations import (
+        daemon_request_declarations,
+    )
+
+    timeouts: dict[str, float] = {}
+    for entry in daemon_request_declarations():
+        name = entry.get("name")
+        declared = entry.get("timeoutSeconds")
+        if (
+            isinstance(name, str)
+            and isinstance(declared, int)
+            and not isinstance(declared, bool)
+            and 0 < declared <= _DAEMON_IPC_ROUNDTRIP_MAX_SECONDS
+        ):
+            timeouts[name] = float(declared)
+    return timeouts
+
+
+def _default_request_timeout(method: str) -> float:
+    if os.environ.get("MOBE_IPC_ROUNDTRIP_SECONDS") is not None:
+        return _daemon_ipc_roundtrip_seconds()
+    declared = _declared_method_timeouts().get(method)
+    if declared is not None:
+        return declared
+    return _DAEMON_IPC_ROUNDTRIP_SECONDS
 
 
 def _restore_wait_budget() -> float:
@@ -177,7 +207,7 @@ def daemon_request(
     active = resolve_clock()
     active = time if active is None else active
     if timeout is None:
-        timeout = _daemon_ipc_roundtrip_seconds()
+        timeout = _default_request_timeout(method)
     if timeout_allowance:
         timeout += timeout_allowance
     budget = _restore_wait_budget() if restore_wait is None else restore_wait
@@ -218,7 +248,7 @@ def daemon_request_once(
 
     clock = time if clock is None else clock
     if timeout is None:
-        timeout = _daemon_ipc_roundtrip_seconds()
+        timeout = _default_request_timeout(method)
     request_id = str((uuid4 or _stdlib_uuid4)())
     frame: JsonObject = {"version": 1, "id": request_id, "method": method}
     if tty_fd is not None:

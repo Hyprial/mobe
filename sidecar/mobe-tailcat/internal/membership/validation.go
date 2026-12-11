@@ -381,8 +381,6 @@ func ValidateResult(op string, data []byte) error {
 			return fail("BAD_REQUEST")
 		}
 		return nil
-	case "org-leave-notice":
-		value = &struct{}{}
 	case "invite-create":
 		var out struct {
 			Invite InviteV3 `json:"invite"`
@@ -430,7 +428,7 @@ func ValidateResult(op string, data []byte) error {
 }
 func IsOp(op string) bool {
 	switch op {
-	case "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", admissionFetchOp, "org-leave-notice":
+	case "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", admissionFetchOp:
 		return true
 	}
 	return false
@@ -470,7 +468,7 @@ func Parse(data []byte, remote bool) (Request, error) {
 			return r, fail("BAD_REQUEST")
 		}
 		switch r.Op {
-		case "roster-fetch", "member-announce", "member-revoke", "invite-redeem", admissionFetchOp, "org-leave-notice":
+		case "roster-fetch", "member-announce", "member-revoke", "invite-redeem", admissionFetchOp:
 		default:
 			return r, fail("AUTHORITY_REQUIRED")
 		}
@@ -503,16 +501,11 @@ func Parse(data []byte, remote bool) (Request, error) {
 		p = &ForgetParams{}
 	case admissionFetchOp:
 		p = &AdmissionFetchParams{}
-	case "org-leave-notice":
-		p = &LeaveNoticeParams{}
 	}
 	if err := decodeParams(r.Params, p); err != nil {
 		return r, err
 	}
 	if fetch, ok := p.(*AdmissionFetchParams); ok && !ID(fetch.SpaceID, 1024) {
-		return r, fail("BAD_REQUEST")
-	}
-	if notice, ok := p.(*LeaveNoticeParams); ok && !ID(notice.SpaceID, 1024) {
 		return r, fail("BAD_REQUEST")
 	}
 	if create, ok := p.(*CreateParams); ok && (!ID(create.SpaceID, 1024) || !validInviteBinding(create.BoundOwner, create.BoundSubject, create.BoundClientPublic)) {

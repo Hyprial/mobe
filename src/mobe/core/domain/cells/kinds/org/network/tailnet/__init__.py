@@ -11,6 +11,7 @@ import uuid
 from mobe.core.edge.services.forwarding.membership import (
     RemovalJournal,
     attach,
+    detach,
     resolve,
     revoke,
 )
@@ -124,6 +125,67 @@ class TailnetLifecycle:
         parent_org, _ = sub_org_binding(self._fs, self._home, org, space_id=resolved_space_id)
         tailnet_id = effective_tailnet_id(self._fs, self._home, org, space_id=resolved_space_id)
         return resolve(org, space_id=resolved_space_id, parent_org=parent_org, tailnet_id=tailnet_id)
+
+    def _resolve_leave_target(
+        self,
+        org,
+        *,
+        space_id=None,
+        parent_org=None,
+        tailnet_id=None,
+        kind=None,
+    ):
+        if kind == 'personal':
+            return resolve('personal', space_id=space_id, kind='personal')
+        if parent_org is None and tailnet_id is None and space_id is not None and kind is None:
+            from ..create.sub_org import effective_tailnet_id, sub_org_binding
+            parent_org, _ = sub_org_binding(self._fs, self._home, org, space_id=space_id)
+            tailnet_id = effective_tailnet_id(self._fs, self._home, org, space_id=space_id)
+        if kind == 'sub' or (parent_org is not None and space_id is not None and tailnet_id == space_id):
+            return resolve(org, kind='sub', tailnet_id=tailnet_id)
+        return resolve(org, space_id=space_id, parent_org=parent_org, tailnet_id=tailnet_id, kind=kind)
+
+    def _detach_tailnet(
+        self,
+        target,
+        *,
+        operation_id,
+        other_tailnet_ids=(),
+        clear_local_state=None,
+    ):
+        from ..service import OrgNetworkError
+
+        rebuild = getattr(self, '_detach_zenoh', None)
+        if rebuild is None:
+            def rebuild(_tailnet_id):
+                return None
+
+        def _run():
+            return detach(
+                target,
+                operation_id=operation_id,
+                rpc=self._tailnet_raw_call,
+                rebuild_zenoh=rebuild,
+                other_tailnet_ids=other_tailnet_ids,
+                clear_local_state=clear_local_state,
+            )
+
+        runner = getattr(self, '_run_detach', None)
+        try:
+            if (
+                callable(runner)
+                and target.network_owned
+                and target.tailnet_id is not None
+                and not any(
+                    other == target.tailnet_id
+                    for other in other_tailnet_ids
+                    if other is not None
+                )
+            ):
+                return runner(_run, tailnetId=target.tailnet_id)
+            return _run()
+        except ForwardingSidecarError as error:
+            raise OrgNetworkError(error.code, str(error), error.details) from error
 
     @staticmethod
     def _resolve_join_target(parsed):

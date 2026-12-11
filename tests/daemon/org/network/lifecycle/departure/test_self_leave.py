@@ -1,21 +1,19 @@
-"""Member self-departure through the org IPC.
-
-A member leaving its own org completes locally even when the sidecar is
-offline, stops, or the departure is interrupted; the best-effort departure
-notice runs at most once and its failure does not undo the departure; a
-zero-device self-leave keeps the seats for the admin's removal.
-"""
+# Decision record (org-network-membership slice 3, 2026-12-11):
+# - Covers member self-departure through normal IPC entry points: offline
+#   completion (KP-373), interrupted discard resume, 4-step off-turn ordering
+#   (write leave, publish once, discard/record leave, detach Zenoh before
+#   tailnet-forget left:true), retirement of org-leave-notice, authority
+#   refusal, and zero-device self-leave preserving seats for admin removal.
+"""Member self-departure through the org IPC."""
 
 from __future__ import annotations
 
 import json
 import threading
 from pathlib import Path
-from types import MethodType
 
 import pytest
 
-from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
 from mobe.core.engine import turn_observer
 from mobe.core.domain.cells.kinds.org.network.ipc import (
     ipc_org_create,
@@ -45,7 +43,7 @@ from tests.support.tailnet_membership import confirm_ipc_removal
 
 
 @pytest.mark.parametrize("case", ["active", "revoked", "local-sidecar-offline", "sidecar-stops", "interrupted"])
-def test_ipc_self_leave_offline_completes_without_a_replicating_request(
+def test_ipc_self_leave_offline_completes_under_kp373_without_waiting_for_authority(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str,
 ) -> None:
     owner = _OrgApp(
@@ -83,15 +81,8 @@ def test_ipc_self_leave_offline_completes_without_a_replicating_request(
         assert [next(row.mode for row in rows if row.user == user) for rows in original_seats] == [
             "rw", "ro",
         ]
-        notices = []
-
-        def notify(tailnet_id, space_id):
-            notices.append((tailnet_id, space_id))
-            path, = (bob.mobe_home / "state" / "org" / "member-leave").glob("*.json")
-            assert json.loads(path.read_text())["receipt"]["phase"] == "orgfs-pending"
-            assert {space.space_id for space in member_fs.spaces()}.issuperset(spaces)
-
-        monkeypatch.setattr(bob, "_org_leave_notice", notify, raising=False)
+        detached_zenoh: list[str] = []
+        monkeypatch.setattr(bob, "_detach_zenoh_tailnet", detached_zenoh.append, raising=False)
         leave_path = f"directory/leaves/{BOB_OWNER}.json"
         member_fs = bob._require_orgfs_runtime().facade
         payload = b"one blob referenced by two local orgs"
@@ -109,9 +100,11 @@ def test_ipc_self_leave_offline_completes_without_a_replicating_request(
                 outage.setitem(bob._forwarding_supervisor.failures, "membership-status", "MEMBERSHIP_NOT_INITIALIZED")
             preview = ipc_org_leave(bob, {"org": org})
             assert preview["phase"] == "pending-confirmation"
+            assert preview["tailnetUnchanged"] is False
             assert preview["deviceIds"] == ([] if case in {"revoked", "local-sidecar-offline"} else ["node-b"])
             if case == "sidecar-stops":
                 outage.setitem(bob._forwarding_supervisor.failures, "membership-status", "MEMBERSHIP_NOT_INITIALIZED")
+                outage.setitem(bob._forwarding_supervisor.failures, "tailnet-forget", "MEMBERSHIP_NOT_INITIALIZED")
             confirm = {
                 "org": org, "confirmed": True, "operationId": preview["operationId"],
                 "deviceIds": preview["deviceIds"],
@@ -136,8 +129,16 @@ def test_ipc_self_leave_offline_completes_without_a_replicating_request(
                 member_fs = runtime.facade
             receipt = ipc_org_leave(bob, confirm)
             assert receipt["phase"] == "complete"
+            assert receipt["tailnetUnchanged"] is False
             assert ipc_org_leave(bob, confirm) == receipt
-            assert notices == [(spaces[0], spaces[0])]
+            assert detached_zenoh == [spaces[0]]
+            forgets = [
+                params for op, params in bob._forwarding_supervisor.calls if op == "tailnet-forget"
+            ]
+            assert forgets == [
+                {"operationId": preview["operationId"], "tailnetId": spaces[0], "left": True}
+            ]
+            assert not any(op == "org-leave-notice" for op, _ in bob._forwarding_supervisor.calls)
             assert org in ipc_org_list(bob, {})["leftOrgs"]
             remaining = {space.space_id for space in member_fs.spaces()}
             assert other_id in remaining
@@ -168,82 +169,11 @@ def test_ipc_self_leave_offline_completes_without_a_replicating_request(
         owner.close()
 
 
-@pytest.mark.parametrize(
-    ("code", "category"), [("AUTHORITY_UNREACHABLE", "unavailable"), ("MEMBER_REVOKED", "not-admitted")],
-)
-def test_ipc_self_leave_completes_once_when_the_departure_notice_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, category: str,
-) -> None:
-    owner = _OrgApp(
-        tmp_path, owner=ALICE_OWNER, user_id=ALICE_UID,
-        node_id="node-a", device_uid=ALICE_DEVICE_UID,
-    )
-    runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}")
-    bob = _OrgApp(
-        tmp_path, owner=BOB_OWNER, user_id=BOB_UID,
-        node_id="node-b", device_uid=BOB_DEVICE_UID, runtime=runtime,
-        sidecar=owner._forwarding_supervisor.for_device(BOB_OWNER, "node-b"),
-    )
-    try:
-        org = "group-acme"
-        created = ipc_org_create(owner, {"org": org})
-        spaces = (created["spaceId"], created["aclSpaceId"])
-        invite = ipc_org_invite(owner, {"org": org})
-        replicas = link_replicas(owner, bob)
-        ipc_org_join(bob, {"link": invite["link"]})
-        sidecar = bob._forwarding_supervisor
-        monkeypatch.setattr(sidecar, "fields", {**sidecar.fields, "org-leave-notice": {"tailnetId", "spaceId"}})
-        sidecar.failures["org-leave-notice"] = code
-        monkeypatch.setattr(
-            bob, "_org_leave_notice", MethodType(_ForwardingOpsMixin._org_leave_notice, bob), raising=False,
-        )
-        discarded = []
-        discard = runtime.discard_member_replicas
-
-        def recording_discard(org_name, *args, **kwargs):
-            discarded.append(org_name)
-            return discard(org_name, *args, **kwargs)
-
-        monkeypatch.setattr(runtime, "discard_member_replicas", recording_discard)
-        with monkeypatch.context() as outage:
-            outage.setattr(replicas, "settle", lambda space_id: None)
-            preview = ipc_org_leave(bob, {"org": org})
-            confirm = {
-                "org": org, "confirmed": True, "operationId": preview["operationId"],
-                "deviceIds": preview["deviceIds"],
-            }
-            receipt = ipc_org_leave(bob, confirm)
-            assert receipt["phase"] == "complete"
-            assert ipc_org_leave(bob, confirm) == receipt
-
-        notices = [call for call in sidecar.calls if call[0] == "org-leave-notice"]
-        assert notices == [("org-leave-notice", {"tailnetId": spaces[0], "spaceId": spaces[0]})]
-        assert [fields for _, event, fields in bob.events if event.endswith("leave.notice_skipped")] == [
-            {"category": category},
-        ]
-        assert discarded == [org]
-        assert org in ipc_org_list(bob, {})["leftOrgs"]
-        assert not {space.space_id for space in runtime.facade.spaces()} & set(spaces)
-        assert not [op for op, _ in sidecar.calls if op == "member-revoke"]
-        assert not [previous for previous, _ in sidecar.receipts.values() if "org-leave-notice" in previous]
-        operation, = (bob.mobe_home / "state" / "org" / "member-leave").glob("*.json")
-        assert set(json.loads(operation.read_text(encoding="utf-8"))) == {"receipt", "binding"}
-        assert not [path for path in bob.mobe_home.rglob("*") if "notice" in path.name]
-        assert process_leave_requests_for_app(owner) == {"processed": [], "skipped": []}
-        with pytest.raises(OrgFsError) as missing:
-            owner._require_orgfs_runtime().facade.read_text(spaces[0], f"directory/leaves/{BOB_OWNER}.json")
-        assert missing.value.code == "unknown-doc"
-    finally:
-        bob.close()
-        runtime.close()
-        owner.close()
-
-
-def test_ipc_self_leave_sends_its_notice_and_discards_replicas_outside_the_org_cell_turn(
+def test_ipc_self_leave_runs_all_four_steps_outside_the_org_cell_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     local = threading.local()
-    turns = []
+    turns: list[str] = []
     observe = turn_observer.observe
 
     def marking_observe(name, handler):
@@ -276,19 +206,43 @@ def test_ipc_self_leave_sends_its_notice_and_discards_replicas_outside_the_org_c
         invite = ipc_org_invite(owner, {"org": org})
         replicas = link_replicas(owner, bob)
         ipc_org_join(bob, {"link": invite["link"]})
-        calls = []
+        steps: list[tuple[str, str | None]] = []
 
-        def notify(tailnet_id, space_id):
-            calls.append(("notice", getattr(local, "turn", None)))
+        orig_write = runtime.facade.write_text
 
-        discard = runtime.discard_member_replicas
+        def recording_write(space_id, path, text, *args, **kwargs):
+            if path == f"directory/leaves/{BOB_OWNER}.json":
+                steps.append(("write-leave", getattr(local, "turn", None)))
+            return orig_write(space_id, path, text, *args, **kwargs)
+
+        orig_flush = runtime.facade.flush_broadcasts
+
+        def recording_flush(space_id, *args, **kwargs):
+            steps.append(("publish-flush", getattr(local, "turn", None)))
+            return orig_flush(space_id, *args, **kwargs)
+
+        orig_discard = runtime.discard_member_replicas
 
         def recording_discard(*args, **kwargs):
-            calls.append(("discard", getattr(local, "turn", None)))
-            return discard(*args, **kwargs)
+            steps.append(("discard", getattr(local, "turn", None)))
+            return orig_discard(*args, **kwargs)
 
-        monkeypatch.setattr(bob, "_org_leave_notice", notify, raising=False)
+        def recording_detach(tailnet_id):
+            assert org in ipc_org_list(bob, {})["leftOrgs"]
+            steps.append(("detach-zenoh", getattr(local, "turn", None)))
+
+        orig_rpc = bob._forwarding_supervisor.membership_request
+
+        def recording_rpc(op, params, **kwargs):
+            if op == "tailnet-forget":
+                steps.append(("tailnet-forget", getattr(local, "turn", None)))
+            return orig_rpc(op, params, **kwargs)
+
+        monkeypatch.setattr(runtime.facade, "write_text", recording_write)
+        monkeypatch.setattr(runtime.facade, "flush_broadcasts", recording_flush)
         monkeypatch.setattr(runtime, "discard_member_replicas", recording_discard)
+        monkeypatch.setattr(bob, "_detach_zenoh_tailnet", recording_detach, raising=False)
+        monkeypatch.setattr(bob._forwarding_supervisor, "membership_request", recording_rpc)
         with monkeypatch.context() as outage:
             outage.setattr(replicas, "settle", lambda space_id: None)
             preview = ipc_org_leave(bob, {"org": org})
@@ -300,14 +254,23 @@ def test_ipc_self_leave_sends_its_notice_and_discards_replicas_outside_the_org_c
             receipt = ipc_org_leave(bob, confirm)
 
         assert receipt["phase"] == "complete"
+        assert receipt["tailnetUnchanged"] is False
         assert f"org-cell-{org}" in turns
-        assert calls == [("notice", None), ("discard", None)]
+        assert steps == [
+            ("write-leave", None),
+            ("publish-flush", None),
+            ("discard", None),
+            ("detach-zenoh", None),
+            ("tailnet-forget", None),
+        ]
+        assert not any(op == "org-leave-notice" for op, _ in bob._forwarding_supervisor.calls)
         assert org in ipc_org_list(bob, {})["leftOrgs"]
         assert not {space.space_id for space in runtime.facade.spaces()} & set(spaces)
     finally:
         bob.close()
         runtime.close()
         owner.close()
+
 
 def test_ipc_zero_device_self_leave_preserves_seats_for_admin_removal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -327,7 +290,7 @@ def test_ipc_zero_device_self_leave_preserves_seats_for_admin_removal(
         user = f"user:{BOB_OWNER}"
         created = ipc_org_create(owner, {"org": org})
         invite = ipc_org_invite(owner, {"org": org})
-        link_replicas(owner, bob)
+        replicas = link_replicas(owner, bob)
         ipc_org_join(bob, {"link": invite["link"]})
         revoked = confirm_ipc_removal(
             ipc_org_remove, owner, {"org": org, "user": user, "deviceIds": ["node-b"]}
@@ -355,21 +318,24 @@ def test_ipc_zero_device_self_leave_preserves_seats_for_admin_removal(
             assert pinned_local.value.code == "LAST_AUTHORITY_REFUSED"
         finally:
             settings_path.write_text(original_settings)
-        preview = ipc_org_leave(bob, {"org": org})
-        assert preview["phase"] == "pending-confirmation"
-        assert preview["deviceIds"] == []
-        with pytest.raises(OrgFsError) as missing:
-            fs.read_text(space_id, leave_path)
-        assert missing.value.code == "unknown-doc"
-        assert ipc_org_list(bob, {})["leftOrgs"] == []
+        with monkeypatch.context() as outage:
+            outage.setattr(replicas, "settle", lambda _sid: None)
+            preview = ipc_org_leave(bob, {"org": org})
+            assert preview["phase"] == "pending-confirmation"
+            assert preview["deviceIds"] == []
+            assert preview["tailnetUnchanged"] is False
+            with pytest.raises(OrgFsError) as missing:
+                fs.read_text(space_id, leave_path)
+            assert missing.value.code == "unknown-doc"
+            assert ipc_org_list(bob, {})["leftOrgs"] == []
 
-        submitted = ipc_org_leave(bob, {
-            "org": org, "confirmed": True, "operationId": preview["operationId"],
-            "deviceIds": [],
-        })
-        assert submitted["phase"] == "complete"
-        assert submitted["tailnetUnchanged"] is True
-        assert "result" not in submitted
+            submitted = ipc_org_leave(bob, {
+                "org": org, "confirmed": True, "operationId": preview["operationId"],
+                "deviceIds": [],
+            })
+            assert submitted["phase"] == "complete"
+            assert submitted["tailnetUnchanged"] is False
+            assert "result" not in submitted
         with pytest.raises(OrgFsError) as still_missing:
             fs.read_text(space_id, leave_path)
         assert still_missing.value.code == "unknown-doc"

@@ -158,7 +158,9 @@ def unbind_peer_slot(app: Any, device_label: str) -> int | None:
     return released
 
 
-def reconcile_slot_bindings(app: Any, *, reason: str = "tick") -> dict[str, object]:
+def reconcile_slot_bindings(
+    app: Any, *, reason: str = "tick", exclude_tailnet_id: str | None = None
+) -> dict[str, object]:
     """One idempotent pass: bind replacements, unbind the gone, report readings.
 
     Binds run first so a leave-and-join wave never exposes an empty live set;
@@ -174,12 +176,12 @@ def reconcile_slot_bindings(app: Any, *, reason: str = "tick") -> dict[str, obje
         # going through the method rather than the module function keeps
         # one override point for the whole forwarding half.
         directory = getattr(app, "_tailcat_directory_peers", None)
-        if callable(directory):
+        if exclude_tailnet_id is None and callable(directory):
             wanted = directory()
         else:
             from mobe.core.domain.cells.kinds.org.network import directory_peers_for_app
 
-            wanted = directory_peers_for_app(app)
+            wanted = directory_peers_for_app(app, exclude_tailnet_id=exclude_tailnet_id)
     except Exception as error:  # noqa: BLE001 - keep the last applied view
         _log(
             app,
@@ -226,12 +228,13 @@ def reconcile_slot_bindings(app: Any, *, reason: str = "tick") -> dict[str, obje
     # replacement guards its paired old mapping until a later pass applies
     # the replacement successfully.  The ephemeral pairing only spans one
     # sidecar lifetime; after restart there is no old live mapping to guard.
-    for label in sorted(wanted):
-        if bind_peer_slot(app, label, wanted[label]) is None:
-            failed_binds.add(label)
-            failed.append({"operation": "bind", "peer": label})
-        else:
-            bound.append(label)
+    if exclude_tailnet_id is None:
+        for label in sorted(wanted):
+            if bind_peer_slot(app, label, wanted[label]) is None:
+                failed_binds.add(label)
+                failed.append({"operation": "bind", "peer": label})
+            else:
+                bound.append(label)
     protected_old = {
         old for replacement, old in guards.items() if replacement in failed_binds
     }

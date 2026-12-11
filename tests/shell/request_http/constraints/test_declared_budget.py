@@ -57,9 +57,18 @@ def test_a_declared_deadline_reaches_the_daemon_call(tmp_path, monkeypatch):
     assert route.public_json()["timeoutSeconds"] == 60
     [method] = [item for item in http_contract_document([route])["methods"]]
     assert method["timeoutSeconds"] == 60
-    served = project_catalog({"methods": [route.public_json(), server._view.routes["org.leave"].public_json()]})
+    served = project_catalog(
+        {
+            "methods": [
+                route.public_json(),
+                server._view.routes["org.leave"].public_json(),
+                server._view.routes["org.list"].public_json(),
+            ]
+        }
+    )
     assert served["paths"]["/daemon/request/org.join"]["post"]["x-mobe-timeout-seconds"] == 60
-    assert "x-mobe-timeout-seconds" not in served["paths"]["/daemon/request/org.leave"]["post"]
+    assert served["paths"]["/daemon/request/org.leave"]["post"]["x-mobe-timeout-seconds"] == 60
+    assert "x-mobe-timeout-seconds" not in served["paths"]["/daemon/request/org.list"]["post"]
 
 
 @pytest.mark.parametrize("declared,expected", [(1, -1.0), (120, 118.0)])
@@ -95,13 +104,13 @@ def test_an_undeclared_method_keeps_the_carrier_default_and_its_digest_fields():
     assert declaration_document(declared)["methods"][0]["timeoutSeconds"] == 60
 
 
-def test_exactly_three_methods_declare_a_deadline():
+def test_exactly_four_methods_declare_a_deadline():
     declared = {
         method["name"]: method["timeoutSeconds"]
         for method in declaration_document(_entries())["methods"]
         if "timeoutSeconds" in method
     }
-    assert declared == {"auth.logout": 45, "org.join": 60, "org.request": 60}
+    assert declared == {"auth.logout": 45, "org.join": 60, "org.leave": 60, "org.request": 60}
 
 
 @pytest.mark.parametrize("value", [0, 121, 1.5, "60", True, None])

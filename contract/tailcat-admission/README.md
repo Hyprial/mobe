@@ -44,9 +44,14 @@ prevent reimport after store loss. Old invitations require reissue as InviteV2.
 
 Removal freezes devices/revision/operation ID in a private journal. Confirmation
 precedes OrgFS changes, followed by `zenohDeny:not-implemented-0.5.5.1`, then
-explicit revoke. With zero frozen devices there is no tailnet mutation:
-the operation reports `tailnetUnchanged:true` and no forged Go revoke receipt
-(empty `member-revoke.deviceIds` is invalid). Outages remain pending.
+explicit revoke. With zero frozen devices on `org.remove` there is no tailnet
+mutation: the operation reports `tailnetUnchanged:true` and no forged Go revoke
+receipt (empty `member-revoke.deviceIds` is invalid). For `org.leave`,
+`tailnetUnchanged` is `false` when detaching an exclusive root tailnet (closing
+or rebuilding Zenoh and forgetting the tailnet with `left:true`, after which
+former peers are no longer admitted by this sidecar) and `true` for a sub-org,
+personal target, or a root tailnet still referenced by another joined org on
+this device. Outages remain pending.
 Non-authority detectors record pending-authority.
 
 `org.remove` and `org.leave` IPC confirmations require `confirmed:true`, the
@@ -231,7 +236,6 @@ for both request-path and background membership commands:
 | --- | ---: | --- |
 | `invite-redeem` | 65 | Redeem plus roster fetch: two Go exchanges, each up to 30s |
 | `member-announce`, `roster-fetch`, `member-revoke`, `org-admission-fetch` | 35 | One Go control exchange |
-| `org-leave-notice` | 4 | One best-effort notice write to the pinned authority |
 | `membership-init`, `membership-status`, `invite-create`, `authority-repin`, `tailnet-shutdown`, `tailnet-forget` | 10 | Local command |
 | Join | 105 | Shared monotonic deadline across membership and bootstrap |
 | CLI join / pending autojoin / login autojoin | 120 | Outer IPC wait, including reply margin |
