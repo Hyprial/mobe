@@ -1,0 +1,92 @@
+"""KP-370: a join's forwarding-reconcile failure reaches the caller by its own code.
+
+Staging answered ``org.request`` with ``DAEMON_ERROR`` because the redial's
+``FORWARDING_RECONCILE_TIMEOUT`` was not declared on the join methods and the
+registry folded it without a trace.  The join methods now declare both
+reconcile codes with their data, and a fold of any other undeclared code keeps
+the wire answer but logs the code the handler raised.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from mobe.core.domain.cells.kinds.org.network.ipc import _translate
+from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
+from mobe.core.edge.api.request_catalog.org import ORG_JOIN_SPEC, ORG_REQUEST_SPEC
+from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, MethodRegistry
+from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
+from mobe.kernel import DaemonRequestError, ipc_errors
+
+JOIN_METHODS = ("org.join", "org.request")
+
+
+def _redial_error(code: str, details: dict[str, Any]) -> DaemonRequestError:
+    sidecar = ForwardingSidecarError("reconcile", code=code, details=details)
+    return _translate(OrgNetworkError(sidecar.code, str(sidecar), sidecar.details))
+
+
+@pytest.mark.parametrize("method", JOIN_METHODS)
+def test_join_methods_declare_both_reconcile_codes_with_data(method: str) -> None:
+    spec = {"org.join": ORG_JOIN_SPEC, "org.request": ORG_REQUEST_SPEC}[method]
+    declared = {error.code: error for error in spec.errors}
+
+    for code in (ipc_errors.FORWARDING_RECONCILE_TIMEOUT, ipc_errors.FORWARDING_RECONCILE_FAILED):
+        assert code in declared, f"{method} does not declare {code}"
+        assert declared[code].data_schema is not None
+    timeout = declared[ipc_errors.FORWARDING_RECONCILE_TIMEOUT].data_schema
+    assert set(timeout["required"]) == {"reason", "timeoutSeconds"}
+    assert set(declared[ipc_errors.FORWARDING_RECONCILE_FAILED].data_schema["required"]) == {"reason"}
+
+
+@pytest.mark.parametrize("method", JOIN_METHODS)
+@pytest.mark.parametrize(
+    ("code", "details"),
+    [
+        (ipc_errors.FORWARDING_RECONCILE_TIMEOUT, {"reason": "org-join", "timeoutSeconds": 10.0}),
+        (ipc_errors.FORWARDING_RECONCILE_FAILED, {"reason": "org-join"}),
+    ],
+    ids=["timeout", "failed"],
+)
+def test_the_redial_error_passes_the_declared_error_check(
+    method: str, code: str, details: dict[str, Any]
+) -> None:
+    error = _redial_error(code, details)
+
+    METHOD_REGISTRY._check_declared_error(METHOD_REGISTRY.get(method), error)
+
+    assert (error.code, error.data) == (code, details)
+
+
+def test_an_undeclared_code_still_folds_but_the_original_code_is_logged() -> None:
+    records: list[tuple[str, str, str, dict[str, Any]]] = []
+    app = SimpleNamespace(_log=lambda level, domain, event, **fields: records.append(
+        (level, domain, event, fields)
+    ))
+
+    def handler(_app: Any, _params: Any, **_kwargs: Any) -> Any:
+        try:
+            raise TimeoutError("membership leg stalled")
+        except TimeoutError as cause:
+            raise DaemonRequestError("NOT_A_DECLARED_JOIN_CODE", "stalled") from cause
+
+    registry = MethodRegistry()
+    registry.bind(ORG_JOIN_SPEC, handler)
+    registry.freeze()
+
+    with pytest.raises(DaemonRequestError) as caught:
+        registry.invoke(app, "org.join", {"link": "mobe://join/example"})
+
+    assert caught.value.code == ipc_errors.DAEMON_ERROR
+    assert records == [(
+        "warn", "daemon", "daemon.request.error_folded",
+        {
+            "method": "org.join",
+            "code": "NOT_A_DECLARED_JOIN_CODE",
+            "fold": "undeclared-code",
+            "causeType": "TimeoutError",
+        },
+    )]

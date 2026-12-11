@@ -215,7 +215,7 @@ def test_bootstrap_redial_wait_is_bounded_with_a_typed_code(
     from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
     from mobe.kernel import ipc_errors
 
-    monkeypatch.setattr(ipc, "REQUEST_MEMBERSHIP_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(ipc, "JOIN_REDIAL_WAIT_SECONDS", 0.2)
     app = _OrgApp(tmp_path, actor_host)
     app._forwarding_supervisor = object()
     service = _bootstrap_service(app)
@@ -227,6 +227,7 @@ def test_bootstrap_redial_wait_is_bounded_with_a_typed_code(
             _connect_inviter(service)
         except OrgNetworkError as error:
             assert error.code == ipc_errors.FORWARDING_RECONCILE_TIMEOUT
+            assert error.details == {"reason": "org-join", "timeoutSeconds": 0.2}
         else:
             raise AssertionError("a held reconcile did not bound the bootstrap redial")
         assert time.monotonic() - started < 2.0
@@ -269,6 +270,7 @@ def test_uncoded_reconcile_failure_maps_to_forwarding_reconcile_failed(
         tmp_path, RuntimeError("slot table unreadable"), actor_host
     )
     assert caught.code == ipc_errors.FORWARDING_RECONCILE_FAILED
+    assert caught.details == {"reason": "org-join"}
     # The diagnostic keeps the error text; only the code is typed.
     assert "RuntimeError" in str(caught)
     assert "slot table unreadable" in str(caught)
@@ -284,3 +286,4 @@ def test_coded_reconcile_failure_keeps_its_code(tmp_path, actor_host) -> None:
         actor_host,
     )
     assert caught.code == ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT
+    assert caught.details == {}

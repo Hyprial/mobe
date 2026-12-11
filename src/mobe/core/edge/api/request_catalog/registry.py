@@ -78,6 +78,30 @@ class BoundMethod:
     preauthorize: MethodHandler | None = None
 
 
+def _folded(
+    app: Any, binding: BoundMethod, error: DaemonRequestError, fold: str, message: str
+) -> DaemonRequestError:
+    """Record the code a handler raised before the wire folds it to DAEMON_ERROR.
+
+    The reply stays ``DAEMON_ERROR`` (the method never declared it), but the
+    daemon log keeps the original code and its cause so the real failure is
+    distinguishable afterwards (KP-370).
+    """
+
+    log = getattr(app, "_log", None)
+    if callable(log):
+        cause = error.__cause__
+        try:
+            log(
+                "warn", "daemon", "daemon.request.error_folded",
+                method=binding.spec.name, code=error.code, fold=fold,
+                causeType=type(cause).__name__ if cause is not None else None,
+            )
+        except Exception:  # noqa: BLE001 - logging never replaces the reply
+            pass
+    return DaemonRequestError(ipc_errors.DAEMON_ERROR, message)
+
+
 class MethodRegistry:
     """Declared methods only; missing/duplicate names and handlers are rejected."""
 
@@ -246,7 +270,7 @@ class MethodRegistry:
                     app, params, trusted_message_origin=trusted_message_origin
                 )
             except DaemonRequestError as error:
-                self._check_declared_error(binding, error)
+                self._check_declared_error(binding, error, app)
                 raise
         if binding.spec.ipc_param_validation == "schema":
             self._refuse_params(binding, params)
@@ -255,14 +279,14 @@ class MethodRegistry:
         try:
             refuse_user_agent_method(app, binding.spec, params)
         except DaemonRequestError as error:
-            self._check_declared_error(binding, error)
+            self._check_declared_error(binding, error, app)
             raise
         try:
             result = binding.handler(
                 app, params, trusted_message_origin=trusted_message_origin
             )
         except DaemonRequestError as error:
-            self._check_declared_error(binding, error)
+            self._check_declared_error(binding, error, app)
             raise
         self._refuse_invalid(
             self._results_validator(method),
@@ -291,29 +315,23 @@ class MethodRegistry:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, message)
 
     @staticmethod
-    def _check_declared_error(binding: BoundMethod, error: DaemonRequestError) -> None:
+    def _check_declared_error(binding: BoundMethod, error: DaemonRequestError, app: Any = None) -> None:
         declared = {item.code: item for item in binding.spec.errors}
         spec_error = declared.get(error.code)
         if spec_error is None:
-            raise DaemonRequestError(
-                ipc_errors.DAEMON_ERROR,
-                f"{binding.spec.name} handler raised an undeclared error code",
-            )
+            raise _folded(app, binding, error, "undeclared-code",
+                          f"{binding.spec.name} handler raised an undeclared error code")
         if error.data is None:
             return
         if spec_error.data_schema is None:
-            raise DaemonRequestError(
-                ipc_errors.DAEMON_ERROR,
-                f"{binding.spec.name} handler attached undeclared error data",
-            )
+            raise _folded(app, binding, error, "undeclared-data",
+                          f"{binding.spec.name} handler attached undeclared error data")
         validator = Draft202012Validator(
             _plain(spec_error.data_schema), format_checker=FormatChecker()
         )
         if next(iter(sorted(validator.iter_errors(error.data), key=_error_order)), None) is not None:
-            raise DaemonRequestError(
-                ipc_errors.DAEMON_ERROR,
-                f"{binding.spec.name} error data violates its declared schema",
-            )
+            raise _folded(app, binding, error, "data-schema",
+                          f"{binding.spec.name} error data violates its declared schema")
 
     @staticmethod
     def _refuse_invalid(
