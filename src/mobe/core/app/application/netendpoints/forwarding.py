@@ -18,6 +18,20 @@
 # - The enforcer is a forwarding concern that reads the org directory, so the
 #   inputs it needs are taken from the same public places the service grant
 #   IPC handler takes them from.
+#
+# Decision notes (KP-370, 2026-12-11):
+# - A join runs inside its org cell actor's turn and waits, bounded, for the
+#   forwarding-reconcile cadence to redial. That cadence therefore must never
+#   take an org cell actor: when it also published the org directory through
+#   the same actor, the publication queued behind the join and the join's wait
+#   could only end by timing out (staging, 10038 ms against the 10 s cap).
+# - The forwarding reconcile keeps slot binding, the endpoint read and the
+#   redial, none of which takes an org actor. Degraded-redemption retry,
+#   directory publication, leave processing and the service-admission offer
+#   are best-effort org upkeep and run on their own org-maintenance cadence,
+#   which only the maintenance tick submits and nothing waits on.
+# - Raising the cap was rejected: the other end of the cycle is the org
+#   actor's 30 s call timeout, so a larger cap only makes the join stall longer.
 """Forwarding sidecar operations: supervisor start, exposure warnings, redial and status."""
 
 from __future__ import annotations
@@ -465,7 +479,13 @@ class _ForwardingOpsMixin:
             }
         return status
 
-    def _reconcile_forwarding_endpoints(self) -> None:
+    def _run_org_maintenance(self) -> None:
+        """Best-effort org upkeep, run on the org-maintenance cadence only.
+
+        Directory publication and leave processing take org cell actors, so
+        they never run on the forwarding cadence a join waits on (KP-370).
+        """
+
         try:
             self._retry_degraded_redemption_throttled()
             self._publish_org_directory_if_address_changed()
@@ -474,6 +494,8 @@ class _ForwardingOpsMixin:
         offer_tick = getattr(self, "_offer_service_admission_tick", None)
         if callable(offer_tick):
             offer_tick()
+
+    def _reconcile_forwarding_endpoints(self) -> None:
         backend = self._forwarding_backend()
         if backend is None:
             return
@@ -693,6 +715,47 @@ class _ForwardingOpsMixin:
                 self._forwarding_cadence = cadence
             return cadence
 
+    def _submit_org_maintenance(self) -> None:
+        """Hand one org upkeep pass to its own cadence; never runs it inline."""
+
+        with self._forwarding_reconcile_requests.guard:
+            cadence = getattr(self, "_org_maintenance_cadence", None)
+            stopping = getattr(self, "stop_event", None)
+            if cadence is None and not (stopping is not None and stopping.is_set()):
+                cadence = BoundedCadence(
+                    "org-maintenance",
+                    lambda _observed_at_ms: self._run_org_maintenance(),
+                    self._on_org_maintenance_completed,
+                    actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
+                )
+                self._org_maintenance_cadence = cadence
+        if cadence is None:
+            return
+        if cadence.submit(int(time.monotonic() * 1000)) is AdmissionResult.OVERLOADED:
+            self._log("warn", "daemon", "org.maintenance_overloaded")
+
+    def _on_org_maintenance_completed(self, completion: CadenceCompleted[None]) -> None:
+        if completion.error is not None:
+            self._log(
+                "error", "daemon", "org.maintenance_failed",
+                errorType=completion.error,
+                detail=completion.detail or completion.error,
+                durationMs=completion.duration_ms,
+            )
+
+    def _close_forwarding_cadences(self) -> None:
+        """Drain org upkeep, then the forwarding reconcile, before sidecar teardown."""
+
+        for attribute, label in (
+            ("_org_maintenance_cadence", "org maintenance"),
+            ("_forwarding_cadence", "forwarding effects"),
+        ):
+            cadence = getattr(self, attribute, None)
+            if cadence is not None:
+                if not cadence.close(5.0):
+                    raise RuntimeError(f"{label} did not drain; refusing unsafe sidecar teardown")
+                setattr(self, attribute, None)
+
     def _on_forwarding_tick_completed(
         self, completion: CadenceCompleted[None]
     ) -> None:
@@ -752,9 +815,11 @@ class _ForwardingOpsMixin:
             raise ForwardingSidecarError(
                 f"forwarding reconcile for {reason} did not complete within {timeout:g}s",
                 code=ipc_errors.FORWARDING_RECONCILE_TIMEOUT,
+                details={"reason": reason, "timeoutSeconds": timeout},
             )
         if not waiter.ok:
             raise ForwardingSidecarError(
                 f"forwarding reconcile for {reason} failed: {waiter.detail}",
                 code=waiter.code or ipc_errors.FORWARDING_RECONCILE_FAILED,
+                details=None if waiter.code else {"reason": reason},
             )

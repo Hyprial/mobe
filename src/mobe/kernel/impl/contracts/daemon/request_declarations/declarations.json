@@ -49679,6 +49679,43 @@
      "description": "forwarding is not configured, so bootstrap peers cannot be mapped"
     },
     {
+     "code": "FORWARDING_RECONCILE_TIMEOUT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "reason": {
+        "type": "string"
+       },
+       "timeoutSeconds": {
+        "minimum": 0,
+        "type": "number"
+       }
+      },
+      "required": [
+       "reason",
+       "timeoutSeconds"
+      ],
+      "type": "object"
+     },
+     "description": "a bootstrap step's redial waited longer than its bound for the forwarding reconcile; the wire data names the reconcile reason and the bound in seconds"
+    },
+    {
+     "code": "FORWARDING_RECONCILE_FAILED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "reason": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": "the forwarding reconcile a bootstrap step's redial waited on failed without a typed code; the wire data names the reconcile reason"
+    },
+    {
      "code": "no-holder-online",
      "dataSchema": {
       "additionalProperties": false,
@@ -52511,6 +52548,43 @@
      "code": "FORWARDING_UNAVAILABLE",
      "dataSchema": null,
      "description": "forwarding is not configured, so bootstrap peers cannot be mapped"
+    },
+    {
+     "code": "FORWARDING_RECONCILE_TIMEOUT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "reason": {
+        "type": "string"
+       },
+       "timeoutSeconds": {
+        "minimum": 0,
+        "type": "number"
+       }
+      },
+      "required": [
+       "reason",
+       "timeoutSeconds"
+      ],
+      "type": "object"
+     },
+     "description": "a bootstrap step's redial waited longer than its bound for the forwarding reconcile; the wire data names the reconcile reason and the bound in seconds"
+    },
+    {
+     "code": "FORWARDING_RECONCILE_FAILED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "reason": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": "the forwarding reconcile a bootstrap step's redial waited on failed without a typed code; the wire data names the reconcile reason"
     },
     {
      "code": "no-holder-online",
