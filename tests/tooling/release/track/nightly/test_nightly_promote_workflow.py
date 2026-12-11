@@ -71,7 +71,7 @@ def test_job_permissions_are_the_registered_grants(flow):
     assert jobs(flow)["admit"]["permissions"] == {"contents": "read", "actions": "read"}
     assert "permissions" not in jobs(flow)["promote"]
     assert jobs(flow)["publish"]["permissions"] == {
-        "contents": "read", "actions": "read", "actions": "write",
+        "contents": "read", "actions": "write",
     }
     assert job_permission_offenders(flow, "release-nightly-promote.yml") == []
 
@@ -215,3 +215,29 @@ def test_gate_step_with_a_nightly_emits_the_target(flow, tmp_path):
     result = _run_gate_step(flow, sha, tmp_path)
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "output.txt").read_text().strip() == f"target={sha}"
+
+
+def test_the_workflow_has_no_duplicate_yaml_keys():
+    """GitHub Actions rejects a workflow whose mappings repeat a key.
+
+    PyYAML silently keeps the last value, so the shape tests above cannot see
+    a duplicated ``actions:`` scope; this loader fails on any repeated key.
+    """
+
+    class UniqueKeyLoader(yaml.SafeLoader):
+        pass
+
+    def no_duplicates(loader, node, deep=False):
+        mapping = {}
+        for key_node, value_node in node.value:
+            key = loader.construct_object(key_node, deep=True)
+            if key in mapping:
+                raise AssertionError(f"duplicate YAML key {key!r} in {WORKFLOW.name}")
+            mapping[key] = loader.construct_object(value_node, deep=deep)
+        return mapping
+
+    UniqueKeyLoader.add_constructor(
+        yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, no_duplicates
+    )
+    parsed = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
+    assert isinstance(parsed, dict)
