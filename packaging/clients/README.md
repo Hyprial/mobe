@@ -187,7 +187,7 @@ uv run --no-project --python 3.12 python \
 
 Use `--mode formal` only for a complete signed result. The normalized signing
 record remains `mode`, `method`, `teamId`, `notarized`, `stapled`,
-`notaryProfile`, `notarySubmissionIds` and `distributable`; `artifacts` contains
+`notaryProfile`, `notarySubmissions`, `notarySubmissionIds` and `distributable`; `artifacts` contains
 only the DMG.
 
 ## Launch, install and initialization contract

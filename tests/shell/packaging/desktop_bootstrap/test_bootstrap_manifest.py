@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ import pytest
 from scripts.build.client_packaging_manifest import cmd_emit_macos
 from tests.shell.packaging.desktop_bootstrap.support import (
     INSTALL_SHA256,
+    ROOT,
     SOURCE_COMMIT,
 )
 
@@ -191,6 +193,13 @@ def test_formal_signing_shape_and_dmg_artifact_stay_release_compatible(tmp_path:
     assert manifest["bootstrapManifest"]["track"] == "stable"
     assert [item["filename"] for item in manifest["artifacts"]] == [dmg.name]
     assert [item["kind"] for item in manifest["artifacts"]] == ["dmg"]
+
+
+def test_readme_lists_the_complete_formal_signing_key_set() -> None:
+    readme = (ROOT / "packaging" / "clients" / "README.md").read_text(encoding="utf-8")
+    record = readme.split("record remains ", 1)[1].split(";", 1)[0]
+
+    assert set(re.findall(r"`([A-Za-z][A-Za-z0-9]*)`", record)) == FORMAL_SIGNING_KEYS
 
 
 def test_formal_mode_still_rejects_an_unsigned_dmg_name(tmp_path: Path) -> None:

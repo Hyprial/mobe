@@ -81,7 +81,7 @@ miss the wheel.
 
 `package-macos-shell.sh` copies `packaging/legal/dmg/` to
 `clients/native/src-tauri/licenses/` offline and checks it is non-empty, free
-of symlinks and identical to the source; `tauri.bundle.json` maps only
+of symlinks and identical to the source; `tauri.macos.bundle.json` maps only
 `"licenses/": "licenses/"`, producing `Contents/Resources/licenses/` in the
 app bundle.  This line owns the generated trees and both gates; the desktop
 line owns the stage, the bundle mapping and its own tests.
