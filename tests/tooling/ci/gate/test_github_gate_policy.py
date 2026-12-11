@@ -63,8 +63,8 @@ def test_a_second_workflow_is_checked_alongside_the_gate(tree):
 def test_the_gate_is_present_and_is_the_merge_gate():
     assert policy.gate_path().is_file()
     assert GATE["name"] == "gate"
-    assert set(policy.jobs_of(GATE)) == {"static", "pytest", "actor-turn-audit", "gate"}
-    assert policy.jobs_of(GATE)["gate"]["needs"] == ["static", "pytest", "actor-turn-audit"]
+    assert set(policy.jobs_of(GATE)) == {"static", "pytest", "actor-turn-audit", "wheel-notices", "gate"}
+    assert policy.jobs_of(GATE)["gate"]["needs"] == ["static", "pytest", "actor-turn-audit", "wheel-notices"]
 
 
 def test_every_shard_checks_its_own_turn_guard_reports_after_its_tests():

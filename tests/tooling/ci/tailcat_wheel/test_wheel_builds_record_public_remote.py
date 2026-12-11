@@ -6,11 +6,14 @@ checkout's origin.  The declaration table is fail-closed: a workflow that
 builds a wheel must be declared here with what happens to its artifact, and a
 build step in an undeclared workflow reddens the first test below.
 
-``candidate`` is the only kind declared: the wheel is uploaded only as an
-evidence artifact of the same run, the workflow contains no publish or attach
-command and never names the variable, so ``release.json`` keeps the runner
-checkout's origin.  ``windows-smoke.yml`` is the one entry: its
-``build-wheel`` job builds the wheel that the x64 and ARM smoke jobs install.
+``candidate`` is the only non-publish kind declared: the wheel stays inside
+the same run, the workflow contains no publish or attach command and never
+names the variable, so ``release.json`` keeps the runner checkout's origin.
+``windows-smoke.yml`` builds the wheel that the x64 and ARM smoke jobs
+install and uploads it only as an evidence artifact.  ``gate.yml`` (Gap 5,
+2026-12-11) builds one Linux wheel in its ``wheel-notices`` job solely to
+verify the third-party notices ship inside it; the wheel is discarded after
+the check, never uploaded.
 
 ``placeholder`` (owner 2026-12-03) covers ``pypi-publish.yml``: every build
 step builds only ``packaging/pypi-placeholder``, a package with no build hook
@@ -55,6 +58,7 @@ PUBLISHING = re.compile(
 )
 DECLARED = {
     "windows-smoke.yml": "candidate",
+    "gate.yml": "candidate",
     "pypi-publish.yml": "placeholder",
     "wheel-release.yml": "publish",
     "package-clients.yml": "publish",
