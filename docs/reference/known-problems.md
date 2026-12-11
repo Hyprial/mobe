@@ -236,6 +236,7 @@
 | KP-298 | 交互式成员程序刚结束就 `agent.create existing=reuse`，偶发 `AGENT_ALREADY_RUNNING`：desired-state 已写 stopped，绑定与状态投影还没跟上 | 已修复（与 KP-281 同族，路径是 `_refuse_if_running`：只在活绑定是 interactive、且状态里同一成员 running 时，经 `confirm_member_observation` 确认后重读绑定；窗口用例先红 10/10 后绿，变异 5 种都被杀死） |
 | KP-299 | onboarding GUI 测试先绑端口 0 再关、把端口号交给 GUI 子进程，其间端口可被占，偶发 `GUI_PORT_IN_USE` | 已修复（只改测试：GUI 自己用 `--port 0`，端口从启动记录或会话 plan 读回；注入占用时基线 3 failed，修复后 4 passed） |
 | KP-430 | 残留门与 `rename.py` 的豁免规则不同步，allowlist 无法用工具重新生成 | 已登记（2026-12-11；Gap 3 手工纯缩减 7 个条目，工具保护规则待与门同步） |
+| KP-431 | E2E-004 运维文档把实测 Linux ARM64 runner 写成 macOS；E2E-011 registry 的真实环境标记易被误读为 CI 前缀也需要生产环境 | 文档已更正（2026-12-12，Gap 2）；E2E-011 保留整场景标记，CI 只跑 loopback/pty 前缀，不含真人扫码 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -3795,3 +3796,11 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：登记为已知不同步（2026-12-11，t1rd 裁定）。Gap 3 按裁定手工删除 7 个条目（5 个 verify 仪器、`scripts/ci/github_publish.py`、`scripts/verify/README.md`），不重生成、不改门。工具侧补齐与门一致的豁免规则另行处理；门是否跟随 100% 字节相同的 rename 也留待有需要时单独裁定，本次不为它新增机制。
 - 依据：`rename.py allowlist` 的报错原文；门在 origin/dev tree 上的 residues=0 / failures=0 运行记录（2026-12-11）；KP-195；release-gaps Gap 3。
 - 负责人：rename 线。
+
+## KP-431 E2E-004 runner 文档与实测不符；E2E-011 registry 标记的边界不明
+
+- 现象：`docs/guides/e2e-lark-runner.md` 和 `.github/workflows/e2e-lark-credentialed.yml` 头注释把 E2E-004 的 runner 写成自托管 macOS，连默认标签与服务模型也按 macOS 描述；实际通过的是 Linux ARM64。另一方面，`contract/e2e/scenarios.json` 的 E2E-011 保留 `real_environment_required: true`，容易把可在 CI 中运行的自动化前缀误读成也需要真实 Lark App 与真人。
+- 影响：运维者可能为 E2E-004 准备错误操作系统和服务配置；nightly 的 macOS 隔离证据也可能被错误解释为覆盖 E2E-011 的真实 App 创建与扫码验收。
+- 决定：2026-12-12 随 Gap 2 更正 E2E-004 文档为 Linux ARM64、默认 `Linux`/`ARM64` 标签和 systemd 服务模型，不改变已经跑通的工作流行为。E2E-011 的 registry 标记不改：它描述完整场景仍需要真人完成的真实环境部分；`e2e-macos-isolated.yml` 只执行 loopback accounts stub 与 pty 驱动的自动化前缀，明确停在扫码前，不把排除部分记成 PASS。
+- 依据：E2E-004 的真实 runner 实测结论；`contract/e2e/11-lark-app-onboarding.md` 的真实环境与真人授权边界；Gap 2 工作流及 `docs/guides/e2e-macos-runner.md`。
+- 负责人：release 线登记；E2E runner 运维者按更正后的 runbook 执行。
