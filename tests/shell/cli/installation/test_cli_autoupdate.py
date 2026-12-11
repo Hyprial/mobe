@@ -163,6 +163,7 @@ def test_perform_upgrade_installs_the_verified_wheel_with_this_interpreter(
             "wheel_asset_name": offered.name,
             "wheel_sha256": offered.sha256,
             "installed_version": "0.4.0.dev2",
+            "tool_dir": str(Path(sys.prefix).parent),
         }
     ]
 

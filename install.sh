@@ -3,6 +3,10 @@
 # Native wheels pin CPython 3.12 (`--python 3.12`).  A `cpython>=3.12` request
 # can resolve to a free-threaded 3.14t build, which rejects abi3 wheels; 3.12
 # has no free-threaded variant, so the module always gets a GIL interpreter.
+# The schema-1 receipt records the verified uv tool root only after version
+# verification; its interpreter must exist and be executable before the write.
+# Reject JSON-special/control characters in the root rather than interpolating
+# an unsafe path into the receipt's fixed JSON template.
 set -eu
 fail() { printf 'mobe install: %s\n' "$*" >&2; exit 1; }
 track=${MOBE_TRACK-stable}
@@ -85,13 +89,17 @@ version=${version%%-*}
 installed_list=$(uv tool list) || fail 'Cannot read installed version with uv tool list'
 installed=$(printf '%s\n' "$installed_list" | awk '$1 == "mobe" { sub(/^v/, "", $2); print $2 }')
 [ "$installed" = "$version" ] || fail "Installed version mismatch: selected $version, installed ${installed:-unknown}"
+uv tool dir > "$tmp/tool-dir" || fail 'Cannot read uv tool dir'
+tool_dir=$(awk 'NR == 1 { path = $0 } END { if (NR != 1 || path !~ /^\// || index(path, "\"") || index(path, "\\") || path ~ /[[:cntrl:]]/) exit 1; print path }' "$tmp/tool-dir") || fail 'uv tool dir must return exactly one JSON-safe absolute path'
+tool_python="$tool_dir/mobe/bin/python"
+[ -f "$tool_python" ] && [ -x "$tool_python" ] || fail "Missing or non-executable tool interpreter: $tool_python"
 # Preserve the website installer's schema:1 envelope and useful wheel evidence.
 # Values below are validated basenames/digests/track/version, never arbitrary URLs.
 receipt_dir="${XDG_CONFIG_HOME:-$HOME/.config}/mobe"
 mkdir -p "$receipt_dir" || fail 'Installed, but could not create receipt directory'
 installed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-printf '{"schema":1,"install":{"track":"%s","method":"wheel","installed_at":"%s","selected_version":"%s","installed_version":"%s","wheel_version":"%s","wheel_asset_name":"%s","wheel_sha256":"%s","wheel_sha256_index":"%s","wheel_sha256_match":"true","digest_verification":"pass","degraded":"false"}}\n' \
-    "$track" "$installed_at" "$version" "$installed" "$installed" "$wheel" "$actual" "$expected" > "$tmp/install.json"
+printf '{"schema":1,"install":{"track":"%s","method":"wheel","installed_at":"%s","selected_version":"%s","installed_version":"%s","wheel_version":"%s","wheel_asset_name":"%s","wheel_sha256":"%s","wheel_sha256_index":"%s","wheel_sha256_match":"true","digest_verification":"pass","degraded":"false","tool_dir":"%s"}}\n' \
+    "$track" "$installed_at" "$version" "$installed" "$installed" "$wheel" "$actual" "$expected" "$tool_dir" > "$tmp/install.json"
 # Copy to the destination filesystem first, then rename atomically.
 receipt_tmp=$(mktemp "$receipt_dir/.install.XXXXXXXX") || fail 'Installed, but could not create receipt'
 if ! cp "$tmp/install.json" "$receipt_tmp" || ! mv -f "$receipt_tmp" "$receipt_dir/install.json"; then
