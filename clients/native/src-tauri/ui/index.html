@@ -4,20 +4,48 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>mobe</title>
-  <style>body{font:16px system-ui,sans-serif;margin:3rem;color:#202124}#error{color:#a12}</style>
+  <style>
+    body{font:16px/1.5 system-ui,sans-serif;margin:3rem;color:#202124;max-width:46rem}
+    #error{color:#a12;overflow-wrap:anywhere}#guidance{color:#4b5563}
+  </style>
 </head>
 <body>
   <main>
     <h1>mobe</h1>
     <p id="status">Starting GUI…</p>
     <p id="error"></p>
+    <p id="guidance" hidden>See the private bootstrap.log and launcher.log in the app log directory. Reopen mobe to retry.</p>
   </main>
   <script>
     const params = new URLSearchParams(location.hash.slice(1));
-    const error = params.get('error');
-    if (error) {
-      document.getElementById('status').textContent = 'The GUI could not start.';
-      document.getElementById('error').textContent = error;
+    const code = params.get('error');
+    const stage = location.hash.slice(1);
+    const stages = {
+      installing: 'Installing mobe…',
+      initializing: 'Initializing the mobe service…',
+      starting: 'Starting GUI…'
+    };
+    const errors = {
+      RETRY_INSTALL: 'The first install needs the download channel, uv bootstrap, Python, and PyPI dependencies. Installation did not complete.',
+      RETRY_INIT: 'The mobe service could not be initialized. The existing installation was kept.',
+      BOOTSTRAP_REPAIR: 'The existing installation or bootstrap state needs repair before the app can continue.',
+      BOOTSTRAP_STATE: 'The private bootstrap state could not be written safely.',
+      BOOTSTRAP_LOCK: 'Another mobe bootstrap attempt could not be joined safely.',
+      NO_HOME: 'No usable mobe home directory could be selected.',
+      APP_HOME_INVALID: 'The selected mobe home is not a usable private directory.',
+      LOG_PATH_UNAVAILABLE: 'The private app log directory could not be resolved.',
+      GUI_SPAWN_FAILED: 'The installed mobe GUI process could not be started.',
+      GUI_START_FAILED: 'The mobe GUI did not report a valid startup session.',
+      GUI_NAVIGATION_FAILED: 'The GUI page could not be opened in the window.',
+      GUI_SESSION_ENDED: 'The mobe GUI session ended.',
+      GUI_SESSION_FAILED: 'The mobe GUI session failed.'
+    };
+    if (code) {
+      document.getElementById('status').textContent = 'mobe could not start.';
+      document.getElementById('error').textContent = `${code}: ${errors[code] || 'The app could not complete startup.'}`;
+      document.getElementById('guidance').hidden = false;
+    } else {
+      document.getElementById('status').textContent = stages[stage] || stages.starting;
     }
   </script>
 </body>

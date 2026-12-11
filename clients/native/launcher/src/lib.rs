@@ -25,8 +25,9 @@ mod platform;
 mod record;
 
 pub use bootstrap::{
-    bootstrap_decision, init_service_ready, BootstrapDecision, BootstrapFacts, BootstrapRepair,
-    BootstrapState, ExistingInstall,
+    bootstrap_decision, init_service_ready, prepare_gui, BootstrapConfig, BootstrapDecision,
+    BootstrapError, BootstrapFacts, BootstrapRepair, BootstrapState, ChildProcessRunner,
+    ExistingInstall, ProcessError, ProcessOutput, ProcessRequest, ProcessRunner,
 };
 pub use child::{
     spawn, ChildProcess, ChildStatus, LauncherError, SessionEnd, StopBudget, CLI_ARGS,

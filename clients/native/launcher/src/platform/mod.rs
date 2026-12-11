@@ -35,4 +35,5 @@ pub struct Spawned {
     pub process: Process,
     pub stdin: File,
     pub stdout: File,
+    pub stderr: Option<File>,
 }

@@ -8,8 +8,14 @@
 //!   only as fixed `/bin/sh -s` with `MOBE_TRACK=stable`; this module performs no
 //!   process execution, network access, proxy discovery, or resource lookup.
 
+mod process;
 pub(crate) mod receipt;
 pub(crate) mod state;
+
+pub use process::{
+    prepare_gui, BootstrapConfig, BootstrapError, ChildProcessRunner, ProcessError, ProcessOutput,
+    ProcessRequest, ProcessRunner,
+};
 
 use crate::command::LaunchCommand;
 use crate::home::EnvChange;

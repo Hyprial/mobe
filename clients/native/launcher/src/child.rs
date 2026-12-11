@@ -38,12 +38,13 @@ use crate::platform;
 use crate::record::{
     parse_line, FailureRecord, LaunchLine, RecordError, StartupRecord, MAX_LINE_BYTES,
 };
+use std::ffi::OsString;
 use std::fmt::{Display, Formatter};
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::ExitStatus;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -172,6 +173,10 @@ impl ChildProcess {
         self.inner.process.id()
     }
 
+    pub(crate) fn take_stdin(&self) -> Option<File> {
+        lock(&self.inner.stdin).take()
+    }
+
     pub fn read_startup(&self, timeout: Duration) -> Result<StartupRecord, LauncherError> {
         let line = self.read_line(timeout)?;
         match parse_line(&line).map_err(LauncherError::InvalidRecord)? {
@@ -266,7 +271,10 @@ impl ChildProcess {
         reap(&self.inner.process, &self.inner.status).map_err(|_| LauncherError::Io)
     }
 
-    fn wait_for_exit(&self, timeout: Duration) -> Result<Option<ExitStatus>, LauncherError> {
+    pub(crate) fn wait_for_exit(
+        &self,
+        timeout: Duration,
+    ) -> Result<Option<ExitStatus>, LauncherError> {
         let deadline = Instant::now() + timeout;
         loop {
             if let Some(status) = self.try_wait()? {
@@ -295,7 +303,7 @@ pub fn spawn(command: &LaunchCommand, log: Option<&Path>) -> Result<ChildProcess
         None => None,
     };
     let spawned =
-        platform::spawn_child(command, CLI_ARGS, stderr).map_err(|_| LauncherError::Io)?;
+        platform::spawn_child(command, CLI_ARGS, stderr, false).map_err(|_| LauncherError::Io)?;
     let stdout = spawned.stdout;
     let process = spawned.process;
     let stdin = Some(spawned.stdin);
@@ -325,6 +333,86 @@ pub fn spawn(command: &LaunchCommand, log: Option<&Path>) -> Result<ChildProcess
             process,
         }),
     })
+}
+
+pub(crate) enum CaptureEvent {
+    Stdout(Vec<u8>),
+    Stderr(Vec<u8>),
+    StdoutClosed,
+    StderrClosed,
+    StdinClosed,
+    Failed,
+}
+
+pub(crate) struct CaptureEvents {
+    sender: SyncSender<CaptureEvent>,
+    receiver: Receiver<CaptureEvent>,
+}
+
+impl CaptureEvents {
+    pub(crate) fn sender(&self) -> SyncSender<CaptureEvent> {
+        self.sender.clone()
+    }
+
+    pub(crate) fn receiver(&self) -> &Receiver<CaptureEvent> {
+        &self.receiver
+    }
+}
+
+pub(crate) fn spawn_captured(
+    command: &LaunchCommand,
+    args: &[OsString],
+) -> Result<(ChildProcess, CaptureEvents), LauncherError> {
+    let spawned =
+        platform::spawn_child(command, args, None, true).map_err(|_| LauncherError::Io)?;
+    let (sender, receiver) = mpsc::sync_channel(4);
+    let stdout = spawned.stdout;
+    let stderr = spawned.stderr.ok_or(LauncherError::Io)?;
+    spawn_capture_reader(stdout, true, sender.clone());
+    spawn_capture_reader(stderr, false, sender.clone());
+    let (_line_sender, lines) = mpsc::channel();
+    let process = ChildProcess {
+        inner: Arc::new(Inner {
+            status: Mutex::new(None),
+            stdin: Mutex::new(Some(spawned.stdin)),
+            lines: Mutex::new(lines),
+            process: spawned.process,
+        }),
+    };
+    Ok((process, CaptureEvents { sender, receiver }))
+}
+
+fn spawn_capture_reader(mut file: File, stdout: bool, sender: SyncSender<CaptureEvent>) {
+    thread::spawn(move || loop {
+        let mut buffer = [0; 8192];
+        match file.read(&mut buffer) {
+            Ok(0) => {
+                let event = if stdout {
+                    CaptureEvent::StdoutClosed
+                } else {
+                    CaptureEvent::StderrClosed
+                };
+                let _ = sender.send(event);
+                break;
+            }
+            Ok(count) => {
+                let bytes = buffer[..count].to_vec();
+                let event = if stdout {
+                    CaptureEvent::Stdout(bytes)
+                } else {
+                    CaptureEvent::Stderr(bytes)
+                };
+                if sender.send(event).is_err() {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                let _ = sender.send(CaptureEvent::Failed);
+                break;
+            }
+        }
+    });
 }
 
 fn open_log(path: &Path) -> Result<File, LauncherError> {

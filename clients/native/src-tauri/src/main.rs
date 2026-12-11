@@ -3,18 +3,17 @@
 //! Decisions (shell-6.md §B.3 run-time sequence, §D.3 6b-5; review findings
 //! 3, 4, 5, 7, 8):
 //! - Single instance: a second start focuses the existing window and exits.
-//! - The window opens on the bundled status page. The launcher command comes
-//!   from `mobe_shell_launcher::resolve_command` (`MOBE_SHELL_LAUNCHER`,
-//!   else `<resources>/runtime/bin/python3.12 -I -m mobe.cli`); when neither
-//!   exists the status page says so. stderr goes to `<app log dir>/launcher.log`.
-//! - The child runs on the app's own mobe home: `app_environment` keeps an
-//!   explicit `MOBE_HOME` from the app's environment, otherwise sets
+//! - The window opens on the bundled status page. `prepare_gui` adopts or
+//!   installs the shared script runtime and resumes service initialization;
+//!   `MOBE_SHELL_LAUNCHER` remains the development/test override. The installed
+//!   command comes only from the receipt-selected interpreter, never a bundled
+//!   runtime or PATH Python. stderr goes to `<app log dir>/launcher.log`.
+//! - App and CLI share one mobe home: `app_environment` keeps an explicit
+//!   `MOBE_HOME` from the app's environment, otherwise sets
 //!   `<user home>/.mobe` (created 0700 when missing) and drops
-//!   `HARNESS_STATE_DIR` (decision and
-//!   socket-length reasoning in `launcher/src/home.rs`). The user home comes
-//!   from Tauri's path resolver. The bundled runtime is
-//!   `Contents/Resources/runtime` (`bundle.resources` from
-//!   `packaging/clients/tauri.bundle.json`, given only at package time).
+//!   `HARNESS_STATE_DIR` (decision and socket-length reasoning in
+//!   `launcher/src/home.rs`). Receipt/state paths follow XDG config settings;
+//!   tool discovery follows the narrow UV/XDG/conventional order.
 //! - Spawning, the startup read and the session watch run on one background
 //!   thread. A failed start has already stopped the child (`start`); a failed
 //!   navigation stops it here. Any failure, and a child exit after startup,
@@ -36,8 +35,9 @@
 
 #[cfg(not(mobile))]
 use mobe_shell_launcher::{
-    allowed_main_frame, app_environment, ensure_app_home, external_target, resolve_command, spawn,
-    start, status_page_url, ChildProcess, LauncherError, StopBudget, STARTUP_TIMEOUT,
+    allowed_main_frame, app_environment, ensure_app_home, external_target, prepare_gui, spawn,
+    start, status_page_url, BootstrapConfig, BootstrapError, ChildProcess, ChildProcessRunner,
+    StopBudget, STARTUP_TIMEOUT,
 };
 #[cfg(not(mobile))]
 use std::path::PathBuf;
@@ -79,9 +79,18 @@ fn status_page() -> Url {
 }
 
 #[cfg(not(mobile))]
-fn show_error(app: &AppHandle, message: &str) {
+fn show_error(app: &AppHandle, code: &str) {
     if let Some(window) = app.get_webview_window(WINDOW) {
-        let _ = window.navigate(status_page_url(&status_page(), Some(message)));
+        let _ = window.navigate(status_page_url(&status_page(), Some(code)));
+    }
+}
+
+#[cfg(not(mobile))]
+fn show_stage(app: &AppHandle, stage: &str) {
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let mut url = status_page();
+        url.set_fragment(Some(stage));
+        let _ = window.navigate(url);
     }
 }
 
@@ -94,37 +103,90 @@ fn launcher_log(app: &AppHandle) -> Option<PathBuf> {
 
 #[cfg(not(mobile))]
 fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
-    let resources = app.path().resource_dir().ok();
     let launcher_override = std::env::var_os("MOBE_SHELL_LAUNCHER");
     let explicit_home = std::env::var_os("MOBE_HOME");
-    let user_home = app.path().home_dir().ok();
+    let user_home = match app.path().home_dir().ok() {
+        Some(path) => path,
+        None => return show_error(&app, "NO_HOME"),
+    };
+    let changes = match app_environment(explicit_home.as_deref(), Some(&user_home)) {
+        Ok(changes) => changes,
+        Err(_) => return show_error(&app, "NO_HOME"),
+    };
+    if let Err(_) = ensure_app_home(&changes) {
+        return show_error(&app, "APP_HOME_INVALID");
+    }
+    let home = explicit_home
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| user_home.join(".mobe"));
+    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| user_home.join(".config"));
+    let xdg_data_home = std::env::var_os("XDG_DATA_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let uv_tool_dir = std::env::var_os("UV_TOOL_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let tool_dir = uv_tool_dir
+        .clone()
+        .or_else(|| xdg_data_home.as_ref().map(|path| path.join("uv/tools")))
+        .unwrap_or_else(|| user_home.join(".local/share/uv/tools"));
+    let log_dir = match app.path().app_log_dir().ok() {
+        Some(path) => path,
+        None => return show_error(&app, "LOG_PATH_UNAVAILABLE"),
+    };
+    let receipt_path = config_home.join("mobe/install.json");
+    let config = BootstrapConfig {
+        home,
+        state_path: config_home.join("mobe/shell-bootstrap.json"),
+        receipt_path: receipt_path.clone(),
+        log_dir,
+        tool_dir,
+        launcher_override,
+        uv_tool_dir,
+        xdg_data_home,
+        user_home: Some(user_home),
+        install_timeout: std::time::Duration::from_secs(15 * 60),
+        init_timeout: STARTUP_TIMEOUT,
+    };
+    show_stage(
+        &app,
+        if receipt_path.exists() {
+            "initializing"
+        } else {
+            "installing"
+        },
+    );
+    let command = match prepare_gui(&config, &ChildProcessRunner) {
+        Ok(command) => command.with_environment(changes),
+        Err(error) => return show_error(&app, bootstrap_error_code(&error)),
+    };
+    if shell.stopping.load(Ordering::SeqCst) {
+        return;
+    }
+    show_stage(&app, "starting");
     let log = launcher_log(&app);
     let process = {
         let mut slot = lock(&shell.child);
         if shell.stopping.load(Ordering::SeqCst) {
             return;
         }
-        let spawned = resolve_command(launcher_override.as_deref(), resources.as_deref())
-            .map_err(LauncherError::from)
-            .and_then(|command| {
-                let changes = app_environment(explicit_home.as_deref(), user_home.as_deref())?;
-                ensure_app_home(&changes)?;
-                Ok(command.with_environment(changes))
-            })
-            .and_then(|command| spawn(&command, log.as_deref()));
-        match spawned {
+        match spawn(&command, log.as_deref()) {
             Ok(process) => {
                 *slot = Some(process.clone());
                 process
             }
-            Err(error) => return show_error(&app, &error.to_string()),
+            Err(_) => return show_error(&app, "GUI_SPAWN_FAILED"),
         }
     };
     let session = match start(&process, STARTUP_TIMEOUT, StopBudget::PLANNED) {
         Ok(session) => session,
-        Err(error) => {
+        Err(_) => {
             if !shell.stopping.load(Ordering::SeqCst) {
-                show_error(&app, &error.to_string());
+                show_error(&app, "GUI_START_FAILED");
             }
             return;
         }
@@ -136,7 +198,7 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
         .is_some_and(|(window, url)| window.navigate(url).is_ok());
     if !navigated {
         let _ = process.stop();
-        return show_error(&app, "the GUI page could not be opened in the window");
+        return show_error(&app, "GUI_NAVIGATION_FAILED");
     }
     let end = process.wait_session_end();
     if shell.stopping.load(Ordering::SeqCst) {
@@ -144,8 +206,19 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
     }
     let _ = process.stop();
     match end {
-        Ok(end) => show_error(&app, &end.to_string()),
-        Err(error) => show_error(&app, &error.to_string()),
+        Ok(_) => show_error(&app, "GUI_SESSION_ENDED"),
+        Err(_) => show_error(&app, "GUI_SESSION_FAILED"),
+    }
+}
+
+#[cfg(not(mobile))]
+fn bootstrap_error_code(error: &BootstrapError) -> &'static str {
+    match error {
+        BootstrapError::RetryInstall => "RETRY_INSTALL",
+        BootstrapError::RetryInit => "RETRY_INIT",
+        BootstrapError::Repair(_) => "BOOTSTRAP_REPAIR",
+        BootstrapError::State => "BOOTSTRAP_STATE",
+        BootstrapError::Lock => "BOOTSTRAP_LOCK",
     }
 }
 

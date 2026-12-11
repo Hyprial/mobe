@@ -17,6 +17,12 @@ use std::path::{Component, Path, PathBuf};
 const MAX_RECEIPT_BYTES: u64 = 64 * 1024;
 const MAX_FIELD_CHARS: usize = 1024;
 
+pub(crate) struct ResolvedInstall {
+    pub(crate) installed_version: String,
+    pub(crate) tool_dir: PathBuf,
+    pub(crate) interpreter: PathBuf,
+}
+
 #[derive(Debug)]
 pub enum ResolveError {
     Io(io::Error),
@@ -69,12 +75,12 @@ impl From<io::Error> for ResolveError {
     }
 }
 
-pub(crate) fn resolve_interpreter(
+pub(crate) fn resolve_install(
     receipt_path: &Path,
     uv_tool_dir: Option<&Path>,
     xdg_data_home: Option<&Path>,
     user_home: Option<&Path>,
-) -> Result<PathBuf, ResolveError> {
+) -> Result<ResolvedInstall, ResolveError> {
     let bytes = read_bounded(receipt_path)?;
     let record: Value = serde_json::from_slice(&bytes)
         .map_err(|_| ResolveError::MalformedReceipt("JSON document"))?;
@@ -97,6 +103,7 @@ pub(crate) fn resolve_interpreter(
     ) {
         return Err(ResolveError::MalformedReceipt("track"));
     }
+    let installed_version = required_string(install, "installed_version")?.to_owned();
     for field in ["installed_version", "wheel_asset_name"] {
         let value = required_string(install, field)?;
         if value.chars().count() > MAX_FIELD_CHARS
@@ -123,9 +130,14 @@ pub(crate) fn resolve_interpreter(
         validate_absolute_directory(&tool_dir)
             .map_err(|_| ResolveError::InvalidToolDirectory(tool_dir.clone()))?;
         let interpreter = tool_interpreter(&tool_dir);
-        return executable_file(&interpreter)
-            .then_some(interpreter.clone())
-            .ok_or(ResolveError::InvalidInterpreter(interpreter));
+        if !executable_file(&interpreter) {
+            return Err(ResolveError::InvalidInterpreter(interpreter));
+        }
+        return Ok(ResolvedInstall {
+            installed_version,
+            tool_dir,
+            interpreter,
+        });
     }
 
     let explicit = uv_tool_dir.map(Path::to_path_buf);
@@ -137,10 +149,24 @@ pub(crate) fn resolve_interpreter(
         }
         let interpreter = tool_interpreter(&candidate);
         if executable_file(&interpreter) {
-            return Ok(interpreter);
+            return Ok(ResolvedInstall {
+                installed_version,
+                tool_dir: candidate,
+                interpreter,
+            });
         }
     }
     Err(ResolveError::NoUsableInterpreter)
+}
+
+pub(crate) fn resolve_interpreter(
+    receipt_path: &Path,
+    uv_tool_dir: Option<&Path>,
+    xdg_data_home: Option<&Path>,
+    user_home: Option<&Path>,
+) -> Result<PathBuf, ResolveError> {
+    resolve_install(receipt_path, uv_tool_dir, xdg_data_home, user_home)
+        .map(|install| install.interpreter)
 }
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>, ResolveError> {
