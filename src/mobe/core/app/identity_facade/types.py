@@ -26,11 +26,11 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.sealed_envelope import SealedEnvelope as SealedEnvelope
     from mobe.core.domain.cells.kinds.user.user_key import UserKey as UserKey
     from mobe.core.domain.cells.kinds.user.user_key.encryption import EncryptionKey as EncryptionKey
-    from mobe.core.domain.cells.adapter_contracts import AgentIdentitySnapshot as AgentIdentitySnapshot
-    from mobe.core.domain.cells.adapter_contracts import ClaimReceiptV1 as ClaimReceiptV1
-    from mobe.core.domain.cells.adapter_contracts import ManagementAuthorizationRefV1 as ManagementAuthorizationRefV1
-    from mobe.core.domain.cells.adapter_contracts import OrganizationAuthorizationLeaseV1 as OrganizationAuthorizationLeaseV1
-    from mobe.core.domain.cells.adapter_contracts import OrgRef as OrgRef
+    from mobe.core.runtime.ports import AgentIdentitySnapshot as AgentIdentitySnapshot
+    from mobe.core.runtime.ports import ClaimReceiptV1 as ClaimReceiptV1
+    from mobe.core.runtime.ports import ManagementAuthorizationRefV1 as ManagementAuthorizationRefV1
+    from mobe.core.runtime.ports import OrganizationAuthorizationLeaseV1 as OrganizationAuthorizationLeaseV1
+    from mobe.core.runtime.ports import OrgRef as OrgRef
     from mobe.core.domain.cells.authorization import AuthorizationMechanism as AuthorizationMechanism
     from mobe.core.domain.cells.kinds.user.device import BINDING_URI_NAMESPACE as BINDING_URI_NAMESPACE
     from mobe.core.domain.cells.kinds.user.device import BINDING_URI_PREFIX as BINDING_URI_PREFIX

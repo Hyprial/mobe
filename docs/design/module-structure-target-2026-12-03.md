@@ -139,7 +139,8 @@ CLI 和 GUI host 目前用到 kernel 的本机 IPC、`ProcessFileLock`、`Method
 | 现在 | 目标 | 置信 |
 |---|---|---|
 | `users`、`device`、`user_key`、`onboarding` | `domain/cells`（kind `user`） | 中 |
-| `org_directory`、`org_membership`、`authorization`、`adapter_contracts` | `domain/cells`（kind `org` 与能力授权） | 中 |
+| `org_directory`、`org_membership`、`authorization` | `domain/cells`（kind `org` 与能力授权） | 中 |
+| `adapter_contracts` | `runtime/ports`，经 `mobe.core.runtime.ports` 公共面导出（2026-12-11 按迁移 PR 读码确认：只依赖标准库与 `cryptography`，是 edge 平台适配器使用的不可变线路值，不持有状态；原目标 `domain/cells`，原置信「中」） | 高 |
 | `agents`（Agent 实体、配置、存活） | `domain/cells`（kind `agent`） | 高 |
 | `agents/home`（home、readiness、原生凭据） | `runtime/agent` 与 `edge/adapters/harness`；原生凭据随 Magpie 迁移删除 | 中 |
 | `provider_auth`、`provider_keys` | `edge/adapters/provider` | 高 |
