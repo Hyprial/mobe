@@ -154,7 +154,7 @@ def application(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.mark.parametrize("bad_address", [False, True], ids=["valid-address-state", "invalid-utf8"])
-def test_periodic_reconcile_retries_an_unowned_actor_after_its_borrow_ends(
+def test_periodic_org_maintenance_retries_an_unowned_actor_after_its_borrow_ends(
     application, bad_address: bool,
 ) -> None:
     from contextlib import nullcontext
@@ -167,7 +167,7 @@ def test_periodic_reconcile_retries_an_unowned_actor_after_its_borrow_ends(
     registry = ensure_org_cell_actors(app)
     org = "group-acme"
     with registry.use_org(org):
-        app._reconcile_forwarding_endpoints()
+        app._run_org_maintenance()
         assert org in registry.snapshots()
         assert registry._actor_host.find("org-cell", org) is not None
 
@@ -177,7 +177,7 @@ def test_periodic_reconcile_retries_an_unowned_actor_after_its_borrow_ends(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"\xff")
     with pytest.raises(UnicodeDecodeError) if bad_address else nullcontext():
-        app._reconcile_forwarding_endpoints()
+        app._run_org_maintenance()
 
     assert org not in registry.snapshots()
     assert registry._actor_host.find("org-cell", org) is None
