@@ -37,8 +37,8 @@ from typing import Any
 import pytest
 
 from mobe.kernel import RequestPortError, daemon_request_once, ipc_errors
-from mobe.core.edge.api.request_http.config import load_config
-from mobe.core.edge.api.request_http.server import RequestHttpServer
+from mobe.gui.request.request_http.config import load_config
+from mobe.gui.request.request_http.server import RequestHttpServer
 
 from tests.integration.request_http.conftest import (
     ACTOR,

@@ -122,7 +122,7 @@ def test_registration_declares_http_write_without_retry():
 
 
 def test_real_http_registration_then_list(registration_app, tmp_path, monkeypatch):
-    from mobe.core.edge.api.request_http.server import RequestHttpServer
+    from mobe.gui.request.request_http.server import RequestHttpServer
     from tests.shell.request_http.test_agent_reference import _config, _fake_request_once, _post
 
     calls = []

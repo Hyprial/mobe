@@ -256,6 +256,8 @@
 | KP-367 | 历史账号的登录名含冒号或首尾空白时，组织加入申请返回 `ORG_REQUEST_OWNER_UNSUPPORTED` | 本版在签发前拒绝，保留原始身份 |
 | KP-368 | 申请获批后，`org.request` 同步执行加入，耗时可超过会话 host 的 15 秒请求期限，调用方得到结果未知 | 本版保留已加入记录，再次查询返回同一结果；后台加入在 0.5.6 之后 |
 | KP-369 | authority daemon 重启后，申请端兑换邀请约需 15 秒；推测原因是复用了池中旧的 Tailcat client | 0.5.6 之后先分段计时证实，再决定是否在对端重启后重建 client |
+| KP-370 | 加入的 redial 等待与同一 org actor 上的目录发布成环，偶发 10 s 超时，并被折成 `DAEMON_ERROR` | 修复中（拆环、`org.join`/`org.request` 声明两个 reconcile 码、折叠前记原始码；0.5.6 之后） |
+| KP-371 | 新成员入链瞬间，owner 以它为 supplier 拉取，记 `orgfs.sync.failed`（`no-holder-online`） | 只登记观察，不修（不影响结果） |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 已修复（#618，2026-12-11 合入）：host 命中 bad port 时保留该监听并重新绑定 0，上限 8 次，超限报 `GUI_BIND_FAILED`；bad-port 表与 Contract Mock 同源，测试钉住 |
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | a、b 已随 #518 合入 dev；c 已定位到 `keep` 保留的终端，修复覆盖新启动的 Codex 成员 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
@@ -3463,6 +3465,31 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 规避：KP-368 的已加入记录让用户再次查询时得到「已加入」。
 - 决定：负责人 2026-12-10 裁定放到 0.5.6 之后。先在 `dialControl` 里分别计时 `Ping` 与 `DialTCPPort`，并记录邀请中的 authority 地址和当时的新地址，证实原因后，再决定是否在对端重启后重建池中 client。
 - 负责人：org-cell 维护线（2026-12-10）。
+
+## KP-370 加入的 redial 等待与同一 org actor 成环，超时被折成 `DAEMON_ERROR`
+
+- 现象：staging 两 daemon 的 `org.request` E2E（v0.5.5.7，`95c5c1fd6f`）有效三轮中一轮失败：第 2 次调用答 `DAEMON_ERROR`，数据面的加入却已成功。申请端 `org.join.reconcile` 的 `durationMs` 三轮实测：run-01 为 3、10038 ms；run-03 为 2、1、2 ms；run-04 为 5、1、2 ms。10038 ms 那条 `ok=true`，CLI 晚 30 ms 收到 `DAEMON_ERROR`；同一窗口内没有 `zenoh.forwarding.*`、`forwarding.*` 记录。（2026-12-11）
+- 根因：`org.join` 与 `org.request` 的加入在 org cell actor 的回合内执行，connect-inviter 与 connect-members 两步同步等待 forwarding-reconcile cadence 跑完一次 reconcile，上限 10 s（借自 `membership-status` 预算）。目录发布到期时（地址摘要变了，或距上次检查已满 10 s），这次 reconcile 要经同一个 org actor 发布目录，发布命令排在加入回合之后。环只能等加入一侧的 10 s 上限到期才解开：等待抛 `FORWARDING_RECONCILE_TIMEOUT`，回合结束，发布随即跑完，reconcile 以 ok 收尾，与 10038 = 10000 + 38 吻合。只有那次 tick 恰好轮到目录发布才成环，所以是偶发的。这是 KP-213 规则（actor 回合内不得同步等待依赖本 actor 的工作）的又一个实例。
+- 第二个问题：这两个码没有在 `org.join`、`org.request` 上声明。注册表把未声明码折成 `DAEMON_ERROR`，且不记原始码，调用方和日志都无法区分。
+- 修复（修复中，PR 进 dev，跟 0.5.6 之后的版本）：
+  - 拆环：forwarding reconcile 只做槽位绑定、端点读取与 redial，这三步都不经过 org actor。degraded 兑换重试、目录发布、离开请求处理与 service admission offer 移到独立的 org-maintenance cadence，只由维护 tick 提交，没有调用方等它。
+  - 等待上限仍是 10 s，改为 org network IPC 自己的具名常量 `JOIN_REDIAL_WAIT_SECONDS`，仍受加入预算约束。不放宽上限：环的另一端是 org actor 30 s 的调用上限，放宽只会让加入稳定地卡得更久。
+  - `org.join`、`org.request` 声明 `FORWARDING_RECONCILE_TIMEOUT`（data `{reason, timeoutSeconds}`）与 `FORWARDING_RECONCILE_FAILED`（data `{reason}`，只用于没有类型码的失败）；契约生成物由生成器同步。
+  - 注册表折叠任何未声明的码或数据前，先记一条 warn 事件 `daemon.request.error_folded`（方法、原始码、折叠类别、cause 类型）；线上回复仍是 `DAEMON_ERROR`。
+- 其余未声明码：E2E 的复现脚本列出 6 个码，它们从注册表读出、在 org network IPC 中字面抛出、经 `_translate` 保留原码，而 `org.request` 没有声明：上面两个，加 `CLIENT_KEY_DERIVATION_UNAVAILABLE`、`DEVICE_ADDRESS_UNAVAILABLE`、`INVITE_CONSUMED`、`ORG_NETWORK_ERROR`。后 4 个本次不声明，回复仍折成 `DAEMON_ERROR`，但日志能看到原始码。同一份笔记里另有一份 24 个码的清单，出自没有保留输出的临时计算，不作依据。
+- 依据：`tests/daemon/application/reconcile/test_forwarding_reconcile_join_cycle.py` 用真实 org cell actor、真实 cadence 与请求账本、真实目录发布路径复现成环。在 dev `dc7ea0e0cb` 上，加入的等待到上限（测试中为 2 s）时得到 `FORWARDING_RECONCILE_TIMEOUT`；修复后毫秒级完成；把 org 侧步骤接回 forwarding reconcile，即复红。`tests/daemon/ipc/contracts/org_join/test_org_join_reconcile_errors.py` 在 dev 上 7 例全红，修复后全绿。
+- 未测：staging 复测 UNKNOWN（另行安排）；超时后再次 `org.request` 能否拿到已加入结果（KP-368 的已加入记录），本次未测，UNKNOWN。
+- 负责人：org-cell 维护线（2026-12-11）。
+
+## KP-371 新成员入链瞬间，owner 以它为 supplier 拉取，得到 `no-holder-online`
+
+- 现象：同一 staging E2E 中，三轮成功入链的每一轮，owner 侧在入链瞬间都记 4 条 `orgfs.sync.failed`（`no-holder-online`）和 1 条 held，包括 reconcile 只要 1–2 ms 的 run-03、run-04。run-01 的时序：03:21:12.298 owner 与新成员之间的 zenoh 链路刚建立，12.306 owner 就以新成员为 supplier 拉取，得到 `no-holder-online`；此时新成员自己还没从 owner 导入，它的 `orgfs.sync.completed` 在 12.73–12.75。（2026-12-11）
+- 影响：不影响结果，三轮的加入、两侧目录与 OrgFS 双向往返都成立。只是日志噪声，可能被误读为同步失败。
+- 判断：与 KP-370 不同源。它在 owner 侧且每轮都有，与申请端 reconcile 的耗时分布对不上。推测 owner 在新成员还没持有任何文档时就把它选作 supplier。owner 侧没有对应的 `sync.completed`，文档却已到达，走的是哪条路径：未知。
+- 规避：无需规避；看到这几条时，对照新成员随后的 `orgfs.sync.completed`。
+- 决定：只登记观察，不修（2026-12-11）。
+- 依据：上述 E2E 的 owner 侧时间线（run-01、run-03、run-04）。证据在测试机临时目录，未入库；关键时刻已抄在上面。
+- 负责人：org-cell 维护线（2026-12-11）。
 
 ## KP-400 Codex 载体在途投递测试未在 2 秒内开始回合
 

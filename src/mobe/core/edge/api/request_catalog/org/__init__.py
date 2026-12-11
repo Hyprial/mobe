@@ -433,6 +433,23 @@ _TRANSPORT_CAUSE = {
     ]
 }
 
+_RECONCILE_TIMEOUT_DATA = {
+    "type": "object",
+    "properties": {
+        "reason": {"type": "string"},
+        "timeoutSeconds": {"type": "number", "minimum": 0},
+    },
+    "required": ["reason", "timeoutSeconds"],
+    "additionalProperties": False,
+}
+
+_RECONCILE_FAILED_DATA = {
+    "type": "object",
+    "properties": {"reason": {"type": "string"}},
+    "required": ["reason"],
+    "additionalProperties": False,
+}
+
 _MEMBERSHIP_TIMEOUT_DATA = {
     "type": "object",
     "properties": {
@@ -708,6 +725,23 @@ _ORG_JOIN_ERRORS = (
     MethodError(
         "FORWARDING_UNAVAILABLE",
         description="forwarding is not configured, so bootstrap peers cannot be mapped",
+    ),
+    MethodError(
+        ipc_errors.FORWARDING_RECONCILE_TIMEOUT,
+        _RECONCILE_TIMEOUT_DATA,
+        description=(
+            "a bootstrap step's redial waited longer than its bound for the "
+            "forwarding reconcile; the wire data names the reconcile reason and "
+            "the bound in seconds"
+        ),
+    ),
+    MethodError(
+        ipc_errors.FORWARDING_RECONCILE_FAILED,
+        _RECONCILE_FAILED_DATA,
+        description=(
+            "the forwarding reconcile a bootstrap step's redial waited on failed "
+            "without a typed code; the wire data names the reconcile reason"
+        ),
     ),
     MethodError(
         "no-holder-online",

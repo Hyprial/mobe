@@ -365,6 +365,22 @@
     {
       "source": "runtime",
       "actor": "org-cell-*",
+      "path": "src/mobe/core/app/application/netendpoints/forwarding.py",
+      "function": "_ForwardingOpsMixin._await_forwarding_reconcile",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "A1 运行时实证：org.join/org.request 的 redial 步骤在 org turn 里有界等待 forwarding-reconcile（JOIN_REDIAL_WAIT_SECONDS=10 s）；KP-370 已拆掉 reconcile 借用同一 org actor 的环，等待保留；#615 CI 分片 3 由 test_forwarding_reconcile_join_cycle.py::test_join_redial_completes_while_the_org_directory_publication_is_due 命中（b88a8ecc15 1 次 3.1 ms，df340b2e5e 1 次 0.87 ms）；与 ast 行 ipc.py request_redial 配对，由 KP-213 修复一并删除",
+      "override": {
+        "pr": 615,
+        "head": "df340b2e5e428f93bdd5ed36719cfe025b6304d2",
+        "reason": "owner 2026-12-11 批准：KP-370 拆环后保留的有界 redial 等待，与 AST A1 行配对，由 KP-213 修复一并删除",
+        "approvedBy": "owner"
+      }
+    },
+    {
+      "source": "runtime",
+      "actor": "org-cell-*",
       "path": "src/mobe/core/domain/cells/kinds/org/network/status/__init__.py",
       "function": "BoundedProjection.result",
       "primitive": "Event.wait",
