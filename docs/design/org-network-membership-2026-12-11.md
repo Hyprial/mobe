@@ -157,7 +157,7 @@ revoke(target, device_id, *, operation_id) -> RevokeReceipt  # authority 侧：m
   - `member-revoke`。
 - 不再走 `confirmed=False` 预览。
 - 子组织保持现有的 `process_leave=True`（只动上层，`tailnetUnchanged: true`）。
-- authority 离线时，leave 记录留在 OrgFS 中。authority 上线后，`forwarding.py` 的节流 sweep 照常读到它并补做，不需要额外机制。
+- authority 离线时，leave 记录留在当时在线的其他成员的 OrgFS 副本中。authority 上线并从它们同步到这条记录后，`forwarding.py` 的节流 sweep 照常读到它并补做，不需要额外机制。退出时没有任何成员在线，就是 3.1 的残余情形（KP-373）。
 - `RemovalJournal` 是 operator 移除已有的持久日志，这里复用它，不新增。
 - 本人设备的 `SELF_REVOKE_REFUSED` 不变：authority 不会处理自己发出的 leave。
 
@@ -205,7 +205,7 @@ KP-372 的条件全部满足、测试先失败后通过之后，状态改为"已
 
 1. 成员退出最后一个根组织并重启 daemon 后，本机 `rosterPresent=false`、`memberReady=false`、原先登记的对端 `registeredPeerAdmitted=false`。用 Go membershiptest 和 daemon 焦点测试验证，并以 base 作对照。
 2. authority 在线时，在下一次 sweep 内，该设备在 authority 端从 active 变为 revoked，leave 记录被删除。
-3. authority 离线时，退出的成员照常完成；authority 上线后的第一次 sweep 补做第 2 条。
+3. authority 离线、另有成员在线时，退出的成员照常完成；authority 上线并同步到 leave 记录后的 sweep 补做第 2 条。
 4. 退出子组织、或该 tailnet 仍被本机其他组织使用时，网络不变（`tailnetUnchanged: true`），回归测试保持绿色。
 5. 3.1 的残余情形（publish 时没有任何对端在线）不属于 KP-372 的关闭范围，已另登为 KP-373（不修，按设计接受），规避是 authority 执行 `org.remove`。
 6. 3.2 的接受后果（冲突之后新登记的设备保持 active）同样不属于关闭范围，另登为 KP-374（不修，按设计接受），规避是 owner 执行 `org.remove`。

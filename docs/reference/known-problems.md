@@ -3502,9 +3502,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：不修，状态待 owner 定：是否收回这一安全面，由 owner 决定。`backup/org-d3-kp260` 保留到 owner 决定之后。
 - 更新（2026-12-11，修复中，#631）：owner 同日裁定退出顺序为 orgfs → zenoh → tailnet，网络准入以 OrgFS 文档为准，不新增持久队列、重试或防御代码。按 `docs/design/org-network-membership-2026-12-11.md` 实现，不移植 `backup/org-d3-kp260` 的代码：
   - 本机：`org.leave` 确认后写 OrgFS leave 记录并 publish 一次，丢弃本机副本，以去掉该 Tailnet 候选的连接集合重建 Zenoh 会话，再发 `tailnet-forget` 的 `left: true` 忘记本机 Tailnet。之后本机 roster 不存在，`memberReady=false`，原已登记的对端不再获准入。子组织、或该 Tailnet 仍被本机其他组织使用时网络不变（`tailnetUnchanged: true`）。
-  - authority：sweep 读到根组织已准入的 leave 记录后，以 `reason='self-leave'` 直接完成移除并撤销该设备；authority 离线时记录留在 OrgFS，上线后的 sweep 补做。
+  - authority：sweep 读到根组织已准入的 leave 记录后，以 `reason='self-leave'` 直接完成移除并撤销该设备；authority 离线时记录留在当时在线的其他成员的 OrgFS 副本中，authority 上线并同步到它之后的 sweep 补做。
   - 依据：Go `sidecar/mobe-tailcat/internal/membership/runtime_test.go` 的 `TestTailnetForgetLeft*`；daemon `tests/daemon/org/network/lifecycle/departure/test_leave_orchestration.py`、`tests/daemon/forwarding/redial/test_detach_zenoh.py`、`tests/daemon/org/network/records/test_leave_request_sweep.py`，先失败后通过。
-  - 未测：真实环境双设备验收 N1/N2（退组后对端不可达、authority 端 revoked、authority 离线后补做）在 staging 执行，UNKNOWN，结果出来前本条不改为已修。关闭条件见该设计第 5 节。
+  - 未测：真实环境双设备验收 N1/N2（退组后对端不可达、authority 端 revoked、authority 离线且另有成员在线时的补做）在 staging 执行，UNKNOWN，结果出来前本条不改为已修。关闭条件见该设计第 5 节。
   - 不属于本条关闭范围的两种残余情形另登为 KP-373、KP-374。`backup/org-d3-kp260` 仍保留到 owner 决定之后。
 - 负责人：org-cell 维护线（2026-12-11）。
 
