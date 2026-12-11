@@ -7,7 +7,11 @@
 #   so each file stays well under the 1000-line structural limit.
 # - Uses the exact sweep period constant 30.0 s cited from
 #   src/mobe/core/app/application/netendpoints/forwarding.py
-#   (_ORG_LEAVE_INTERVAL_SECONDS) without importing product internals.
+#   (_ORG_LEAVE_INTERVAL_SECONDS) without importing product internals, and
+#   pins MEMBER_ROSTER_REFRESH_SECONDS = 60.0 to match the sidecar membership
+#   refresh ticker in sidecar/mobe-tailcat/internal/membership/runtime.go
+#   (verified by test) so member-to-member pre-probes wait 90.0 s
+#   (MEMBER_ROSTER_REFRESH_SECONDS + PROBE_WINDOW_SECONDS).
 # - orgfs.read declares "unknown-doc" as its sole document-not-found error
 #   code in ORGFS_ERROR_CODES
 #   (src/mobe/core/edge/adapters/storage/replicated_spaces/api.py, exposed via
@@ -56,6 +60,8 @@ AUTHORITY_SWEEP_PERIOD_SECONDS = 30.0
 SWEEP_WINDOW_SECONDS = 60.0
 ADDRESS_WAIT_SECONDS = 45.0
 PROBE_WINDOW_SECONDS = 30.0
+MEMBER_ROSTER_REFRESH_SECONDS = 60.0
+MEMBER_PROBE_WINDOW_SECONDS = MEMBER_ROSTER_REFRESH_SECONDS + PROBE_WINDOW_SECONDS
 PREJOIN_UNREACHABLE_HOLD_SECONDS = 10.0
 POSTLEAVE_CONSECUTIVE_CLEAN_REQUIRED = 3
 REQUEST_JOIN_WINDOW_SECONDS = 90.0

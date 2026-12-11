@@ -21,6 +21,10 @@
 # - N2 runs the mandatory authority-offline catch-up leg first (steps 1-3,
 #   with B remaining online as the OrgFS peer carrying C's leave record) and
 #   the authority-online leg second (steps 4-7, with held connection closure).
+#   N2 member-to-member pre-probes (B->C, C->B) use MEMBER_PROBE_WINDOW_SECONDS
+#   (60 s sidecar roster refresh + 30 s probe window), while forwarding slot
+#   positive controls run per pair (probeControlPairAB/AC/BC) via
+#   _org_network_membership_control.py.
 # - Every segment and main() catch foreign exceptions so raw subprocess
 #   stdout/stderr or tracebacks never reach logs; each unexpected-error
 #   handler attaches redacted detail tokens (errno=, role= for OSError, plus
@@ -85,8 +89,10 @@ from _org_network_membership_auth import (  # noqa: E402
     unexpected_error_code,
     validate_preconditions,
 )
+from _org_network_membership_control import assert_pair_slot_control  # noqa: E402
 from _org_network_membership_probes import (  # noqa: E402
     AUTHORITY_SWEEP_PERIOD_SECONDS,
+    MEMBER_PROBE_WINDOW_SECONDS,
     PROBE_WINDOW_SECONDS,
     SWEEP_WINDOW_SECONDS,
     TAILCAT,
@@ -401,19 +407,24 @@ def _run_n1b_and_n2(
             n1b_evidence["postJoinTcpBidirectional"] = True
             b_keys_on_a = extract_peer_derived_keys(daemon_a.root / "home", space_id, id_b.device_id)
             a_keys_on_b = extract_peer_derived_keys(daemon_b.root / "home", space_id, id_a.device_id)
+            ps_a = daemon_a.ps()
+            ps_b = daemon_b.ps()
             n1b_evidence["probeControlA"] = assert_joined_membership_control(
                 daemon_a.root / "home",
-                daemon_a.ps(),
+                ps_a,
                 space_id=space_id,
                 registered_peer_device_id=id_b.device_id,
                 registered_peer_derived_keys=b_keys_on_a,
             )
             n1b_evidence["probeControlB"] = assert_joined_membership_control(
                 daemon_b.root / "home",
-                daemon_b.ps(),
+                ps_b,
                 space_id=space_id,
                 registered_peer_device_id=id_a.device_id,
                 registered_peer_derived_keys=a_keys_on_b,
+            )
+            n1b_evidence["probeControlPairAB"] = assert_pair_slot_control(
+                ps_a, id_a.device_id, ps_b, id_b.device_id,
             )
             n1b_elapsed = elapsed_since(n1b_started)
             n1b_evidence["verdict"] = "PASS"
@@ -491,16 +502,16 @@ def _run_n1b_and_n2(
                 if not joined_c:
                     raise PrerequisiteUnavailable(f"accounts[2] join failed ({err_c})")
 
-                for label, d_left, d_right in (
-                    ("A->C", daemon_a, daemon_c),
-                    ("C->A", daemon_c, daemon_a),
-                    ("B->C", daemon_b, daemon_c),
-                    ("C->B", daemon_c, daemon_b),
-                    ("A->B", daemon_a, daemon_b),
-                    ("B->A", daemon_b, daemon_a),
+                for label, d_left, d_right, probe_timeout in (
+                    ("A->C", daemon_a, daemon_c, PROBE_WINDOW_SECONDS),
+                    ("C->A", daemon_c, daemon_a, PROBE_WINDOW_SECONDS),
+                    ("B->C", daemon_b, daemon_c, MEMBER_PROBE_WINDOW_SECONDS),
+                    ("C->B", daemon_c, daemon_b, MEMBER_PROBE_WINDOW_SECONDS),
+                    ("A->B", daemon_a, daemon_b, PROBE_WINDOW_SECONDS),
+                    ("B->A", daemon_b, daemon_a, PROBE_WINDOW_SECONDS),
                 ):
                     probe_neighbors_reachable(
-                        d_left, d_right, counter, timeout=PROBE_WINDOW_SECONDS,
+                        d_left, d_right, counter, timeout=probe_timeout,
                         step="precondition", item=f"pre-probe-{label}",
                     )
                 for label, d_node in (("A", daemon_a), ("B", daemon_b), ("C", daemon_c)):
@@ -508,12 +519,21 @@ def _run_n1b_and_n2(
                     if not isinstance(orgs_list, list) or len(orgs_list) != 1:
                         raise PrerequisiteUnavailable(f"node {label} has unexpected extra orgs")
                 a_keys_on_c = extract_peer_derived_keys(daemon_c.root / "home", space_id, id_a.device_id)
+                ps_a_n2 = daemon_a.ps()
+                ps_b_n2 = daemon_b.ps()
+                ps_c_n2 = daemon_c.ps()
                 n2_evidence["probeControlC"] = assert_joined_membership_control(
                     daemon_c.root / "home",
-                    daemon_c.ps(),
+                    ps_c_n2,
                     space_id=space_id,
                     registered_peer_device_id=id_a.device_id,
                     registered_peer_derived_keys=a_keys_on_c,
+                )
+                n2_evidence["probeControlPairAC"] = assert_pair_slot_control(
+                    ps_a_n2, id_a.device_id, ps_c_n2, id_c.device_id,
+                )
+                n2_evidence["probeControlPairBC"] = assert_pair_slot_control(
+                    ps_b_n2, id_b.device_id, ps_c_n2, id_c.device_id,
                 )
                 n2_evidence["probeControlAuthorityC"] = assert_authority_member_active_control(
                     daemon_a.root / "home", space_id, id_c.device_id,
