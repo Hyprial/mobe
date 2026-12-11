@@ -594,7 +594,7 @@ stage_verify_staged() {
 stage_build_app() {
     rm -rf "${BUNDLE}/dmg" "${BUNDLE}/macos"
     cd "${ROOT}/clients/native/src-tauri"
-    CI=true cargo tauri build --bundles app,dmg --config ../../../packaging/clients/tauri.bundle.json -- --locked
+    CI=true cargo tauri build --bundles app,dmg --config ../../../packaging/clients/tauri.macos.bundle.json -- --locked
 }
 
 stage_verify_bundle() {

@@ -3,17 +3,18 @@
 //! Decisions (shell-6.md §B.3 run-time sequence, §D.3 6b-5; review findings
 //! 3, 4, 5, 7, 8):
 //! - Single instance: a second start focuses the existing window and exits.
-//! - The window opens on the bundled status page. `prepare_gui` adopts or
-//!   installs the shared script runtime and resumes service initialization;
-//!   `MOBE_SHELL_LAUNCHER` remains the development/test override. The installed
-//!   command comes only from the receipt-selected interpreter, never a bundled
-//!   runtime or PATH Python. stderr goes to `<app log dir>/launcher.log`.
+//! - The window opens on the bundled status page. On macOS, `prepare_gui`
+//!   adopts or installs the shared script runtime and resumes service
+//!   initialization. Windows and Linux retain their packaged runtime selected
+//!   from `resource_dir`. `MOBE_SHELL_LAUNCHER` remains the highest-priority
+//!   development/test override on every platform; no path uses PATH Python.
+//!   stderr goes to `<app log dir>/launcher.log`.
 //! - App and CLI share one mobe home: `app_environment` keeps an explicit
 //!   `MOBE_HOME` from the app's environment, otherwise sets
 //!   `<user home>/.mobe` (created 0700 when missing) and drops
 //!   `HARNESS_STATE_DIR` (decision and socket-length reasoning in
-//!   `launcher/src/home.rs`). Receipt/state paths follow XDG config settings;
-//!   tool discovery follows the narrow UV/XDG/conventional order.
+//!   `launcher/src/home.rs`). macOS receipt/state paths follow XDG config
+//!   settings; tool discovery follows the narrow UV/XDG/conventional order.
 //! - Spawning, the startup read and the session watch run on one background
 //!   thread. A failed start has already stopped the child (`start`); a failed
 //!   navigation stops it here. Any failure, and a child exit after startup,
@@ -35,10 +36,13 @@
 
 #[cfg(not(mobile))]
 use mobe_shell_launcher::{
-    allowed_main_frame, app_environment, ensure_app_home, external_target, prepare_gui, spawn,
-    start, status_page_url, BootstrapConfig, BootstrapError, ChildProcess, ChildProcessRunner,
-    StopBudget, STARTUP_TIMEOUT,
+    allowed_main_frame, app_environment, ensure_app_home, external_target, spawn, start,
+    status_page_url, ChildProcess, StopBudget, STARTUP_TIMEOUT,
 };
+#[cfg(all(not(mobile), target_os = "macos"))]
+use mobe_shell_launcher::{prepare_gui, BootstrapConfig, BootstrapError, ChildProcessRunner};
+#[cfg(all(not(mobile), not(target_os = "macos")))]
+use mobe_shell_launcher::{resolve_bundled_command, LauncherError};
 #[cfg(not(mobile))]
 use std::path::PathBuf;
 #[cfg(not(mobile))]
@@ -105,65 +109,85 @@ fn launcher_log(app: &AppHandle) -> Option<PathBuf> {
 fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
     let launcher_override = std::env::var_os("MOBE_SHELL_LAUNCHER");
     let explicit_home = std::env::var_os("MOBE_HOME");
-    let user_home = match app.path().home_dir().ok() {
-        Some(path) => path,
-        None => return show_error(&app, "NO_HOME"),
+    let user_home = app.path().home_dir().ok();
+    #[cfg(target_os = "macos")]
+    let command = {
+        let user_home = match user_home {
+            Some(path) => path,
+            None => return show_error(&app, "NO_HOME"),
+        };
+        let changes = match app_environment(explicit_home.as_deref(), Some(&user_home)) {
+            Ok(changes) => changes,
+            Err(_) => return show_error(&app, "NO_HOME"),
+        };
+        let home = explicit_home
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home.join(".mobe"));
+        let config_home = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home.join(".config"));
+        let xdg_data_home = std::env::var_os("XDG_DATA_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let uv_tool_dir = std::env::var_os("UV_TOOL_DIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let tool_dir = uv_tool_dir
+            .clone()
+            .or_else(|| xdg_data_home.as_ref().map(|path| path.join("uv/tools")))
+            .unwrap_or_else(|| user_home.join(".local/share/uv/tools"));
+        let log_dir = match app.path().app_log_dir().ok() {
+            Some(path) => path,
+            None => return show_error(&app, "LOG_PATH_UNAVAILABLE"),
+        };
+        let receipt_path = config_home.join("mobe/install.json");
+        let config = BootstrapConfig {
+            home,
+            state_path: config_home.join("mobe/shell-bootstrap.json"),
+            receipt_path: receipt_path.clone(),
+            log_dir,
+            tool_dir,
+            launcher_override,
+            uv_tool_dir,
+            xdg_data_home,
+            user_home: Some(user_home),
+            install_timeout: std::time::Duration::from_secs(15 * 60),
+            init_timeout: STARTUP_TIMEOUT,
+        };
+        show_stage(
+            &app,
+            if receipt_path.exists() {
+                "initializing"
+            } else {
+                "installing"
+            },
+        );
+        let command = match prepare_gui(&config, &ChildProcessRunner) {
+            Ok(command) => command.with_environment(changes.clone()),
+            Err(error) => return show_error(&app, bootstrap_error_code(&error)),
+        };
+        if ensure_app_home(&changes).is_err() {
+            return show_error(&app, "APP_HOME_INVALID");
+        }
+        command
     };
-    let changes = match app_environment(explicit_home.as_deref(), Some(&user_home)) {
-        Ok(changes) => changes,
-        Err(_) => return show_error(&app, "NO_HOME"),
+    #[cfg(not(target_os = "macos"))]
+    let command = {
+        let resources = app.path().resource_dir().ok();
+        let command = resolve_bundled_command(launcher_override.as_deref(), resources.as_deref())
+            .map_err(LauncherError::from)
+            .and_then(|command| {
+                let changes = app_environment(explicit_home.as_deref(), user_home.as_deref())?;
+                ensure_app_home(&changes)?;
+                Ok(command.with_environment(changes))
+            });
+        match command {
+            Ok(command) => command,
+            Err(error) => return show_error(&app, &error.to_string()),
+        }
     };
-    let home = explicit_home
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| user_home.join(".mobe"));
-    let config_home = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| user_home.join(".config"));
-    let xdg_data_home = std::env::var_os("XDG_DATA_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from);
-    let uv_tool_dir = std::env::var_os("UV_TOOL_DIR")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from);
-    let tool_dir = uv_tool_dir
-        .clone()
-        .or_else(|| xdg_data_home.as_ref().map(|path| path.join("uv/tools")))
-        .unwrap_or_else(|| user_home.join(".local/share/uv/tools"));
-    let log_dir = match app.path().app_log_dir().ok() {
-        Some(path) => path,
-        None => return show_error(&app, "LOG_PATH_UNAVAILABLE"),
-    };
-    let receipt_path = config_home.join("mobe/install.json");
-    let config = BootstrapConfig {
-        home,
-        state_path: config_home.join("mobe/shell-bootstrap.json"),
-        receipt_path: receipt_path.clone(),
-        log_dir,
-        tool_dir,
-        launcher_override,
-        uv_tool_dir,
-        xdg_data_home,
-        user_home: Some(user_home),
-        install_timeout: std::time::Duration::from_secs(15 * 60),
-        init_timeout: STARTUP_TIMEOUT,
-    };
-    show_stage(
-        &app,
-        if receipt_path.exists() {
-            "initializing"
-        } else {
-            "installing"
-        },
-    );
-    let command = match prepare_gui(&config, &ChildProcessRunner) {
-        Ok(command) => command.with_environment(changes.clone()),
-        Err(error) => return show_error(&app, bootstrap_error_code(&error)),
-    };
-    if let Err(_) = ensure_app_home(&changes) {
-        return show_error(&app, "APP_HOME_INVALID");
-    }
     if shell.stopping.load(Ordering::SeqCst) {
         return;
     }
@@ -211,7 +235,7 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
     }
 }
 
-#[cfg(not(mobile))]
+#[cfg(all(not(mobile), target_os = "macos"))]
 fn bootstrap_error_code(error: &BootstrapError) -> &'static str {
     match error {
         BootstrapError::RetryInstall => "RETRY_INSTALL",

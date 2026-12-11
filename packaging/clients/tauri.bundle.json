@@ -1,7 +1,7 @@
 {
   "bundle": {
     "resources": {
-      "licenses/": "licenses/"
+      "runtime/": "runtime/"
     }
   }
 }

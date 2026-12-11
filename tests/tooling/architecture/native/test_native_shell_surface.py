@@ -274,9 +274,13 @@ def test_launcher_embeds_exact_root_installer_with_fixed_stable_invocation() -> 
     assert "MOBE_TRACK" in source
 
 
-def test_launcher_has_no_bundled_runtime_or_path_python_fallback() -> None:
+def test_macos_launcher_has_no_bundled_runtime_or_path_python_fallback() -> None:
     command = (LAUNCHER / "src/command.rs").read_text().partition("#[cfg(test)]")[0]
+    receipt_resolver = command.split("pub fn resolve_command(", 1)[1].split("\n}\n", 1)[0]
     main = (SRC_TAURI / "src/main.rs").read_text()
+    macos_command = main.split('#[cfg(target_os = "macos")]\n    let command = {', 1)[1].split(
+        '#[cfg(not(target_os = "macos"))]', 1
+    )[0]
     for forbidden in (
         "RUNTIME_INTERPRETER",
         "runtime/bin/python",
@@ -286,8 +290,24 @@ def test_launcher_has_no_bundled_runtime_or_path_python_fallback() -> None:
         '"python"',
         'LaunchCommand::new("mobe")',
     ):
-        assert forbidden not in command, forbidden
-    assert "resource_dir(" not in main
+        assert forbidden not in receipt_resolver, forbidden
+    assert "resource_dir(" not in macos_command
+    assert "prepare_gui" in macos_command
+
+
+def test_non_macos_launcher_restores_the_bundled_runtime_overlay() -> None:
+    command = (LAUNCHER / "src/command.rs").read_text().partition("#[cfg(test)]")[0]
+    main = (SRC_TAURI / "src/main.rs").read_text()
+    non_macos_command = main.split('#[cfg(not(target_os = "macos"))]\n    let command = {', 1)[1].split(
+        "    if shell.stopping.load", 1
+    )[0]
+
+    assert '#[cfg(windows)]\npub const RUNTIME_INTERPRETER: &str = "runtime\\\\python.exe";' in command
+    assert '#[cfg(not(windows))]\npub const RUNTIME_INTERPRETER: &str = "runtime/bin/python3.12";' in command
+    assert "resource_dir(" in non_macos_command
+    assert "resolve_bundled_command(" in non_macos_command
+    assert "prepare_gui(" not in non_macos_command
+    assert "BootstrapConfig" not in non_macos_command
 
 
 def test_launcher_dependency_tables_add_no_http_or_tls_crate() -> None:

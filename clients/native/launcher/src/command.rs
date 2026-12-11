@@ -1,13 +1,16 @@
-//! Which installed program the shell starts as `mobe gui`.
+//! Which installed or bundled program the shell starts as `mobe gui`.
 //!
 //! Decisions (desktop shared-install plan section 5; retained OD-11):
-//! - A non-empty `MOBE_SHELL_LAUNCHER` wins before receipt parsing and receives
-//!   no interpreter prefix. It is the explicit development/test trust override.
-//! - Otherwise bounded receipt resolution selects an absolute installed tool
+//! - A non-empty `MOBE_SHELL_LAUNCHER` wins before receipt parsing or bundled
+//!   runtime lookup and receives no interpreter prefix. It is the explicit
+//!   development/test trust override.
+//! - macOS bounded receipt resolution selects an absolute installed tool
 //!   interpreter, launched with exactly `-I -m mobe.cli` before fixed GUI args.
-//! - Missing or malformed receipts and unusable interpreters fail closed. There
-//!   is no resource-directory, bundled-runtime, PATH-Python, or console-script
-//!   fallback. Resolution has no process-global environment reads.
+//! - Windows and Linux select `<resources>/runtime/python.exe` or
+//!   `<resources>/runtime/bin/python3.12` respectively, with the same isolated
+//!   module prefix. A missing runtime is a typed error, never a PATH fallback.
+//! - Missing or malformed macOS receipts and unusable interpreters fail closed.
+//!   Resolution has no process-global environment reads.
 //! - A command carries environment changes (`home::app_environment`) applied by
 //!   the child layer without mutating the shell's own process environment.
 
@@ -17,7 +20,12 @@ use crate::home::EnvChange;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+pub const RUNTIME_INTERPRETER: &str = "runtime\\python.exe";
+#[cfg(not(windows))]
+pub const RUNTIME_INTERPRETER: &str = "runtime/bin/python3.12";
 pub const INSTALLED_PREFIX: &[&str] = &["-I", "-m", "mobe.cli"];
+pub const RUNTIME_PREFIX: &[&str] = INSTALLED_PREFIX;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchCommand {
@@ -70,11 +78,28 @@ pub struct NoRuntime;
 
 impl std::fmt::Display for NoRuntime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("no usable installed mobe runtime was resolved")
+        f.write_str(
+            "no bundled runtime was found and MOBE_SHELL_LAUNCHER is not set; \
+             this build cannot start mobe gui",
+        )
     }
 }
 
 impl std::error::Error for NoRuntime {}
+
+pub fn resolve_bundled_command(
+    launcher_override: Option<&OsStr>,
+    resource_dir: Option<&Path>,
+) -> Result<LaunchCommand, NoRuntime> {
+    if let Some(program) = launcher_override.filter(|value| !value.is_empty()) {
+        return Ok(LaunchCommand::new(program));
+    }
+    let interpreter = resource_dir
+        .map(|dir| dir.join(RUNTIME_INTERPRETER))
+        .filter(|path| path.is_file())
+        .ok_or(NoRuntime)?;
+    Ok(LaunchCommand::new(interpreter).with_prefix(RUNTIME_PREFIX))
+}
 
 pub fn resolve_command(
     launcher_override: Option<&OsStr>,
@@ -305,5 +330,46 @@ mod tests {
         let dir = tempdir().unwrap();
         let missing = dir.path().join("missing/install.json");
         assert!(resolve(&missing, None, None, None).is_err());
+    }
+
+    #[test]
+    fn bundled_override_wins_before_a_missing_runtime_and_has_no_prefix() {
+        let dir = tempdir().unwrap();
+        let command =
+            resolve_bundled_command(Some(OsStr::new("/opt/fake-mobe")), Some(dir.path())).unwrap();
+        assert_eq!(command.program(), Path::new("/opt/fake-mobe"));
+        assert!(command.prefix().is_empty());
+    }
+
+    #[test]
+    fn bundled_runtime_runs_the_cli_module_isolated() {
+        let dir = tempdir().unwrap();
+        let runtime_path = dir.path().join(RUNTIME_INTERPRETER);
+        fs::create_dir_all(runtime_path.parent().unwrap()).unwrap();
+        fs::write(&runtime_path, "").unwrap();
+        let command = resolve_bundled_command(None, Some(dir.path())).unwrap();
+        assert_eq!(command.program(), runtime_path);
+        assert_eq!(command.prefix(), ["-I", "-m", "mobe.cli"]);
+    }
+
+    #[test]
+    fn empty_bundled_override_is_unset() {
+        let dir = tempdir().unwrap();
+        assert_eq!(
+            resolve_bundled_command(Some(OsStr::new("")), Some(dir.path())),
+            Err(NoRuntime)
+        );
+    }
+
+    #[test]
+    fn missing_bundled_runtime_is_a_clear_error_not_a_path_lookup() {
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(RUNTIME_INTERPRETER)).unwrap();
+        assert_eq!(
+            resolve_bundled_command(None, Some(dir.path())),
+            Err(NoRuntime)
+        );
+        assert_eq!(resolve_bundled_command(None, None), Err(NoRuntime));
+        assert!(NoRuntime.to_string().contains("MOBE_SHELL_LAUNCHER"));
     }
 }

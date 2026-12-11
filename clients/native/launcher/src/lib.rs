@@ -32,7 +32,9 @@ pub use bootstrap::{
 pub use child::{
     spawn, ChildProcess, ChildStatus, LauncherError, SessionEnd, StopBudget, CLI_ARGS,
 };
-pub use command::{resolve_command, LaunchCommand, ResolveError, INSTALLED_PREFIX};
+pub use command::{
+    resolve_bundled_command, resolve_command, LaunchCommand, ResolveError, INSTALLED_PREFIX,
+};
 pub use handoff::{read_handoff, HandoffError, LaunchUrl};
 pub use home::{
     app_environment, apply_environment, ensure_app_home, AppHomeError, EnvChange, NoHome,
