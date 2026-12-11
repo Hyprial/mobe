@@ -6,7 +6,9 @@
 |---|---|---|
 | 原型 | #272，`c0cac268e88e8848f2f6e7f5d15f19b2afeab723` | 打开 `docs/design/user-journey/prototype/current.html`，SHA-256 为 `3484b56d58e5faaecff0b1322d04da12fc899964a97fe66abac395d1f017c9e7`。各角色使用隔离 Chrome 页面，原型可离线运行。 |
 | 第一轮源码 GUI | dev，`8a7129c838ec9393146e1ccdb633581a8f970b66` | macOS arm64、Chrome、Playwright。源码构建 GUI，源码 CLI 与 daemon 使用一次性 home。常规浏览器套件依仓库 helper 使用 reference-abi，测试创建的主体仅用于隔离环境。Mock 与 daemon 分开运行。 |
-| 最新源码复测 | dev，`e666059adf2ea4aa287345fab026eb80578dcff8`（#618、#619） | 重新运行整套浏览器验收。两个已有 staging 主体用于双方操作；首次登录使用空 profile。下文单独标出产品浏览器、独立 IPC 及有测试主体的隔离套件。 |
+| 双主体补测 | dev，`e666059adf2ea4aa287345fab026eb80578dcff8`（#618、#619） | 重新运行整套浏览器验收。两个已有 staging 主体用于双方操作；首次登录使用空 profile。下文单独标出产品浏览器、独立 IPC 及有测试主体的隔离套件。 |
+| 组织加入修订后 | dev，`057dce8f6a7ca90fff13d5ac7f94f7fbe9ca4501`（#615） | 两席组织与 ACL、建群、私聊及带旧消息的退出重登，详见下文。 |
+| 请求层迁移后 | dev，`530ab13099aad436221bf53f0b9ebf8bb9a6c2eb`（含 #621、#624） | 纯 dev 工作树重新构建，按实际点击、请求及独立读取复验。 |
 | 较早的安装包 | 各次 wheel 的 sourceCommit 和摘要见 #601、#604、#605、#612 | 仅用于各行注明的安装态验收。 |
 
 在原型检出的工作树中执行以下命令。Playwright 模块须能启动本机 Chrome。smoke 默认启动其配套 Chromium；本轮使用本机 Chrome，遇到的复制分支差异见下表。
@@ -36,6 +38,7 @@ node --test --test-concurrency=2 gui/tests/acceptance/{agents,chat,org,feed,shel
 | 小周 / 新 Agent | 从小周视角新增 Agent，创建、刷新、重开编辑仍为小周所有。`memberAgentOwnership` PASS。 |
 | 群内与群外读者 | 群内小周点帖下“评论”、输入、发送，再从帖子回原群读到原文。群外小周打开同一帖子、尝试查看原群与续写，页面明确提示受限且无输入框。`groupMemberReply`、`feedReader` PASS。 |
 | 复制、跨角色落地与收藏 | Alice 分享小结、点立即查看、再点分享。原 smoke 等“分享链接”文本框超时。原型代码在复制成功时直接关框；本轮改用临时空白页实际粘贴，仅接受指向本轮 HTML 和帖子的链接。小周打开同帖，点赞、收藏，重载后重新选“我的收藏”仍找到它。桌面 1440 和窄屏 390 两轮均通过，页面错误均为 0。此次仅调整观察方式。 |
+| 通知到平台接入 | 桌面和窄屏原型均点击「通知 → 全部」，再点需要重新授权的条目。两端都进入「实验室服务器 · 平台接入」，显示「添加平台接入」。真实 daemon 的铃铛隐藏见 #608。 |
 | 其他入口 | 打开“我的账号 → 用户设置”、顶部通知、设备菜单“设备：MacBook”和“新建 → 新建群聊”；从“新建 → 创建 Agent”依次点成员、消息流向和运行。设备菜单显示本机与远端设备分别进入设置的按钮。 |
 
 ## dev 浏览器回执
@@ -144,3 +147,26 @@ dev `057dce8f6a7ca90fff13d5ac7f94f7fbe9ca4501` 合入 #615，涉及 `org.join`�
 | 重载原窗口，从最近对话打开原记录 | 同一 origin、同一会话、同一条消息 ID 和随机正文均匹配。独立 `conversations.history` 在原会话再次读到该 ID。无需 CLI 代为登录。 |
 
 较早一次从空会话点击新建 Agent 的聊天入口未等到预期标题，未产生旧消息。另一次已读到预置消息，在重新授权时设备查询返回 429，`X-Retry-After` 为 598 秒；该次操作停在授权页。以上成功结果来自冷却后从头跑完的一轮。此次没有重制造成 #611 的 socket 中断，也没有新注册测试账号。
+
+### GUI 请求层迁移后的复验
+
+dev `530ab13099aad436221bf53f0b9ebf8bb9a6c2eb` 已合入 #621，#624 另补已知问题文档。本轮在该 SHA 的独立工作树构建 GUI，运行 `uv run --no-sync pytest -q tests/shell/request_http`，225 passed，2 warnings。产品结果另以浏览器和 daemon 读回核对。#617。
+
+| 已操作的入口 | 结果 |
+|---|---|
+| 最近对话 → 原 Agent 对话 | 重启源码 GUI 后，聊天页找到同一会话、此前模型回合的两条消息和标记，两个作者不同。独立历史返回相同的两个消息 ID。 |
+| 两席各点组织的概览、成员、子组织、机器、文件、邀请 | 同一组织的六个页签都能打开；仅 owner 的邀请面板出现「生成邀请链接」。 |
+| 两席各从通讯录点另一人的资料，再点「给对方发消息」 | 两边均确认资料属于对方，均到达聊天页；输入框数为 0，无法发送。查询会话和消息均有 200 回执。 |
+| 新建群聊，先选另一用户，再以自己的测试 Agent 作对照 | 两次点击创建均返回 403 `CALLER_NOT_AUTHORIZED`。隔离 daemon 的建群正例与这里的 staging 主体条件各自记录。 |
+
+另对照 #272 的 B10 和施工裁定 3。原型分别在 1440、390 宽度打开 Writer 私聊，发送一条带标记的消息，点击该行「回复」，输入草稿后取消引用，草稿仍在。再次选择同一行后发送，引用的消息 ID 与原消息一致，点击引用可定位到原消息。
+
+dev 在同一版本两次启动隔离测试窗口。首次未等到工作台，第二次从「最近对话」打开已有双作者记录的 Agent 私聊，悬停真实回复消息行，输入框可用，回复按钮数为 0；聊天页也无附件、语音按钮或文件选择框。当前[聊天控制器](../../../gui/src/features/chat/impl/controller/use-chat-controller.ts)只在已选中且可发言的群聊传递引用回调。仓库[群聊实测](../../../gui/tests/acceptance/chat/group-daemon-flow.acceptance.mjs)实际点击引用、发送并核对独立历史中的目标消息 ID。两种会话的结果不同。#557 · #617。
+
+同一 SHA 重跑本页列出的五组浏览器测试：39 项，37 通过、2 失败、0 跳过。两项失败都在源码热更新，分别为 L（`gui dev`）与 L-plain（`gui --live-source`）；都在编辑后等待「新建热更」超时。同文件中真实 daemon 开发工具页通过。
+
+另用空 profile 保持同一 GUI 窗口，首次设备批准 200，预置带标记的历史消息，在原聊天中看见该消息。退出 200，登录态退回 bootstrap；再次点击登录、在 staging 批准匹配的设备请求 200，设置页读到原账号。重载后从最近对话打开旧消息，原窗口 origin、消息 ID 与标记正文吻合；独立历史也在同一会话返回该 ID。此次复跑无须操作员再次登录。#601 · #611 · #612。
+
+### 飞书运行时导入修订后的复验
+
+dev `fbe716cef81290da98a76e5c62b659e8b25ce6a7` 合入 #625。相对上一轮，产品差异仅为飞书运行时从公共接口导入 `AdapterSpec`；共享 GUI 无文件差异。在此提交运行 `uv run --no-sync pytest -q tests/daemon/adapters/lark`，823 passed，2 warnings。再运行 `node --test gui/tests/acceptance/agents/lark-unbind.acceptance.mjs`，从共享 Agent 编辑页解绑的真实 daemon 浏览器用例通过（1 passed，0 skipped）。它覆盖受控绑定与应答丢失；外部飞书应用的授权和双向收发仍缺专用 App、接收会话。#569 · #617 · #625。
