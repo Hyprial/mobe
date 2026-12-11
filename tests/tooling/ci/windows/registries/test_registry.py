@@ -170,7 +170,7 @@ def test_an_entry_whose_need_its_evidence_does_not_show_is_refused() -> None:
     assert problems_of(f"{conftest}:14 and :27 read pwd") == ["entries[0]: evidence cites a line without naming its file: :27", hidden]
     for cited in (f"{conftest}:99999 imports pwd", "tests/tooling/release/shell/absent.py:14 imports pwd"):
         assert problems_of(cited) == [f"entries[0]: evidence cites a line that does not exist: {cited.split(' ', 1)[0]}", hidden], cited
-    for evidence in (f"{conftest}:14 imports pwd; {interrupt}:50 uses SIGHUP", f"{interrupt}:50 uses SIGHUP", f"{bundle}:123 reads SIGHUP"):
+    for evidence in (f"{conftest}:14 imports pwd; {interrupt}:71 uses SIGHUP", f"{interrupt}:71 uses SIGHUP", f"{bundle}:130 reads SIGHUP"):
         assert problems_of(evidence) == [], evidence
     assert registry_problems({**value, "entries": [{**smoke, "needs": ["pwd"]}]}) == ["entries[0]: no cited line shows the stated need 'pwd'"]
 
