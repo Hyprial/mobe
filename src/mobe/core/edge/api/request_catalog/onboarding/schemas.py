@@ -36,6 +36,7 @@ from mobe.identity import (
     DIFFERENT_ACCOUNT_REASON,
     LEGACY_UNBOUND_REASON,
 )
+from mobe.kernel import DEVICE_ID_MAX_LENGTH, DEVICE_ID_PATTERN
 
 AUTH_STATES = (
     "pending",
@@ -173,8 +174,8 @@ USERNAME = {
 DEVICE_ID = {
     "type": "string",
     "minLength": 8,
-    "maxLength": 200,
-    "pattern": r"^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+    "maxLength": DEVICE_ID_MAX_LENGTH,
+    "pattern": DEVICE_ID_PATTERN,
 }
 
 
