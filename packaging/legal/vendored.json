@@ -1,0 +1,57 @@
+{
+  "schema": "mobe.vendored-notices/v1",
+  "components": [
+    {
+      "name": "Geist",
+      "version": "bundled geist-latin.woff2",
+      "license": "OFL-1.1",
+      "notice": "absent-upstream",
+      "artifacts": ["wheel"],
+      "texts": [
+        {
+          "source": "gui/docs/licenses/Geist-OFL.txt",
+          "path": "third-party/vendored/Geist/OFL.txt"
+        }
+      ]
+    },
+    {
+      "name": "Noto Sans SC",
+      "version": "5.3.1",
+      "license": "OFL-1.1",
+      "notice": "absent-upstream",
+      "artifacts": ["wheel"],
+      "texts": [
+        {
+          "source": "gui/docs/licenses/NotoSansSC-OFL.txt",
+          "path": "third-party/vendored/NotoSansSC/OFL.txt"
+        }
+      ]
+    },
+    {
+      "name": "Phosphor Icons",
+      "version": "2.1.10",
+      "license": "MIT",
+      "notice": "absent-upstream",
+      "artifacts": ["wheel"],
+      "texts": [
+        {
+          "source": "gui/docs/licenses/phosphor-MIT.txt",
+          "path": "third-party/vendored/PhosphorIcons/LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "name": "shadcn/ui",
+      "version": "vendored UI code",
+      "license": "MIT",
+      "notice": "absent-upstream",
+      "artifacts": ["wheel"],
+      "texts": [
+        {
+          "source": "gui/docs/licenses/shadcn-MIT.txt",
+          "path": "third-party/vendored/shadcn-ui/LICENSE.txt"
+        }
+      ]
+    }
+  ]
+}

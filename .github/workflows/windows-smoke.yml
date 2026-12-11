@@ -10,6 +10,11 @@
 #   leg still produces a clear missing-evidence failure in GITHUB_STEP_SUMMARY.
 # - Automatic triggers share the platform, W1, daemon/GUI startup and wheel build
 #   inputs. The whole GUI build is included because its output is embedded in the wheel.
+# - Gap 5 (t1rd ruling 2026-12-11): the build-wheel job also runs the offline
+#   third-party notice artifact gate on the wheel it just built, so PR CI proves
+#   the hatchling license-files mapping on a real wheel without any additional
+#   build. The notice tree is platform-independent, so the Windows wheel stands
+#   for every platform. The verifier's own path is a trigger input.
 name: windows-smoke
 
 on:
@@ -59,6 +64,7 @@ on:
       - "scripts/verify/stdin_stop_windows_probe.py"
       - "scripts/verify/test-wheel-on-windows.ps1"
       - "scripts/verify/windows_followup_probe.py"
+      - "scripts/verify/verify_third_party_notices.py"
       - "scripts/ci/windows/**"
       - "scripts/ci/check_windows_portability.py"
       - "scripts/ci/windows_portability_semantics.py"
@@ -113,6 +119,13 @@ jobs:
       - name: Build the wheel
         run: |
           uv build --wheel --out-dir "$env:RUNNER_TEMP\wci\wheel"
+          $code = $LASTEXITCODE
+          exit $code
+      - name: Check third-party notices ship inside the wheel
+        run: |
+          $wheels = Get-ChildItem "$env:RUNNER_TEMP\wci\wheel\*.whl"
+          if ($wheels.Count -ne 1) { throw "expected exactly one wheel, found $($wheels.Count)" }
+          uv run --no-project --python $env:PYTHON_VERSION python scripts/verify/verify_third_party_notices.py --wheel $wheels[0].FullName
           $code = $LASTEXITCODE
           exit $code
       - name: Upload wheel
