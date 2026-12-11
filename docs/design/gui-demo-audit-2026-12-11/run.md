@@ -58,3 +58,7 @@ node --test --test-concurrency=2 gui/tests/acceptance/{agents,chat,org,feed,shel
 
 - **登录**：在相同 dev 提交编译 Rust 原生扩展，创建空的 staging profile，启动 GUI、点击登录，浏览器显示设备授权码。另用候选包重复此步骤也到达授权码。两次均在批准之前结束；没有读取个人账号或复用既有浏览器。初次仅同步 Python 依赖的源码环境因缺原生扩展而未启动，通过独立构建排除了环境阻塞。见 #601。
 - **设备与平台**：点设备列表的本机设置、平台接入、添加平台接入。观察到 `adapter.list` HTTP 200；对话框显示飞书、“创建新应用 / 使用已有应用”、名称和开始添加。未向外部平台提交。见 #509。
+
+- **Cell 连接发布**：两次真实编辑、发布和 IPC 独立读回均得到 r2，详见 [Agent](agents.md)。运行 `uv run --locked pytest -q tests/daemon/cells/actor/test_routing.py`，9 passed。
+- **OrgFS**：在相同源码、已构建原生扩展的环境执行 `uv run --no-sync pytest -q tests/daemon/orgfs/contracts/test_orgfs_acl_gate.py tests/daemon/orgfs/contracts/multinode/test_remote_admission.py`，26 passed、1 xfailed。首次在缺原生扩展的环境运行失败。飞书外部收件因缺专用测试 App 与接收会话仍 BLOCKED。新账号注册缺受管注册入口。
+- 核对远端 dev 已到 80c048c40。相对实测提交 8a7129c83 的新增合并为致谢文档 #616；上述运行记录保留实际提交。
