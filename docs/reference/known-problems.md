@@ -268,13 +268,18 @@
 | KP-402 | `HarnessRuntimeActor.close_runtime` 在 `_close_lifecycle_in_actor` 超时（`terminalized=False`）时仍无条件关闭 `_persistence`，导致后续未提交回执被拒（`HARNESS_PERSISTENCE_OVERLOADED: Harness persistence admission is closed`）、回执卡在未完成且重试 `close_runtime` 持续返回 `False` | 已修复（结算仍待定时不关 `_persistence`，直接返回 `False` 供重试接续；actor 已拒收时照旧拆除） |
 | KP-403 | 无 saga journal 的孤儿未完成删除回执，在 daemon 重启时被 `_expire_previous_generation_lifecycle_state` 经 `rollback_harness_lifecycle` 回滚，已删除的 harness 行重新写回 `desired_state.harnesses` | 暂不修（2026-12-09，发版后与 U0c 设计对齐；设计意图 UNKNOWN） |
 | KP-423 | Windows 上原生壳依赖 Tauri `app.path().home_dir()` 解析用户目录，内部调用 Win32 `SHGetKnownFolderPath(FOLDERID_Profile)` 并忽略 `USERPROFILE`/`HOME`，导致未显式设置 `MOBE_HOME` 时（含 `--app-home` 冒烟）落入真实用户目录 `<真实 profile>\.mobe` | 暂不修 / 待定（2026-12-09，Windows 冒烟已改用显式隔离 `MOBE_HOME` 并在 `smoke_windows_bundle.py` 对 `--app-home` 返回 `BLOCKED preflight`） |
-| KP-406 | `test_serving_encryption_key.py` 的跨进程持锁用例偶发超出 5.0 秒时间预算 | 观察（同 SHA 重跑通过；不放宽阈值，待测试维护者评估等待预算） |
+| KP-406 | `test_serving_encryption_key.py` 的跨进程持锁用例偶发超出 5.0 秒时间预算 | 观察（已出现 3 次，同 SHA 重跑通过；不放宽阈值，0.5.6 发布后由测试维护者评估等待预算） |
 | KP-401 | `test_close_settles_failed_removal_on_actor_not_calling_thread` 偶发红在 `:744` `read_harness` 仍为 `version=14`：0.2 s `close_runtime` 期限到时存储已写盘，actor 回合 2 尚未更新投影 | 已修复（只改测试；回合 1 提交前超时窗口由 KP-402 修复） |
 | KP-404 | `test_sync_pull_birth_is_one_created_version_with_content` 偶发红在 `:90` `assert imported > 0`（实测 `0 > 0`）：owner 后台拉取先拉走 member 出生记录（探针实测 requester-ahead 与直接后台调度，读码另有 maintain/rerun） | 已修复（只改测试，发版前） |
 | KP-405 | `test_pi_headless_worker_fetch_path_is_not_rejected[asyncio]` 在 `message.send` 偶发 `SUBMIT_OUTCOME_UNKNOWN`（`commandAdmission=accepted`、`outcomeKnown=false`），teardown 报 `agents.sqlite3`、WAL、SHM 3 个 fd | 暂按偶发登记，不改产品（attempt 2 同 SHA 通过；两基线各 30/30 未复现，无法排除低概率回归；再现时收集提交结算现场） |
 | KP-407 | `test_forwarding_sidecar_controller.py` 的 `test_derive_client_key_rejects_uncorrelated_v5_reply` 偶发在构造控制器时报 `forwarding sidecar response timed out`：0.1 秒期限同时用于等待假 sidecar 子进程启动 | 已关闭（#547） |
 | KP-408 | `test_removed_member_not_a_supplier.py::test_a_removed_member_observation_does_not_decide_synced` 在三人组队准备阶段 `bob.fs.join` 偶发 `OrgFsError: no-holder-online` | 观察（待 OrgFS 维护者评估） |
 | KP-409 | `test_routine_actor_registry.py::test_effect_queue_full_replays_every_durable_alarm` 偶发 `assert 22 == 21`（满载回放多出重复告警） | 观察（待 routine 维护者评估） |
+| KP-411 | `test_orgfs_redial_fixture.py::test_deadline_during_term_grace_still_kills_and_reaps_the_owned_child` 在 teardown 偶发报 1 个管道 fd 泄漏 | 观察（待 OrgFS E2E 夹具维护者评估） |
+| KP-412 | `qq/test_submit.py::test_post_body_timeout_is_unknown` 偶发得到 `failed-retryable` 而非 `unknown` | 观察（重跑通过；待 QQ adapter 维护者评估） |
+| KP-413 | `test_restart_keeps_intent.py::test_a_daemon_killed_between_the_stop_and_the_start_restores_the_agent` 复制状态目录时偶发 `shutil.Error`（`lifecycle-operations.sqlite3-wal` 已不存在） | 观察（重跑通过；待 harness 生命周期测试维护者评估） |
+| KP-414 | 升级成功后结果的 `gui` 字段仍报退役 GUI 组件的 `GUI_UNAVAILABLE`（"mobe GUI is temporarily unavailable in this build"） | 暂不修（0.5.6 只登记；忽略该字段） |
+| KP-415 | 升级与重启不重写已安装的 systemd 用户 unit，新版本的 unit 模板修复（如 #600 日志路径）对已装 unit 不生效 | 暂不修（0.5.6 只登记；规避：`mobe doctor --fix`） |
 | KP-426 | 脚本安装（install.sh/ps1 安装的 `file://` wheel）被当作本地安装源，`mobe daemon upgrade` 报 `UPGRADE_LOCAL_SOURCE`，普通用户无法升级 | 已修复（本 PR，分支 `feat/script-install-autoupgrade`：按安装回执识别脚本安装，从安装脚本的同一清单升级） |
 | KP-427 | 升级后的自动重启按 `top` 的 `openTurnStartedAtMs`/`pendingCount` 判空闲，交互式 Claude 成员的进行中回合不在其中 | 已知差异（0.5.6 不修；等待只覆盖 worker 回合与排队消息） |
 | KP-428 | E2E-005、E2E-010 的 runner 仍驱动已删除的 git tag 升级路径 | 待修（runner 改用本地清单与 `MOBE_DL_BASE`；排期由协调者定） |
@@ -3590,11 +3595,11 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-406 跨进程持锁用例偶发超出 5.0 秒时间预算（加密密钥恢复）
 
-- 现象：`tests/daemon/onboarding/application/device_encryption/test_serving_encryption_key.py::test_a_lock_held_by_another_process_skips_the_encryption_key_after_a_bounded_wait` 断言 `0.2 <= time.monotonic() - started < 5.0` 失败，已出现两次：dev push gate run `48444922701` 第 1 次尝试的 pytest (2)（job `148807704213`，`af65fbff1c`，该次合入 #542 只改 `gui/` 与 `tests/support/gui_home`，不涉及 `src/mobe`）区间 5.163 秒；PR gate run `48313594318` 的 pytest (1)（job `148336941131`，PR 头 `a5b7d4799a`）区间 6.394 秒，JUnit 用例时长 6.408 秒（artifact `16292066088`）；该 run 第 2 次尝试同一用例 2.728 秒通过（artifact `16293902731`）；第 1 次尝试同一分片另有 `test_assertion_failure_still_closes_owned_daemon_application` 子进程 30 秒超时。
+- 现象：`tests/daemon/onboarding/application/device_encryption/test_serving_encryption_key.py::test_a_lock_held_by_another_process_skips_the_encryption_key_after_a_bounded_wait` 断言 `0.2 <= time.monotonic() - started < 5.0` 失败，已出现三次：dev push gate run `48444922701` 第 1 次尝试的 pytest (2)（job `148807704213`，`af65fbff1c`，该次合入 #542 只改 `gui/` 与 `tests/support/gui_home`，不涉及 `src/mobe`）区间 5.163 秒；PR gate run `48313594318` 的 pytest (1)（job `148336941131`，PR 头 `a5b7d4799a`）区间 6.394 秒，JUnit 用例时长 6.408 秒（artifact `16292066088`）；该 run 第 2 次尝试同一用例 2.728 秒通过（artifact `16293902731`）；第 1 次尝试同一分片另有 `test_assertion_failure_still_closes_owned_daemon_application` 子进程 30 秒超时；nightly-full run `48578475898` 第 1 次尝试的 nightly-pytest (3)（job `149265346979`，0.5.5.7 发布候选 `95c5c1fd6f`，相对上一候选只改 `org_mailbox.py`，不涉及 `device_encryption`）区间 5.113 秒，该 run 第 2 次尝试通过（job `149283737793`）。
 - 影响：时间预算类偶发失败让 gate 变红并阻塞 internal 前进；run `48444922701` 第 2 次尝试通过，`internal` 随之前进到 `af65fbff1c`。
 - 规避：同一 SHA 重跑失败作业。
-- 决定：不放宽 5.0 秒阈值；由测试维护者评估该用例的等待预算（2026-12-10）。
-- 依据：用例在进入 `_identity_lock_held_elsewhere` 之前取 `started`，该上下文用 spawn 方式拉起持锁子进程并等子进程报告已持锁，因此计时区间包含子进程启动与导入的时间，而被测的锁等待只有 `_KEY_LOCK_SECONDS = 0.2`。这是推断，未证实；两次失败日志中的区间数值见上。
+- 决定：不放宽 5.0 秒阈值；由测试维护者评估该用例的等待预算（2026-12-10）。已出现三次，列入 0.5.6 待办：0.5.6 发布后由测试维护者评估（2026-12-10）。
+- 依据：用例在进入 `_identity_lock_held_elsewhere` 之前取 `started`，该上下文用 spawn 方式拉起持锁子进程并等子进程报告已持锁，因此计时区间包含子进程启动与导入的时间，而被测的锁等待只有 `_KEY_LOCK_SECONDS = 0.2`。这是推断，未证实；三次失败日志中的区间数值见上。
 - 负责人：测试维护者。
 
 ## KP-401 `test_close_settles_failed_removal_on_actor_not_calling_thread` 偶发投影未清除（0.2 s 期限到时回合 2 尚未更新投影）
@@ -3660,3 +3665,53 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：交 routine 维护者评估满载回放是否会重复投递告警；暂不改测试，也不改产品代码（2026-12-10）。
 - 依据：上述 run `48488522907` attempt 1 / job `148953350637` 的 `FAILED` 行与断言输出；`tests/biz/routines/actors/test_routine_actor_registry.py` 第 482、488、489 行；登记日期 2026-12-10。
 - 负责人：routine 维护者（release 线登记）。
+
+## KP-411 OrgFS 重拨夹具的 TERM 宽限期限用例 teardown 偶发报 1 个管道 fd 泄漏
+
+- 现象：dev push gate run `48494581621`（dev `11658150dd`）attempt 1 的 pytest (1)（job `148978841381`）中，`tests/integration/e2e/test_orgfs_redial_fixture.py::test_deadline_during_term_grace_still_kills_and_reaps_the_owned_child` 本体通过，在 teardown 由 `_fd_hygiene`（`tests/conftest.py:621`）报 `test leaked 1 file descriptor(s): fd=36 type=FIFO name=pipe`；该分片结果为 `8564 passed, 6 skipped, 4 xfailed, 1 error`。用例以 `with subprocess.Popen(..., stdout=subprocess.PIPE)` 启动忽略 SIGTERM 的子进程，用 0.15 秒的 `SIGALRM` 在 `_stop_pid` 的 TERM 宽限期内抛出 `ScenarioTimeout`，再断言子进程被 SIGKILL 回收。（2026-12-10）
+- 影响：目前只见于测试；该 error 使 dev push gate 的 pytest (1) 作业失败，进而影响 internal 轨道按 dev push gate 推进。未验证产品代码是否有对应的 fd 泄漏。
+- 原因：未查明。`Popen` 的 `with` 块退出时会关闭其自身的 stdout 管道；泄漏的管道是否来自 `SIGALRM` 打断 `_stop_pid` 内部的某次子进程或管道操作，尚未验证。
+- 规避：重跑失败作业（2026-12-10 已重跑；第 2 次 attempt 被后续 dev push 取消，以后续 dev push gate 的结果为准）。复现时按 teardown 报告的 fd 类型分类，不只看退出码。
+- 决定：暂不改测试，也不改产品代码；交 OrgFS E2E 夹具维护者评估（2026-12-10）。
+- 依据：上述 run `48494581621` attempt 1 / job `148978841381` 的 `ERROR at teardown` 段与 short test summary；`tests/integration/e2e/test_orgfs_redial_fixture.py` 第 95–121 行；登记日期 2026-12-10。
+- 负责人：OrgFS E2E 夹具维护者（release 线登记）。
+
+## KP-412 QQ 适配器请求体超时用例偶发判为 `failed-retryable`
+
+- 现象：PR #598 的 gate run `48524236922`（head `01f81b0ec1`）attempt 1 的 pytest (4)（job `149074630220`）中，`tests/daemon/adapters/qq/test_submit.py::test_post_body_timeout_is_unknown` 在第 221 行失败：`assert 'failed-retryable' == 'unknown'`；该分片结果为 `1 failed, 9771 passed, 22 skipped`。用例以 `rest_timeout=0.3` 构造环境，HTTP responder 挂起 3600 秒，期望提交结果为 `unknown` 且 `definitely_not_sent is False`。（2026-12-10）
+- 影响：目前只见于测试；该失败使 PR gate 的 pytest (4) 作业失败。产品是否会把请求已发出后的超时判为可重试（进而重复发送），未验证。
+- 原因：未查明。`src/mobe/core/edge/adapters/platform/qq/media.py` 的 `_failure` 把 RETRYABLE 映射为 `failed-retryable`（reason `qq-pre-send-failure`），把 UNKNOWN 映射为 `unknown`；0.3 秒期限在 CI 负载下是否在请求发出之前就已到期而被归为 RETRYABLE，尚未验证。
+- 规避：重跑失败作业（2026-12-10 已重跑，attempt 2 通过）。
+- 决定：暂不改测试，也不改产品代码；若在后续任一次重跑中复现，再评估修测试（2026-12-10）。
+- 依据：上述 job 的 `FAILED` 行与断言输出；`tests/daemon/adapters/qq/test_submit.py` 第 209–224 行。对照（按 JUnit 用例名核对）：同一用例在该 run 的 attempt 2（artifact `16398074234`，0.367 秒）、X `7254ef294f` 的 dev push gate run `48523575324` attempt 1（artifact `16395011124`，0.360 秒）与 Y `01f81b0ec1` 的 nightly-full run `48524258769`（artifact `nightly-pytest-shard-4`，0.353 秒）中均通过；登记日期 2026-12-10。
+- 负责人：QQ adapter 维护者（release 线登记）。
+
+## KP-413 重启保留意图用例复制状态目录时偶发 WAL 文件已不存在
+
+- 现象：X `7254ef294f` 的 dev push gate run `48523575324` attempt 1 的 pytest (1)（job `149072339038`）中，`tests/daemon/application/actors/harness_args_lifecycle/test_restart_keeps_intent.py::test_a_daemon_killed_between_the_stop_and_the_start_restores_the_agent` 在第 143 行 `shutil.copytree(app.state_dir, home, ...)` 抛出 `shutil.Error`：复制 `lifecycle-operations.sqlite3-wal` 时 `[Errno 2] No such file or directory`；该分片结果为 `1 failed, 9427 passed, 5 skipped, 1 xpassed`。用例在 daemon 仍运行、启动被阻塞时复制状态目录，模拟 stop 与 start 之间 daemon 被杀。（2026-12-10）
+- 影响：目前只见于测试；该失败使 dev push gate 的 pytest (1) 作业失败，进而影响 internal 轨道按 dev push gate 推进。未发现产品行为问题。
+- 原因：未查明。`copytree` 列目录时该 WAL 文件存在，复制时已不存在；SQLite 在最后一个连接关闭或 checkpoint 后可能删除 WAL 文件，是否是运行中的 daemon 在复制期间关闭了该库的连接，尚未验证。
+- 规避：重跑失败作业（2026-12-10 已重跑，attempt 2 通过）。
+- 决定：暂不改测试，也不改产品代码；若在后续任一次重跑中复现，再评估修测试（2026-12-10）。
+- 依据：上述 job 的 `shutil.Error` 与 `FAILED` 行；`tests/daemon/application/actors/harness_args_lifecycle/test_restart_keeps_intent.py` 第 143 行。对照（按 JUnit 用例名核对）：同一用例在该 run 的 attempt 2（artifact `16398292587`，1.210 秒）与 Y `01f81b0ec1` 的 nightly-full run `48524258769`（artifact `nightly-pytest-shard-1`，1.719 秒）中通过，同文件另 3 个用例也通过；登记日期 2026-12-10。
+- 负责人：harness 生命周期测试维护者（release 线登记）。
+
+## KP-414 升级结果里残留退役 GUI 组件的占位文案
+
+- 现象：脚本安装的 `mobe daemon upgrade` 装上新 wheel 后，结果里的 `gui` 字段仍是 `{"ok": false, "code": "GUI_UNAVAILABLE", "error": "mobe GUI is temporarily unavailable in this build; use the CLI for daemon, agent, and messaging."}`；0.5.5.7 发布期间的真实脚本安装升级中观察到。（2026-12-11）
+- 影响：只是误导性文案。升级本身成功（`ok: true`、`upgraded: true`），GUI 随 wheel 一起安装，`mobe gui` 照常可用；读结果的人或脚本可能误以为 GUI 坏了。
+- 原因：`src/mobe/cli/commands/upgrade/commands.py` 的 `_unpack_paired_gui`（第 41 行起，由 `_perform_upgrade` 在第 257 行调用）仍调用为旧配对 GUI 载荷保留的 `mobe.gui.apps.upgrade`，该函数总是抛出 `GUI_UNAVAILABLE`；旧载荷已随 `src/gui` 与 `app` 退场，wheel 内置 GUI 不需要这一步。
+- 规避：忽略升级结果中的 `gui` 字段；以 `upgraded`、`restartRequired` 与 `mobe version --json` 判断升级结果。
+- 决定：0.5.6 只登记，不修（2026-12-11）。删除这一步要同时改 post-install fence 的 surface 清单与测试（`tests/shell/cli/installation/restart/post_install/`）、`tests/shell/upgrades/test_upgrade_gui_unpack.py` 与 `src/mobe/core/app/upgrade_bootstrap.py` 的预加载，并改变 `--json` 结果中已发布的 `gui` 键，不是小改动。
+- 依据：上述源码；`tests/shell/upgrades/test_upgrade_gui_unpack.py` 第 40–52 行把 `GUI_UNAVAILABLE` 与 "temporarily unavailable" 固定为当前行为；登记日期 2026-12-11。
+- 负责人：升级路径维护者（release 线登记）。
+
+## KP-415 升级与重启不重写已安装的 systemd 用户 unit
+
+- 现象：脚本安装升级到新版本并重启后，已安装的 systemd 用户 unit 仍是旧版本写入的内容。新版本对 unit 模板的修复（例如 0.5.5.7 中 `StandardOutput=` / `StandardError=` 的 `append:` 路径不再加引号，#600）对已装 unit 不生效，daemon 的 stdout/stderr 日志文件仍不生成。（2026-12-11）
+- 影响：unit 模板的修复只对新安装或手动重写 unit 的用户生效；已装旧 unit 的 Linux 用户需要手动处理（0.5.5.7 发布说明的 Upgrade notes 已写明）。
+- 原因：unit 只由 `ServiceManager.install()`（`src/mobe/core/app/operations/service/manager.py` 第 467 行起，渲染结果与现有文件不同时才写）写入，调用方只有显式的 `mobe daemon service install`（`src/mobe/cli/commands/daemon/service.py` 第 222–224 行）和未装 unit 时的首次自动安装（`src/mobe/cli/commands/common/daemon_start.py` 第 386 行起）。已装 unit 时由 supervisor 启动，不经过安装；升级后的重启以 `autoinstall=False` 启动。
+- 规避：升级后运行 `mobe doctor --fix`（或 `mobe init`）重写 unit；已在真实 systemd 用户环境实测 `mobe doctor --fix` 有效（2026-12-11）。
+- 决定：0.5.6 只登记，不修（2026-12-11）。在升级路径中重写 unit 要接入 service 安装，并处理已加载 unit 的换写与失败回退，不是小改动。
+- 依据：上述源码；`src/mobe/cli/commands/common/daemon_start.py` 中 `_launch_daemon_process`（第 458 行起）的说明：已装 unit 时 supervisor 是唯一启动方、不涉及安装，`pending_restart` 传 `autoinstall=False`；0.5.5.7 发布说明的 Upgrade notes（#600）；登记日期 2026-12-11。
+- 负责人：daemon service 维护者（release 线登记）。

@@ -10,6 +10,22 @@ All notable changes to mobe are documented here.
 > 单版本详细发布说明归档于 [docs/notes/changelog/](docs/notes/changelog/)
 > （如 [CHANGELOG-v0.4.2.dev7.md](docs/notes/changelog/CHANGELOG-v0.4.2.dev7.md)）。
 
+## [0.5.6] - 2026-12-11
+
+### Fixed
+
+- GUI 账号页登出不再受 15 秒默认调用期限限制：`auth.logout` 在方法声明中声明 45 秒调用期限，`request_http`、GUI 会话 host 与生成的浏览器客户端分别等待 45、50、55 秒；此前三层都用 15 秒默认值，而向 issuer 撤销 refresh token 本身最长就要 30 秒。CLI 的 `mobe logout` 不受影响（#599）。
+- GUI 聊天中的动态引用在动态功能不可用时（真实 daemon 上动态入口隐藏）不再点击后静默回到聊天：现在给出「动态」不可用提示并停留在原会话；动态功能可用时照常打开目标（#608）。
+- 发布后的 public-install 检查改为按 `installKind` 为 `developer-index` 且 `skipReason` 含 `uv tool upgrade mobe` 判定 PyPI 安装的升级提示；此前比对的是 0.5.5.7 改写前的提示原文，5 个平台全部误报失败（#613）。
+
+### Removed
+
+- 退役 5 个旧 provider-key 请求方法（`agent.provider.logout`、`agent.provider.allow`、`agent.provider.revoke`、`agent.provider.status`、`agent.secret.provider-write`）与 6 个 CLI 命令（`mobe agent provider grant-key`、`mobe agent provider allow`、`mobe agent provider revoke`、`mobe agent provider status`、`mobe agent provider logout`、`mobe agent secret provider-write`），`mobe agent provider login` 的帮助与 login/create 回执不再提示 logout；保留 `agent.provider.login`、`agent.provider.default`、Secret 的 grant/list/revoke/provider-list 与顶层 `mobe provider`（#590）。
+
+### Upgrade notes
+
+- 已退役的 5 个 provider-key 请求方法现在返回 `METHOD_NOT_FOUND`，已删除的 6 个 CLI 命令不再可用（#590）。删除原生凭据文件不再有对应的 daemon 方法或 CLI 命令；导入与替换原生凭据仍用 `mobe agent provider login`。已保存的记录无需迁移。
+
 ## [0.5.5.7] - 2026-12-10
 
 ### Added
