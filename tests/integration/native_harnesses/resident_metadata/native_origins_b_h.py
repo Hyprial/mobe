@@ -510,4 +510,9 @@ NATIVE_ORIGINS_PART = {
     "core/app/user_key/issuer/bridge.py": ("resident", ("new-module: mobe user-key issuer login bridge (PR3)",)),
     "core/app/application/onboarding/user_key_wire.py": ("resident", ("new-module: shared user-key wire projection (PR 586)",)),
     "core/app/updates/pending.py": ("resident", ("new-module: shared restart obligation and serving generation check",)),
+    "core/runtime/ports/adapter_contracts/__init__.py": ("binding", ("new-module: adapter wire value public face owned by runtime ports, moved from domain/cells",)),
+    "core/runtime/ports/adapter_contracts/authorization.py": ("resident", ("new-module: signed organization authorization lease owned by runtime ports, moved from domain/cells",)),
+    "core/runtime/ports/adapter_contracts/claims.py": ("resident", ("new-module: signed adapter claim receipt owned by runtime ports, moved from domain/cells",)),
+    "core/runtime/ports/adapter_contracts/identity.py": ("resident", ("new-module: adapter-facing agent identity and organization projection owned by runtime ports, moved from domain/cells",)),
+    "core/runtime/ports/adapter_contracts/management.py": ("resident", ("new-module: management authorization reference owned by runtime ports, moved from domain/cells",)),
 }

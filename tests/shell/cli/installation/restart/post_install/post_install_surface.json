@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 476,
+  "primedModuleCount": 481,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -522,6 +522,11 @@
     "mobe.core.runtime.harness.runtime.observation",
     "mobe.core.runtime.harness.runtime.ports",
     "mobe.core.runtime.ports",
+    "mobe.core.runtime.ports.adapter_contracts",
+    "mobe.core.runtime.ports.adapter_contracts.authorization",
+    "mobe.core.runtime.ports.adapter_contracts.claims",
+    "mobe.core.runtime.ports.adapter_contracts.identity",
+    "mobe.core.runtime.ports.adapter_contracts.management",
     "mobe.core.runtime.ports.adapter_spec",
     "mobe.core.runtime.ports.interface",
     "mobe.core.runtime.ports.member_terminal",
