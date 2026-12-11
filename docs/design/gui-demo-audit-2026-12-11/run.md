@@ -5,7 +5,9 @@
 | 对象 | 固定版本 | 实际运行方式 |
 |---|---|---|
 | 原型 | #272，`c0cac268e88e8848f2f6e7f5d15f19b2afeab723` | 打开 `docs/design/user-journey/prototype/current.html`，SHA-256 为 `3484b56d58e5faaecff0b1322d04da12fc899964a97fe66abac395d1f017c9e7`。各角色使用隔离 Chrome 页面，原型可离线运行。 |
-| 当前 GUI | dev，`8a7129c838ec9393146e1ccdb633581a8f970b66` | macOS arm64、Chrome、Playwright。源码构建 GUI，源码 CLI 与 daemon 使用一次性 home。常规浏览器套件依仓库 helper 使用 reference-abi，测试创建的主体仅用于隔离环境。Mock 与 daemon 分开运行。 |
+| 第一轮源码 GUI | dev，`8a7129c838ec9393146e1ccdb633581a8f970b66` | macOS arm64、Chrome、Playwright。源码构建 GUI，源码 CLI 与 daemon 使用一次性 home。常规浏览器套件依仓库 helper 使用 reference-abi，测试创建的主体仅用于隔离环境。Mock 与 daemon 分开运行。 |
+| 最新源码复测 | dev，`e666059adf2ea4aa287345fab026eb80578dcff8`（#618、#619） | 重新运行整套浏览器验收。两个已有 staging 主体用于双方操作；首次登录使用空 profile。下文单独标出产品浏览器、独立 IPC 及有测试主体的隔离套件。 |
+| 较早的安装包 | 各次 wheel 的 sourceCommit 和摘要见 #601、#604、#605、#612 | 仅用于各行注明的安装态验收。 |
 
 在原型检出的工作树中执行以下命令。Playwright 模块须能启动本机 Chrome。smoke 默认启动其配套 Chromium；本轮使用本机 Chrome，遇到的复制分支差异见下表。
 
@@ -56,7 +58,7 @@ node --test --test-concurrency=2 gui/tests/acceptance/{agents,chat,org,feed,shel
 
 ### 补测回执
 
-- **登录**：在相同 dev 提交编译 Rust 原生扩展，创建空的 staging profile，启动 GUI、点击登录，浏览器显示设备授权码。另用候选包重复此步骤也到达授权码。两次均在批准之前结束；没有读取个人账号或复用既有浏览器。初次仅同步 Python 依赖的源码环境因缺原生扩展而未启动，通过独立构建排除了环境阻塞。见 #601。
+- **登录**：在相同 dev 提交编译 Rust 原生扩展，创建空的 staging profile，启动 GUI、点击登录，浏览器显示设备授权码。另用候选包重复此步骤也到达授权码。首轮两次均在批准之前结束；最新 dev 的复测见下文「登录与重登」。初次仅同步 Python 依赖的源码环境因缺原生扩展而未启动，通过独立构建排除了环境阻塞。见 #601。
 - **设备与平台**：点设备列表的本机设置、平台接入、添加平台接入。观察到 `adapter.list` HTTP 200；对话框显示飞书、“创建新应用 / 使用已有应用”、名称和开始添加。未向外部平台提交。见 #509。
 
 - **Cell 连接发布**：两次真实编辑、发布和 IPC 独立读回均得到 r2，详见 [Agent](agents.md)。运行 `uv run --locked pytest -q tests/daemon/cells/actor/test_routing.py`，9 passed。
@@ -70,8 +72,8 @@ dev `e666059ad`（#618、#619），两个 staging profile 分别运行源码 GUI
 | 独立 daemon 操作（同一文件） | 实测回执 |
 |---|---|
 | A 调用 `orgfs.create` 建一次性空间、`orgfs.write/read` 写入并读回初值 | 初值相符；B 此时读取返回 `unknown-space`。 |
-| A 对 B 的规范用户 URI 调用 `orgfs.invite(mode=ro)`；B 调用 `orgfs.join/read/write` | 读到初值，写返回 `not-a-member`；A 没有读到拟写的新值。 |
-| A 在同一空间将 B 改授 rw；B 加入并写同一路径 | 写成功，A 独立读取与新值相符。 |
+| A 对 B 的规范用户 URI 调用 `orgfs.invite(mode=ro)`；B 调用 `orgfs.join/read/write` | B 加入成功并读到初值，写返回 `not-a-member`；A 没有读到拟写的新值。 |
+| A 在同一空间将 B 改授 rw；B 加入并写同一路径 | B 的 `orgfs.join` 成功，能读旧值和写新值，A 独立读取与新值相符。 |
 | A 调用 `orgfs.remove_member`；B 再写同一路径 | 写返回 `not-a-member`，A 确认文件保留撤权前的值。 |
 
 同一 dev 运行 Cell 路由、投递组合及 OrgFS 契约测试，57 passed、1 xfailed。已知 xfail 是离线成员在得知降权前写入，重连后该写入仍被接受（`test_writes_of_a_member_demoted_while_apart_do_not_change_the_owner[state]`）。
@@ -92,7 +94,25 @@ dev `e666059ad`，已登录的隔离 GUI，设备模型清单返回 200。通过
 
 - **群聊**。同组织两主体都已认证。邀请者先点「新建群聊」，候选仅 4 个 Agent。再去通讯录新增另一主体，`identity.users.add/list` 200；回到建群页，候选变成 5 个。选中与对方用户标识精确相符的一行，输入名称，点击创建，`conversations.create` 返回 403 `CALLER_NOT_AUTHORIZED`。另建一轮只选自己的测试 Agent，同样返回 403。两轮均未产生可到达另一席的群。本 dev 的独立群聊创建契约测试 19 项通过，明确将另一 owner 的目标列为不支持；本次 staging 两轮在调用者授权阶段已被拒绝。#557 · #617。
 - **原型群聊**。在 #272 原型分别用 1440 和 390 宽度进入设计评审群，输入 @，候选显示两名 Agent 和一名人类成员；实际选择 Research、Code 后发送，能在群内定位本条正文。两种宽度都能看到「总结新消息」及卡片上的「＋ 标签」。
-- **账号与设备**。两份已有 home 在最新 dev 均为 authenticated。另从空 profile 点击登录并使用既有 staging 测试会话批准，两轮都观察到匹配本次请求的 HTTP 200；一次在原窗口看到 shell，重载后未能确认仍为同一主体。补跑中读取未就绪的 settings 文件提前结束，另一次授权页未出现可点击的批准按钮。保留 #601 既有 PASS，本次没有获得相同强度的全链结果。用户设置实际点过深色、浅色、跟随系统，重载后跟随系统偏好和模拟深色保持。设备 → 模型服务商 Key 可见「添加」，`user.provider.list` 返回 200；未提交或移除外部凭据。#508 · #509 · #558 · #601。
+- **账号与设备**。两份已有 home 在最新 dev 均为 authenticated。另从空 profile 点击登录并使用既有 staging 测试会话批准，两轮都观察到匹配本次请求的 HTTP 200；一次在原窗口看到 shell，重载后未能确认仍为同一主体。补跑中读取未就绪的 settings 文件提前结束，另一次授权页未出现可点击的批准按钮。这些是早期尝试；其后已取得同一空 profile 的绑定、原窗与重载证据，见下节。用户设置实际点过深色、浅色、跟随系统，重载后跟随系统偏好和模拟深色保持。设备 → 模型服务商 Key 可见「添加」，`user.provider.list` 返回 200；未提交或移除外部凭据。#508 · #509 · #558 · #601。
 - **整套浏览器复跑**。在 `e666059ad` 运行本页开头的 5 组命令，39 项中 37 通过、2 失败、0 跳过。L（gui dev）等待 shell 超时，L-plain 等待「新建热更」超时，L-daemon 的 API 文档通过。另用 `CHOKIDAR_USEPOLLING=true` 单独运行 live-source 文件，两个热更用例仍失败、L-daemon 通过。Mock 空会话仍由脚本内部报告 NOT_RUN。
 
-原型的总结门槛另做了正反例。桌面及窄屏的第一条新消息后，「总结新消息」均不可用；补发一条后点击总结，两端均新增一张 Recap。再点击新卡的标签按钮，均出现标签输入框和「添加」操作。与真实 daemon 群内缺少总结和标签操作对照，见 #272、#609。
+原型的总结门槛另做了正反例。桌面及窄屏的第一条新消息后，「总结新消息」均不可用；补发一条后点击总结，两端均新增一张 Recap。再点新卡的标签按钮，填入测试标签并点「添加 → 分享到动态 → 立即查看」，两端均在目标帖中读到相同标签和帖子标识。与真实 daemon 群内缺少总结和标签操作对照，见 #272、#609。
+
+### 登录与重登
+
+用新的空 profile 启动最新 dev 原生 daemon 和 Chromium。原 GUI 发起设备登录，同一轮 staging 用户和设备请求匹配，批准 HTTP 200。原窗的 `auth.operation.get/onboarding.status` 曾短暂返回 503 `DAEMON_UNAVAILABLE`，随后 `onboarding.status` 返回 200/serving。独立读取 profile 确认发行方与主体匹配；从原窗口「我的账号 → 用户设置 → 账号与登录」读到该用户，重载回到聊天页，再进账号区，身份仍相同。#601 · #617。
+
+从同一窗口点击「退出本机登录」并确认，`auth.logout` 返回 200，origin 相同，聊天内容不可见，状态为 bootstrap。显式点登录，`auth.login.begin` 和 `auth.operation.get` 返回 200。首次重登尝试的授权页未显示批准按钮。等待设备查询冷却后新建一次性 profile 再跑：首次授权与重登均为设备查询 200、相符请求批准 200；退出后在原窗重新发起并等到 serving，原 GUI 内的账号行与退出前完全一致。这个空 profile 没有预先形成的旧消息，历史恢复的安装态证据见 #612、#611。
+
+用另一份无登录状态的 Chrome 从 staging 登录页点击「Create an account」，到达同站 `/sign-up`。表单有名字、邮箱、密码、创建账号以及社交登录选项。测试资源只含两个已有主体，本轮在提交新账号之前结束。
+
+### 对象面板与并发编辑
+
+在一次性 profile 的通讯录选择刚创建的测试 Agent，分别执行以下动作。#541 · #617。
+
+| 操作 | 浏览器与独立 daemon 回执 |
+|---|---|
+| 修改职责 → 检查；另一编辑者用 `expectedRevision=1` 改成不同的职责；原窗发布 | 原窗提示「版本冲突」「cell 已是 r2」，提供刷新与返回修改；独立读取仍为 r2 且保留另一编辑者的内容。 |
+| 重命名 → 保存 → 重载通讯录 | 连字符测试名收到 `agent.rename` 200，独立列表和重载后的联系人标签都变为新名。含空格的显示名在两个独立 profile 均收到 500，列表及重载后仍为旧名。 |
+| 删除 → 取消；再删除 → 确认 | 第一次取消后独立 `agent.cell.get` 仍能读取该 Cell；第二次确认后，原本含该 Agent 的独立 `agent.list` 返回空。 |
