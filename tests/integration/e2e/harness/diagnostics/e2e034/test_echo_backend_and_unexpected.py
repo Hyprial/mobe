@@ -36,6 +36,9 @@ from typing import Any
 import pytest
 
 from mobe.daemon import NetworkProfile
+from tests.integration.e2e.harness.diagnostics.e2e034.test_daemon_request_schemas import (
+    assert_valid_daemon_request_params,
+)
 
 ROOT = Path(__file__).resolve().parents[6]
 RUNNER = ROOT / "contract/e2e/run-org-network-membership.py"
@@ -201,6 +204,7 @@ def test_expose_and_connect_echo_creates_missing_dir_and_echoes_over_real_backen
         last_exposed: list[tuple[int, _ProxyV2UnixForwarder]] = []
 
         def fake_daemon_request(_daemon: Any, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+            assert_valid_daemon_request_params(method, params)
             if method == "network.expose":
                 target = str(params["target"])
                 assert target.startswith("unix:")
@@ -210,7 +214,7 @@ def test_expose_and_connect_echo_creates_missing_dir_and_echoes_over_real_backen
                 return {"exposure": {"port": params["port"]}}
             if method == "service.grant":
                 remote_port, fwd = last_exposed[-1]
-                exposed_by_service[str(params["serviceName"])] = (remote_port, fwd)
+                exposed_by_service[str(params["name"])] = (remote_port, fwd)
                 return {"ok": True}
             if method == "service.guide":
                 remote_port, _fwd = exposed_by_service[str(params["name"])]
@@ -509,6 +513,7 @@ def _build_boundary_harness(
         return _identity(idx, f"owner-{idx}", f"ou_{idx}", dev_id)
 
     def fake_daemon_request(daemon: Any, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        assert_valid_daemon_request_params(method, params)
         if method == fail_on_method and daemon.name == fail_daemon_name:
             raise FileNotFoundError(errno.ENOENT, "No such file or directory", str(fail_path_fn(daemon)))
         if method == "org.list":
@@ -525,7 +530,7 @@ def _build_boundary_harness(
         if method == "org.request_policy.set":
             return {"ok": True}
         if method == "org.address":
-            return {"address": "org-addr-test"}
+            return {"address": "mobe-org:v1:test-addr-01"}
         if method == "org.request":
             joined_daemons.add(daemon.name)
             _sync_stores()
@@ -539,7 +544,7 @@ def _build_boundary_harness(
             return {"exposure": {"port": params["port"]}}
         if method == "service.grant":
             remote_port, fwd = last_exposed[-1]
-            exposed_by_service[str(params["serviceName"])] = (remote_port, fwd)
+            exposed_by_service[str(params["name"])] = (remote_port, fwd)
             return {"ok": True}
         if method == "service.guide":
             remote_port, _fwd = exposed_by_service[str(params["name"])]

@@ -675,8 +675,8 @@ def expose_and_connect_echo(
             {
                 "org": org,
                 "port": remote_port,
-                "target": f"{client_identity.owner}/{client_identity.device_id}",
-                "serviceName": service_name,
+                "device": f"{client_identity.owner}/{client_identity.device_id}",
+                "name": service_name,
                 "protocol": "tcp",
             },
             timeout=20.0,

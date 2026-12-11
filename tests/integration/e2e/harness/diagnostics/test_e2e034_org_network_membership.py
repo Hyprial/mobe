@@ -25,6 +25,10 @@ from typing import Any
 
 import pytest
 
+from tests.integration.e2e.harness.diagnostics.e2e034.test_daemon_request_schemas import (
+    assert_valid_daemon_request_params,
+)
+
 ROOT = Path(__file__).resolve().parents[5]
 RUNNER = ROOT / "contract/e2e/run-org-network-membership.py"
 STAGING = "https://auth-staging.example.test"
@@ -459,6 +463,7 @@ def test_leave_receipt_tailnet_unchanged_true_fails_naming_step_and_item(
     fake_daemon = runner["IsolatedDaemon"](Path(sys.executable), tmp_path / "b", "b")
 
     def fake_request(_daemon: Any, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        assert_valid_daemon_request_params(method, params)
         assert method == "org.leave"
         if params.get("confirmed") is True:
             return {"phase": "complete", "tailnetUnchanged": True, "operationId": "op-123"}
@@ -752,15 +757,21 @@ def test_leave_record_probe_treats_only_unknown_doc_as_absent_and_checks_online_
     ScenarioFailure = runner["ScenarioFailure"]
     fake_daemon = runner["IsolatedDaemon"](Path(sys.executable), tmp_path / "b", "b")
 
-    assert leave_present(fake_daemon, "sp-1", "owner-c", request_fn=lambda *_a, **_k: {"text": "{}"}) is True
+    def _present_request(_daemon: Any, method: str, params: dict[str, Any], **_k: Any) -> dict[str, Any]:
+        assert_valid_daemon_request_params(method, params)
+        return {"text": "{}"}
 
-    def raise_unknown_doc(*_a: Any, **_k: Any) -> Any:
+    assert leave_present(fake_daemon, "sp-1", "owner-c", request_fn=_present_request) is True
+
+    def raise_unknown_doc(_daemon: Any, method: str, params: dict[str, Any], **_k: Any) -> Any:
+        assert_valid_daemon_request_params(method, params)
         raise RequestPortError("unknown-doc", "missing")
 
     assert leave_present(fake_daemon, "sp-1", "owner-c", request_fn=raise_unknown_doc) is False
 
     for non_absent_code in ("unavailable", "unknown-space", "INVALID_ARGUMENT", "not-a-member"):
-        def raise_other(*_a: Any, _code: str = non_absent_code, **_k: Any) -> Any:
+        def raise_other(_daemon: Any, method: str, params: dict[str, Any], _code: str = non_absent_code, **_k: Any) -> Any:
+            assert_valid_daemon_request_params(method, params)
             raise RequestPortError(_code, "error")
 
         with pytest.raises(RequestPortError):
@@ -789,7 +800,8 @@ def test_leave_record_probe_treats_only_unknown_doc_as_absent_and_checks_online_
     wait_sweep = runner["wait_authority_revoked_and_leave_deleted"]
     calls = [0]
 
-    def busy_then_unknown(*_a: Any, **_k: Any) -> Any:
+    def busy_then_unknown(_daemon: Any, method: str, params: dict[str, Any], **_k: Any) -> Any:
+        assert_valid_daemon_request_params(method, params)
         calls[0] += 1
         if calls[0] == 1:
             raise RequestPortError("unavailable", "busy")

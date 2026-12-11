@@ -23,6 +23,10 @@ from typing import Any
 
 import pytest
 
+from tests.integration.e2e.harness.diagnostics.e2e034.test_daemon_request_schemas import (
+    assert_valid_daemon_request_params,
+)
+
 ROOT = Path(__file__).resolve().parents[6]
 RUNNER = ROOT / "contract/e2e/run-org-network-membership.py"
 UNEXPECTED_MOD = ROOT / "contract/e2e/_org_network_membership_unexpected.py"
@@ -217,7 +221,12 @@ def test_where_and_at_tokens_report_tb_lineno_handle_nesting_and_redact_hostile_
 
     probes_globals = assert_no_peer.__globals__
     orig_req = probes_globals["daemon_request"]
-    probes_globals["daemon_request"] = lambda *_a, **_kw: {"orgs": []}
+
+    def _validated_org_list(_daemon: Any, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        assert_valid_daemon_request_params(method, params)
+        return {"orgs": []}
+
+    probes_globals["daemon_request"] = _validated_org_list
     try:
         try:
             assert_no_peer(_BoomDaemon(), step="step1", item="device-a")
