@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from mobe.kernel import fsync_directory, ipc_errors, lock_exclusive, unlock
+from .impl import MembershipTarget, resolve, revoke
 from .settings import durable_json_write as atomic_json_write
 from ..policy import ForwardingSidecarError
 
@@ -39,7 +40,8 @@ class RemovalJournal:
                operation_id: str | None = None, device_ids: list[str] | None = None,
                can_replay_upper: Callable[[], bool] | None = None,
                member_seat: Callable[[], dict] | None = None,
-               project_devices: Callable[[dict], None] | None = None) -> dict:
+               project_devices: Callable[[dict], None] | None = None,
+               target: MembershipTarget | None = None) -> dict:
         if confirmed and (not isinstance(operation_id, str) or not operation_id
                           or not isinstance(device_ids, list)
                           or any(not isinstance(device, str) for device in device_ids)):
@@ -52,7 +54,8 @@ class RemovalJournal:
         try:
             lock_exclusive(descriptor)
             operation = self._remove(path, tailnet_id, owner, confirmed, upper, only_device, reason,
-                                     operation_id, device_ids, can_replay_upper, member_seat, project_devices)
+                                     operation_id, device_ids, can_replay_upper, member_seat, project_devices,
+                                     target=target)
             return {key: value for key, value in operation.items() if key not in ('_memberSeat', '_cellProjection')}
         finally:
             unlock(descriptor)
@@ -205,7 +208,8 @@ class RemovalJournal:
         return operation
 
     def _remove(self, path, tailnet_id, owner, confirmed, upper, only_device, reason,
-                operation_id, device_ids, can_replay_upper, member_seat, project_devices):
+                operation_id, device_ids, can_replay_upper, member_seat, project_devices,
+                *, target: MembershipTarget | None = None):
         try:
             operation = json.loads(path.read_text())
         except FileNotFoundError:
@@ -324,21 +328,27 @@ class RemovalJournal:
         if operation['phase'] != 'tailnet-pending':
             return operation
         pending_targets = operation.get('pendingDeviceIds', operation['deviceIds'])
-        if not pending_targets:
+        resolved_target = target if target is not None else resolve(space_id=operation['tailnetId'], kind='root')
+        try:
+            receipt = revoke(
+                resolved_target,
+                pending_targets,
+                operation_id=operation['operationId'],
+                rpc=self.rpc,
+                expected_revision=operation['expectedRevision'],
+                reason=operation['reason'],
+                confirmed=True,
+            )
+        except ForwardingSidecarError as error:
+            if error.code == 'REVISION_CONFLICT':
+                operation.update(phase='revision-conflict', confirmed=False,
+                                 revisionConflictProof='authority-rejected-before-commit')
+                atomic_json_write(path, operation)
+            raise
+        if receipt.tailnet_unchanged:
             operation['tailnetUnchanged'] = True
         else:
-            params = {key: operation[key] for key in (
-                'operationId', 'tailnetId', 'expectedRevision', 'reason')}
-            params['confirmed'] = True
-            params['deviceIds'] = pending_targets
-            try:
-                operation['result'] = self.rpc('member-revoke', params)
-            except ForwardingSidecarError as error:
-                if error.code == 'REVISION_CONFLICT':
-                    operation.update(phase='revision-conflict', confirmed=False,
-                                     revisionConflictProof='authority-rejected-before-commit')
-                    atomic_json_write(path, operation)
-                raise
+            operation['result'] = receipt.result
         operation['phase'] = 'complete'
         if selected is not None and '_memberSeat' in operation:
             operation['_cellProjection'] = 'pending'

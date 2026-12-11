@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mobe.core.domain.cells.kinds.org.network.create.sub_org import link_tailnet_id
 from mobe.core.domain.cells.kinds.org.network.state import clear_left_org, read_left_orgs
 from mobe.identity import DeviceRecord, InviteLink, JoinIdentityError, encode_invite
 from mobe.kernel import FileLockBusy, ProcessFileLock, atomic_json_write, fsync_directory
@@ -109,11 +108,12 @@ def execute_join(service: OrgNetworkService, parsed: InviteLink) -> dict[str, An
     with _join_attempt(service, parsed, device) as attempt:
         service._join_budget = JoinBudget()
         try:
-            if not attempt.resuming:
-                service._redeem_tailnet(parsed)
-                service._join_tokens.consume(attempt.path.stem)
-            service._join_budget.remaining("member-announce")
-            service._announce_tailnet(link_tailnet_id(parsed))
+            service._attach_tailnet(
+                parsed,
+                resuming=attempt.resuming,
+                on_redeemed=lambda: service._join_tokens.consume(attempt.path.stem),
+                before_announce=lambda: service._join_budget.remaining("member-announce"),
+            )
             executed: list[dict[str, Any]] = []
             for step in steps:
                 service._join_budget.remaining(step.kind)

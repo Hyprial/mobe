@@ -87,6 +87,7 @@ DECLARED_CORE_FACES = frozenset({
     "mobe.core.domain.cells.kinds.org.network.request.operations",
     "mobe.core.engine.port",
     "mobe.core.edge.adapters.storage.bundle_stream.interface",
+    "mobe.core.edge.services.forwarding.membership",
     "mobe.core.edge.services.orgfs_web.web",
     "mobe.core.edge.services.orgfs_web.webserver.interface",
 })

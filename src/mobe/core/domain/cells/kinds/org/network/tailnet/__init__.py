@@ -8,9 +8,14 @@ from __future__ import annotations
 
 import uuid
 
+from mobe.core.edge.services.forwarding.membership import (
+    RemovalJournal,
+    attach,
+    resolve,
+    revoke,
+)
 from mobe.core.edge.services.forwarding.membership.migration import initialize_once
 from mobe.core.edge.services.forwarding.membership.projection import candidates
-from mobe.core.edge.services.forwarding.membership.removal import RemovalJournal
 from mobe.core.edge.services.forwarding.membership.settings import tailnet_settings
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.identity import directory_owner_principal
@@ -113,13 +118,76 @@ class TailnetLifecycle:
             }]
         return members
 
+    def _resolve_membership_target(self, org, *, space_id=None):
+        from ..create.sub_org import effective_tailnet_id, sub_org_binding
+        resolved_space_id = space_id if space_id is not None else self._require_space(org).space_id
+        parent_org, _ = sub_org_binding(self._fs, self._home, org, space_id=resolved_space_id)
+        tailnet_id = effective_tailnet_id(self._fs, self._home, org, space_id=resolved_space_id)
+        return resolve(org, space_id=resolved_space_id, parent_org=parent_org, tailnet_id=tailnet_id)
+
+    @staticmethod
+    def _resolve_join_target(parsed):
+        from ..create.sub_org import link_tailnet_id
+        return resolve(space_id=link_tailnet_id(parsed), kind='root')
+
     def _redeem_tailnet(self, parsed):
-        from mobe.core.edge.services.forwarding.membership.migration import redeem_once
         from ..service import OrgNetworkError
+        target = self._resolve_join_target(parsed)
         try:
-            redeem_once(self._home, parsed.tailnet, self._tailnet_raw_call)
+            return attach(
+                target,
+                invite=parsed.tailnet,
+                home=self._home,
+                rpc=self._tailnet_raw_call,
+            )
         except ForwardingSidecarError as error:
             raise OrgNetworkError(error.code, str(error), error.details) from error
+
+    def _attach_tailnet(self, parsed, *, resuming=False, on_redeemed=None, before_announce=None):
+        from ..service import OrgNetworkError
+        target = self._resolve_join_target(parsed)
+
+        def _do_announce(tailnet_id):
+            if before_announce is not None:
+                before_announce()
+            return self._announce_tailnet(tailnet_id)
+
+        try:
+            return attach(
+                target,
+                invite=parsed.tailnet,
+                home=self._home,
+                rpc=self._tailnet_raw_call,
+                resuming=resuming,
+                on_redeemed=on_redeemed,
+                announce=_do_announce,
+            )
+        except ForwardingSidecarError as error:
+            raise OrgNetworkError(error.code, str(error), error.details) from error
+
+    def _connect_tailnet_peers(self, target, *, peers_reader=None):
+        from ..service import OrgNetworkError
+        reader = peers_reader if peers_reader is not None else self._tailnet_candidates
+        try:
+            return attach(
+                target,
+                invite=None,
+                resuming=True,
+                peers=reader,
+                map_peer=lambda peer, address: self._require_map_peer()(peer, address),
+                redial=self._request_redial,
+            )
+        except ForwardingSidecarError as error:
+            raise OrgNetworkError(error.code, str(error), error.details) from error
+
+    def _connect_join_peers(self, link):
+        return self._connect_tailnet_peers(self._resolve_join_target(link))
+
+    def _connect_org_peers(self, org):
+        from ..create.sub_org import effective_tailnet_id
+        space_id = self._require_space(org).space_id
+        tailnet_id = effective_tailnet_id(self._fs, self._home, org, space_id=space_id)
+        return self._connect_tailnet_peers(resolve(space_id=tailnet_id, kind='root'))
 
     def _announce_tailnet(self, tailnet_id):
         return self._tailnet_call('member-announce', {
@@ -146,6 +214,12 @@ class TailnetLifecycle:
         space = self._require_space(org)
         parent_org, _ = sub_org_binding(self._fs, self._home, org, space_id=space.space_id)
         tailnet_id = effective_tailnet_id(self._fs, self._home, org, space_id=space.space_id)
+        if parent_org is not None and tailnet_id == space.space_id:
+            target = resolve(org, kind='sub', tailnet_id=tailnet_id)
+        else:
+            target = resolve(org, space_id=space.space_id, parent_org=parent_org, tailnet_id=tailnet_id)
+        assert target.tailnet_id is not None
+        tailnet_id = target.tailnet_id
         journal = RemovalJournal(self._home, self._tailnet_raw_call,
                                  local_device=self._node_id, operator=self._owner)
         def upper():
@@ -160,13 +234,14 @@ class TailnetLifecycle:
                 for space_id in (space.space_id, acl.space_id)
             }
 
-        if parent_org is not None:
+        if not target.network_owned:
             self.require_roster_write_authority(org, space.space_id)
             if process_leave:
                 upper()
-                return {'operationId': uuid.uuid4().hex, 'tailnetId': tailnet_id,
+                receipt = revoke(target, (), operation_id=uuid.uuid4().hex)
+                return {'operationId': receipt.operation_id, 'tailnetId': tailnet_id,
                         'owner': user.removeprefix('user:'), 'deviceIds': [],
-                        'phase': 'complete', 'confirmed': True, 'tailnetUnchanged': True}
+                        'phase': 'complete', 'confirmed': True, 'tailnetUnchanged': receipt.tailnet_unchanged}
             return sub_org_removal(home=self._home, org=org, space_id=space.space_id,
                                    tailnet_id=tailnet_id, user=user, confirmed=confirmed,
                                    upper=upper, self_leave=False, operation_id=operation_id,
@@ -179,11 +254,12 @@ class TailnetLifecycle:
             project_devices(space.space_id, receipt)
 
         try:
-            return journal.remove(space.space_id, user, confirmed=confirmed, upper=upper,
+            return journal.remove(tailnet_id, user, confirmed=confirmed, upper=upper,
                                   reason='operator-removal',
                                   operation_id=operation_id, device_ids=device_ids,
                                   can_replay_upper=can_replay_upper, member_seat=member_seat,
-                                  project_devices=project if project_devices is not None else None)
+                                  project_devices=project if project_devices is not None else None,
+                                  target=target)
         except ForwardingSidecarError as error:
             from ..service import OrgNetworkError
             raise OrgNetworkError(error.code, str(error), error.details) from error

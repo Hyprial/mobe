@@ -50,8 +50,6 @@ from mobe.core.domain.cells.kinds.org.network.create import (
 )
 from mobe.core.domain.cells.kinds.org.network.create.sub_org import (
     create_meta_payload,
-    effective_tailnet_id,
-    link_tailnet_id,
     list_orgs_payload,
     resolve_sub_org_context,
     sub_org_binding,
@@ -712,10 +710,7 @@ class OrgNetworkService(TailnetLifecycle):
 
     def _execute_step(self, link: InviteLink, kind: str, *, attempt: JoinAttempt) -> str:
         if kind == "connect-inviter":
-            for peer, address in sorted(self._tailnet_candidates(link_tailnet_id(link)).items()):
-                self._require_map_peer()(peer, address)
-            if self._request_redial is not None:
-                self._request_redial()
+            self._connect_join_peers(link)
             return "tailnet redeemed; selected roster candidates mapped"
         if kind == "join-org":
             attempt.join_spaces()
@@ -728,12 +723,8 @@ class OrgNetworkService(TailnetLifecycle):
                 return f"skipped ({error.code}); publish_self will register it"
             return "registered this device in the org directory"
         if kind == "connect-members":
-            peers = self._directory_peers_of(link.org)
-            for peer, address in sorted(peers.items()):
-                self._require_map_peer()(peer, address)
-            if self._request_redial is not None:
-                self._request_redial()
-            return f"mapped {len(peers)} member device(s)"
+            receipt = self._connect_org_peers(link.org)
+            return f"mapped {len(receipt.mapped_peers)} member device(s)"
         raise OrgNetworkError(
             ipc_errors.INVALID_ARGUMENT, f"unknown bootstrap step {kind!r}"
         )
@@ -850,12 +841,6 @@ class OrgNetworkService(TailnetLifecycle):
             return False
         self._store.put_device(org, device)
         return True
-
-    def _directory_peers_of(self, org: str) -> dict[str, str]:
-        space_id = self._require_space(org).space_id
-        return self._tailnet_candidates(
-            effective_tailnet_id(self._fs, self._home, org, space_id=space_id)
-        )
 
     def _add_directory_peer(
         self,

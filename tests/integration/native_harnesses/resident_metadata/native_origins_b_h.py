@@ -486,6 +486,8 @@ NATIVE_ORIGINS_PART = {
     "core/edge/services/forwarding/mailbox/__init__.py": ("resident", ("new-module: org mailbox forwarding interface",)),
     "core/edge/services/forwarding/mailbox/adapter.py": ("resident", ("new-module: org mailbox sidecar request adapter",)),
     "core/edge/services/forwarding/mailbox/wire.py": ("resident", ("new-module: org mailbox sidecar wire validation",)),
+    "core/edge/services/forwarding/membership/impl/__init__.py": ("resident", ("new-module: internal network membership implementation package (slice 2)",)),
+    "core/edge/services/forwarding/membership/impl/network.py": ("resident", ("new-module: internal root-scoped resolve/attach/detach/revoke surface (slice 2)",)),
     "core/edge/adapters/harness/python_worker/binding.py": ("resident", ("new-module: validate the packaged Jev worker gateway binding",)),
     "core/edge/api/request_catalog/daemon/declared.py": ("resident", ("new-module: declared-only handler binding for GUI rework methods (contract slice C)",)),
     "core/edge/api/request_catalog/conversations/recap/__init__.py": ("resident", ("new-module: declared-only conversation recap request specs (GUI rework)",)),

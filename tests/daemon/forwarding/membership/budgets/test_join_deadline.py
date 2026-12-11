@@ -141,7 +141,17 @@ def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch, t
     clock = [0.0]
     calls = []
     monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
-    parsed = SimpleNamespace(space_id="directory", acl_space_id="acl", workflow_yaml="", parent_org=None)
+    parsed = SimpleNamespace(
+        space_id="directory",
+        acl_space_id="acl",
+        workflow_yaml="",
+        parent_org=None,
+        tailnet={
+            "inviteId": "inv-deadline",
+            "tailnetId": "directory",
+            "authority": {"deviceId": "authority-1"},
+        },
+    )
     monkeypatch.setattr(module, "decode_invite", lambda link: parsed)
 
     def never_answers(space, *, timeout):
@@ -149,12 +159,23 @@ def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch, t
         clock[0] += timeout
         raise OrgFsError("unavailable", {"leg": "join-orgfs", "budgetSeconds": timeout})
 
+    def slow_rpc(op, params):
+        if op == "membership-status":
+            return {"tailnets": []}
+        if op == "invite-redeem":
+            clock[0] = 100
+            return {}
+        if op == "member-announce":
+            return {}
+        raise AssertionError(f"unexpected op {op}")
+
     service = object.__new__(OrgNetworkService)
     steps = (SimpleNamespace(kind="join-org"), SimpleNamespace(kind="register-device"))
+    service._home = tmp_path
     service._join_tokens = module.JoinTokenLedger()
     service._validate_join = lambda _parsed: (steps, None)
-    service._redeem_tailnet = lambda parsed: clock.__setitem__(0, 100)
-    service._announce_tailnet = lambda space: None
+    service._membership_request = slow_rpc
+    service._read_own_address = lambda: "100.64.0.1:41641"
     service._join_timeout_seconds = 30
     service._fs = SimpleNamespace(join=never_answers)
     with pytest.raises(OrgNetworkError) as caught:
