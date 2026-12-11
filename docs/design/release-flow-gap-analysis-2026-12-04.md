@@ -8,10 +8,11 @@
 
 已完成（以 `dev` 为准）：第 4 节缺口 1–4（`release-tag.yml`、`wheel-release.yml` 五平台矩阵、`pypi-publish.yml` 的 `target: release`、`release-install-scripts.yml`）；缺口 6（stable 无 `+g`）；缺口 7（PyPI 安装识别并提示 `uv tool upgrade mobe`）；`internal` 轨道由 `internal-track.yml` / `internal-publish.yml` 推进；凭据 E2E 以 `e2e-lark-credentialed.yml` 运行；桌面包由 `package-clients.yml` 构建；发布规则文档已改为 GitHub 主线。
 
+2026-12-11 补齐：Forgejo 遗留已清完。`scripts/ci/github_publish.py` 与其四个策略模块按 D9 删除，`scripts/verify/` 的 5 个 Forgejo 仪器按 KP-191 裁定随 Forgejo 一并删除（原字节均由 git 历史保留，不留归档副本）；`docs/guides/wheel-distribution.md` 的 Forgejo 表述改为历史语气；`src/` 中 forgejo 字样逐个分类，两处指向退役写入端的 docstring 已同步，其余为 agent 工具配置，不动。
+
 仍未完成：
 - `nightly` 轨道没有自动推进工作流（`release-nightly-promote.yml` 未建），由维护者在证据齐全后运行 `scripts/ci/release_tracks.py --nightly <SHA>`。
 - `e2e-macos-isolated.yml` / `e2e-macos-credentialed.yml` 未迁入；macOS 上的隔离与凭据 E2E 目前在本地运行。
-- Forgejo 遗留未清完：`scripts/ci/github_publish.py`（按 D9 已退役）仍在仓库；`scripts/verify/` 中 5 个仪器的默认仓库仍指向已归档的 Forgejo 仓库（KP-191）；`docs/guides/wheel-distribution.md` 仍有 1 处 Forgejo 表述；`src/` 中出现 forgejo 字样的文件需逐个区分是遗留常量还是 agent 工具配置。
 - 桌面包的 Developer ID 签名与公证尚未接入正式发布。
 
 相关设计与规则：[发布规则](../guides/release-rules.md)、

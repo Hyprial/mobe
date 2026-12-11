@@ -1723,27 +1723,6 @@
         "count": 1
       }
     },
-    "scripts/ci/github_publish.py": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history",
-          "github_org"
-        ],
-        "count": 4
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 2
-      },
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
-      }
-    },
     "scripts/ops/README.md": {
       "hyprial": {
         "categories": [
@@ -1781,94 +1760,10 @@
         "count": 2
       }
     },
-    "scripts/verify/README.md": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
     "scripts/verify/devcheck.sh": {
       "Hyprial": {
         "categories": [
           "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "scripts/verify/intggate.sh": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
-    "scripts/verify/onbranch.sh": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
-    "scripts/verify/postmerge.sh": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
-    "scripts/verify/premerge.sh": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
-    "scripts/verify/tagaccept.sh": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
         ],
         "count": 1
       }
