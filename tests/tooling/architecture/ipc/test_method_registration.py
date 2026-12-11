@@ -44,6 +44,15 @@ class MethodRegistrationTests(unittest.TestCase):
                 return None
             """,
         )
+        self.http_regex = 're.compile(r"^[a-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$")'
+        self.http_app = self.write(
+            GATE.HTTP_APP,
+            f"import re\n_METHOD_PATH = {self.http_regex}\n",
+        )
+        self.http_projection = self.write(
+            next(path for path in GATE.HTTP_NAME_PATTERNS if path != GATE.HTTP_APP),
+            f"import re\n_METHOD_NAME = {self.http_regex}\n",
+        )
         self.baseline = self.root / GATE.BASELINE_RELATIVE_PATH
 
     def write(self, path, source):
@@ -100,9 +109,9 @@ class MethodRegistrationTests(unittest.TestCase):
         self.assertFalse(GATE._reviewed_registry_subscript(f"{old_root}/request_catalog/registry.py", lookup))
 
     def test_moved_http_validators_are_not_ipc_dispatch_but_nearby_routes_are(self):
-        app = "src/mobe/core/edge/api/request_http/app.py"
-        projection = "src/mobe/core/edge/api/http_contract/projection.py"
-        regex = 're.compile(r"^[a-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$")'
+        app = GATE.HTTP_APP
+        projection = next(path for path in GATE.HTTP_NAME_PATTERNS if path != app)
+        regex = self.http_regex
         http = f"""\
         import re
         _METHOD_PATH = {regex}
@@ -140,6 +149,27 @@ class MethodRegistrationTests(unittest.TestCase):
         self.assertIn(f"unresolved-method-comparison:{app}", GATE.collect(self.root)["unsupported"])
         self.write(app, http.replace(regex, "load_methods()"))
         self.assertIn(f"unresolved-method-table:{app}", GATE.collect(self.root)["unsupported"])
+
+    def test_missing_http_validator_files_fail_instead_of_silently_skipping(self):
+        projection = next(path for path in GATE.HTTP_NAME_PATTERNS if path != GATE.HTTP_APP)
+        self.http_app.unlink()
+        self.http_projection.unlink()
+        self.write(
+            "src/mobe/core/edge/api/request_http/app.py",
+            "def handle(method):\n    if method == 'probe.http':\n        return None\n",
+        )
+        self.baseline.parent.mkdir(parents=True, exist_ok=True)
+        self.baseline.write_text(json.dumps({"version": 1, "methods": [], "prefixes": []}))
+
+        report = GATE.check(self.root, self.baseline)
+
+        self.assertEqual(report["status"], "FAIL", report)
+        self.assertIn(f"missing-http-validator:{GATE.HTTP_APP}", {
+            row.get("form") for row in report["violations"]
+        })
+        self.assertIn(f"missing-http-validator:{projection}", {
+            row.get("form") for row in report["violations"]
+        })
 
     def test_old_router_cannot_stand_in_for_missing_core_router(self):
         self.router.unlink()

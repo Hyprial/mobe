@@ -6,11 +6,14 @@ A declared ``MethodSpec`` may be added without touching the legacy dispatch
 branch is also rejected: it is a shadow route outside the declaration catalog.
 A NEW literal method branch elsewhere is different: it is reachable outside
 the declaration catalog.  This gate scans
-the core implementation for method comparisons, membership tests, prefix
+the core implementation and the GUI request entry (``request_http`` and
+``http_contract`` live in ``src/mobe/gui/request`` since 2026-12-11) for
+method comparisons, membership tests, prefix
 matchers and ``*_METHODS`` tables, resolves imported/local string constants
 (including literal concatenation), freezes the pre-registry set, and fails when
 dispatch grows a name that is neither frozen nor declared.  The ledger may only
-shrink as C migrates methods.
+shrink as C migrates methods.  A missing HTTP validator file is a violation:
+silently skipping it would let the HTTP checks disappear when the path moves.
 """
 
 from __future__ import annotations
@@ -28,13 +31,15 @@ from typing import Any
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 DISPATCH_ROOT = "src/mobe/core"
+HTTP_ROOT = "src/mobe/gui/request"
 ROUTER = f"{DISPATCH_ROOT}/edge/api/ipc/router.py"
 REGISTRY_FILE = f"{DISPATCH_ROOT}/edge/api/request_catalog/registry.py"
-HTTP_APP = f"{DISPATCH_ROOT}/edge/api/request_http/app.py"
+HTTP_APP = f"{HTTP_ROOT}/request_http/app.py"
 HTTP_NAME_PATTERNS = {
     HTTP_APP: "_METHOD_PATH",
-    f"{DISPATCH_ROOT}/edge/api/http_contract/projection.py": "_METHOD_NAME",
+    f"{HTTP_ROOT}/http_contract/projection.py": "_METHOD_NAME",
 }
+SCAN_ROOTS = (DISPATCH_ROOT, HTTP_ROOT)
 BASELINE_RELATIVE_PATH = "scripts/ci/legacy-method-baseline.json"
 BASELINE_VERSION = 1
 METHOD_NAME = re.compile(r"^[a-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$")
@@ -504,8 +509,15 @@ def collect(root: Path) -> dict[str, Any]:
     unsupported: set[str] = set()
     if not (root / ROUTER).is_file():
         unsupported.add(f"missing-router:{ROUTER}")
+    for http_file in HTTP_NAME_PATTERNS:
+        if not (root / http_file).is_file():
+            unsupported.add(f"missing-http-validator:{http_file}")
     shadows: list[dict[str, str]] = []
-    for path in sorted((root / DISPATCH_ROOT).rglob("*.py")):
+    for path in sorted(
+        candidate
+        for scan_root in SCAN_ROOTS
+        for candidate in (root / scan_root).rglob("*.py")
+    ):
         relative = path.relative_to(root).as_posix()
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)

@@ -253,7 +253,7 @@ def test_production_listener_is_uvicorn_with_a_fastapi_app(tmp_path: Path) -> No
 
 def test_http_framework_is_not_imported_by_the_module_entry() -> None:
     code = (
-        "import sys, mobe.core.edge.api.request_http; "
+        "import sys, mobe.gui.request.request_http; "
         "print(int('fastapi' in sys.modules), int('uvicorn' in sys.modules))"
     )
     result = subprocess.run(

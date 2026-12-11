@@ -59,8 +59,6 @@ WIDENED_ROOTS = (
     "core/domain/cells/authorization",
     "core/domain/cells/kinds/user/user_key",
     "gui",
-    "core/edge/api/request_http",
-    "core/edge/api/http_contract",
     "core/app/daemon_wiring",
     "cli/commands/daemon",
     "cli/commands/message",

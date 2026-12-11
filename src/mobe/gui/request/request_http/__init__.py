@@ -11,7 +11,11 @@
 #   boundary-gui-host line).
 # - The `bootstrap.gui` names are not on this face: a module-level import here would
 #   load `bootstrap.gui` with every import of the package. The GUI host imports them
-#   from `bootstrap.gui` directly until `request_http` moves into `gui/` (step C).
+#   from `bootstrap.gui` directly.
+# - 2026-12-11: this package and `http_contract` moved from `mobe.core.edge.api` to
+#   `mobe.gui.request` (owner ruling 2026-12-03 on Q2: into `gui/`, no M1
+#   exception). The GUI host now imports `bootstrap.gui` inside the `gui` domain, so
+#   the boundary gate no longer asks for those names on a public face.
 """Local HTTP request entry: one explicit config, one daemon, safe unary reads."""
 
 from __future__ import annotations

@@ -23,7 +23,7 @@ CHILD_MODULES = (
         "kernel/impl/ipc/gui_host.py", {"daemon_request_once"}, id="gui_host.py"
     ),
     pytest.param(
-        "core/edge/api/request_http/bootstrap/gui.py", {"GuiRuntimeHost"}, id="gui.py"
+        "gui/request/request_http/bootstrap/gui.py", {"GuiRuntimeHost"}, id="gui.py"
     ),
     pytest.param(
         "gui/host/local/__init__.py", {"open_gui_host", "RequestHttpServer"}, id="local"
