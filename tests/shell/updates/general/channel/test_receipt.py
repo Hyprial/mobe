@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 import mobe.core.app.updates as updates
+from mobe.cli.commands.common import pending_restart
 
 ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "install.sh").is_file())
 
@@ -57,6 +59,35 @@ def test_a_valid_receipt_is_read_with_a_lowercase_digest(tmp_path: Path) -> None
     assert receipt.track == "nightly"
     assert receipt.wheel_sha256 == "ab" * 32
     assert receipt.installed_version == "0.5.5.6+g940c665"
+    assert receipt.tool_dir is None
+
+
+def test_an_absolute_tool_dir_is_read_from_the_receipt(tmp_path: Path) -> None:
+    tool_dir = tmp_path / "uv" / "tools"
+    _write(tmp_path, {"schema": 1, "install": _install(tool_dir=str(tool_dir))})
+    receipt = updates.read_install_receipt(_env(tmp_path))
+    assert receipt is not None
+    assert receipt.tool_dir == str(tool_dir)
+
+
+@pytest.mark.parametrize("tool_dir", ["relative/tools", "", None, 17])
+def test_a_malformed_tool_dir_invalidates_the_receipt(tmp_path: Path, tool_dir: Any) -> None:
+    _write(tmp_path, {"schema": 1, "install": _install(tool_dir=tool_dir)})
+    assert updates.read_install_receipt(_env(tmp_path)) is None
+
+
+@pytest.mark.parametrize("tool_dir", ["relative/tools", "", 17])
+def test_the_writer_rejects_a_malformed_tool_dir(tmp_path: Path, tool_dir: Any) -> None:
+    with pytest.raises(ValueError, match="tool_dir.*absolute"):
+        updates.write_install_receipt(
+            track="stable",
+            wheel_asset_name="mobe-0.5.5.7-py3-none-win_amd64.whl",
+            wheel_sha256="CD" * 32,
+            installed_version="0.5.5.7",
+            tool_dir=tool_dir,
+            environ=_env(tmp_path),
+        )
+    assert not updates.receipt_path(_env(tmp_path)).exists()
 
 
 @pytest.mark.parametrize(
@@ -69,6 +100,7 @@ def test_a_valid_receipt_is_read_with_a_lowercase_digest(tmp_path: Path) -> None
         {"schema": 1, "install": _install(track="beta")},
         {"schema": 1, "install": _install(wheel_sha256="")},
         {"schema": 1, "install": _install(installed_version=None)},
+        {"schema": 1, "install": _install(tool_dir="/uv/tools", wheel_asset_name="")},
         {"schema": 1},
     ),
 )
@@ -92,6 +124,7 @@ def test_the_upgrade_receipt_has_exactly_the_install_sh_schema(tmp_path: Path) -
         wheel_asset_name="mobe-0.5.5.7-py3-none-win_amd64.whl",
         wheel_sha256="CD" * 32,
         installed_version="0.5.5.7",
+        tool_dir=str(tmp_path / "uv" / "tools"),
         environ=_env(tmp_path),
     )
     path = updates.receipt_path(_env(tmp_path))
@@ -99,14 +132,18 @@ def test_the_upgrade_receipt_has_exactly_the_install_sh_schema(tmp_path: Path) -
     assert ["schema", "install", *written["install"]] == installer_keys
     assert written["install"]["wheel_sha256"] == "cd" * 32
     assert written["install"]["method"] == "wheel"
+    parsed = updates.read_install_receipt(_env(tmp_path))
+    assert parsed is not None
+    assert parsed.tool_dir == str(tmp_path / "uv" / "tools")
     assert [item.name for item in path.parent.iterdir()] == ["install.json"]
 
 
 def test_changing_the_track_rewrites_only_the_track(tmp_path: Path) -> None:
-    original = _install()
+    original = _install(tool_dir=str(tmp_path / "uv" / "tools"))
     _write(tmp_path, {"schema": 1, "install": original, "extra": {"kept": True}})
     updated = updates.write_receipt_track("stable", _env(tmp_path))
     assert updated.track == "stable"
+    assert updated.tool_dir == original["tool_dir"]
     written = json.loads(updates.receipt_path(_env(tmp_path)).read_text(encoding="utf-8"))
     assert written["install"] == {**original, "track": "stable"}
     assert written["extra"] == {"kept": True}
@@ -119,3 +156,44 @@ def test_changing_the_track_needs_a_receipt_and_a_known_track(tmp_path: Path) ->
     with pytest.raises(ValueError, match="updateTrack must be one of"):
         updates.write_receipt_track("beta", _env(tmp_path))
     assert updates.read_install_receipt(_env(tmp_path)).track == "nightly"  # type: ignore[union-attr]
+
+
+def test_successful_upgrade_rewrites_the_guarded_tool_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool_dir = tmp_path / "uv" / "tools"
+    wheel = SimpleNamespace(
+        track="stable",
+        name="mobe-0.5.5.7-py3-none-manylinux_2_17_x86_64.whl",
+        sha256="EF" * 32,
+        version="0.5.5.7",
+    )
+    monkeypatch.setattr(pending_restart, "get_services", lambda: SimpleNamespace(CliError=RuntimeError))
+    monkeypatch.setattr(pending_restart.sys, "prefix", str(tool_dir / "mobe"))
+    monkeypatch.setenv("UV_TOOL_DIR", str(tmp_path / "unrelated-tools"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+
+    def fake_download(_wheel: Any, directory: Path) -> Path:
+        path = directory / wheel.name
+        path.write_bytes(b"verified fake wheel")
+        return path
+
+    monkeypatch.setattr(updates, "download_wheel", fake_download)
+    monkeypatch.setattr(
+        pending_restart.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(updates, "read_installation", lambda: SimpleNamespace(version=wheel.version))
+
+    completed, installed = pending_restart._install_channel_wheel(
+        uv="uv", wheel=wheel, resolved={"track": wheel.track}
+    )
+
+    assert completed.returncode == 0
+    assert installed.version == wheel.version
+    install = json.loads(updates.receipt_path().read_text(encoding="utf-8"))["install"]
+    assert install["tool_dir"] == str(tool_dir)
+    assert install["wheel_asset_name"] == wheel.name
+    assert install["wheel_sha256"] == "ef" * 32
+    assert install["installed_version"] == wheel.version

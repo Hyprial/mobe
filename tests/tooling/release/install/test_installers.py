@@ -52,11 +52,17 @@ def sandbox(tmp_path):
         "uv": ('printf "%s\\n" "$@" >> "$RECORD"; '
                'if [ "$1 $2" = "tool list" ]; then '
                'echo "mobe v${TEST_INSTALLED_VERSION:-0.0.1+gabcdef0}"; fi; '
+               'if [ "$1 $2" = "tool dir" ]; then '
+               'printf "%s\\n" "${TEST_TOOL_DIR:-$UV_TOOL_DIR}"; fi; '
                'exit "${UV_EXIT:-0}"'),
     }.items():
         path = bin_dir / name
         path.write_text(f"#!/bin/sh\n{body}\n", newline="\n")
         path.chmod(0o755)
+    tool_python = home / "tools/mobe/bin/python"
+    tool_python.parent.mkdir(parents=True)
+    tool_python.write_text("#!/bin/sh\n", newline="\n")
+    tool_python.chmod(0o755)
     yield web, env
     server.shutdown()
     server.server_close()
@@ -166,7 +172,11 @@ def test_verified_install_and_rerun(sandbox, system, arch, tag, track):
     assert args[:3] == ["tool", "install", "--force"]
     assert Path(args[3]).name == name
     assert args[4:6] == ["tool", "list"]
-    assert args[6:9] == args[:3]
+    assert args[6:8] == ["tool", "dir"]
+    assert args[8:11] == args[:3]
+    assert args[12:14] == ["tool", "list"]
+    assert args[14:16] == ["tool", "dir"]
+    assert len(args) == 16
     directory = Path(env["TMPDIR"])
     temporary_wheel = PurePosixPath(args[3]).relative_to(shell_root(directory))
     assert not (directory / temporary_wheel).exists(), "temporary wheel must be removed"
@@ -177,6 +187,46 @@ def test_verified_install_and_rerun(sandbox, system, arch, tag, track):
     assert receipt["install"]["digest_verification"] == "pass"
     assert receipt["install"]["method"] == "wheel"
     assert receipt["install"]["wheel_asset_name"] == name
+
+
+def test_verified_install_records_absolute_uv_tool_root(sandbox):
+    web, env = sandbox
+    name, line = wheel(web)
+    sums(web, line)
+    result = run(env)
+    assert result.returncode == 0, result.stderr
+    install = json.loads((Path(env["HOME"]) / ".config/mobe/install.json").read_text())["install"]
+    assert install["tool_dir"] == str(Path(env["UV_TOOL_DIR"]).resolve())
+    assert Path(install["tool_dir"], "mobe/bin/python").is_file()
+    assert install["selected_version"] == install["installed_version"] == "0.0.1+gabcdef0"
+    assert install["wheel_asset_name"] == name
+    assert install["wheel_sha256"] == line.split()[0]
+    assert install["digest_verification"] == "pass"
+
+
+@pytest.mark.parametrize("tool_dir", ["relative/tools", "/first/tools\n/second/tools"])
+def test_installer_rejects_malformed_uv_tool_dir(sandbox, tool_dir):
+    web, env = sandbox
+    _, line = wheel(web)
+    sums(web, line)
+    env["TEST_TOOL_DIR"] = tool_dir
+    result = run(env)
+    assert result.returncode != 0
+    assert "uv tool dir" in result.stderr
+    assert "absolute" in result.stderr
+    assert not (Path(env["HOME"]) / ".config/mobe/install.json").exists()
+
+
+def test_installer_requires_the_tool_environment_interpreter(sandbox):
+    web, env = sandbox
+    _, line = wheel(web)
+    sums(web, line)
+    Path(env["UV_TOOL_DIR"], "mobe/bin/python").unlink()
+    result = run(env)
+    assert result.returncode != 0
+    assert "tool interpreter" in result.stderr
+    assert "mobe/bin/python" in result.stderr
+    assert not (Path(env["HOME"]) / ".config/mobe/install.json").exists()
 
 
 def test_download_encodes_local_version_plus(sandbox):
