@@ -369,4 +369,4 @@ def test_macos_smoke_has_no_bundled_runtime_lookup_or_network_client() -> None:
         for alias in node.names
     }
     assert not {"http", "urllib", "requests", "httpx", "aiohttp", "socket"} & imports
-    assert not {"urlopen", "urlretrieve", "download", "fetch"} & attributes
+    assert not {"urlopen", "urlretrieve", "download", "fetch"} & set(attributes)
