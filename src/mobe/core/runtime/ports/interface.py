@@ -11,6 +11,13 @@ from .adapter_spec import (
     is_adapter_provider,
     split_legacy_launch_rows,
 )
+from .adapter_contracts import (
+    AgentIdentitySnapshot,
+    ClaimReceiptV1,
+    ManagementAuthorizationRefV1,
+    OrganizationAuthorizationLeaseV1,
+    OrgRef,
+)
 from .model_projection import binding_directory, execution_directory, write_settings
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from .platform.values import (
@@ -191,6 +198,11 @@ class ModelProviderPort(Protocol):
 
 
 __all__ = [
+    "AgentIdentitySnapshot",
+    "ClaimReceiptV1",
+    "ManagementAuthorizationRefV1",
+    "OrganizationAuthorizationLeaseV1",
+    "OrgRef",
     "ADAPTER_PROVIDERS",
     "DEFAULT_ADAPTER_PROVIDER",
     "AdapterSpec",

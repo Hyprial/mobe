@@ -360,7 +360,7 @@
       "covers": [
         "src/mobe/core/edge/adapters/platform/lark/**",
         "src/mobe/core/app/onboarding/**",
-        "src/mobe/core/domain/cells/adapter_contracts/**",
+        "src/mobe/core/runtime/ports/adapter_contracts/**",
         "src/mobe/cli/commands/adapter/**",
         "contract/lark-authorization/**"
       ]
