@@ -167,6 +167,9 @@ jobs:
             echo "== ${gate}"
             uv run --no-project --python "${PYTHON_VERSION}" python "scripts/ci/${gate}.py"
           done
+      - name: Third-party notices match the lockfiles
+        run: |
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_third_party_notices.py
       - name: Actor turn waits (${{ github.sha }})
         run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/actor_turn_waits.py ast
       - name: Old product names outside the whitelist

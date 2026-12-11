@@ -197,6 +197,12 @@ jobs:
         run: |
           uv run --no-project --python 3.12 python scripts/ci/verify_tailcat_wheels.py "$RUNNER_TEMP/wheels"
           uv run --no-project --python 3.12 python scripts/ci/wheel_release_run.py make-manifest "$RUNNER_TEMP/wheels"
+      - name: Check third-party notices ship inside every wheel
+        run: |
+          set -euo pipefail
+          for wheel in "$RUNNER_TEMP"/wheels/*.whl; do
+            uv run --no-project --python 3.12 python scripts/verify/verify_third_party_notices.py --wheel "${wheel}"
+          done
       - id: bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

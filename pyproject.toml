@@ -14,6 +14,16 @@ name = "mobe"
 dynamic = ["version"]
 description = "mobe: decentralized agent communication"
 license = "Apache-2.0"
+# Gap 5 (2026-12-11): the generated third-party notice bundle ships inside
+# dist-info/licenses.  Hatchling's glob does not recurse with "**", so the
+# generated tree keeps a fixed third-party/<ecosystem>/<component>/<file>
+# depth and this pattern names it exactly; check_third_party_notices.py
+# rejects any deeper file instead of letting it miss the wheel.
+license-files = [
+    "LICENSE",
+    "packaging/legal/wheel/third-party-notices.md",
+    "packaging/legal/wheel/third-party/*/*/*",
+]
 requires-python = ">=3.12"
 dependencies = [
     "cryptography",
