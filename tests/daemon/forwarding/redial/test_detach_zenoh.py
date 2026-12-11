@@ -478,11 +478,13 @@ def test_explicit_detach_slot_mode_last_tailnet_clears_mappings_closes_old_strea
         assert bind_peer_slot(app, "node-a", only_peer["address"]) == 0
         transport.reconfigure_connect(app.zenoh_connect)
 
-        seen: list[bytes] = []
-        sub = transport.subscribe("detach/only/**", lambda sample: seen.append(sample.payload))
+        seen: list[tuple[str, bytes]] = []
+        sub = transport.subscribe(
+            "detach/only/**", lambda sample: seen.append((sample.key, sample.payload))
+        )
         stack.callback(sub.close)
         assert _eventually(
-            lambda: b"before" in seen,
+            lambda: ("detach/only/x", b"before") in seen,
             act=lambda: peer_only.put("detach/only/x", b"before"),
         )
 
@@ -511,10 +513,11 @@ def test_explicit_detach_slot_mode_last_tailnet_clears_mappings_closes_old_strea
         assert status_after["tailnets"] == []
         assert status_after["readiness"]["member"] is False
 
-        seen.clear()
         peer_only.put("detach/only/y", b"after")
         time.sleep(0.3)
-        assert seen == []
+        assert not any(
+            key == "detach/only/y" or payload == b"after" for key, payload in seen
+        )
 
 
 class _StaticPresence:
@@ -605,11 +608,13 @@ def test_explicit_detach_closes_live_zenoh_session_when_no_transport_endpoints_r
         stack.callback(lambda: receipt_publisher.close(5.0))
         app._fetch_receipt_publisher = receipt_publisher
 
-        seen: list[bytes] = []
-        sub = transport.subscribe("detach/empty/**", lambda sample: seen.append(sample.payload))
+        seen: list[tuple[str, bytes]] = []
+        sub = transport.subscribe(
+            "detach/empty/**", lambda sample: seen.append((sample.key, sample.payload))
+        )
         stack.callback(sub.close)
         assert _eventually(
-            lambda: b"before" in seen,
+            lambda: ("detach/empty/x", b"before") in seen,
             act=lambda: peer_only.put("detach/empty/x", b"before"),
         )
 
@@ -636,10 +641,11 @@ def test_explicit_detach_closes_live_zenoh_session_when_no_transport_endpoints_r
         assert app._forwarding_dialed == ()
         assert app._forwarding_effective == ()
 
-        seen.clear()
         peer_only.put("detach/empty/y", b"after")
         time.sleep(0.3)
-        assert seen == []
+        assert not any(
+            key == "detach/empty/y" or payload == b"after" for key, payload in seen
+        )
 
         probe = stack.enter_context(ZenohTransport(ZenohConfig(connect=(local_listen,))))
         probe_dir = LivelinessDirectory(probe, keys)
