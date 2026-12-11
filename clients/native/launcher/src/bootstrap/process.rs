@@ -27,6 +27,7 @@ use super::{
 use crate::child::{spawn_captured, CaptureEvent, ChildProcess, StopBudget};
 use crate::command::{LaunchCommand, INSTALLED_PREFIX};
 use crate::home::{ensure_app_home, EnvChange};
+use crate::BootstrapChildSlot;
 use std::ffi::OsString;
 use std::fmt::{Display, Formatter};
 #[cfg(unix)]
@@ -75,8 +76,37 @@ pub struct ChildProcessRunner;
 
 impl ProcessRunner for ChildProcessRunner {
     fn run(&self, request: &ProcessRequest) -> Result<ProcessOutput, ProcessError> {
-        let (child, events) =
-            spawn_captured(&request.command, &request.args).map_err(|_| ProcessError::Io)?;
+        self.run_inner(request, None)
+    }
+}
+
+impl ChildProcessRunner {
+    pub(crate) fn run_supervised(
+        &self,
+        request: &ProcessRequest,
+        slot: &BootstrapChildSlot,
+    ) -> Result<ProcessOutput, ProcessError> {
+        self.run_inner(request, Some(slot))
+    }
+
+    fn run_inner(
+        &self,
+        request: &ProcessRequest,
+        slot: Option<&BootstrapChildSlot>,
+    ) -> Result<ProcessOutput, ProcessError> {
+        let (child, events, _registration) = match slot {
+            Some(slot) => {
+                let (child, events, registration) = slot
+                    .spawn_captured(&request.command, &request.args)
+                    .map_err(|_| ProcessError::Io)?;
+                (child, events, Some(registration))
+            }
+            None => {
+                let (child, events) = spawn_captured(&request.command, &request.args)
+                    .map_err(|_| ProcessError::Io)?;
+                (child, events, None)
+            }
+        };
         if let Some(mut stdin) = child.take_stdin() {
             let bytes = request.stdin.clone();
             let sender = events.sender();

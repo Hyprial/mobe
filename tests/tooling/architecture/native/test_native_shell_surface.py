@@ -295,6 +295,20 @@ def test_macos_launcher_has_no_bundled_runtime_or_path_python_fallback() -> None
     assert "prepare_gui" in macos_command
 
 
+def test_macos_quit_uses_the_supervised_bootstrap_runner() -> None:
+    main = (SRC_TAURI / "src/main.rs").read_text()
+    macos_command = main.split('#[cfg(target_os = "macos")]\n    let command = {', 1)[1].split(
+        '#[cfg(not(target_os = "macos"))]', 1
+    )[0]
+    stop_child = main.split("fn stop_child(shell: &Shell) {", 1)[1].split("\n}", 1)[0]
+
+    assert "bootstrap: BootstrapChildSlot" in main
+    assert "SupervisedChildProcessRunner::new(shell.bootstrap.clone())" in macos_command
+    assert "prepare_gui(&config, &bootstrap_runner)" in macos_command
+    assert "prepare_gui(&config, &ChildProcessRunner)" not in macos_command
+    assert "shell.bootstrap.stop()" in stop_child
+
+
 def test_non_macos_launcher_restores_the_bundled_runtime_overlay() -> None:
     command = (LAUNCHER / "src/command.rs").read_text().partition("#[cfg(test)]")[0]
     main = (SRC_TAURI / "src/main.rs").read_text()

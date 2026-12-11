@@ -25,9 +25,10 @@
 //!   other new windows are denied. No IPC command, no capability, no plugin
 //!   configuration; `withGlobalTauri` is false.
 //! - Quit or last window closed: exit is prevented once, the planned stop
-//!   (close stdin, 8 s, SIGTERM to the group, 7 s, SIGKILL) runs on a separate
-//!   thread, then the app exits. `RunEvent::Exit` without that stop (an exit
-//!   path that skipped `ExitRequested`) runs the same stop synchronously.
+//!   (close stdin, 8 s, SIGTERM to the group, 7 s, SIGKILL) covers both an active
+//!   macOS bootstrap child and the GUI child on a separate thread, then the app
+//!   exits. `RunEvent::Exit` without that stop (an exit path that skipped
+//!   `ExitRequested`) runs the same stop synchronously.
 //! - SIGTERM or SIGKILL of the shell itself is not handled: the child sees EOF
 //!   on its stdin pipe and stops by `--stdin-stop`.
 //! - Windows WebView2 serves Tauri bundled assets on `http://tauri.localhost/`
@@ -40,7 +41,9 @@ use mobe_shell_launcher::{
     status_page_url, ChildProcess, StopBudget, STARTUP_TIMEOUT,
 };
 #[cfg(all(not(mobile), target_os = "macos"))]
-use mobe_shell_launcher::{prepare_gui, BootstrapConfig, BootstrapError, ChildProcessRunner};
+use mobe_shell_launcher::{
+    prepare_gui, BootstrapChildSlot, BootstrapConfig, BootstrapError, SupervisedChildProcessRunner,
+};
 #[cfg(all(not(mobile), not(target_os = "macos")))]
 use mobe_shell_launcher::{resolve_bundled_command, LauncherError};
 #[cfg(not(mobile))]
@@ -65,6 +68,8 @@ const WINDOW: &str = "main";
 #[derive(Default)]
 struct Shell {
     child: Mutex<Option<ChildProcess>>,
+    #[cfg(target_os = "macos")]
+    bootstrap: BootstrapChildSlot,
     origin: Mutex<Option<Url>>,
     stopping: AtomicBool,
     stopped: AtomicBool,
@@ -164,7 +169,8 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
                 "installing"
             },
         );
-        let command = match prepare_gui(&config, &ChildProcessRunner) {
+        let bootstrap_runner = SupervisedChildProcessRunner::new(shell.bootstrap.clone());
+        let command = match prepare_gui(&config, &bootstrap_runner) {
             Ok(command) => command.with_environment(changes.clone()),
             Err(error) => return show_error(&app, bootstrap_error_code(&error)),
         };
@@ -250,6 +256,8 @@ fn bootstrap_error_code(error: &BootstrapError) -> &'static str {
 #[cfg(not(mobile))]
 fn stop_child(shell: &Shell) {
     shell.stopping.store(true, Ordering::SeqCst);
+    #[cfg(target_os = "macos")]
+    shell.bootstrap.stop();
     let process = lock(&shell.child).clone();
     if let Some(process) = process {
         let _ = process.stop();

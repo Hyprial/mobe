@@ -12,9 +12,10 @@
 //! - Unix process behavior is measured here. Windows remains unmeasured.
 
 use mobe_shell_launcher::{
-    app_environment, apply_environment, ensure_app_home, prepare_gui, BootstrapConfig,
-    BootstrapError, BootstrapRepair, ChildProcessRunner, EnvChange, LaunchCommand, ProcessError,
-    ProcessOutput, ProcessRequest, ProcessRunner, StopBudget, CLI_ARGS, INSTALLED_PREFIX,
+    app_environment, apply_environment, ensure_app_home, prepare_gui, BootstrapChildSlot,
+    BootstrapConfig, BootstrapError, BootstrapRepair, ChildProcessRunner, EnvChange, LaunchCommand,
+    ProcessError, ProcessOutput, ProcessRequest, ProcessRunner, StopBudget,
+    SupervisedChildProcessRunner, CLI_ARGS, INSTALLED_PREFIX,
 };
 use serde_json::{json, Value};
 use std::ffi::OsString;
@@ -830,15 +831,9 @@ fn launcher_override_bypasses_every_bootstrap_state_and_process_step() {
 #[test]
 fn real_runner_passes_fixed_args_and_stdin_then_closes_stdin() {
     let _env_guard = env_guard();
-    let request = ProcessRequest {
-        command: LaunchCommand::new("/bin/sh")
-            .with_prefix(["-c", "printf '%s\\n' \"$0\" \"$@\"\ncat\n"]),
-        args: vec!["argv0".into(), "fixed-one".into(), "fixed two".into()],
-        stdin: b"first\nsecond\n".to_vec(),
-        timeout: Duration::from_secs(5),
-        stop_budget: QUICK,
-        output_limit: 1024,
-    };
+    let mut request = supervised_request("printf '%s\\n' \"$0\" \"$@\"\ncat\n");
+    request.args = vec!["argv0".into(), "fixed-one".into(), "fixed two".into()];
+    request.stdin = b"first\nsecond\n".to_vec();
     let result = ChildProcessRunner.run(&request).unwrap();
     assert_eq!(result.status, Some(0));
     assert_eq!(
@@ -850,14 +845,7 @@ fn real_runner_passes_fixed_args_and_stdin_then_closes_stdin() {
 #[test]
 fn real_runner_propagates_exit_status() {
     let _env_guard = env_guard();
-    let request = ProcessRequest {
-        command: LaunchCommand::new("/bin/sh").with_prefix(["-c", "exit 7"]),
-        args: Vec::new(),
-        stdin: Vec::new(),
-        timeout: Duration::from_secs(5),
-        stop_budget: QUICK,
-        output_limit: 1024,
-    };
+    let request = supervised_request("exit 7");
     assert_eq!(ChildProcessRunner.run(&request).unwrap().status, Some(7));
 }
 
@@ -866,14 +854,8 @@ fn real_runner_bounds_output_before_an_unbounded_line_is_buffered() {
     let _env_guard = env_guard();
     let body =
         "i=0\nwhile [ $i -lt 128 ]; do printf xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; i=$((i+1)); done\n";
-    let request = ProcessRequest {
-        command: LaunchCommand::new("/bin/sh").with_prefix(["-c", body]),
-        args: Vec::new(),
-        stdin: Vec::new(),
-        timeout: Duration::from_secs(5),
-        stop_budget: QUICK,
-        output_limit: 64,
-    };
+    let mut request = supervised_request(body);
+    request.output_limit = 64;
     assert!(matches!(
         ChildProcessRunner.run(&request),
         Err(ProcessError::OutputTooLarge)
@@ -891,14 +873,8 @@ fn real_runner_timeout_stops_and_reaps_the_existing_process_group() {
         leader_file.display(),
         grandchild_file.display()
     );
-    let request = ProcessRequest {
-        command: LaunchCommand::new("/bin/sh").with_prefix(["-c", body.as_str()]),
-        args: Vec::new(),
-        stdin: Vec::new(),
-        timeout: Duration::from_millis(300),
-        stop_budget: QUICK,
-        output_limit: 1024,
-    };
+    let mut request = supervised_request(&body);
+    request.timeout = Duration::from_millis(300);
     let started = Instant::now();
     assert!(matches!(
         ChildProcessRunner.run(&request),
@@ -909,6 +885,87 @@ fn real_runner_timeout_stops_and_reaps_the_existing_process_group() {
     let grandchild = read_pid(&grandchild_file);
     assert_gone(leader);
     assert_gone(grandchild);
+}
+
+fn supervised_request(body: &str) -> ProcessRequest {
+    ProcessRequest {
+        command: LaunchCommand::new("/bin/sh").with_prefix(["-c", body]),
+        args: Vec::new(),
+        stdin: Vec::new(),
+        timeout: Duration::from_secs(5),
+        stop_budget: QUICK,
+        output_limit: 1024,
+    }
+}
+
+fn wait_for_pid(path: &Path) -> i32 {
+    for _ in 0..250 {
+        if let Ok(text) = fs::read_to_string(path) {
+            if let Ok(pid) = text.trim().parse() {
+                return pid;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("child did not write {}", path.display());
+}
+
+fn exercise_external_quit(stage: &str) {
+    let dir = tempdir().unwrap();
+    let leader_file = dir.path().join("leader.pid");
+    let grandchild_file = dir.path().join("grandchild.pid");
+    let body = format!(
+        "trap '' TERM\necho $$ > '{}'\n( trap '' TERM; exec 0</dev/null 1>&- 2>&-; while :; do sleep 1; done ) &\necho $! > '{}'\nexec 0</dev/null 1>&- 2>&-\nwhile :; do sleep 1; done\n",
+        leader_file.display(),
+        grandchild_file.display()
+    );
+    let slot = BootstrapChildSlot::default();
+    let runner = SupervisedChildProcessRunner::new(slot.clone());
+    let worker = std::thread::spawn(move || runner.run(&supervised_request(&body)));
+    let leader = wait_for_pid(&leader_file);
+    let grandchild = wait_for_pid(&grandchild_file);
+    assert!(slot.is_registered(), "{stage} child was not registered");
+    let started = Instant::now();
+    slot.stop_with(QUICK).unwrap();
+    let _ = worker.join().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(!slot.is_registered(), "{stage} slot was not cleared");
+    assert_gone(leader);
+    assert_gone(grandchild);
+
+    let reopened_slot = BootstrapChildSlot::default();
+    let reopened = SupervisedChildProcessRunner::new(reopened_slot.clone());
+    assert_eq!(
+        reopened.run(&supervised_request("exit 0")).unwrap().status,
+        Some(0)
+    );
+    assert!(!reopened_slot.is_registered());
+    assert!(
+        !alive(leader) && !alive(grandchild),
+        "old {stage} coexisted"
+    );
+}
+
+#[test]
+fn external_quit_stops_install_and_init_groups_before_new_attempts() {
+    for stage in ["install", "init"] {
+        exercise_external_quit(stage);
+    }
+}
+
+#[test]
+fn pre_stopped_supervised_runner_never_spawns_a_bootstrap_child() {
+    let dir = tempdir().unwrap();
+    let marker = dir.path().join("must-not-spawn");
+    let slot = BootstrapChildSlot::default();
+    slot.stop_with(QUICK).unwrap();
+    let runner = SupervisedChildProcessRunner::new(slot.clone());
+    let body = format!("printf escaped > '{}'", marker.display());
+    assert!(matches!(
+        runner.run(&supervised_request(&body)),
+        Err(ProcessError::Io)
+    ));
+    assert!(!marker.exists() && !slot.is_registered());
 }
 
 fn read_pid(path: &Path) -> i32 {
