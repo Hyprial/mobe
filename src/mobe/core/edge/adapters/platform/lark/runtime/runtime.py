@@ -10,7 +10,7 @@ actor; no actor handler waits for a process, socket, or network call.
 
 from __future__ import annotations
 
-from mobe.core.edge.adapters.platform.spec import AdapterSpec
+from mobe.core.runtime.ports import AdapterSpec
 
 import json
 import queue

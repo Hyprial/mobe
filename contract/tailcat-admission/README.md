@@ -339,10 +339,12 @@ Reconcile request events (log-only):
 
 - Spaces that are not migration candidates are skipped, never fatal: an org whose
   `directory/org.json` has `state:"deleted"`, an org in `state/tailcat/left-orgs.json`, a space
-  the local owner is no longer a member of, and a space with zero accepted device rows. Each
+  the local owner is no longer a member of, a space with zero accepted device rows, and a
+  sub-org whose `directory/org.json` names a `parent`, a `parentSpaceId` and a `tailnetId` other
+  than its own space (it rides the parent's tailnet and is never a second migration). Each
   skipped space logs one `membership.migration.skipped {spaceId, org, reason}` event with
-  `reason` in `org-deleted | left | not-a-member | no-device-rows`. No receipt is written; the
-  space is reconsidered on the next start.
+  `reason` in `org-deleted | left | not-a-member | no-device-rows | inherited-tailnet`. No
+  receipt is written; the space is reconsidered on the next start.
 - Authority is a tailcat-layer local fact. Order: the settings pin
   `forwarding.tailnet.authorities[<tailnetId>]` is used as-is; else a single owner row with an
   address; else, with several owner rows, the local device only when

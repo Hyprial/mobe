@@ -258,6 +258,7 @@
 | KP-369 | authority daemon 重启后，申请端兑换邀请约需 15 秒；推测原因是复用了池中旧的 Tailcat client | 0.5.6 之后先分段计时证实，再决定是否在对端重启后重建 client |
 | KP-370 | 加入的 redial 等待与同一 org actor 上的目录发布成环，偶发 10 s 超时，并被折成 `DAEMON_ERROR` | 修复中（拆环、`org.join`/`org.request` 声明两个 reconcile 码、折叠前记原始码；0.5.6 之后） |
 | KP-371 | 新成员入链瞬间，owner 以它为 supplier 拉取，记 `orgfs.sync.failed`（`no-holder-online`） | 只登记观察，不修（不影响结果） |
+| KP-372 | 退出最后一个组织并重启后，本机 Go roster 仍在、`memberReady=true`，原已登记对端仍获准入，远端设备仍为 `active` | 不修，待 owner 定；规避：authority 远端撤销该设备 |
 | KP-373 | 退组时没有在线对端，leave 记录发不出，远端设备仍为 `active` | 不修，按设计接受；规避：authority 执行 `org.remove` |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 已修复（#618，2026-12-11 合入）：host 命中 bad port 时保留该监听并重新绑定 0，上限 8 次，超限报 `GUI_BIND_FAILED`；bad-port 表与 Contract Mock 同源，测试钉住 |
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | a、b 已随 #518 合入 dev；c 已定位到 `keep` 保留的终端，修复覆盖新启动的 Codex 成员 |
@@ -3490,6 +3491,14 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 规避：无需规避；看到这几条时，对照新成员随后的 `orgfs.sync.completed`。
 - 决定：只登记观察，不修（2026-12-11）。
 - 依据：上述 E2E 的 owner 侧时间线（run-01、run-03、run-04）。证据在测试机临时目录，未入库；关键时刻已抄在上面。
+## KP-372 退出最后一个组织后，本机仍接受原 Tailnet 的对端
+
+- 现象：按 `contract/org-network/README.md`，`org.leave` 不改 Tailnet（预览带 `tailnetUnchanged: true`），只丢弃本机目录与 ACL 副本并记入 `leftOrgs`。本机退出最后一个引用某 Tailnet 的组织，再重启 daemon 后：Go sidecar 的 roster 仍在，`memberReady=true`，此前已登记的对端仍获准入。authority 侧该设备仍为 `active`，目录 `rw`、ACL `ro` 席位保留。
+- 影响：设备已退出组织，传输层准入却没有收回；在远端撤销之前，它仍接受原组织对端的 Tailcat 连接。
+- 规避：由该 Tailnet 的 authority 远端撤销此设备。撤销后准入被拒，设备记为 `tombstone`。
+- 依据：隔离 home 中的实测，顺序为：加入根组织及其子组织，先退根组织，此时重启仍正确保留子组织的准入；再退出最后一个本机子组织并重启，出现上述现象。另有一版本机清退实现（持久清退意图、启动时消费、权威指纹与代次栅栏），在同一入口复跑时得到 `rosterPresent=false`、`memberReady=false`、`registeredPeerAdmitted=false`。它与 2026-12-06 退组裁定（本机立即完成、单次 best-effort 通知、无重试或队列）冲突，重加路径也早于 2026-12-09 的 `org.request` 裁定，因此不重做；提交保留在分支 `backup/org-d3-kp260`。dev 上没有依赖它的调用方。
+- 决定：不修，状态待 owner 定：是否收回这一安全面，由 owner 决定。`backup/org-d3-kp260` 保留到 owner 决定之后。
+
 ## KP-373 退组时没有在线对端，leave 记录发不出，远端设备仍为 active
 
 - 现象（设计接受的情形，尚未实现）：按 `docs/design/org-network-membership-2026-12-11.md` 第 3.1 节，成员退组时先写 OrgFS leave 记录，向当前已连接的对端 publish 一次，接着丢弃本机副本、断开 Zenoh、忘记本机 Tailnet。如果 publish 时没有任何对端在线，这条记录不会再从本机发出，authority 读不到它，也就不会撤销该设备。
