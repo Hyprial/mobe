@@ -9,12 +9,12 @@ from scripts.verify import gui_wiring_acceptance as matrix
 ROOT = Path(__file__).resolve().parents[4]
 
 
-def test_matrix_has_the_six_flows_and_expected_states() -> None:
-    assert [flow.ident for flow in matrix.FLOWS] == [f"ACC-{n}" for n in range(1, 7)]
+def test_matrix_has_the_six_flows_and_the_runnable_feed_slice() -> None:
+    assert [flow.ident for flow in matrix.FLOWS] == [f"ACC-{n}" for n in range(1, 7)] + ["ACC-6-feed"]
     states = {flow.ident: flow.state for flow in matrix.FLOWS}
     assert states["ACC-1"] == "BLOCKED"
     assert states["ACC-6"] == "BLOCKED"
-    for ident in ("ACC-2", "ACC-3", "ACC-4", "ACC-5"):
+    for ident in ("ACC-2", "ACC-3", "ACC-4", "ACC-5", "ACC-6-feed"):
         assert states[ident] == "RUNNABLE"
 
 

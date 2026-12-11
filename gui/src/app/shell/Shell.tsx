@@ -214,7 +214,14 @@ function ShellBody({
   const shellState = committedState.shell ?? INITIAL_SHELL_STATE;
 
   const drafts = useMemo(() => new Map<string, AvatarDraft>(), [committedState.sessionIdentity]);
-  const navigate = useCallback((next: GuiRoute) => dispatch({ type: 'navigate', ...next }), [dispatch]);
+  const feedAvailable = can('feed');
+  const navigate = useCallback((next: GuiRoute) => {
+    if (next.page === 'feed' && !feedAvailable) {
+      dispatch({ type: 'push-notice', ...unavailableNotice('动态') });
+      return;
+    }
+    dispatch({ type: 'navigate', ...next });
+  }, [dispatch, feedAvailable]);
   const openPopover = useCallback((popover: ShellPopover | null) => dispatch({ type: 'shell-popover', popover }), [dispatch]);
   const closePopover = useCallback(() => dispatch({ type: 'shell-popover', popover: null }), [dispatch]);
   const openPanel = useCallback((subject: ObjectPanelSubject | null) => dispatch({ type: 'shell-panel', subject }), [dispatch]);
