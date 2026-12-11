@@ -22,13 +22,27 @@
 #   and not a regression. The N1a FAIL(KP-365) RESULT line carries
 #   exit-code=unaffected revisit=P6 (other segments still affect the exit code;
 #   revisited at personal tailnet P6).
+# - Login-time environment: staging_login_account sets MOBE_FORWARDING=off and
+#   assigns a device-shaped MOBE_NODE_ID ("d." + 32 hex chars, matching
+#   ^[A-Za-z0-9][A-Za-z0-9._:-]*$ and 8..200 chars) synced to daemon.node_id
+#   before starting mobe login, because the login-time daemon inherits the
+#   runner's TCP listener (where auto forwarding fails with
+#   FORWARDING_TARGET_INVALID) and short runner labels like n1a-a fail the
+#   declared device-id schema. Post-login configure_and_start_daemon switches
+#   back to forwarding=on with a Unix listener.
+# - Redacted diagnostics: LOGIN_FAILED, LOGIN_TIMEOUT, BetterAuth approval
+#   failures, and cf-mitigated edge challenges attach allowlisted key=value
+#   detail tokens formatted by _org_network_membership_login_reason.py so
+#   public RESULT lines stay diagnosable without leaking URLs or account data.
 """Preconditions, staging device approval, verdicts, redaction, and state probes for E2E-034."""
 
 from __future__ import annotations
 
 import json
 import re
+import secrets
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -44,6 +58,18 @@ from urllib.parse import urlencode, urlsplit
 from mobe.daemon import DEFAULT_PROFILE, NetworkProfile, write_profile
 from mobe.identity import DeviceRecord, read_onboarding_identity
 from mobe.kernel import RequestPortError
+
+_SIBLINGS = str(Path(__file__).resolve().parent)
+if _SIBLINGS not in sys.path:
+    sys.path.insert(0, _SIBLINGS)
+
+from _org_network_membership_login_reason import (  # noqa: E402
+    format_approval_failure_detail,
+    format_edge_challenge_detail,
+    format_login_failure_detail,
+    format_login_timeout_detail,
+    is_edge_challenge,
+)
 
 TAILCAT_BINARY_ENV = "MOBE_TAILCAT_BINARY"
 LABRELAY_ENV = "MOBE_TAILCAT_LABRELAY"
@@ -72,11 +98,13 @@ class ScenarioFailure(AssertionError):
         step: str = "execution",
         item: str = "check",
         code: str = "FAILED",
+        detail: str = "",
     ) -> None:
         super().__init__(message)
         self.step = step
         self.item = item
         self.code = code
+        self.detail = detail
 
 
 class PrerequisiteUnavailable(RuntimeError):
@@ -298,14 +326,17 @@ def default_http_request(
 
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     opener = urllib.request.build_opener(_NoRedirectHandler())
+    response_headers: Any = None
     try:
         with opener.open(req, timeout=HTTP_TIMEOUT_SECONDS) as response:
             status = int(response.status)
             raw = response.read().decode("utf-8", errors="replace")
-            set_cookies = list(response.headers.get_all("Set-Cookie") or [])
+            response_headers = response.headers
+            set_cookies = list(response.headers.get_all("Set-Cookie") or []) if response.headers else []
     except urllib.error.HTTPError as error:
         status = int(error.code)
         raw = error.read().decode("utf-8", errors="replace")
+        response_headers = error.headers
         set_cookies = list(error.headers.get_all("Set-Cookie") or []) if error.headers else []
     except (OSError, ValueError) as error:
         raise ScenarioFailure(
@@ -314,6 +345,14 @@ def default_http_request(
             item="http",
             code="IDENTITY_HTTP_ERROR",
         ) from error
+    if is_edge_challenge(response_headers):
+        raise ScenarioFailure(
+            "staging identity request blocked by edge challenge",
+            step="login",
+            item="http",
+            code="STAGING_EDGE_CHALLENGE",
+            detail=format_edge_challenge_detail(status),
+        )
     try:
         parsed = json.loads(raw) if raw.strip() else {}
     except ValueError:
@@ -373,6 +412,7 @@ def approve_device_code(
             step="login",
             item=f"accounts[{account_index}].sign-in",
             code="STAGING_SIGN_IN_FAILED",
+            detail=format_approval_failure_detail(status, sign_in),
         )
 
     sess_status, session = session_call("/api/auth/get-session")
@@ -383,27 +423,30 @@ def approve_device_code(
             step="login",
             item=f"accounts[{account_index}].session",
             code="STAGING_SESSION_MISMATCH",
+            detail=format_approval_failure_detail(sess_status, session),
         )
     if user.get("emailVerified") is not True:
         raise PrerequisiteUnavailable(f"accounts[{account_index}] email not verified")
 
     query = urlencode({"user_code": user_code})
-    dev_status, _ = session_call(f"/api/auth/device?{query}")
+    dev_status, dev_response = session_call(f"/api/auth/device?{query}")
     if not (200 <= dev_status < 300):
         raise ScenarioFailure(
             f"accounts[{account_index}] device request lookup failed",
             step="login",
             item=f"accounts[{account_index}].device-lookup",
             code="STAGING_DEVICE_NOT_FOUND",
+            detail=format_approval_failure_detail(dev_status, dev_response),
         )
 
-    app_status, _ = session_call("/api/auth/device/approve", {"userCode": user_code})
+    app_status, app_response = session_call("/api/auth/device/approve", {"userCode": user_code})
     if not (200 <= app_status < 300):
         raise ScenarioFailure(
             f"accounts[{account_index}] device approval failed",
             step="login",
             item=f"accounts[{account_index}].device-approve",
             code="STAGING_DEVICE_APPROVE_FAILED",
+            detail=format_approval_failure_detail(app_status, app_response),
         )
 
 
@@ -424,6 +467,8 @@ def staging_login_account(
     write_profile(profile, mobe_home=home)
     daemon.env.pop("MOBE_OWNER", None)
     daemon.env.pop("MOBE_USER_ID", None)
+    login_node_id = "d." + secrets.token_hex(16)
+    daemon.node_id = login_node_id
     daemon.env.update(
         HOME=str(daemon.root),
         XDG_CONFIG_HOME=str(daemon.root / "config"),
@@ -431,10 +476,14 @@ def staging_login_account(
         XDG_STATE_HOME=str(daemon.root / "local-state"),
         MOBE_TAILCAT_BINARY=binary,
         MOBE_INIT_READY_TIMEOUT="90",
+        MOBE_FORWARDING="off",
+        MOBE_NODE_ID=login_node_id,
     )
     argv = [str(daemon.executable), "login", "--no-open", "--json"]
     approval_errors: list[BaseException] = []
     approved_once = [False]
+    challenge_seen = [False]
+    approval_done = [False]
 
     def consume_challenge(stream: Any) -> None:
         if stream is None:
@@ -446,6 +495,7 @@ def staging_login_account(
                 continue
             if not isinstance(event, dict) or event.get("event") != "device":
                 continue
+            challenge_seen[0] = True
             uri = event.get("verificationUri")
             user_code = event.get("userCode")
             if isinstance(user_code, str) and user_code and protected is not None:
@@ -488,6 +538,8 @@ def staging_login_account(
                 )
             except BaseException as error:
                 approval_errors.append(error)
+            else:
+                approval_done[0] = True
 
     with TemporaryFile(mode="w+t", encoding="utf-8", dir=daemon.root) as stdout:
         with subprocess.Popen(
@@ -502,6 +554,8 @@ def staging_login_account(
         ) as process:
             reader = Thread(target=consume_challenge, args=(process.stderr,), daemon=True)
             reader.start()
+            timed_out = False
+            status = -1
             try:
                 deadline = time.monotonic() + LOGIN_TIMEOUT_SECONDS
                 while process.poll() is None:
@@ -510,19 +564,27 @@ def staging_login_account(
                         break
                     if time.monotonic() >= deadline:
                         process.kill()
-                        raise ScenarioFailure(
-                            f"accounts[{account.index}] login timed out",
-                            step="login",
-                            item=f"accounts[{account.index}].timeout",
-                            code="LOGIN_TIMEOUT",
-                        )
+                        timed_out = True
+                        break
                     time.sleep(0.1)
-                status = process.wait(timeout=10)
+                if not timed_out:
+                    status = process.wait(timeout=10)
             finally:
                 if process.poll() is None:
                     process.kill()
                     process.wait()
                 reader.join(timeout=5)
+        if timed_out:
+            raise ScenarioFailure(
+                f"accounts[{account.index}] login timed out",
+                step="login",
+                item=f"accounts[{account.index}].timeout",
+                code="LOGIN_TIMEOUT",
+                detail=format_login_timeout_detail(
+                    challenge_seen=challenge_seen[0],
+                    approval_done=approval_done[0],
+                ),
+            )
         stdout.seek(0)
         completed = subprocess.CompletedProcess(argv, status, stdout.read())
 
@@ -536,6 +598,12 @@ def staging_login_account(
             step="login",
             item=f"accounts[{account.index}].login",
             code="LOGIN_FAILED",
+            detail=format_login_failure_detail(
+                completed.stdout,
+                completed.returncode,
+                challenge_seen=challenge_seen[0],
+                approval_done=approval_done[0],
+            ),
         ) from None
 
     identity = result.get("identity")

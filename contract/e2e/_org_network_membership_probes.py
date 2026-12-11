@@ -69,11 +69,13 @@ class ScenarioTimeout(RuntimeError):
         step: str = "deadline",
         item: str = "overall",
         code: str = "OVERALL_TIMEOUT",
+        detail: str = "",
     ) -> None:
         super().__init__(message)
         self.step = step
         self.item = item
         self.code = code
+        self.detail = detail
 
 
 def held_connection_closed_outcome(outcome: str) -> bool:

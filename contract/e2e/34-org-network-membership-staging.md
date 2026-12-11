@@ -47,6 +47,17 @@
 
 ## Steps
 
+Login-time environment (applies to every non-interactive `mobe login --no-open --json` call
+in N1a, N1b, and N2): before starting the login subprocess, the runner sets
+`MOBE_FORWARDING=off` and sets both `daemon.node_id` and `MOBE_NODE_ID` to a device-shaped
+identifier (`d.<32 hex chars>`, length 34, satisfying the declared device-id schema of
+8–200 characters matching `^[A-Za-z0-9][A-Za-z0-9._:-]*$`). Why: the daemon launched by
+`mobe login` inherits the runner's isolated loopback TCP listener (where default `auto`
+forwarding fails serving start with `FORWARDING_TARGET_INVALID`), and short runner labels
+such as `n1a-a` / `n1a-b` fail device-id schema validation (`DAEMON_ERROR`). After login
+succeeds, the login-time daemon is stopped and `configure_and_start_daemon` restarts it
+with forwarding enabled and a private Unix listener.
+
 ### Segment N1a: same-account dual-device isolation before join and join attempt
 
 1. Log in two fresh isolated homes (`A` and `B`) non-interactively with `accounts[0]`
@@ -145,6 +156,29 @@ Authority-online leg:
   (not even local parts), passwords, one-time codes, invite links, tokens, private keys,
   raw status output, or unfiltered logs. Every segment and `main()` catch foreign
   exceptions so raw subprocess output or tracebacks never reach logs.
+  - Login failure diagnostics (`code=LOGIN_FAILED`) append space-separated `key=value`
+    tokens in fixed order (each optional token emitted only when present):
+    `reason=<CLI code>` `state=<data.state>` `stage=<data.stage>`
+    `identity-committed=<true|false>` `failure=<data.failure.code>`
+    `issuer-status=<data.errorData.status>` `issuer-error=<data.errorData.error>`
+    `cli-exit=<exit status>` `output=<json|empty|not-json>`
+    `challenge=<seen|absent>` `approval=<done|not-run>`.
+    `code=LOGIN_TIMEOUT` appends `challenge=<seen|absent> approval=<done|not-run>`.
+  - Approval failures (`STAGING_SIGN_IN_FAILED`, `STAGING_SESSION_MISMATCH`,
+    `STAGING_DEVICE_NOT_FOUND`, `STAGING_DEVICE_APPROVE_FAILED`) append
+    `http-status=<n> issuer-code=<code>` (`absent` when the response carries no `code`
+    field). Responses carrying header `cf-mitigated: challenge` fail with
+    `code=STAGING_EDGE_CHALLENGE` and `http-status=<n>`.
+  - Allowlist rules for reason tokens: `reason`, `failure`, and `issuer-code` print only
+    when full-matching `[A-Z][A-Z0-9_]{1,63}`; `state` and `stage` only when full-matching
+    `[a-z][a-z-]{0,31}`; `issuer-status` and `http-status` only for integers in `100..599`;
+    `issuer-error` only for the fixed RFC 6749 / RFC 8628 error-code allowlist
+    (`authorization_pending`, `slow_down`, `access_denied`, `expired_token`,
+    `invalid_grant`, `invalid_client`, `invalid_request`, `invalid_scope`,
+    `unauthorized_client`, `unsupported_grant_type`, `server_error`,
+    `temporarily_unavailable`). Any off-allowlist value prints `[redacted]`. Free-text
+    fields (`error`, `description`, `message`, `nextSteps`) are never printed; empty or
+    non-JSON stdout is reported via `output=empty` or `output=not-json` without raising.
 - Probe limits and positive controls:
   - `rosterPresent`, `memberReady`, and `registeredPeerAdmitted` are derived from
     `daemon.status` and the isolated home's persisted roster (`tailnet/membership.json`),
