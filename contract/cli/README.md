@@ -67,13 +67,13 @@ stays exactly one JSON object.
   identity is committed exits 130. A login that ends before the identity is
   committed with a failure the daemon recorded on the auth operation returns that
   operation's code and fixed message (for example `USER_ID_INVALID`), with
-  `data.state: "failed"`; nothing was written. When the identity is committed and
-  the daemon stops during serving start, the result has
-  `data.identityCommitted: true` and `data.nextSteps: ["mobe daemon start"]`; its
-  code is the code the daemon recorded in `completion.failure` on the parked
-  `auth.operation.get` reply (for example `FORWARDING_TARGET_INVALID`), with one
-  fixed message that names only the code, and when no specific code was recorded
-  (none, or generic `DAEMON_ERROR`) the code is `SUBMIT_OUTCOME_UNKNOWN`. A serving daemon on a home with no owner
+  `data.state: "failed"`; nothing was written. When the daemon stops after the identity commit and before serving, the result
+  has `data.identityCommitted: true` and `data.nextSteps: ["mobe daemon start"]`;
+  its code is the code recorded in `completion.failure` on the parked
+  `auth.operation.get` reply (for example `FORWARDING_TARGET_INVALID` or
+  `IDENTITY_UNBOUND`), with one stage-neutral fixed message that names only the
+  code, and when no specific code was recorded (none, or generic `DAEMON_ERROR`)
+  the code is `SUBMIT_OUTCOME_UNKNOWN`. A serving daemon on a home with no owner
   refuses with the daemon's own `IDENTITY_CONFLICT`. `login --no-daemon` does not
   exist.
 - `mobe provider login <provider> --subscription` is one daemon operation in
