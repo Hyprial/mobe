@@ -40,7 +40,7 @@ from mobe.core.domain.cells.kinds.user.device import (
     write_device_record,
 )
 
-from tests.support.tailnet_membership import FakeMembershipSidecar, key
+from tests.support.tailnet_membership import FakeMembershipSidecar, key, make_tailnet_service
 
 OWNER = "owner@example"
 NODE_ID = "node-a"
@@ -55,6 +55,11 @@ class _FakeApp:
         self.node_id = NODE_ID
         self.owner = OWNER
         self._forwarding_supervisor = FakeMembershipSidecar(now_ms=None)
+        self._tailnet_service = make_tailnet_service(
+            home,
+            get_supervisor=lambda: self._forwarding_supervisor,
+            logger=self._log,
+        )
         self.events: list[tuple[str, str]] = []
         self.records: list[dict[str, Any]] = []
 

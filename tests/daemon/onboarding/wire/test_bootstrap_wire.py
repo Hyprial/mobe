@@ -328,8 +328,9 @@ def test_shutdown_answers_then_stops_and_releases_everything(open_wire, ownerles
     assert reply["ok"] is True and reply["stopping"] is True
     assert reply["pid"] == os.getpid()
     assert reply["epoch"] == running.host.dispatcher.epoch
-    assert reply["stateDir"] == str(ownerless.state)
-    assert reply["lockPath"] == str(ownerless.state / "daemon.lock")
+    state_dir = ownerless.state.resolve()
+    assert reply["stateDir"] == str(state_dir)
+    assert reply["lockPath"] == str(state_dir / "daemon.lock")
     assert running.wait() == "stop"
     assert not ownerless.socket.exists()
     running.host.close()

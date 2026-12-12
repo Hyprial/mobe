@@ -1,23 +1,37 @@
 /**
- * Decision record (GUI rework P4 layer A, 2026-12-09; P1 provider intent & login fix, 2026-12-12):
+ * Decision record (GUI rework P4 layer A, 2026-12-09; P1 provider intent & login fix, 2026-12-12; P4 catalog & switch, 2026-12-12):
  * - The controller turns the provider port into `{model, actions}`. An action exists only when its port exists,
  *   so the view draws no control for an absent port; a call refused at runtime keeps the control and toasts
  *   through useNotifyUnavailable (§4.7).
+ * - Each list read pairs with `api.catalog` when admitted, sharing an AbortController and generation sequence
+ *   so `entries` and `catalog` commit atomically from the same generation. `model.catalog` is `undefined` when
+ *   the port lacks `catalog`, `null` while pending or when catalog/list read fails, and the validated object on
+ *   success.
+ * - `onSetEnabled` dispatches only for `provider` or `key` targets (never `account`) advertised by both the
+ *   port (`methodAccess`) and the current `catalog` capabilities, on a non-stale running gateway with no active
+ *   unknown latch. When `catalog` is `null` (modern client with pending/failed catalog read), all target
+ *   mutations and credential submissions fail closed while preserving the list and refresh; `undefined` retains
+ *   legacy manual fallback. Target gating uses exact capability booleans without inferring ownership, with
+ *   neutral copy and secrets cleared first.
+ * - Duplicate switch clicks are blocked via `switchBusy` until both verified read-back and the post-write
+ *   directory refresh settle; if the refreshed list still shows the old state or the target disappeared (such
+ *   as against the stateless Contract Mock), the controller reports an unconfirmed/changed warning with refresh
+ *   guidance instead of success and never auto-retries.
  * - `onOpenAdd` preserves caller inputs for V1 compatibility: an existing row passes `keepExisting: true` (pins
  *   the provider name and appends by omitting `new`), a new preset intent passes `new: true` (create-only `new:
  *   true`), and a manual entry detects whether the typed ID is already listed so existing IDs append explicitly
  *   without surprise while unknown IDs send `new: true`.
  * - Secrets arrive as a `take` function the view builds over an uncontrolled field: it reads the value and clears
  *   the field before anything is sent. The controller passes the value to the port and keeps it nowhere else.
- * - An unknown write outcome closes the dialog and latches the add button; only a successful list read clears
- *   the latch.
+ * - An unknown write outcome closes the dialog and latches writes; only a successful list read clears the latch.
  * - The list read is aborted on unmount and a late answer is dropped by a sequence number.
  * - Writes carry an epoch that unmount and a connection change both advance; a write answering in a later epoch
  *   changes nothing and reads nothing. A connection change also closes the dialog and clears the unknown latch,
- *   which belonged to the old connection (critic-509 M4, 2026-12-09).
+ *   catalog snapshot and switch busy flag, which belonged to the old connection (critic-509 M4, 2026-12-09).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { methodRefusal } from '../../../client';
+import type { UserProviderCatalogResult, UserProviderSetEnabledParams } from '../../../client/generated/types';
 import { useNotify, useNotifyUnavailable } from '../../../components/notifications';
 import {
   ProviderRequestError,
@@ -29,6 +43,7 @@ import {
 import { failureCopy, LOGIN_COPY, PAGE_COPY, refusalSubject } from './provider-copy';
 import {
   gatewayFromFailure,
+  providerCapability,
   removalImpact,
   safeVerificationUrl,
   toProviderRows,
@@ -58,6 +73,7 @@ export interface AddPreset {
 export interface ProviderKeysActions {
   readonly onRefresh: () => void;
   readonly onToggle: (provider: string) => void;
+  readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
   readonly onOpenAdd?: (preset?: AddPreset) => void;
   readonly onChangeAdd: (patch: AddPatch) => void;
   readonly onSubmitKey?: (take: TakeSecret) => void;
@@ -104,6 +120,47 @@ function cleanSecret(value: string): string | null {
   return trimmed.length > 0 && !/\s/.test(trimmed) ? trimmed : null;
 }
 
+function switchSubject(target: unknown): string {
+  if (target !== null && typeof target === 'object') {
+    const record = target as Readonly<Record<string, unknown>>;
+    if (record.scope === 'key') return '切换 Key 状态';
+    if (record.scope === 'provider' && typeof record.provider === 'string' && validProviderName(record.provider)) {
+      return `切换 ${record.provider} 状态`;
+    }
+    if (record.scope === 'account') return '切换订阅账号状态';
+  }
+  return refusalSubject('set-enabled');
+}
+
+function canRemoveFromCatalog(
+  catalog: UserProviderCatalogResult | null | undefined,
+  provider: string,
+  credential: ProviderCredential,
+): boolean {
+  const cap = providerCapability(catalog, provider);
+  if (!cap) return true;
+  if (credential.kind === 'key') {
+    const keyCap = cap.keys.find((item) => item.keyId === credential.id);
+    return keyCap ? keyCap.canRemove : false;
+  }
+  const acctCap = cap.accounts.find((item) => item.accountId === credential.id);
+  return acctCap ? acctCap.canRemove : false;
+}
+
+function observeSwitchResult(
+  entries: readonly ProviderEntry[],
+  target: UserProviderSetEnabledParams,
+): 'matched' | 'unchanged' | 'missing' {
+  const entry = entries.find((item) => item.provider === target.provider);
+  if (!entry) return 'missing';
+  if (target.scope === 'provider') {
+    return entry.enabled === target.enabled ? 'matched' : 'unchanged';
+  }
+  const key = entry.keys.find((item) => item.keyId === target.keyId);
+  if (!key) return 'missing';
+  return key.enabled === target.enabled ? 'matched' : 'unchanged';
+}
+
 export function useProviderKeysController(api: ProviderAccountsApi): {
   readonly model: ProviderKeysViewModel;
   readonly actions: ProviderKeysActions;
@@ -112,48 +169,88 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
   const notifyUnavailable = useNotifyUnavailable();
   const [gateway, setGateway] = useState<GatewayState>('loading');
   const [entries, setEntries] = useState<readonly ProviderEntry[]>([]);
+  const [catalogState, setCatalogState] = useState<{
+    readonly api: ProviderAccountsApi;
+    readonly value: UserProviderCatalogResult | null;
+  }>(() => ({ api, value: null }));
   const [refreshing, setRefreshing] = useState(false);
+  const [switchBusyState, setSwitchBusyState] = useState<{
+    readonly api: ProviderAccountsApi;
+    readonly busy: boolean;
+  }>(() => ({ api, busy: false }));
   const [outcomeUnknown, setOutcomeUnknown] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const sequence = useRef(0);
   const reader = useRef<AbortController | null>(null);
   const epoch = useRef(0);
+  const switchBusyRef = useRef(false);
+  const refreshingRef = useRef(false);
+
+  const currentCatalog: UserProviderCatalogResult | null | undefined = api.catalog
+    ? (catalogState.api === api ? catalogState.value : null)
+    : undefined;
+  const isSwitchBusy = switchBusyState.api === api && switchBusyState.busy;
+
+  const setSwitchBusyFor = useCallback((busy: boolean) => {
+    switchBusyRef.current = busy;
+    setSwitchBusyState({ api, busy });
+  }, [api]);
 
   const refused = useCallback((failure: ProviderRequestError) => {
     const refusal = methodRefusal(failure);
     notifyUnavailable(refusalSubject(failure.action), refusal ?? { code: failure.code });
   }, [notifyUnavailable]);
 
-  const refresh = useCallback((reveal?: string) => {
+  const refresh = useCallback((reveal?: string): Promise<readonly ProviderEntry[] | null> => {
     reader.current?.abort();
     const controller = new AbortController();
     reader.current = controller;
     const mine = ++sequence.current;
+    refreshingRef.current = true;
     setRefreshing(true);
-    api.list(controller.signal).then(
-      (next) => {
-        if (mine !== sequence.current) return;
+    const listPromise = api.list(controller.signal);
+    const catalogPromise = api.catalog
+      ? api.catalog(controller.signal).then(
+          (value) => ({ ok: true as const, value }),
+          () => ({ ok: false as const }),
+        )
+      : null;
+
+    return listPromise.then(
+      async (next) => {
+        const catalogOutcome = catalogPromise ? await catalogPromise : null;
+        if (mine !== sequence.current) return null;
         setEntries(next);
+        if (api.catalog) {
+          setCatalogState({ api, value: catalogOutcome?.ok ? catalogOutcome.value : null });
+        }
         setGateway('running');
         setOutcomeUnknown(false);
+        refreshingRef.current = false;
         setRefreshing(false);
         if (reveal) setExpanded((current) => new Set(current).add(reveal));
+        return next;
       },
       (error: unknown) => {
-        if (mine !== sequence.current) return;
+        controller.abort();
+        if (mine !== sequence.current) return null;
         const failure = asFailure(error, 'list');
+        if (api.catalog) setCatalogState({ api, value: null });
+        refreshingRef.current = false;
         setRefreshing(false);
         setGateway(gatewayFromFailure(failure.code));
         if (methodRefusal(failure)) refused(failure);
+        return null;
       },
     );
   }, [api, refused]);
 
   useEffect(() => {
-    refresh();
+    void refresh();
     return () => {
       sequence.current += 1;
+      refreshingRef.current = false;
       reader.current?.abort();
     };
   }, [refresh]);
@@ -161,7 +258,13 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
   useEffect(() => {
     setDialog(null);
     setOutcomeUnknown(false);
-    return () => { epoch.current += 1; };
+    setCatalogState({ api, value: null });
+    switchBusyRef.current = false;
+    setSwitchBusyState({ api, busy: false });
+    return () => {
+      epoch.current += 1;
+      switchBusyRef.current = false;
+    };
   }, [api]);
 
   const latchUnknown = useCallback(() => {
@@ -170,21 +273,34 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
   }, []);
 
   const subscription = useSubscriptionLogin(api, {
-    onDone: (provider) => refresh(provider),
-    onCanceled: () => refresh(),
+    onDone: (provider) => { void refresh(provider); },
+    onCanceled: () => { void refresh(); },
     onRefused: refused,
     onUnknown: latchUnknown,
   });
 
   const openAdd = useCallback((preset?: AddPreset) => {
     const method: AddMethod = preset?.method ?? (api.importKey ? 'api-key' : 'subscription');
+    if (currentCatalog === null) {
+      notifyUnavailable(refusalSubject(method === 'subscription' ? 'begin-login' : 'import-key'), {
+        source: 'user.provider.catalog',
+      });
+      return;
+    }
     const provider = preset?.provider ?? '';
+    if (provider.length > 0) {
+      const cap = providerCapability(currentCatalog, provider);
+      if (cap && ((method === 'api-key' && !cap.canImportKey) || (method === 'subscription' && !cap.canAddAccount))) {
+        notify({ tone: 'warning', text: PAGE_COPY.actionDisallowed });
+        return;
+      }
+    }
     const explicitAppend = preset?.keepExisting === true;
     const explicitCreate = !explicitAppend && preset?.new === true;
     const pinned = explicitAppend || (provider.length > 0 && !explicitCreate);
     const intent: AddIntent = explicitAppend ? 'append' : explicitCreate ? 'create-only' : 'auto';
     setDialog({ kind: 'add', provider, method, pinned, intent, busy: false, error: null });
-  }, [api.importKey]);
+  }, [api.importKey, currentCatalog, notify, notifyUnavailable]);
 
   const changeAdd = useCallback((patch: AddPatch) => {
     setDialog((current) => {
@@ -212,10 +328,19 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
   const submitKey = useCallback((take: TakeSecret) => {
     const raw = take();
     const importKey = api.importKey;
-    if (!importKey || dialog?.kind !== 'add' || dialog.busy) return;
+    if (!importKey || dialog?.kind !== 'add' || dialog.busy || gateway !== 'running' || outcomeUnknown) return;
+    if (currentCatalog === null) {
+      notifyUnavailable(refusalSubject('import-key'), { source: 'user.provider.catalog' });
+      return;
+    }
     const provider = dialog.provider.trim();
     if (!validProviderName(provider)) {
       setDialog({ ...dialog, error: PAGE_COPY.badProviderName });
+      return;
+    }
+    const cap = providerCapability(currentCatalog, provider);
+    if (cap && !cap.canImportKey) {
+      setDialog({ ...dialog, error: PAGE_COPY.actionDisallowed });
       return;
     }
     const secret = cleanSecret(raw);
@@ -231,24 +356,40 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
         if (mine !== epoch.current) return;
         setDialog(null);
         notify({ tone: 'success', text: PAGE_COPY.keySaved, autoDismiss: true });
-        refresh(provider);
+        void refresh(provider);
       },
       (error: unknown) => {
-        if (mine === epoch.current) addFailed(asFailure(error, 'import-key'));
+        if (mine !== epoch.current) return;
+        const failure = asFailure(error, 'import-key');
+        if (!createOnly && failure.code === 'MODEL_CONFIGURATION_CONFLICT') {
+          setDialog((current) => (current?.kind === 'add' ? { ...current, busy: false, error: PAGE_COPY.actionDisallowed } : current));
+          void refresh();
+          return;
+        }
+        addFailed(failure);
       },
     );
-  }, [addFailed, api.importKey, dialog, entries, notify, refresh]);
+  }, [addFailed, api.importKey, currentCatalog, dialog, entries, gateway, notify, notifyUnavailable, outcomeUnknown, refresh]);
 
   const beginLogin = useCallback(() => {
-    if (!api.beginLogin || dialog?.kind !== 'add' || dialog.busy) return;
+    if (!api.beginLogin || dialog?.kind !== 'add' || dialog.busy || gateway !== 'running' || outcomeUnknown) return;
+    if (currentCatalog === null) {
+      notifyUnavailable(refusalSubject('begin-login'), { source: 'user.provider.catalog' });
+      return;
+    }
     const provider = dialog.provider.trim();
     if (!validProviderName(provider)) {
       setDialog({ ...dialog, error: PAGE_COPY.badProviderName });
       return;
     }
+    const cap = providerCapability(currentCatalog, provider);
+    if (cap && !cap.canAddAccount) {
+      setDialog({ ...dialog, error: PAGE_COPY.actionDisallowed });
+      return;
+    }
     setDialog({ kind: 'login' });
     subscription.begin(provider);
-  }, [api.beginLogin, dialog, subscription]);
+  }, [api.beginLogin, currentCatalog, dialog, gateway, notifyUnavailable, outcomeUnknown, subscription]);
 
   const closeDialog = useCallback(() => {
     if (dialog?.kind === 'login') {
@@ -263,12 +404,28 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
   }, [dialog, subscription]);
 
   const askRemove = useCallback((provider: string, credential: ProviderCredential) => {
+    if (currentCatalog === null) {
+      notifyUnavailable(refusalSubject('remove'), { source: 'user.provider.catalog' });
+      return;
+    }
+    if (!canRemoveFromCatalog(currentCatalog, provider, credential)) {
+      notify({ tone: 'warning', text: PAGE_COPY.actionDisallowed });
+      return;
+    }
     setDialog({ kind: 'remove', provider, credential, busy: false, error: null });
-  }, []);
+  }, [currentCatalog, notify, notifyUnavailable]);
 
   const confirmRemove = useCallback(() => {
     const remove = api.removeCredential;
-    if (!remove || dialog?.kind !== 'remove' || dialog.busy) return;
+    if (!remove || dialog?.kind !== 'remove' || dialog.busy || gateway !== 'running' || outcomeUnknown) return;
+    if (currentCatalog === null) {
+      notifyUnavailable(refusalSubject('remove'), { source: 'user.provider.catalog' });
+      return;
+    }
+    if (!canRemoveFromCatalog(currentCatalog, dialog.provider, dialog.credential)) {
+      setDialog({ ...dialog, busy: false, error: PAGE_COPY.actionDisallowed });
+      return;
+    }
     const mine = epoch.current;
     setDialog({ ...dialog, busy: true, error: null });
     remove(dialog.provider, dialog.credential).then(
@@ -276,7 +433,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
         if (mine !== epoch.current) return;
         setDialog(null);
         notify({ tone: 'success', text: PAGE_COPY.removed, autoDismiss: true });
-        refresh();
+        void refresh();
       },
       (error: unknown) => {
         if (mine !== epoch.current) return;
@@ -294,13 +451,129 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
         if (copy.kind === 'refresh') {
           setDialog(null);
           notify({ tone: 'info', text: copy.text, autoDismiss: true });
-          refresh();
+          void refresh();
           return;
         }
         setDialog((current) => (current?.kind === 'remove' ? { ...current, busy: false, error: copy.text } : current));
       },
     );
-  }, [api.removeCredential, dialog, latchUnknown, notify, refresh, refused]);
+  }, [api.removeCredential, currentCatalog, dialog, gateway, latchUnknown, notify, notifyUnavailable, outcomeUnknown, refresh, refused]);
+
+  const setEnabled = useCallback((target: UserProviderSetEnabledParams) => {
+    if (switchBusyRef.current || gateway !== 'running' || outcomeUnknown || refreshingRef.current) return;
+    const write = api.setEnabled;
+    if (!write) {
+      notifyUnavailable(switchSubject(target), { source: 'user.provider.setEnabled' });
+      return;
+    }
+    if (!target || typeof target !== 'object') return;
+    if (target.scope !== 'provider' && target.scope !== 'key') {
+      notifyUnavailable(switchSubject(target), { source: 'user.provider.setEnabled', code: 'UNSUPPORTED_CAPABILITY' });
+      return;
+    }
+    if (typeof target.provider !== 'string' || !validProviderName(target.provider) || typeof target.enabled !== 'boolean') {
+      return;
+    }
+    if (target.scope === 'provider' && target.keyId !== undefined) {
+      notifyUnavailable(switchSubject(target), { source: 'user.provider.setEnabled', code: 'UNSUPPORTED_CAPABILITY' });
+      return;
+    }
+    if (target.scope === 'key' && (typeof target.keyId !== 'string' || target.keyId.length === 0 || target.keyId.length > 512)) {
+      notifyUnavailable(switchSubject(target), { source: 'user.provider.setEnabled', code: 'UNSUPPORTED_CAPABILITY' });
+      return;
+    }
+    if (!currentCatalog) {
+      notifyUnavailable(switchSubject(target), { source: 'user.provider.setEnabled' });
+      return;
+    }
+    const entry = entries.find((item) => item.provider === target.provider);
+    const cap = providerCapability(currentCatalog, target.provider);
+    if (!entry || !cap) {
+      notifyUnavailable(switchSubject(target), { source: 'user.provider.setEnabled', code: 'UNSUPPORTED_CAPABILITY' });
+      return;
+    }
+    if (target.scope === 'provider') {
+      if (!cap.canSetEnabled) {
+        notifyUnavailable(switchSubject(target), { source: 'user.provider.setEnabled', code: 'UNSUPPORTED_CAPABILITY' });
+        return;
+      }
+    } else {
+      const hasKey = entry.keys.some((item) => item.keyId === target.keyId);
+      const keyCap = cap.keys.find((item) => item.keyId === target.keyId);
+      if (!hasKey || !keyCap || !keyCap.canSetEnabled) {
+        notifyUnavailable(switchSubject(target), { source: 'user.provider.setEnabled', code: 'UNSUPPORTED_CAPABILITY' });
+        return;
+      }
+    }
+
+    const payload: UserProviderSetEnabledParams = target.scope === 'key'
+      ? { provider: target.provider, scope: 'key', keyId: target.keyId!, enabled: target.enabled }
+      : { provider: target.provider, scope: 'provider', enabled: target.enabled };
+    const mine = epoch.current;
+    setSwitchBusyFor(true);
+    write(payload).then(
+      () => {
+        if (mine !== epoch.current) return;
+        void refresh().then((refreshed) => {
+          if (mine !== epoch.current) return;
+          setSwitchBusyFor(false);
+          if (!refreshed) return;
+          const observed = observeSwitchResult(refreshed, payload);
+          if (observed === 'matched') {
+            notify({
+              tone: 'success',
+              text: payload.enabled ? PAGE_COPY.enabledSaved : PAGE_COPY.disabledSaved,
+              autoDismiss: true,
+            });
+            return;
+          }
+          notify({
+            tone: 'warning',
+            text: observed === 'missing' ? PAGE_COPY.switchTargetChanged : PAGE_COPY.switchStateUnconfirmed,
+            action: { label: '刷新列表', onSelect: () => { void refresh(); } },
+          });
+        });
+      },
+      (error: unknown) => {
+        if (mine !== epoch.current) return;
+        const failure = asFailure(error, 'set-enabled');
+        const refusal = methodRefusal(failure);
+        if (refusal) {
+          setSwitchBusyFor(false);
+          notifyUnavailable(switchSubject(payload), refusal);
+          return;
+        }
+        if (failure.code === 'UNSUPPORTED_CAPABILITY') {
+          setSwitchBusyFor(false);
+          notifyUnavailable(switchSubject(payload), {
+            code: failure.code,
+            source: failure.method ?? 'user.provider.setEnabled',
+          });
+          return;
+        }
+        const copy = failureCopy(failure);
+        if (copy.kind === 'unknown') {
+          setSwitchBusyFor(false);
+          latchUnknown();
+          return;
+        }
+        if (copy.kind === 'refresh') {
+          const isConflict = failure.code === 'MODEL_CONFIGURATION_CONFLICT';
+          notify({
+            tone: isConflict ? 'warning' : 'info',
+            text: copy.text,
+            autoDismiss: !isConflict,
+          });
+          void refresh().finally(() => {
+            if (mine === epoch.current) setSwitchBusyFor(false);
+          });
+          return;
+        }
+        setSwitchBusyFor(false);
+        notify({ tone: 'error', text: copy.text });
+      },
+    );
+  }, [api.setEnabled, currentCatalog, entries, gateway, latchUnknown, notify, notifyUnavailable, outcomeUnknown, refresh, setSwitchBusyFor]);
 
   const copyCode = useCallback(() => {
     const code = subscription.login?.userCode;
@@ -354,6 +627,8 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
       refreshing,
       outcomeUnknown,
       providers: gateway === 'running' ? toProviderRows(entries, expanded) : [],
+      ...(currentCatalog !== undefined ? { catalog: currentCatalog } : {}),
+      switchBusy: isSwitchBusy,
       dialog: dialogModel,
       canAdd: api.importKey !== undefined || api.beginLogin !== undefined,
       canImportKey: api.importKey !== undefined,
@@ -361,16 +636,17 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
       writable: gateway === 'running',
       canRemove: api.removeCredential !== undefined,
     };
-  }, [api, dialog, entries, expanded, gateway, outcomeUnknown, refreshing, subscription.login]);
+  }, [api, currentCatalog, dialog, entries, expanded, gateway, isSwitchBusy, outcomeUnknown, refreshing, subscription.login]);
 
   const actions = useMemo<ProviderKeysActions>(() => ({
-    onRefresh: () => refresh(),
+    onRefresh: () => { void refresh(); },
     onToggle: (provider) => setExpanded((current) => {
       const next = new Set(current);
       if (next.has(provider)) next.delete(provider);
       else next.add(provider);
       return next;
     }),
+    ...(api.setEnabled ? { onSetEnabled: setEnabled } : {}),
     ...(api.importKey || api.beginLogin ? { onOpenAdd: openAdd } : {}),
     onChangeAdd: changeAdd,
     ...(api.importKey ? { onSubmitKey: submitKey } : {}),
@@ -382,7 +658,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
     onCopyCode: copyCode,
     ...(api.removeCredential ? { onAskRemove: askRemove, onConfirmRemove: confirmRemove } : {}),
     onCloseDialog: closeDialog,
-  }), [api, askRemove, beginLogin, changeAdd, closeDialog, confirmRemove, copyCode, openAdd, refresh, retryLogin, submitKey, subscription]);
+  }), [api, askRemove, beginLogin, changeAdd, closeDialog, confirmRemove, copyCode, openAdd, refresh, retryLogin, setEnabled, submitKey, subscription]);
 
   return { model, actions };
 }

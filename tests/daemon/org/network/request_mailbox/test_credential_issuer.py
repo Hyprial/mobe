@@ -49,7 +49,12 @@ from mobe.identity import (
 )
 from mobe.kernel import secure_private_directory
 from tests.daemon.orgfs.contracts.support.network import FakeNetwork
-from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
+from tests.support.tailnet_membership import (
+    FakeMembershipSidecar,
+    key,
+    make_tailnet_service,
+    member,
+)
 
 ORG = "group-issuer"
 SUB_ORG = "group-issuer-sub"
@@ -256,6 +261,11 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
                 map_peer=lambda _p, _a: 41000,
                 read_own_address=lambda: authority.local["address"],
                 membership_request=authority.membership_request,
+                tailnet=make_tailnet_service(
+                    owner_home,
+                    rpc=authority.membership_request,
+                    own_address=lambda: authority.local["address"],
+                ),
                 invite_ttl_seconds=ttl_seconds,
                 deployed_issuer=lambda: ISSUER,
                 sleep=lambda _s: None,
@@ -494,6 +504,11 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             map_peer=lambda _p, _a: 41000,
             read_own_address=lambda: authority.local["address"],
             membership_request=authority.membership_request,
+            tailnet=make_tailnet_service(
+                owner_home,
+                rpc=authority.membership_request,
+                own_address=lambda: authority.local["address"],
+            ),
             deployed_issuer=lambda: ISSUER,
             sleep=lambda _s: None,
             now=lambda: clock["now"],
