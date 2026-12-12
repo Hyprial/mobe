@@ -49,8 +49,8 @@ the driver's header), so no barrier is needed here.  ``close`` ends every driver
 before it interrupts the runtime.  Every wait is bounded by the caller's seconds.
 
 Decision: step 4 OIDC client merge (t1rd 2026-12-08, Q2).  The bootstrap
-gateway's default issuer transport is ``issuer_transport(os.environ)``, the
-shared proxy rule; ``gateway_options`` still override it.
+gateway resolves its issuer transport from the admitted home's daemon
+proxy. Explicit gateway options still override it.
 
 Decision: n2-bootstrap-proxy-admission-20261212.  Only ``daemon.proxy.get`` and
 ``daemon.proxy.set`` may receive a wire-admitted ``trusted_message_origin="ipc"``
@@ -253,7 +253,7 @@ class BootstrapDispatcher:
             gateway = BootstrapOnboardingGateway(
                 runtime=runtime,
                 identity_factory=runtime.identity_factory,
-                **{"transport": issuer_transport(os.environ), **dict(gateway_options or {})},
+                **{"transport": issuer_transport(os.environ, home=home), **dict(gateway_options or {})},
             )
             app.install_onboarding(gateway)
             dispatcher = cls(app=app, runtime=runtime, context=context, policy=policy)
