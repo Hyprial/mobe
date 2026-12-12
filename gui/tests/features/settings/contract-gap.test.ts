@@ -23,7 +23,7 @@ const declared = new Set(document['x-mobe-methods'].map(method => method.name));
 const httpExposed = new Set(document['x-mobe-methods']
   .filter(method => method.httpExposed === true).map(method => method.name));
 const APPROVED_HTTP_COUNT = 148;
-const APPROVED_METHOD_COUNT = 239;
+const APPROVED_METHOD_COUNT = 248;
 
 describe('daemon request HTTP projection gap', () => {
   // The count pin forces every new HTTP exposure through review: bump it only
@@ -161,6 +161,15 @@ describe('daemon request HTTP projection gap', () => {
       'workflow.expansion.plan',
       'workflow.complete',
       'workflow.fail',
+      'pac.actor.stop',
+      'pac.flag.reset',
+      'pac.flag.set',
+      'pac.graph.activate',
+      'pac.graph.close',
+      'workflow.cancel',
+      'workflow.history.status',
+      'workflow.node.inspect',
+      'workflow.status',
       'message.member_delivery.retry',
       'mobile.pair.confirm',
       'mobile.pair.create',

@@ -1474,36 +1474,6 @@
     },
     {
       "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/workflow/control.py",
-      "subject": "reset.operation:pac.flag.reset",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/workflow/inspect.py",
-      "subject": "cancel:workflow.cancel",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/workflow/inspect.py",
-      "subject": "history_status:workflow.history.status",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/workflow/inspect.py",
-      "subject": "inspect.operation:workflow.node.inspect",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/workflow/inspect.py",
-      "subject": "inspect.operation:workflow.status",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
       "path": "src/mobe/cli/commands/workflow/overview.py",
       "subject": "_overview_model:ps",
       "count": 1

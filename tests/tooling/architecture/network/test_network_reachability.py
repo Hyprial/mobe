@@ -403,10 +403,13 @@ def _repository_edges(*names: str) -> dict[str, set[str]]:
     }
 
 
-def test_workflow_control_registry_handlers_remain_visible_to_network_gate() -> None:
+def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> None:
     from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-    from mobe.core.edge.api.request_catalog.workflow.control import BINDINGS
+    from mobe.core.edge.api.request_catalog.pac_control import BINDINGS as PAC_BINDINGS
+    from mobe.core.edge.api.request_catalog.workflow.control import BINDINGS as CONTROL_BINDINGS
+    from mobe.core.edge.api.request_catalog.workflow.state import BINDINGS as STATE_BINDINGS
 
+    bindings = (*CONTROL_BINDINGS, *STATE_BINDINGS, *PAC_BINDINGS)
     producers = {
         "dispatch.matrix.resolve": "_ipc_dispatch_matrix_resolve",
         "workflow.remote.current": "_ipc_workflow_remote_current",
@@ -417,17 +420,26 @@ def test_workflow_control_registry_handlers_remain_visible_to_network_gate() -> 
         "workflow.expansion.plan": "_ipc_workflow_expansion_plan",
         "workflow.complete": "_ipc_workflow_complete_or_fail",
         "workflow.fail": "_ipc_workflow_complete_or_fail",
+        "workflow.status": "_ipc_workflow_status_group",
+        "workflow.node.inspect": "_ipc_workflow_status_group",
+        "workflow.cancel": "_ipc_workflow_status_group",
+        "workflow.history.status": "_ipc_workflow_status_group",
+        "pac.flag.set": "_ipc_pac_write",
+        "pac.flag.reset": "_ipc_pac_write",
+        "pac.graph.activate": "_ipc_pac_write",
+        "pac.graph.close": "_ipc_pac_write",
+        "pac.actor.stop": "_ipc_pac_write",
     }
-    assert {spec.name for spec, _ in BINDINGS} == producers.keys()
+    assert {spec.name for spec, _ in bindings} == producers.keys()
     callbacks = {}
-    for spec, handler in BINDINGS:
+    for spec, handler in bindings:
         binding = METHOD_REGISTRY.get(spec.name)
         assert binding is not None and binding.handler is handler
         callbacks[spec.name] = handler.__module__ + "." + handler.__qualname__.replace(".<locals>.", ".")
     graph = _repository_edges(IPC_HANDLE, REGISTRY_INVOKE, *callbacks.values())
     assert REGISTRY_INVOKE in graph[IPC_HANDLE]
-    registry_callbacks = {name for name in graph[REGISTRY_INVOKE] if name.startswith(WORKFLOW_CONTROL + ".")}
-    assert registry_callbacks == set(callbacks.values())
+    assert GATE.REGISTRY_HANDLERS == set(callbacks.values())
+    assert GATE.REGISTRY_HANDLERS <= graph[REGISTRY_INVOKE]
     assert len(set(callbacks.values())) == len(producers)
     for method, callback in callbacks.items():
         assert {target for target in graph[callback] if target.rsplit(".", 1)[-1].startswith("_ipc_")} == {
@@ -442,7 +454,7 @@ def test_member_report_keeps_its_registry_edge() -> None:
 
 def test_registry_callback_paths_remain_auditable(tmp_path: Path, monkeypatch) -> None:
     callback = f"{WORKFLOW_CONTROL}._handle_workflow_remote_current"
-    monkeypatch.setattr(GATE, "WORKFLOW_CONTROL_HANDLERS", frozenset({callback}))
+    monkeypatch.setattr(GATE, "REGISTRY_HANDLERS", frozenset({callback}))
     registry_path = "src/mobe/core/edge/api/request_catalog/registry.py"
     callback_path = "src/mobe/core/edge/api/request_catalog/workflow/control.py"
     _write(tmp_path, "src/mobe/core/edge/api/ipc/router.py", """
