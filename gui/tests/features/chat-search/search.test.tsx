@@ -125,6 +125,17 @@ describe('search-view-model pure helpers', () => {
 });
 
 describe('useSearchController and SearchView', () => {
+  it('offers matching local destinations and opens them with the keyboard', async () => {
+    const navigate = vi.fn();
+    const closePopover = vi.fn();
+    render(<SearchHarness capabilities={searchCapabilities()} ports={{ avatar: {} }} navigate={navigate} closePopover={closePopover} />);
+    const input = screen.getByRole('searchbox', { name: '搜索对话' });
+    fireEvent.change(input, { target: { value: '用户设置' } });
+    await screen.findByRole('button', { name: '用户设置' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledWith({ page: 'settings' });
+    expect(closePopover).toHaveBeenCalledOnce();
+  });
   it('shows the first 4 recent conversations, filters by preview with bold highlights, and opens on Enter', async () => {
     const capabilities = searchCapabilities();
     const ports: Pick<ConversationPorts, 'avatar' | 'unread'> = {

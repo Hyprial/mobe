@@ -74,6 +74,7 @@ export function signInOf(session: AccountSession, canRead: boolean): SignInModel
           : { tone: 'status', text: account.message ?? '暂时无法读取账号信息，请刷新重试。' };
   return {
     loading,
+    confirmedSignedOut: !loading && account.status === 'unauthenticated',
     status,
     canLogin: session.hasLogin,
     signingIn: session.busy === 'login',

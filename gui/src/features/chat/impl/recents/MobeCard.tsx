@@ -6,7 +6,7 @@ import { useRef, useState } from 'react';
 import { useGuiCapabilities } from '../../../../app/capabilities';
 import { Avatar, defaultMobeLook } from '../../../../components/avatar';
 import { useNotifyUnavailable } from '../../../../components/notifications';
-import { Chip, Dialog } from '../../../../components/primitives';
+import { Button, Chip, Dialog } from '../../../../components/primitives';
 import { Composer } from '../composer/Composer';
 import './recents.css';
 
@@ -27,8 +27,8 @@ function AssistantEntry() {
   const identity = <><Avatar subject={{ kind: 'agent', name: 'mobe', look: defaultMobeLook('mobe') }} size={56} decorative />
     <span className="mobe-card__name">mobe</span></>;
   return <>
-    <button type="button" className="mobe-card" data-mobe-card="true" aria-label="和 mobe 对话"
-      onClick={() => setOpen(true)}>{identity}</button>
+    <Button variant="ghost" className="mobe-card" data-mobe-card="true" aria-label="和 mobe 对话"
+      onClick={() => setOpen(true)}>{identity}</Button>
     <Dialog open={open} title="和 mobe 对话" onClose={() => setOpen(false)} className="assistant-dialog">
       <div className="assistant-intro">
         {identity}

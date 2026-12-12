@@ -13,6 +13,8 @@ import { DaemonProxyDialog } from '../daemon-proxy/DaemonProxyDialog';
 import type { DevicePageActions, DevicePageViewModel } from './device-page-view-model';
 
 export interface DevicePageViewProps {
+  readonly onRestartDeclined?: () => void;
+  readonly onRemove?: () => void;
   readonly model: DevicePageViewModel;
   readonly actions: DevicePageActions;
 }
@@ -100,7 +102,7 @@ function SectionsBlock({ model, actions }: DevicePageViewProps) {
   );
 }
 
-export function DevicePageView({ model, actions }: DevicePageViewProps) {
+export function DevicePageView({ model, actions, onRestartDeclined, onRemove }: DevicePageViewProps) {
   const [proxyOpen, setProxyOpen] = useState(false);
 
   if (model.status === 'loading') return <LoadingState title="正在读取设备" />;
@@ -140,6 +142,12 @@ export function DevicePageView({ model, actions }: DevicePageViewProps) {
           <DaemonProxyDialog open={proxyOpen} onClose={() => setProxyOpen(false)} />
         </>
       ) : null}
+      {model.scope === 'current' && (onRemove || onRestartDeclined) && (
+        <div className="device-page__actions">
+          {!restart && onRestartDeclined && <Button onClick={onRestartDeclined}>重启 daemon</Button>}
+          {onRemove && <Button variant="danger" onClick={onRemove}>移除设备</Button>}
+        </div>
+      )}
       {restart && actions.onAskRestart && actions.onConfirmRestart ? (
         <>
           <div className="device-page__actions">

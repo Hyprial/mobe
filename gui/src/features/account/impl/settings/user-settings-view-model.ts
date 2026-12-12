@@ -46,6 +46,7 @@ export interface NameForm {
 
 export interface SignInModel {
   readonly loading: boolean;
+  readonly confirmedSignedOut?: boolean;
   readonly status: { readonly tone: 'status' | 'error'; readonly text: string } | null;
   readonly canLogin: boolean;
   readonly signingIn: boolean;

@@ -4,16 +4,17 @@
  *   device page, so there is one control per row and no nested buttons.
  * - There is no 「添加设备」 control (owner ruling 31: the prototype's toast is an explanation, not an action).
  */
-import { ErrorState, IconButton, ListRow, LoadingState } from '../../../../components/primitives';
+import { Button, ErrorState, IconButton, ListRow, LoadingState } from '../../../../components/primitives';
 import { PopoverFrame } from '../../../../components/shell';
 import type { DevicesActions, DevicesViewModel } from './devices-view-model';
 
 export interface DevicesPopoverViewProps {
+  readonly onReadOthers?: () => void;
   readonly model: DevicesViewModel;
   readonly actions: DevicesActions;
 }
 
-export function DevicesPopoverView({ model, actions }: DevicesPopoverViewProps) {
+export function DevicesPopoverView({ model, actions, onReadOthers }: DevicesPopoverViewProps) {
   return (
     <PopoverFrame label={model.heading}>
       <div className="device-popover">
@@ -42,6 +43,7 @@ export function DevicesPopoverView({ model, actions }: DevicesPopoverViewProps) 
             ))}
           </ul>
         ) : null}
+        {onReadOthers && <Button size="sm" variant="ghost" onClick={onReadOthers}>查看其他设备</Button>}
       </div>
     </PopoverFrame>
   );

@@ -355,6 +355,7 @@ function ShellBody({
 
   const chatLanding = route.page === 'chat' && !route.conversationId && !route.targetUri;
   const home = compact && chatLanding;
+  const welcomeHome = home && loginRequired;
   const onChatRoute = route.page === 'chat' && !chatLanding;
   const back = chatLanding || (onChatRoute && !compact) ? null
     : onChatRoute ? () => navigate({ page: 'chat' })
@@ -385,9 +386,9 @@ function ShellBody({
               notificationsUnread={notificationsUnread}
               showBellInToolbar={shellState.sidebarCollapsed && !compact}
               plusItems={plusItems}
-              mobeCard={node('mobeCard')}
-              orgPill={node('orgPill')}
-              recents={node('recents')}
+              mobeCard={welcomeHome ? null : node('mobeCard')}
+              orgPill={welcomeHome ? null : node('orgPill')}
+              recents={welcomeHome ? page : node('recents')}
               account={{
                 name: identity?.name ?? '我的账号',
                 image: identity?.image ?? null,
@@ -405,7 +406,7 @@ function ShellBody({
                   <IconButton icon="arrow-left" label={compact ? '返回' : '返回对话'} onClick={back} />
                 </div>
               ) : null}
-              {page}
+              {welcomeHome ? null : page}
             </main>
             {panel ? <div className="app-panel">{panel}</div> : null}
           </div>
