@@ -38,6 +38,7 @@ import {
   GROUP_POST_UNKNOWN_NOTICE,
   GroupSendController,
   historyNotice,
+  isCanonicalAgentUri,
   mergeGroupDisplayedMessages,
   useGroupChat,
   type ConnectedChatController,
@@ -180,11 +181,12 @@ function useChatProjection({
   const trusted = typeof identity === 'string' && identity.length > 0;
   const refreshDirectory = useCallback(async () => { await controller?.refreshDirectory(); }, [controller]);
 
+  const participant = state.participant ?? identity;
   const groupPort = useMemo<GroupChatPort | undefined>(() => (
     capabilities.groupChatRead && controller
-      ? { read: capabilities.groupChatRead, refreshDirectory, reportUnavailable, identity }
+      ? { read: capabilities.groupChatRead, refreshDirectory, reportUnavailable, identity: participant }
       : undefined
-  ), [capabilities.groupChatRead, controller, refreshDirectory, reportUnavailable, identity]);
+  ), [capabilities.groupChatRead, controller, refreshDirectory, reportUnavailable, participant]);
   const groupController = useGroupChat(groupPort, state.groups, state.targets);
   const groupState = useSyncExternalStore(
     groupController?.subscribe ?? noSubscription,
@@ -317,10 +319,11 @@ function useChatProjection({
     groupSend.reconcileMessages(groupSelected, groupEntry.messages);
   }, [groupSend, groupSelected, groupEntry?.historyStatus, groupEntry?.messages]);
 
-  const sendable = capabilities.chatTargets !== undefined && capabilities.chatSend !== undefined && trusted;
-  const groupSendable = capabilities.groupPost !== undefined && trusted && groupSend !== null;
   const directEntry = directSelected ? state.entries[directSelected] : undefined;
   const confirmed = typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
+  const sendable = capabilities.chatSend !== undefined && trusted && (capabilities.chatTargets !== undefined
+    || (selection.kind === 'session' && confirmed && isCanonicalAgentUri(selection.peer)));
+  const groupSendable = capabilities.groupPost !== undefined && trusted && groupSend !== null;
   const groupOperation = groupSelected ? groupSendState.operations[groupSelected] : undefined;
   const conversationId = groupEntry?.membershipStatus ? null : groupSelected ?? (confirmed ? subject?.id ?? null : null);
   const entry = groupEntry ?? directEntry;
