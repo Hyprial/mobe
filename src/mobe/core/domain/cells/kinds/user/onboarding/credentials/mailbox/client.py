@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import http.client
 import json
-import ssl
 from typing import Any
 import urllib.error
 import urllib.parse
@@ -76,17 +75,17 @@ class MailboxHttpClient:
     def __init__(self, transport: HttpTransport) -> None:
         if not isinstance(transport, HttpTransport):
             raise TypeError("transport must be an HttpTransport")
-        handlers: list[urllib.request.BaseHandler] = [_RefuseRedirect()]
-        if transport.proxy:
-            handlers.append(
-                urllib.request.ProxyHandler(
-                    {"http": transport.proxy, "https": transport.proxy}
-                )
-            )
-        if transport.ca_bundle:
-            context = ssl.create_default_context(cafile=transport.ca_bundle)
-            handlers.append(urllib.request.HTTPSHandler(context=context))
-        self._opener = urllib.request.build_opener(*handlers)
+        self._transport = transport
+        self._opener = (
+            None
+            if transport.proxy_handler_factory is not None
+            else transport.build_opener(_RefuseRedirect())
+        )
+
+    def _request_opener(self) -> urllib.request.OpenerDirector:
+        if self._opener is not None:
+            return self._opener
+        return self._transport.build_opener(_RefuseRedirect())
 
     def send_json(
         self,
@@ -124,7 +123,8 @@ class MailboxHttpClient:
         )
         socket_timeout = max(_MIN_SOCKET_TIMEOUT_S, timeout)
         try:
-            with self._opener.open(wire_request, timeout=socket_timeout) as response:
+            opener = self._request_opener()
+            with opener.open(wire_request, timeout=socket_timeout) as response:
                 status = int(response.status)
                 resp_headers = {k.lower(): v for k, v in response.headers.items()}
                 raw = _read_bounded(response)

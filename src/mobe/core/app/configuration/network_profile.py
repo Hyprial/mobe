@@ -1,12 +1,7 @@
-# Decision record (step 4 OIDC client merge, t1rd 2026-12-08, Q2):
-# - issuer_transport is the one rule for the proxy on the way to the issuer.
-#   The CLI refresh assembly and the daemon's three onboarding assembly points
-#   all call it, so a shell that exports only ALL_PROXY reaches the issuer
-#   through that proxy in both processes.  It reads the environment it is
-#   given at call time and takes only the derived HTTPS_PROXY (the issuer is
-#   https); an empty derivation leaves proxy None, so an explicit HTTP(S)_PROXY
-#   still applies through urllib's own environment handler.  It lives here,
-#   outside the login package, because resident code may not import that.
+# Decision record (daemon proxy, 2026-12-12)
+# - Bind the selected daemon home when constructing the issuer transport.
+#   Each new client uses the current saved route. The legacy no-home
+#   caller retains its environment-based transport.
 # Decision record (join landing page retired; owner 2026-12-08 join 清理；t1rd 认可):
 # - ``inviteBaseUrl`` is a retired v2 key.  Every v2 ``profile.json`` written
 #   before this change carries it, so a v2 record is read with it ignored,
@@ -65,6 +60,9 @@ from typing import TYPE_CHECKING, Mapping
 from mobe.kernel import configured_mobe_home
 
 if TYPE_CHECKING:
+    import ssl
+    from urllib.request import BaseHandler
+
     from mobe.identity import HttpTransport
 
 __all__ = [
@@ -363,10 +361,28 @@ def _check_https_url(value: object, field: str, where: str) -> None:
         )
 
 
-def issuer_transport(environ: Mapping[str, str]) -> HttpTransport:
-    """The issuer transport for ``environ``: its derived HTTPS proxy, or none."""
+def issuer_transport(
+    environ: Mapping[str, str], *, home: Path | str | None = None
+) -> HttpTransport:
+    """The issuer transport for ``environ``, or one home's daemon proxy policy."""
 
     from mobe.identity import HttpTransport, derived_proxy_environment
 
-    proxy = derived_proxy_environment(environ).get("HTTPS_PROXY")
-    return HttpTransport(proxy=proxy or None)
+    if home is None:
+        proxy = derived_proxy_environment(environ).get("HTTPS_PROXY")
+        return HttpTransport(proxy=proxy or None)
+
+    from .daemon_proxy import DaemonProxy, ProxySnapshot, StoreUnavailable
+    from .daemon_proxy.transport import proxy_handler
+
+    proxy = DaemonProxy.for_home(Path(home), environ=environ)
+
+    def _handler(context: ssl.SSLContext | None) -> BaseHandler:
+        try:
+            return proxy.handler(context=context)
+        except StoreUnavailable:
+            return proxy_handler(
+                ProxySnapshot(source="unavailable", value=None, no_proxy=()), context=context
+            )
+
+    return HttpTransport(proxy_handler_factory=_handler)

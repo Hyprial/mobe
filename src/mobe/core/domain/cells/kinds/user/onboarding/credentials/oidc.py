@@ -29,7 +29,6 @@ redirect-refusing opener and returns only the HTTP status.
 from __future__ import annotations
 
 import json
-import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -126,17 +125,8 @@ class OidcClient:
     """One issuer-facing client built from trusted transport data."""
 
     def __init__(self, transport: HttpTransport | None = None) -> None:
-        handlers: list[urllib.request.BaseHandler] = [_RefuseRedirect()]
-        if transport is not None and transport.proxy:
-            handlers.append(
-                urllib.request.ProxyHandler(
-                    {"http": transport.proxy, "https": transport.proxy}
-                )
-            )
-        if transport is not None and transport.ca_bundle:
-            context = ssl.create_default_context(cafile=transport.ca_bundle)
-            handlers.append(urllib.request.HTTPSHandler(context=context))
-        self._opener = urllib.request.build_opener(*handlers)
+        active = HttpTransport() if transport is None else transport
+        self._opener = active.build_opener(_RefuseRedirect())
 
     def request_json(
         self,
