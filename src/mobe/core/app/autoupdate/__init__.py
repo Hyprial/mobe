@@ -255,9 +255,7 @@ class InProcessAutoUpdateScheduler:
 
         return updates.auto_upgrade_enabled(self._resolved_home())
 
-    def _child_environment(
-        self, reason: str, *, proxy_override: str | None = None
-    ) -> dict[str, str]:
+    def _child_environment(self, reason: str) -> dict[str, str]:
         from mobe.core.app.configuration.daemon_proxy import (
             DaemonProxy,
             ProxyUnavailableError,
@@ -268,7 +266,7 @@ class InProcessAutoUpdateScheduler:
         try:
             snapshot = DaemonProxy.for_home(
                 self._resolved_home(), environ=source
-            ).snapshot(override=proxy_override)
+            ).snapshot()
         except StoreUnavailable:
             raise ProxyUnavailableError("daemon proxy policy is unavailable") from None
         environment = snapshot.child_environment(source, opt_in=True, export_schemes=False)
@@ -276,10 +274,8 @@ class InProcessAutoUpdateScheduler:
         environment[AUTOUPDATE_TRIGGER_ENV] = reason
         return environment
 
-    def _execute(
-        self, reason: str, *, proxy_override: str | None = None
-    ) -> subprocess.CompletedProcess[str]:
-        environment = self._child_environment(reason, proxy_override=proxy_override)
+    def _execute(self, reason: str) -> subprocess.CompletedProcess[str]:
+        environment = self._child_environment(reason)
         self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         log_path = self.state_dir / LOG_FILENAME
         with log_path.open("a", encoding="utf-8") as stream:
