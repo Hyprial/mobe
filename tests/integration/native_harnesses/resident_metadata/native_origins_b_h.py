@@ -11,6 +11,7 @@ inventory: existing rows byte-identical and in order, no row removed or moved be
 key in two parts.
 """
 NATIVE_ORIGINS_PART = {
+    "core/edge/adapters/storage/replicated_spaces/document/blocks.py": ("resident", ("new-module: CRDT file block storage",)),
     'daemon/impl/composition/agent_pins/__init__.py': ('resident', ('src/mobe/daemon/composition.py',)),
     'daemon/impl/composition/agent_pins/facade.py': ('resident', ('src/mobe/daemon/composition.py',)),
     "core/domain/cells/kinds/user/impl/journal.py": ("resident", ("new-module: User Cell admission, fencing and receipts",)),
