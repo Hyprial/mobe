@@ -94,12 +94,28 @@ test('real repository passes Layer 3 and reads MOBILE_WHITELIST from admission.p
   assert.equal(payload.catalogBoundedClient, true);
   assert.deepEqual(payload.whitelist, [...expected.methods].sort());
   assert.deepEqual(payload.verifiedWrites, [...expected.verifiedWrites].sort());
+  assert.ok(payload.mobileGuiMethods.includes('conversations.get'));
+  assert.deepEqual(payload.verifiedWrites, ['conversations.post', 'message.send']);
   for (const method of payload.mobileGuiMethods) {
     assert.ok(expected.methods.has(method), `mobile GUI method ${method} outside MOBILE_WHITELIST`);
   }
 });
 
 const NEGATIVE_CASES = [
+  {
+    id: 'group-management-in-whitelist',
+    relPath: ADMISSION_REL,
+    target: '"daemon.status",',
+    replacement: '"daemon.status",\n    "conversations.members.add",',
+    expectedKind: 'unaudited-method-in-mobile-whitelist',
+  },
+  {
+    id: 'target-directory-in-whitelist',
+    relPath: ADMISSION_REL,
+    target: '"daemon.status",',
+    replacement: '"daemon.status",\n    "targets",',
+    expectedKind: 'forbidden-pc-method-in-mobile-whitelist',
+  },
   {
     id: 'pc-method-in-whitelist',
     relPath: ADMISSION_REL,

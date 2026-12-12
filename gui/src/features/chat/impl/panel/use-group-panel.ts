@@ -32,6 +32,7 @@ import { useGroupTitle } from './use-group-title';
 type Reporter = Parameters<ReturnType<typeof useNotifyUnavailable>>;
 
 export interface GroupPanelInput {
+  readonly startAdding?: boolean;
   readonly conversationId: string;
   readonly capabilities: GuiCapabilities;
   readonly ports: ConversationPorts | undefined;
@@ -73,7 +74,9 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
 
   const org = useOrgDomain();
   const { controller, snapshot } = useSharedGroupAdmin(capabilities.groupAdmin, report);
-  const [view, setView] = useState<GroupPanelModel['view']>('members');
+  const [requestedView, setView] = useState<GroupPanelModel['view']>(input.startAdding ? 'add' : 'members');
+  const canAdd = Boolean(controller) && snapshot.groups[id]?.detail?.canManageMembers === true && canCall('conversations.members.add');
+  const view = requestedView === 'add' && !canAdd ? 'members' : requestedView;
   const [draft, setDraft] = useState<string | null>(null);
   const [addQuery, setAddQuery] = useState('');
   const [selected, setSelected] = useState<readonly string[]>([]);
@@ -98,7 +101,6 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     : detail?.canManageMembers === false
       ? 'member'
       : 'unknown';
-  const canAdd = Boolean(controller) && detail?.canManageMembers === true && canCall('conversations.members.add');
 
   const candidates = useGroupCandidates(capabilities, report, ports?.people, true);
   const present = useMemo(() => new Set(members.map(row => row.memberId)), [members]);
@@ -310,7 +312,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     onSearchCandidates: setAddQuery,
     onToggle: (member, checked) => setSelected(current =>
       checked ? [...new Set([...current, member])] : current.filter(row => row !== member)),
-    onAddSelected: () => { if (remaining.length > 0 && !failed) void runAdds(remaining); },
+    onAddSelected: () => { if (canAdd && remaining.length > 0 && !failed) void runAdds(remaining); },
     onCancelAdd: () => {
       if (ownAdd?.status === 'pending' || ownAdd?.status === 'unknown') return;
       if (ownAdd?.status === 'rejected') controller?.dismissAddMemberState();

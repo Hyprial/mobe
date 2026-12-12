@@ -6,13 +6,10 @@
  * - Polling runs while at least one of them is mounted and stops with the last one. A remount on the same
  *   connection keeps the controller's state (selection, drafts, recovery key) instead of starting from nothing.
  * - Refusals go to the reporter of whichever user rendered last; every user hands in the same notifier.
- * - No chat directory without `messageRead`: the hook then returns null and nothing is faked. A connection that reads
- *   but has no chat-object directory (`chatTargets`) lists and reads participant-scoped direct conversations with
- *   the send port left unbound, which replaces the deleted read-only reader
- *   (P1 layer G, 2026-12-09; P1-plan §2.5).
+ * - The daemon catalog gates each write. Without a target directory the controller can send only
+ *   to the canonical agent of an existing participant-scoped conversation.
  * - The inbox/outbox query port is handed to the controller only while the served catalog admits `message.query`
- *   (#569 mobile guard, 2026-12-09). The mobile whitelist does not, so the phone reader issues only
- *   conversations.list and conversations.history instead of asking a method its connection refuses.
+ *   (#569 mobile guard, 2026-12-09). The mobile whitelist does not, so the phone discovers conversations through conversations.list.
  */
 import { useEffect } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
@@ -60,7 +57,7 @@ function entryFor(capabilities: GuiCapabilities): SharedEntry | null {
     conversations: (cursor, kinds) => messageRead.conversations(cursor, kinds),
     includeGroups: capabilities.groupChatRead !== undefined,
     history: (documentId, cursor, mode) => messageRead.history(documentId, cursor, mode),
-    send: chatTargets ? capabilities.chatSend : undefined,
+    send: capabilities.chatSend,
     identity: capabilities.chatSession?.actor,
     isCurrentSession: () => scope.current !== undefined && scope.current === activeSession,
     reportUnavailable: (subject, detail) => reporter.current?.(subject, detail),
