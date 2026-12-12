@@ -32,7 +32,7 @@
 # for INVITE_EXPIRED), because the receipt's lastError keeps {code, at}.
 # Known limit: with two transient tailnets only one holds the record; the other
 # is retried at the next start, not by the tick.
-"""Invite redemption, bounded retry and local directory input for offline tools."""
+"""Invite redemption and bounded retry against Tailnet receipts."""
 from __future__ import annotations
 
 import json
@@ -40,13 +40,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from mobe.core.edge.services.tailnet import (
-    clear_degraded_redemption, hold_stale_redemptions, initialize_once,
-    read_degraded_redemption, read_receipts, receipt_path,
-    record_degraded_redemption, stale_redemption_code,
-)
+import mobe.core.edge.services.tailnet as _tailnet
 from ..policy import ForwardingSidecarError
-from .settings import durable_json_write as atomic_json_write, pin_authority, tailnet_settings
+from . import settings as _settings
+
+__all__ = ["redeem_once", "retry_degraded_redemption"]
 
 
 def redeem_once(home: Path, invite: dict, rpc) -> None:
@@ -55,7 +53,7 @@ def redeem_once(home: Path, invite: dict, rpc) -> None:
     # Filtered status refuses unknown tailnets; initial redemption enumerates.
     status = rpc('membership-status', {})
     initialized = any(row['tailnetId'] == tailnet_id for row in status['tailnets'])
-    path = receipt_path(home, tailnet_id)
+    path = _tailnet.receipt_path(home, tailnet_id)
     try:
         previous = json.loads(path.read_text())
     except FileNotFoundError:
@@ -66,17 +64,17 @@ def redeem_once(home: Path, invite: dict, rpc) -> None:
         or previous.get('redemption', {}).get('invite', {}).get('inviteId') != invite['inviteId'])
     if previous is not None and previous['params']['authority'] != invite['authority']:
         explicit_repin = (previous['state'] == 'complete' and new_invite
-            and tailnet_settings(home)['authorities'].get(tailnet_id) == invite['authority'])
+            and _settings.tailnet_settings(home)['authorities'].get(tailnet_id) == invite['authority'])
         if not explicit_repin:
             raise ForwardingSidecarError('Explicit re-pin required.', code='AUTHORITY_PIN_MISMATCH')
     if new_invite:
-        pin_authority(home, tailnet_id, invite['authority'])
-        atomic_json_write(path, {'state': 'pending', 'params': params,
+        _settings.pin_authority(home, tailnet_id, invite['authority'])
+        _settings.durable_json_write(path, {'state': 'pending', 'params': params,
             'redemption': {'operationId': 'redeem-' + invite['inviteId'], 'invite': invite},
             'diagnostics': {'source': 'invite-v3'}})
-        clear_degraded_redemption(home, tailnet_id=tailnet_id)
-    initialize_once(home, params, rpc, initialized=initialized)
-    clear_degraded_redemption(home, tailnet_id=tailnet_id)
+        _tailnet.clear_degraded_redemption(home, tailnet_id=tailnet_id)
+    _tailnet.initialize_once(home, params, rpc, initialized=initialized)
+    _tailnet.clear_degraded_redemption(home, tailnet_id=tailnet_id)
 
 
 def retry_degraded_redemption(app: Any) -> None:
@@ -89,7 +87,7 @@ def retry_degraded_redemption(app: Any) -> None:
     home = getattr(app, 'mobe_home', None)
     if home is None:
         return
-    record = read_degraded_redemption(home)
+    record = _tailnet.read_degraded_redemption(home)
     if record is None or record.get('retryable') is False:
         return
     if time.time_ns() // 1_000_000 < (record.get('nextAttemptAtMs') or 0):
@@ -98,21 +96,21 @@ def retry_degraded_redemption(app: Any) -> None:
     if supervisor is None:
         return
     tailnet_id = record['tailnetId']
-    receipt = read_receipts(home).get(tailnet_id)
+    receipt = _tailnet.read_receipts(home).get(tailnet_id)
     if receipt is None or receipt.get('state') == 'complete' or 'redemption' not in receipt:
-        clear_degraded_redemption(home)
-        hold_stale_redemptions(home, read_receipts(home), getattr(app, '_log', None))
+        _tailnet.clear_degraded_redemption(home)
+        _tailnet.hold_stale_redemptions(home, _tailnet.read_receipts(home), getattr(app, '_log', None))
         return
-    stale_code = stale_redemption_code(receipt)
+    stale_code = _tailnet.stale_redemption_code(receipt)
     if stale_code is not None:
-        hold_stale_redemptions(home, {tailnet_id: receipt}, getattr(app, '_log', None))
+        _tailnet.hold_stale_redemptions(home, {tailnet_id: receipt}, getattr(app, '_log', None))
         return
     log = getattr(app, '_log', None)
     started_ms = time.time_ns() // 1_000_000
     try:
-        initialize_once(home, receipt['params'], supervisor.membership_request, initialized=False)
+        _tailnet.initialize_once(home, receipt['params'], supervisor.membership_request, initialized=False)
     except ForwardingSidecarError as error:
-        updated = record_degraded_redemption(home, tailnet_id=tailnet_id,
+        updated = _tailnet.record_degraded_redemption(home, tailnet_id=tailnet_id,
                                              invite_id=record.get('inviteId'),
                                              code=error.code, error=str(error))
         if log is not None:
@@ -123,7 +121,7 @@ def retry_degraded_redemption(app: Any) -> None:
     except Exception as error:  # noqa: BLE001 - the retry must never kill the tick
         # An unexpected failure is still a failed attempt: arm the same bounded
         # backoff so the tick never hot-loops on a due record.
-        updated = record_degraded_redemption(home, tailnet_id=tailnet_id,
+        updated = _tailnet.record_degraded_redemption(home, tailnet_id=tailnet_id,
                                              invite_id=record.get('inviteId'),
                                              code=type(error).__name__, error=str(error))
         if log is not None:
@@ -131,9 +129,9 @@ def retry_degraded_redemption(app: Any) -> None:
                 errorType=type(error).__name__, error=str(error)[:300],
                 attempts=updated['attempts'], nextRetryAtMs=updated['nextAttemptAtMs'])
         return
-    previous = clear_degraded_redemption(home)
+    previous = _tailnet.clear_degraded_redemption(home)
     if log is not None:
         log('info', 'zenoh', 'membership.redemption.completed', tailnetId=tailnet_id,
             attempts=previous['attempts'] if previous else None,
             elapsedMs=time.time_ns() // 1_000_000 - started_ms)
-    hold_stale_redemptions(home, read_receipts(home), getattr(app, '_log', None))
+    _tailnet.hold_stale_redemptions(home, _tailnet.read_receipts(home), getattr(app, '_log', None))

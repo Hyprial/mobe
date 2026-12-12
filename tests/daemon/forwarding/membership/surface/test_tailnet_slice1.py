@@ -39,10 +39,21 @@ def _seed_device(home: Path, sidecar: FakeMembershipSidecar) -> DeviceRecord:
 
 
 def test_old_resolve_export_is_removed_from_forwarding_membership() -> None:
-    import mobe.core.edge.services.forwarding.membership as legacy
+    from mobe.core.edge.services.forwarding import membership
 
-    assert not hasattr(legacy, "resolve")
-    assert "resolve" not in legacy.__all__
+    for module in (membership, membership.impl):
+        for name in ("resolve", "MembershipTarget", "TargetKind"):
+            assert not hasattr(module, name)
+            assert name not in module.__all__
+
+
+def test_redemption_does_not_reexport_tailnet_receipt_helpers() -> None:
+    from mobe.core.edge.services import tailnet
+    from mobe.core.edge.services.forwarding.membership import migration
+
+    assert callable(migration.redeem_once)
+    assert callable(migration.retry_degraded_redemption)
+    assert not {name for name in tailnet.__all__ if hasattr(migration, name)}
 
 
 def test_runtime_ports_exports_tailnet_contracts() -> None:

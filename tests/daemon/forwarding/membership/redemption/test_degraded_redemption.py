@@ -225,7 +225,7 @@ def test_retry_failure_records_next_attempt_and_exact_reason(node):
 
 
 def test_unexpected_retry_error_still_arms_the_backoff(node, monkeypatch):
-    from mobe.core.edge.services.forwarding.membership import migration
+    from mobe.core.edge.services import tailnet
     node.sidecar.seed('space')
     created = node.sidecar.membership_request('invite-create', {
         'operationId': 'create-1', 'tailnetId': 'space', 'spaceId': 'space',
@@ -238,16 +238,16 @@ def test_unexpected_retry_error_still_arms_the_backoff(node, monkeypatch):
     def explode(*args, **kwargs):
         raise RuntimeError('sidecar transport torn down mid-request')
 
-    monkeypatch.setattr(migration, 'initialize_once', explode)
+    monkeypatch.setattr(tailnet, 'initialize_once', explode)
     app = _RetryApp(node)
     app.retry()
-    record = migration.read_degraded_redemption(node.home)
+    record = tailnet.read_degraded_redemption(node.home)
     assert record['attempts'] == 2
     assert record['code'] == 'RuntimeError'
     assert record['nextAttemptAtMs'] > node.sidecar.now_ms
     # a second tick inside the window must not retry again
     app.retry()
-    assert migration.read_degraded_redemption(node.home)['attempts'] == 2
+    assert tailnet.read_degraded_redemption(node.home)['attempts'] == 2
 
 
 def test_ps_projection_carries_the_degraded_redemption(node):
