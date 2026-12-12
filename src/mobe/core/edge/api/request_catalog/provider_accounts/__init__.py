@@ -167,6 +167,12 @@ _ERRORS = {
         "The model service refused the request.",
     ),
 }
+_LEDGER_ACTIONS = frozenset({"catalog", "login", "logout"})
+_LEDGER_UNAVAILABLE = MethodError(
+    ipc_errors.PROVIDER_STORE_UNAVAILABLE,
+    data_schema=obj({"reason": {"type": "string", "const": "grant-ledger-unreadable"}}),
+    description="The local grant ledger could not be read.",
+)
 _UNAVAILABLE = (
     ipc_errors.SERVICE_UNAVAILABLE,
     "The model account service is unavailable.",
@@ -189,6 +195,7 @@ def handle(action, app, params, *, trusted_message_origin=None):
                     "Write-only input must fit in 16384 UTF-8 bytes.",
                 )
     accounts = app.provider_accounts
+    data = None
     try:
         if action == "list":
             return accounts.list_accounts(params.get("provider"))
@@ -207,10 +214,15 @@ def handle(action, app, params, *, trusted_message_origin=None):
             return accounts.cancel(operation)
         return accounts.status(operation, wait_seconds=params.get("waitSeconds", 0))
     except ModelProviderError as error:
-        code, message = _ERRORS.get(error.reason, _UNAVAILABLE)
+        if action in _LEDGER_ACTIONS and error.reason == "grant_ledger_unreadable":
+            code = _LEDGER_UNAVAILABLE.code
+            message = _LEDGER_UNAVAILABLE.description
+            data = {"reason": "grant-ledger-unreadable"}
+        else:
+            code, message = _ERRORS.get(error.reason, _UNAVAILABLE)
     except Exception:
         code, message = ipc_errors.DAEMON_ERROR, "Model account operation failed."
-    raise DaemonRequestError(code, message)
+    raise DaemonRequestError(code, message, data)
 
 
 def binding(name, schemas):
@@ -219,12 +231,15 @@ def binding(name, schemas):
     errors = {code for code, _ in (*_ERRORS.values(), _UNAVAILABLE)} | {
         ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.DAEMON_ERROR
     }
+    declared = [MethodError(code) for code in sorted(errors)]
+    if action in _LEDGER_ACTIONS:
+        declared.append(_LEDGER_UNAVAILABLE)
     return MethodSpec(
         name=name,
         owner="daemon.provider-accounts",
         params_schema=schemas[0],
         result_schema=schemas[1],
-        errors=tuple(MethodError(code) for code in sorted(errors)),
+        errors=tuple(declared),
         mode="unary",
         mutates=not read,
         retry="safe" if read else "never",

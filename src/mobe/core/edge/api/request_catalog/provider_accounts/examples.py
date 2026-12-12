@@ -118,6 +118,20 @@ def examples(action, params, result):
             ),
         )
     )
+    if action in ("catalog", "login", "logout"):
+        cases.append(
+            MethodExample(
+                "ledger-unavailable",
+                "domain-error",
+                "Local grant ownership cannot be determined.",
+                params,
+                error=MethodExampleError(
+                    ipc_errors.PROVIDER_STORE_UNAVAILABLE,
+                    "The local grant ledger could not be read.",
+                    {"reason": "grant-ledger-unreadable"},
+                ),
+            )
+        )
     if action in ("login", "logout"):
         cases.append(
             MethodExample(

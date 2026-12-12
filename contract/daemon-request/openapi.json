@@ -95556,6 +95556,11 @@
                   "summary": "empty",
                   "value": {}
                 },
+                "ledger-unavailable": {
+                  "description": "Local grant ownership cannot be determined.",
+                  "summary": "ledger-unavailable",
+                  "value": {}
+                },
                 "unavailable": {
                   "description": "Account service unavailable.",
                   "summary": "unavailable",
@@ -95565,6 +95570,7 @@
               "schema": {
                 "additionalProperties": false,
                 "examples": [
+                  {},
                   {},
                   {},
                   {},
@@ -95903,6 +95909,35 @@
                         "message"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PROVIDER_STORE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "const": "grant-ledger-unreadable",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -96000,6 +96035,19 @@
             },
             "kind": "domain-error",
             "name": "denied",
+            "params": {}
+          },
+          {
+            "description": "Local grant ownership cannot be determined.",
+            "error": {
+              "code": "PROVIDER_STORE_UNAVAILABLE",
+              "data": {
+                "reason": "grant-ledger-unreadable"
+              },
+              "message": "The local grant ledger could not be read."
+            },
+            "kind": "domain-error",
+            "name": "ledger-unavailable",
             "params": {}
           },
           {
@@ -96440,6 +96488,14 @@
                     "provider": "example"
                   }
                 },
+                "ledger-unavailable": {
+                  "description": "Local grant ownership cannot be determined.",
+                  "summary": "ledger-unavailable",
+                  "value": {
+                    "kind": "subscription",
+                    "provider": "example"
+                  }
+                },
                 "managed": {
                   "description": "Managed or ambiguous grant entries cannot be changed directly.",
                   "summary": "managed",
@@ -96460,6 +96516,10 @@
               "schema": {
                 "additionalProperties": false,
                 "examples": [
+                  {
+                    "kind": "subscription",
+                    "provider": "example"
+                  },
                   {
                     "kind": "subscription",
                     "provider": "example"
@@ -96792,6 +96852,35 @@
                         "message"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PROVIDER_STORE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "const": "grant-ledger-unreadable",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -96860,6 +96949,22 @@
             },
             "kind": "domain-error",
             "name": "denied",
+            "params": {
+              "kind": "subscription",
+              "provider": "example"
+            }
+          },
+          {
+            "description": "Local grant ownership cannot be determined.",
+            "error": {
+              "code": "PROVIDER_STORE_UNAVAILABLE",
+              "data": {
+                "reason": "grant-ledger-unreadable"
+              },
+              "message": "The local grant ledger could not be read."
+            },
+            "kind": "domain-error",
+            "name": "ledger-unavailable",
             "params": {
               "kind": "subscription",
               "provider": "example"
@@ -97917,6 +98022,14 @@
                     "provider": "example"
                   }
                 },
+                "ledger-unavailable": {
+                  "description": "Local grant ownership cannot be determined.",
+                  "summary": "ledger-unavailable",
+                  "value": {
+                    "keyId": "sample-key-id",
+                    "provider": "example"
+                  }
+                },
                 "managed": {
                   "description": "Managed or ambiguous grant entries cannot be changed directly.",
                   "summary": "managed",
@@ -97937,6 +98050,10 @@
               "schema": {
                 "additionalProperties": false,
                 "examples": [
+                  {
+                    "keyId": "sample-key-id",
+                    "provider": "example"
+                  },
                   {
                     "keyId": "sample-key-id",
                     "provider": "example"
@@ -98197,6 +98314,35 @@
                         "message"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PROVIDER_STORE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "const": "grant-ledger-unreadable",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
                     }
                   ]
                 }
@@ -98264,6 +98410,22 @@
             },
             "kind": "domain-error",
             "name": "denied",
+            "params": {
+              "keyId": "sample-key-id",
+              "provider": "example"
+            }
+          },
+          {
+            "description": "Local grant ownership cannot be determined.",
+            "error": {
+              "code": "PROVIDER_STORE_UNAVAILABLE",
+              "data": {
+                "reason": "grant-ledger-unreadable"
+              },
+              "message": "The local grant ledger could not be read."
+            },
+            "kind": "domain-error",
+            "name": "ledger-unavailable",
             "params": {
               "keyId": "sample-key-id",
               "provider": "example"
@@ -182331,6 +182493,23 @@
           "code": "TARGET_NOT_FOUND",
           "dataSchema": null,
           "description": ""
+        },
+        {
+          "code": "PROVIDER_STORE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "grant-ledger-unreadable",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The local grant ledger could not be read."
         }
       ],
       "httpBinding": {
@@ -182552,6 +182731,19 @@
           },
           "kind": "domain-error",
           "name": "denied",
+          "params": {}
+        },
+        {
+          "description": "Local grant ownership cannot be determined.",
+          "error": {
+            "code": "PROVIDER_STORE_UNAVAILABLE",
+            "data": {
+              "reason": "grant-ledger-unreadable"
+            },
+            "message": "The local grant ledger could not be read."
+          },
+          "kind": "domain-error",
+          "name": "ledger-unavailable",
           "params": {}
         },
         {
@@ -182832,6 +183024,23 @@
           "code": "TARGET_NOT_FOUND",
           "dataSchema": null,
           "description": ""
+        },
+        {
+          "code": "PROVIDER_STORE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "grant-ledger-unreadable",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The local grant ledger could not be read."
         }
       ],
       "httpBinding": {
@@ -183048,6 +183257,22 @@
           },
           "kind": "domain-error",
           "name": "denied",
+          "params": {
+            "kind": "subscription",
+            "provider": "example"
+          }
+        },
+        {
+          "description": "Local grant ownership cannot be determined.",
+          "error": {
+            "code": "PROVIDER_STORE_UNAVAILABLE",
+            "data": {
+              "reason": "grant-ledger-unreadable"
+            },
+            "message": "The local grant ledger could not be read."
+          },
+          "kind": "domain-error",
+          "name": "ledger-unavailable",
           "params": {
             "kind": "subscription",
             "provider": "example"
@@ -183616,6 +183841,23 @@
           "code": "TARGET_NOT_FOUND",
           "dataSchema": null,
           "description": ""
+        },
+        {
+          "code": "PROVIDER_STORE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "grant-ledger-unreadable",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The local grant ledger could not be read."
         }
       ],
       "httpBinding": {
@@ -183760,6 +184002,22 @@
           },
           "kind": "domain-error",
           "name": "denied",
+          "params": {
+            "keyId": "sample-key-id",
+            "provider": "example"
+          }
+        },
+        {
+          "description": "Local grant ownership cannot be determined.",
+          "error": {
+            "code": "PROVIDER_STORE_UNAVAILABLE",
+            "data": {
+              "reason": "grant-ledger-unreadable"
+            },
+            "message": "The local grant ledger could not be read."
+          },
+          "kind": "domain-error",
+          "name": "ledger-unavailable",
           "params": {
             "keyId": "sample-key-id",
             "provider": "example"

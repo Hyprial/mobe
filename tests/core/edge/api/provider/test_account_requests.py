@@ -62,8 +62,8 @@ def test_enumeration_uses_composed_accounts_without_owner_store():
     ) == {"providers": []}
 
 
-def test_two_create_only_requests_in_one_daemon_save_once():
-    from mobe.core.edge.adapters.provider.magpie.accounts import MagpieAccounts
+def test_two_create_only_requests_in_one_daemon_save_once(tmp_path):
+    from mobe.core.edge.adapters.provider.magpie.interface import MagpieAccounts, MagpieMutationPolicy
 
     saving = Event()
     competing = Event()
@@ -88,7 +88,9 @@ def test_two_create_only_requests_in_one_daemon_save_once():
         return {"providers": rows.copy(), "presets": [{"id": "demo"}]}
 
     app = SimpleNamespace(
-        provider_accounts=MagpieAccounts(SimpleNamespace(request=request))
+        provider_accounts=MagpieAccounts(
+            SimpleNamespace(request=request), policy=MagpieMutationPolicy(tmp_path / "gateway-ledger.json")
+        )
     )
 
     def invoke(secret):
@@ -451,3 +453,50 @@ def test_managed_provider_error_maps_to_conflict_and_allows_read_recovery(
         {},
         trusted_message_origin="ipc",
     ) == list_data
+
+
+@pytest.mark.parametrize(
+    ("method", "params"),
+    [
+        ("catalog", {}),
+        ("login", {"provider": "demo", "kind": "subscription"}),
+        ("login", {"provider": "demo", "kind": "api-key", "secret": "sample-input"}),
+        ("logout", {"provider": "demo", "keyId": "sample-id"}),
+    ],
+)
+def test_grant_ledger_unreadable_is_a_declared_local_store_failure(method, params):
+    def unreadable(*args, **kwargs):
+        raise ModelProviderError("grant_ledger_unreadable")
+
+    accounts = SimpleNamespace(catalog=unreadable, begin=unreadable, import_key=unreadable, logout=unreadable)
+    name = f"user.provider.{method}"
+    with pytest.raises(DaemonRequestError) as refused:
+        METHOD_REGISTRY.invoke(
+            SimpleNamespace(provider_accounts=accounts), name, params, trusted_message_origin="ipc"
+        )
+    error = refused.value
+    assert error.code == ipc_errors.PROVIDER_STORE_UNAVAILABLE
+    assert error.data == {"reason": "grant-ledger-unreadable"}
+    assert "grant ledger" in str(error).lower()
+    assert "sample-input" not in str(error) and error.__context__ is None
+    declared = {entry.code: entry for entry in METHOD_REGISTRY.get(name).spec.errors}
+    assert declared[error.code].data_schema["properties"]["reason"]["const"] == error.data["reason"]
+
+
+@pytest.mark.parametrize(
+    "record",
+    [b"invalid", b'{"version":true,"owned":[]}', b'{"version":1,"owned":[],"owned":[]}'],
+)
+def test_real_unreadable_grant_ledger_is_not_an_empty_catalog(tmp_path, monkeypatch, record):
+    from mobe.core.app.composition import build_provider_accounts
+    from mobe.core.edge.adapters.provider.magpie.interface import MagpieManagement
+    from mobe.kernel import secure_private_directory, write_private_file_atomic
+
+    ledger_dir = secure_private_directory(tmp_path / "service-grants", create=True)
+    write_private_file_atomic(ledger_dir / "gateway-ledger.json", record)
+    monkeypatch.setattr(MagpieManagement, "request", lambda *args: {"providers": [], "presets": []})
+    app = SimpleNamespace(provider_accounts=build_provider_accounts(tmp_path))
+    with pytest.raises(DaemonRequestError) as refused:
+        METHOD_REGISTRY.invoke(app, "user.provider.catalog", {}, trusted_message_origin="ipc")
+    assert refused.value.code == ipc_errors.PROVIDER_STORE_UNAVAILABLE
+    assert refused.value.data == {"reason": "grant-ledger-unreadable"}
