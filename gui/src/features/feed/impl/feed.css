@@ -68,6 +68,23 @@
   text-align: center;
 }
 
+.feed-intro {
+  display: grid;
+  justify-items: center;
+  gap: var(--ui-space-4);
+  max-width: var(--ui-measure-form);
+  margin: var(--ui-space-8) auto;
+}
+
+.feed-intro h2, .feed-intro p {
+  margin: 0;
+}
+
+.feed-intro p {
+  color: var(--ui-ink-2);
+  line-height: var(--ui-leading-relaxed);
+}
+
 .feed-notice__text {
   margin: 0;
   color: var(--ui-ink-2);

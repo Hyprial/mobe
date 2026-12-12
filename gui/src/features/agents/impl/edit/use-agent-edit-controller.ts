@@ -1,35 +1,11 @@
 /**
- * Decision record (GUI rework P2 layer 4, 2026-12-09; P2-plan §1.1, §1.5, §1.6, §2.4, §3.1, owner decisions #9–#12):
- * - The controller holds the page's state, persists the unpublished work in the draft store on every change and hands
- *   `buildAgentEditViewModel` an `AgentEditSource`. It depends only on `AgentEditPorts`; each port is present only when
- *   the session may call its method, and an action whose port is absent is left out so the view does not render it.
- * - The route's agent id is whatever names the agent to the daemon: `agentId` when `agent.list` / `agent.create` return
- *   one, the actor otherwise (the daemon resolves both through `resolve_local_actor`). Adapter rows name the agent
- *   holding them by actor, so a row held by this agent's actor counts as held by this agent.
- * - Edit load reads `agent.cell.get` and `agent.list` together. A stored draft made against the same revision is reused;
- *   one made against an older base is rebased onto the new cell; otherwise the draft starts from the cell.
- *   `AGENT_NOT_FOUND` shows the page's 「已不存在」 state.
- * - Publish checks the responsibility length first (500, the daemon's limit, which it reports without data), then sends
- *   `agent.cell.update` with the full params and renames only when the name changed. The success toast names the new
- *   stored `revision`: in the contract example `appliedRevision` is the revision the runtime applied (the old one), so
- *   the plan's 「r<appliedRevision>」 would repeat the base revision the review sheet already showed.
- * - A revision conflict keeps the draft, warns with the daemon's revision and a 刷新 action, and puts the sheet in its
- *   conflict state. The action calls the current refresh through a ref. Create refusals use error notices and partial
- *   success uses a warning, so neither receives the shell's success badge.
- *   A cell at expected+1 whose content equals the draft confirms the cell write. Other readbacks rebase onto the new
- *   cell and list overlapping changes in the review. Unsettled renames require a fresh directory row before retry.
- *   A refused rename keeps the draft name and any acknowledged cell revision. `USER_AGENT_IMMUTABLE` makes structure read-only.
- * - Create sends the typed name as `name` and the work directory (C5 `displayName` has not landed; BLOCKED on C5). When
- *   the draft holds members, connections or a responsibility, it then reads the new cell and publishes the draft against
- *   it; the avatar draft is saved by the composition. A failure in either step moves the draft to the new agent's key and
- *   opens its edit page with the reason (decision #9). A created agent always lands on its edit page. An unknown create
- *   outcome is retained with its draft. The user can check contacts, explicitly send a new request, or discard the draft.
- * - Start after create runs only when the draft has a harness member and the start port exists (decision #10); the toast
- *   says 正在启动 only after the start call succeeded. The work directory is editable only while creating (decision #12).
- * - Harness model drafts are separate from cell structure. Publish the member structure first, then let configure
- *   validate and write each changed intent. Keep the model ID and the daemon's durable operation ID for readback.
+ * Agent edits retain drafts per client. A stale cell revision requires review of the rebased changes.
+ * Creation writes the record before the cell, models and avatar. Preserve unresolved writes for inspection.
+ * Task shortcuts prefill only a name and responsibility. Clear the hint on confirmed creation, even if a
+ * later configuration step fails. Only an explicitly selected harness can start after creation.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { writeNavigationValue } from '../../../../lib/navigation-state';
 import type { MobeLook } from '../../../../components/avatar';
 import type { NotifyInput } from '../../../../components/notifications';
 import type {
@@ -159,6 +135,7 @@ export interface AgentEditController {
 }
 
 interface EditState {
+  readonly assistantTask?: AgentEditDraft['assistantTask'];
   readonly status: AgentEditSource['status'];
   readonly error: string | null;
   readonly tab: AgentEditTab;
@@ -213,6 +190,7 @@ function initialState(mode: AgentEditMode, drafts: AgentDraftStore | undefined, 
     base: null,
     snapshot: null,
     draft: stored?.draft ?? emptyDraft(),
+    assistantTask: stored?.assistantTask,
     overlaps: [],
     displayName: stored?.displayName ?? '',
     baseDisplayName: null,
@@ -239,6 +217,7 @@ function initialState(mode: AgentEditMode, drafts: AgentDraftStore | undefined, 
 function retainedDraft(state: EditState): AgentEditDraft {
   return {
     base: state.base, draft: state.draft, displayName: state.displayName,
+    ...(state.assistantTask ? { assistantTask: state.assistantTask } : {}),
     ...(state.pendingRename === null ? {} : { pendingRename: state.pendingRename }),
     ...(state.pendingModel === null ? {} : { pendingModel: state.pendingModel }),
     ...(Object.keys(state.modelEdits).length === 0 ? {} : { modelEdits: state.modelEdits }),
@@ -715,6 +694,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     const s = stateRef.current;
     const name = s.displayName.trim();
     if (!active.current || !creating || name === '' || !write?.create || publishing.current) return;
+    if (s.assistantTask && !s.draft.responsibility?.trim()) return;
     if (retry !== (s.publish.state === 'unknown')) return;
     if (rejectTooLong() || !modelInputsValid(s)) return;
     const seq = loadSeq.current;
@@ -805,6 +785,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       }
       setState(initialState({ kind: 'create' }, undefined, true));
       const shell = inputRef.current.shell;
+      if (s.assistantTask) writeNavigationValue('dismissedTaskHint', s.assistantTask.owner);
       shell.navigate({ page: 'agent-edit', agentId: created.agentId, focusTitle: true });
       if (failures.length > 0) shell.notify({ tone: 'warning', text: `已创建 ${name}，但${failures.join('')}` });
       else shell.toast(started ? `已创建 ${name}，正在启动` : `已创建 ${name}`);
@@ -891,7 +872,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     ...(input.avatar.imageChange ? { imageChange: input.avatar.imageChange } : {}),
     ownerName: input.ownerName,
     responsibilitySupported: structureWritable,
-    responsibilityError: state.responsibilityError,
+    responsibilityError: state.assistantTask && !state.draft.responsibility?.trim() ? '请填写助手职责。' : state.responsibilityError,
     readOnlyStructure: state.readOnlyStructure,
     adapters,
     agentDirectory: state.agentDirectory,
@@ -983,7 +964,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         drafts?.clear(key);
         setState({ ...initialState(mode, undefined, true), adapters: state.adapters, agentDirectory: state.agentDirectory });
       },
-    } : { onCreate: () => { void create(); } } : {}),
+    } : {
+      onCreate: state.assistantTask && !state.draft.responsibility?.trim() ? undefined : () => { void create(); },
+    } : {}),
     onBackToEdit: () => {
       const { publish } = stateRef.current;
       if (publish.state === 'busy' || publish.state === 'unknown') return;
