@@ -122,9 +122,10 @@ def test_methods_outside_the_callable_set_are_refused_as_account_required(dispat
     }
 
 
-def test_undeclared_names_are_unknown_methods(dispatcher):
+@pytest.mark.parametrize("method", ["no.such.method", "shutdown"])
+def test_dispatcher_refuses_unknown_and_wire_host_owned_methods(dispatcher, method):
     with pytest.raises(DaemonRequestError) as refused:
-        dispatcher.call("no.such.method", {})
+        dispatcher.call(method, {})
     assert refused.value.code == ipc_errors.METHOD_NOT_FOUND
     assert refused.value.data is None
 

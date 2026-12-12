@@ -235,11 +235,6 @@ def test_open_agent_and_migration_prefix_dispatch_are_retired() -> None:
         assert name in METHOD_REGISTRY
 
 
-def test_surviving_legacy_router_branches_are_not_removed_with_agent() -> None:
+def test_worker_relay_keeps_its_legacy_router_branch() -> None:
     source = inspect.getsource(ipc_router._IpcDispatchMixin.handle)
-    for line in (
-        'if method == "worker.channel.request":',
-        'if method == "ps":',
-        'if method == "shutdown":',
-    ):
-        assert line in source
+    assert 'if method == "worker.channel.request":' in source

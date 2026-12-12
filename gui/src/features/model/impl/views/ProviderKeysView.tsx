@@ -1,15 +1,15 @@
 /**
- * Decision record (GUI rework P4 layer A, 2026-12-09; ppx-v1, 2026-12-12; docs/design/provider-proxy-magpie-2026-12-12.md §4):
- * - Shared provider screen built over the existing six daemon methods, keeping existing compatibility labels
- *   while adding search, state filtering, a folded disabled section, separated account/key groups, safe label
- *   masking, accessible switches and action menus, an Add choice sheet handing off to AddProviderDialog,
- *   and visible stale-read retention on refresh failure. The route gates entry on `ports.providers`
- *   (a missing list port is a denied read).
- * - Missing capabilities stay visible and keyboard reachable on the authorized page and report via
- *   useNotifyUnavailable without sending refused requests, collecting secrets or inventing synthetic rows.
- * - Denied access (forbidden) immediately clears any prior directory snapshot.
+ * Decision record (GUI rework P4 layer A, 2026-12-09; ppx-v1, 2026-12-12; ppx-p4-view, 2026-12-12):
+ * - Shared provider screen connecting the V1 visual-first layout to `model.catalog`, `model.switchBusy` and
+ *   `actions.onSetEnabled`:
+ *   - `catalog === undefined`: legacy client without catalog read; manual login/removal stay supported, switches notify unavailable.
+ *   - `catalog === null`: modern client with pending/failed catalog read; denies target mutations and credential collection
+ *     with unavailable feedback until refresh, never downgrading missing authority into legacy.
+ *   - loaded `catalog`: single primary Add button opens searchable grouped catalog tiles with exact per-target capability gating.
+ * - Denied access (forbidden) immediately clears any prior directory snapshot; stale refresh failures retain
+ *   the last directory snapshot with all writes disabled.
  */
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useNotifyUnavailable } from '../../../../components/notifications';
 import {
   Button,
@@ -21,8 +21,8 @@ import {
   Notice,
 } from '../../../../components/primitives';
 import type { ProviderCredential } from '../provider-accounts-api';
-import type { ProviderKeysActions } from '../use-provider-keys-controller';
-import type { AddMethod, ProviderKeysViewModel, ProviderRowModel } from '../provider-keys-view-model';
+import type { AddPreset, ProviderKeysActions } from '../use-provider-keys-controller';
+import type { ProviderKeysViewModel, ProviderRowModel } from '../provider-keys-view-model';
 import { PAGE_COPY } from '../provider-copy';
 import { AddProviderDialog } from './AddProviderDialog';
 import { RemoveCredentialDialog } from './RemoveCredentialDialog';
@@ -63,8 +63,14 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
   const [disabledExpanded, setDisabledExpanded] = useState(false);
   const [choiceOpen, setChoiceOpen] = useState(false);
   const [choiceQuery, setChoiceQuery] = useState('');
+  const [openedFromChoice, setOpenedFromChoice] = useState(false);
   const [lastGoodProviders, setLastGoodProviders] = useState<readonly ProviderRowModel[] | null>(null);
   const [staleExpanded, setStaleExpanded] = useState<ReadonlySet<string>>(() => new Set());
+
+  const catalog = model.catalog;
+  const switchBusy = Boolean(model.switchBusy);
+  const onSetEnabled = actions.onSetEnabled;
+  const legacyNoCatalog = catalog === undefined;
 
   useEffect(() => {
     if (model.gateway === 'running') {
@@ -91,6 +97,11 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
       ? lastGoodProviders.map((row) => ({ ...row, expanded: staleExpanded.has(row.provider) }))
       : [];
 
+  const configuredProviders = useMemo(
+    () => new Set(displayProviders.map((row) => row.provider)),
+    [displayProviders],
+  );
+
   const effectiveActions: ProviderKeysActions = isStale
     ? {
         ...actions,
@@ -109,11 +120,29 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
   const dialog = model.dialog;
 
   useEffect(() => {
-    if (writeBlocked) setChoiceOpen(false);
-  }, [writeBlocked]);
+    if (writeBlocked || catalog === null) {
+      setChoiceOpen(false);
+      setOpenedFromChoice(false);
+    }
+  }, [writeBlocked, catalog]);
+
+  useEffect(() => {
+    if (dialog === null) {
+      setOpenedFromChoice(false);
+    }
+  }, [dialog]);
 
   const handleOpenAdd = () => {
     if (writeBlocked) return;
+    if (catalog === null) {
+      handleUnavailable('添加模型服务商', 'user.provider.catalog');
+      return;
+    }
+    if (catalog !== undefined) {
+      setChoiceOpen(true);
+      return;
+    }
+    setOpenedFromChoice(false);
     if (actions.onOpenAdd) {
       actions.onOpenAdd();
       return;
@@ -121,14 +150,25 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
     handleUnavailable('添加模型服务商', 'user.provider.login');
   };
 
-  const handleChooseMethod = (method: AddMethod, provider: string) => {
+  const handleChoose = (preset: AddPreset) => {
     setChoiceOpen(false);
     if (writeBlocked) return;
-    if (actions.onOpenAdd) {
-      actions.onOpenAdd({ provider, method });
+    if (catalog === null) {
+      handleUnavailable(preset.method === 'subscription' ? '订阅账号登录' : '添加 Key', 'user.provider.catalog');
       return;
     }
-    handleUnavailable(method === 'subscription' ? '订阅账号登录' : '添加 Key', 'user.provider.login');
+    if (actions.onOpenAdd) {
+      setOpenedFromChoice(true);
+      actions.onOpenAdd(preset);
+      return;
+    }
+    handleUnavailable(preset.method === 'subscription' ? '订阅账号登录' : '添加 Key', 'user.provider.login');
+  };
+
+  const handleBackFromAdd = () => {
+    setOpenedFromChoice(false);
+    actions.onCloseDialog();
+    setChoiceOpen(true);
   };
 
   const clearFilters = () => {
@@ -139,6 +179,20 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
   const showFilterBar = (model.gateway === 'running' || isStale) && (displayProviders.length > 0 || searchQuery.length > 0 || stateFilter !== 'all');
   const filtered = filterProviders(displayProviders, searchQuery, stateFilter);
   const directDisabled = searchQuery.trim().length > 0 || stateFilter === 'disabled';
+
+  const renderRow = (row: ProviderRowModel) => (
+    <ProviderDirectoryRow
+      key={row.provider}
+      row={row}
+      model={model}
+      actions={effectiveActions}
+      catalog={catalog}
+      switchBusy={switchBusy}
+      onSetEnabled={onSetEnabled}
+      writeBlocked={writeBlocked}
+      onUnavailable={handleUnavailable}
+    />
+  );
 
   const renderDirectory = () => {
     if (model.gateway === 'running' && displayProviders.length === 0) {
@@ -157,30 +211,12 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
       <div className="model-providers__directory" data-stale={isStale ? 'true' : undefined}>
         {filtered.active.length > 0 ? (
           <ul className="model-providers__list">
-            {filtered.active.map((row) => (
-              <ProviderDirectoryRow
-                key={row.provider}
-                row={row}
-                model={model}
-                actions={effectiveActions}
-                writeBlocked={writeBlocked}
-                onUnavailable={handleUnavailable}
-              />
-            ))}
+            {filtered.active.map(renderRow)}
           </ul>
         ) : null}
         {filtered.disabled.length > 0 && directDisabled ? (
           <ul className="model-providers__list model-providers__list--disabled">
-            {filtered.disabled.map((row) => (
-              <ProviderDirectoryRow
-                key={row.provider}
-                row={row}
-                model={model}
-                actions={effectiveActions}
-                writeBlocked={writeBlocked}
-                onUnavailable={handleUnavailable}
-              />
-            ))}
+            {filtered.disabled.map(renderRow)}
           </ul>
         ) : null}
         {filtered.disabled.length > 0 && !directDisabled ? (
@@ -197,16 +233,7 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
             </button>
             {disabledExpanded ? (
               <ul id={disabledFoldId} className="model-providers__list model-providers__list--disabled">
-                {filtered.disabled.map((row) => (
-                  <ProviderDirectoryRow
-                    key={row.provider}
-                    row={row}
-                    model={model}
-                    actions={effectiveActions}
-                    writeBlocked={writeBlocked}
-                    onUnavailable={handleUnavailable}
-                  />
-                ))}
+                {filtered.disabled.map(renderRow)}
               </ul>
             ) : null}
           </div>
@@ -242,16 +269,18 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
   };
 
   return (
-    <section className="model-providers" aria-busy={model.refreshing || model.gateway === 'loading'}>
+    <section className="model-providers" aria-busy={model.refreshing || model.gateway === 'loading' || switchBusy}>
       {model.gateway === 'running' ? <p className="model-providers__intro">{PAGE_COPY.running}</p> : null}
       <div className="model-providers__toolbar">
         <div className="model-providers__actions">
           <Button variant="primary" size="sm" disabled={writeBlocked} onClick={handleOpenAdd}>
             添加
           </Button>
-          <Button variant="secondary" size="sm" disabled={writeBlocked} onClick={() => setChoiceOpen(true)}>
-            选择服务商
-          </Button>
+          {legacyNoCatalog ? (
+            <Button variant="secondary" size="sm" disabled={writeBlocked} onClick={() => setChoiceOpen(true)}>
+              选择服务商
+            </Button>
+          ) : null}
           <Button variant="secondary" size="sm" loading={model.refreshing} onClick={actions.onRefresh}>
             刷新
           </Button>
@@ -297,16 +326,24 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
       ) : null}
       {renderBody()}
       <ProviderAddChoiceDialog
-        open={choiceOpen}
+        open={choiceOpen && dialog === null && catalog !== null}
         query={choiceQuery}
+        catalog={catalog}
+        configuredProviders={configuredProviders}
         canLogin={Boolean(actions.onOpenAdd && model.canLogin)}
         canImportKey={Boolean(actions.onOpenAdd && model.canImportKey)}
         onChangeQuery={setChoiceQuery}
-        onChoose={handleChooseMethod}
+        onChoose={handleChoose}
         onUnavailable={handleUnavailable}
         onClose={() => setChoiceOpen(false)}
       />
-      {dialog?.kind === 'add' ? <AddProviderDialog model={dialog} actions={actions} /> : null}
+      {dialog?.kind === 'add' ? (
+        <AddProviderDialog
+          model={dialog}
+          actions={actions}
+          onBack={openedFromChoice ? handleBackFromAdd : undefined}
+        />
+      ) : null}
       {dialog?.kind === 'login' ? <SubscriptionLoginDialog model={dialog} actions={actions} /> : null}
       {dialog?.kind === 'remove' ? (
         <RemoveCredentialDialog

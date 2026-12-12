@@ -247,6 +247,7 @@ MIGRATED_METHODS = frozenset(
         'user.provider.login.status',
         'user.provider.login.callback',
         'user.provider.login.cancel',
+        'user.provider.setEnabled',
         'userKey.renew',
         'userKey.revoke',
         'userKey.rotate',
@@ -277,6 +278,9 @@ MIGRATED_METHODS = frozenset(
         'workflow.status',
         'autoupdate.trigger',
         'down',
+        'ps',
+        'ping',
+        'shutdown',
     }
 )
 
@@ -286,12 +290,7 @@ MIGRATED_METHODS = frozenset(
 MIGRATED_FAMILIES = frozenset({"autoupdate", "daemon", "dispatch", "identity", "orgfs", "pac", "routine", "user", "userKey", "workflow"})
 
 
-ROUTER_ONLY_METHODS = frozenset(
-    {
-        'ps',
-        'worker.channel.request',
-    }
-)
+ROUTER_ONLY_METHODS = frozenset({'worker.channel.request'})
 
 
 def validate_migration_coverage(

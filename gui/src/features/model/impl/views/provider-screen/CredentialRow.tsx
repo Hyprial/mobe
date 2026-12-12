@@ -1,11 +1,13 @@
 /**
- * Decision record (ppx-v1, 2026-12-12; docs/design/provider-proxy-magpie-2026-12-12.md §4):
+ * Decision record (ppx-v1, 2026-12-12; ppx-p4-view, 2026-12-12; docs/design/provider-proxy-magpie-2026-12-12.md §4):
  * - Reusable credential row shared by Accounts and API keys inside an expanded provider.
  * - Shows a safely masked label, clear status distinguishing parent-disabled from individually-off, an
- *   accessible switch that reports unavailable feedback without mutating observed state, and a labeled
- *   action menu housing quota/usage, optional subscription refresh and the confirmation-gated remove item.
+ *   accessible switch that dispatches desired state via `onSetEnabled` only for supported API keys (never for
+ *   subscription accounts and never without both target capability and method access), and a labeled action menu
+ *   housing quota/usage, optional subscription refresh and capability-gated confirmation removal.
  */
 import { useEffect, useId, useRef, useState } from 'react';
+import type { UserProviderSetEnabledParams } from '../../../../../client/generated/types';
 import { IconButton, Menu, Switch, type MenuItem } from '../../../../../components/primitives';
 import type { CredentialRowModel } from '../../provider-keys-view-model';
 import type { ProviderCredential } from '../../provider-accounts-api';
@@ -17,6 +19,10 @@ export interface CredentialRowProps {
   readonly credential: CredentialRowModel;
   readonly index: number;
   readonly writeBlocked: boolean;
+  readonly switchBusy: boolean;
+  readonly canSwitch: boolean;
+  readonly canRemove: boolean;
+  readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
   readonly onAskRemove?: (provider: string, credential: ProviderCredential) => void;
   readonly onUnavailable: (subject: string, source: string) => void;
 }
@@ -37,6 +43,10 @@ export function CredentialRow({
   credential,
   index,
   writeBlocked,
+  switchBusy,
+  canSwitch,
+  canRemove,
+  onSetEnabled,
   onAskRemove,
   onUnavailable,
 }: CredentialRowProps) {
@@ -48,6 +58,7 @@ export function CredentialRow({
   const { label: displayLabel } = maskCredentialLabel(credential.id, credential.kind, index);
   const status = stateBadge(providerEnabled, credential.enabled);
   const menuLabel = `${kindLabel} ${displayLabel} 操作菜单`;
+  const switchDisabled = writeBlocked || switchBusy;
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -70,6 +81,20 @@ export function CredentialRow({
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [menuOpen]);
+
+  const handleToggleSwitch = (nextEnabled: boolean) => {
+    if (switchDisabled) return;
+    if (credential.kind === 'key' && canSwitch && onSetEnabled) {
+      onSetEnabled({
+        provider,
+        scope: 'key',
+        keyId: credential.id,
+        enabled: nextEnabled,
+      });
+      return;
+    }
+    onUnavailable(`切换 ${kindLabel} 状态`, 'user.provider.setEnabled');
+  };
 
   const menuItems: MenuItem[] = [
     {
@@ -101,7 +126,7 @@ export function CredentialRow({
           separatorBefore: true,
           onSelect: () => {
             setMenuOpen(false);
-            if (onAskRemove) {
+            if (canRemove && onAskRemove) {
               onAskRemove(provider, { kind: credential.kind, id: credential.id });
             } else {
               onUnavailable('删除账号或 Key', 'user.provider.logout');
@@ -125,8 +150,8 @@ export function CredentialRow({
           hideLabel
           label={`切换 ${provider} ${kindLabel} ${displayLabel} 启用状态`}
           checked={credential.enabled}
-          disabled={writeBlocked}
-          onChange={() => onUnavailable(`切换 ${kindLabel} 状态`, 'user.provider.setEnabled')}
+          disabled={switchDisabled}
+          onChange={handleToggleSwitch}
         />
         <div ref={menuWrapRef} className="model-credential__menu-wrap">
           <IconButton
