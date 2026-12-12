@@ -66,6 +66,23 @@ async function runChatMockBrowser(handoffPath, launchUrl, origin) {
     const chat = chatPage(page);
     await chat.getByText('hello', { exact: true }).waitFor();
     await captureChatLayout(page, 'contract-mock-selected');
+    const subject = chat.getByRole('button', { name: '打开对象面板' });
+    for (const width of [1366, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await subject.waitFor();
+      const bounds = await subject.evaluate(button => {
+        const avatar = button.querySelector('.ui-avatar').getBoundingClientRect();
+        const name = button.querySelector('.chat-view__subject-name').getBoundingClientRect();
+        return {
+          appearance: getComputedStyle(button).appearance,
+          gap: Math.round(name.left - avatar.right),
+          offset: Math.round(Math.abs(name.top + name.height / 2 - avatar.top - avatar.height / 2)),
+          overflow: document.documentElement.scrollWidth - innerWidth,
+        };
+      });
+      assert.deepEqual(bounds, { appearance: 'none', gap: 8, offset: 0, overflow: 0 });
+    }
+    await page.setViewportSize({ width: 1366, height: 900 });
     const composer = chat.getByRole('textbox', { name: '发消息', exact: true });
     await composer.focus();
     const focused = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? null);

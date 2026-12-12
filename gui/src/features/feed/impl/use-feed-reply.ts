@@ -14,6 +14,7 @@
  *   unavailable notice already said why.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { readNavigationValue, writeNavigationValue } from '../../../lib/navigation-state';
 import type { FeedApi } from './daemon-api/feed-api';
 import { FEED_COPY } from './daemon-api/feed-outcomes';
 import type { FeedComposerViewModel, FeedPost, FeedReply, FeedRepliesViewModel } from './model/feed-view-model';
@@ -99,21 +100,18 @@ function replyDrafts(scope?: string) {
       if (keep) memory.set(id, value);
       else memory.delete(id);
       if (!scope) return;
-      try {
-        if (keep) sessionStorage.setItem(key(id), JSON.stringify([value.draft, value.replyTo, value.notice !== null]));
-        else sessionStorage.removeItem(key(id));
-      } catch { return; }
+      writeNavigationValue(key(id), keep ? [value.draft, value.replyTo, value.notice !== null] : undefined);
     },
     load(id: string): ComposerState {
       const saved = memory.get(id);
       if (saved) return saved;
       if (!scope) return EMPTY_COMPOSER;
-      try {
-        const [draft, replyTo, uncertain] = JSON.parse(sessionStorage.getItem(key(id)) ?? '[]');
-        if (typeof draft !== 'string' || (replyTo !== null && (typeof replyTo?.messageId !== 'string'
-          || typeof replyTo?.author !== 'string'))) return EMPTY_COMPOSER;
-        return { draft, replyTo, busy: false, notice: uncertain ? FEED_COPY.replyUnknown : null };
-      } catch { return EMPTY_COMPOSER; }
+      const stored = readNavigationValue(key(id));
+      if (!Array.isArray(stored)) return EMPTY_COMPOSER;
+      const [draft, replyTo, uncertain] = stored;
+      if (typeof draft !== 'string' || (replyTo !== null && (typeof replyTo?.messageId !== 'string'
+        || typeof replyTo?.author !== 'string'))) return EMPTY_COMPOSER;
+      return { draft, replyTo, busy: false, notice: uncertain ? FEED_COPY.replyUnknown : null };
     },
   };
 }

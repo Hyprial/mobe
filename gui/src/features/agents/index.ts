@@ -48,6 +48,7 @@ export {
   startFailureMessage,
   toAgentRequestError,
 } from './impl/api/agent-writes';
+export { prepareAssistantDraft } from './impl/edit/draft-store';
 export { AgentEditView, type AgentEditViewProps } from './impl/edit/AgentEditView';
 export type { AgentEditActions, AgentEditMode, AgentEditViewModel } from './impl/edit/agent-edit-view-model';
 export {
