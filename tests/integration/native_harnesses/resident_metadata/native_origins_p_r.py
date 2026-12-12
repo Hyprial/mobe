@@ -300,4 +300,6 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/request_catalog/maintenance/controls.py": ("resident", ("new-module: maintenance control request MethodSpecs and producer bindings",)),
     "daemon/impl/request_catalog/maintenance/process_status/__init__.py": ("resident", ("new-module: process status request MethodSpec and producer binding",)),
     "daemon/impl/request_catalog/restore_light.py": ("resident", ("new-module: restore-light IPC MethodSpecs and producer bindings",)),
+    "daemon/impl/request_catalog/worker_relay/__init__.py": ("resident", ("new-module: worker relay producer binding",)),
+    "daemon/impl/request_catalog/worker_relay/declaration.py": ("resident", ("new-module: worker relay declaration and inner error schemas",)),
 }

@@ -332,10 +332,8 @@ def test_undeclared_error_and_malformed_error_data_fold_without_marker_leak(
     assert "secret-marker-b6a" not in str(caught.value)
 
 
-def test_legacy_router_branches_retire_while_stats_and_relay_remain() -> None:
+def test_legacy_router_branches_retire_while_stats_remain() -> None:
     source = inspect.getsource(ipc_router._IpcDispatchMixin.handle)
     for method in CONTROL_METHODS:
         assert f'if method == "{method}":' not in source
         assert method in ipc_router._IPC_STATS_METHODS
-    assert 'if method == "worker.channel.request":' in source
-    assert ipc_router._NAMES_CHECKED_BEFORE_REFUSAL == ()

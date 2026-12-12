@@ -6,7 +6,7 @@ import sqlite3
 
 import pytest
 
-from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+from mobe.core.edge.api.request_catalog import METHOD_REGISTRY, MIGRATED_METHODS
 from tests.daemon.ipc.contracts.agent.selector_fence.test_selector_fence import (
     _register_live_session, app as app,
 )
@@ -79,7 +79,7 @@ def test_missing_binding_cannot_fall_back_to_legacy(archive, monkeypatch):
     from tests.daemon.ipc.contracts.fallback_guard.test_migrated_fallbacks import _WithoutOne
 
     name = "workflow.history.list"
-    assert name in router.MIGRATED_METHODS
+    assert name in MIGRATED_METHODS
     monkeypatch.setattr(router, "METHOD_REGISTRY", _WithoutOne(router.METHOD_REGISTRY, name))
     assert wire(archive, {"actor": "user:op"})["error"]["code"] == "METHOD_NOT_FOUND"
 

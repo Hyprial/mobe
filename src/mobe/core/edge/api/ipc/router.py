@@ -1,18 +1,7 @@
-"""The daemon IPC dispatch router: handle(), the restore gate and the generic method families.
+"""Serve registered daemon IPC methods with restore and admission checks.
 
-S3 (implS3, 2026-11-02): the legacy branches for the registry-migrated names
-``routine.list``/``routine.status``/``workflow.list`` were dead dispatch (the
-registry gate answers first); the cleanup keeps every un-migrated sibling and
-the status ownership pre-guard narrowed accordingly.
-
-2026-11-08 single-route gate: remaining legacy handlers and rejection/policy
-branches explicitly exclude registered names. They stay after the terminating
-registry dispatch; pre-dispatch authorization and unregistered siblings retain
-their existing behavior and static network-call visibility.
-
-Restore-light methods enter the registry before the restore gate. All other
-methods pass restore and admission checks first. The one remaining inline
-handler is listed in ``ROUTER_ONLY_METHODS``, which bootstrap also reads.
+Restore-light methods enter the registry before the restore gate. Other
+methods pass restore and admission checks first.
 """
 from __future__ import annotations
 import hashlib
@@ -33,16 +22,10 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.core.edge.api.request_catalog.migration import (
-    MIGRATED_FAMILIES,
-    MIGRATED_METHODS,
-    ROUTER_ONLY_METHODS,
-)
 from mobe.kernel.interface import (
     IPC_MESSAGE_READ_BODY,
     IPC_MESSAGE_SETTLE_HINT,
 )
-_NAMES_CHECKED_BEFORE_REFUSAL = ()
 _RESTORE_GATE_LIGHT_METHODS = frozenset({"ping", "shutdown", "daemon.catalog"})
 _IPC_STATS_METHODS = frozenset(
     {
@@ -327,22 +310,6 @@ class _IpcDispatchMixin:
                 params,
                 trusted_message_origin=_trusted_message_origin,
             )
-        if method in MIGRATED_METHODS or method.split(".", 1)[0] in MIGRATED_FAMILIES:
-            # A migrated name that is not declared must not fall through to a
-            # legacy branch.  The precise set covers a partially migrated
-            # family; the family set covers a family with no legacy members.
-            raise DaemonRequestError(
-                ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}"
-            )
-        if (
-            method not in ROUTER_ONLY_METHODS
-            and not method.startswith(_NAMES_CHECKED_BEFORE_REFUSAL)
-        ):
-            raise DaemonRequestError(
-                ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}"
-            )
-        if method == "worker.channel.request":
-            return self._ipc_worker_channel_request(params)
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}")
 
     def _ipc_ping(self) -> Any:
