@@ -192,3 +192,56 @@ def test_malformed_status_is_not_a_successful_empty_roster(tmp_path, row):
     with pytest.raises(TailnetError) as exc:
         service.status(AllLocal())
     assert exc.value.code == "INVALID_STATUS"
+
+
+def test_pending_create_with_committed_table_replays_on_restart(tmp_path, monkeypatch):
+    from mobe.core.app.composition.tailnet import start_before_transport
+    from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
+    from mobe.core.edge.services.tailnet import receipt_path
+    from mobe.core.runtime.ports import AuthoritySeed, Op, RootSpace, TailnetError
+
+    node = LegacyHome(tmp_path)
+    try:
+        space = node.seed_org("group-committed", [])
+        request = node.sidecar.membership_request
+        attempts = []
+
+        def lose_first_reply(op, params, *, timeout=None):
+            result = request(op, params, timeout=timeout)
+            if op == "membership-init":
+                attempts.append(params)
+                if len(attempts) == 1:
+                    raise ForwardingSidecarError(
+                        "Lost reply", code="AUTHORITY_UNREACHABLE"
+                    )
+            return result
+
+        monkeypatch.setattr(node.sidecar, "membership_request", lose_first_reply)
+        service = node.app()._tailnet_service
+        with pytest.raises(TailnetError) as lost:
+            service.create(
+                service.bind(RootSpace(space)), AuthoritySeed(), Op("create-" + space)
+            )
+        assert lost.value.code == "AUTHORITY_UNREACHABLE"
+        path = receipt_path(node.home, space)
+        assert json.loads(path.read_text())["state"] == "pending"
+        store = node.home / "tailnet" / "membership.json"
+        store.write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 1,
+                    "tailnets": node.sidecar.tailnets,
+                    "operations": {},
+                }
+            )
+        )
+        app = node.app()
+        app._require_orgfs_runtime = lambda: SimpleNamespace(
+            facade=SimpleNamespace(spaces=node.fs.spaces)
+        )
+        start_before_transport(app, listen=(), connect=())
+        assert json.loads(path.read_text())["state"] == "complete"
+        assert len(attempts) == 2 and attempts[0] == attempts[1]
+        assert list(node.sidecar.tailnets) == [space]
+    finally:
+        node.close()

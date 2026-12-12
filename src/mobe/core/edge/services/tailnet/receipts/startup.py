@@ -70,7 +70,9 @@ def plan_startup_imports(
     advisory = {
         tailnet_id: receipt
         for tailnet_id, receipt in read_receipts(home).items()
-        if receipt.get("state") != "complete" and "redemption" not in receipt
+        if tailnet_id not in initialized
+        and receipt.get("state") != "complete"
+        and "redemption" not in receipt
     }
     for space in spaces:
         tailnet_id = space.space_id
