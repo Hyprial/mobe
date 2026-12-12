@@ -551,4 +551,9 @@ NATIVE_ORIGINS_PART = {
     "core/app/configuration/daemon_proxy/requests.py": ("resident", ("new-module: operator proxy request results and error mapping",)),
     "core/edge/api/request_catalog/daemon_proxy/__init__.py": ("resident", ("new-module: daemon proxy method declarations and admission",)),
     "core/edge/api/request_catalog/daemon_proxy/examples.py": ("resident", ("new-module: daemon proxy request examples",)),
+    "core/app/application/messaging/feed/__init__.py": ("resident", ("new-module: conversation-backed daemon feed application package (slice 4c)",)),
+    "core/app/application/messaging/feed/handlers.py": ("resident", ("new-module: daemon feed request catalog handlers and application mixin (slice 4c)",)),
+    "core/app/application/messaging/feed/index.py": ("resident", ("new-module: in-memory daemon feed ref/sort-key index and cursor codec (slice 4c)",)),
+    "core/app/application/messaging/feed/service.py": ("resident", ("new-module: conversation-backed daemon feed query and interaction service (slice 4c)",)),
+    "core/app/application/messaging/feed/storage.py": ("resident", ("new-module: conversation block reaction map and viewer personal state ports (slice 4c)",)),
 }

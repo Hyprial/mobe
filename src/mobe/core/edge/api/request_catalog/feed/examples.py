@@ -300,7 +300,7 @@ EXAMPLES = (
             invalid_case("empty-ref", "ref is a non-empty string", {"ref": ""}, "ref is too short"),
             refused("not-a-feed-ref", "a web address is not a mobe feed reference",
                     {"ref": "https://example.com/post/1"},
-                    "FEED_REF_INVALID", "the reference is not a mobe feed reference",
+                    ipc_errors.FEED_REF_INVALID, "the reference is not a mobe feed reference",
                     {"ref": "https://example.com/post/1"}),
             refused("hidden-post", "the referenced post's space is one alice cannot read",
                     {"ref": _ref(SPACE, HIDDEN_POST_ID)},
