@@ -241,6 +241,8 @@
 | KP-433 | 慢网络下 uv 读取依赖响应体超时，macOS DMG 首开和 CLI 安装可能失败 | 待修（2026-12-12；进程级 `UV_HTTP_TIMEOUT` 临时规避；DMG 改离线种子，CLI 在线安装另行处理超时和镜像） |
 | KP-434 | GUI 请求架构检查在基线上已有差异，当前 dev 门未执行该脚本 | 已登记（2026-12-12）。接入 CI 前按每个切片的干净基线逐字节比较，禁止新增条目或扩容账本 |
 | KP-436 | OrgFS join 错误排序用例偶发返回 `supplier-not-online` | 已登记（2026-12-12）。在基线和候选提交上延迟 owner mesh 初始化，各 3/3 复现同一断言失败 |
+| KP-437 | 首次登录测试在驱动首次轮询前检查 `identity.polls`，偶发读到空列表 | 待修（2026-12-13）。在 dev 和 #743 上将驱动延后 250 ms，均复现第 93 行失败 |
+| KP-438 | Codex 强制清理用例第二次停止进程时偶发报告 `turn runtime did not drain` | 待查（2026-12-13）。停止超时为 10 ms，本地焦点测试通过 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -3877,3 +3879,16 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 时序探针：在仓库外用 pytest 插件把 `node-a` 的 `_create_mesh_sync` 挂起至用例结束，最多等待 2 秒，并记录原有分类函数的返回值。基线和候选提交各 3/3 复现同一断言失败。六次中 `node-a` 都返回 `no-holder-online`，无 `reason`。随后 `node-z` 被分类为 `not-a-member`，带 `reason=supplier-not-online`。`_fill_joined_space` 选中排序更高的后者。
 - 结论：两棵源码树均可在 owner mesh 尚未就绪时产生这条失败。原始 CI 运行未打探针，具体触发时序待确认。与 KP-218 共享 owner mesh 就绪窗口，KP-216 记录的是另一个 join 重试用例。
 - 决定：随 B6d 登记，保留现有断言。
+
+## KP-437 首次登录测试可能先于驱动首次轮询检查记录
+
+- 现象与影响。#743 的 CI 运行 `48999302765` 首次执行作业 `150711933642` 时，`tests/daemon/onboarding/first_login/test_first_login_driver.py::test_the_driver_is_the_only_poller_of_a_login_it_drives` 第 93 行 `assert identity.polls` 读到 `[]`，导致分片失败。该次自然运行的 9,213 个非跳过用例中有 1 个失败（1/9,213），另有 32 个跳过。这个比例只描述该分片，不能用来估算单个用例的失败概率。
+- 对照与复现。dev `b27521e7f97ce5b67895695136d724aa7692b766` 和 #743 `831ffcbbdd44e4a93d2e908204bd81b52f0ee8a0` 的 onboarding 实现与测试相同。用隔离的 home 单跑上述用例，两边原样各通过一次。再用仓库外的 pytest 插件包裹 `FirstLogin._authorize`，在进入原方法前让驱动线程等待 250 ms，保持客户端时序不变。两边各跑一次，都在第 93 行得到同一空列表。
+- 时序依据。驱动线程启动后，客户端连续三次调用 `auth.operation.get` 读取已有的待授权状态。三次读取和驱动首次调用 `PendingIdentity.poll_public` 之间没有 happens-before 保证。客户端可能先读完，此时驱动尚未写入轮询线程名。原始 CI 没有记录线程顺序，具体调度仍待确认。
+- 规避与决定。保留原断言，核对失败位置后仅重跑失败作业一次。由 `onboarding/first-login` 负责人跟进首次轮询的同步条件。本次仅登记，未改产品或测试。
+
+## KP-438 Codex 强制清理测试第二次停止时运行时未排空
+
+- 现象与影响。#754 的提交 `80c1c5019c5cfd24bb09c89b0096412a250dd9e2` 在 CI 运行 `49004511236` 的作业 `150728800564` 中，`tests/daemon/harnesses/codex/app_server/ownership/test_ownership.py::test_repeated_process_stop_finishes_an_incomplete_forced_cleanup` 第 526 行第二次调用 `process.stop()` 时抛出 `RuntimeError: test app-server turn runtime did not drain`，导致分片失败。
+- 依据。该用例设置 `stop_timeout_seconds=0.01`（10 ms）。`src/mobe/core/runtime/harness/streaming/failure.py:96` 在剩余时间内未能排空运行时时抛出异常。测试文件和流式运行时与 dev `55ac85e7b6cdfccb8a242f4817783d9e8f5db9db` 相同。原提交本地焦点测试通过，尚未确认 CI 的触发条件或实际产品影响。
+- 规避与决定。保留停止超时和断言，出现同一错误时保留作业日志并单跑该用例核对。由 Codex turn runtime 线负责排查，本次只登记。

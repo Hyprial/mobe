@@ -539,4 +539,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/configuration/daemon_proxy/policy.py": ("resident", ("new-module: outbound proxy resolution and local bypass policy",)),
     "core/app/configuration/daemon_proxy/store.py": ("resident", ("new-module: private versioned proxy preference storage",)),
     "core/app/configuration/daemon_proxy/transport.py": ("resident", ("new-module: explicit proxy and direct HTTP routing",)),
+    "core/app/configuration/daemon_proxy/requests.py": ("resident", ("new-module: operator proxy request results and error mapping",)),
+    "core/edge/api/request_catalog/daemon_proxy/__init__.py": ("resident", ("new-module: daemon proxy method declarations and admission",)),
+    "core/edge/api/request_catalog/daemon_proxy/examples.py": ("resident", ("new-module: daemon proxy request examples",)),
 }

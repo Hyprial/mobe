@@ -306,6 +306,11 @@
 # is called.  Magpie answers a connection that opens with a PROXY v2 header
 # with 400, so such an exposure would admit a grant and then fail every call.
 #
+# >>> PROXY_REVISION_CONFLICT
+# N2 daemon proxy settings (2026-12-12): daemon.proxy.set requires optimistic
+# concurrency via expectedRevision; a stale revision is refused with HTTP 409
+# and data containing currentRevision only so the caller reloads before retrying.
+#
 # >>> ALL_CODES
 #: Every registered proto-facing code.  Membership is frozen by test; a
 #: change here must be deliberate and reviewed as a protocol change.
@@ -604,6 +609,7 @@ INTERACTIVE_KEY_CONNECTION_UNSUPPORTED = "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
 TERMINAL_STILL_FINISHING = "TERMINAL_STILL_FINISHING"
 TERMINAL_HOST_UNAVAILABLE = "TERMINAL_HOST_UNAVAILABLE"
 TERMINAL_SOCKET_PATH_TOO_LONG = "TERMINAL_SOCKET_PATH_TOO_LONG"
+PROXY_REVISION_CONFLICT = "PROXY_REVISION_CONFLICT"
 
 
 ALL_CODES: frozenset[str] = frozenset(
