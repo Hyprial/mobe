@@ -321,6 +321,10 @@ def _assert_no_runtime_metadata(document: dict) -> None:
     assert ps["forwarding"]["properties"].pop("pid") == nullable_pid
     for name in ("daemon", "forwarding"):
         ps[name]["required"].remove("pid")
+    for name in ("ping", "shutdown"):
+        schema = methods[name]["resultSchema"]
+        assert schema["properties"].pop("pid") == {"minimum": 1, "type": "integer"}
+        schema["required"].remove("pid")
     for case in methods["top.inspect"]["x-mobe-examples"]:
         if "pid" in case.get("params", {}):
             assert case["params"]["pid"] == 123
