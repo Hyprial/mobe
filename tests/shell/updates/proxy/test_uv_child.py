@@ -118,6 +118,30 @@ def _run_install(uv_bin: str, wheel: SimpleNamespace, tool_dir: Path) -> Any:
     )
 
 
+def test_restart_and_unmanaged_paths_do_not_import_proxy_modules() -> None:
+    check = """
+import sys
+from mobe.cli.commands.common import pending_restart
+
+pending_restart.clear_update_environment({})
+from mobe.core.app import updates
+from mobe.core.app.terminals import acquisition
+
+assert updates.managed_child_proxy_snapshot({}) is None
+assert updates.uv_install_environment({})["UV_HTTP_TIMEOUT"] == "90"
+assert not any(name.startswith("mobe.core.app.configuration.daemon_proxy") for name in sys.modules)
+job = {"MOBE_AUTOUPDATE_IN_PROCESS_CHILD": "1", "MOBE_PROXY": "direct"}
+assert updates.managed_child_proxy_snapshot(job).value == "direct"
+assert "mobe.core.app.configuration.daemon_proxy" in sys.modules
+"""
+    subprocess.run(
+        [sys.executable, "-c", check],
+        cwd=Path(__file__).resolve().parents[4] / "src",
+        check=True,
+        timeout=30,
+    )
+
+
 def test_update_environment_does_not_load_the_scheduler() -> None:
     check = """
 import sys

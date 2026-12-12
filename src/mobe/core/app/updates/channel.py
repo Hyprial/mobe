@@ -25,24 +25,17 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlsplit
 
 from packaging.version import InvalidVersion, Version
 
-from mobe.core.app.configuration.daemon_proxy.policy import (
-    ProxySnapshot,
-    normalize as normalize_proxy,
-    resolve as resolve_proxy,
-)
-from mobe.core.app.configuration.daemon_proxy import (
-    DaemonProxyTransportError,
-    handler_for_snapshot,
-)
-
 from .environment import AUTOUPDATE_CHILD_ENV
 from .installation import Installation, UpdateProbeError
 from .receipt import InstallReceipt
+
+if TYPE_CHECKING:
+    from mobe.core.app.configuration.daemon_proxy import ProxySnapshot
 
 DEFAULT_CHANNEL_BASE = "https://dl.hyprial.com"
 
@@ -176,6 +169,13 @@ def managed_child_proxy_snapshot(
     env = os.environ if environ is None else environ
     if env.get(AUTOUPDATE_CHILD_ENV) != "1":
         return None
+
+    from mobe.core.app.configuration.daemon_proxy.policy import (
+        ProxySnapshot,
+        normalize as normalize_proxy,
+        resolve as resolve_proxy,
+    )
+
     raw_proxy = env.get(_MANAGED_PROXY_ENV)
     if not isinstance(raw_proxy, str) or not raw_proxy:
         return ProxySnapshot(source="unavailable", value=None, no_proxy=())
@@ -207,6 +207,9 @@ def _channel_opener(
     snapshot = managed_child_proxy_snapshot(environ)
     if snapshot is None:
         return _default_opener, False
+
+    from mobe.core.app.configuration.daemon_proxy import handler_for_snapshot
+
     handler = handler_for_snapshot(snapshot)
 
     def _open(url: str, timeout: float) -> Any:
@@ -218,10 +221,13 @@ def _channel_opener(
 
 
 def _download_error_detail(error: Exception, *, managed: bool) -> str:
-    if isinstance(error, DaemonProxyTransportError):
-        return str(error.reason)
     if not managed:
         return str(error)
+
+    from mobe.core.app.configuration.daemon_proxy import DaemonProxyTransportError
+
+    if isinstance(error, DaemonProxyTransportError):
+        return str(error.reason)
     if isinstance(error, ValueError) and str(error) in _REDIRECT_ERROR_MESSAGES:
         return str(error)
     return "download transport failed"

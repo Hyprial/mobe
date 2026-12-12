@@ -399,24 +399,25 @@ def test_restart_and_daemon_launch_strip_job_only_proxy_env(
     )
 
 
-def test_explicit_download_override_applies_to_only_one_job(tmp_path):
+def test_installer_inherits_the_saved_route_at_job_start(tmp_path, monkeypatch):
+    from mobe.core.app.updates import uv_install_environment
+
     home = _private_home(tmp_path)
-    proxy = DaemonProxy.for_home(home)
+    settings = DaemonProxy.for_home(home, environ={})
+    scheduler = InProcessAutoUpdateScheduler(state_dir=home / "state", mobe_home=home)
     endpoint = "http://proxy.example:8080"
-    proxy.set(
+    settings.set(
         expected_revision=0, mode="custom", endpoint=endpoint, no_proxy=["skip.example"]
     )
-    scheduler = InProcessAutoUpdateScheduler(state_dir=home / "state", mobe_home=home)
-    direct = scheduler._child_environment("schedule", proxy_override="direct")
-    assert direct["MOBE_PROXY"] == "direct"
-    assert "skip.example" in direct["NO_PROXY"]
-    alternate = "http://alternate.example:8081"
-    selected = scheduler._child_environment("schedule", proxy_override=alternate)
-    assert selected["MOBE_PROXY"] == alternate
-    assert "localhost" in selected["NO_PROXY"]
+    monkeypatch.setenv("MOBE_PROXY", "direct")
+    first = scheduler._child_environment("manual")
+    settings.set(expected_revision=1, mode="off", no_proxy=[])
+    second = scheduler._child_environment("schedule")
+    installer = uv_install_environment(first)
+    assert installer["HTTPS_PROXY"] == installer["HTTP_PROXY"] == endpoint
+    assert "skip.example" in installer["NO_PROXY"].split(",")
+    assert second["MOBE_PROXY"] == "direct"
+    assert "HTTPS_PROXY" not in uv_install_environment(second)
+    (home / "daemon-proxy.json").write_text("{corrupt", encoding="utf-8")
     with pytest.raises(ProxyUnavailableError):
-        scheduler._child_environment(
-            "schedule", proxy_override="http://bad@invalid.example"
-        )
-    assert scheduler._child_environment("schedule")["MOBE_PROXY"] == endpoint
-    assert proxy.read_settings()["revision"] == 1
+        scheduler._child_environment("manual")

@@ -13,12 +13,6 @@ import uuid
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from mobe.core.app.configuration.daemon_proxy import (
-    DaemonProxy,
-    DaemonProxyTransportError,
-    ProxyUnavailableError,
-    StoreUnavailable,
-)
 from mobe.core.edge.adapters.transport.network.interface import url_opener
 from mobe.kernel import secure_private_directory
 from mobe.kernel import user_agent
@@ -48,16 +42,15 @@ def _resolve_opener(
     opener: OpenUrl | None,
     home: Path | None,
     environ: Mapping[str, str] | None,
-    proxy_override: str | None,
 ) -> OpenUrl:
-    if proxy_override is not None and (opener is not None or home is None):
-        raise HcAcquisitionError("task proxy requires a managed download")
     if opener is not None:
         return opener
     if home is not None:
+        from mobe.core.app.configuration.daemon_proxy import DaemonProxy, StoreUnavailable
+
         try:
-            handler = DaemonProxy.for_home(Path(home), environ=environ).handler(override=proxy_override)
-        except (StoreUnavailable, ProxyUnavailableError):
+            handler = DaemonProxy.for_home(home, environ=environ).handler()
+        except StoreUnavailable:
             raise HcAcquisitionError(
                 "unable to download pinned hc archive: proxy_unavailable",
                 category="proxy_unavailable",
@@ -66,7 +59,12 @@ def _resolve_opener(
     return url_opener(environ)[0]
 
 
-def _transport_category(error: Exception) -> str:
+def _transport_category(error: Exception, *, managed: bool) -> str:
+    if managed:
+        from mobe.core.app.configuration.daemon_proxy import DaemonProxyTransportError
+
+        if isinstance(error, DaemonProxyTransportError):
+            return error.category
     if isinstance(error, ssl.SSLError) or (
         isinstance(error, URLError) and isinstance(error.reason, ssl.SSLError)
     ):
@@ -85,7 +83,6 @@ def download_hc_archive(
     opener: OpenUrl | None = None,
     home: Path | None = None,
     environ: Mapping[str, str] | None = None,
-    proxy_override: str | None = None,
     sleep: Sleep = time.sleep,
     attempts: int = 3,
     timeout: float = 30.0,
@@ -94,7 +91,7 @@ def download_hc_archive(
     if attempts < 1:
         raise ValueError("download attempts must be positive")
     destination = Path(destination)
-    open_url = _resolve_opener(opener, home, environ, proxy_override)
+    open_url = _resolve_opener(opener, home, environ)
     secure_private_directory(destination.parent, create=True)
     request = Request(target.url, headers=with_user_agent({}, user_agent("daemon")))
     last_message = "unable to download pinned hc archive: download_failed"
@@ -143,14 +140,11 @@ def download_hc_archive(
                 break
             last_category = "http_server_error"
             last_message = "unable to download pinned hc archive: http_server_error"
-        except DaemonProxyTransportError as error:
-            last_category = error.category
-            last_message = f"unable to download pinned hc archive: {error.category}"
-            if error.category in _NON_RETRYABLE_PROXY_CATEGORIES:
-                break
-        except (OSError, TimeoutError, URLError, http.client.HTTPException) as error:
-            last_category = _transport_category(error)
+        except (OSError, http.client.HTTPException) as error:
+            last_category = _transport_category(error, managed=home is not None and opener is None)
             last_message = f"unable to download pinned hc archive: {last_category}"
+            if last_category in _NON_RETRYABLE_PROXY_CATEGORIES:
+                break
         finally:
             try:
                 temporary.unlink()

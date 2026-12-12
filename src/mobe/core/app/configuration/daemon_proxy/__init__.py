@@ -63,12 +63,11 @@ class DaemonProxy:
         )
 
     def handler(
-        self, *, expected_revision: int | None = None, override: str | None = None,
-        context: ssl.SSLContext | None = None,
+        self, *, expected_revision: int | None = None, context: ssl.SSLContext | None = None
     ) -> DaemonProxyHandler:
         """Pin one effective route for the lifetime of an HTTP opener."""
         return handler_for_snapshot(
-            self.snapshot(expected_revision=expected_revision, override=override), context=context
+            self.snapshot(expected_revision=expected_revision), context=context
         )
 
     def _resolve(self, record: dict[str, Any]) -> ProxySnapshot:
@@ -104,20 +103,9 @@ class DaemonProxy:
         )
         return self._project(saved)
 
-    def snapshot(
-        self, *, expected_revision: int | None = None, override: str | None = None,
-    ) -> ProxySnapshot:
+    def snapshot(self, *, expected_revision: int | None = None) -> ProxySnapshot:
         """Resolve the saved policy once for a new operation or child launch."""
         settings = self._store.read()
         if expected_revision is not None and settings["revision"] != expected_revision:
             raise RevisionConflict(settings["revision"])
-        if override is not None:
-            direct = override == "direct"
-            try:
-                return resolve(
-                    "off" if direct else "custom", None if direct else override,
-                    settings["noProxy"], environ={},
-                )
-            except ValueError:
-                raise ProxyUnavailableError("invalid task proxy") from None
         return self._resolve(settings)
