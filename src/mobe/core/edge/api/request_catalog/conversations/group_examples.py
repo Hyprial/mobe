@@ -371,19 +371,18 @@ def _system_entry(entry_id: str, at: int, event: str, member: str, sentence: str
             "system": {"event": event, "memberId": member}}
 
 
-def _message_entry(entry_id: str, at: int, author: str, text: str, **extra: Any
+def _message_entry(entry_id: str, at: int, sender: str, text: str, **extra: Any
                    ) -> dict[str, Any]:
     return {"kind": "message", "messageId": entry_id, "conversationId": GROUP_ID,
-            "from": author, "to": GROUP_ID, "intent": "reply" if "replyTo" in extra else "request",
+            "from": sender, "to": GROUP_ID, "intent": "reply" if "replyTo" in extra else "request",
             "createdAtMs": at, "message": text, "origin": {}, "messageClass": "interaction",
             **extra}
 
 
 def _recap_entry(entry_id: str, at: int, author: str, text: str, **extra: Any
                  ) -> dict[str, Any]:
-    return {"kind": "recap", "messageId": entry_id, "blockId": entry_id, "author": author,
-            "conversationId": GROUP_ID, "from": author, "to": GROUP_ID, "intent": "request",
-            "createdAtMs": at, "message": text, "origin": {}, **extra}
+    return _message_entry(entry_id, at, author, text, kind="recap", blockId=entry_id,
+                          author=author, **extra)
 
 
 _GROUP_BASE_ENTRIES = [

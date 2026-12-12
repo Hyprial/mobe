@@ -91,6 +91,25 @@ def test_an_http_post_writes_and_delivers_as_the_ipc_send_does(golden_daemon,
     assert _rows(over_http, group)["beta"] == []
 
 
+def test_http_recap_round_trips_through_group_history(golden_daemon, monkeypatch) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    server = http_server(booted)
+    body = _post("Release ready", FIRST_KEY, group, kind="recap", tags=["release", "ops"])
+    status, posted = http_call(server, "conversations.post", body)
+    assert status == 200, posted
+    status, page = http_call(server, "conversations.history", {
+        "conversationId": group, "mode": "tail", "limit": 50,
+    })
+    assert status == 200, page
+    [block] = [row for row in page["result"]["entries"] if row["messageId"] == posted["result"]["messageId"]]
+    assert block["blockId"] == block["messageId"]
+    assert block["author"] == OWNER
+    assert block["kind"] == "recap"
+    assert block["tags"] == body["tags"]
+    assert block["messageClass"] == "interaction"
+
+
 def test_a_replayed_http_post_writes_nothing_more(golden_daemon, monkeypatch) -> None:
     booted = group_daemon(golden_daemon, monkeypatch)
     group = make_group(booted)

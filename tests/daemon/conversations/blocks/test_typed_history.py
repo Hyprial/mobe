@@ -18,6 +18,7 @@ def test_recap_uses_the_posting_member_and_one_history_entry(golden_daemon, monk
     assert send(booted, group, "Friday", who, **fields)["messageId"] == answer["messageId"]
     [block] = messages(booted, group)
     assert block["kind"] == "recap"
+    assert block["messageClass"] == "interaction"
     assert block["message"] == "Friday"
     assert block["tags"] == ["review"]
     assert block["blockId"] == block["messageId"] == answer["messageId"]
@@ -45,6 +46,7 @@ def test_direct_recap_survives_recording_and_release(golden_daemon, monkeypatch)
     cell = cell_of(ALPHA, BETA, group)
     [block] = booted.history(BETA, cell)["entries"]
     assert block["kind"] == "recap"
+    assert block["messageClass"] == "interaction"
     assert block["author"] == ALPHA
     assert block["blockId"] == answer["messageId"]
     assert block["tags"] == ["review"]

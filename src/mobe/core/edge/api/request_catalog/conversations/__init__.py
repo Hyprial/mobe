@@ -122,7 +122,7 @@ Decision notes (feed/recap slice 4a commit 1, #746, 2026-12-13):
 ``conversations.history`` entries carry typed conversation blocks on the same
 flat object shape to minimize churn for existing consumers: ``kind`` widens to
 ``message`` or ``recap``, ``messageId`` stays the message identity, ``message``
-remains the content field, ordinary/system entries keep ``messageClass``, and
+remains the content field, every entry keeps ``messageClass``, and
 optional block metadata (``blockId``, ``author``, ``tags``, ``editedAtMs``,
 ``published``, ``publishedBy``, ``publishedAtMs``) is added for CRDT blocks.
 """
