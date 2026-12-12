@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PNG } from 'pngjs';
-import { checkGeometry, checkPixels, hasEntryViews } from './checks.mjs';
+import { checkGeometry, checkPixels, hasEntryViews, viewportImage } from './checks.mjs';
 
 const header = {
   viewport: [1200, 800], theme: 'dark', avatar: 28, gap: 8, offset: 0,
@@ -50,6 +50,27 @@ function pixels(scale, value) {
 }
 
 for (const scale of [1, 2]) {
+  test(`only the measured WebView padding is removed at scale ${scale}`, () => {
+    const {png, fill} = pixels(scale, 17);
+    const scan = { ...header, chromeHeight: 28 };
+    fill(0, 799, 300, 1, 80);
+    fill(300, 12, 900, 14, 255);
+    const extra = scan.chromeHeight * scale;
+    const raw = {
+      width: png.width, height: png.height + extra,
+      data: Buffer.concat([png.data, Buffer.alloc(png.width * extra * 4, 255)]),
+    };
+    assert.deepEqual(checkPixels(raw, scan), ['wrong-image-size']);
+    const image = viewportImage(raw, scan);
+    assert.equal(image.height, png.height);
+    assert.deepEqual(PNG.sync.read(PNG.sync.write(image)).data, png.data);
+    assert.ok(checkPixels(image, scan).includes('white-band'));
+    assert.equal(viewportImage(png, scan), png);
+    const mismatch = { ...scan, chromeHeight: 20 };
+    assert.equal(viewportImage(raw, mismatch), raw);
+    assert.deepEqual(checkPixels(raw, mismatch), ['wrong-image-size']);
+  });
+
   test(`uniform and header-only failures at scale ${scale}`, () => {
     const {png, fill} = pixels(scale, 17);
     assert.ok(checkPixels(png, header).includes('blank-window'));
