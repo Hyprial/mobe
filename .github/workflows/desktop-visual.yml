@@ -1,0 +1,92 @@
+name: Desktop WebView visual checks
+
+on:
+  schedule:
+    - cron: '37 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-visual-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      UV_PYTHON: '3.12'
+      RUSTUP_TOOLCHAIN: '1.93.1'
+      MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+      CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install the locked test driver outside the checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -sm)" = "Darwin arm64"
+          mkdir "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/driver"
+          cp scripts/ci/desktop_visual/{*.mjs,*.json,source-gui.sh} "$RUNNER_TEMP/driver/"
+          cd "$RUNNER_TEMP/driver"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+      - name: Build the isolated test application
+        env:
+          PROBE_ENVIRONMENT: ${{ runner.environment }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          uv python install 3.12
+          uv sync --locked --no-install-project --python 3.12
+          cargo install tauri-cli --version 2.12.2 --locked --root "$RUNNER_TEMP/tauri"
+          export PATH="$RUNNER_TEMP/tauri/bin:$HOME/.cargo/bin:$PATH"
+          export MOBE_SEED_BUILD_PATH="$PATH"
+          uv run --no-project --python 3.12 python -B scripts/ci/desktop_visual/prepare.py
+      - name: Exercise real first launch and the two layout fixtures
+        timeout-minutes: 17
+        shell: bash
+        env:
+          PROBE_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test ! -e "$HOME/.mobe"
+          test -z "$(launchctl getenv MOBE_NETWORK_ISOLATED || true)"
+          launchctl setenv MOBE_NETWORK_ISOLATED 1
+          trap 'launchctl unsetenv MOBE_NETWORK_ISOLATED' EXIT
+          app="$RUNNER_TEMP/instrumented/clients/native/src-tauri/target/release/bundle/macos/mobe.app"
+          test -x "$app/Contents/MacOS/mobe-desktop"
+          cd "$RUNNER_TEMP/driver"
+          env -i PATH="$PATH" HOME="$HOME" USER="$USER" LOGNAME="$USER" \
+            GITHUB_SHA="$GITHUB_SHA" PROBE_ENVIRONMENT="$PROBE_ENVIRONMENT" \
+            MOBE_NETWORK_ISOLATED=1 MOBE_USAGE_DISABLE=1 MOBE_PEER_DISCOVERY=0 \
+            VISUAL_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" \
+            node run.mjs "$app/Contents/MacOS/mobe-desktop" "$RUNNER_TEMP/evidence" "$GITHUB_WORKSPACE"
+      - name: Upload screenshots and measured bounds
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: desktop-visual-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/evidence/*.png
+            ${{ runner.temp }}/evidence/results.json
+          if-no-files-found: error
+          retention-days: 14
