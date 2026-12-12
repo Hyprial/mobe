@@ -403,16 +403,6 @@ class _IpcDispatchMixin:
             return self._ipc_autoupdate_trigger()
         if method == "ps":
             return self._ipc_ps(params)
-        if method in (
-            "pac.flag.set",
-            "pac.flag.reset",
-            "pac.graph.activate",
-            "pac.graph.close",
-            "pac.actor.stop",
-        ):
-            return self._ipc_pac_write(method, params)
-        if method in ("workflow.status", "workflow.node.inspect", "workflow.cancel", "workflow.history.status"):
-            return self._ipc_workflow_status_group(method, params)
         if method == "down":
             return self._ipc_down(params)
         if method == "shutdown":

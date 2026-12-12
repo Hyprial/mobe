@@ -220,7 +220,7 @@ def test_the_four_reads_are_declared_bound_and_read_only() -> None:
         assert spec.params_schema["type"] == "object"
         assert spec.result_schema["type"] == "object"
     assert "routine" in MIGRATED_FAMILIES
-    assert "workflow" not in MIGRATED_FAMILIES
+    assert "workflow" in MIGRATED_FAMILIES
     assert "agent" not in MIGRATED_FAMILIES
     assert agent_catalog.PARTIAL_MIGRATED_METHODS == frozenset(
         {
@@ -739,19 +739,19 @@ def test_bad_params_surface_the_declared_invalid_argument(
         assert error.value.code == ipc_errors.INVALID_ARGUMENT, (method, params)
 
 
-def test_migrated_audit_and_legacy_workflow_status_route(
+def test_registered_audit_and_workflow_status_route(
     app: DaemonApplication,
 ) -> None:
     assert "routine.audit" in METHOD_REGISTRY
-    assert "workflow.status" not in METHOD_REGISTRY
+    assert "workflow.status" in METHOD_REGISTRY
     assert app.handle("routine.audit", {"actor": USER})["quarantined"] == []
-    with pytest.raises(DaemonRequestError) as legacy_status:
+    with pytest.raises(DaemonRequestError) as missing_status:
         app.handle(
             "workflow.status",
             {"runId": "missing", "actor": USER},
             _trusted_message_origin="worker",
         )
-    assert legacy_status.value.code == "WORKFLOW_NOT_FOUND"
+    assert missing_status.value.code == "WORKFLOW_NOT_FOUND"
 
 
 _CODE_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,}$")
