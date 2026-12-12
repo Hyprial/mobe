@@ -9,12 +9,14 @@
  */
 import { useState } from 'react';
 import { Button, ConfirmDialog, EmptyState, ErrorState, Icon, ListRow, LoadingState, Notice } from '../../../../components/primitives';
+import type { DaemonProxyApi } from '../api/daemon-proxy-api';
 import { DaemonProxyDialog } from '../daemon-proxy/DaemonProxyDialog';
 import type { DevicePageActions, DevicePageViewModel } from './device-page-view-model';
 
 export interface DevicePageViewProps {
   readonly onRestartDeclined?: () => void;
   readonly onRemove?: () => void;
+  readonly daemonProxy?: DaemonProxyApi;
   readonly model: DevicePageViewModel;
   readonly actions: DevicePageActions;
 }
@@ -102,7 +104,7 @@ function SectionsBlock({ model, actions }: DevicePageViewProps) {
   );
 }
 
-export function DevicePageView({ model, actions, onRestartDeclined, onRemove }: DevicePageViewProps) {
+export function DevicePageView({ model, actions, onRestartDeclined, onRemove, daemonProxy }: DevicePageViewProps) {
   const [proxyOpen, setProxyOpen] = useState(false);
 
   if (model.status === 'loading') return <LoadingState title="正在读取设备" />;
@@ -139,7 +141,7 @@ export function DevicePageView({ model, actions, onRestartDeclined, onRemove }: 
               </li>
             </ul>
           </section>
-          <DaemonProxyDialog open={proxyOpen} onClose={() => setProxyOpen(false)} />
+          <DaemonProxyDialog open={proxyOpen} onClose={() => setProxyOpen(false)} api={daemonProxy} />
         </>
       ) : null}
       {model.scope === 'current' && (onRemove || onRestartDeclined) && (

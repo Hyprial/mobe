@@ -62,6 +62,7 @@ import { ToastHost } from '../../components/ToastHost';
 import '../../components/notification.css';
 import { useAccountSettings } from '../../features/account';
 import { OrgDomainProvider, UNWIRED_SOURCE, useOrgDomain } from '../../features/org';
+import { createDaemonProxyApi } from '../../features/settings';
 import {
   backToChatRoute,
   INITIAL_SHELL_STATE,
@@ -345,12 +346,19 @@ function ShellBody({
     return () => document.removeEventListener('keydown', onKey);
   }, [hasPopover, openPopover]);
 
+  const daemonProxy = useMemo(
+    () => (capabilities.client && capabilities.methodAccess
+      ? createDaemonProxyApi({ client: capabilities.client, methodAccess: capabilities.methodAccess })
+      : undefined),
+    [capabilities.client, capabilities.methodAccess],
+  );
   const pageModule = owner(registry.pages, route.page);
   const pageRender = pageModule?.pages[route.page] as ((ctx: RouteContext & { route: GuiRoute }) => ReactNode) | undefined;
   const loginRequired = !authenticated && !LOGIN_FREE_PAGES.includes(route.page);
   const page = loginRequired
     ? <LoginRequiredPage key={route.page} page={route.page} confirmed={loginConfirmed}
-        onLogin={() => navigate({ page: 'settings' })} onRefresh={onRefreshAccount} />
+        onLogin={() => navigate({ page: 'settings' })} onRefresh={onRefreshAccount}
+        daemonProxy={daemonProxy} />
     : pageModule && pageRender ? <Slot key={route.page} render={() => pageRender({ ...contextFor(pageModule), route })} /> : null;
 
   const chatLanding = route.page === 'chat' && !route.conversationId && !route.targetUri;

@@ -138,6 +138,37 @@
   color: var(--ui-on-accent);
 }
 
+.daemon-proxy-segmented__option:disabled {
+  background: transparent;
+  color: var(--ui-ink-4);
+  cursor: not-allowed;
+}
+
+.daemon-proxy-segmented__option[aria-checked='true']:disabled {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  opacity: 0.6;
+}
+
+.daemon-proxy-feedback {
+  min-width: 0;
+}
+
+.daemon-proxy-feedback__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.daemon-proxy-feedback__message {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .daemon-proxy-mode-hint {
   margin: 0;
   min-width: 0;
