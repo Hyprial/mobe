@@ -31,6 +31,7 @@ def _launch(root: OwnerlessHome) -> subprocess.Popen:
     environment.pop("MOBE_OWNER", None)
     environment["MOBE_HOME"] = str(root.home)
     environment["HARNESS_STATE_DIR"] = str(root.state)
+    environment["HTTPS_PROXY"] = "http://ambient.example:3128"
     process = subprocess.Popen(
         [sys.executable, str(ENTRY), str(root.home), str(root.state)],
         env=environment,
@@ -107,3 +108,39 @@ def test_sigterm_stops_the_process_and_frees_the_home(root):
     assert not root.socket.exists()
     again = BootstrapWireHost.open(root.home, state_dir=root.state)
     again.close()
+
+
+def test_local_operator_can_set_proxy_before_login_and_read_after_restart(root):
+    def ask(method, params=None):
+        return daemon_request_once(method, params or {}, socket_path=root.socket, timeout=10)
+
+    process = _launch(root)
+    try:
+        initial = ask("daemon.proxy.get")
+        assert initial == {"mode": "auto", "revision": 0, "source": "environment", "noProxy": []}
+        change = {
+            "expectedRevision": 0, "mode": "custom",
+            "endpoint": "http://localhost:3128", "noProxy": [".example.org"],
+        }
+        saved = ask("daemon.proxy.set", change)
+        assert saved == {
+            "mode": "custom", "revision": 1, "endpoint": "http://localhost:3128",
+            "source": "custom", "noProxy": [".example.org"],
+        }
+        with pytest.raises(Exception) as conflict:
+            ask("daemon.proxy.set", change)
+        assert getattr(conflict.value, "code", None) == "PROXY_REVISION_CONFLICT"
+        assert ask("daemon.proxy.get") == saved
+        assert ask("ping")["phase"] == "bootstrap"
+    finally:
+        process.send_signal(signal.SIGTERM)
+        _finish(process)
+    again = _launch(root)
+    try:
+        assert ask("daemon.proxy.get") == saved
+        assert ask("daemon.proxy.set", {"mode": "off", "noProxy": [], "expectedRevision": 1}) == {
+            "mode": "off", "revision": 2, "source": "direct", "noProxy": [],
+        }
+    finally:
+        again.send_signal(signal.SIGTERM)
+        _finish(again)
