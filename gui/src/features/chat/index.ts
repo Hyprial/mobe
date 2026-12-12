@@ -24,6 +24,7 @@ export {
 } from './impl/recents/recents-view-model';
 export { RecentsView, ConnectedRecents } from './impl/recents/RecentsView';
 export { MobeCard } from './impl/recents/MobeCard';
+export { ConnectedCollaborationGuide } from './impl/recents/CollaborationGuide';
 export { ChatNewView } from './impl/new/ChatNewView';
 export { GroupNewView } from './impl/new/GroupNewView';
 export { useChatNewController, useGroupNewController } from './impl/new/use-new-controllers';

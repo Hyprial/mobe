@@ -26,6 +26,7 @@
 import {
   ChatNewView,
   ChatView,
+  ConnectedCollaborationGuide,
   ConnectedRecents,
   GroupNewView,
   GroupPanel,
@@ -99,23 +100,38 @@ function SearchRoute({ ctx }: { readonly ctx: Ctx }) {
 }
 
 function Recents({ ctx }: { readonly ctx: Ctx }) {
-  const { shell, capabilities, ports } = ctx;
+  const { shell, capabilities, ports, canCall, authenticated, state } = ctx;
   const newShown = usePageAvailable('chat-new');
+  const orgShown = usePageAvailable('org');
+  const groupNewShown = usePageAvailable('group-new');
   const selectedId = shell.route.page === 'chat' ? shell.route.conversationId ?? null : null;
   return (
-    <ConnectedRecents
-      capabilities={capabilities}
-      ports={ports}
-      selectedId={selectedId}
-      onOpen={conversationId => shell.navigate({ page: 'chat', conversationId })}
-      onNew={newShown ? () => shell.navigate({ page: 'chat-new' }) : undefined}
-    />
+    <div className="collab-guide-stack">
+      <div className="collab-guide-stack__recents">
+        <ConnectedRecents
+          capabilities={capabilities}
+          ports={ports}
+          selectedId={selectedId}
+          onOpen={conversationId => shell.navigate({ page: 'chat', conversationId })}
+          onNew={newShown ? () => shell.navigate({ page: 'chat-new' }) : undefined}
+        />
+      </div>
+      <ConnectedCollaborationGuide
+        shell={shell}
+        capabilities={capabilities}
+        canCall={canCall}
+        authenticated={authenticated}
+        selectedId={selectedId}
+        sessionIdentity={state.sessionIdentity ?? null}
+        access={{ org: orgShown, groupNew: groupNewShown }}
+      />
+    </div>
   );
 }
 
-function GroupPanelRoute({ ctx, conversationId }: { readonly ctx: Ctx; readonly conversationId: string }) {
+function GroupPanelRoute({ ctx, conversationId, startAdding }: { ctx: Ctx; conversationId: string; startAdding?: boolean }) {
   const avatarShown = usePageAvailable('avatar');
-  const view = useGroupPanel({ conversationId, capabilities: ctx.capabilities, ports: ctx.ports, canCall: ctx.canCall,
+  const view = useGroupPanel({ conversationId, startAdding, capabilities: ctx.capabilities, ports: ctx.ports, canCall: ctx.canCall,
     canChangeAvatar: avatarShown, navigate: ctx.shell.navigate, openPanel: ctx.shell.openPanel, notify: ctx.shell.notify });
   return <GroupPanel {...view} />;
 }
@@ -150,7 +166,8 @@ export const conversationsModule = defineRouteModule<ConversationPorts>({
 
   panels: {
     group: (ctx) => ctx.subject.kind === 'group'
-      ? <GroupPanelRoute key={ctx.subject.conversationId} ctx={ctx} conversationId={ctx.subject.conversationId} /> : null,
+      ? <GroupPanelRoute key={`${ctx.subject.conversationId}:${!!ctx.subject.addMembers}`} ctx={ctx}
+          conversationId={ctx.subject.conversationId} startAdding={ctx.subject.addMembers} /> : null,
     person: (ctx) => ctx.subject.kind === 'person'
       ? <PersonPanelRoute key={ctx.subject.userId} ctx={ctx} userId={ctx.subject.userId} /> : null,
   },
