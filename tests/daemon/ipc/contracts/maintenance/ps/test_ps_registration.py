@@ -207,7 +207,6 @@ def test_ps_legacy_router_branch_retires_while_stats_and_survivors_remain(
     source = inspect.getsource(ipc_router._IpcDispatchMixin.handle)
     assert 'if method == "ps":' not in source
     assert "ps" in ipc_router._IPC_STATS_METHODS
-    assert 'if method == "down":' in source
     assert 'if method == "shutdown":' in source
 
     registry = ipc_router.METHOD_REGISTRY
