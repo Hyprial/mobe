@@ -1,12 +1,15 @@
 /**
- * Decision record (GUI rework P4 layer B, 2026-12-09; P4-plan §1.5, §2.1a):
+ * Decision record (GUI rework P4 layer B, 2026-12-09; P4-plan §1.5, §2.1a; ppx-v2, 2026-12-12):
  * - Content only: the route wraps it in ShellPage with `model.title`, as it does for the four section views.
  * - Sections the device cannot be managed from here are plain rows reading 「到该设备上管理」, not links.
  * - The agent list is drawn only from agent.list; when that read fails the page says so instead of inventing
  *   names. Remote devices show only the count from the device list.
  * - 「重启 daemon」 appears only when the actions carry onAskRestart, and always goes through a confirmation.
+ * - The shared daemon proxy dialog opens only from the current device page (never on remote devices).
  */
-import { Button, ConfirmDialog, EmptyState, ErrorState, ListRow, LoadingState, Notice } from '../../../../components/primitives';
+import { useState } from 'react';
+import { Button, ConfirmDialog, EmptyState, ErrorState, Icon, ListRow, LoadingState, Notice } from '../../../../components/primitives';
+import { DaemonProxyDialog } from '../daemon-proxy/DaemonProxyDialog';
 import type { DevicePageActions, DevicePageViewModel } from './device-page-view-model';
 
 export interface DevicePageViewProps {
@@ -98,6 +101,8 @@ function SectionsBlock({ model, actions }: DevicePageViewProps) {
 }
 
 export function DevicePageView({ model, actions }: DevicePageViewProps) {
+  const [proxyOpen, setProxyOpen] = useState(false);
+
   if (model.status === 'loading') return <LoadingState title="正在读取设备" />;
   if (model.status === 'error') {
     return <ErrorState title="设备信息读取失败" message="这次没有拿到设备列表，请重试。" retryable retryLabel="重试" onRetry={actions.onRetryDevices} />;
@@ -118,6 +123,23 @@ export function DevicePageView({ model, actions }: DevicePageViewProps) {
       <StatusBlock model={model} actions={actions} />
       <AgentsBlock model={model} actions={actions} />
       <SectionsBlock model={model} actions={actions} />
+      {model.scope === 'current' ? (
+        <>
+          <section className="device-block" aria-label="网络">
+            <ul className="device-list">
+              <li>
+                <ListRow
+                  title="网络代理"
+                  subtitle="管理本机 daemon 代理"
+                  trailing={<Icon name="caret-right" size="sm" />}
+                  onClick={() => setProxyOpen(true)}
+                />
+              </li>
+            </ul>
+          </section>
+          <DaemonProxyDialog open={proxyOpen} onClose={() => setProxyOpen(false)} />
+        </>
+      ) : null}
       {restart && actions.onAskRestart && actions.onConfirmRestart ? (
         <>
           <div className="device-page__actions">
