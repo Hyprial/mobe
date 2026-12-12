@@ -394,7 +394,7 @@ describe('ChatView renders its model', () => {
     expect(screen.getAllByText('创建待办助手')).toHaveLength(1);
     fireEvent.click(screen.getByText('创建待办助手'));
     expect(onCreateAssistant).toHaveBeenCalledWith('todo');
-    fireEvent.click(screen.getByText('暂不创建'));
+    fireEvent.click(screen.getByText('以后再说'));
     expect(screen.queryByText('创建待办助手')).toBeNull();
   });
 

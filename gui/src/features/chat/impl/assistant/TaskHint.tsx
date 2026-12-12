@@ -31,6 +31,6 @@ export function TaskHint({ owner, task, create }: TaskHintProps) {
     <Button size="sm" variant="text" onClick={() => {
       setHidden(true);
       try { window.history.replaceState({ ...window.history.state, dismissedTaskHint: owner }, ''); } catch { return; }
-    }}>暂不创建</Button>
+    }}>以后再说</Button>
   </section>;
 }
