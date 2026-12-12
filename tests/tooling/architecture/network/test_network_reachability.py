@@ -23,6 +23,13 @@ import textwrap
 
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / "scripts/ci/check_network_reachability.py"
+CATALOG = "mobe.core.edge.api.request_catalog"
+REGISTRY_INVOKE = f"{CATALOG}.registry.MethodRegistry.invoke"
+WORKFLOW_CONTROL = f"{CATALOG}.workflow.control"
+WORKFLOW_PRODUCERS = "mobe.core.app.application.workflows._WorkflowSurfaceMixin"
+IPC_HANDLE = "mobe.core.edge.api.ipc.router._IpcDispatchMixin.handle"
+REMOTE_WORKFLOW = "mobe.core.domain.messaging.dispatch.remote"
+REMOTE_WIRE_CALL = f"{REMOTE_WORKFLOW}.wire.RemoteWire.call"
 SPEC = importlib.util.spec_from_file_location("network_reachability", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 GATE = importlib.util.module_from_spec(SPEC)
@@ -295,6 +302,19 @@ def test_checked_in_baseline_keeps_repository_gate_green() -> None:
     for row in baseline:
         assert row == {key: applied[row["fingerprint"]][key] for key in row}
 
+    remote_paths = {row["caller"]: row["path"] for row in applied.values() if row["boundary"] == REMOTE_WIRE_CALL}
+    for operation, tail in (
+        ("remote_current", [f"{REMOTE_WORKFLOW}.RemoteWorkflow.delivery_current"]),
+        ("expansion_plan", [
+            f"{REMOTE_WORKFLOW}.RemoteWorkflow.preview_expansion",
+            f"{REMOTE_WORKFLOW}.expansion.forward_expansion_preview",
+        ]),
+    ):
+        assert remote_paths[tail[-1]] == [
+            IPC_HANDLE, REGISTRY_INVOKE, f"{WORKFLOW_CONTROL}._handle_workflow_{operation}",
+            f"{WORKFLOW_PRODUCERS}._ipc_workflow_{operation}", *tail, REMOTE_WIRE_CALL,
+        ]
+
 
 def test_retired_discord_heartbeat_alias_is_not_baselined() -> None:
     document = json.loads((ROOT / "scripts/ci/network-reachability-baseline.json").read_text())
@@ -366,6 +386,127 @@ def test_send_and_lookup_remain_visible_to_network_gate() -> None:
         )
         targets = by_short_name[short_name]
         assert targets and targets <= edges, f"registered {method} handler hides {short_name}"
+
+
+def _repository_edges(*names: str) -> dict[str, set[str]]:
+    functions, imports, errors = GATE._load(ROOT)
+    assert not errors
+    by_short_name: dict[str, set[str]] = defaultdict(set)
+    for name in functions:
+        by_short_name[name.rsplit(".", 1)[-1]].add(name)
+    classes = GATE._class_index(functions, imports)
+    return {
+        name: GATE._resolve_calls(
+            functions[name], functions=functions, imports=imports, by_short_name=by_short_name, classes=classes,
+        )
+        for name in names
+    }
+
+
+def test_workflow_control_registry_handlers_remain_visible_to_network_gate() -> None:
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+    from mobe.core.edge.api.request_catalog.workflow.control import BINDINGS
+
+    producers = {
+        "dispatch.matrix.resolve": "_ipc_dispatch_matrix_resolve",
+        "workflow.remote.current": "_ipc_workflow_remote_current",
+        "workflow.worker.stop": "_ipc_workflow_worker_control",
+        "workflow.worker.restart": "_ipc_workflow_worker_control",
+        "workflow.start": "_ipc_workflow_start",
+        "workflow.plan": "_ipc_workflow_plan",
+        "workflow.expansion.plan": "_ipc_workflow_expansion_plan",
+        "workflow.complete": "_ipc_workflow_complete_or_fail",
+        "workflow.fail": "_ipc_workflow_complete_or_fail",
+    }
+    assert {spec.name for spec, _ in BINDINGS} == producers.keys()
+    callbacks = {}
+    for spec, handler in BINDINGS:
+        binding = METHOD_REGISTRY.get(spec.name)
+        assert binding is not None and binding.handler is handler
+        callbacks[spec.name] = handler.__module__ + "." + handler.__qualname__.replace(".<locals>.", ".")
+    graph = _repository_edges(IPC_HANDLE, REGISTRY_INVOKE, *callbacks.values())
+    assert REGISTRY_INVOKE in graph[IPC_HANDLE]
+    registry_callbacks = {name for name in graph[REGISTRY_INVOKE] if name.startswith(WORKFLOW_CONTROL + ".")}
+    assert registry_callbacks == set(callbacks.values())
+    assert len(set(callbacks.values())) == len(producers)
+    for method, callback in callbacks.items():
+        assert {target for target in graph[callback] if target.rsplit(".", 1)[-1].startswith("_ipc_")} == {
+            f"{WORKFLOW_PRODUCERS}.{producers[method]}"
+        }
+
+
+def test_member_report_keeps_its_registry_edge() -> None:
+    report_entry = "mobe.core.edge.api.invoke_member_report"
+    assert REGISTRY_INVOKE in _repository_edges(report_entry)[report_entry]
+
+
+def test_registry_callback_paths_remain_auditable(tmp_path: Path, monkeypatch) -> None:
+    callback = f"{WORKFLOW_CONTROL}._handle_workflow_remote_current"
+    monkeypatch.setattr(GATE, "WORKFLOW_CONTROL_HANDLERS", frozenset({callback}))
+    registry_path = "src/mobe/core/edge/api/request_catalog/registry.py"
+    callback_path = "src/mobe/core/edge/api/request_catalog/workflow/control.py"
+    _write(tmp_path, "src/mobe/core/edge/api/ipc/router.py", """
+        from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+        class _IpcDispatchMixin:
+            def handle(self):
+                return METHOD_REGISTRY.invoke()
+        """)
+    registry = """
+        class MethodRegistry:
+            def invoke(self):
+                return binding.handler()
+        """
+    _write(tmp_path, registry_path, registry)
+    _write(tmp_path, callback_path, """
+        def _handle_workflow_remote_current(app):
+            return app._ipc_workflow_remote_current()
+        """)
+    producer_path = "src/mobe/core/app/application/workflows.py"
+    producer = """
+        class WorkflowSurface:
+            def _ipc_workflow_remote_current(self):
+                return self._wire.call()
+        """
+    _write(tmp_path, producer_path, producer)
+    _write(tmp_path, "src/mobe/core/app/unrelated.py", """
+        def _handle_workflow_remote_current(wire):
+            return wire.call()
+        """)
+    _write(tmp_path, "src/mobe/core/domain/messaging/dispatch/remote/wire.py", """
+        class RemoteWire:
+            def call(self):
+                return None
+        """)
+
+    report = GATE.scan(tmp_path, baseline=frozenset())
+    assert [row["path"] for row in report["violations"]] == [[
+        IPC_HANDLE, REGISTRY_INVOKE, callback,
+        "mobe.core.app.application.workflows.WorkflowSurface._ipc_workflow_remote_current", REMOTE_WIRE_CALL,
+    ]]
+    known = frozenset({report["violations"][0]["fingerprint"]})
+    assert GATE.scan(tmp_path, baseline=known)["status"] == "PASS"
+
+    _write(tmp_path, producer_path, producer.replace(
+        "return self._wire.call()", "additional_caller(self._wire)\n                return self._wire.call()",
+    ) + "\n        def additional_caller(wire):\n            return wire.call()\n")
+    changed = GATE.scan(tmp_path, baseline=known)
+    assert changed["status"] == "FAIL"
+    assert changed["knownViolationCount"] == 1
+    assert changed["newViolationCount"] == 1
+    assert changed["staleBaselineCount"] == 0
+    assert changed["violations"][0]["caller"] == "mobe.core.app.application.workflows.additional_caller"
+
+    _write(tmp_path, producer_path, producer)
+    for old, new in (("binding.handler", "other_binding.handler"), ("MethodRegistry", "UnrelatedRegistry")):
+        _write(tmp_path, registry_path, registry.replace(old, new))
+        removed = GATE.scan(tmp_path, baseline=known)
+        assert removed["violations"] == [{"kind": "stale-baseline", "fingerprint": next(iter(known))}]
+
+    _write(tmp_path, registry_path, registry)
+    (tmp_path / callback_path).unlink()
+    missing = GATE.scan(tmp_path, baseline=frozenset())
+    assert missing["violations"] == [{"kind": "missing-registry-handler", "handler": callback}]
 
 
 def test_owned_attribute_named_after_its_class_survives_many_same_named_methods(

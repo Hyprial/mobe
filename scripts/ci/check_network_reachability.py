@@ -10,6 +10,8 @@ Relative imports in a package ``__init__`` resolve against the package itself,
 so re-exported annotations reach the defining module. OrgNetworkService receives
 an OrgFs protocol in its constructor. Its storage calls also reach matching
 replicated-space implementations when the method name is common elsewhere.
+The workflow control group adds its registered callbacks at the exact
+``MethodRegistry.invoke`` call to ``binding.handler``.
 Existing root/caller/boundary paths live in a reviewed baseline; only a newly
 reachable path fails CI. Runtime owner tracing covers dynamic protocol dispatch
 that this stdlib-only graph cannot resolve.
@@ -31,11 +33,25 @@ from typing import Any
 DEFAULT_BASELINE = Path("scripts/ci/network-reachability-baseline.json")
 IPC_MODULE = "mobe.core.edge.api.ipc.router"
 IPC_ROOT_SUFFIX = "._IpcDispatchMixin.handle"
+METHOD_REGISTRY_TYPE = "mobe.core.edge.api.request_catalog.registry.MethodRegistry"
+REGISTRY_INVOKE = f"{METHOD_REGISTRY_TYPE}.invoke"
 IMPORTED_RECEIVER_TYPES = {
-    "mobe.core.edge.api.request_catalog.METHOD_REGISTRY": (
-        "mobe.core.edge.api.request_catalog.registry.MethodRegistry"
-    ),
+    "mobe.core.edge.api.request_catalog.METHOD_REGISTRY": METHOD_REGISTRY_TYPE,
 }
+WORKFLOW_CONTROL_HANDLERS = frozenset(
+    f"mobe.core.edge.api.request_catalog.workflow.control.{name}"
+    for name in (
+        "_handle_dispatch_matrix_resolve",
+        "_handle_workflow_remote_current",
+        "_handle_workflow_worker_stop",
+        "_handle_workflow_worker_restart",
+        "_handle_workflow_start",
+        "_handle_workflow_plan",
+        "_handle_workflow_expansion_plan",
+        "_handle_workflow_complete",
+        "_handle_workflow_fail",
+    )
+)
 ORG_NETWORK_SERVICE = "mobe.core.domain.cells.kinds.org.network.service.OrgNetworkService"
 REPLICATED_SPACES = "mobe.core.edge.adapters.storage.replicated_spaces."
 
@@ -409,6 +425,8 @@ def _resolve_calls(
         parts = _attribute(call)
         if parts is None:
             continue
+        if function.name == REGISTRY_INVOKE and parts == ("binding", "handler"):
+            edges.update(WORKFLOW_CONTROL_HANDLERS)
         imported = aliases.get(parts[0])
         if imported is not None:
             receiver = IMPORTED_RECEIVER_TYPES.get(imported)
@@ -516,6 +534,8 @@ def scan(
         )
         for name, function in functions.items()
     }
+    missing_handlers = graph.get(REGISTRY_INVOKE, set()) - functions.keys()
+    errors.extend({"kind": "missing-registry-handler", "handler": name} for name in sorted(missing_handlers))
     roots = sorted(
         name
         for name in functions
