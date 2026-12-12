@@ -29,6 +29,11 @@ def _updates():
     return updates
 
 
+def clear_update_environment(environment: dict[str, str]) -> None:
+    """Keep installer routing out of a new daemon process."""
+    _updates().clear_update_environment(environment)
+
+
 def _pending_restart_path() -> Path:
     services = get_services()
     return services._state_dir() / _updates().pending.PENDING_RESTART_FILE
@@ -71,6 +76,7 @@ def _install_channel_wheel(
         except updates.UpdateProbeError as error:
             raise services.CliError("UPGRADE_CHECK_FAILED", str(error), resolved) from error
         try:
+            child_env = updates.uv_install_environment()
             completed = subprocess.run(
                 [
                     uv,
@@ -85,22 +91,21 @@ def _install_channel_wheel(
                 text=True,
                 capture_output=True,
                 check=False,
+                env=child_env,
                 timeout=updates.UV_INSTALL_TIMEOUT,
             )
-        except subprocess.TimeoutExpired as error:
-            raise services.CliError(
-                "UPGRADE_FAILED",
-                f"uv tool install timed out after {updates.UV_INSTALL_TIMEOUT:g}s; {suffix}",
-                resolved,
-            ) from error
+        except updates.UpdateProbeError as error:
+            detail = str(error)
+        except subprocess.TimeoutExpired:
+            detail = updates.uv_install_failure_detail(timeout=updates.UV_INSTALL_TIMEOUT)
         except OSError as error:
-            raise services.CliError(
-                "UPGRADE_FAILED", f"cannot run uv: {error}; {suffix}", resolved
-            ) from error
-    if completed.returncode != 0:
-        detail = (
-            completed.stderr.strip() or completed.stdout.strip() or "uv tool install failed"
-        )
+            detail = updates.uv_install_failure_detail(launch_error=error)
+        else:
+            detail = (
+                updates.uv_install_failure_detail(returncode=completed.returncode)
+                if completed.returncode else None
+            )
+    if detail is not None:
         raise services.CliError("UPGRADE_FAILED", f"{detail}; {suffix}", resolved)
     installed = updates.read_installation()
     if installed.version != wheel.version:

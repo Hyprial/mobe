@@ -24,12 +24,20 @@ __all__ = [
     "ProxyUnavailableError",
     "RevisionConflict",
     "StoreUnavailable",
+    "handler_for_snapshot",
 ]
 
 
 def _local_addresses(host: str) -> tuple[str, ...]:
     answers = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     return tuple(dict.fromkeys(address[0] for *_, address in answers))
+
+
+def handler_for_snapshot(
+    snapshot: ProxySnapshot, *, context: ssl.SSLContext | None = None
+) -> DaemonProxyHandler:
+    """Apply the same local-address checks to saved and projected snapshots."""
+    return proxy_handler(snapshot, resolver=_local_addresses, context=context)
 
 
 class DaemonProxy:
@@ -57,11 +65,9 @@ class DaemonProxy:
     def handler(
         self, *, expected_revision: int | None = None, context: ssl.SSLContext | None = None
     ) -> DaemonProxyHandler:
-        """Bind the selected route and the caller's optional TLS context to one opener."""
-        return proxy_handler(
-            self.snapshot(expected_revision=expected_revision),
-            resolver=_local_addresses,
-            context=context,
+        """Pin one effective route for the lifetime of an HTTP opener."""
+        return handler_for_snapshot(
+            self.snapshot(expected_revision=expected_revision), context=context
         )
 
     def _resolve(self, record: dict[str, Any]) -> ProxySnapshot:

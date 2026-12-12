@@ -269,18 +269,6 @@
     {
       "kind": "backend-import",
       "path": "src/mobe/cli/commands/common/daemon_start.py",
-      "subject": "mobe.daemon:AUTOUPDATE_CHILD_ENV",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/common/daemon_start.py",
-      "subject": "mobe.daemon:AUTOUPDATE_TRIGGER_ENV",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/common/daemon_start.py",
       "subject": "mobe.daemon:ForwardingConfigurationError",
       "count": 1
     },
