@@ -45,7 +45,7 @@ from _daemon_runner import (  # noqa: E402
 from _tailcat_isolation import local_topology_violations  # noqa: E402
 from _presence_trace import PresenceTrace
 from _orgfs_redial_fixture import (
-    LeasedUnixFixture, install_member_harness, membership_params, scenario_root, start_members,
+    LeasedUnixFixture, install_member_harness, membership_params, scenario_root, seed_directory, start_members,
 )
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError
 
@@ -637,6 +637,7 @@ def _run() -> int:
         _configure_forwarding(daemon_b, listen=b_listen, receipt=root / "forwarding-receipt-b.jsonl", pid_path=sidecar_pid_b)
         cleanup_errors: list[str] = []
         try:
+            org_space_id = seed_directory(daemon_a, daemon_b, "group-redialnet")
             status_a = _start_loopback(daemon_a)
             forwarding = status_a.get("forwarding")
             initial_endpoints = (
@@ -651,12 +652,9 @@ def _run() -> int:
             space_id = created.get("space_id", created.get("spaceId"))
             if not isinstance(space_id, str) or not space_id:
                 raise AssertionError(f"orgfs create returned no space id: {created}")
-            org_created = daemon_a.command("org", "create", "group-redialnet", "--json", exits=(0, 1))
-            org_space_id = org_created.get("space_id", org_created.get("spaceId"))
             if not isinstance(org_space_id, str) or not org_space_id:
-                raise AssertionError(f"org create returned no space id: {org_created}")
+                raise AssertionError("fixture directory has no space id")
             _plant_directory_device(daemon_a, org_space_id, device_id=daemon_a.node_id, owner="redial-a", address=f"{_LOOPBACK_SCHEME}:{root}/a/zenoh.sock")
-            daemon_a.command("org", "fs", "member", "invite", org_space_id, "user:redial-b", "--no-notify", "--json")
             daemon_a.command(
                 "org", "fs",
                 "member",

@@ -42,10 +42,14 @@ an interrupted TERM grace still escalates to KILL and confirms process exit.
 
 ## Steps
 
-1. Start daemon A with a protocol-v8 forwarding fixture and one fixed slot, then create
-   an orgfs space plus the `group-redialnet` directory space. Invite B's user
-   before B starts, so A's orgfs mesh and
-   liveliness observer already exist when B appears. Create a bounded set of
+1. Before either daemon starts, prepare the `group-redialnet` directory and ACL
+   in A's isolated OrgFS store with B as a member. The [2026-12-09 membership
+   ruling](../../docs/design/cell-permission-boundary-2026-12-09.md) requires
+   `orgfs.invite` to refuse organization directories. This fixture models an
+   existing organization. B still has to join the directory over the network.
+   Start A with a protocol-v8 forwarding fixture and one fixed slot. Create a
+   separate personal space and invite B through the public OrgFS CLI before B
+   starts, so A's mesh and liveliness observer are already active. Create a bounded set of
    64 local agents and start each one with `agent start codex --headless` on
    the deterministic fake codex, so their liveliness replay
    exercises callback-channel pressure while remaining below the fixed
