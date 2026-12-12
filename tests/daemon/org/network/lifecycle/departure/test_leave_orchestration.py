@@ -32,7 +32,7 @@ from mobe.core.domain.cells.kinds.org.network.ipc import (
     ipc_org_list,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
-from mobe.core.edge.services.forwarding.membership.migration import receipt_path
+from mobe.core.edge.services.tailnet import receipt_path
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.kernel import DaemonRequestError
 
@@ -351,8 +351,8 @@ def test_pre_leave_references_root_shared_sub_org_personal_and_stale_rebind(
         service = _build_service(bob)
         personal_target = service._resolve_leave_target("personal", kind="personal")
         assert personal_target.kind == "personal"
-        assert personal_target.tailnet_id is None
-        assert personal_target.network_owned is False
+        assert personal_target.tailnet_id.startswith("c.")
+        assert personal_target.owns_network is True
         personal_receipt = service._detach_tailnet(
             personal_target, operation_id="op-personal"
         )

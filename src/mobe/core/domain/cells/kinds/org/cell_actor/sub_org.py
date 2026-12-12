@@ -17,10 +17,10 @@ from typing import Any
 
 from mobe.core.domain.cells.ports import CellRuntimePort
 from mobe.core.edge.services.forwarding.membership.hardening.left_orgs import read_left_orgs
-from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.domain.cells.kinds.org.network.state import org_create_intent
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.identity import ORG_META_DOC, org_from_space_name, org_space_name
+from mobe.core.runtime.ports import AllLocal, SubSpace, TailnetError
 from mobe.kernel import canonical_user_uri, is_user_id_segment, keyed_cell_id
 
 
@@ -387,68 +387,63 @@ def resolve_org_parent_param(
             f"sub-org {org!r} tailnet hint {tailnet_hint!r} mismatches root tailnet {root_tailnet!r}",
         )
     effective_tailnet = root_tailnet
-    if effective_tailnet == space_id:
+    tailnet = getattr(app, "_tailnet_service", None)
+    if tailnet is not None:
+        try:
+            tailnet.bind(
+                SubSpace(
+                    space_id=space_id,
+                    root_space_id=effective_tailnet,
+                    parent_space_id=immediate_space_id,
+                )
+            )
+        except ValueError as error:
+            raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", str(error)) from error
+    elif effective_tailnet == space_id:
         raise OrgNetworkError(
             "ORG_ACTION_NOT_AUTHORIZED",
             f"sub-org {org!r} cannot use its own directorySpace as org.tailnet",
         )
     if not getattr(app, "network_isolated", False):
-        supervisor = getattr(app, "_forwarding_supervisor", None)
-        if supervisor is None:
-            starter = getattr(app, "_start_forwarding_supervisor", None)
-            if callable(starter):
-                starter()
-                supervisor = getattr(app, "_forwarding_supervisor", None)
-        membership_req = (
-            getattr(supervisor, "membership_request", None)
-            if supervisor is not None
-            else None
-        )
-        if not callable(membership_req):
-            raise OrgNetworkError(
-                "MEMBERSHIP_NOT_INITIALIZED",
-                f"tailnet sidecar unavailable for root org tailnet {effective_tailnet!r}",
-            )
-        try:
-            status = membership_req("membership-status", {})
-        except ForwardingSidecarError as error:
-            raise OrgNetworkError(error.code, str(error), error.details) from error
-        tailnets = status.get("tailnets", ()) if isinstance(status, Mapping) else ()
-        if any(
-            isinstance(item, Mapping) and item.get("tailnetId") == space_id
-            for item in tailnets
-        ):
-            raise OrgNetworkError(
-                "ORG_ACTION_NOT_AUTHORIZED",
-                f"org {org!r} space {space_id!r} already has its own initialized tailnet and cannot be bound as a sub-org",
-            )
-        matched = next(
-            (
-                item
-                for item in tailnets
-                if isinstance(item, Mapping) and item.get("tailnetId") == effective_tailnet
-            ),
-            None,
-        )
-        if matched is None:
-            raise OrgNetworkError(
-                "MEMBERSHIP_NOT_INITIALIZED",
-                f"root org tailnet {effective_tailnet!r} is not initialized in sidecar",
-            )
-        local_node_id = getattr(app, "node_id", None)
-        authority_device_id = matched.get("authorityDeviceId")
-        if (
-            not isinstance(local_node_id, str)
-            or not local_node_id
-            or matched.get("role") != "authority"
-            or not isinstance(authority_device_id, str)
-            or authority_device_id != local_node_id
-            or matched.get("memberReady") is False
-        ):
-            raise OrgNetworkError(
-                "AUTHORITY_REQUIRED",
-                f"this device {local_node_id!r} is not the active authority for root org tailnet {effective_tailnet!r}",
-            )
+        if tailnet is not None:
+            try:
+                if getattr(app, "_forwarding_supervisor", None) is None:
+                    app._start_forwarding_supervisor()
+                snapshot = tailnet.status(AllLocal())
+            except TailnetError as error:
+                raise OrgNetworkError(error.code, str(error), error.details) from error
+            if snapshot.source == "unavailable":
+                raise OrgNetworkError(
+                    "MEMBERSHIP_NOT_INITIALIZED",
+                    f"tailnet sidecar unavailable for root org tailnet {effective_tailnet!r}",
+                )
+            if snapshot.tailnet(space_id) is not None:
+                raise OrgNetworkError(
+                    "ORG_ACTION_NOT_AUTHORIZED",
+                    f"org {org!r} space {space_id!r} already has its own initialized tailnet and cannot be bound as a sub-org",
+                )
+            matched_row = snapshot.tailnet(effective_tailnet)
+            if matched_row is None:
+                raise OrgNetworkError(
+                    "MEMBERSHIP_NOT_INITIALIZED",
+                    f"root org tailnet {effective_tailnet!r} is not initialized in sidecar",
+                )
+            local_node_id = getattr(app, "node_id", None)
+            authority_device_id = matched_row.authority_device_id
+            if (
+                not isinstance(local_node_id, str)
+                or not local_node_id
+                or matched_row.role != "authority"
+                or not isinstance(authority_device_id, str)
+                or authority_device_id != local_node_id
+                or matched_row.member_ready is False
+            ):
+                raise OrgNetworkError(
+                    "AUTHORITY_REQUIRED",
+                    f"this device {local_node_id!r} is not the active authority for root org tailnet {effective_tailnet!r}",
+                )
+        else:
+            raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable.")
     return (
         {
             "cellId": immediate_cell_id,

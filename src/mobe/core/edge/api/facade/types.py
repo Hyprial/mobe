@@ -95,7 +95,7 @@ if TYPE_CHECKING:
     from mobe.core.edge.services.forwarding.membership.maintenance import TailnetMaintenance as TailnetMaintenance
     from mobe.core.edge.services.forwarding.membership.hardening.offline import OfflineMembership as OfflineMembership
     from mobe.core.app.application.start_backoff import read_start_failures as read_start_failures
-    from mobe.core.edge.services.forwarding.membership.migration import read_degraded_redemption as read_degraded_redemption
+    from mobe.core.edge.services.tailnet import read_degraded_redemption as read_degraded_redemption
     from mobe.core.app.configuration.ownership import (
         DaemonStateOwnershipFence as DaemonStateOwnershipFence, wait_for_state_ownership as wait_for_state_ownership,
     )

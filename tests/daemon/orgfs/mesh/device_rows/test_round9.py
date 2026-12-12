@@ -36,7 +36,11 @@ from mobe.identity import (
 )
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 
-from tests.support.tailnet_membership import FakeMembershipSidecar, member
+from tests.support.tailnet_membership import (
+    FakeMembershipSidecar,
+    make_tailnet_service,
+    member,
+)
 
 from .support import ALICE, BOB, CAROL, ORG, OWNER, Org, device, new_row
 
@@ -210,6 +214,7 @@ def test_r9_removed_member_rows_are_inert_for_devices_people_and_peers(
             owner=OWNER,
             invalid_devices=InvalidDeviceQuarantine(),
             membership_request=sidecar.membership_request,
+            tailnet=make_tailnet_service(home, rpc=sidecar.membership_request),
         )
         assert service.directory_peers() == {"alice-device": peer["address"]}
         sidecar.membership_request("member-revoke", {

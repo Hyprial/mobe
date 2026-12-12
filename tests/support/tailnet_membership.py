@@ -14,6 +14,25 @@ import time
 from typing import Any
 
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
+from mobe.core.edge.services.tailnet import TailnetService
+
+
+def make_tailnet_service(
+    home,
+    *,
+    rpc=None,
+    own_address=None,
+    get_supervisor=None,
+    logger=None,
+) -> TailnetService:
+    """Build one per-home TailnetService test double over a fake RPC or supervisor."""
+    return TailnetService(
+        home=home,
+        rpc=rpc,
+        own_address=own_address,
+        get_supervisor=get_supervisor,
+        logger=logger,
+    )
 
 
 def confirmation(preview):

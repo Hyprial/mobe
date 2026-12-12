@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.edge.services.orgfs_web import webserver
-from mobe.core.edge.services.forwarding.membership.projection import owner_for_key
+from mobe.core.edge.services.tailnet import owner_for_key
 from mobe.core.edge.services.orgfs_web.webserver import (
     CLIENT_ADDRESS_PROXY_V2,
     CLIENT_ADDRESS_SOCKET,

@@ -297,4 +297,5 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/request_catalog/pac_control.py": ("resident", ("new-module: PAC control request MethodSpecs and producer bindings",)),
     "daemon/impl/request_catalog/workflow/state.py": ("resident", ("new-module: workflow state request MethodSpecs and producer bindings",)),
     "daemon/impl/request_catalog/workflow/state_schemas.py": ("resident", ("new-module: workflow state producer result and error schemas",)),
+    "daemon/impl/request_catalog/maintenance/controls.py": ("resident", ("new-module: maintenance control request MethodSpecs and producer bindings",)),
 }
