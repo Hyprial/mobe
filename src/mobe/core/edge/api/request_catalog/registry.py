@@ -388,6 +388,10 @@ def _build_registry() -> MethodRegistry:
     from .agent.rename import AGENT_RENAME_BINDINGS
     from .agent.destroy import BINDINGS as AGENT_DESTROY_BINDINGS, admit as destroy_admit
     from .daemon.catalog import CATALOG_BINDINGS
+    from .daemon_proxy import (
+        BINDINGS as DAEMON_PROXY_BINDINGS,
+        preauthorize as daemon_proxy_preauthorize,
+    )
     from .migration import validate_migration_coverage
     from .upgrade import UPGRADE_BINDINGS
     from .identity import IDENTITY_PRODUCTION_READ_BINDINGS
@@ -482,6 +486,10 @@ def _build_registry() -> MethodRegistry:
         *(BoundMethod(spec, handler, preauthorize=owner_device.admit)
           for spec, handler in (*owner_device.PAIRING_BINDINGS, *owner_device.RECEIVER_BINDINGS)),
         *(BoundMethod(spec, handler, preauthorize=model_admit) for spec, handler in MODEL_BINDINGS),
+        *(
+            BoundMethod(spec, handler, preauthorize=daemon_proxy_preauthorize)
+            for spec, handler in DAEMON_PROXY_BINDINGS
+        ),
     )
     relay_binding = build_worker_relay_binding(base_bindings, WORKER_CHANNEL_METHODS)
     registry = MethodRegistry.from_bindings((*base_bindings, relay_binding))
@@ -585,6 +593,7 @@ def daemon_openapi() -> JsonObject:
     from .account.examples import EXAMPLES as USER_ACCOUNT_EXAMPLES
     from .avatar.examples import EXAMPLES as AVATAR_EXAMPLES
     from .agent.library.examples import EXAMPLES as AGENT_LIBRARY_EXAMPLES
+    from .daemon_proxy.examples import EXAMPLES as DAEMON_PROXY_EXAMPLES
 
     return export_openapi(
         METHOD_REGISTRY.specs,
@@ -604,5 +613,6 @@ def daemon_openapi() -> JsonObject:
             *MODEL_EXAMPLES,
             *RECAP_EXAMPLES, *CONVERSATION_SURFACE_EXAMPLES, *FEED_EXAMPLES,
             *NOTIFICATION_EXAMPLES, *USER_ACCOUNT_EXAMPLES, *AVATAR_EXAMPLES, *AGENT_LIBRARY_EXAMPLES,
+            *DAEMON_PROXY_EXAMPLES,
         ),
     )

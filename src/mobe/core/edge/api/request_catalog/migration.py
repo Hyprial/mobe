@@ -122,6 +122,8 @@ MIGRATED_METHODS = frozenset(
         'avatar.image.read',
         'agent.library.list',
         'daemon.catalog',
+        'daemon.proxy.get',
+        'daemon.proxy.set',
         'daemon.restart',
         'daemon.status',
         'hosts',
