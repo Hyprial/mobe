@@ -145,3 +145,30 @@ then reduce each height by 260. The frame must start below the host bar. Account
 device buttons must be in bounds and hit-testable without scrolling. The earlier
 390 × 844 failure had a frame bottom of 939 with account and device tops of 888 and 887.
 Report a viewport mismatch if the runner clamps a requested size.
+
+### Distinguish snapshot padding from a visible band
+
+The daily driver measures the outer window and DOM viewport separately. Before pixel checks
+and upload, it removes bottom rows only when the image height matches the viewport plus
+the measured `chromeHeight`, scaled by PNG width divided by viewport width. It preserves
+every viewport row, including the footer. A viewport-sized image passes through unchanged.
+Each measured sample records `removedRows` in physical pixels and the SHA-256 of the saved
+PNG. A capture taken after a driver failure without layout measurements stays raw.
+Never trim a band based on its color or apply this crop to native window captures.
+
+The AppKit control in run `49018998096` (artifact `16637100006`) paired a WebDriver
+snapshot with native `screencapture` images of the same window immediately before and
+after. Both native captures were pixel-identical. The WebDriver PNG matched the original
+snapshot from run `49016730942` (artifact `16634919268`) byte for byte.
+In `results.json`, `scan.before.native` and `scan.after.native` recorded the
+same window and WKWebView frames, 1024 × 681, with the WebView at (0, 0). AppKit's
+`contentLayoutRect` and the DOM viewport were both 1024 × 653.
+
+| Capture | Rows in the 1024 × 681 image, counted from the top |
+| --- | --- |
+| Native window | Title bar 0–27, page 28–680. The sidebar reached the last row. |
+| Raw WKWebView snapshot | Page 0–652, uniform padding 653–680. The native title bar was absent. |
+
+The 1180 × 792 viewport showed the same 28 extra rows in its raw snapshot. Keep using
+`titleTopInWindow` for the title check. If a band appears inside the measured viewport,
+compare with a same-window native capture and report any visible regression.
