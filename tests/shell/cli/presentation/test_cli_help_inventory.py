@@ -229,9 +229,11 @@ def test_help_inventory_matches_registered_top_level_tree() -> None:
     root = get_command(_cli_root_app)
     daemon = root.commands["daemon"]
     assert hasattr(daemon, "commands")
-    assert {"status", "start", "run", "stop", "restart", "upgrade", "service"} == set(
+    assert {"status", "start", "run", "stop", "restart", "upgrade", "service", "proxy"} == set(
         daemon.commands
     )
+    assert set(daemon.commands["proxy"].commands) == {"show", "set", "reset", "test"}
+    assert set(daemon.commands["proxy"].commands["set"].commands) == {"auto", "off", "custom"}
     service_group = daemon.commands["service"]
     assert hasattr(service_group, "commands")
     assert {"install", "uninstall", "status"} == set(service_group.commands)
