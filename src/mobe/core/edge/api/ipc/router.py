@@ -10,12 +10,9 @@ branches explicitly exclude registered names. They stay after the terminating
 registry dispatch; pre-dispatch authorization and unregistered siblings retain
 their existing behavior and static network-call visibility.
 
-2026-11-17 single list (daemon-first-z4b-router-only-refusal-20261117): after
-the registry and migrated-name refusals, a name that is neither ``shutdown`` nor
-in ``ROUTER_ONLY_METHODS`` is refused ``METHOD_NOT_FOUND`` before any inline
-branch runs.  The table is the admission list the bootstrap host also reads; a
-test keeps it equal to the branches below.  B4 retires the routine prefix
-pre-guard, so unknown routine names use the same ``METHOD_NOT_FOUND`` admission.
+Restore-light methods enter the registry before the restore gate. All other
+methods pass restore and admission checks first. The one remaining inline
+handler is listed in ``ROUTER_ONLY_METHODS``, which bootstrap also reads.
 """
 from __future__ import annotations
 import hashlib
@@ -288,59 +285,18 @@ class _IpcDispatchMixin:
         *,
         _trusted_message_origin: str | None = None,
     ) -> Any:
-        # The phase-① probe.  Everything it reports is already in memory --
-        # it must never grow a read of desired state, an actor round trip or
-        # a lark call: it exists so 0.5s readiness pollers have something
-        # that answers while restore is still running, and becoming a new
-        # load storm would defeat the point.  `zenoh` rides along because
-        # `_start_runtime` resolves the endpoints before the socket exists,
-        # and `mobe init`'s endpoint warning reads them from this payload.
-        if method == "ping":
-            restore_done = self._restore_done.is_set()
-            return {
-                "running": True,
-                "pid": os.getpid(),
-                "epoch": self.epoch,
-                "version": __version__,
-                "nodeId": self.node_id,
-                # owner/socket keep init's spread payload at parity with the
-                # ps daemon block it used to carry; all of this is in-memory
-                # identity, resolved before the socket exists.
-                "owner": self.owner,
-                "identityMode": self.identity_mode,
-                "identityIssuer": self.identity_issuer,
-                "socket": str(self.socket_path),
-                # Three phases: "restoring" while the restore thread runs,
-                # "serving" once the gate opens, and "reconciled" once the
-                # first reconcile round holds a readiness report for every
-                # connector the restore declared -- the phase-③ event ("this
-                # round dispositioned every desired connector"), which is
-                # monotonic: later rounds update the projection but never
-                # revoke it.
-                "phase": (
-                    "restoring"
-                    if not restore_done
-                    else (
-                        "reconciled"
-                        if self._readiness_first_round.is_set()
-                        else "serving"
-                    )
-                ),
-                "restorePending": not restore_done,
-                "storageHealth": self._storage_health_status(),
-                "zenoh": {
-                    "listen": list(self.zenoh_listen),
-                    "connect": list(self.zenoh_connect),
-                    "session": self._zenoh_session_status(),
-                    "isolated": self._network_isolation_status()["effective"],
-                    "isolation": self._network_isolation_status(),
-                },
-                "forwarding": self._forwarding_status_json(),
-            }
-        if (
-            not self._restore_done.is_set()
-            and method not in _RESTORE_GATE_LIGHT_METHODS
-        ):
+        """Serve the restore-light methods before touching business state.
+
+        The catalog remains available during restore so /readyz can report it.
+        """
+        if method in _RESTORE_GATE_LIGHT_METHODS:
+            return METHOD_REGISTRY.invoke(
+                self,
+                method,
+                params,
+                trusted_message_origin=_trusted_message_origin,
+            )
+        if not self._restore_done.is_set():
             # PR #332 F4②: the minted exception IS the registered class; the
             # envelope's ``code`` is serialised from it (``_response`` reads
             # ``.code``), and every client deserialises that code back into
@@ -348,17 +304,6 @@ class _IpcDispatchMixin:
             raise ipc_errors.DaemonRestoringError(
                 "daemon is restoring its connectors; only the light methods "
                 "(ping, shutdown) are served until restore completes"
-            )
-        if method == "daemon.catalog":
-            # Read-only meta dispatch: it must answer during restore, before
-            # the business-object assertions below, and it never reads inbox,
-            # harness or presence state.  Keeping it here (not folded into the
-            # registry gate) is what allows /readyz to explain "restoring".
-            return METHOD_REGISTRY.invoke(
-                self,
-                method,
-                params,
-                trusted_message_origin=_trusted_message_origin,
             )
         if method in {
             "service.connect",
@@ -390,8 +335,7 @@ class _IpcDispatchMixin:
                 ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}"
             )
         if (
-            method != "shutdown"
-            and method not in ROUTER_ONLY_METHODS
+            method not in ROUTER_ONLY_METHODS
             and not method.startswith(_NAMES_CHECKED_BEFORE_REFUSAL)
         ):
             raise DaemonRequestError(
@@ -399,9 +343,47 @@ class _IpcDispatchMixin:
             )
         if method == "worker.channel.request":
             return self._ipc_worker_channel_request(params)
-        if method == "shutdown":
-            return self._ipc_shutdown(params)
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}")
+
+    def _ipc_ping(self) -> Any:
+        """Report in-memory readiness while restore is still running.
+
+        Pollers can run every 0.5 seconds. The projection uses resolved
+        identity, endpoints and cached diagnostics so it needs no desired
+        state reads, actor round trips, or Lark calls. The first reconcile
+        round advances the phase monotonically from serving to reconciled.
+        """
+        restore_done = self._restore_done.is_set()
+        return {
+            "running": True,
+            "pid": os.getpid(),
+            "epoch": self.epoch,
+            "version": __version__,
+            "nodeId": self.node_id,
+            "owner": self.owner,
+            "identityMode": self.identity_mode,
+            "identityIssuer": self.identity_issuer,
+            "socket": str(self.socket_path),
+            "phase": (
+                "restoring"
+                if not restore_done
+                else (
+                    "reconciled"
+                    if self._readiness_first_round.is_set()
+                    else "serving"
+                )
+            ),
+            "restorePending": not restore_done,
+            "storageHealth": self._storage_health_status(),
+            "zenoh": {
+                "listen": list(self.zenoh_listen),
+                "connect": list(self.zenoh_connect),
+                "session": self._zenoh_session_status(),
+                "isolated": self._network_isolation_status()["effective"],
+                "isolation": self._network_isolation_status(),
+            },
+            "forwarding": self._forwarding_status_json(),
+        }
 
     def _ipc_worker_channel_request(self, params) -> Any:
         from mobe.kernel import WorkerBinding, bound_request
