@@ -6,7 +6,7 @@
  * - `avatar.list` declares no selectors, so the mock answers any list with `three-subjects`, which holds worker at
  *   revision 1. `avatar.set` selects on `subject`, `look` and `imageId`: only the amber droplet (`set-look`) succeeds for
  *   worker, and any other look answers `MOCK_EXAMPLE_MISSING`. The success test picks that look (2026-12-09).
- * - Availability follows `avatar.list` and `avatar.set`, since the page also serves the user and groups (2026-12-09).
+ * - Availability follows an authenticated principal with connected ports (DEV-UI-05, 2026-12-12).
  */
 import { useReducer } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -82,11 +82,12 @@ describe('avatar page availability', () => {
   const ports = { agents: {} as never, avatar: {} };
   const avatar = agentsModule.available?.avatar;
 
-  it('follows the avatar read and write methods, not the agent list', () => {
+  it('requires an authenticated principal and connected ports regardless of avatar method availability', () => {
     expect(avatar?.({ ...base, ports, canCall: (method) => method === 'avatar.list' || method === 'avatar.set' })).toBe(true);
-    expect(avatar?.({ ...base, ports, canCall: (method) => method !== 'avatar.list' })).toBe(false);
-    expect(avatar?.({ ...base, ports, canCall: (method) => method !== 'avatar.set' })).toBe(false);
-    expect(avatar?.({ ...base, ports, canCall: (method) => method === 'agent.list' })).toBe(false);
+    expect(avatar?.({ ...base, ports, canCall: (method) => method !== 'avatar.list' })).toBe(true);
+    expect(avatar?.({ ...base, ports, canCall: (method) => method !== 'avatar.set' })).toBe(true);
+    expect(avatar?.({ ...base, ports, canCall: () => false })).toBe(true);
+    expect(avatar?.({ ...base, authenticated: false, ports, canCall: () => true })).toBe(false);
     expect(avatar?.({ ...base, ports: undefined, canCall: () => true })).toBe(false);
   });
 });

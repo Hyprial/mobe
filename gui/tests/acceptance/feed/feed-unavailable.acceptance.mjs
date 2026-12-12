@@ -29,8 +29,15 @@ async function checkEntries(page, width, height) {
   await page.setViewportSize({ width, height });
   const sidebar = page.locator('.app-sidebar');
   await sidebar.getByRole('button', { name: '新建', exact: true }).waitFor();
-  assert.equal(await sidebar.getByRole('button', { name: /^动态/ }).count(), 0);
-  assert.equal(await sidebar.getByRole('button', { name: /^通知/ }).count(), 0);
+  await sidebar.getByRole('button', { name: '通知', exact: true }).click();
+  await page.getByRole('button', { name: '查看通知' }).click();
+  await page.getByText('通知暂不可用。', { exact: true }).first().waitFor();
+  await page.keyboard.press('Escape');
+  await sidebar.getByRole('button', { name: '动态', exact: true }).click();
+  await page.getByRole('button', { name: '查看动态' }).click();
+  await page.getByText('动态暂不可用。', { exact: true }).first().waitFor();
+  await page.getByRole('button', { name: width <= 820 ? '返回' : '返回对话', exact: true }).first().click();
+  await page.locator('[data-page="feed"]').waitFor({ state: 'detached' });
   assert.equal(await page.locator('[data-page="feed"], [data-page="notifications"]').count(), 0);
 }
 

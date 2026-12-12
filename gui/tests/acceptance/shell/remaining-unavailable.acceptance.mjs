@@ -19,7 +19,7 @@ async function checkAccountAndDevice(page) {
   await page.getByRole('menu', { name: '账号' }).getByRole('button', { name: '用户设置' }).click();
   await page.getByRole('heading', { name: '用户设置', exact: true }).waitFor();
   await page.getByRole('region', { name: '账号', exact: true }).waitFor();
-  assert.equal(await page.getByRole('button', { name: /更换头像|显示名称/ }).count(), 0);
+  await page.getByRole('button', { name: '更换头像' }).waitFor();
   assert.equal(await page.getByRole('textbox', { name: '显示名称' }).count(), 0);
 
   await page.locator('.app-sidebar').getByRole('button', { name: /^设备(?:：|$)/ }).click();
@@ -49,7 +49,7 @@ async function checkAgent(page, name) {
   await panel.getByRole('button', { name: '编辑', exact: true }).click();
   const edit = page.getByRole('region', { name: '编辑 ' + name });
   await edit.getByRole('textbox', { name: '名字', exact: true }).waitFor();
-  assert.equal(await edit.getByRole('button', { name: '更换头像' }).count(), 0);
+  await edit.getByRole('button', { name: '更换头像' }).waitFor();
   assert.equal(await edit.locator('input[type="file"]').count(), 0);
   assert.equal(await edit.getByRole('button', { name: /上传图片|上传头像/ }).count(), 0);
 }
@@ -92,7 +92,9 @@ async function checkChat(page, { groupId, messageId, firstId, name }) {
   await row.scrollIntoViewIfNeeded();
   assert.match(await row.innerText(), /GUI15 到达历史末尾/);
   assert.equal(await chat.getByRole('article', { name: 'Recap' }).count(), 0);
-  assert.equal(await chat.getByRole('button', { name: /总结新消息|＋ 标签/ }).count(), 0);
+  await chat.getByRole('button', { name: '总结新消息' }).click();
+  await page.getByText('总结新消息暂不可用。', { exact: true }).waitFor();
+  assert.equal(await chat.getByRole('button', { name: '＋ 标签' }).count(), 0);
   await chat.getByRole('button', { name: '打开对象面板' }).click();
   const panel = page.getByRole('complementary', { name: 'ACC-6 测试群' });
   await panel.getByRole('list', { name: '群聊成员' }).waitFor();

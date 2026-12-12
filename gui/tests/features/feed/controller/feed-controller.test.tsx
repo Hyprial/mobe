@@ -212,6 +212,54 @@ describe('card actions', () => {
 });
 
 describe('replies', () => {
+  it('restores a draft only within its history entry, owner, organisation and post', async () => {
+    const original = window.history.state;
+    window.history.replaceState({ unrelated: true }, '');
+    async function opened(draftOwner: string, viewedOrg: string) {
+      const view = await renderFeed({ withReply: true }, { draftOwner, viewedOrg });
+      await view.settled();
+      act(() => view.current().actions.onToggleReplies?.(RELEASE));
+      const composer = () => view.current().model.cards.find(card => card.postId === RELEASE)?.replies?.composer;
+      await waitFor(() => expect(composer()?.mode).toBe('open'));
+      return { ...view, composer };
+    }
+    try {
+      const first = await opened('one', 'acme');
+      act(() => first.current().actions.onDraftChange?.(RELEASE, '只保留在这里'));
+      first.hook.unmount();
+      const saved = window.history.state;
+      expect(saved.unrelated).toBe(true);
+      const other = await opened('two', 'acme');
+      expect(other.composer()).toMatchObject({ draft: '' });
+      other.hook.unmount();
+      window.history.replaceState(null, '');
+      const separate = await opened('one', 'acme');
+      expect(separate.composer()).toMatchObject({ draft: '' });
+      separate.hook.unmount();
+      window.history.replaceState(saved, '');
+      const restored = await opened('one', 'acme');
+      expect(restored.composer()).toMatchObject({ draft: '只保留在这里' });
+      expect(restored.calls.some(call => call.method === 'conversations.post')).toBe(false);
+    } finally {
+      window.history.replaceState(original, '');
+    }
+  });
+
+  it('keeps a local draft on collapse without posting', async () => {
+    const view = await renderFeed({ withReply: true });
+    await view.settled();
+    const toggle = () => act(() => view.current().actions.onToggleReplies?.(RELEASE));
+    const replies = () => view.current().model.cards.find((card) => card.postId === RELEASE)?.replies;
+    toggle();
+    await waitFor(() => expect(replies()?.status).toBe('ready'));
+    act(() => view.current().actions.onDraftChange?.(RELEASE, '未提交'));
+    toggle();
+    expect(replies()).toBeNull();
+    toggle();
+    await waitFor(() => expect(replies()?.composer).toMatchObject({ draft: '未提交' }));
+    expect(view.calls.some((call) => call.method === 'conversations.post')).toBe(false);
+  });
+
   it('opens the replies, keeps a blank draft unsent and sends a draft to the source group', async () => {
     const view = await renderFeed({ withReply: true });
     await view.settled();

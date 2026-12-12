@@ -13,7 +13,7 @@ import { connectContractMock } from '../../../../src/dev/contract-mock/index';
 import { AgentRequestError } from '../../../../src/features/agents/impl/api/agent-writes';
 import type { AgentModelConfigureRequest, AgentModelStatus } from '../../../../src/features/agents/impl/api/model-binding';
 import { draftFromCell, setResponsibility, type CellDocument } from '../../../../src/features/agents/impl/edit/cell-draft';
-import { createAgentDraftStore, type AgentDraftStore } from '../../../../src/features/agents/impl/edit/draft-store';
+import { prepareAssistantDraft, draftStoreFor, createAgentDraftStore, type AgentDraftStore } from '../../../../src/features/agents/impl/edit/draft-store';
 import {
   useAgentEditController,
   type AgentEditControllerInput,
@@ -116,6 +116,22 @@ describe('edit controller against the Contract Mock', () => {
     await waitFor(() => expect(result.current.model.publish.state).toBe('idle'));
     expect(result.current.model.review?.kind).toBe('diff');
     expect(result.current.model.basics.responsibility).toBe('Reviews releases.');
+  });
+
+  it('opens an editable task draft and keeps it separate from other clients', async () => {
+    const client = {};
+    expect(prepareAssistantDraft(client, 'todo', 'user:alice')).toBe(true);
+    expect(prepareAssistantDraft(client, 'packing', 'user:alice')).toBe(false);
+    expect(draftStoreFor({}).get('create')).toBeUndefined();
+    const ports = await mockPorts({ scenario: 'success' });
+    const { result, drafts } = harness({ mode: { kind: 'create' }, ports: ports.edit, drafts: draftStoreFor(client) });
+    expect(result.current.model.basics.displayName).toBe('待办助手');
+    expect(result.current.model.basics.responsibility).toBe('整理待办并安排先后顺序');
+    act(() => result.current.actions.onResponsibility?.(''));
+    expect(result.current.actions.onCreate).toBeUndefined();
+    act(() => result.current.actions.onResponsibility?.('清理待办'));
+    expect(result.current.actions.onCreate).toBeDefined();
+    expect(drafts.get('create')?.startAfterCreate).toBe(false);
   });
 
   it('creates an empty agent and opens its edit page by the id the daemon names it with', async () => {

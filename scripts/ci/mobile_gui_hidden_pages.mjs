@@ -1,7 +1,7 @@
 /**
  * Check desktop destinations at their registered availability predicates and at the Shell
- * that consumes them. A route remains hidden when its required method is absent from the
- * daemon's mobile catalog. Chat retains its admitted read and send ports; settings uses the
+ * that consumes them. Feed, notifications and avatar retain their shared UI for authenticated
+ * connections. Check method access at the controller, badge and adapter boundaries. Chat retains its admitted read and send ports; settings uses the
  * local account projection, and the device overview can open with daemon.status alone.
  */
 import { existsSync, readdirSync } from 'node:fs';
@@ -37,9 +37,9 @@ const ROUTE_GUARDS = [
   ['org', 'org-manage', ['org.list'], 'useOrgAvailable'],
   ['agents', 'agent-create', ['agent.create'], "ctx => ctx.ports !== undefined && ctx.canCall('agent.create')"],
   ['agents', 'agent-edit', ['agent.cell.get'], "ctx => ctx.ports !== undefined && ctx.canCall('agent.cell.get')"],
-  ['agents', 'avatar', ['avatar.list', 'avatar.set'], "ctx => ctx.ports !== undefined && ctx.canCall('avatar.list') && ctx.canCall('avatar.set')"],
-  ['feed', 'feed', ['feed.list'], 'ctx => servedFeed(ctx) !== undefined'],
-  ['feed', 'notifications', ['notifications.list'], 'ctx => servedNotifications(ctx) !== undefined'],
+  ['agents', 'avatar', ['avatar.list', 'avatar.set'], "ctx => ctx.authenticated && ctx.ports !== undefined"],
+  ['feed', 'feed', ['feed.list'], 'ctx => ctx.authenticated && !!ctx.ports?.feed'],
+  ['feed', 'notifications', ['notifications.list'], 'ctx => ctx.authenticated && !!ctx.ports?.notifications'],
   ['conversations', 'chat-new', ['targets'],
     '({ capabilities }) => Boolean(capabilities.chatTargets && capabilities.messageRead && capabilities.chatSend && capabilities.chatSession?.actor)'],
   ['conversations', 'group-new', ['conversations.create'],
@@ -58,7 +58,7 @@ export function checkHiddenPages(ts, root, whitelist, violations) {
   };
   const requireHidden = (rel, page, valid) => {
     if (!valid) addViolation(violations, rel, 'missing-hidden-page-guard',
-      `${rel} must keep ${page} hidden when its required catalog methods are unavailable`, { page });
+      `${rel} must preserve the reviewed availability and method guards for ${page}`, { page });
   };
   const outsideMobile = methods => methods.every(method => !whitelist.has(method));
   for (const [name, page, methods, predicate] of ROUTE_GUARDS) {
@@ -110,6 +110,44 @@ export function checkHiddenPages(ts, root, whitelist, violations) {
   for (const [page, func] of [['feed', 'servedFeed'], ['notifications', 'servedNotifications']]) {
     requireHidden(feedRel, page, matchesExpression(ts, singleReturn(ts, namedFunction(ts, feed, func)?.body),
       `ctx.canCall('${page}.list') ? ctx.ports?.${page} : undefined`));
+  }
+
+  const sidebar = propertyObject(ts, routeModule(ts, feed, 'feed'), 'sidebar');
+  for (const [page, component, port, source, hook, badge] of [
+    ['feed', 'FeedPage', 'feed', 'servedFeed(ctx)', 'useFeedController', 'ctx => useFeedEntryBadge(servedFeed(ctx), viewedOrg(ctx))'],
+    ['notifications', 'Notifications', 'port', 'servedNotifications(ctx)', 'useNotificationsController', 'ctx => useNotificationsBadge(servedNotifications(ctx))'],
+  ]) {
+    const statements = statementsOf(ts, feed, component);
+    const calls = statements.filter(ts.isVariableStatement)
+      .flatMap(stmt => [...stmt.declarationList.declarations].map(decl => decl.initializer))
+      .filter(node => node && ts.isCallExpression(node) && matchesExpression(ts, node.expression, hook));
+    const args = calls.length === 1 ? explicitProperties(ts, calls[0].arguments[0]) : null;
+    requireHidden(feedRel, page, local(statements, port, source)
+      && matchesExpression(ts, initializer(ts, args, port), port)
+      && matchesExpression(ts, initializer(ts, sidebar, page + 'Unread'), badge));
+  }
+
+  const avatarRel = 'gui/src/features/avatar/impl/data/ports.ts';
+  const avatar = statementsOf(ts, read(avatarRel), 'buildPorts');
+  for (const [action, methods] of [
+    ['list', ['avatar.list']], ['readImage', ['avatar.image.read']], ['set', ['avatar.set']],
+    ['upload', ['avatar.image.upload.begin', 'avatar.image.upload.append', 'avatar.image.upload.commit']],
+  ]) {
+    const expected = methods.map(method => `accessRefusal(access, '${method}')`).join(' ?? ');
+    const writes = [];
+    const visit = node => {
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+          && matchesExpression(ts, node.left, 'ports.' + action)) writes.push(node);
+      ts.forEachChild(node, visit);
+    };
+    avatar.forEach(visit);
+    const block = writes[0]?.parent?.parent;
+    const branch = block?.parent;
+    const outer = branch?.parent;
+    requireHidden(avatarRel, action, outsideMobile(methods) && writes.length === 1
+      && ts.isBlock(block) && ts.isIfStatement(branch) && branch.thenStatement === block
+      && matchesExpression(ts, branch.expression, 'refusal === null') && ts.isBlock(outer)
+      && local(outer.statements, 'refusal', expected));
   }
 
   const deviceRel = `${DIR}/device.tsx`;

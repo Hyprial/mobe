@@ -8,6 +8,9 @@
  * - The fallback look is `defaultMobeLook(daemon subject)`, so an agent falls back on `a.<id>` exactly as the
  *   F avatar rules derive it; an organisation falls back on no look (the first-letter tile).
  * - A record without a look and without an image is unset and reported as `source: 'default'`.
+ * Decision record (DEV-UI-05, 2026-12-12):
+ * - `onboarding.status` can return `owner` already prefixed with `user:` (e.g. `user:alice@example.test`); `avatarKey`
+ *   strips a single leading `user:` prefix on user subjects so the key never double-prefixes `user:user:...`.
  */
 import { defaultMobeLook, type MobeLook } from '../../../../components/avatar';
 import type { AvatarListResult } from '../../../../client/generated/types';
@@ -36,7 +39,10 @@ const DAEMON_SUBJECT = /^(user:[^\s:]+|a\.[a-z2-7]{26}|g\.[a-z2-7]{26})$/;
 /** Builds the GUI key for one avatar subject; prefer it over writing key strings by hand. */
 export function avatarKey(subject: AvatarKeySubject): AvatarKey {
   switch (subject.kind) {
-    case 'user': return `user:${subject.owner}`;
+    case 'user': {
+      const owner = subject.owner.startsWith('user:') ? subject.owner.slice('user:'.length) : subject.owner;
+      return `user:${owner}`;
+    }
     case 'agent': return `agent:${subject.agentId}`;
     case 'group': return `group:${subject.conversationId}`;
     case 'org': return `org:${subject.org}`;
