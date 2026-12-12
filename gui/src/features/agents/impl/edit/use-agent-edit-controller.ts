@@ -5,6 +5,7 @@
  * later configuration step fails. Only an explicitly selected harness can start after creation.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { writeNavigationValue } from '../../../../lib/navigation-state';
 import type { MobeLook } from '../../../../components/avatar';
 import type { NotifyInput } from '../../../../components/notifications';
 import type {
@@ -784,11 +785,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       }
       setState(initialState({ kind: 'create' }, undefined, true));
       const shell = inputRef.current.shell;
-      if (s.assistantTask) {
-        try {
-          window.history.replaceState({ ...window.history.state, dismissedTaskHint: s.assistantTask.owner }, '');
-        } catch {}
-      }
+      if (s.assistantTask) writeNavigationValue('dismissedTaskHint', s.assistantTask.owner);
       shell.navigate({ page: 'agent-edit', agentId: created.agentId, focusTitle: true });
       if (failures.length > 0) shell.notify({ tone: 'warning', text: `已创建 ${name}，但${failures.join('')}` });
       else shell.toast(started ? `已创建 ${name}，正在启动` : `已创建 ${name}`);
