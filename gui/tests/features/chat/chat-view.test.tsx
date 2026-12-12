@@ -12,6 +12,7 @@
  *   object panel; nothing is inferred from the address or the display name.
  * - jsdom evidence only; it proves neither the Contract Mock world, a real daemon nor a browser.
  */
+import { renderWithNotifications, expectUnavailableToast } from '../../support/notify-harness';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import { DomainError } from '../../../src/client';
@@ -227,13 +228,25 @@ describe('Recap in the connected chat', () => {
     author: { id: WORKER_ID, displayName: 'Worker', kind: 'agent' as const }, summary: '会议要点', tags: ['会议'],
     createdAtMs: NOW, state: 'draft' as const, publishedBy: null, publishedPostId: null, supersededBy: null, revision: 1 };
 
+  it.each(['总结新消息', '添加附件', '语音输入', '语音模式'])('reports %s without creating a message', async label => {
+    const { capabilities, calls } = world();
+    renderWithNotifications(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()} recap={{}} />);
+    await screen.findByText('群里好');
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expectUnavailableToast(label + '暂不可用。');
+    expect(calls.posts).toHaveLength(0);
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('');
+  });
+
   it('renders a recap in place of the anchor body, not beside a duplicate message', async () => {
     const { capabilities } = world();
     const list = vi.fn(async () => ({ recaps: [draft], nextCursor: null }));
-    render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()} recap={{ list }} />);
+    renderWithNotifications(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()} recap={{ list }} />);
     expect(await screen.findByText('会议要点')).toBeInTheDocument();
     expect(screen.queryByText('群里好')).toBeNull();
-    expect(screen.queryByRole('button', { name: '分享到动态' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '分享到动态' }));
+    expectUnavailableToast('分享到动态暂不可用。');
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(list).toHaveBeenCalledWith({ conversationId: GROUP });
   });
 
