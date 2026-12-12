@@ -25,6 +25,10 @@ from mobe.core.app.configuration.launchd_jobs import (
     owned_unit_file,
     printed_plist_path,
 )
+from mobe.core.app.updates.environment import (
+    AUTOUPDATE_CHILD_ENV as AUTOUPDATE_CHILD_ENV,
+    AUTOUPDATE_TRIGGER_ENV as AUTOUPDATE_TRIGGER_ENV,
+)
 from mobe.kernel import configured_mobe_home
 
 AUTOUPDATE_LABEL = "com.hyprial.mobe.autoupdate"
@@ -32,8 +36,6 @@ SYSTEMD_SERVICE_UNIT = "mobe-autoupdate.service"
 SYSTEMD_TIMER_UNIT = "mobe-autoupdate.timer"
 LAST_RUN_FILENAME = "autoupdate-last.json"
 LOG_FILENAME = "autoupdate.log"
-AUTOUPDATE_CHILD_ENV = "MOBE_AUTOUPDATE_IN_PROCESS_CHILD"
-AUTOUPDATE_TRIGGER_ENV = "MOBE_AUTOUPDATE_TRIGGER"
 CALENDAR_RECHECK_SECONDS = 30.0
 
 # Fixed twice-daily schedule (local time), deliberately off round hours so
