@@ -6,13 +6,15 @@ what the artifacts actually contain.
 - **wheel**: Go sidecar (`sidecar/mobe-tailcat`), Rust native engine
   (`crates/Cargo.lock`), GUI production npm packages, bundled fonts and
   vendored UI code.
-- **DMG**: only the thin desktop shell's Rust crates
+- **DMG**: the desktop shell's Rust crates
   (`clients/native/Cargo.lock`, `clients/native/src-tauri/Cargo.lock`).  The
   shell's static page (`clients/native/src-tauri/ui/index.html`) uses
   `system-ui` and bundles no assets; if that changes, tag the affected
   components `dmg` in `vendored.json` / `default_artifacts`.
-- **Out of scope**: Python dependencies (not inside the wheel, and the thin
-  shell carries no Python runtime), `hc` and `magpie` (not bundled).
+- **DMG seed**: keep the mobe and dependency wheel license trees in the expanded
+  distributions, alongside the CPython and uv notices from the pinned inputs.
+  The generated shell notices still describe the shell dependencies only.
+- **Out of scope**: `hc` and `magpie` are not bundled.
 
 ## Layout
 

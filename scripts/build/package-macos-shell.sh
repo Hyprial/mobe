@@ -80,9 +80,8 @@
 #   decision on PR #2889, 2026-11-17). --tauri-cli-dir is a developer
 #   convenience: it names the directory and reuses an install whose version
 #   is exactly the pin.
-# - Owner 2026-12-11: no wheel, PBS archive or Python runtime is built, staged,
-#   cached or embedded. stage verifies root install.sh, writes its stable-track
-#   bootstrap manifest, and stages only the offline packaging/legal/dmg tree.
+# - Owner 2026-12-12: first install uses an arm64 offline seed. Seal final
+#   nested code before the application, and check the mounted copy.
 # - --source-sha <40-hex>: refuse (exit 2, before any stage) unless HEAD is
 #   that commit and the tree is clean (untracked files count). Without it a
 #   local build from a dirty tree
@@ -170,6 +169,7 @@ init_paths() {
     DEFAULT_OUT="${ROOT}/dist/shell-macos"
     WORK="${ROOT}/dist/shell-macos-work"
     BOOTSTRAP="${WORK}/bootstrap-manifest.json"
+    SEED="${ROOT}/clients/native/src-tauri/offline-seed"
     BUNDLE="${ROOT}/clients/native/src-tauri/target/release/bundle"
     APP="${BUNDLE}/macos/mobe.app"
     SIGNED="${WORK}/signed"
@@ -545,13 +545,17 @@ current_source_commit() {
     fi
 }
 
+seed_tool() {
+    uv run --no-project --python "${PYTHON_VERSION}" python -B packaging/clients/offline_seed/candidate.py "$@"
+}
+
 write_bootstrap_manifest() {
     local commit installer_sha
     [ -f "${ROOT}/install.sh" ] && [ ! -L "${ROOT}/install.sh" ] || { echo "missing regular installer ${ROOT}/install.sh"; exit 1; }
     commit="$(current_source_commit)"
     installer_sha="$(file_sha256 "${ROOT}/install.sh")"
-    printf '{\n  "sourceCommit": "%s",\n  "track": "stable",\n  "installerSha256": "%s"\n}\n' \
-        "${commit}" "${installer_sha}" > "${BOOTSTRAP}.tmp"
+    printf '{\n  "sourceCommit": "%s",\n  "track": "stable",\n  "installerSha256": "%s",\n  "target": "aarch64-apple-darwin",\n  "seedSha256": "%s"\n}\n' \
+        "${commit}" "${installer_sha}" "$(file_sha256 "${SEED}/SHA256SUMS")" > "${BOOTSTRAP}.tmp"
     mv "${BOOTSTRAP}.tmp" "${BOOTSTRAP}"
 }
 
@@ -561,12 +565,14 @@ verify_bootstrap_manifest() {
     [ "$(bootstrap_value "${manifest}" track)" = stable ] || { echo "bootstrap manifest track must be stable: ${manifest}"; return 1; }
     installer_sha="$(file_sha256 "${ROOT}/install.sh")"
     [ "$(bootstrap_value "${manifest}" installerSha256)" = "${installer_sha}" ] || { echo "bootstrap manifest installerSha256 does not match install.sh: ${manifest}"; return 1; }
+    [ "$(bootstrap_value "${manifest}" target)" = aarch64-apple-darwin ] || return 1
+    bootstrap_value "${manifest}" seedSha256 | grep -Eq '^[0-9a-f]{64}$' || return 1
     if [ -n "${expected_commit}" ]; then
         [ "$(bootstrap_value "${manifest}" sourceCommit)" = "${expected_commit}" ] || { echo "bootstrap manifest sourceCommit mismatch: ${manifest}"; return 1; }
     fi
 }
 
-stage_stage() {
+stage_licenses() {
     local legal="${ROOT}/packaging/legal/dmg" destination="${ROOT}/clients/native/src-tauri/licenses" staged
     cd "${ROOT}"
     [ -d "${legal}" ] && [ ! -L "${legal}" ] || { echo "missing real legal directory ${legal}"; exit 1; }
@@ -580,12 +586,18 @@ stage_stage() {
     mkdir -p "$(dirname "${destination}")"
     mv "${staged}" "${destination}"
     rm -rf "${ROOT}/clients/native/src-tauri/runtime"
+}
+
+stage_stage() {
+    stage_licenses
+    seed_tool stage "${SEED}" "$(current_source_commit)"
     write_bootstrap_manifest
 }
 
 stage_verify_staged() {
     cd "${ROOT}"
     verify_bootstrap_manifest "${BOOTSTRAP}" "$(current_source_commit)"
+    seed_tool verify "${SEED}" "$(current_source_commit)" "$(bootstrap_value "${BOOTSTRAP}" seedSha256)"
     diff -r packaging/legal/dmg clients/native/src-tauri/licenses
     [ ! -e clients/native/src-tauri/runtime ] || { echo "staged shell contains a runtime"; exit 1; }
     printf '{"verdict":"PASS"}\n' > "${OUT}/verify-staged.json"
@@ -604,6 +616,8 @@ stage_verify_bundle() {
     uv run --no-project --python "${PYTHON_VERSION}" python packaging/clients/signing/archives.py --app "${APP}"
     verify_bootstrap_manifest "${BOOTSTRAP}" "$(current_source_commit)"
     [ ! -e "${APP}/Contents/Resources/runtime" ] || { echo "built app contains a runtime"; exit 1; }
+    seed_tool verify "${APP}/Contents/Resources/offline-seed" "$(current_source_commit)" "$(bootstrap_value "${BOOTSTRAP}" seedSha256)"
+    seed_tool mount "${BUNDLE}/dmg" "$(current_source_commit)" "$(bootstrap_value "${BOOTSTRAP}" seedSha256)"
     diff -r packaging/legal/dmg "${APP}/Contents/Resources/licenses"
     printf '{"verdict":"PASS"}\n' > "${OUT}/verify-bundle.json"
 }

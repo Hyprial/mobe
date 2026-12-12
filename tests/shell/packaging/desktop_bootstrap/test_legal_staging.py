@@ -36,7 +36,7 @@ def test_stage_copies_only_the_dmg_legal_subset_offline_and_byte_for_byte(tmp_pa
     destination.mkdir(parents=True)
     (destination / "python-runtime.NOTICES.txt").write_text("stale\n", encoding="utf-8")
 
-    result = run_packaging_stage(repo, "stage_stage")
+    result = run_packaging_stage(repo, "stage_licenses")
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert forbidden_tool_calls(repo) == []
@@ -66,7 +66,7 @@ def test_stage_rejects_missing_empty_or_symlinked_legal_input(tmp_path: Path, sh
         shutil.rmtree(legal)
         legal.symlink_to(outside, target_is_directory=True)
 
-    result = run_packaging_stage(repo, "stage_stage")
+    result = run_packaging_stage(repo, "stage_licenses")
 
     assert result.returncode != 0, result.stdout + result.stderr
     assert not (repo / "clients" / "native" / "src-tauri" / "licenses").exists()

@@ -71,7 +71,8 @@ def test_tauri_cli_is_pinned_locked_and_not_installed_into_a_persistent_cache() 
 
 
 def test_stage_consumes_the_offline_legal_tree_and_writes_bootstrap_metadata() -> None:
-    run = _function("stage_stage")
+    run = _function("stage_licenses") + _function("stage_stage")
+    assert "seed_tool stage" in run
     assert 'legal="${ROOT}/packaging/legal/dmg"' in run
     assert 'diff -r "${legal}" "${staged}"' in run
     assert "write_bootstrap_manifest" in run
