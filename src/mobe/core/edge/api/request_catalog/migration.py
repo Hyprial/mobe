@@ -1,7 +1,8 @@
 """Inventory of method names and families migrated to the daemon registry.
 
-The serving router dispatches through the registry. The empty router-only
-inventory lets the branch guard detect any return of inline serving routes.
+The inventory records exact migrated names, including those in partial
+families, and the families whose serving methods all migrated. The empty
+router-only inventory lets the branch guard detect new inline serving routes.
 """
 
 from __future__ import annotations
@@ -10,7 +11,6 @@ from collections.abc import Iterable
 
 from mobe.kernel import MethodSpec
 
-#: Method names the catalog owns, including names in partially migrated families.
 MIGRATED_METHODS = frozenset(
     {
         'service.connect',
@@ -272,7 +272,6 @@ MIGRATED_METHODS = frozenset(
     }
 )
 
-#: Families whose full serving inventory migrated together.
 MIGRATED_FAMILIES = frozenset({"autoupdate", "daemon", "dispatch", "identity", "orgfs", "pac", "routine", "user", "userKey", "workflow"})
 
 
