@@ -1,4 +1,5 @@
 export { getChatUnavailableNotice } from './impl/chat-copy';
+export { prepareTrialChat } from './impl/assistant/trial';
 export { useSharedConnectedChat } from './impl/controller/shared-connected-chat';
 export {
   chatRouteKey,

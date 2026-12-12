@@ -29,11 +29,13 @@ async function checkAccountAndDevice(page) {
   await devices.getByRole('button', { name: '这台设备 的设置' }).click();
   const device = page.locator('.device-page');
   await device.getByRole('button', { name: '服务更新与迁移记录' }).waitFor();
-  assert.equal(await device.getByRole('button', { name: '重启 daemon' }).count(), 0);
+  await device.getByRole('button', { name: '重启 daemon' }).click();
+  await page.getByText('重启服务暂不可用。', { exact: true }).waitFor();
   await device.getByRole('button', { name: '服务更新与迁移记录' }).click();
   await page.getByRole('heading', { name: '自动更新', exact: true }).waitFor();
   await page.getByRole('heading', { name: '迁移记录', exact: true }).waitFor();
-  assert.equal(await page.getByRole('heading', { name: '版本记录', exact: true }).count(), 0);
+  await page.getByRole('button', { name: '查看版本记录' }).click();
+  await page.getByText('查看版本记录暂不可用。', { exact: true }).waitFor();
 }
 
 async function checkAgent(page, name) {
@@ -99,8 +101,11 @@ async function checkChat(page, { groupId, messageId, firstId, name }) {
   const panel = page.getByRole('complementary', { name: 'ACC-6 测试群' });
   await panel.getByRole('list', { name: '群聊成员' }).waitFor();
   assert.ok(await panel.getByText('群聊名称', { exact: true }).isVisible());
-  assert.equal(await panel.getByRole('button', { name: '编辑', exact: true }).count(), 0);
-  assert.equal(await panel.getByRole('textbox', { name: '群聊名称' }).count(), 0);
+  await panel.getByRole('button', { name: '编辑', exact: true }).click();
+  await panel.getByRole('textbox', { name: '群聊名称' }).fill('编辑中的名称');
+  await panel.getByRole('button', { name: '保存', exact: true }).click();
+  await page.getByText('修改群聊名称暂不可用。', { exact: true }).waitFor();
+  assert.equal(await panel.getByRole('textbox', { name: '群聊名称' }).inputValue(), '编辑中的名称');
 }
 
 test('ACC-6 remaining 20 methods are unavailable on the real GUI surfaces', {
