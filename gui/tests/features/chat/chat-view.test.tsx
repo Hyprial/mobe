@@ -13,11 +13,13 @@
  * - jsdom evidence only; it proves neither the Contract Mock world, a real daemon nor a browser.
  */
 import { renderWithNotifications, expectUnavailableToast } from '../../support/notify-harness';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import { DomainError } from '../../../src/client';
 import {
   ChatView,
+  prepareTrialChat,
+  useSharedConnectedChat,
   ConnectedRecents,
   chatViewModel,
   useChatController,
@@ -167,6 +169,22 @@ function open(capabilities: GuiCapabilities, route: { conversationId?: string; t
 }
 
 describe('target entry into the connected chat', () => {
+  it('opens only a verified Agent, preserves its draft, and never sends the trial', async () => {
+    const { capabilities, calls } = world();
+    const view = renderHook(() => useSharedConnectedChat(capabilities));
+    const chat = view.result.current!;
+    await waitFor(() => expect(chat.getSnapshot().status).toBe('ready'));
+    await act(async () => {
+      expect(await prepareTrialChat(chat, 'Worker')).toBeNull();
+      expect(await prepareTrialChat(chat, WORKER_ID)).toBe(WORKER);
+    });
+    expect(chat.getSnapshot().drafts[WORKER]).toContain('今天');
+    act(() => chat.setDraft(WORKER, '我自己的试聊'));
+    await act(async () => { await prepareTrialChat(chat, WORKER_ID); });
+    expect(chat.getSnapshot().drafts[WORKER]).toBe('我自己的试聊');
+    expect(calls.sent).toEqual([]);
+  });
+
   it('opens the id returned by find even when the route target differs from the peer', async () => {
     const { capabilities, calls } = world();
     const navigate = vi.fn();

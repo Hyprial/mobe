@@ -12,6 +12,7 @@
  * - The local user directory supplies presentation names and its own read state. A write triggers a fresh read.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useNotifyUnavailable } from '../../../../components/notifications';
 import { useAgentDirectory, directoryRowToView, mergeOrganizationAgents, type AgentsApi } from '../../../agents';
 import { useAvatars, type AvatarKey, type AvatarPorts, type ResolvedAvatar } from '../../../avatar';
 import { isCanonicalAgentUri } from '../../../chat-channels';
@@ -134,6 +135,7 @@ export function useContactsController(
   const localUsers = useLocalUsers(sources.users);
   const names = localUsers.result.status === 'ready' ? memberDisplayNames(localUsers.result.rows) : null;
   const joinOrCreate = useJoinOrCreate(shell);
+  const unavailable = useNotifyUnavailable();
 
   const orgAgents = snapshot.orgAgentDirectory;
   const views = useMemo(() => {
@@ -143,12 +145,17 @@ export function useContactsController(
 
   function message(row: ContactRow, targetUri: string) {
     const openChat = () => shell.navigate({ page: 'chat', targetUri });
-    if (row.kind !== 'agent' || !views.some((view) => view.remote && (view.agentId ?? view.id) === row.id)) {
+    if (row.kind === 'person') {
+      unavailable('成员私聊');
+      return;
+    }
+    if (!views.some((view) => view.remote && (view.agentId ?? view.id) === row.id)) {
       openChat();
       return;
     }
     agentTargets.refresh((targets) => {
       if (targets.get(row.id) === targetUri) openChat();
+      else unavailable('向此 Agent 发消息');
     });
   }
 

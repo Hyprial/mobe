@@ -13,7 +13,7 @@ import { deviceModule } from '../../../src/app/routes/device';
 import type { RouteContext } from '../../../src/app/routes/types';
 import type { DeviceApis, DeviceRecord } from '../../../src/features/settings';
 import type { GuiRoute } from '../../../src/state/routes';
-import { renderWithNotifications } from '../../support/notify-harness';
+import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
 
 type DeviceRoute = Extract<GuiRoute, { page: 'device' }>;
 
@@ -48,6 +48,13 @@ function mount(route: DeviceRoute) {
 }
 
 describe('device route module', () => {
+  it('keeps restart on the current device and reports a refusal without starting a transition', async () => {
+    mount({ page: 'device' });
+    await userEvent.click(await screen.findByRole('button', { name: '重启 daemon' }));
+    expectUnavailableToast('重启服务暂不可用。');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('opens a section of this machine when the route names it by its id', async () => {
     mount({ page: 'device', deviceId: 'dev-a', section: 'diagnostics' });
     expect(await screen.findByRole('heading', { level: 1, name: '运行诊断' })).toBeInTheDocument();

@@ -6,7 +6,8 @@
  * agent-create 不可用时没有「创建 Agent」；显示名按 owner 命中（userKey 不同也命中），identity.users.list
  * 被拒时显示 owner 段且不提示；头像只经共享加载器按 avatarKey 读取。
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { renderWithNotifications, expectUnavailableToast } from '../../../support/notify-harness';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ContactsScreen, createContactUsersPort, type ContactsShell } from '../../../../src/features/account';
 import type { AgentDirectoryRow, AgentsApi } from '../../../../src/features/agents';
@@ -160,7 +161,7 @@ async function openContacts(port: Port, options: OpenOptions = {}): Promise<HTML
     ? undefined
     : (options.agents ?? ({ list: async () => LOCAL_AGENTS } as AgentsApi));
   const users = createContactUsersPort(client, methodAccess);
-  render(
+  renderWithNotifications(
     <OrgDomainProvider source={createOrgLiveSource(client, methodAccess)}>
       <RefreshOrganisations />
       <ContactsScreen
@@ -336,10 +337,11 @@ describe('contacts', () => {
     }
   });
 
-  it('messages a member by the member’s chat target', async () => {
+  it('keeps the directory open when only an organisation member address exists', async () => {
     const page = await openContacts(backend());
     fireEvent.click(await within(group(page, 'members')).findByRole('button', { name: '给 Bob Chen 发消息' }));
-    expect(shellRecord.routes).toEqual([{ page: 'chat', targetUri: 'user:bob' }]);
+    expect(shellRecord.routes).toEqual([]);
+    expectUnavailableToast('成员私聊暂不可用。');
   });
 
   it('opens the object panel for an Agent by its agent id and for a member by owner', async () => {

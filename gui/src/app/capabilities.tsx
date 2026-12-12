@@ -99,9 +99,12 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
   const targetsReadable = accessRefusal(methodAccess, 'targets', { kind: 'agent' }) === null;
   const messagesReadable = ['message.query', 'conversations.list']
     .some(method => accessRefusal(methodAccess, method) === null);
-  const groupReadable = served('conversations.list') && served('conversations.get');
+  const groupReadable = served('conversations.list') && served('conversations.get') && served('conversations.history');
   const groupAdminAvailable = groupReadable || served('conversations.create')
     || served('conversations.members.add') || served('conversations.members.remove');
+  const chatSendable = served('message.send') && served('message.send.key_lookup')
+    && (targetsReadable || (served('conversations.list') && served('conversations.history')));
+  const groupPostable = served('conversations.post');
   const directory = createAgentsApi(client, methodAccess);
   const agents = directory.list !== undefined && accessRefusal(methodAccess, 'agent.list') === null
     ? directory : undefined;
@@ -120,7 +123,7 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     actor: connection.descriptor.principalActor,
     generation: connection.descriptor.generation,
   }) : undefined;
-  const chatSend = createChatSendApi({
+  const chatSend = chatSendable ? createChatSendApi({
     send: params => client.message.send({ ...params, to: [...params.to] }),
     keyLookup: params => client.message.send.keyLookup(params),
   }, {
@@ -131,7 +134,7 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
       setItem: (name, value) => globalThis.sessionStorage.setItem(name, value),
       removeItem: name => globalThis.sessionStorage.removeItem(name),
     },
-  });
+  }) : undefined;
 
   return Object.freeze({
     account,
@@ -144,8 +147,8 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     ...(messagesReadable ? { messageRead: chat.messageRead } : {}),
     ...(groupReadable ? { groupChatRead: createGroupChatReadApiFromClient(client, methodAccess) } : {}),
     ...(groupAdminAvailable ? { groupAdmin: createGroupAdminApiFromClient(client, methodAccess) } : {}),
-    groupPost: createGroupPostApiFromClient(client, { access: methodAccess }),
-    chatSend,
+    ...(groupPostable ? { groupPost: createGroupPostApiFromClient(client, { access: methodAccess }) } : {}),
+    ...(chatSend === undefined ? {} : { chatSend }),
     ...(targetsReadable
       ? { chatTargets: async (kind: 'agent') => (await client.targets({ kind })).targets } : {}),
     ...(connection.beginTransition && served('daemon.restart')
