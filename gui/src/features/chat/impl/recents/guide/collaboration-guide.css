@@ -1,5 +1,5 @@
 /*
- * Decision record (DEV-UI-07 collaboration guide, 2026-12-12):
+ * Decision record (Collaboration guide, 2026-12-12):
  * - Sidebar stack and collaboration guide card styles using `--ui-*` tokens only.
  * - Keeps `.collab-guide-stack` responsive on both 300px desktop sidebar and 390x844 phone home
  *   without horizontal overflow, overlapping recent rows, or trapping vertical scroll.
