@@ -523,6 +523,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/services/tailnet/lifecycle/__init__.py": ("binding", ("new-module: tailnet lifecycle package entry (slice 1)",)),
     "core/edge/services/tailnet/lifecycle/bind.py": ("resident", ("new-module: pure scope-to-binding resolution for root/sub/personal scopes (slice 1)",)),
     "core/edge/services/tailnet/lifecycle/create.py": ("resident", ("new-module: owned tailnet creation and stable receipt replay (slice 1)",)),
+    "core/edge/services/tailnet/lifecycle/invite.py": ("resident", ("new-module: invitation issuance with optional verified device binding",)),
     "core/edge/services/tailnet/lifecycle/projection.py": ("resident", ("new-module: read-only membership snapshot decoding and projections (slice 1)",)),
     "core/edge/services/tailnet/lifecycle/service.py": ("resident", ("new-module: single per-home daemon TailnetService implementation (slice 1)",)),
     "core/edge/services/tailnet/receipts/__init__.py": ("binding", ("new-module: tailnet existing-receipt package entry (slice 1)",)),
@@ -537,4 +538,5 @@ NATIVE_ORIGINS_PART = {
     "core/app/configuration/daemon_proxy/__init__.py": ("resident", ("new-module: per-home proxy settings facade",)),
     "core/app/configuration/daemon_proxy/policy.py": ("resident", ("new-module: outbound proxy resolution and local bypass policy",)),
     "core/app/configuration/daemon_proxy/store.py": ("resident", ("new-module: private versioned proxy preference storage",)),
+    "core/app/configuration/daemon_proxy/transport.py": ("resident", ("new-module: explicit proxy and direct HTTP routing",)),
 }
