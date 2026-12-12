@@ -78,9 +78,168 @@ describe('subscription login', () => {
     expect(api.loginStatus).toHaveBeenCalledTimes(2);
   });
 
-  it('does not render a link for a verification address that is not http(s)', async () => {
-    const dialog = await startLogin(fakeApi({ beginLogin: vi.fn(async () => ({ ...waiting, verificationUrl: 'javascript:alert(1)' })) }));
+  it('does not render a link for a verification address that is not https', async () => {
+    for (const bad of ['javascript:alert(1)', 'http://example.test/device', 'https://user:pass@example.test/device']) {
+      const dialog = await startLogin(fakeApi({ beginLogin: vi.fn(async () => ({ ...waiting, verificationUrl: bad })) }));
+      expect(within(dialog).queryByRole('link', { name: '打开登录网址' })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('shows an actionable link for a URL-only waiting flow without a user code', async () => {
+    const urlOnly: LoginFlow = { operationId: 'op-url', state: 'waiting', userCode: null, verificationUrl: 'https://example.test/auth' };
+    const api = fakeApi({
+      beginLogin: vi.fn(async () => urlOnly),
+      loginStatus: vi.fn(async () => urlOnly),
+    });
+    const dialog = await startLogin(api);
+    expect(within(dialog).queryByTestId('login-user-code')).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: '复制验证码' })).toBeNull();
+    const link = within(dialog).getByRole('link', { name: '打开登录网址' });
+    expect(link).toHaveAttribute('href', 'https://example.test/auth');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link.getAttribute('rel')).toContain('noopener');
+    expect(link.getAttribute('rel')).toContain('noreferrer');
+  });
+
+  it('supports code-only and pending waiting flows independently', async () => {
+    const codeOnly: LoginFlow = { operationId: 'op-code', state: 'waiting', userCode: 'XY-12', verificationUrl: null };
+    const codeDialog = await startLogin(fakeApi({ beginLogin: vi.fn(async () => codeOnly), loginStatus: vi.fn(async () => codeOnly) }));
+    expect(within(codeDialog).getByTestId('login-user-code')).toHaveTextContent('XY-12');
+    expect(within(codeDialog).getByRole('button', { name: '复制验证码' })).toBeInTheDocument();
+    expect(within(codeDialog).queryByRole('link', { name: '打开登录网址' })).toBeNull();
+    cleanup();
+    const pending: LoginFlow = { operationId: 'op-pending', state: 'waiting', userCode: null, verificationUrl: null };
+    const pendingDialog = await startLogin(fakeApi({ beginLogin: vi.fn(async () => pending), loginStatus: vi.fn(async () => pending) }));
+    expect(within(pendingDialog).queryByTestId('login-user-code')).toBeNull();
+    expect(within(pendingDialog).queryByRole('button', { name: '复制验证码' })).toBeNull();
+    expect(within(pendingDialog).queryByRole('link', { name: '打开登录网址' })).toBeNull();
+    expect(within(pendingDialog).getByText('等待你在浏览器里完成授权…')).toBeInTheDocument();
+  });
+
+  it('keeps URL-only and pending waiting flows in waiting on stalled recheck without falling back to installing', async () => {
+    const urlOnly: LoginFlow = { operationId: 'op-url', state: 'waiting', userCode: null, verificationUrl: 'https://example.test/auth' };
+    let resolveRecheck!: (flow: LoginFlow) => void;
+    const api = fakeApi({
+      beginLogin: vi.fn(async () => urlOnly),
+      loginStatus: vi.fn()
+        .mockRejectedValueOnce(new ProviderRequestError('NETWORK_ERROR', 'poll', 'unknown'))
+        .mockRejectedValueOnce(new ProviderRequestError('NETWORK_ERROR', 'poll', 'unknown'))
+        .mockRejectedValueOnce(new ProviderRequestError('NETWORK_ERROR', 'poll', 'unknown'))
+        .mockImplementationOnce(() => new Promise<LoginFlow>((resolve) => { resolveRecheck = resolve; }))
+        .mockResolvedValue(urlOnly),
+    });
+    const dialog = await startLogin(api);
+    await advance(6000);
+    expect(within(dialog).getByText('状态暂时读不到')).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: '打开登录网址' })).toHaveAttribute('href', 'https://example.test/auth');
+    fireEvent.click(within(dialog).getByRole('button', { name: '重新检查' }));
+    expect(within(dialog).getByText('等待你在浏览器里完成授权…')).toBeInTheDocument();
+    expect(within(dialog).queryByText('正在准备登录组件…')).toBeNull();
+    expect(within(dialog).getByRole('link', { name: '打开登录网址' })).toHaveAttribute('href', 'https://example.test/auth');
+    await act(async () => { resolveRecheck({ ...urlOnly, state: 'done', verificationUrl: null }); });
+    expect(within(dialog).getByText('已登录 example。新账号已加入列表。')).toBeInTheDocument();
     expect(within(dialog).queryByRole('link', { name: '打开登录网址' })).toBeNull();
+    cleanup();
+    const pending: LoginFlow = { operationId: 'op-pending', state: 'waiting', userCode: null, verificationUrl: null };
+    const pendingApi = fakeApi({
+      beginLogin: vi.fn(async () => pending),
+      loginStatus: vi.fn()
+        .mockRejectedValueOnce(new ProviderRequestError('NETWORK_ERROR', 'poll', 'unknown'))
+        .mockRejectedValueOnce(new ProviderRequestError('NETWORK_ERROR', 'poll', 'unknown'))
+        .mockRejectedValueOnce(new ProviderRequestError('NETWORK_ERROR', 'poll', 'unknown'))
+        .mockImplementationOnce(() => new Promise<LoginFlow>(() => undefined)),
+    });
+    const pendingDialog = await startLogin(pendingApi);
+    await advance(6000);
+    expect(within(pendingDialog).getByText('状态暂时读不到')).toBeInTheDocument();
+    fireEvent.click(within(pendingDialog).getByRole('button', { name: '重新检查' }));
+    expect(within(pendingDialog).getByText('等待你在浏览器里完成授权…')).toBeInTheDocument();
+    expect(within(pendingDialog).queryByText('正在准备登录组件…')).toBeNull();
+    cleanup();
+    const installing: LoginFlow = { operationId: 'op-inst', state: 'installing', userCode: null, verificationUrl: null };
+    const installingApi = fakeApi({
+      beginLogin: vi.fn(async () => installing),
+      loginStatus: vi.fn()
+        .mockRejectedValueOnce(new ProviderRequestError('NETWORK_ERROR', 'poll', 'unknown'))
+        .mockRejectedValueOnce(new ProviderRequestError('NETWORK_ERROR', 'poll', 'unknown'))
+        .mockRejectedValueOnce(new ProviderRequestError('NETWORK_ERROR', 'poll', 'unknown'))
+        .mockImplementationOnce(() => new Promise<LoginFlow>(() => undefined)),
+    });
+    const installingDialog = await startLogin(installingApi);
+    await advance(6000);
+    expect(within(installingDialog).getByText('状态暂时读不到')).toBeInTheDocument();
+    fireEvent.click(within(installingDialog).getByRole('button', { name: '重新检查' }));
+    expect(within(installingDialog).getByText('正在准备登录组件…')).toBeInTheDocument();
+  });
+
+  it('clears obsolete codes and links when a later poll drops or replaces them', async () => {
+    const nextFlow: LoginFlow = { operationId: 'op-1', state: 'waiting', userCode: null, verificationUrl: 'https://example.test/next' };
+    const api = fakeApi({
+      beginLogin: vi.fn(async () => waiting),
+      loginStatus: vi.fn().mockResolvedValueOnce(nextFlow).mockResolvedValue({ operationId: 'op-1', state: 'done', userCode: null, verificationUrl: null }),
+    });
+    const dialog = await startLogin(api);
+    expect(within(dialog).getByTestId('login-user-code')).toHaveTextContent('AB-CD');
+    await advance(2000);
+    expect(within(dialog).queryByTestId('login-user-code')).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: '复制验证码' })).toBeNull();
+    expect(within(dialog).getByRole('link', { name: '打开登录网址' })).toHaveAttribute('href', 'https://example.test/next');
+    await advance(2000);
+    expect(within(dialog).queryByRole('link', { name: '打开登录网址' })).toBeNull();
+    expect(within(dialog).getByText('已登录 example。新账号已加入列表。')).toBeInTheDocument();
+  });
+
+  it('treats a poll reply carrying a mismatched operation id as stalled and recovers on recheck', async () => {
+    const api = fakeApi({
+      beginLogin: vi.fn(async () => waiting),
+      loginStatus: vi.fn()
+        .mockResolvedValueOnce({ operationId: 'op-other', state: 'done', userCode: null, verificationUrl: null })
+        .mockResolvedValueOnce(flow('done')),
+    });
+    const dialog = await startLogin(api);
+    await advance(2000);
+    expect(within(dialog).getByText('状态暂时读不到')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/已登录 example/)).toBeNull();
+    expect(api.list).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: '重新检查' }));
+    await flush();
+    expect(api.loginStatus).toHaveBeenCalledTimes(2);
+    expect(within(dialog).getByText('已登录 example。新账号已加入列表。')).toBeInTheDocument();
+    expect(api.list).toHaveBeenCalledTimes(2);
+  });
+
+  it('treats a callback reply carrying a mismatched operation id as an unknown write without retry', async () => {
+    const api = fakeApi({
+      submitCallback: vi.fn(async () => ({ operationId: 'op-other', state: 'done' as const, userCode: null, verificationUrl: null })),
+    });
+    const dialog = await startLogin(api);
+    fireEvent.click(within(dialog).getByText('浏览器跳到 localhost 打不开？'));
+    fireEvent.change(within(dialog).getByLabelText('回调地址'), { target: { value: 'http://localhost:1455/auth/callback?code=x' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '提交回调地址' }));
+    await flush();
+    expect(screen.queryByRole('dialog', { name: '登录 example' })).toBeNull();
+    expect(screen.getByText('操作结果未知，已暂停重复提交。请刷新列表核对。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    expect(api.submitCallback).toHaveBeenCalledTimes(1);
+    await advance(10000);
+    expect(api.loginStatus).not.toHaveBeenCalled();
+    expect(api.cancelLogin).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the directory after cancel and does not claim final outcome from cancel acknowledgment alone', async () => {
+    const api = fakeApi();
+    const dialog = await startLogin(api);
+    expect(api.list).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消登录' }));
+    await flush();
+    expect(api.cancelLogin).toHaveBeenCalledTimes(1);
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(within(dialog).queryByTestId('login-user-code')).toBeNull();
+    expect(within(dialog).queryByRole('link', { name: '打开登录网址' })).toBeNull();
+    expect(within(dialog).getByText('已停止等待，请刷新列表核对登录状态。')).toBeInTheDocument();
+    await advance(6000);
+    expect(api.loginStatus).not.toHaveBeenCalled();
   });
 
   it('stops after three failed polls and checks again on request', async () => {

@@ -88,6 +88,7 @@ it('reads history from conversations.history by document id and maps the three i
   const api = createMessageReadApiFromClient(client);
 
   expect(await api.conversations()).toEqual({
+    participant: OWNER,
     entries: [{ documentId: RANDOM_DOCUMENT, conversationId: RANDOM, peer: TARGET, lastMessageAtMs: 5 }],
     nextCursor: null, recordAvailable: false,
   });

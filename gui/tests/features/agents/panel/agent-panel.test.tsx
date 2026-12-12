@@ -176,21 +176,30 @@ describe('Agent panel against the Contract Mock', () => {
     expect(screen.getByRole('dialog', { name: '重命名 worker' })).toBeTruthy();
   });
 
-  it('leaves out the library tab, 启用 and 删除 when the catalog refuses their methods', async () => {
+  it('keeps 资料库 tab with refusal warning while leaving out 启用 and 删除 when the catalog refuses their methods', async () => {
     const bootstrap = await connectContractMock({ scenario: 'success' });
     const refused = new Set(['agent.library.list', 'agent.stop', 'agent.destroy']);
     const methodAccess = (method: string) => (refused.has(method)
       ? { available: false, code: 'METHOD_NOT_FOUND' }
       : { available: true });
     const ports = createAgentPorts({ client: bootstrap.connection.client, methodAccess }).panel;
-    expect(ports.library).toBeUndefined();
+    expect(ports.library?.refusal).toEqual({ code: 'METHOD_NOT_FOUND', source: 'agent.library.list' });
     expect(ports.runtime).toBeUndefined();
     expect(ports.destroy).toBeUndefined();
     expect(ports.list).toBeDefined();
-    mount(ports);
+    const { shell } = mount(ports);
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'worker' })).toBeTruthy());
-    expect(screen.queryByRole('tablist')).toBeNull();
+    const tabs = screen.getByRole('tablist', { name: 'Agent 面板' });
+    expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['资料库', '设置']);
+    fireEvent.click(within(tabs).getByRole('tab', { name: '资料库' }));
+    expect(shell.notify).toHaveBeenCalledWith(expect.objectContaining({
+      tone: 'warning',
+      text: '资料库暂不可用。',
+      source: 'agent.library.list · METHOD_NOT_FOUND',
+      autoDismiss: true,
+    }));
+    expect(screen.queryByText('还没有资料')).toBeNull();
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('button', { name: '删除 Agent' })).toBeNull();
     expect(screen.getByRole('button', { name: '重命名' })).toBeTruthy();

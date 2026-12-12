@@ -72,6 +72,8 @@ export const SAFE_UNCONDITIONAL_CAPABILITIES = new Set([
 export const ALLOWED_MOBILE_GATED_CAPABILITIES = new Map([
   ['localManagement', new Set(['daemon.status'])],
   ['messageRead', new Set(['conversations.list'])],
+  ['groupChatRead', new Set(['conversations.list', 'conversations.get', 'conversations.history'])],
+  ['groupAdmin', new Set(['conversations.list', 'conversations.get', 'conversations.history'])],
 ]);
 const FORBIDDEN_NETWORK_IDENTS = new Set([
   'fetch',

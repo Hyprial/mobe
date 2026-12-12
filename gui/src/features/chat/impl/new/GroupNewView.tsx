@@ -5,8 +5,12 @@
  * - Member section renders each candidate as `名 · Agent` or `名` paired with the shared `Switch` primitive.
  * - Without candidates, shows 「还没有可加入的成员」 and disables 「创建群聊」.
  * - Unknown creation result stays in place as a warning `Notice` with a 「重试」 button that replays the same key.
+ * - DEV-UI-04 (2026-12-12): adds member search, search-independent selected summary with count and chips,
+ *   factual owner/device attribution per candidate, organization setup navigation preserving scoped drafts,
+ *   explicit cancel, and in-place rejection detail (including cross-owner refusal).
  */
 import { useId, type FormEvent } from 'react';
+import { MemberSelection } from '../members/MemberSelection';
 import { Avatar } from '../../../../components/avatar';
 import { Button, EmptyState, ErrorState, LoadingState, Notice, Switch } from '../../../../components/primitives';
 import { ShellPage } from '../../../../components/shell';
@@ -24,6 +28,7 @@ export interface GroupNewViewProps {
 
 export function GroupNewView({ model, actions }: GroupNewViewProps) {
   const nameId = useId();
+  const locked = model.busy || model.unknown !== null;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -59,6 +64,17 @@ export function GroupNewView({ model, actions }: GroupNewViewProps) {
                 >
                   {model.unknown.message}
                 </Notice>
+              ) : model.rejected ? (
+                <div data-inline-feedback="blocking" data-rejection-kind={model.rejected.crossOwner ? 'cross-owner' : undefined}>
+                  <Notice
+                    tone="danger"
+                    title={model.rejected.crossOwner ? '跨所有者成员受限' : '创建群聊失败'}
+                    onDismiss={actions.onDismissCreate}
+                    dismissLabel="关闭提示"
+                  >
+                    {model.rejected.message}
+                  </Notice>
+                </div>
               ) : null}
               <div className="group-new__name-card">
                 <label className="group-new__name-label" htmlFor={nameId}>群聊名称</label>
@@ -68,30 +84,58 @@ export function GroupNewView({ model, actions }: GroupNewViewProps) {
                   type="text"
                   value={model.name}
                   maxLength={GROUP_TITLE_MAX_LENGTH}
-                  disabled={model.busy || model.unknown !== null}
+                  disabled={locked}
                   placeholder="例如：网络架构讨论"
                   onChange={(event) => actions.onName(event.target.value)}
                 />
               </div>
-              <fieldset className="group-new__members">
+              {actions.onOpenOrgSetup ? (
+                <div className="group-new__org-setup">
+                  <span className="group-new__org-hint">需要新建组织或邀请成员时，可先前往组织设置，返回后保留当前群名与已选成员。</span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={locked}
+                    onClick={actions.onOpenOrgSetup}
+                  >
+                    {model.orgSetupLabel ?? '前往组织设置'}
+                  </Button>
+                </div>
+              ) : null}
+              <fieldset className="group-new__members" aria-label="选择群成员">
                 <legend className="group-new__section-title">成员</legend>
+                <MemberSelection query={model.searchQuery} locked={locked}
+                  selected={model.selectedItems.map(({ id, name }) => ({ id, label: name }))}
+                  onSearch={model.candidates.length ? actions.onSearch : undefined} onToggle={actions.onToggle} />
                 {model.candidates.length === 0 ? (
                   <div className="group-new__card">
                     <EmptyState title="还没有可加入的成员" />
                   </div>
+                ) : model.visibleCandidates.length === 0 ? (
+                  <div className="group-new__card">
+                    <EmptyState
+                      title="没有匹配的成员"
+                      action={actions.onSearch ? { label: '清空搜索', onClick: () => actions.onSearch?.('') } : undefined}
+                    />
+                  </div>
                 ) : (
                   <ul className="group-new__list">
-                    {model.candidates.map((candidate) => (
+                    {model.visibleCandidates.map((candidate) => (
                       <li key={candidate.id} className="group-new__member-row" data-candidate-id={candidate.id}>
                         <div className="group-new__member-info">
                           <Avatar subject={candidate.avatar} size={32} decorative />
-                          <span className="group-new__member-label">{candidate.label}</span>
+                          <div className="group-new__member-text">
+                            <span className="group-new__member-label">{candidate.label}</span>
+                            {candidate.attribution ? (
+                              <span className="group-new__member-meta">{candidate.attribution}</span>
+                            ) : null}
+                          </div>
                         </div>
                         <Switch
                           label={candidate.label}
                           hideLabel
                           checked={candidate.checked}
-                          disabled={model.busy || model.unknown !== null}
+                          disabled={locked}
                           onChange={(checked) => actions.onToggle(candidate.id, checked)}
                         />
                       </li>
@@ -99,16 +143,27 @@ export function GroupNewView({ model, actions }: GroupNewViewProps) {
                   </ul>
                 )}
               </fieldset>
-              {actions.onCreate ? (
+              {actions.onCreate || actions.onCancel ? (
                 <div className="group-new__actions">
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    loading={model.busy}
-                    disabled={!model.canCreate}
-                  >
-                    创建群聊
-                  </Button>
+                  {actions.onCreate ? (
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      loading={model.busy}
+                      disabled={!model.canCreate}
+                    >
+                      创建群聊
+                    </Button>
+                  ) : null}
+                  {actions.onCancel ? (
+                    <Button
+                      variant="secondary"
+                      disabled={locked}
+                      onClick={actions.onCancel}
+                    >
+                      取消
+                    </Button>
+                  ) : null}
                 </div>
               ) : null}
             </form>

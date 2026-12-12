@@ -221,6 +221,8 @@ export interface AgentEditActions {
   readonly onStartAfterCreate?: (on: boolean) => void;
   readonly onReview?: () => void;
   readonly onCreate?: () => void;
+  readonly onTryChat?: () => void;
+  readonly openingTrial?: boolean;
   readonly onRetryCreate?: () => void;
   readonly onOpenContacts?: () => void;
   readonly onPublish?: () => void;

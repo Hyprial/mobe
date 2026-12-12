@@ -9,7 +9,7 @@
  * - Verifies MOBILE_WHITELIST excludes desktop-only method families (agent.*,
  *   auth.*, onboarding.*, adapter.*, org.*, orgfs.*, autoupdate.*, upgrade.*,
  *   log.*, top.*, management.*, harness.*, targets) and stays within the design
- *   section 2 #5 mobile boundary (status, conversation list/history/post,
+ *   section 2 #5 mobile boundary (status, conversation list/get/history/post,
  *   message send/key_lookup, authorized attachment read).
  * - Verifies Tauri mobile configs (tauri.android.conf.json, tauri.ios.conf.json)
  *   enforce withGlobalTauri=false, CSP connect-src 'none', and empty permission
@@ -87,7 +87,7 @@ const FORBIDDEN_WHITELIST_PREFIXES = [
 const FORBIDDEN_WHITELIST_EXACT = new Set(['targets']);
 const ALLOWED_MOBILE_METHOD_PATTERNS = [
   /^daemon\.status$/,
-  /^conversations\.(?:list|history|post)$/,
+  /^conversations\.(?:list|get|history|post)$/,
   /^message\.send(?:\.key_lookup)?$/,
   /^attachments?\.[a-z0-9_.-]+$/,
 ];
@@ -625,6 +625,7 @@ export function runGuiBoundaryCheck({ root = REPO_ROOT, baseRef = null } = {}) {
   const mobileGuiMethods = [
     'daemon.status',
     'conversations.list',
+    'conversations.get',
     'conversations.history',
     'conversations.post',
     'message.send',

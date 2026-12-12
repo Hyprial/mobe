@@ -201,7 +201,20 @@ class _ConvoyWorkflowService:
     def status(self, *, run_id: str) -> dict[str, object]:
         self.status_started.set()
         with self._lock:
-            return {"runId": run_id, "state": "running"}
+            return {
+                "runId": run_id,
+                "graphId": run_id,
+                "backend": "pac",
+                "name": "Reconcile fixture",
+                "state": "running",
+                "onFailure": "terminate",
+                "sender": "user:fixture",
+                "createdAtMs": 0,
+                "closedAtMs": None,
+                "nodes": [],
+                "edges": [],
+                "reasonRef": None,
+            }
 
     def close(self) -> None:
         pass

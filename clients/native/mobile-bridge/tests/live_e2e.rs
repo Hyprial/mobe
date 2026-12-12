@@ -393,7 +393,11 @@ fn live_five_journeys_against_real_stack_a() {
 
     assert!(
         da.catalog_digest.starts_with("sha256:")
-            && da.methods.len() == 6
+            && da.methods.len() == 7
+            && da
+                .methods
+                .iter()
+                .any(|m| m.name == "conversations.get" && !m.mutates)
             && da.owner_scope == cfg.pc_a.owner_scope
     );
     assert!(

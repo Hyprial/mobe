@@ -1,6 +1,8 @@
 /*
- * Decision record (GUI rework P4 layer D, 2026-12-09): 用户设置 list and sub-pages; tokens only. ShellPage owns the
- * page padding, so the root adds none.
+ * Decision record (GUI rework P4 layer D, 2026-12-09; first-use onboarding 2026-12-12):
+ * - 用户设置 list and sub-pages; tokens only. ShellPage owns the page padding, so the root adds only
+ *   bottom safe-area spacing. Responsive rules cover shared desktop and 390x844 phone viewports with
+ *   focus-visible affordances and reduced-motion fallbacks.
  */
 
 .user-settings {
@@ -10,6 +12,7 @@
   width: 100%;
   max-width: var(--ui-measure-content);
   min-width: 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .user-settings__group {
@@ -18,7 +21,8 @@
   min-width: 0;
 }
 
-.user-settings__group h2 {
+.user-settings__group h2,
+.user-settings__heading {
   margin: 0;
   color: var(--ui-ink-3);
   font-size: var(--ui-text-sm);
@@ -31,6 +35,7 @@
   gap: var(--ui-space-1);
   margin: 0;
   padding: 0;
+  min-width: 0;
   list-style: none;
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-lg);
@@ -40,24 +45,31 @@
 .user-settings__value {
   color: var(--ui-ink-3);
   font-size: var(--ui-text-sm);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .user-settings__form {
   display: grid;
   gap: var(--ui-space-4);
+  width: 100%;
   max-width: var(--ui-measure-form);
+  min-width: 0;
 }
 
 .user-settings__actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--ui-space-2);
+  min-width: 0;
 }
 
 .user-settings__choices {
   display: flex;
   flex-wrap: wrap;
   gap: var(--ui-space-2);
+  min-width: 0;
 }
 
 .user-settings__choice {
@@ -68,9 +80,12 @@
   padding: var(--ui-space-2) var(--ui-space-3);
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
   color: var(--ui-ink-1);
   font-size: var(--ui-text-sm);
   cursor: pointer;
+  transition: background-color var(--ui-motion-fast) var(--ui-ease-standard),
+    border-color var(--ui-motion-fast) var(--ui-ease-standard);
 }
 
 .user-settings__choice:has(input:checked) {
@@ -78,15 +93,26 @@
   background: var(--ui-surface-selected);
 }
 
+.user-settings__choice:has(input:focus-visible) {
+  outline: var(--ui-focus-width) solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
 .user-settings__facts {
   display: grid;
   gap: var(--ui-space-3);
   margin: 0;
+  padding: var(--ui-space-4);
+  min-width: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
 }
 
 .user-settings__facts > div {
   display: grid;
   gap: var(--ui-space-1);
+  min-width: 0;
 }
 
 .user-settings__facts dt {
@@ -99,4 +125,31 @@
   color: var(--ui-ink-1);
   font-size: var(--ui-text-sm);
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .user-settings__actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .user-settings__actions > .ui-button {
+    width: 100%;
+  }
+
+  .user-settings__choices {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .user-settings__choice {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .user-settings__choice {
+    transition: none;
+  }
 }

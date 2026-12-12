@@ -2,6 +2,8 @@
  * Decision record (S6 and GUI rework P1): Real daemon group writes are exercised through the creation page,
  * group conversation and object panel. IPC lets the suite verify persisted members, a real rejected member,
  * and the single recorded outcome when a post or create response is lost.
+ * The sidebar guide and group panel share the member read. Count requests for the existing
+ * group from launch, including a read completed before the panel opens.
  * Group member removal is a daemon capability. The P1 group panel exposes adding members.
  */
 
@@ -279,7 +281,8 @@ test('real-daemon UI group creation, member addition and real AGENT_NOT_FOUND re
       await groupRow(page, existingGroupId).waitFor();
       const openIdx = net.posts.length;
       const form = await openGroupCreation(page);
-      const candidates = form.getByRole('group', { name: '成员', exact: true });
+      const candidates = form.getByRole('group', { name: '选择群成员', exact: true });
+      await candidates.getByRole('searchbox', { name: '搜索成员' }).waitFor();
       for (const name of Object.values(names)) {
         await candidates.getByRole('switch', { name: `${name} · Agent`, exact: true }).waitFor();
       }
@@ -333,11 +336,11 @@ test('real-daemon UI group creation, member addition and real AGENT_NOT_FOUND re
 
       await groupRow(page, existingGroupId).click();
       await historyLoaded(page);
-      const memberIdx = net.posts.length;
       await chatPage(page).getByRole('button', { name: '打开对象面板', exact: true }).click();
       const members = page.getByRole('list', { name: '群聊成员', exact: true });
       await members.getByText(names.a, { exact: true }).waitFor();
-      assert.equal(net.posts.slice(memberIdx).filter(entry => entry.method === 'conversations.get').length, 1);
+      assert.equal(net.posts.filter(entry => entry.method === 'conversations.get'
+        && entry.params?.conversationId === existingGroupId).length, 1);
       assert.equal(await members.getByRole('listitem').count(), 3);
       assert.equal(await members.getByRole('button', { name: /移除/ }).count(), 0);
 

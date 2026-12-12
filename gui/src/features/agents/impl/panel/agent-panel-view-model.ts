@@ -15,7 +15,11 @@
  *   on 设置, the tab every agent has.
  * - Library rows show the title, the source (OrgFS / 工作目录 / 网页) and a relative time; nothing in the GUI formats
  *   relative times yet, so `relativeTime` lives here until a shared one exists.
+ * Decision record (DEV-UI-05, 2026-12-12):
+ * - A `refused` library state keeps the 资料库 tab visible while projecting `library: null` and keeping the active tab
+ *   on 设置, so declining `agent.library.list` never synthesizes an empty library list.
  */
+import type { MethodRefusal } from '../../../../client';
 import type { AvatarActivity, AvatarSubject, MobeLook } from '../../../../components/avatar';
 import type { AgentCellGetResult } from '../../../../client/generated/types';
 import type { AgentDirectoryRow } from '../api';
@@ -39,9 +43,10 @@ export const LIBRARY_SOURCE_LABEL: Readonly<Record<LibraryItem['source'], string
 export const CREDENTIAL_LABEL = '网关账号';
 
 export interface LibraryState {
-  readonly status: 'loading' | 'ready' | 'error';
+  readonly status: 'loading' | 'ready' | 'error' | 'refused';
   readonly items: readonly LibraryItem[];
   readonly message: string | null;
+  readonly refusal?: MethodRefusal;
 }
 
 export interface AgentPanelSource {
@@ -159,7 +164,7 @@ function statusLineOf(running: boolean | null): string {
 }
 
 function libraryOf(library: LibraryState | null, now: number): AgentPanelViewModel['library'] {
-  if (!library) return null;
+  if (!library || library.status === 'refused') return null;
   const items = library.items.map((item) => ({
     id: item.id,
     title: item.title,
@@ -175,6 +180,7 @@ export function buildAgentPanelViewModel(source: AgentPanelSource): AgentPanelVi
   const title = source.row?.displayName || source.row?.actor || source.agentId;
   const running = runningOf(source.row);
   const tabs: readonly AgentPanelTab[] = source.library ? ['library', 'settings'] : ['settings'];
+  const tab = source.library?.status === 'refused' ? 'settings' : (tabs.includes(source.tab) ? source.tab : 'settings');
   return {
     status: source.status,
     error: source.error,
@@ -182,7 +188,7 @@ export function buildAgentPanelViewModel(source: AgentPanelSource): AgentPanelVi
     avatar: { kind: 'agent', name: title, look: source.avatar.look, image: source.avatar.image },
     activity: running === false ? 'stopped' : 'idle',
     statusLine: statusLineOf(running),
-    tab: tabs.includes(source.tab) ? source.tab : 'settings',
+    tab,
     tabs,
     enabled: { checked: source.toggling ?? running === true, busy: source.toggling !== null },
     rows: {

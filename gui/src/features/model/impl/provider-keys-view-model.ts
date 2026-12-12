@@ -1,14 +1,21 @@
 /**
- * Decision record (GUI rework P4 layer A, 2026-12-09; P4-plan §2.3, §3):
+ * Decision record (GUI rework P4 layer A, 2026-12-09; P1 provider intent & login fix, 2026-12-12; P4 catalog & switch, 2026-12-12):
  * - The gateway state keeps a failed read apart from an empty list: only `running` may draw the empty state.
  * - Rows sort by provider id; credentials list accounts before keys, each in daemon order.
+ * - `catalog` distinguishes legacy/no-read (`undefined`), pending/unavailable (`null`) and verified catalog data;
+ *   `switchBusy` guards duplicate switch activations until verified read-back and directory refresh settle.
+ * - Target gating uses exact capability booleans from `catalog.capabilities` without inferring ownership.
  * - Dialog models carry no secret. The key and the callback address live only in uncontrolled inputs that the
  *   controller reads and clears; nothing here can hold them.
- * - A verification address is offered as a link only when it is http(s); anything else is dropped.
+ * - A verification address is offered as a link only when it is a credential-free https URL; anything else is
+ *   dropped. Callback addresses still allow http://localhost and https:// up to 16384 bytes.
+ * - AddDialogModel replaces the ambiguous checkbox boolean with `pinned` (existing-row target) and `keyMode`
+ *   (`create` vs `append`), so the dialog states what submitting will do without surprise.
  * - `writable` is true only for a running gateway: loading, a failed read, a silent service and a caller who may
  *   not manage providers all draw the add entries disabled (provider-settings.md §3.1; critic-509 M2,
  *   2026-12-09).
  */
+import type { UserProviderCatalogResult } from '../../../client/generated/types';
 import type { LoginState, ProviderCredential, ProviderEntry } from './provider-accounts-api';
 
 export type GatewayState = 'loading' | 'running' | 'service-error' | 'forbidden' | 'read-failed';
@@ -31,12 +38,14 @@ export interface ProviderRowModel {
 }
 
 export type AddMethod = 'api-key' | 'subscription';
+export type AddKeyMode = 'create' | 'append';
 
 export interface AddDialogModel {
   readonly kind: 'add';
   readonly provider: string;
   readonly method: AddMethod;
-  readonly keepExisting: boolean;
+  readonly pinned: boolean;
+  readonly keyMode: AddKeyMode;
   readonly busy: boolean;
   readonly error: string | null;
   readonly canImportKey: boolean;
@@ -52,6 +61,7 @@ export interface LoginDialogModel {
   readonly userCode: string | null;
   readonly verificationUrl: string | null;
   readonly error: string | null;
+  readonly cancelRequested: boolean;
   readonly canCallback: boolean;
   readonly callbackBusy: boolean;
   readonly callbackError: string | null;
@@ -73,6 +83,8 @@ export interface ProviderKeysViewModel {
   readonly refreshing: boolean;
   readonly outcomeUnknown: boolean;
   readonly providers: readonly ProviderRowModel[];
+  readonly catalog?: UserProviderCatalogResult | null;
+  readonly switchBusy?: boolean;
   readonly dialog: ProviderDialogModel | null;
   readonly canAdd: boolean;
   readonly canImportKey: boolean;
@@ -88,6 +100,13 @@ export function validProviderName(name: string): boolean {
   return PROVIDER_NAME.test(name);
 }
 
+export function providerCapability(
+  catalog: UserProviderCatalogResult | null | undefined,
+  provider: string,
+): UserProviderCatalogResult['capabilities'][number] | undefined {
+  return catalog?.capabilities.find((item) => item.provider === provider);
+}
+
 function httpUrl(value: string): boolean {
   try {
     const url = new URL(value);
@@ -97,13 +116,22 @@ function httpUrl(value: string): boolean {
   }
 }
 
+function httpsVerificationUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname.length > 0 && url.username === '' && url.password === '';
+  } catch {
+    return false;
+  }
+}
+
 export function validCallbackUrl(value: string): boolean {
   return new TextEncoder().encode(value).length <= CALLBACK_LIMIT && httpUrl(value);
 }
 
-/** The verification address when it is safe to open, otherwise null. */
+/** The verification address when it is a credential-free https URL, otherwise null. */
 export function safeVerificationUrl(value: string | null): string | null {
-  return value !== null && httpUrl(value) ? value : null;
+  return value !== null && httpsVerificationUrl(value) ? value : null;
 }
 
 export function gatewayFromFailure(code: string): GatewayState {

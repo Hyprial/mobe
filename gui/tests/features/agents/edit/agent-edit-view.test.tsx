@@ -4,6 +4,8 @@
  * action is missing are not rendered, the review sheet replaces the tabs, a conflict or unknown outcome offers
  * only 「刷新」, and the create button waits for a name. The view is fed view models directly; no daemon.
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -99,6 +101,18 @@ function pageButtonNames(): string[] {
 }
 
 describe('AgentEditView', () => {
+  it('lets the phone footer wrap controls before wrapping their short labels', () => {
+    const css = readFileSync(resolve(import.meta.dirname, '../../../../src/features/agents/impl/edit/agent-edit.css'), 'utf8');
+    expect(css).toMatch(/\.agent-edit__footer > \*\s*\{[^}]*flex: 1 1 auto/);
+  });
+
+  it('opens the trial shortcut only on demand', () => {
+    const onTryChat = vi.fn();
+    inShell(<AgentEditView model={model()} actions={actions({ onTryChat })} />);
+    expect(onTryChat).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '试聊' }));
+    expect(onTryChat).toHaveBeenCalledOnce();
+  });
   beforeAll(() => {
     window.HTMLElement.prototype.scrollIntoView ??= () => {};
   });

@@ -33,36 +33,40 @@ def _binding(method: str):
 
 def test_exact_b4_registry_router_family_and_ledger_accounting() -> None:
     expected = set(CONTROL_METHODS)
-    assert len(METHOD_REGISTRY.names) == 230
-    assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 148
+    assert len(METHOD_REGISTRY.names) == 256
+    assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 150
     assert expected <= set(METHOD_REGISTRY.names)
     assert expected <= MIGRATED_METHODS
     assert expected.isdisjoint(ROUTER_ONLY_METHODS)
-    assert len(ROUTER_ONLY_METHODS) == 22
+    assert not ROUTER_ONLY_METHODS
     assert MIGRATED_FAMILIES == {
+        "autoupdate",
         "daemon",
+        "dispatch",
         "identity",
         "orgfs",
+        "pac",
         "routine",
         "user",
         "userKey",
+        "workflow",
     }
     baseline = json.loads(
         (ROOT / "scripts/ci/legacy-method-baseline.json").read_text(encoding="utf-8")
     )
-    assert len(baseline["methods"]) == 24
-    assert baseline["prefixes"] == ["workflow.history."]
+    assert baseline["methods"] == []
+    assert baseline["prefixes"] == []
     assert expected.isdisjoint(baseline["methods"])
 
 
-def test_cli_architecture_baseline_loses_exactly_the_three_routine_rows() -> None:
+def test_cli_architecture_baseline_loses_exactly_the_migrated_method_rows() -> None:
     findings = json.loads(
         (ROOT / "scripts/ci/daemon-request-architecture-baseline.json").read_text(
             encoding="utf-8"
         )
     )["findings"]
     undeclared = [row for row in findings if row["kind"] == "undeclared-method"]
-    assert len(undeclared) == 25
+    assert undeclared == []
     assert not any(
         any(method in row["subject"] for method in CONTROL_METHODS)
         for row in undeclared
@@ -284,10 +288,6 @@ def test_three_legacy_branches_and_prefix_precheck_retire_but_survivors_remain()
         assert f'if method == "{method}":' not in source
         assert method in ipc_router._IPC_STATS_METHODS
     assert 'method.startswith("routine.")' not in source
-    assert ipc_router._NAMES_CHECKED_BEFORE_REFUSAL == ()
-    assert 'if method == "down":' in source
-    assert 'if method == "worker.channel.request":' in source
-    assert 'if method == "autoupdate.trigger":' in source
 
 
 def test_unknown_routine_name_remains_method_not_found() -> None:

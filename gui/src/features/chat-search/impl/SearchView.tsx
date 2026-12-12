@@ -34,6 +34,8 @@ function renderSegments(segments: readonly SearchHighlightSegment[]) {
 export function SearchView({ model, actions }: SearchViewProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const destinations = actions.destinations ?? [];
+  const count = model.results.length + destinations.length;
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -41,7 +43,7 @@ export function SearchView({ model, actions }: SearchViewProps) {
 
   useEffect(() => {
     setActiveIndex(0);
-  }, [model.query, model.results.length]);
+  }, [model.query, count]);
 
   function handlePaste(event: ClipboardEvent<HTMLInputElement>): void {
     const pasted = event.clipboardData?.getData('text') ?? '';
@@ -52,17 +54,18 @@ export function SearchView({ model, actions }: SearchViewProps) {
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
-    if (model.results.length === 0) return;
+    if (event.nativeEvent.isComposing || count === 0) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setActiveIndex((current) => (current + 1) % model.results.length);
+      setActiveIndex((current) => (current + 1) % count);
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setActiveIndex((current) => (current - 1 + model.results.length) % model.results.length);
+      setActiveIndex((current) => (current - 1 + count) % count);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      const target = model.results[activeIndex] ?? model.results[0];
+      const target = model.results[activeIndex];
       if (target) actions.onOpen(target.conversationId);
+      else destinations[activeIndex - model.results.length]?.open();
     }
   }
 
@@ -95,7 +98,7 @@ export function SearchView({ model, actions }: SearchViewProps) {
               onRetry={actions.onRetry}
             />
           ) : model.status === 'empty' || model.status === 'unavailable' ? (
-            <EmptyState title="没有匹配的对话" />
+            destinations.length ? null : <EmptyState title="没有匹配的对话" />
           ) : (
             <>
               <p className="chat-search__group">对话</p>
@@ -114,6 +117,16 @@ export function SearchView({ model, actions }: SearchViewProps) {
               </ul>
             </>
           )}
+          {destinations.length > 0 && <>
+            <p className="chat-search__group">前往</p>
+            <ul className="chat-search__list">
+              {destinations.map(({ title, open }, index) => (
+                <li key={title}>
+                  <ListRow title={title} selected={activeIndex === model.results.length + index} onClick={open} />
+                </li>
+              ))}
+            </ul>
+          </>}
         </div>
       </div>
     </PopoverFrame>

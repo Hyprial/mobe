@@ -39,6 +39,7 @@ export interface SearchViewModel {
 }
 
 export interface SearchActions {
+  readonly destinations?: readonly { readonly title: string; readonly open: () => void }[];
   readonly onQuery: (query: string) => void;
   readonly onOpen: (conversationId: string) => void;
   readonly onOpenReference: (shareLink: string) => void;

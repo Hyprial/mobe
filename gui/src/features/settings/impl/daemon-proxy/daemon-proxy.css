@@ -1,0 +1,226 @@
+/*
+ * Decision record (ppx-v2 daemon proxy stylesheet, 2026-12-12):
+ * - Consumes --ui-* tokens only; relies on shared Dialog, Field and Notice primitives for base
+ *   surface, input fill and spacing, without modifying global styles.
+ * - Uses flex-column layout on .daemon-proxy-dialog so .ui-dialog__body scrolls independently on
+ *   short viewports while header and all three footer actions stay visible.
+ * - On <= 640px (including 390x844), compacts controls, arranges Reset/Test/Save in one 3-column
+ *   row, and reserves bottom clearance above the fixed toast host and mobile safe area.
+ */
+
+.daemon-proxy-dialog {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.daemon-proxy-dialog .ui-dialog__header,
+.daemon-proxy-dialog .ui-dialog__description,
+.daemon-proxy-dialog .ui-dialog__actions {
+  flex: none;
+}
+
+.daemon-proxy-dialog .ui-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-top: var(--ui-space-3);
+}
+
+.daemon-proxy-dialog .ui-dialog__actions {
+  margin-top: var(--ui-space-4);
+}
+
+.daemon-proxy-dialog .ui-dialog__actions > :first-child {
+  margin-inline-end: auto;
+}
+
+.daemon-proxy-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.daemon-proxy-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-1) var(--ui-space-3);
+  margin: 0;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-ground-2);
+  min-width: 0;
+}
+
+.daemon-proxy-status__label {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+  font-weight: var(--ui-weight-medium);
+  line-height: var(--ui-leading-normal);
+}
+
+.daemon-proxy-status__value {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
+  font-weight: var(--ui-weight-medium);
+  line-height: var(--ui-leading-normal);
+}
+
+.daemon-proxy-mode {
+  display: grid;
+  gap: var(--ui-space-1);
+  min-width: 0;
+}
+
+.daemon-proxy-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-1);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-ground-2);
+  min-width: 0;
+}
+
+.daemon-proxy-segmented__option {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: var(--ui-control-height-sm);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink-2);
+  font-family: var(--ui-font-ui);
+  font-size: var(--ui-text-sm);
+  font-weight: var(--ui-weight-medium);
+  line-height: var(--ui-leading-tight);
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-standard),
+    color var(--ui-motion-fast) var(--ui-ease-standard);
+}
+
+.daemon-proxy-segmented__option:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-1);
+}
+
+.daemon-proxy-segmented__option:focus-visible {
+  outline: var(--ui-focus-width) solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+.daemon-proxy-segmented__option[aria-checked='true'] {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  font-weight: var(--ui-weight-semibold);
+}
+
+.daemon-proxy-segmented__option[aria-checked='true']:hover {
+  background: var(--ui-accent-hover);
+  color: var(--ui-on-accent);
+}
+
+.daemon-proxy-mode-hint {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-normal);
+}
+
+.daemon-proxy-code-field {
+  appearance: none;
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-sm);
+  overflow-wrap: anywhere;
+}
+
+.daemon-proxy-disclosure {
+  padding: var(--ui-space-2) var(--ui-space-3);
+}
+
+.daemon-proxy-disclosure .ui-notice__body {
+  font-size: var(--ui-text-xs);
+}
+
+.daemon-proxy-prelogin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin-top: var(--ui-space-4);
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .daemon-proxy-dialog {
+    max-height: calc(100dvh - var(--ui-space-24) - env(safe-area-inset-bottom));
+    margin-bottom: calc(var(--ui-space-16) + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--ui-space-3) + env(safe-area-inset-bottom));
+  }
+
+  .daemon-proxy-dialog .ui-field {
+    gap: var(--ui-space-1);
+  }
+
+  .daemon-proxy-dialog .ui-field input {
+    min-height: var(--ui-control-height-sm);
+    padding: 0 var(--ui-space-4);
+  }
+
+  .daemon-proxy-dialog .ui-field textarea {
+    min-height: 0;
+    padding: var(--ui-space-2) var(--ui-space-4);
+  }
+
+  .daemon-proxy-dialog .ui-field__hint {
+    font-size: var(--ui-text-xs);
+  }
+
+  .daemon-proxy-dialog .ui-dialog__actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--ui-space-2);
+    margin-top: var(--ui-space-3);
+  }
+
+  .daemon-proxy-dialog .ui-dialog__actions > :first-child {
+    margin-inline-end: 0;
+  }
+
+  .daemon-proxy-dialog .ui-dialog__actions .ui-button {
+    min-height: var(--ui-control-height-sm);
+    padding-inline: var(--ui-space-2);
+    font-size: var(--ui-text-sm);
+  }
+
+  .daemon-proxy-prelogin-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .daemon-proxy-segmented__option {
+    transition: none;
+  }
+}

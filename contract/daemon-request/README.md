@@ -647,3 +647,20 @@ each daemon serving start, including the start this login leads to (that pass no
 also runs on a start that promoted a bootstrap), with no loop and no other retry;
 the initialize receipt stays `promoting` until the device is registered. The
 explicit `onboarding.initialize` keeps refusing with `DEVICE_ENSURE_FAILED`.
+
+## Mobile G1 conversation access
+
+For a paired PC, the mobile session exposes the subset in
+`src/mobe/core/edge/api/request_catalog/mobile/admission.py`. The PC rechecks the
+binding and supplies the owner identity. The GUI uses the negotiated catalog,
+callability and verified writes for that host and generation.
+
+| Action | Existing daemon requests | Scope |
+| --- | --- | --- |
+| Read status and recent conversations | `daemon.status`, `conversations.list`, `conversations.history` | Use the listed document ID for direct history. Request direct and group heads together when group reads are available. |
+| Send text in an existing direct conversation | `message.send`, `message.send.key_lookup` | Use the listed agent URI and legacy conversation ID. Resolve an unknown result by the original key on the original PC. |
+| Inspect an existing group and post text | `conversations.get`, `conversations.post` | Use the group ID. The PC checks membership. Reconcile uncertain posts with group history. |
+
+Only the two send methods mutate state. No target discovery, inbox query, group
+creation, membership changes or attachment reads are admitted. A catalog
+without the group detail read still supports existing direct conversations.

@@ -9,6 +9,7 @@ import { Button, InfoTip, Notice } from '../../../../components/primitives';
 import type { Problem, UpdatesActions, UpdatesViewModel } from './updates-view-model';
 
 export interface UpdatesViewProps {
+  readonly onReadHistory?: () => void;
   readonly model: UpdatesViewModel;
   readonly actions: UpdatesActions;
 }
@@ -40,7 +41,7 @@ function focusStep(anchor: string): void {
   row?.focus();
 }
 
-export function UpdatesView({ model, actions }: UpdatesViewProps) {
+export function UpdatesView({ model, actions, onReadHistory }: UpdatesViewProps) {
   const { autoupdate, steps, history } = model;
   return (
     <div className="device-page">
@@ -63,6 +64,12 @@ export function UpdatesView({ model, actions }: UpdatesViewProps) {
           ) : null}
         </Block>
       ) : null}
+      {!history && onReadHistory && (
+        <section className="device-block" aria-label="版本记录">
+          <h2>版本记录</h2>
+          <Button size="sm" onClick={onReadHistory}>查看版本记录</Button>
+        </section>
+      )}
       {history ? (
         <Block title="版本记录" busy={history.kind === 'loading'} onRefresh={actions.onRefreshHistory}>
           {history.kind === 'loading' ? <p role="status">正在读取版本记录…</p> : null}

@@ -21,7 +21,7 @@
 
 export type ObjectPanelSubject =
   | { readonly kind: 'agent'; readonly agentId: string }
-  | { readonly kind: 'group'; readonly conversationId: string }
+  | { readonly kind: 'group'; readonly conversationId: string; readonly addMembers?: true }
   | { readonly kind: 'person'; readonly userId: string };
 
 export type AvatarPageSubject =

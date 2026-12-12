@@ -5,6 +5,7 @@
  * - Selecting a conversation or pasting a whole `mobe://` reference closes the popover before navigating.
  */
 import { useMemo, useState } from 'react';
+import { usePageAvailable } from '../../../app/page-availability';
 import type { GuiCapabilities } from '../../../app/capabilities';
 import type { GuiRoute } from '../../../state/routes';
 import { useConversationDirectory, type ConversationPorts } from '../../chat';
@@ -42,7 +43,26 @@ export function useSearchController({
     [directory.status, directory.rows, query, directory.error],
   );
 
+  const settings = usePageAvailable('settings');
+  const device = usePageAvailable('device');
+  const contacts = usePageAvailable('contacts');
+  const org = usePageAvailable('org');
+  const feed = usePageAvailable('feed');
+  const agents = usePageAvailable('agent-create');
+  const needle = query.trim().toLowerCase();
+  const targets: readonly [boolean, string, GuiRoute][] = [
+    [settings, '用户设置', { page: 'settings' }],
+    [device, '设备', { page: 'device' }],
+    [contacts, '通讯录', { page: 'contacts' }],
+    [org, '组织', { page: 'org' }],
+    [feed, '动态', { page: 'feed' }],
+    [agents, '创建 Agent', { page: 'agent-create' }],
+  ];
+  const destinations = needle ? targets
+    .filter(([shown, title]) => shown && title.toLowerCase().includes(needle))
+    .map(([, title, route]) => ({ title, open: () => { closePopover(); navigate(route); } })) : [];
   const actions: SearchActions = {
+    destinations,
     onQuery: setQuery,
     onOpen: (conversationId) => {
       closePopover();

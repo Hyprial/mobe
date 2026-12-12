@@ -21,6 +21,7 @@
  *   from the shared loader under `user:<owner>`. Signed out or reading, there is no identity.
  */
 import type { ReactNode } from 'react';
+import { useNotifyUnavailable } from '../../components/notifications';
 import { ShellPage } from '../../components/shell';
 import {
   LogoutConfirmView,
@@ -61,7 +62,8 @@ import {
   type DeviceApis,
   type DeviceSectionLink,
 } from '../../features/settings';
-import type { DeviceSection, GuiRoute } from '../../state/routes';
+import type { GuiRoute, DeviceSection } from '../../state/routes';
+import { FirstUseSetupCard } from '../first-use';
 import { usePageAvailable } from '../page-availability';
 import { useTheme } from '../theme';
 import { defineRouteModule, type RouteContext } from './types';
@@ -79,7 +81,7 @@ type DeviceRoute = Extract<GuiRoute, { page: 'device' }>;
 type SettingsRoute = Extract<GuiRoute, { page: 'settings' }>;
 
 const SECTION_TITLES: Readonly<Record<DeviceSectionLink, string>> = {
-  'provider-keys': '模型服务商 Key',
+  'provider-keys': '模型服务商',
   platforms: '平台接入',
   diagnostics: '运行诊断',
   updates: '服务更新与迁移记录',
@@ -121,7 +123,9 @@ function DiagnosticsSection({ apis }: { readonly apis: DeviceApis }) {
 
 function UpdatesSection({ apis }: { readonly apis: DeviceApis }) {
   const { model, actions } = useUpdatesController(apis);
-  return <UpdatesView model={model} actions={actions} />;
+  const unavailable = useNotifyUnavailable();
+  return <UpdatesView model={model} actions={actions}
+    onReadHistory={apis.history ? undefined : () => unavailable('查看版本记录')} />;
 }
 
 function sectionBody(section: DeviceSectionLink, ports: DevicePorts): ReactNode {
@@ -132,6 +136,7 @@ function sectionBody(section: DeviceSectionLink, ports: DevicePorts): ReactNode 
 }
 
 function DeviceOverview({ ctx, ports, route }: { readonly ctx: Ctx; readonly ports: DevicePorts; readonly route: DeviceRoute }) {
+  const unavailable = useNotifyUnavailable();
   const deviceId = route.deviceId ?? null;
   const { model, actions } = useDevicePageController({
     apis: ports.device,
@@ -144,7 +149,9 @@ function DeviceOverview({ ctx, ports, route }: { readonly ctx: Ctx; readonly por
   });
   return (
     <ShellPage title={model.title}>
-      <DevicePageView model={model} actions={actions} />
+      <DevicePageView model={model} actions={actions}
+        onRestartDeclined={!ctx.canCall('daemon.restart') ? () => unavailable('重启服务') : undefined}
+        onRemove={() => unavailable('移除设备')} />
     </ShellPage>
   );
 }
@@ -189,22 +196,40 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
     onAskLogout: () => ctx.shell.openPopover('logout-confirm'),
   });
   const sub = model.section !== 'list';
+  const canOpenProviderKeys = ctx.authenticated && ctx.ports !== undefined
+    && hasDeviceRead(ctx.ports.device) && Boolean(ctx.ports.providers);
+  const onboarding = model.section === 'list' ? (
+    <FirstUseSetupCard
+      account={session.snapshot.account}
+      device={session.snapshot.device}
+      statusLoaded={session.statusLoaded}
+      busy={session.busy}
+      hasDeviceInit={session.hasDeviceInit}
+      deviceName={deviceName}
+      canOpenProviderKeys={canOpenProviderKeys}
+      onInitializeDevice={() => void session.run('device', '准备当前设备')}
+      onRefreshStatus={() => void session.run('read', '核对设备状态')}
+      onOpenProviderKeys={() => ctx.shell.navigate(deviceRoute(null, 'provider-keys'))}
+    />
+  ) : undefined;
   return (
     <ShellPage
       title={model.title}
       {...(sub ? { onBack: () => ctx.shell.navigate({ page: 'settings' }), backLabel: '返回用户设置' } : {})}
     >
-      <UserSettingsView model={model} actions={actions} />
+      <UserSettingsView model={model} actions={actions} onboarding={onboarding} />
     </ShellPage>
   );
 }
 
 function DevicesPopoverRoute({ ctx, ports }: { readonly ctx: Ctx; readonly ports: DevicePorts }) {
+  const unavailable = useNotifyUnavailable();
   const { model, actions } = useDevicesController(ports.device, (deviceId) => {
     ctx.shell.closePopover();
     ctx.shell.navigate(deviceRoute(deviceId));
   });
-  return <DevicesPopoverView model={model} actions={actions} />;
+  return <DevicesPopoverView model={model} actions={actions}
+    onReadOthers={ports.device.devices ? undefined : () => unavailable('查看其他设备')} />;
 }
 
 function LogoutConfirmRoute({ ctx }: { readonly ctx: Ctx }) {

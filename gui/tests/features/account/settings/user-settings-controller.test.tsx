@@ -77,6 +77,15 @@ async function editName(name: string) {
 }
 
 describe('用户设置 · 显示名称', () => {
+  it('keeps an editable name when profile ports are declined without assuming any saved value', async () => {
+    const refusal = { code: 'METHOD_NOT_FOUND', source: 'user.profile.get' };
+    renderWithNotifications(<Page accountActions={signedIn()} profile={{ refusals: { get: refusal, set: refusal } }} section="display-name" />);
+    const field = await editName('New');
+    expectUnavailableToast('保存显示名称暂不可用。');
+    expect(field.value).toBe('New');
+    expect(screen.queryByText(PROFILE_COPY.saved('New'))).toBeNull();
+  });
+
   it('sends the target once with the read revision and reports the saved name', async () => {
     const port = profilePort();
     port.set.mockResolvedValueOnce({ displayName: 'New', revision: 4 });

@@ -4,6 +4,9 @@ from mobe.kernel import MethodExample, MethodExampleError, MethodExampleSet, ipc
 
 
 _REF = {"provider": "example", "keyId": "sample-key-id"}
+_TOGGLE_KEY = {**_REF, "scope": "key", "enabled": False}
+_TOGGLE_ENTRY = {"provider": "example", "scope": "provider", "enabled": False}
+_SUBSCRIPTION = {"provider": "example-sub", "kind": "subscription"}
 _OP = {"operationId": "example-flow"}
 _WAITING = {
     **_OP,
@@ -25,6 +28,49 @@ _EXAMPLES = {
             ]
         },
     ),
+    "catalog": (
+        {},
+        {
+            "choices": [
+                {
+                    "provider": "example",
+                    "label": "Example API",
+                    "kind": "api-key",
+                },
+                {**_SUBSCRIPTION, "label": "Example Subscription"},
+            ],
+            "capabilities": [
+                {
+                    "provider": "example",
+                    "canImportKey": True,
+                    "canAddAccount": False,
+                    "canSetEnabled": True,
+                    "keys": [
+                        {
+                            "keyId": "sample-key-id",
+                            "canRemove": True,
+                            "canSetEnabled": True,
+                        }
+                    ],
+                    "accounts": [],
+                },
+                {
+                    "provider": "example-managed",
+                    "canImportKey": False,
+                    "canAddAccount": False,
+                    "canSetEnabled": False,
+                    "keys": [
+                        {
+                            "keyId": "managed-key-id",
+                            "canRemove": False,
+                            "canSetEnabled": False,
+                        }
+                    ],
+                    "accounts": [],
+                },
+            ],
+        },
+    ),
     "login": ({"provider": "example", "kind": "subscription"}, _WAITING),
     "logout": (_REF, {**_REF, "state": "removed"}),
     "login.status": (_OP, _WAITING),
@@ -33,6 +79,7 @@ _EXAMPLES = {
         {**_OP, "callbackUrl": "https://example.test/callback"},
         {**_OP, "state": "done"},
     ),
+    "setEnabled": (_TOGGLE_ENTRY, _TOGGLE_ENTRY),
 }
 
 
@@ -71,6 +118,93 @@ def examples(action, params, result):
             ),
         )
     )
+    if action == "login":
+        cases.append(
+            MethodExample(
+                "catalog-subscription", "success",
+                "Start sign-in for the subscription offered by the directory.",
+                _SUBSCRIPTION, _WAITING,
+            )
+        )
+    if action in ("catalog", "login", "logout", "setEnabled"):
+        cases.append(
+            MethodExample(
+                "ledger-unavailable",
+                "domain-error",
+                "Local grant ownership cannot be determined.",
+                params,
+                error=MethodExampleError(
+                    ipc_errors.PROVIDER_STORE_UNAVAILABLE,
+                    "The local grant ledger could not be read.",
+                    {"reason": "grant-ledger-unreadable"},
+                ),
+            )
+        )
+    if action in ("login", "logout", "setEnabled"):
+        cases.append(
+            MethodExample(
+                "managed",
+                "domain-error",
+                "Managed or ambiguous grant entries cannot be changed directly.",
+                params,
+                error=MethodExampleError(
+                    ipc_errors.MODEL_CONFIGURATION_CONFLICT,
+                    "This entry is managed by a service grant and cannot be changed directly.",
+                ),
+            )
+        )
+    if action == "setEnabled":
+        cases.extend(
+            (
+                MethodExample(
+                    "key-disabled",
+                    "success",
+                    "Disable a single API key.",
+                    _TOGGLE_KEY,
+                    result=_TOGGLE_KEY,
+                ),
+                MethodExample(
+                    "last-key",
+                    "domain-error",
+                    "Cannot disable the last active key in use.",
+                    _TOGGLE_KEY,
+                    error=MethodExampleError(
+                        ipc_errors.MODEL_CONFIGURATION_CONFLICT,
+                        "Enable another key before disabling or removing the last key in use.",
+                    ),
+                ),
+                MethodExample(
+                    "unsupported",
+                    "domain-error",
+                    "Gateway version does not support enabled-state switches.",
+                    params,
+                    error=MethodExampleError(
+                        ipc_errors.UNSUPPORTED_CAPABILITY,
+                        "This model gateway version does not support changing enabled state.",
+                    ),
+                ),
+                MethodExample(
+                    "missing",
+                    "domain-error",
+                    "Target entry or key does not exist.",
+                    _TOGGLE_KEY,
+                    error=MethodExampleError(
+                        ipc_errors.TARGET_NOT_FOUND,
+                        "The requested entry, account, key or login does not exist.",
+                    ),
+                ),
+                MethodExample(
+                    "unknown-outcome",
+                    "domain-error",
+                    "Switch outcome could not be confirmed on re-read.",
+                    _TOGGLE_KEY,
+                    error=MethodExampleError(
+                        ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+                        "The operation outcome could not be confirmed.",
+                    ),
+                ),
+            )
+        )
     if action == "list":
         cases.append(
             MethodExample(
@@ -82,11 +216,22 @@ def examples(action, params, result):
                 reason="The catalog can be empty.",
             )
         )
+    elif action == "catalog":
+        cases.append(
+            MethodExample(
+                "empty",
+                "empty",
+                "No choices or configured entries.",
+                {},
+                result={"choices": [], "capabilities": []},
+                reason="The gateway can report no choices or configured entries.",
+            )
+        )
     return MethodExampleSet(
         "user.provider." + action,
         cases=tuple(cases),
         empty_not_applicable=None
-        if action == "list"
+        if action in ("list", "catalog")
         else "A successful operation has a receipt.",
     )
 

@@ -369,6 +369,8 @@ def _error_order(error: Any) -> tuple[str, ...]:
 
 
 def _build_registry() -> MethodRegistry:
+    from mobe.kernel import WORKER_CHANNEL_METHODS
+
     from .adapter import ADAPTER_BINDINGS
     from .adapter.lifecycle import ADAPTER_LIFECYCLE_BINDINGS
     from .adapter.identities import ADAPTER_IDENTITY_BINDINGS
@@ -401,6 +403,9 @@ def _build_registry() -> MethodRegistry:
     from .mobile import MOBILE_BINDINGS
     from .network import NETWORK_BINDINGS
     from .maintenance import MAINTENANCE_BINDINGS
+    from .maintenance.controls import BINDINGS as MAINTENANCE_CONTROL_BINDINGS
+    from .maintenance.process_status import PS_BINDING
+    from .restore_light import RESTORE_LIGHT_BINDINGS
     from .daemon.message_lookup import MESSAGE_LOOKUP_BINDINGS
     from .org import ORG_BINDINGS
     from .onboarding.handlers import ONBOARDING_BINDINGS
@@ -410,6 +415,9 @@ def _build_registry() -> MethodRegistry:
     from .routine.control import BINDINGS as ROUTINE_CONTROL_BINDINGS
     from .routine.plan import BINDINGS as ROUTINE_PLAN_BINDINGS
     from .workflow import BINDINGS as WORKFLOW_CONTEXT_BINDINGS
+    from .workflow.control import BINDINGS as WORKFLOW_CONTROL_BINDINGS
+    from .workflow.state import BINDINGS as WORKFLOW_STATE_BINDINGS
+    from .pac_control import BINDINGS as PAC_CONTROL_BINDINGS
     from .pac_gc import BINDINGS as PAC_GC_BINDINGS
     from .setup import SETUP_BINDINGS
     from .model import BINDINGS as MODEL_BINDINGS, admit as model_admit
@@ -440,7 +448,9 @@ def _build_registry() -> MethodRegistry:
         BoundMethod(spec, handler, preauthorize=partial(pk_preauthorize, spec.name))
         for spec, handler in account_bindings
     )
-    registry = MethodRegistry.from_bindings((
+    from .worker_relay import build_worker_relay_binding
+
+    base_bindings = (
         *CATALOG_BINDINGS, *ADAPTER_BINDINGS, *ADAPTER_LIFECYCLE_BINDINGS,
         *ADAPTER_IDENTITY_BINDINGS, *ADAPTER_REGISTRATION_BINDINGS,
         *ADAPTER_AUTHORIZATION_BINDINGS,
@@ -448,7 +458,9 @@ def _build_registry() -> MethodRegistry:
         *ADAPTER_ROUTE_BINDINGS,
         *MOBILE_BINDINGS,
         *NETWORK_BINDINGS, *MESSAGE_LOOKUP_BINDINGS,
-        *MAINTENANCE_BINDINGS, *IDENTITY_PRODUCTION_READ_BINDINGS,
+        *MAINTENANCE_BINDINGS, *MAINTENANCE_CONTROL_BINDINGS, PS_BINDING,
+        *RESTORE_LIGHT_BINDINGS,
+        *IDENTITY_PRODUCTION_READ_BINDINGS,
         MESSAGE_STATUS_BINDING, MESSAGE_QUERY_BINDING,
         OUTBOX_LIST_BINDING, MEMBER_DELIVERY_RETRY_BINDING,
         PENDING_BATCH_BINDING, *CONSUMER_BINDINGS, *CHAT_DIRECTORY_BINDINGS, *CHAT_PROGRESS_BINDINGS,
@@ -458,7 +470,9 @@ def _build_registry() -> MethodRegistry:
         *(BoundMethod(spec, handler, preauthorize=destroy_admit) for spec, handler in AGENT_DESTROY_BINDINGS),
         *RELATIONS_BINDINGS, *WORKFLOW_HISTORY_BINDINGS, *GRANT_SIMULATION_BINDINGS,
         *IDENTITY_WRITE_BINDINGS, *IDENTITY_BINDING_METHODS, *SETUP_BINDINGS, *ORG_BINDINGS,
-        *ONBOARDING_BINDINGS, *SERVICE_BINDINGS, *ROUTINE_BINDINGS, *ROUTINE_CONTROL_BINDINGS, *ROUTINE_PLAN_BINDINGS, *WORKFLOW_CONTEXT_BINDINGS, *PAC_GC_BINDINGS,
+        *ONBOARDING_BINDINGS, *SERVICE_BINDINGS, *ROUTINE_BINDINGS, *ROUTINE_CONTROL_BINDINGS, *ROUTINE_PLAN_BINDINGS,
+        *WORKFLOW_CONTEXT_BINDINGS, *WORKFLOW_CONTROL_BINDINGS, *WORKFLOW_STATE_BINDINGS,
+        *PAC_CONTROL_BINDINGS, *PAC_GC_BINDINGS,
         *CONVERSATION_BINDINGS, *GROUP_BINDINGS, *UPGRADE_BINDINGS, *TELEPORT_BINDINGS,
         *RECAP_BINDINGS, *CONVERSATION_SURFACE_BINDINGS, *FEED_BINDINGS,
         *NOTIFICATION_BINDINGS, *USER_ACCOUNT_BINDINGS, *AVATAR_BINDINGS, *AGENT_LIBRARY_BINDINGS,
@@ -468,7 +482,9 @@ def _build_registry() -> MethodRegistry:
         *(BoundMethod(spec, handler, preauthorize=owner_device.admit)
           for spec, handler in (*owner_device.PAIRING_BINDINGS, *owner_device.RECEIVER_BINDINGS)),
         *(BoundMethod(spec, handler, preauthorize=model_admit) for spec, handler in MODEL_BINDINGS),
-    ))
+    )
+    relay_binding = build_worker_relay_binding(base_bindings, WORKER_CHANNEL_METHODS)
+    registry = MethodRegistry.from_bindings((*base_bindings, relay_binding))
 
     validate_migration_coverage(registry.specs)
     return registry

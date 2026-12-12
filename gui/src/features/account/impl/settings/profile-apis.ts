@@ -6,8 +6,12 @@
  * - set is a target-value write sent once (retry: never in the generated client). A revision conflict comes back
  *   as ProfileConflict carrying the daemon's current value; the caller decides what to show.
  * - Results are checked before they reach a view model; a malformed answer is an error, never a guessed value.
+ * Decision record (DEV-UI-05, 2026-12-12):
+ * - When client.user.profile handlers exist but methodAccess declines get or set, the callable methods remain
+ *   undefined (no synthetic UserProfile record is invented) while `refusals` records the catalog refusals so
+ *   settings controllers can distinguish declined methods from an absent client port.
  */
-import { accessRefusal, DomainError, type MethodAccess } from '../../../../client';
+import { accessRefusal, DomainError, type MethodAccess, type MethodRefusal } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
 
 export const DISPLAY_NAME_MAX = 64;
@@ -17,9 +21,15 @@ export interface UserProfile {
   readonly revision: number;
 }
 
+export interface UserProfileRefusals {
+  readonly get?: MethodRefusal;
+  readonly set?: MethodRefusal;
+}
+
 export interface UserProfileApis {
   readonly get?: (signal?: AbortSignal) => Promise<UserProfile>;
   readonly set?: (displayName: string, expectedRevision: number) => Promise<UserProfile>;
+  readonly refusals?: UserProfileRefusals;
 }
 
 export interface UserProfileApisInput {
@@ -54,13 +64,19 @@ function checkProfile(value: unknown, allowNull: boolean): UserProfile {
 
 export function createUserProfileApis({ client, methodAccess }: UserProfileApisInput): UserProfileApis {
   const profile = client.user?.profile;
-  const admits = (method: string, handler: unknown) =>
-    typeof handler === 'function' && accessRefusal(methodAccess, method) === null;
+  const hasGet = typeof profile?.get === 'function';
+  const hasSet = typeof profile?.set === 'function';
+  const getRefusal = hasGet ? accessRefusal(methodAccess, 'user.profile.get') : null;
+  const setRefusal = hasSet ? accessRefusal(methodAccess, 'user.profile.set') : null;
+  const refusals: { get?: MethodRefusal; set?: MethodRefusal } = {
+    ...(getRefusal ? { get: getRefusal } : {}),
+    ...(setRefusal ? { set: setRefusal } : {}),
+  };
   return {
-    ...(admits('user.profile.get', profile?.get) ? {
+    ...(hasGet && getRefusal === null ? {
       get: async (signal?: AbortSignal) => checkProfile(await profile!.get({}, { signal }), true),
     } : {}),
-    ...(admits('user.profile.set', profile?.set) ? {
+    ...(hasSet && setRefusal === null ? {
       set: async (displayName: string, expectedRevision: number) => {
         try {
           return checkProfile(await profile!.set({ displayName, expectedRevision }), false);
@@ -72,5 +88,6 @@ export function createUserProfileApis({ client, methodAccess }: UserProfileApisI
         }
       },
     } : {}),
+    ...(Object.keys(refusals).length > 0 ? { refusals } : {}),
   };
 }

@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 
 INVALID_RESPONSE = "INVALID_RESPONSE"
 MOBILE_WHITELIST: tuple[str, ...] = (
+    "conversations.get",
     "conversations.history",
     "conversations.list",
     "conversations.post",
@@ -149,7 +150,7 @@ def _method_projection(spec: MethodSpec) -> tuple[dict[str, Any], dict[str, Any]
 def build_mobile_catalog(
     app: Any, *, registry: MethodRegistry | None = None
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Build the sorted 6-method mobile catalog and its canonical catalogDigest."""
+    """Build the sorted mobile catalog and its canonical catalogDigest."""
 
     active_registry = registry or _default_registry()
     methods: list[dict[str, Any]] = []

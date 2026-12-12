@@ -33,6 +33,7 @@ export type AccountState =
   | { readonly kind: 'unconfirmed'; readonly message: string | null };
 
 export type ProfileState =
+  | { readonly kind: 'declined' }
   | { readonly kind: 'loading' }
   | { readonly kind: 'ready'; readonly displayName: string | null; readonly revision: number }
   | { readonly kind: 'failed' };
@@ -46,6 +47,7 @@ export interface NameForm {
 
 export interface SignInModel {
   readonly loading: boolean;
+  readonly confirmedSignedOut?: boolean;
   readonly status: { readonly tone: 'status' | 'error'; readonly text: string } | null;
   readonly canLogin: boolean;
   readonly signingIn: boolean;
@@ -85,7 +87,7 @@ export interface SettingsGroupModel {
 }
 
 export interface DisplayNameModel {
-  readonly status: 'loading' | 'ready' | 'failed';
+  readonly status: ProfileState['kind'];
   readonly draft: string;
   readonly saving: boolean;
   readonly error: string | null;

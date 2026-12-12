@@ -13,6 +13,7 @@ import {
   validCallbackUrl,
   validProviderName,
 } from '../../../src/features/model';
+import { safeVerificationUrl } from '../../../src/features/model/impl/provider-keys-view-model';
 
 const entry = (provider: string, accounts: [string, boolean][], keys: [string, boolean][]) => ({
   provider,
@@ -66,8 +67,12 @@ describe('removal impact', () => {
 
 describe('failure copy', () => {
   it('tells the two causes of MODEL_CONFIGURATION_CONFLICT apart by action', () => {
-    expect(failureCopy({ code: 'MODEL_CONFIGURATION_CONFLICT', action: 'import-key', dispatch: 'dispatched' }))
-      .toEqual({ kind: 'inline', text: '这个 provider 已经有 Key。要保留旧 Key，请勾选「作为新的一把 Key 添加」。' });
+    const conflict = failureCopy({ code: 'MODEL_CONFIGURATION_CONFLICT', action: 'import-key', dispatch: 'dispatched' });
+    expect(conflict).toEqual({
+      kind: 'inline',
+      text: '这个 provider 已存在，未重复新建。请刷新列表后，在已有 provider 下点击「再添加一把 Key」追加。',
+    });
+    expect(conflict.text).not.toContain('勾选');
     expect(failureCopy({ code: 'MODEL_CONFIGURATION_CONFLICT', action: 'remove', dispatch: 'dispatched' }))
       .toEqual({ kind: 'inline', text: '这是正在使用的最后一把 Key。请先启用另一把，再删除它。' });
   });
@@ -116,5 +121,14 @@ describe('input checks', () => {
     expect(validCallbackUrl('javascript:alert(1)')).toBe(false);
     expect(validCallbackUrl('localhost:1455/cb')).toBe(false);
     expect(validCallbackUrl(`https://e.test/${'x'.repeat(16384)}`)).toBe(false);
+  });
+
+  it('accepts only credential-free https verification links', () => {
+    expect(safeVerificationUrl('https://example.test/device')).toBe('https://example.test/device');
+    expect(safeVerificationUrl('http://example.test/device')).toBeNull();
+    expect(safeVerificationUrl('https://user:pass@example.test/device')).toBeNull();
+    expect(safeVerificationUrl('javascript:alert(1)')).toBeNull();
+    expect(safeVerificationUrl('')).toBeNull();
+    expect(safeVerificationUrl(null)).toBeNull();
   });
 });

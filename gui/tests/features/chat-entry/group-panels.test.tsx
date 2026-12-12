@@ -17,6 +17,7 @@ import {
   type ConversationPorts,
 } from '../../../src/features/chat';
 import { GroupAdminController, type GroupAdminApi, type GroupDetail, type GroupMember, type MessageReadApi } from '../../../src/features/chat-channels';
+import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
 import type { ObjectPanelSubject } from '../../../src/state/routes';
 
 const GROUP_ID = 'g.panelgroupaaaaaaaaaaaaaaaa';
@@ -123,11 +124,19 @@ describe('group panel members', () => {
     expect(openPanel).toHaveBeenLastCalledWith(null);
   });
 
-  it('draws no 编辑 without the title port and no 添加成员 without member management', async () => {
-    render(<GroupHarness caps={capabilities({ getGroup: async () => detail(BASE_MEMBERS, false) })} />);
+  it('offers unavailable feedback for missing title/avatar edits and separates ordinary member application from manager add', async () => {
+    renderWithNotifications(<GroupHarness caps={capabilities({ getGroup: async () => detail(BASE_MEMBERS, false) })} />);
     await screen.findByText('3 位成员');
-    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
     expect(screen.queryByRole('button', { name: '＋ 添加成员' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '审批入群申请' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '申请带入 Agent' }));
+    expectUnavailableToast('申请带入 Agent暂不可用。');
+    fireEvent.click(screen.getByRole('button', { name: '关闭提示' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expectUnavailableToast('修改群聊名称暂不可用。');
   });
 
   it('shows a retryable error when the member read fails', async () => {

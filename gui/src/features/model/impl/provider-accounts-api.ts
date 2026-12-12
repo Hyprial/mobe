@@ -1,10 +1,17 @@
 /**
- * Decision record (GUI rework P4 layer A, 2026-12-09; P4-plan §2.3, provider-settings.md v4.1):
+ * Decision record (GUI rework P4 layer A, 2026-12-09; P1 provider intent fix, 2026-12-12; P4 catalog & switch, 2026-12-12):
  * - This port is the only GUI caller of `user.provider.*`. `agent.provider.*` and `agent.secret.*` are retired
  *   (t1rd ruling 2026-12-09, owner 2026-12-08) and are never called, wrapped or relied on here.
- * - The port exists only when the catalog admits `user.provider.list`; each write is present only when its own
- *   method is admitted (§4.7: an absent port draws no control). A subscription login needs `login` and
+ * - The port exists only when the catalog admits `user.provider.list`; each read/write is present only when its
+ *   own method is admitted (§4.7: an absent port draws no control). A subscription login needs `login` and
  *   `login.status` together, because a login the page cannot follow is worse than none.
+ * - `catalog` validates closed choice and capability objects per `contract/identity/provider-key-methods.md`.
+ * - `setEnabled` validates scope (`provider` or `key`, never `account`) and fields before dispatch, sends only
+ *   the exact closed wire payload, and verifies the returned target echo matches; a mismatched echo fails as
+ *   `RESULT_INVALID` with `dispatch: 'unknown'`.
+ * - `importKey` maps `createOnly: true` to wire `new: true` (create-only preset creation; daemon rejects existing
+ *   IDs with MODEL_CONFIGURATION_CONFLICT) and omits `new` otherwise (appends to an existing provider or creates
+ *   from a preset if absent), matching contract/identity/provider-key-methods.md.
  * - Every failure becomes a ProviderRequestError carrying the action, so the copy table can tell the two causes
  *   of one code apart by what the user did. `method` is kept so `methodRefusal` names the refused method.
  * - Results are checked against the contract shape; a mismatch is RESULT_INVALID, dispatched for reads and
@@ -13,6 +20,10 @@
  */
 import { accessRefusal, ClientError, type MethodAccess } from '../../../client';
 import type { GeneratedClient } from '../../../client/generated';
+import type {
+  UserProviderCatalogResult,
+  UserProviderSetEnabledParams,
+} from '../../../client/generated/types';
 
 export interface ProviderCredential {
   readonly kind: 'account' | 'key';
@@ -35,7 +46,16 @@ export interface LoginFlow {
   readonly verificationUrl: string | null;
 }
 
-export type ProviderAction = 'list' | 'import-key' | 'begin-login' | 'poll' | 'callback' | 'cancel' | 'remove';
+export type ProviderAction =
+  | 'list'
+  | 'catalog'
+  | 'import-key'
+  | 'begin-login'
+  | 'poll'
+  | 'callback'
+  | 'cancel'
+  | 'remove'
+  | 'set-enabled';
 export type ProviderDispatch = 'not-dispatched' | 'dispatched' | 'unknown';
 
 export class ProviderRequestError extends Error {
@@ -58,17 +78,19 @@ export class ProviderRequestError extends Error {
 export interface ImportKeyInput {
   readonly provider: string;
   readonly secret: string;
-  readonly keepExisting: boolean;
+  readonly createOnly?: boolean;
 }
 
 export interface ProviderAccountsApi {
   readonly list: (signal?: AbortSignal) => Promise<readonly ProviderEntry[]>;
+  readonly catalog?: (signal?: AbortSignal) => Promise<UserProviderCatalogResult>;
   readonly importKey?: (input: ImportKeyInput) => Promise<void>;
   readonly beginLogin?: (provider: string) => Promise<LoginFlow>;
   readonly loginStatus?: (operationId: string) => Promise<LoginFlow>;
   readonly submitCallback?: (operationId: string, callbackUrl: string) => Promise<LoginFlow>;
   readonly cancelLogin?: (operationId: string) => Promise<void>;
   readonly removeCredential?: (provider: string, credential: ProviderCredential) => Promise<void>;
+  readonly setEnabled?: (target: UserProviderSetEnabledParams) => Promise<void>;
 }
 
 export interface ProviderAccountsInput {
@@ -77,14 +99,132 @@ export interface ProviderAccountsInput {
 }
 
 const LOGIN_STATES: ReadonlySet<string> = new Set(['installing', 'waiting', 'done', 'failed', 'canceled', 'ready']);
+const PROVIDER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const optionalString = (value: unknown): value is string | undefined => value === undefined || typeof value === 'string';
 
+const boundedString = (value: unknown): value is string =>
+  typeof value === 'string' && value.length >= 1 && value.length <= 512;
+
+function hasExactKeys(record: Readonly<Record<string, unknown>>, expected: readonly string[]): boolean {
+  const keys = Object.keys(record);
+  return keys.length === expected.length && expected.every((key) => Object.hasOwn(record, key));
+}
+
 function invalid(action: ProviderAction, method: string, write: boolean): ProviderRequestError {
   return new ProviderRequestError('RESULT_INVALID', action, write ? 'unknown' : 'dispatched', method);
+}
+
+function toChoice(value: unknown): UserProviderCatalogResult['choices'][number] | null {
+  if (!isRecord(value) || !hasExactKeys(value, ['provider', 'label', 'kind'])) return null;
+  if (typeof value.provider !== 'string' || !PROVIDER_NAME.test(value.provider)) return null;
+  if (!boundedString(value.label)) return null;
+  if (value.kind !== 'api-key' && value.kind !== 'subscription') return null;
+  return { provider: value.provider, label: value.label, kind: value.kind };
+}
+
+function toKeyCapability(value: unknown): UserProviderCatalogResult['capabilities'][number]['keys'][number] | null {
+  if (!isRecord(value) || !hasExactKeys(value, ['keyId', 'canRemove', 'canSetEnabled'])) return null;
+  if (!boundedString(value.keyId) || typeof value.canRemove !== 'boolean' || typeof value.canSetEnabled !== 'boolean') {
+    return null;
+  }
+  return { keyId: value.keyId, canRemove: value.canRemove, canSetEnabled: value.canSetEnabled };
+}
+
+function toAccountCapability(
+  value: unknown,
+): UserProviderCatalogResult['capabilities'][number]['accounts'][number] | null {
+  if (!isRecord(value) || !hasExactKeys(value, ['accountId', 'canRemove', 'canSetEnabled'])) return null;
+  if (!boundedString(value.accountId) || typeof value.canRemove !== 'boolean' || typeof value.canSetEnabled !== 'boolean') {
+    return null;
+  }
+  return { accountId: value.accountId, canRemove: value.canRemove, canSetEnabled: value.canSetEnabled };
+}
+
+function toCapability(value: unknown): UserProviderCatalogResult['capabilities'][number] | null {
+  if (!isRecord(value) || !hasExactKeys(value, ['provider', 'canImportKey', 'canAddAccount', 'canSetEnabled', 'keys', 'accounts'])) {
+    return null;
+  }
+  if (
+    typeof value.provider !== 'string'
+    || !PROVIDER_NAME.test(value.provider)
+    || typeof value.canImportKey !== 'boolean'
+    || typeof value.canAddAccount !== 'boolean'
+    || typeof value.canSetEnabled !== 'boolean'
+    || !Array.isArray(value.keys)
+    || !Array.isArray(value.accounts)
+  ) {
+    return null;
+  }
+  const keys = value.keys.map(toKeyCapability);
+  const accounts = value.accounts.map(toAccountCapability);
+  if (keys.includes(null) || accounts.includes(null)) return null;
+  return {
+    provider: value.provider,
+    canImportKey: value.canImportKey,
+    canAddAccount: value.canAddAccount,
+    canSetEnabled: value.canSetEnabled,
+    keys: keys as UserProviderCatalogResult['capabilities'][number]['keys'],
+    accounts: accounts as UserProviderCatalogResult['capabilities'][number]['accounts'],
+  };
+}
+
+function toCatalog(value: unknown): UserProviderCatalogResult | null {
+  if (!isRecord(value) || !hasExactKeys(value, ['choices', 'capabilities'])) return null;
+  if (!Array.isArray(value.choices) || !Array.isArray(value.capabilities)) return null;
+  const choices = value.choices.map(toChoice);
+  const capabilities = value.capabilities.map(toCapability);
+  if (choices.includes(null) || capabilities.includes(null)) return null;
+  return {
+    choices: choices as UserProviderCatalogResult['choices'],
+    capabilities: capabilities as UserProviderCatalogResult['capabilities'],
+  };
+}
+
+function toSetEnabledPayload(target: UserProviderSetEnabledParams): UserProviderSetEnabledParams {
+  if (!isRecord(target)) {
+    throw new ProviderRequestError('INVALID_ARGUMENT', 'set-enabled', 'not-dispatched', 'user.provider.setEnabled');
+  }
+  if (target.scope !== 'provider' && target.scope !== 'key') {
+    throw new ProviderRequestError('UNSUPPORTED_CAPABILITY', 'set-enabled', 'not-dispatched', 'user.provider.setEnabled');
+  }
+  if (typeof target.provider !== 'string' || !PROVIDER_NAME.test(target.provider) || typeof target.enabled !== 'boolean') {
+    throw new ProviderRequestError('INVALID_ARGUMENT', 'set-enabled', 'not-dispatched', 'user.provider.setEnabled');
+  }
+  if (target.scope === 'provider') {
+    const validKeys = Object.entries(target).every(
+      ([key, val]) => key === 'provider' || key === 'scope' || key === 'enabled' || val === undefined,
+    );
+    if (!validKeys || target.keyId !== undefined) {
+      throw new ProviderRequestError('INVALID_ARGUMENT', 'set-enabled', 'not-dispatched', 'user.provider.setEnabled');
+    }
+    return { provider: target.provider, scope: 'provider', enabled: target.enabled };
+  }
+  const validKeys = Object.entries(target).every(
+    ([key, val]) => key === 'provider' || key === 'scope' || key === 'enabled' || key === 'keyId' || val === undefined,
+  );
+  if (!validKeys || !boundedString(target.keyId)) {
+    throw new ProviderRequestError('INVALID_ARGUMENT', 'set-enabled', 'not-dispatched', 'user.provider.setEnabled');
+  }
+  return { provider: target.provider, scope: 'key', keyId: target.keyId, enabled: target.enabled };
+}
+
+function matchesSetEnabledResult(expected: UserProviderSetEnabledParams, actual: unknown): boolean {
+  if (!isRecord(actual)) return false;
+  if (expected.scope === 'provider') {
+    return hasExactKeys(actual, ['provider', 'scope', 'enabled'])
+      && actual.provider === expected.provider
+      && actual.scope === 'provider'
+      && actual.enabled === expected.enabled;
+  }
+  return hasExactKeys(actual, ['provider', 'scope', 'keyId', 'enabled'])
+    && actual.provider === expected.provider
+    && actual.scope === 'key'
+    && actual.keyId === expected.keyId
+    && actual.enabled === expected.enabled;
 }
 
 function toEntry(value: unknown): ProviderEntry | null {
@@ -111,10 +251,10 @@ function toFlow(value: unknown): LoginFlow | null {
   if (!isRecord(value) || typeof value.state !== 'string' || !LOGIN_STATES.has(value.state)) return null;
   if (!optionalString(value.operationId) || !optionalString(value.userCode) || !optionalString(value.verificationUrl)) return null;
   return {
-    operationId: value.operationId ?? null,
+    operationId: value.operationId || null,
     state: value.state as LoginState,
-    userCode: value.userCode ?? null,
-    verificationUrl: value.verificationUrl ?? null,
+    userCode: value.userCode || null,
+    verificationUrl: value.verificationUrl || null,
   };
 }
 
@@ -153,9 +293,17 @@ export function createProviderAccountsApi(input: ProviderAccountsInput): Provide
     }),
   };
 
+  if (can('user.provider.catalog', provider.catalog)) {
+    const readCatalog = provider.catalog;
+    api.catalog = (signal) => call('catalog', 'user.provider.catalog', async () => {
+      const parsed = toCatalog(await readCatalog({}, signal ? { signal } : undefined));
+      if (!parsed) throw invalid('catalog', 'user.provider.catalog', false);
+      return parsed;
+    });
+  }
   if (canLogin) {
-    api.importKey = ({ provider: name, secret, keepExisting }) => call('import-key', 'user.provider.login', async () => {
-      const result: unknown = await login({ provider: name, kind: 'api-key', secret, ...(keepExisting ? { new: true } : {}) });
+    api.importKey = ({ provider: name, secret, createOnly }) => call('import-key', 'user.provider.login', async () => {
+      const result: unknown = await login({ provider: name, kind: 'api-key', secret, ...(createOnly ? { new: true } : {}) });
       if (!isRecord(result) || typeof result.state !== 'string') throw invalid('import-key', 'user.provider.login', true);
     });
   }
@@ -189,6 +337,14 @@ export function createProviderAccountsApi(input: ProviderAccountsInput): Provide
       const target = credential.kind === 'account' ? { accountId: credential.id } : { keyId: credential.id };
       const result: unknown = await provider.logout({ provider: name, ...target });
       if (!isRecord(result) || result.state !== 'removed') throw invalid('remove', 'user.provider.logout', true);
+    });
+  }
+  if (can('user.provider.setEnabled', provider.setEnabled)) {
+    const writeEnabled = provider.setEnabled;
+    api.setEnabled = (target) => call('set-enabled', 'user.provider.setEnabled', async () => {
+      const payload = toSetEnabledPayload(target);
+      const result: unknown = await writeEnabled(payload);
+      if (!matchesSetEnabledResult(payload, result)) throw invalid('set-enabled', 'user.provider.setEnabled', true);
     });
   }
   return api;

@@ -139,6 +139,29 @@ describe('key secrecy', () => {
     expect(await within(dialog).findByText('请粘贴一把完整的 Key（不含空格或换行）。')).toBeInTheDocument();
     expect(api.importKey).not.toHaveBeenCalled();
   });
+
+  it('clears the key field when canceling the dialog or switching tabs', async () => {
+    const api: ProviderAccountsApi = {
+      list: vi.fn(async () => []),
+      importKey: vi.fn(async () => undefined),
+      beginLogin: vi.fn(async () => waiting),
+      loginStatus: vi.fn(async () => waiting),
+    };
+    renderWithNotifications(<Page api={api} />);
+    fireEvent.click(await screen.findByRole('button', { name: '添加' }));
+    const dialog = await screen.findByRole('dialog', { name: '添加 provider' });
+    const input = within(dialog).getByLabelText('Key') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: SECRET } });
+    fireEvent.click(within(dialog).getByRole('tab', { name: '订阅账号' }));
+    expect(input.value).toBe('');
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'API Key' }));
+    const inputAgain = within(dialog).getByLabelText('Key') as HTMLInputElement;
+    expect(inputAgain.value).toBe('');
+    fireEvent.change(inputAgain, { target: { value: SECRET } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    expect(inputAgain.value).toBe('');
+    expect(document.body.innerHTML).not.toContain(SECRET);
+  });
 });
 
 describe('callback address secrecy', () => {
@@ -171,5 +194,22 @@ describe('callback address secrecy', () => {
     expect(document.body.innerHTML).not.toContain('cb-hygiene-91e4');
     expect(storageText()).not.toContain('cb-hygiene-91e4');
     expect(consoleText()).not.toContain('cb-hygiene-91e4');
+  });
+
+  it('clears the callback field when canceling the login', async () => {
+    const api = loginApi(vi.fn(async () => ({ ...waiting, state: 'done' as const })));
+    renderWithNotifications(<Page api={api} />);
+    fireEvent.click(await screen.findByRole('button', { name: '添加' }));
+    const add = await screen.findByRole('dialog', { name: '添加 provider' });
+    fireEvent.click(within(add).getByRole('tab', { name: '订阅账号' }));
+    fireEvent.change(within(add).getByLabelText('Provider 名'), { target: { value: 'example' } });
+    fireEvent.click(within(add).getByRole('button', { name: '开始登录' }));
+    const dialog = await screen.findByRole('dialog', { name: '登录 example' });
+    fireEvent.click(await within(dialog).findByText('浏览器跳到 localhost 打不开？'));
+    const input = within(dialog).getByLabelText('回调地址') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: CALLBACK } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消登录' }));
+    expect(input.value).toBe('');
+    expect(document.body.innerHTML).not.toContain('cb-hygiene-91e4');
   });
 });

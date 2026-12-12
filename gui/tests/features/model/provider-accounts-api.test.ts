@@ -67,14 +67,16 @@ describe('provider accounts port parameters', () => {
     expect(provider.login).toHaveBeenCalledWith({ provider: 'example', kind: 'subscription' });
   });
 
-  it('sends an API key with new only when the existing key is kept', async () => {
+  it('omits new for append and sends new:true only for createOnly', async () => {
     const { client, provider } = stubClient();
     const api = createProviderAccountsApi({ client })!;
-    await api.importKey!({ provider: 'example', secret: 'k-1', keepExisting: false });
-    await api.importKey!({ provider: 'example', secret: 'k-2', keepExisting: true });
+    await api.importKey!({ provider: 'example', secret: 'k-1' });
+    await api.importKey!({ provider: 'example', secret: 'k-2', createOnly: false });
+    await api.importKey!({ provider: 'example', secret: 'k-3', createOnly: true });
     expect(provider.login.mock.calls).toEqual([
       [{ provider: 'example', kind: 'api-key', secret: 'k-1' }],
-      [{ provider: 'example', kind: 'api-key', secret: 'k-2', new: true }],
+      [{ provider: 'example', kind: 'api-key', secret: 'k-2' }],
+      [{ provider: 'example', kind: 'api-key', secret: 'k-3', new: true }],
     ]);
   });
 
