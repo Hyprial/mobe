@@ -184,7 +184,7 @@ revoke(target, device_id, *, operation_id) -> RevokeReceipt  # authority 侧：m
 
 ## 4. 与已放弃的 D3 的差异
 
-D3 保存在 `backup/org-d3-kp260`。它的专有提交是 `483289e193` 和 `8fffb0e51e`，约 1091 行，涉及 18 个文件。
+D3 原保存在 `backup/org-d3-kp260`；该分支已于 2026-12-12 删除；KP-372 由 #631 与 E2E-034 关闭。它的专有提交是 `483289e193` 和 `8fffb0e51e`，约 1091 行，涉及 18 个文件。
 
 | 方面 | D3 | 本设计 |
 | --- | --- | --- |
