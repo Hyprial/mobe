@@ -44,7 +44,9 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
     NodeKind,
     NodeRef,
     OrgFsError,
-    SpaceInfo)
+    SpaceInfo,
+    SpaceMember,
+)
 
 ORGFS_TEXT_MAX = 4 * 1024 * 1024
 _FACADE_EFFECT_CAPACITY = 32
@@ -133,6 +135,7 @@ class _LoadSpace:
 class _RemoveMember:
     space_id: str
     user: str
+    expected: SpaceMember | None
 
 
 @dataclass(frozen=True, slots=True)

@@ -74,11 +74,19 @@ function region(png, viewport, [x, y, width, height]) {
   return { whiteRows: longest / sy, light, dark, varied, count };
 }
 
+export function viewportImage(png, {viewport: [width, height], chromeHeight}) {
+  if (!(width > 0 && height > 0 && chromeHeight > 0)) return png;
+  const scale = png.width / width;
+  const rows = Math.round(height * scale);
+  if (rows >= png.height || png.height !== Math.round((height + chromeHeight) * scale)) return png;
+  return {width: png.width, height: rows, data: png.data.subarray(0, rows * png.width * 4)};
+}
+
 export function checkPixels(png, scan) {
   const failures = [];
   const [width, height] = scan.viewport;
   if (!width || !height || png.width < 300 || png.height < 300 ||
-      Math.min(...[height, height + (scan.chromeHeight || 0)].map(h => Math.abs(png.height - h * png.width / width))) > 3) return ['wrong-image-size'];
+      Math.abs(png.height - height * png.width / width) > 3) return ['wrong-image-size'];
   const all = region(png, scan.viewport, [0, 0, width, height]);
   if (all.varied < 0.0006 * all.count) failures.push('blank-window');
   if (scan.button) {
