@@ -787,6 +787,9 @@ class Bench:
 
         return [call["name"] for call in self.calls()]
 
+    def notary_calls(self) -> list[str]:
+        return [name for name in self.names() if name.startswith("notarytool")]
+
     def of(self, name: str) -> list[dict]:
         """The recorded calls named ``name``."""
 

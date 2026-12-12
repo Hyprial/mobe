@@ -58,7 +58,7 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
 def _assert_refused(bench: Bench, code: int, needle: str) -> None:
     assert code == 2
     assert "codesign-sign" not in bench.names()
-    assert not any(name.startswith("notarytool") for name in bench.names())
+    assert bench.notary_calls() == []
     assert not bench.out.exists() and not bench.unfinished.exists()
     evidence = bench.evidence_json()
     assert evidence["verdict"] == "REFUSED"
