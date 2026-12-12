@@ -341,6 +341,16 @@ class _ForwardingOpsMixin:
         value = counters.get("map_peer_remap", 0)
         return {"map_peer_remap": value if isinstance(value, int) else 0}
 
+    def _require_tailnet_service(self):
+        existing = getattr(self, "_tailnet_service", None)
+        if existing is not None:
+            return existing
+        from mobe.core.app.composition.tailnet import build_tailnet_service
+
+        service = build_tailnet_service(self)
+        self._tailnet_service = service
+        return service
+
     def _forwarding_status_json(self) -> dict[str, object]:
         """The forwarding half's verdict for status/ps -- never silently absent.
 
@@ -383,16 +393,20 @@ class _ForwardingOpsMixin:
             }
             if self._forwarding_unavailable is not None:
                 off["unavailable"] = self._forwarding_unavailable
-            from mobe.core.edge.services.forwarding.membership.projection import readiness_for_app
-            off['readiness'] = readiness_for_app(self)
+            off["readiness"] = self._require_tailnet_service().readiness(
+                zenoh_active=getattr(self, "_transport", None) is not None,
+                orgfs_active=getattr(getattr(self, "_orgfs_runtime", None), "_session", None) is not None,
+            )
             off["exposures"] = exposures
             off["connectionTelemetry"] = {
                 "state": "unavailable",
                 "reason": "capability-absent",
             }
             return off
-        from mobe.core.edge.services.forwarding.membership.projection import readiness_for_app
-        status['readiness'] = readiness_for_app(self)
+        status["readiness"] = self._require_tailnet_service().readiness(
+            zenoh_active=getattr(self, "_transport", None) is not None,
+            orgfs_active=getattr(getattr(self, "_orgfs_runtime", None), "_session", None) is not None,
+        )
         status["policy"] = policy
         status["counters"] = self._forwarding_diagnostic_counters()
         effective = self._forwarding_effective
@@ -618,7 +632,7 @@ class _ForwardingOpsMixin:
     def _membership_redemption_projection(self) -> dict[str, object] | None:
         """The degraded-redemption record for the ``ps`` daemon block."""
 
-        from mobe.core.edge.services.forwarding.membership.migration import (
+        from mobe.core.edge.services.tailnet import (
             read_degraded_redemption,
         )
 

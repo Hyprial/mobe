@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 481,
+  "primedModuleCount": 484,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -542,6 +542,9 @@
     "mobe.core.runtime.ports.platform.transport.types",
     "mobe.core.runtime.ports.platform.values",
     "mobe.core.runtime.ports.storage",
+    "mobe.core.runtime.ports.tailnet",
+    "mobe.core.runtime.ports.tailnet.ports",
+    "mobe.core.runtime.ports.tailnet.types",
     "mobe.core.runtime.ports.user_delivery",
     "mobe.daemon",
     "mobe.daemon.interface",

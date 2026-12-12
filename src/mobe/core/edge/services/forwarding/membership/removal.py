@@ -22,8 +22,9 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+from mobe.core.runtime.ports import Binding, RootSpace
 from mobe.kernel import fsync_directory, ipc_errors, lock_exclusive, unlock
-from .impl import MembershipTarget, resolve, revoke
+from .impl import revoke
 from .settings import durable_json_write as atomic_json_write
 from ..policy import ForwardingSidecarError
 
@@ -61,7 +62,7 @@ class RemovalJournal:
                can_replay_upper: Callable[[], bool] | None = None,
                member_seat: Callable[[], dict] | None = None,
                project_devices: Callable[[dict], None] | None = None,
-               target: MembershipTarget | None = None,
+               target: Binding | None = None,
                document_confirmed: bool = False) -> dict:
         if confirmed and not document_confirmed and (
             not isinstance(operation_id, str) or not operation_id
@@ -260,7 +261,7 @@ class RemovalJournal:
 
     def _remove(self, path, tailnet_id, owner, confirmed, upper, only_device, reason,
                 operation_id, device_ids, can_replay_upper, member_seat, project_devices,
-                *, target: MembershipTarget | None = None, document_confirmed: bool = False):
+                *, target: Binding | None = None, document_confirmed: bool = False):
         try:
             operation = json.loads(path.read_text())
         except FileNotFoundError:
@@ -395,7 +396,9 @@ class RemovalJournal:
         if operation['phase'] != 'tailnet-pending':
             return operation
         pending_targets = operation.get('pendingDeviceIds', operation['deviceIds'])
-        resolved_target = target if target is not None else resolve(space_id=operation['tailnetId'], kind='root')
+        from mobe.core.edge.services.tailnet import bind
+
+        resolved_target = target if target is not None else bind(RootSpace(operation['tailnetId']))
         try:
             receipt = revoke(
                 resolved_target,
@@ -441,7 +444,7 @@ class ForwardingOrgLeaveMixin:
 
     @staticmethod
     def org_leave_clear_redemption(home, tailnet_id: str) -> None:
-        from .migration import clear_degraded_redemption, receipt_path
+        from mobe.core.edge.services.tailnet import clear_degraded_redemption, receipt_path
 
         path = receipt_path(home, tailnet_id)
         if path.exists():

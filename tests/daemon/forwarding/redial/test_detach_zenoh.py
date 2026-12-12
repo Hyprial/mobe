@@ -46,7 +46,9 @@ from mobe.core.domain.messaging.inbox.tracking.fetch_receipts import FetchReceip
 from mobe.core.edge.adapters.transport.transport import KeySpace, LivelinessDirectory
 from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
-from mobe.core.edge.services.forwarding.membership import detach, resolve
+from mobe.core.edge.services.forwarding.membership import detach
+from mobe.core.edge.services.tailnet import bind
+from mobe.core.runtime.ports import RootSpace
 from mobe.core.edge.services.forwarding.slots import bind_peer_slot, slot_store_for_app
 from mobe.core.app.lifecycle.duplicate_watch import DuplicateInstanceWatch
 from mobe.identity import DeviceRecord, write_device_record
@@ -403,7 +405,7 @@ def test_explicit_detach_slot_mode_closes_old_stream_preserves_unrelated_routes_
 
         old_session = transport._session
         old_zid = str(old_session.zid())
-        target = resolve("group-leaving", space_id="tn-leaving")
+        target = bind(RootSpace(space_id="tn-leaving"))
         receipt = detach(
             target,
             operation_id="op-detach-partial",
@@ -490,7 +492,7 @@ def test_explicit_detach_slot_mode_last_tailnet_clears_mappings_closes_old_strea
 
         old_session = transport._session
         old_zid = str(old_session.zid())
-        target = resolve("group-only", space_id="tn-only")
+        target = bind(RootSpace(space_id="tn-only"))
         receipt = detach(
             target,
             operation_id="op-detach-last-slot",
@@ -620,7 +622,7 @@ def test_explicit_detach_closes_live_zenoh_session_when_no_transport_endpoints_r
 
         old_session = transport._session
         old_zid = str(old_session.zid())
-        target = resolve("group-only", space_id="tn-only")
+        target = bind(RootSpace(space_id="tn-only"))
         receipt = detach(
             target,
             operation_id="op-detach-empty",
@@ -739,7 +741,7 @@ def test_detach_serializes_with_forwarding_cadence_so_tick_between_rebuild_and_f
                 time.sleep(0.25)
             return raw_rpc(op, params, timeout=timeout)
 
-        target = resolve("group-leave", space_id="tn-leave")
+        target = bind(RootSpace(space_id="tn-leave"))
 
         def run_detach():
             return detach(
