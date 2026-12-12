@@ -155,10 +155,14 @@ def _unknown_method(method: str) -> DaemonRequestError:
 
 
 def _is_served(name: str) -> bool:
+    """Classify bootstrap refusals for account-scoped daemon methods.
+
+    The bootstrap wire host owns shutdown and its post-reply teardown.
+    """
     from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
     from mobe.core.edge.api.request_catalog.migration import ROUTER_ONLY_METHODS
 
-    return name in METHOD_REGISTRY or name in ROUTER_ONLY_METHODS
+    return name != "shutdown" and (name in METHOD_REGISTRY or name in ROUTER_ONLY_METHODS)
 
 
 def _wire_ping(dispatcher: BootstrapDispatcher) -> Mapping[str, Any]:
