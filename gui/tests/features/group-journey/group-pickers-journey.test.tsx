@@ -241,6 +241,7 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
     expect(screen.getAllByText(/Alice 的 Agent · 设备 mac-mini/).length).toBeGreaterThanOrEqual(2);
 
     const search = screen.getByRole('searchbox', { name: '搜索成员' });
+    expect(search.closest('.ui-field')).not.toBeNull();
     fireEvent.change(search, { target: { value: '小周' } });
     expect(screen.queryByRole('switch', { name: 'Research · Agent' })).toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: '小周' }));
@@ -470,6 +471,7 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
     expect(screen.queryByRole('switch', { name: 'Research' })).toBeNull();
 
     const search = screen.getByRole('searchbox', { name: '搜索成员' });
+    expect(search.closest('.ui-field')).not.toBeNull();
     const selectedRegion = screen.getByLabelText('已选成员');
     fireEvent.change(search, { target: { value: '小周' } });
     fireEvent.click(screen.getByRole('switch', { name: '小周' }));

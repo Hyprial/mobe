@@ -9,8 +9,9 @@
  */
 import './panels.css';
 import { useId } from 'react';
+import { MemberSelection } from '../members/MemberSelection';
 import { Avatar } from '../../../../components/avatar';
-import { Button, Chip, EmptyState, ErrorState, Field, ListRow, LoadingState, Switch } from '../../../../components/primitives';
+import { Button, EmptyState, ErrorState, Field, ListRow, LoadingState, Switch } from '../../../../components/primitives';
 import { ObjectOrgPill, ObjectPanelFrame } from '../../../../components/shell';
 import { GROUP_TITLE_MAX_LENGTH } from '../new/new-view-model';
 import type { GroupPanelActions, GroupPanelModel } from './group-panel-model';
@@ -18,7 +19,6 @@ import type { GroupPanelActions, GroupPanelModel } from './group-panel-model';
 interface Props { readonly model: GroupPanelModel; readonly actions: GroupPanelActions }
 
 function AddMembers({ model, actions }: Props) {
-  const searchId = useId();
   const { add } = model;
   const locked = add.busy || add.failed !== null;
   if (add.status === 'loading') return <LoadingState title="正在读取成员" />;
@@ -26,34 +26,8 @@ function AddMembers({ model, actions }: Props) {
     retryable={Boolean(actions.onRetryCandidates)} onRetry={actions.onRetryCandidates} />;
   if (add.candidates.length === 0) return <EmptyState title="所有成员都已在群里" />;
   return <>
-    {actions.onSearchCandidates ? (
-      <div className="chat-panel__search">
-        <label className="chat-panel__search-label" htmlFor={searchId}>搜索成员</label>
-        <input
-          id={searchId}
-          className="ui-input chat-panel__search-input"
-          type="search"
-          value={add.searchQuery}
-          disabled={add.busy}
-          placeholder="按名称、属主或设备搜索"
-          onChange={event => actions.onSearchCandidates?.(event.target.value)}
-        />
-      </div>
-    ) : null}
-    <div className="chat-panel__selected" role="region" aria-label="已选成员">
-      <span className="chat-panel__selected-count" role="status">已选 {add.selectedItems.length} 位</span>
-      {add.selectedItems.length > 0 ? (
-        <div className="chat-panel__chips">
-          {add.selectedItems.map(item => (
-            <Chip
-              key={item.id}
-              label={item.label}
-              onRemove={locked ? undefined : () => actions.onToggle(item.id, false)}
-            />
-          ))}
-        </div>
-      ) : null}
-    </div>
+    <MemberSelection query={add.searchQuery} locked={locked}
+      selected={add.selectedItems} onSearch={actions.onSearchCandidates} onToggle={actions.onToggle} />
     {add.visibleCandidates.length === 0 ? (
       <EmptyState
         title="没有匹配的成员"

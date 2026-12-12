@@ -10,8 +10,9 @@
  *   explicit cancel, and in-place rejection detail (including cross-owner refusal).
  */
 import { useId, type FormEvent } from 'react';
+import { MemberSelection } from '../members/MemberSelection';
 import { Avatar } from '../../../../components/avatar';
-import { Button, Chip, EmptyState, ErrorState, LoadingState, Notice, Switch } from '../../../../components/primitives';
+import { Button, EmptyState, ErrorState, LoadingState, Notice, Switch } from '../../../../components/primitives';
 import { ShellPage } from '../../../../components/shell';
 import {
   GROUP_TITLE_MAX_LENGTH,
@@ -27,7 +28,6 @@ export interface GroupNewViewProps {
 
 export function GroupNewView({ model, actions }: GroupNewViewProps) {
   const nameId = useId();
-  const searchId = useId();
   const locked = model.busy || model.unknown !== null;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>): void {
@@ -104,34 +104,9 @@ export function GroupNewView({ model, actions }: GroupNewViewProps) {
               ) : null}
               <fieldset className="group-new__members" aria-label="选择群成员">
                 <legend className="group-new__section-title">成员</legend>
-                {model.candidates.length > 0 && actions.onSearch ? (
-                  <div className="group-new__search">
-                    <label className="group-new__search-label" htmlFor={searchId}>搜索成员</label>
-                    <input
-                      id={searchId}
-                      className="ui-input group-new__search-input"
-                      type="search"
-                      value={model.searchQuery}
-                      disabled={locked}
-                      placeholder="按名称、属主或设备搜索"
-                      onChange={(event) => actions.onSearch?.(event.target.value)}
-                    />
-                  </div>
-                ) : null}
-                <div className="group-new__selected" role="region" aria-label="已选成员">
-                  <span className="group-new__selected-count" role="status">已选 {model.selectedItems.length} 位</span>
-                  {model.selectedItems.length > 0 ? (
-                    <div className="group-new__chips">
-                      {model.selectedItems.map((item) => (
-                        <Chip
-                          key={item.id}
-                          label={item.name}
-                          onRemove={locked ? undefined : () => actions.onToggle(item.id, false)}
-                        />
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
+                <MemberSelection query={model.searchQuery} locked={locked}
+                  selected={model.selectedItems.map(({ id, name }) => ({ id, label: name }))}
+                  onSearch={model.candidates.length ? actions.onSearch : undefined} onToggle={actions.onToggle} />
                 {model.candidates.length === 0 ? (
                   <div className="group-new__card">
                     <EmptyState title="还没有可加入的成员" />
