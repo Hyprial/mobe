@@ -29,6 +29,11 @@ def _updates():
     return updates
 
 
+def clear_update_environment(environment: dict[str, str]) -> None:
+    """Keep installer routing out of a new daemon process."""
+    _updates().clear_update_environment(environment)
+
+
 def _pending_restart_path() -> Path:
     services = get_services()
     return services._state_dir() / _updates().pending.PENDING_RESTART_FILE
