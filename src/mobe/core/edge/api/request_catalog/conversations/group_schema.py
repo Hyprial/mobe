@@ -30,16 +30,30 @@ Decision notes (slice B1): a group ``conversations.history`` result carries
 ``memberNames`` (``GROUP_HISTORY_PROPERTIES``), mapping every member id that
 has joined the group (including former members) to its display name; 1:1
 history results omit it.
+
+Decision notes (feed/recap slice 4a, #746, 2026-12-13): ``CONVERSATION_ID``,
+``TAG`` and ``TAGS`` live here as shared primitives for conversation blocks,
+posts and feed declarations.
 """
 
 from __future__ import annotations
 
 GROUP_ID_PATTERN = r"^g\.[a-z2-7]{26}$"
+DOCUMENT_ID_PATTERN = r"^[cg]\.[a-z2-7]{26}$"
 KIND_DIRECT = "direct"
 KIND_GROUP = "group"
 
 _STRING = {"type": "string", "minLength": 1}
 _MS = {"type": "integer", "minimum": 0}
+
+CONVERSATION_ID = {
+    "type": "string",
+    "pattern": DOCUMENT_ID_PATTERN,
+    "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+}
+
+TAG = {"type": "string", "minLength": 1, "maxLength": 32, "pattern": r"^[^#\s]+$"}
+TAGS = {"type": "array", "items": TAG, "maxItems": 8}
 
 GROUP_ID = {
     "type": "string",
@@ -114,9 +128,6 @@ GROUP_HEAD = {
     "additionalProperties": False,
 }
 
-#: A ``c.`` cell id or a ``g.`` group id: what ``conversations.history`` reads.
-DOCUMENT_ID_PATTERN = r"^[cg]\.[a-z2-7]{26}$"
-
 #: The properties only a group history entry carries (slice GC3).
 GROUP_ENTRY_PROPERTIES = {
     "replyTo": {
@@ -162,6 +173,7 @@ GROUP_HISTORY_PROPERTIES = {
 }
 
 __all__ = [
+    "CONVERSATION_ID",
     "DOCUMENT_ID_PATTERN",
     "GROUP_ENTRY_PROPERTIES",
     "GROUP_HEAD",
@@ -175,4 +187,6 @@ __all__ = [
     "KIND_GROUP",
     "MEMBER",
     "MEMBERS",
+    "TAG",
+    "TAGS",
 ]

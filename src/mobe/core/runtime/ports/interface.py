@@ -133,6 +133,7 @@ from .storage import (
     SpaceAdmissionSnapshot,
     SpaceMember,
     SpaceMembersSnapshot,
+    StorageError,
     SpaceProtectedDocument,
     SpaceProtectedSection,
 )
@@ -253,6 +254,7 @@ __all__ = [
     "OwnerFileSnapshot",
     "SpaceMember",
     "SpaceMembersSnapshot",
+    "StorageError",
     "SpaceProtectedDocument",
     "SpaceProtectedSection",
     "AllLocal",

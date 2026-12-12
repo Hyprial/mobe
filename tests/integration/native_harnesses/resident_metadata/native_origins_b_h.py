@@ -12,6 +12,8 @@ key in two parts.
 """
 NATIVE_ORIGINS_PART = {
     "core/edge/adapters/storage/replicated_spaces/document/blocks.py": ("resident", ("new-module: CRDT file block storage",)),
+    "core/domain/messaging/conversations/record/blocks/__init__.py": ("resident", ("new-module: conversation block document writes and reads",)),
+    "core/domain/messaging/conversations/record/kinds.py": ("resident", ("new-module: conversation block attributes",)),
     'daemon/impl/composition/agent_pins/__init__.py': ('resident', ('src/mobe/daemon/composition.py',)),
     'daemon/impl/composition/agent_pins/facade.py': ('resident', ('src/mobe/daemon/composition.py',)),
     "core/domain/cells/kinds/user/impl/journal.py": ("resident", ("new-module: User Cell admission, fencing and receipts",)),

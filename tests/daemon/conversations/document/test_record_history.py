@@ -122,14 +122,16 @@ def test_unrecorded_rows_of_each_kind_are_merged_from_the_queue(golden_daemon, m
     assert [entry["messageClass"] for entry in page["entries"]] == ["interaction"] * 4
 
 
-def _write_foreign_segment(booted: RecordDaemon, cell: str, entries: list[RecordEntry]) -> None:
-    store = SegmentStore(
-        fs=lambda: booted.fs, space_for=lambda _authority: booted.space(), writer="node-2"
-    )
+def _write_foreign_file(booted: RecordDaemon, cell: str, entries: list[RecordEntry]) -> None:
+    from mobe.core.app.composition.cells.spaces import OWNER_HOME_KIND, OWNER_HOME_NAME
+
+    other = booted.fs.create_space(OWNER_HOME_NAME)
+    booted.fs.update_space_meta(other.space_id, {"kind": OWNER_HOME_KIND})
+    store = SegmentStore(fs=lambda: booted.fs, space_for=lambda _authority: other.space_id, writer="node-2")
     store.append("user:op", cell, entries, 0)
 
 
-def test_two_writer_segments_interleave_by_time(golden_daemon, monkeypatch) -> None:
+def test_two_home_files_interleave_by_time(golden_daemon, monkeypatch) -> None:
     booted = record_daemon(golden_daemon, monkeypatch)
     sent = _three_recorded(booted)
     cell = cell_of(ALPHA, BETA, CONV)
@@ -155,7 +157,7 @@ def test_two_writer_segments_interleave_by_time(golden_daemon, monkeypatch) -> N
         foreign[0], key=f"inbox:9100:{template.payload_sha256}", message_id=first["messageId"],
         created_at_ms=int(first["createdAtMs"]), body=b'{"message": "other copy"}',
     )
-    _write_foreign_segment(booted, cell, [*foreign, duplicate])
+    _write_foreign_file(booted, cell, [*foreign, duplicate])
     booted.forget(*sent)
     merged = booted.history(ALPHA, cell)
     assert ids(merged) == [sent[0], "remote-0", sent[1], "remote-1", sent[2]]

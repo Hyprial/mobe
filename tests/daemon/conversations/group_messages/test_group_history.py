@@ -33,7 +33,7 @@ def _other_writer(booted, group: str, entry_id: str, text: str, at: int) -> None
     """An entry written by this owner's other machine (another writer)."""
 
     own = group_log(booted.app)
-    log = GroupLog(placement=own._placement, writer="node-2")
+    log = GroupLog(placement=own._placement)
     assert isinstance(own._placement, OwnerHomeGroupPlacement)
     body = text.encode()
     log.append(group, [GroupEntry(
