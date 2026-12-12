@@ -14,9 +14,9 @@ func TestServiceCommandsClosedSchema(t *testing.T) {
 		line string
 		op   string
 	}{
-		{`{"v":7,"op":"map-service","requestId":"req-map","name":"api","deviceId":"sub2api","address":"tcPlaceholderAddressNotASecret","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":8080,"recordGeneration":7,"localPort":0}`, "map-service"},
-		{`{"v":7,"op":"unmap-service","requestId":"req-unmap","name":"api"}`, "unmap-service"},
-		{`{"v":7,"op":"service-status","requestId":"req-status"}`, "service-status"},
+		{vFrame(`"op":"map-service","requestId":"req-map","name":"api","deviceId":"sub2api","address":"tcPlaceholderAddressNotASecret","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":8080,"recordGeneration":7,"localPort":0`), "map-service"},
+		{vFrame(`"op":"unmap-service","requestId":"req-unmap","name":"api"`), "unmap-service"},
+		{vFrame(`"op":"service-status","requestId":"req-status"`), "service-status"},
 	}
 	for _, tc := range valid {
 		command, err := ParseCommand([]byte(tc.line))
@@ -29,12 +29,12 @@ func TestServiceCommandsClosedSchema(t *testing.T) {
 	}
 
 	invalid := []string{
-		`{"v":7,"op":"map-service","requestId":"req","name":"api","deviceId":"sub2api","address":"tcX","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":8080,"recordGeneration":1,"localPort":80}`,
-		`{"v":7,"op":"map-service","requestId":"req","name":"API","deviceId":"sub2api","address":"tcX","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":8080,"recordGeneration":1,"localPort":18080}`,
-		`{"v":7,"op":"map-service","requestId":"req","name":"api","deviceId":"sub2api","address":"tcX","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":true,"recordGeneration":1,"localPort":18080}`,
-		`{"v":7,"op":"map-service","requestId":"req","name":"api","deviceId":"sub2api","address":"tcX","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":8080,"recordGeneration":0,"localPort":18080}`,
-		`{"v":7,"op":"unmap-service","requestId":"","name":"api"}`,
-		`{"v":7,"op":"service-status","requestId":"req","extra":1}`,
+		vFrame(`"op":"map-service","requestId":"req","name":"api","deviceId":"sub2api","address":"tcX","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":8080,"recordGeneration":1,"localPort":80`),
+		vFrame(`"op":"map-service","requestId":"req","name":"API","deviceId":"sub2api","address":"tcX","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":8080,"recordGeneration":1,"localPort":18080`),
+		vFrame(`"op":"map-service","requestId":"req","name":"api","deviceId":"sub2api","address":"tcX","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":true,"recordGeneration":1,"localPort":18080`),
+		vFrame(`"op":"map-service","requestId":"req","name":"api","deviceId":"sub2api","address":"tcX","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":8080,"recordGeneration":0,"localPort":18080`),
+		vFrame(`"op":"unmap-service","requestId":"","name":"api"`),
+		vFrame(`"op":"service-status","requestId":"req","extra":1`),
 	}
 	for _, line := range invalid {
 		if _, err := ParseCommand([]byte(line)); err == nil || !IsProtocolError(err) {
@@ -81,15 +81,15 @@ func TestServiceEventsRoundTripAndRequiredNulls(t *testing.T) {
 }
 
 func TestServiceEventRejectsMalformedMapping(t *testing.T) {
-	base := `{"v":7,"event":"service-mapped","requestId":"req","service":{"name":"api","deviceId":"sub2api","remotePort":8080,"recordGeneration":1,"localPort":18080,"activeConnections":0,"path":"unknown","pathDetail":null,"observedAtMs":null,"lastDialState":"unknown","lastDialMs":null,"lastError":null,"lastErrorAtMs":null}}`
+	base := vFrame(`"event":"service-mapped","requestId":"req","service":{"name":"api","deviceId":"sub2api","remotePort":8080,"recordGeneration":1,"localPort":18080,"activeConnections":0,"path":"unknown","pathDetail":null,"observedAtMs":null,"lastDialState":"unknown","lastDialMs":null,"lastError":null,"lastErrorAtMs":null}`)
 	if _, err := ParseEvent([]byte(base)); err != nil {
 		t.Fatalf("valid mapping rejected: %v", err)
 	}
 	invalid := []string{
-		`{"v":7,"event":"service-mapped","requestId":"req","service":{"name":"api","deviceId":"sub2api","remotePort":8080,"recordGeneration":1,"localPort":80,"activeConnections":0,"path":"unknown","pathDetail":null,"observedAtMs":null,"lastDialState":"unknown","lastDialMs":null,"lastError":null,"lastErrorAtMs":null}}`,
-		`{"v":7,"event":"service-status","requestId":"req","services":null}`,
-		`{"v":7,"event":"service-failed","requestId":"req","op":"map-service","name":"api","code":"SECRET_CODE","message":"nope"}`,
-		`{"v":7,"event":"service-failed","requestId":"req","op":"map-service","name":"api","code":"INTERNAL","message":"dial tcSecretAddressMaterial123456789 failed"}`,
+		vFrame(`"event":"service-mapped","requestId":"req","service":{"name":"api","deviceId":"sub2api","remotePort":8080,"recordGeneration":1,"localPort":80,"activeConnections":0,"path":"unknown","pathDetail":null,"observedAtMs":null,"lastDialState":"unknown","lastDialMs":null,"lastError":null,"lastErrorAtMs":null}`),
+		vFrame(`"event":"service-status","requestId":"req","services":null`),
+		vFrame(`"event":"service-failed","requestId":"req","op":"map-service","name":"api","code":"SECRET_CODE","message":"nope"`),
+		vFrame(`"event":"service-failed","requestId":"req","op":"map-service","name":"api","code":"INTERNAL","message":"dial tcSecretAddressMaterial123456789 failed"`),
 	}
 	for _, line := range invalid {
 		if _, err := ParseEvent([]byte(line)); err == nil {
@@ -109,26 +109,26 @@ func TestMobileExposeProtocolContract(t *testing.T) {
 	sockJSON, _ := json.Marshal(sockStr)
 	wideJSON, _ := json.Marshal("unix:" + filepath.Join(wideDir, "mobile.sock"))
 
-	cmd, err := ParseCommand([]byte(`{"v":7,"op":"mobile-expose","requestId":"m1","port":7449,"target":` + string(sockJSON) + `}`))
+	cmd, err := ParseCommand([]byte(vFrame(`"op":"mobile-expose","requestId":"m1","port":7449,"target":` + string(sockJSON))))
 	if err != nil || cmd.Op != "mobile-expose" || cmd.RequestID != "m1" || cmd.Port != 7449 || cmd.Target != sockStr {
 		t.Fatalf("mobile-expose parse = %+v, %v", cmd, err)
 	}
-	cmd, err = ParseCommand([]byte(`{"v":7,"op":"mobile-unexpose","requestId":"m2","port":7449}`))
+	cmd, err = ParseCommand([]byte(vFrame(`"op":"mobile-unexpose","requestId":"m2","port":7449`)))
 	if err != nil || cmd.Op != "mobile-unexpose" || cmd.RequestID != "m2" || cmd.Port != 7449 {
 		t.Fatalf("mobile-unexpose parse = %+v, %v", cmd, err)
 	}
 	for _, line := range []string{
-		`{"v":7,"op":"mobile-expose","port":7449,"target":` + string(sockJSON) + `}`,
-		`{"v":7,"op":"mobile-expose","requestId":"","port":7449,"target":` + string(sockJSON) + `}`,
-		`{"v":7,"op":"mobile-expose","requestId":"r","port":1023,"target":` + string(sockJSON) + `}`,
-		`{"v":7,"op":"mobile-expose","requestId":"r","port":65536,"target":` + string(sockJSON) + `}`,
-		`{"v":7,"op":"mobile-expose","requestId":"r","port":7449,"target":"tcp:127.0.0.1:8080"}`,
-		`{"v":7,"op":"mobile-expose","requestId":"r","port":7449,"target":"unix:relative.sock"}`,
-		`{"v":7,"op":"mobile-expose","requestId":"r","port":7449,"target":` + string(wideJSON) + `}`,
-		`{"v":7,"op":"mobile-expose","requestId":"r","port":7449,"target":` + string(sockJSON) + `,"extra":1}`,
-		`{"v":7,"op":"mobile-unexpose","port":7449}`,
-		`{"v":7,"op":"mobile-unexpose","requestId":"r","port":80}`,
-		`{"v":7,"op":"mobile-unexpose","requestId":"r","port":7449,"extra":1}`,
+		vFrame(`"op":"mobile-expose","port":7449,"target":` + string(sockJSON)),
+		vFrame(`"op":"mobile-expose","requestId":"","port":7449,"target":` + string(sockJSON)),
+		vFrame(`"op":"mobile-expose","requestId":"r","port":1023,"target":` + string(sockJSON)),
+		vFrame(`"op":"mobile-expose","requestId":"r","port":65536,"target":` + string(sockJSON)),
+		vFrame(`"op":"mobile-expose","requestId":"r","port":7449,"target":"tcp:127.0.0.1:8080"`),
+		vFrame(`"op":"mobile-expose","requestId":"r","port":7449,"target":"unix:relative.sock"`),
+		vFrame(`"op":"mobile-expose","requestId":"r","port":7449,"target":` + string(wideJSON)),
+		vFrame(`"op":"mobile-expose","requestId":"r","port":7449,"target":` + string(sockJSON) + `,"extra":1`),
+		vFrame(`"op":"mobile-unexpose","port":7449`),
+		vFrame(`"op":"mobile-unexpose","requestId":"r","port":80`),
+		vFrame(`"op":"mobile-unexpose","requestId":"r","port":7449,"extra":1`),
 	} {
 		if _, err := ParseCommand([]byte(line)); err == nil || !IsProtocolError(err) {
 			t.Fatalf("accepted invalid mobile command %s: %v", line, err)
@@ -147,12 +147,12 @@ func TestMobileExposeProtocolContract(t *testing.T) {
 		t.Fatalf("ParseEvent(mobile-unexposed) = %+v, %v", p2, err)
 	}
 	for _, line := range []string{
-		`{"v":7,"event":"mobile-exposed","port":7449,"target":"unix:/run/mobe/mobile.sock","proxyProtocol":"v2"}`,
-		`{"v":7,"event":"mobile-exposed","requestId":"r","port":7449,"target":"tcp:127.0.0.1:8080","proxyProtocol":"v2"}`,
-		`{"v":7,"event":"mobile-exposed","requestId":"r","port":7449,"target":"unix:/run/mobe/mobile.sock","proxyProtocol":""}`,
-		`{"v":7,"event":"mobile-exposed","requestId":"r","port":7449,"target":"unix:/run/mobe/mobile.sock","proxyProtocol":"v2","admission":"any"}`,
-		`{"v":7,"event":"mobile-unexposed","port":7449}`,
-		`{"v":7,"event":"mobile-unexposed","requestId":"r","port":80}`,
+		vFrame(`"event":"mobile-exposed","port":7449,"target":"unix:/run/mobe/mobile.sock","proxyProtocol":"v2"`),
+		vFrame(`"event":"mobile-exposed","requestId":"r","port":7449,"target":"tcp:127.0.0.1:8080","proxyProtocol":"v2"`),
+		vFrame(`"event":"mobile-exposed","requestId":"r","port":7449,"target":"unix:/run/mobe/mobile.sock","proxyProtocol":""`),
+		vFrame(`"event":"mobile-exposed","requestId":"r","port":7449,"target":"unix:/run/mobe/mobile.sock","proxyProtocol":"v2","admission":"any"`),
+		vFrame(`"event":"mobile-unexposed","port":7449`),
+		vFrame(`"event":"mobile-unexposed","requestId":"r","port":80`),
 	} {
 		if _, err := ParseEvent([]byte(line)); err == nil {
 			t.Fatalf("accepted invalid mobile event: %s", line)
@@ -196,7 +196,7 @@ func TestServiceDeviceIDCrossLanguageSamples(t *testing.T) {
 		if err != nil {
 			t.Fatalf("marshal %s: %v", sample.Label, err)
 		}
-		cmdLine := `{"v":7,"op":"map-service","requestId":"req-map","name":"api","deviceId":` + string(idJSON) + `,"address":"tcPlaceholderAddressNotASecret","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":8080,"recordGeneration":7,"localPort":0}`
+		cmdLine := vFrame(`"op":"map-service","requestId":"req-map","name":"api","deviceId":` + string(idJSON) + `,"address":"tcPlaceholderAddressNotASecret","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":8080,"recordGeneration":7,"localPort":0`)
 		cmd, cmdErr := ParseCommand([]byte(cmdLine))
 		if sample.Valid {
 			if cmdErr != nil {
@@ -208,7 +208,7 @@ func TestServiceDeviceIDCrossLanguageSamples(t *testing.T) {
 			t.Errorf("map-service accepted invalid deviceId %s (%q): %v", sample.Label, sample.ID, cmdErr)
 		}
 
-		eventLine := `{"v":7,"event":"service-mapped","requestId":"req-map","service":{"name":"api","deviceId":` + string(idJSON) + `,"remotePort":8080,"recordGeneration":1,"localPort":18080,"activeConnections":0,"path":"unknown","pathDetail":null,"observedAtMs":null,"lastDialState":"unknown","lastDialMs":null,"lastError":null,"lastErrorAtMs":null}}`
+		eventLine := vFrame(`"event":"service-mapped","requestId":"req-map","service":{"name":"api","deviceId":` + string(idJSON) + `,"remotePort":8080,"recordGeneration":1,"localPort":18080,"activeConnections":0,"path":"unknown","pathDetail":null,"observedAtMs":null,"lastDialState":"unknown","lastDialMs":null,"lastError":null,"lastErrorAtMs":null}`)
 		ev, evErr := ParseEvent([]byte(eventLine))
 		if sample.Valid {
 			if evErr != nil {
@@ -224,11 +224,11 @@ func TestServiceDeviceIDCrossLanguageSamples(t *testing.T) {
 	minted := `"d.0123456789abcdef0123456789abcdef"`
 	for _, badName := range []string{"svc.dot", "API", "svc:colon", ".svc", ""} {
 		nameJSON, _ := json.Marshal(badName)
-		cmdLine := `{"v":7,"op":"map-service","requestId":"req-map","name":` + string(nameJSON) + `,"deviceId":` + minted + `,"address":"tcPlaceholderAddressNotASecret","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":8080,"recordGeneration":7,"localPort":0}`
+		cmdLine := vFrame(`"op":"map-service","requestId":"req-map","name":` + string(nameJSON) + `,"deviceId":` + minted + `,"address":"tcPlaceholderAddressNotASecret","serverPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","remotePort":8080,"recordGeneration":7,"localPort":0`)
 		if _, err := ParseCommand([]byte(cmdLine)); err == nil || !IsProtocolError(err) {
 			t.Errorf("map-service accepted invalid service name %q: %v", badName, err)
 		}
-		evLine := `{"v":7,"event":"service-mapped","requestId":"req-map","service":{"name":` + string(nameJSON) + `,"deviceId":` + minted + `,"remotePort":8080,"recordGeneration":1,"localPort":18080,"activeConnections":0,"path":"unknown","pathDetail":null,"observedAtMs":null,"lastDialState":"unknown","lastDialMs":null,"lastError":null,"lastErrorAtMs":null}}`
+		evLine := vFrame(`"event":"service-mapped","requestId":"req-map","service":{"name":` + string(nameJSON) + `,"deviceId":` + minted + `,"remotePort":8080,"recordGeneration":1,"localPort":18080,"activeConnections":0,"path":"unknown","pathDetail":null,"observedAtMs":null,"lastDialState":"unknown","lastDialMs":null,"lastError":null,"lastErrorAtMs":null}`)
 		if _, err := ParseEvent([]byte(evLine)); err == nil || !IsProtocolError(err) {
 			t.Errorf("service-mapped accepted invalid service name %q: %v", badName, err)
 		}
