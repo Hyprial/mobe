@@ -27,6 +27,22 @@ const measure = kind => {
     overflow: document.documentElement.scrollWidth - innerWidth,
     visible: visible(frame) && !unavailable && Boolean(frame?.innerText.trim()),
   };
+  if (kind === 'entry') {
+    const page = element('.app-main [data-page="chat"]');
+    const title = page?.querySelector('.ui-page-header__title');
+    const sidebar = element('.app-sidebar');
+    const prompt = page?.querySelector('.first-use-welcome__cue, .ui-state');
+    const login = [...(page?.querySelectorAll('button') ?? [])].find(el => el.textContent.trim() === '去登录');
+    const token = key => Number.parseFloat(getComputedStyle(frame).getPropertyValue(key));
+    scan.insetToken = token('--ui-space-4');
+    scan.gapToken = token('--ui-space-2');
+    scan.visible = scan.visible && [title, sidebar, prompt, login].every(visible);
+    if (scan.visible) {
+      scan.titleInset = title.getBoundingClientRect().left - sidebar.getBoundingClientRect().right;
+      scan.titleTop = title.getBoundingClientRect().top;
+      scan.loginGap = login.getBoundingClientRect().top - prompt.getBoundingClientRect().bottom;
+    }
+  }
   if (kind === 'header') {
     const button = element('button.chat-view__subject');
     const selected = element('.recents .ui-list-row.is-selected');
@@ -81,6 +97,9 @@ async function record(browser, kind, name, baseline, expectedTheme) {
   await browser.waitUntil(async () => browser.execute(() => document.fonts.status === 'loaded'), {timeout: 15000});
   await wait(500);
   const scan = await browser.execute(measure, kind);
+  const rect = await browser.getWindowRect();
+  scan.chromeHeight = Math.max(0, rect.height - scan.viewport[1]);
+  if (kind === 'entry' && Number.isFinite(scan.titleTop)) scan.titleTopInWindow = scan.titleTop + scan.chromeHeight;
   const {png, hash} = await capture(browser, name);
   const issues = [...checkGeometry(kind, scan), ...checkPixels(png, scan)];
   if (expectedTheme && scan.theme !== expectedTheme) issues.push('wrong-theme');
@@ -110,6 +129,7 @@ async function exercise(browser, kind, tag, baseline) {
   await waitFor(browser, '.app-frame');
   if (kind === 'entry') {
     if (!existsSync(join(process.env.XDG_CONFIG_HOME, 'mobe/install.json'))) throw new Error('missing-receipt');
+    await waitFor(browser, '.first-use-welcome__cue, .page[data-page="chat"] .ui-state');
     await record(browser, kind, tag, false);
   } else if (kind === 'header') {
     const conversation = '.recents [data-conversation-id="c.defaultconversationaaaaaaa"] button';

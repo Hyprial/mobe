@@ -73,3 +73,11 @@ test('light theme can have a white background but requires visible title content
   fill(718, 14, 28, 28, 40);
   assert.deepEqual(checkPixels(png, light), []);
 });
+
+test('signed-out title clears the sidebar and the native title region, and the login action clears its prompt', () => {
+  const red = { viewport: [1024, 653], insetToken: 16, gapToken: 8, visible: true,
+    titleInset: 2, titleTopInWindow: 31, loginGap: 0, overflow: 0 };
+  assert.deepEqual(checkGeometry('entry', red), ['title-inset', 'title-bar-overlap', 'login-gap']);
+  assert.deepEqual(checkGeometry('entry', {...red, titleInset: 16, titleTopInWindow: 44, loginGap: 8}), []);
+  assert.ok(checkGeometry('entry', {...red, visible: false}).includes('missing-page'));
+});

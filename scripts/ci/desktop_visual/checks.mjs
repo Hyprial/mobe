@@ -7,6 +7,11 @@ export function checkGeometry(kind, scan) {
   const [width, height] = scan.viewport;
   if (!scan.visible) failures.push('missing-page');
   if (scan.overflow > 1) failures.push('horizontal-overflow');
+  if (kind === 'entry') {
+    if (!(scan.insetToken > 0 && scan.titleInset >= scan.insetToken)) failures.push('title-inset');
+    if (!(scan.titleTopInWindow >= 44)) failures.push('title-bar-overlap');
+    if (!(scan.gapToken > 0 && scan.loginGap >= scan.gapToken)) failures.push('login-gap');
+  }
   if (kind === 'header') {
     if (!(Math.abs(scan.avatar - 28) <= 1)) failures.push('avatar-size');
     if (!(Math.abs(scan.gap - 8) <= 1)) failures.push('avatar-gap');
@@ -37,7 +42,7 @@ function luminance(png, x, y) {
 
 function region(png, viewport, [x, y, width, height]) {
   const sx = png.width / viewport[0];
-  const sy = png.height / viewport[1];
+  const sy = sx;
   const left = Math.max(0, Math.round(x * sx));
   const right = Math.min(png.width, Math.round((x + width) * sx));
   const bottom = Math.min(png.height, Math.round((y + height) * sy));
@@ -68,7 +73,7 @@ export function checkPixels(png, scan) {
   const failures = [];
   const [width, height] = scan.viewport;
   if (!width || !height || png.width < 300 || png.height < 300 ||
-      Math.abs(png.width / width - png.height / height) > 0.05) return ['wrong-image-size'];
+      Math.min(...[height, height + (scan.chromeHeight || 0)].map(h => Math.abs(png.height - h * png.width / width))) > 3) return ['wrong-image-size'];
   const all = region(png, scan.viewport, [0, 0, width, height]);
   if (all.varied < 0.0006 * all.count) failures.push('blank-window');
   if (scan.button) {
