@@ -20,7 +20,7 @@
 
 **现状。** OrgFS 目录与文本已用 pycrdt。隔离 `LocalOrgFs` 实测两个群写入者产生两份 `log-*/000000.jsonl`，各 3、1 行，重放后仍共 4 行。单聊 `rec-*/000000.jsonl` 重放后 1 行。群由 `GroupLog.append` 写，单聊由 `ConversationRecorder` 消费收发记录后交给 `SegmentStore`。下文源码路径相对 `src/mobe/core/`，见 `domain/messaging/conversations/{groups/log.py:155-196,record/recorder.py:432-475,record/segments.py:141-159}` 和 `edge/adapters/storage/replicated_spaces/document/model.py:548-568`。
 
-**直接切换。** 每个对话一份 CRDT 文件。群和单聊的记录写入口都写文件内的块，投递仍归 inbox。切换时以现有参与者和 owner 初始化文件，记录单聊消费起点。旧分段、旧队列历史及旧小结不参与展示、索引或回填。待投递消息仍按原规则结算。无转换、双读或兼容分支。
+**完全切换（owner 2026-12-13 裁定）。** 每个对话一份 CRDT 文件。群聊只以新块文档中的创建事件和成员记录为准。仅存在于旧分段中的群会从对话列表消失，原成员关系不保留。需要继续使用的群须重新创建并添加成员。切换时不读取旧分段，不提取群名、owner 或成员等元数据，不迁移、回填或双读。群聊和单聊都把新记录写成块。单聊记录消费起点，旧队列历史和旧小结不展示、不索引。投递仍归 inbox，待投递消息按原规则结算。
 
 - 小结块为 `{blockId, kind: "recap", author, body, tags, createdAt, editedAt}`。群聊沿用 `conversations.post` → `message.send`，单聊沿用 `message.send`，谁能发消息谁就能写小结。daemon 按已认证的发帖主体填写唯一作者（稳定用户或 Agent ID），不接受代填。编辑正文和标签都走本人消息编辑检查，只有原作者能改，owner 也不能代改。当前群发帖见 `app/application/messaging/inbox_surface/groups/messages.py:169-206`，现有契约尚无通用消息编辑方法，实施时一起补齐。
 - Agent 块 ID 由 `(conversationId, agentId, recap)` 稳定派生，人的块沿用普通消息 ID。按块 ID 合并，正文与标签作为一次内容更新，发布状态和各人的互动独立合并。并发依照文档原生 CRDT 规则收敛。

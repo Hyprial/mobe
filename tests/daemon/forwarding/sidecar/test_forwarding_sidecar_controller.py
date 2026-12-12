@@ -32,7 +32,7 @@ def _slots(tmp_path: Path) -> list[str]:
 
 def _up(tmp_path: Path) -> dict[str, object]:
     return {
-        "v": 7, "requestId": "up-fixture",
+        "v": FORWARD_PROTOCOL_VERSION, "requestId": "up-fixture",
         "op": "up",
         "keyFile": str(tmp_path / "device-key.json"),
         "membershipStore": str(tmp_path / 'membership.json'),

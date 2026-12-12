@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { checkGeometry, checkPixels, hasEntryViews } from './checks.mjs';
+import { checkGeometry, checkPixels, hasEntryViews, viewportImage } from './checks.mjs';
 
 const [app, output, current, previous] = process.argv.slice(2);
 const results = { source: process.env.GITHUB_SHA, capture: 'WKWebView', samples: [], failures: [] };
@@ -89,11 +89,14 @@ async function resize(browser, width, height) {
   }
 }
 
-async function capture(browser, name) {
-  const bytes = Buffer.from(await browser.takeScreenshot(), 'base64');
-  const png = PNG.sync.read(bytes);
+async function capture(browser, name, scan) {
+  const raw = Buffer.from(await browser.takeScreenshot(), 'base64');
+  const source = PNG.sync.read(raw);
+  const png = scan ? viewportImage(source, scan) : source;
+  const removedRows = source.height - png.height;
+  const bytes = removedRows ? PNG.sync.write(png) : raw;
   writeFileSync(join(output, name + '.png'), bytes);
-  return {png, hash: createHash('sha256').update(bytes).digest('hex')};
+  return {png, removedRows, hash: createHash('sha256').update(bytes).digest('hex')};
 }
 
 async function record(browser, kind, name, baseline, expectedTheme) {
@@ -103,10 +106,10 @@ async function record(browser, kind, name, baseline, expectedTheme) {
   const rect = await browser.getWindowRect();
   scan.chromeHeight = Math.max(0, rect.height - scan.viewport[1]);
   if (kind === 'entry' && Number.isFinite(scan.titleTop)) scan.titleTopInWindow = scan.titleTop + scan.chromeHeight;
-  const {png, hash} = await capture(browser, name);
+  const {png, hash, removedRows} = await capture(browser, name, scan);
   const issues = [...checkGeometry(kind, scan), ...checkPixels(png, scan)];
   if (expectedTheme && scan.theme !== expectedTheme) issues.push('wrong-theme');
-  const sample = {name, baseline, scan, png: name + '.png', sha256: hash, issues};
+  const sample = {name, baseline, scan, png: name + '.png', sha256: hash, removedRows, issues};
   results.samples.push(sample);
   if (baseline) {
     const expected = kind === 'header' ? 'avatar-gap' : 'footer-off-screen';

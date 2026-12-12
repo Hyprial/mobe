@@ -515,11 +515,16 @@ class StateSpaces:
         return self.space_meta(space_id)
 
     @_facade_locked
-    def remove_member(self, space_id: str, user: str) -> None:
+    def remove_member(self, space_id: str, user: str, *, expected: SpaceMember | None = None) -> None:
         space = self._space(space_id)
         require_space_owner(self.author, space.info)
         if user == space.info.owner or user not in space.members:
             raise OrgFsError("invalid-argument")
+
+        if expected is not None:
+            row = read_member_rows(space.meta).get(user)
+            if row is None or SpaceMember(user, row.mode, row.added_by, row.added_at, row.removed_at) != expected:
+                raise OrgFsError("stale-write", {"spaceId": space_id, "reason": "member-row-mismatch"})
 
         def operation() -> None:
             mark_member_removed(space.meta, user, removed_at=timestamp())
