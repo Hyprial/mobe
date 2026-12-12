@@ -59,11 +59,24 @@ manifest.
 
 ## Package by hand
 
-`scripts/build/package-macos-shell.sh` is the single local packaging entry
-point. The two manual commands below supplement the established three-stage
-formal CI flow documented under "Developer ID signing and the three-stage
-formal flow"; formal CI exists and these instructions do not replace its
-keychain boundaries or approvals.
+The only formal packaging/signing entry is `.github/workflows/package-clients.yml`:
+its `workflow_dispatch`-only `signing=formal`, `platforms=macos` path selects the
+dedicated `desktop-macos-signed` job on `[macos-signing]`, guarded by protected
+`dev` and the owner-approved `release-signing` environment.
+`.github/workflows/release-desktop.yml` attaches the verified signed DMG,
+`manifest-macos-arm64.json`, `clients-manifest.json` and `SHA256SUMS` to a formal
+version Release. It verifies the successful formal run and requires its unexpired
+run-attempt bundle artifact to equal all four prerelease objects byte-for-byte,
+so a later same-commit run cannot substitute bytes for the earlier run.
+`clients_run_id` resumes an existing run without another notary submission while
+that artifact remains retained. The release workflow does not package, sign,
+unlock a keychain or hold signing credentials.
+
+The commands below are local diagnostic and recovery paths, not the formal
+publication path. A manual signed build must not be uploaded as a substitute for
+the verified formal-run evidence. `scripts/build/package-macos-shell.sh` is the
+single local packaging entry point; these instructions do not replace formal
+CI's keychain boundaries or approvals.
 
 Prerequisites are macOS 13 or newer on arm64, Xcode Command Line Tools, uv
 0.11.7, Rust/Cargo 1.93.1, Node 24 with npm, Git and a GIL-enabled Python 3.12
@@ -107,9 +120,10 @@ Without `--developer-id`, this produces an ad-hoc candidate only. It reads no
 signing secret, does not notarize and does not publish. A quarantined ad-hoc
 DMG can be refused by Gatekeeper; this is not a signed-release substitute.
 
-Developer ID (signed, notarized and stapled) additionally needs one valid
-Developer ID Application identity and its notary profile in the unlocked login
-keychain. Use `--identity <sha1>` from
+Developer ID (signed, notarized and stapled) manual recovery additionally needs
+one valid Developer ID Application identity and its notary profile in an
+operator-provided unlocked keychain. This is not the formal CI signing account
+or dedicated-keychain path. Use `--identity <sha1>` from
 `security find-identity -v -p codesigning`, or `--discover-identity` when
 exactly one such identity is installed:
 
@@ -372,21 +386,44 @@ the app copied out of the final DMG, runs both smokes on that copy and collects
 only matching hashes. Directly executing the binary still does not exercise
 Finder first-launch dialogs or app translocation.
 
-Formal CI remains restricted to the dedicated signing job/runner, protected
-`dev`, the `release-signing` environment approval, Developer ID/notary profile
-and Team ID checks in `.github/workflows/package-clients.yml`. Repository
-policy tests prevent accidental enablement; they are not a credential security
-boundary. KP-100 retains the open keychain/runner and release limitations.
-`BUILD-INFO.txt` says internal verification only until an operator confirms the
-recorded source commit exists on the public remote; the build does not contact
-GitHub to prove it.
+Formal CI is restricted to the `workflow_dispatch`-only `signing=formal`,
+`platforms=macos` path in `.github/workflows/package-clients.yml`, its dedicated
+signing job/runner, protected `dev`, the `release-signing` environment approval,
+Developer ID/notary profile and Team ID checks. The signing account and its
+dedicated keychain are separate from pull-request CI. Only stage 2 unlocks and
+adds that keychain to the user search list; an `if: always()` step locks it and
+restores the original list. Building, verification, smokes and app launches all
+run with it locked. Repository policy tests prevent accidental expansion of
+that surface; they are not a credential security boundary or a substitute for
+the external runner and approval controls. KP-100 retains the open
+keychain/runner and release limitations.
 
-The signing identity setup remains an operator task, not part of packaging or
-CI. `./scripts/build/import-app-dev-id.sh` guides CSR/identity/profile setup;
-its lower-level fallback is `scripts/build/setup-macos-signing-identity.sh`.
-Private keys, keychain passwords and notary credentials never enter the
-repository. Real thin-shell signing/notarization acceptance is still BLOCKED
-as stated above.
+The formal manifest records the Developer ID method, expected Team ID, accepted
+app and DMG notary submissions, staple status and `distributable: yes`, with the
+bootstrap digest checked against the same source installer throughout. The
+combined prerelease contains exactly the signed DMG,
+`manifest-macos-arm64.json`, `clients-manifest.json` and `SHA256SUMS`; raw
+signing evidence remains in Actions artifacts rather than becoming Release
+assets. The formal release binding and resume behavior are documented under
+"Package by hand".
+
+The workflow and orchestration are implemented, but no real signing-runner run,
+owner approval, Apple notarization or formal attachment is thereby claimed as
+tested. `BUILD-INFO.txt` says internal verification only until an operator
+confirms the recorded source commit exists on the public remote; the build does
+not contact GitHub to prove it.
+
+Signing identity bootstrap is an owner operation, not a workflow step. The owner
+provisions the Developer ID Application identity and notarytool profile into the
+dedicated keychain of the dedicated signing account, installs the host build
+prerequisites and keeps a graphical login session available for the two signed
+launch smokes. No packaging or release workflow invokes the import/setup
+scripts or reads that keychain's credentials. The repository helpers
+`./scripts/build/import-app-dev-id.sh` and
+`scripts/build/setup-macos-signing-identity.sh` document lower-level manual
+operations, not an alternative CI identity path. Private keys, keychain
+passwords and notary credentials never enter the repository. Real thin-shell
+signing/notarization acceptance is still BLOCKED as stated above.
 
 ## App data and selective cleanup
 

@@ -86,7 +86,7 @@
 | KP-093 | 没有受支持的办法隔离由管理器启动的 daemon 的环境（只影响测试与验收，原装单元无法带隔离变量） | 待修（登记；launchd 验收 F3；负责人 per-home service line） |
 | KP-094 | serving 启动恢复进行设备登记期间，`onboarding.status` 的 `nextActions` 暂列 `device.ensure`，而 serving 拒绝该方法 | 不修（Z-3；瞬态，需要新增状态字段即契约变更；owner：daemon onboarding 维护者）；Z-5 起 daemon 驱动的首次登录在设备登记失败时也会停在这个状态（#2958） |
 | KP-095 | 原生壳每次启动换端口，GUI 的 `localStorage`（Squire 身份存储）不跨启动保留 | 不修（OD-4 默认 `--port 0`，待 owner 确认） |
-| KP-096 | 原生壳的 WKWebView 数据不随 `HOME` 重定向，测试与冒烟在真实账号 `~/Library` 下留下 `com.hyprial.mobe` 条目；共享默认 home 后更不能把生产状态当测试清理对象 | 不修（记录位置与选择性清理；冒烟只列出不删除，真实薄壳 DMG/GUI 验收仍待测） |
+| KP-096 | 原生壳的 WKWebView 数据不随 `HOME` 重定向，测试与冒烟在真实账号 `~/Library` 下留下 `com.hyprial.mobe` 条目；共享默认 home 后更不能把生产状态当测试清理对象 | 不修（记录位置与选择性清理；冒烟只列出不删除；真实薄壳非服务路径与选择性清理已测，服务/GUI ready 待专用测试账户） |
 | KP-100 | 仓库里的 workflow 条件不是 secret 的安全边界：有写权限的人推一个带新 workflow 的分支，就能在签名 runner 上读取 secret 或使用 runner 账号可用的签名身份；薄壳正式签名/公证 E2E 另仍未执行 | 接受既有 runner/environment 控制（2026-12-09 S4a）；2026-12-11 薄壳迁移保留三段接口与证据名，真实 Developer ID/notarization E2E 为 t2bn Gap 4 BLOCKED，法律输入 PR #627 仍是依赖 |
 | KP-101 | daemon 在同一进程内每经历一次登出，就多留一个 `shutdown-stall.log` 的打开句柄（每次 1 个文件描述符，线程数不增长） | 待修（登记；影响小，长期运行且频繁登出时累积；负责人 daemon-first 线） |
 | KP-102 | GUI 打开时 daemon 被停掉：各情形下子进程与 GUI 的行为 | 子进程一侧已修复（Z-6c，PR #2946，已合入 dev）：第 1 条（CLI `mobe logout` 使子进程退出）与第 2 条的 `CATALOG_STALE` 建议不再出现，子进程不因 daemon 消失而退出，请求答 `DAEMON_UNAVAILABLE`，daemon 回来后原地恢复；CLI `logout` 改走一次 `auth.logout`（L1，2026-11-21，分支 `refactor/logout-via-auth-logout`，待合入）；页面在 `DAEMON_UNAVAILABLE` 时显示什么、macOS 与原生壳 UNKNOWN |
@@ -237,6 +237,7 @@
 | KP-299 | onboarding GUI 测试先绑端口 0 再关、把端口号交给 GUI 子进程，其间端口可被占，偶发 `GUI_PORT_IN_USE` | 已修复（只改测试：GUI 自己用 `--port 0`，端口从启动记录或会话 plan 读回；注入占用时基线 3 failed，修复后 4 passed） |
 | KP-430 | 残留门与 `rename.py` 的豁免规则不同步，allowlist 无法用工具重新生成 | 已登记（2026-12-11；Gap 3 手工纯缩减 7 个条目，工具保护规则待与门同步） |
 | KP-431 | E2E-004 运维文档把实测 Linux ARM64 runner 写成 macOS；E2E-011 registry 的真实环境标记易被误读为 CI 前缀也需要生产环境 | 文档已更正（2026-12-12，Gap 2）；E2E-011 保留整场景标记，CI 只跑 loopback/pty 前缀，不含真人扫码 |
+| KP-432 | macOS 薄壳被 SIGKILL 时，正在运行的独立 bootstrap 进程组会继续成为 orphan；SIGTERM/SIGINT 已走受管退出并整组回收 | 已知限制（2026-12-12 真机实测；SIGKILL 不可捕获，macOS 无 pdeathsig 保证，不硬绕；只能按已核实的测试进程身份清理） |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -1266,7 +1267,7 @@
 - 影响：在开发机或共享 runner 上跑冒烟，会在该账号下留下（或改写）这些条目；它们与 mobe home 无关。2026-12-11 起 app 与 CLI 默认共享同一个 `~/.mobe`、脚本安装回执和 uv tool 环境，不能再沿用“app 有独立 home，卸载时连 home/daemon 一起删”的假设。显式非空 `MOBE_HOME` 仍是隔离入口；测试还必须隔离 XDG/uv/tool 路径，并只停止本次运行的进程和服务。
 - 规避：只删除有前后记录证明由本次测试新建的条目，删除前逐项核对精确名称和 birth time；不要删除整个 WebKit/cache 目录，也不要在 app 移除或测试清理时删除共享的生产 `~/.mobe`、安装回执、console script 或 uv tool 环境。daemon 只能用隔离 home 自己的记录与测试解释器核对后停止；测试创建的 launchd 项必须核对 label、plist、program 与 home 后单独移除。选择性步骤见 `packaging/clients/README.md` 的 App data and selective cleanup。
 - 本地 Tauri 验收路径：macOS 的 `/tmp` 是指向 `/private/tmp` 的 symlink。2026-12-11 实测，同一 app 经 `/tmp/...` 启动时，Tauri `StartingBinary` 在 launcher 子进程之前拒绝含 symlink 祖先的路径，未产生 GUI child、home 初始化或 launcher log；改经 `/private/tmp/...` 后同一 app 正常启动。这是测试路径陷阱，不通过开启 dangerous symlink-relaunch 特性掩盖。本地验收的 app 必须使用无 symlink 祖先的 physical path，同时 socket parent 仍需足够短。
-- 决定：不修。壳不配置 webview 数据目录；打包脚本只列出可能留下的条目，不删除。`smoke_bundle.py` 清理自己启动的进程与隔离根，不推断无关账号状态的所有权。真实薄壳 DMG/GUI 验收和清理仍未执行（BLOCKED/UNMEASURED），不能把 fake-app 测试当作该验收通过。
+- 决定：不修。壳不配置 webview 数据目录；打包脚本只列出可能留下的条目，不删除。`smoke_bundle.py` 清理自己启动的进程与隔离根，不推断无关账号状态的所有权。2026-12-12 真实薄壳候选已完成非服务安装故障、missing-interpreter、外部 SIGTERM/SIGINT 与选择性清理；服务/GUI ready 因 launchd 必须属于真实账户而仍待专用测试账户（BLOCKED/UNMEASURED）。不能把 fake-app 测试当作真机验收通过。
 - 依据：#2840 合入评论第 3 项；PR 6c 证据；2026-12-11 共享安装 phase-1 的物理路径对照与选择性清理实测。历史 bundled-runtime 的验证记录不构成现行薄壳验收证据。
 - 负责人：原生打包线。
 
@@ -3815,3 +3816,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：2026-12-12 随 Gap 2 更正 E2E-004 文档为 Linux ARM64、默认 `Linux`/`ARM64` 标签和 systemd 服务模型，不改变已经跑通的工作流行为。E2E-011 的 registry 标记不改：它描述完整场景仍需要真人完成的真实环境部分；`e2e-macos-isolated.yml` 只执行 loopback accounts stub 与 pty 驱动的自动化前缀，明确停在扫码前，不把排除部分记成 PASS。
 - 依据：E2E-004 的真实 runner 实测结论；`contract/e2e/11-lark-app-onboarding.md` 的真实环境与真人授权边界；Gap 2 工作流及 `docs/guides/e2e-macos-runner.md`。
 - 负责人：release 线登记；E2E runner 运维者按更正后的 runbook 执行。
+
+## KP-432 macOS 薄壳被 SIGKILL 时 bootstrap 进程组仍会残留
+
+- 现象：安装或 init 的 bootstrap 子进程有独立进程组。SIGTERM/SIGINT 现在由原生壳同步接收，进入与正常退出相同的受管停止流程，对组执行有计划的三阶段停止并等待回收；但 SIGKILL 不可捕获，原生壳无法运行这条路径。2026-12-12 对同一 ad-hoc 候选的真机对照中，未冻结的安装进程在 SIGTERM 和 SIGINT 后均为整组零残留；SIGKILL 后 `/bin/sh -s` 被 reparent，它和 `uv tool install` 在 45 秒观察期后仍存活。
+- 影响：强制杀死正在首装或 init 的壳不保证取消实际操作；遗留安装可能继续持有 bootstrap 锁并改变同一隔离 home 的安装状态。不能把 app 进程消失、窗口关闭或冻结子进程后的自动 SIGHUP 清理当作整组回收证据，也不能声称 SIGKILL 后可以安全 coexist/reopen。
+- 规避：正常退出或使用 SIGTERM/SIGINT，让壳完成受管停止。测试若必须注入 SIGKILL，要事先记录 app/bootstrap 的 pid、lstart、pgid 与命令，只清理已核实属于本次测试的身份；不得 broad kill，不得把可能复用 pgid 的未知成员当作测试进程。真机 SIGKILL 结果保留为已知限制，不增加伪 pdeathsig 或其他不可靠机制。
+- 决定：登记为已知限制（2026-12-12）。SIGKILL 本身无法由进程处理，macOS 没有可与 Linux pdeathsig 等同的父子退出保证；本片不承诺该时机的零残留。
+- 依据：旧基线最终候选的自然、未冻结外部信号验收及独立进程组记录；SIGTERM/SIGINT 的真实进程回归测试；同一候选 SIGKILL 的 survivor 记录与选择性清理结果。
+- 负责人：原生壳线。
