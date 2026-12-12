@@ -13,7 +13,12 @@ from mobe.core.domain.pac.graphs.reactor import NullSender
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, ipc_errors
-from tests.integration.pac.expansion.support import PLANNER, child_document, parent_graph
+from tests.integration.pac.expansion.support import (
+    PLANNER,
+    assert_expansion_unpublished,
+    child_document,
+    parent_graph,
+)
 from tests.integration.pac.expansion.test_e2e import _PreviewApplication
 from tests.support.pac import load_authored_workflow
 
@@ -36,6 +41,22 @@ def local_expansion(tmp_path):
         yield app, database, params
     finally:
         assert service.close()
+
+
+def test_expansion_plan_registry_returns_the_real_preview(local_expansion):
+    app, database, complete_params = local_expansion
+    graph_id = complete_params["graphId"]
+    params = {"graphId": graph_id, "nodeId": "slot", "yaml": complete_params["expansion"]}
+
+    result = METHOD_REGISTRY.invoke(app, "workflow.expansion.plan", params)
+
+    assert result["ok"] is True
+    assert result["graphId"] == graph_id
+    assert result["nodeId"] == "slot"
+    assert result["expansionDigest"]
+    assert result["deadlineMs"] > 0
+    assert result["plan"]["nodes"][0]["id"] == "work1"
+    assert_expansion_unpublished(database, graph_id, complete_params["requestId"])
 
 
 @pytest.mark.parametrize("registered", [False, True], ids=["producer", "registry"])
