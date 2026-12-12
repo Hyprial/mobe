@@ -88,7 +88,7 @@ def _thin_app(tmp_path: Path, mode: str, *, fresh_success: bool = False) -> Thin
     else:
         install_missing = (
             "    app_event('install', outcome='failed')\n"
-            "    print('Installing mobe failed: first install needs the download channel, uv bootstrap, Python and PyPI dependencies; see bootstrap.log and reopen to retry.', file=sys.stderr)\n"
+            "    print('Installing mobe failed: offline installation failed, see bootstrap.log and reopen to retry.', file=sys.stderr)\n"
             "    raise SystemExit(1)\n"
         )
     bootstrap = (
@@ -369,7 +369,7 @@ def test_fresh_install_failure_has_retry_ux_without_contacting_public_tools(tmp_
         assert code == 1 and line.startswith("FAIL launch"), evidence
         root = Path(evidence["kept"])
         output = (root / "app.log").read_text(encoding="utf-8")
-        assert "Installing mobe" in output and "download channel" in output and "reopen to retry" in output
+        assert "Installing mobe" in output and "offline installation" in output and "reopen to retry" in output
         assert _events(fixture.log) == [{"event": "install", "outcome": "failed"}]
     finally:
         if "kept" in evidence:

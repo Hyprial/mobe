@@ -3851,6 +3851,28 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据：实际 macOS 安装器退出码和脱敏诊断；原生壳首开日志与候选产物内嵌脚本一致性验证。
 - 负责人：原生壳与安装发布线。
 
+- 状态变化（2026-12-12）：macOS arm64 离线首装已在 ad-hoc 候选包上通过非 GUI 验证。联网升级也会遇到同类 uv 响应体超时。在独立临时 HOME 中从 `0.5.6` 升级至 `0.5.6+ge829a14`，CLI 用时 260.51 秒，退出码为 1，顶层 `code` 为 `UPGRADE_FAILED`，安装回执保持不变。清单与目标 wheel 均已按预期取回，随后 uv 报错。以下为顶层 `error` 字符串（URL 已脱敏）。
+
+  ```text
+  error: Request failed after 3 retries in 83.1s
+    Caused by: Failed to fetch: `[URL]`
+    Caused by: error decoding response body
+    Caused by: request or response body error
+    Caused by: operation timed out; track=stable wheel=mobe-0.5.6+ge829a14-cp312-abi3-macosx_13_0_arm64.whl
+  ```
+
+- 复现：仅在新建的临时 HOME 中用候选包离线安装 0.5.6，准备私有的 `$HOME/.mobe`，从回执读取 `install.tool_dir` 赋给 `tool_dir`。恢复该进程的联网能力。将官方 nightly 清单和已验 SHA-256 的目标 wheel（`8f04eea89333bb091950af37dea062cade86edf2baba3bac35c6c982e8d8f6cf`）固定在仅监听回环的测试镜像下，按 `/wheel/stable/` 提供这两个文件。设 `mirror` 为该镜像的根 URL。保留 stable 回执，为 uv 使用空缓存和默认在线依赖源。执行以下命令并比较前后的回执。复现依赖网络条件。
+
+  ```sh
+  HOME="$HOME" TMPDIR="$HOME" MOBE_TRACK=stable MOBE_NETWORK_ISOLATED=1 MOBE_USAGE_DISABLE=1 \
+  PATH="$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    MOBE_DL_BASE="$mirror" NO_PROXY=127.0.0.1,localhost,::1 \
+    UV_NO_CONFIG=1 UV_CACHE_DIR="$HOME/online-cache" \
+    "$tool_dir/mobe/bin/python" -I -m mobe.cli daemon upgrade --no-restart --json
+  ```
+
+- 对照与决定：同一目标 wheel 配合已核验的本地依赖目录及 uv 离线模式，升级用时 19 秒，工具根目录不变，回执更新成功。该对照未验证在线依赖源可用性。联网升级问题仍按 KP-433 跟踪。本次不改下载策略，daemon 侧下载路径接入 `MOBE_PROXY` 由 provider-proxy 的 N3 切片处理。
+
 ## KP-434 GUI 请求架构脚本在基线上已有差异，dev 门未执行
 
 - 现象：2026-12-12 在干净 dev 提交 `b300a4f389dbd60326678a1f4f32addd8387d869` 运行 `node scripts/ci/check_gui_request_architecture.mjs --base-ref b300a4f389dbd60326678a1f4f32addd8387d869 --json`，退出码 1，报告 24 条 violations。完整标准输出 SHA256 为 `225fc8973381db742972e11bd3946cba0b1672769a88a403781bdc2b7835db06`。该数字包括脚本对差异的多种报告。
