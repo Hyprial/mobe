@@ -73,6 +73,7 @@ def build_enforcer(app: Any) -> ServiceAdmissionEnforcer:
     log_fn = app._log
     return ServiceAdmissionEnforcer(
         supervisor=app._forwarding_supervisor,
+        tailnet=getattr(app, "_tailnet_service", None),
         exposure_store=app._exposure_store,
         grants_service=lambda: build_service(app),
         inputs=lambda: _inputs(app),

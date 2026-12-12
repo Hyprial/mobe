@@ -25,7 +25,11 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 
-from tests.support.tailnet_membership import FakeMembershipSidecar, key
+from tests.support.tailnet_membership import (
+    FakeMembershipSidecar,
+    key,
+    make_tailnet_service,
+)
 
 from ..support import Peers, eventually
 
@@ -44,12 +48,18 @@ def _owner_service(owner_fs: Any, home: Path, logs: list[str]) -> OrgNetworkServ
             client_public=key("client-node-a"),
         ),
     )
+    sidecar = FakeMembershipSidecar()
     return OrgNetworkService(
         fs=owner_fs,
         home=home,
         node_id="node-a",
         owner=OWNER,
-        membership_request=FakeMembershipSidecar().membership_request,
+        membership_request=sidecar.membership_request,
+        tailnet=make_tailnet_service(
+            home,
+            rpc=sidecar.membership_request,
+            own_address=lambda: sidecar.local["address"],
+        ),
         invalid_devices=InvalidDeviceQuarantine(),
         map_peer=None,
         unmap_peer=None,

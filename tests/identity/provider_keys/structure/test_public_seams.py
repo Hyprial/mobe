@@ -143,6 +143,9 @@ def test_daemon_exports_keep_names_order_targets_and_lazy_loading():
     ):
         assert values["_FACADE_EXPORTS"].pop(name) == (module, name)
         values["__all__"].remove(name)
+    reader = "read_degraded_redemption"
+    assert values["_FACADE_EXPORTS"][reader] == ("mobe.core.edge.services.tailnet", reader)
+    values["_FACADE_EXPORTS"][reader] = ("mobe.core.edge.services.forwarding.membership.migration", reader)
     web_face = "mobe.core.edge.services.orgfs_web"
     for name, previous_module in (
         ("NodekeyOwnerResolver", "mobe.core.edge.adapters.storage.replicated_spaces.webserver.identity"),
@@ -194,6 +197,12 @@ for name in ('NodekeyOwnerResolver', 'WebServiceConfig', 'check_config', 'serve'
     value = getattr(daemon, name)
     assert value is vars(interface)[name]
     assert value is getattr(sys.modules[web + '.webserver'], name)
+assert 'mobe.core.app.application' not in sys.modules
+tailnet = 'mobe.core.edge.services.tailnet'
+assert tailnet not in sys.modules
+reader = daemon.read_degraded_redemption
+assert reader is vars(interface)['read_degraded_redemption']
+assert reader is sys.modules[tailnet].read_degraded_redemption
 assert 'mobe.core.app.application' not in sys.modules
 try:
     interface.not_a_public_name

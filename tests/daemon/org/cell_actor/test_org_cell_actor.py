@@ -39,7 +39,6 @@ from mobe.core.domain.cells.kinds.org.network.ipc import (
 from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.domain.cells.kinds.org.network.state import read_left_orgs
-from mobe.core.domain.cells.kinds.org.network.tailnet import TailnetLifecycle
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
@@ -53,6 +52,7 @@ from tests.daemon.org.cell_actor.replica_support import (
 )
 from tests.support.tailnet_membership import (
     FakeMembershipSidecar,
+    make_tailnet_service,
     confirm_ipc_removal,
     key,
 )
@@ -99,6 +99,11 @@ class _OrgApp:
         self._owns_orgfs = runtime is None
         self._forwarding_supervisor = sidecar or FakeMembershipSidecar(
             owner=owner, device_id=node_id, now_ms=None
+        )
+        self._tailnet_service = make_tailnet_service(
+            self.mobe_home,
+            get_supervisor=lambda: self._forwarding_supervisor,
+            logger=self._log,
         )
         self._forwarding_supervisor.endpoints = lambda: None
         if isinstance(self._forwarding_supervisor, FakeMembershipSidecar):
@@ -258,7 +263,9 @@ def test_owner_roster_keys_survive_reopen_and_n1_seed(tmp_path: Path) -> None:
         entry = cell.param("org.members")[f"u.{BOB_UID}"]["devices"][0]
         assert entry["masterPublic"] == master
         assert entry["serverPublic"] == server
-        seeded = TailnetLifecycle._seed_members(
+        from mobe.core.edge.services.tailnet import seed_members
+
+        seeded = seed_members(
             {f"u.{BOB_UID}": {"username": BOB_OWNER, "devices": [entry]}},
             SimpleNamespace(owner=ALICE_OWNER, device_id="node-a", client_public=key("client-a"), server_public=key("server-a")),
             "tcp://127.0.0.1:7447",

@@ -2,7 +2,7 @@
 
 Both run without a daemon: the local OrgFS store is opened read-only in the
 sense that nothing is written to it, directory rows are read exactly the way
-``migration.offline_rows`` reads them, and the only write is the settings pin
+``rows.offline_rows`` reads them, and the only write is the settings pin
 through ``settings.pin_authority``.  Once the sidecar table exists the tool
 refuses and points at ``mobe org repin``.
 """
@@ -22,7 +22,7 @@ from .store import store_tailnets
 
 
 def read_receipt(home: Path, tailnet_id: str) -> dict | None:
-    from ..migration import receipt_path
+    from mobe.core.edge.services.tailnet import receipt_path
     try:
         return json.loads(receipt_path(home, tailnet_id).read_text())
     except FileNotFoundError:
@@ -64,7 +64,7 @@ class OfflineMembership:
         raise ForwardingSidecarError('Unknown org space; pass the spaceId, not the org name.', code='SPACE_UNKNOWN')
 
     def _rows(self, space) -> tuple[list[dict], dict]:
-        from ..migration import offline_rows
+        from .rows import offline_rows
         return offline_rows(self.fs, space)
 
     def pin_authority(self, space_id: str, device_id: str, *, confirmed: bool,

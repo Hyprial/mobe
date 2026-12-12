@@ -27,7 +27,7 @@ from mobe.core.edge.services.forwarding.membership.hardening.left_orgs import re
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 from mobe.core.domain.cells.kinds.org.org_directory import ORG_META_DOC, DirectoryDevice
 
-from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
+from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service, key, member
 
 OWNER = "owner@example"
 BOB = "bob@example"
@@ -81,6 +81,12 @@ def _service(
         "now": lambda: NOW,
     }
     defaults.update(overrides)
+    if "tailnet" not in defaults and defaults.get("membership_request") is not None:
+        defaults["tailnet"] = make_tailnet_service(
+            home,
+            rpc=defaults["membership_request"],
+            own_address=defaults.get("read_own_address"),
+        )
     return OrgNetworkService(
         fs=runtime.facade,
         home=home,

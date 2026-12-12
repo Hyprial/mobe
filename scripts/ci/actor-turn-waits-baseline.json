@@ -164,17 +164,6 @@
     {
       "source": "ast",
       "actor": "org-cell-*",
-      "path": "src/mobe/core/domain/cells/kinds/org/cell_actor/sync.py",
-      "function": "_roster_devices",
-      "primitive": "helper:membership_request",
-      "bounded": null,
-      "count": 1,
-      "reason": "A3：org roster 读 membership-status，经 forwarding-sidecar-io 往返，timeout 1.0 s；已裁定入基线",
-      "override": null
-    },
-    {
-      "source": "ast",
-      "actor": "org-cell-*",
       "path": "src/mobe/core/domain/cells/kinds/org/network/binding.py",
       "function": "await_org_join_bodies",
       "primitive": "helper:_await_*",

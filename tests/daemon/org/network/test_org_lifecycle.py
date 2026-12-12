@@ -46,7 +46,7 @@ from mobe.core.domain.cells.kinds.org.org_directory import (
 )
 
 from tests.daemon.orgfs.membership.support import forge_content, forge_tree_row
-from tests.support.tailnet_membership import FakeMembershipSidecar, key, member, confirm_removal, confirmation
+from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service, key, member, confirm_removal, confirmation
 
 OWNER = "owner@example"
 BOB = "bob@example"
@@ -101,6 +101,9 @@ class _IpcApp:
         if not hasattr(runtime, "membership_sidecar"):
             runtime.membership_sidecar = FakeMembershipSidecar(now_ms=None)
         self._forwarding_supervisor = runtime.membership_sidecar.for_device(owner, self.node_id)
+        from mobe.core.app.composition.tailnet import build_tailnet_service
+
+        self._tailnet_service = build_tailnet_service(self)
         self._forwarding_supervisor.now_ms = None
 
     def _start_forwarding_supervisor(self) -> None:
@@ -148,6 +151,12 @@ def _service(
         "now": lambda: datetime(2026, 10, 3, 12, 0, 0, tzinfo=UTC),
     }
     defaults.update(overrides)
+    if "tailnet" not in defaults and defaults.get("membership_request") is not None:
+        defaults["tailnet"] = make_tailnet_service(
+            home,
+            rpc=defaults["membership_request"],
+            own_address=defaults.get("read_own_address"),
+        )
     return OrgNetworkService(
         fs=runtime.facade,
         home=home,
