@@ -6,4 +6,6 @@ from mobe.core.domain.cells.kinds.org.network.grant_docs import (
     read_org_grant_evidence,
 )
 
-__all__ = ["OrgGrantEvidence", "lookup_owner_org_cell", "read_org_grant_evidence"]
+from mobe.core.domain.cells.kinds.org.network.join.redemption import serve_org_invite_redemption
+
+__all__ = ["OrgGrantEvidence", "lookup_owner_org_cell", "read_org_grant_evidence", "serve_org_invite_redemption"]

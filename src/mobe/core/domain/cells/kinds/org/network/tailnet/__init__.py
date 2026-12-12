@@ -17,6 +17,9 @@ from mobe.identity import directory_owner_principal
 
 
 class TailnetLifecycle:
+    def _pinned_tailnet_authority(self, tailnet_id):
+        return tailnet_settings(self._home)['authorities'].get(tailnet_id)
+
     def _tailnet_raw_call(self, op, params):
         if self._membership_request is None:
             raise ForwardingSidecarError('Tailnet sidecar unavailable.', code='MEMBERSHIP_NOT_INITIALIZED')

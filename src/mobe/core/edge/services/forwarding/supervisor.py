@@ -298,6 +298,7 @@ class ForwardingSidecarSupervisor:
         up_slots: Callable[[], tuple[str, ...]] | None = None,
         on_installed: Callable[[], object] | None = None,
         admission_provider: Callable[[str, str, str], dict[str, object] | None] | None = None,
+        org_invite_redemption_provider: Callable[[dict[str, Any]], dict[str, object] | None] | None = None,
     ) -> None:
         self._environ = dict(environ)
         self._event_log = event_log
@@ -328,6 +329,7 @@ class ForwardingSidecarSupervisor:
         self._up_slots = up_slots
         self._on_installed = on_installed
         self._admission_provider = admission_provider
+        self._org_invite_redemption_provider = org_invite_redemption_provider
         self._lock = threading.Lock()
         self._endpoints: ForwardingEndpoints | None = None
         self._failures: deque[float] = deque()
@@ -817,6 +819,8 @@ class ForwardingSidecarSupervisor:
             controller = self._controller_factory(self._launch_environ(), _exit)
             if self._admission_provider is not None:
                 controller.set_admission_description_provider(self._admission_provider)
+            if self._org_invite_redemption_provider is not None:
+                controller.set_org_invite_redemption_provider(self._org_invite_redemption_provider)
             exposure_control = ExposureControl(controller)
             self._report_slots(controller)
             for exposure in self._desired_exposures():

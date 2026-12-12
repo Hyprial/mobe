@@ -113,6 +113,7 @@ class _ForwardingOpsMixin:
             up_slots=lambda: slot_store_for_app(self).specs(),
             on_installed=getattr(self, "_service_admission_installed", None),
             admission_provider=getattr(self, "_serve_org_admission", None),
+            org_invite_redemption_provider=self._serve_org_invite_redemption,
         )
         self._forwarding_supervisor = supervisor
         supervisor.ensure_started()
@@ -171,6 +172,11 @@ class _ForwardingOpsMixin:
         from .org_admission import serve_org_admission
 
         return serve_org_admission(self, tailnet_id, space_id, requester)
+
+    def _serve_org_invite_redemption(self, data: dict[str, Any]) -> dict[str, object] | None:
+        from .org_invite_redemption import serve_org_invite_redemption
+
+        return serve_org_invite_redemption(self, data)
 
     def refresh_org_admission(self, directory_id: str, space_id: str) -> SpaceAdmissionSnapshot:
         from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError

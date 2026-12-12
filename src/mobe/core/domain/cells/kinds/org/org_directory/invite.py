@@ -271,6 +271,8 @@ def _link_record(link: InviteLink) -> dict[str, object]:
         "expiresAt": _canonical_timestamp(link.expires_at),
         "tailnet": validate_tailnet_invite(
             link.tailnet,
+            org=org,
+            org_token=link.token,
             space_id=link.space_id,
             allow_inherited=parent_org is not None,
         ),
@@ -299,6 +301,7 @@ def _link_from_record(value: object) -> InviteLink:
         parent_org = None if "parent" not in value else _org(value["parent"])
         if parent_org is not None and parent_org == org:
             raise ValueError("invite parent cannot equal org")
+        token = _token(value["token"])
         return InviteLink(
             org=org,
             space_id=_field(value["spaceId"], "spaceId"),
@@ -306,12 +309,14 @@ def _link_from_record(value: object) -> InviteLink:
             inviter=_field(value["inviter"], "inviter"),
             inviter_device=_field(value["inviterDevice"], "inviterDevice"),
             inviter_address=_field(value["inviterAddress"], "inviterAddress"),
-            token=_token(value["token"]),
+            token=token,
             workflow_yaml=_field(value["workflowYaml"], "workflowYaml"),
             workflow_sha256=_digest(value["workflowSha256"]),
             expires_at=_timestamp(value["expiresAt"]),
             tailnet=validate_tailnet_invite(
                 value["tailnet"],
+                org=org,
+                org_token=token,
                 space_id=value["spaceId"],
                 allow_inherited=parent_org is not None,
             ),

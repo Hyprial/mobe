@@ -13,9 +13,10 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Mapping
+from threading import BoundedSemaphore, Thread
 from typing import Any
 
-from mobe.kernel import ipc_errors
+from mobe.kernel import ipc_errors, is_user_id_segment
 
 from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, membership_wait_seconds
 
@@ -26,6 +27,48 @@ OPERATIONS = frozenset({
 })
 CAPABILITIES = frozenset({"tailnet-membership-v1", "tailnet-control-v1", "unix-inbound-v1"})
 CONTROL_FRAME_MAX_BYTES = 1 << 20
+INVITE_PROOF_MAX_BYTES = 65536
+_ORG_INVITE_CALLBACK_FIELDS = frozenset({
+    "phase", "tailnetId", "tailnetInviteId", "orgBinding", "authority", "sender", "peer",
+})
+
+
+def valid_invite_proof(value: object) -> bool:
+    if not isinstance(value, str) or not 0 < len(value) <= INVITE_PROOF_MAX_BYTES:
+        return False
+    try:
+        return len(value.encode("utf-8")) <= INVITE_PROOF_MAX_BYTES
+    except UnicodeEncodeError:
+        return False
+
+
+def _valid_org_invite_callback(data: object) -> bool:
+    if not isinstance(data, dict) or not _ORG_INVITE_CALLBACK_FIELDS <= data.keys():
+        return False
+    if (any(not isinstance(data[key], dict) for key in ("orgBinding", "authority", "sender"))
+            or any(not isinstance(data[key], str) or not data[key]
+                   for key in ("tailnetId", "tailnetInviteId", "peer"))):
+        return False
+    match data["phase"]:
+        case "authorize":
+            return data.keys() == _ORG_INVITE_CALLBACK_FIELDS | {"idToken"} and valid_invite_proof(data["idToken"])
+        case "commit":
+            return (data.keys() == _ORG_INVITE_CALLBACK_FIELDS | {"issuer", "uid"}
+                    and isinstance(data["issuer"], str) and bool(data["issuer"])
+                    and isinstance(data["uid"], str) and is_user_id_segment(data["uid"]))
+    return False
+
+
+def _org_invite_callback_result(phase: str, result: object) -> dict[str, object] | None:
+    if not isinstance(result, dict):
+        return None
+    if phase == "commit":
+        return {"committed": True} if result == {"committed": True} and result["committed"] is True else None
+    issuer, uid = result.get("issuer"), result.get("uid")
+    if (result.keys() == {"issuer", "uid"} and isinstance(issuer, str) and issuer
+            and isinstance(uid, str) and is_user_id_segment(uid)):
+        return {"issuer": issuer, "uid": uid}
+    return None
 
 
 def _diagnostic_node(value: object) -> bool:
@@ -153,11 +196,66 @@ class MembershipWireMixin:
             pass
         return True
 
+    def set_org_invite_redemption_provider(
+        self, provider: Callable[[dict[str, Any]], dict[str, object] | None],
+    ) -> None:
+        self._org_invite_callback_slots = BoundedSemaphore(8)
+        self._org_invite_redemption_provider = provider
+
+    def _send_org_invite_result(self, request_id: str, result: dict[str, object] | None) -> None:
+        response = {"v": FORWARD_PROTOCOL_VERSION, "op": "org-invite-redeem-result",
+                    "requestId": request_id, "result": result}
+        try:
+            with self._write_lock:
+                self._send(response)
+        except ForwardingSidecarError:
+            pass
+
+    def _reply_to_org_invite_redeem(self, raw: bytes) -> bool:
+        if b'"org-invite-redeem"' not in raw:
+            return False
+        if len(raw) > CONTROL_FRAME_MAX_BYTES:
+            return True
+        try:
+            event = json.loads(raw, object_pairs_hook=unique_object)
+        except (ValueError, RecursionError):
+            return True
+        if not isinstance(event, dict) or event.get("event") != "org-invite-redeem":
+            return False
+        request_id, data = event.get("requestId"), event.get("data")
+        if not isinstance(request_id, str) or not request_id:
+            return True
+        provider = self._org_invite_redemption_provider
+        if (set(event) != {"v", "event", "requestId", "data"} or type(event["v"]) is not int
+                or event["v"] != FORWARD_PROTOCOL_VERSION or not _valid_org_invite_callback(data)
+                or provider is None or not self._org_invite_callback_slots.acquire(blocking=False)):
+            self._send_org_invite_result(request_id, None)
+            return True
+
+        def reply() -> None:
+            try:
+                try:
+                    result = _org_invite_callback_result(data["phase"], provider(data))
+                except Exception:
+                    result = None
+                self._send_org_invite_result(request_id, result)
+            finally:
+                self._org_invite_callback_slots.release()
+
+        try:
+            Thread(target=reply, daemon=True, name="forward-org-invite-redeem").start()
+        except RuntimeError:
+            self._org_invite_callback_slots.release()
+            self._send_org_invite_result(request_id, None)
+        return True
+
     def membership_request(
         self, op: str, params: Mapping[str, Any], *, timeout: float | None = None
     ) -> dict[str, Any]:
         if op not in OPERATIONS or not isinstance(params, Mapping):
             raise ForwardingSidecarError("Invalid membership command.", code="BAD_REQUEST")
+        if op == "invite-redeem" and "idToken" in params and not valid_invite_proof(params["idToken"]):
+            raise ForwardingSidecarError("Invalid Org join proof.", code="INVITE_INVALID")
         request_id = uuid.uuid4().hex
         request = {"v": FORWARD_PROTOCOL_VERSION, "op": op,
                    "requestId": request_id, "params": dict(params)}

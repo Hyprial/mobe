@@ -97,6 +97,7 @@ class ForwardingSidecarController(MembershipWireMixin):
         self._timeout = timeout
         self._on_exit = on_exit
         self._admission_provider: Callable[[str, str, str], dict[str, object] | None] | None = None
+        self._org_invite_redemption_provider: Callable[[dict[str, Any]], dict[str, object] | None] | None = None
         self._expose_capable = False
         self._service_capable = False
         self._client_key_derivation_capable = False
@@ -193,8 +194,9 @@ class ForwardingSidecarController(MembershipWireMixin):
         assert self._process.stdout is not None
         try:
             for line in self._process.stdout:
-                if not self._reply_to_admission_read(line):
-                    self._events.put(line)
+                if self._reply_to_org_invite_redeem(line) or self._reply_to_admission_read(line):
+                    continue
+                self._events.put(line)
         finally:
             self._events.put(None)
 

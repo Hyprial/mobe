@@ -151,6 +151,14 @@ class OrgFsInviteSeatRecords:
             raise OrgInviteSeatRejected() from None
         return invite, record, snapshot.node.node_id, snapshot.version
 
+    def read_tailnet_invitation(self, invite_id: str, expected: dict[str, Any]) -> OrgInviteSeats:
+        if _INVITE_FILE.fullmatch(f"{invite_id}.json") is None:
+            raise OrgInviteSeatRejected()
+        invite, record, _, _ = self._record(invite_id)
+        if invite is None or invite.binding != self._binding or record.get("tailnetBinding") != expected:
+            raise OrgInviteSeatRejected()
+        return invite
+
     def list_invitations(self) -> tuple[OrgInviteSeats, ...]:
         entries = self._fs.listdir(self._binding.directory_space, INVITES_DIR)
         invites = []

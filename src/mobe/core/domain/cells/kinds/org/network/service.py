@@ -481,10 +481,13 @@ class OrgNetworkService(TailnetLifecycle):
             raise OrgNetworkError(
                 ipc_errors.IDENTITY_CONFLICT, "local device does not match the signed-in identity"
             )
-        if not parsed.tailnet or parsed.tailnet["owner"] != self._owner:
+        uid_invite = parsed.tailnet is not None and "orgBinding" in parsed.tailnet
+        if not parsed.tailnet or (not uid_invite and parsed.tailnet["owner"] != self._owner):
             raise OrgNetworkError("INVITE_INVALID", "invitation is addressed to another user")
         tailnet_id = link_tailnet_id(parsed)
         require_settled_departure(self, parsed.org, tailnet_id)
+        if uid_invite:
+            raise OrgNetworkError("INVITE_INVALID", "UID invitation requires an authorized Org join proof service")
         verify_sub_org_join_link(self, parsed)
         try:
             steps = parse_bootstrap_yaml(parsed.workflow_yaml)

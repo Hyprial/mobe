@@ -508,6 +508,7 @@ def walk_parent_chain(
     member_uri: str | None = None,
     missing_parent_is_unknown: bool = False,
     require_owner: bool = False,
+    committed_member: bool = False,
 ) -> SubOrgContext:
     """Verify ancestor existence, acyclicity, active state, and member presence."""
 
@@ -589,13 +590,20 @@ def walk_parent_chain(
                     )
         if parent_space_id is None:
             parent_space_id = space.space_id
-        if not service._store.is_member(current, target_user):
+        if committed_member:
+            snapshot = service._fs.read_space_members(space.space_id)
+            rows = [row for row in snapshot.rows if row.principal == target_user]
+            is_member = (snapshot.space_id == space.space_id and snapshot.owner == space.owner
+                         and len(rows) == 1 and rows[0].removed_at is None and rows[0].mode in ("ro", "rw"))
+        else:
+            is_member = service._store.is_member(current, target_user)
+        if not is_member:
             raise OrgNetworkError(
                 "ORG_ACTION_NOT_AUTHORIZED",
                 f"user {target_user!r} is not a confirmed member of parent org {current!r}",
             )
         cell_roster_reader = getattr(service, "_read_owner_cell_roster", None)
-        if callable(cell_roster_reader):
+        if not committed_member and callable(cell_roster_reader):
             roster = cell_roster_reader(current)
             if roster is not None and not _is_confirmed_in_roster(roster, target_user):
                 raise OrgNetworkError(

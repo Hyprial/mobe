@@ -3,16 +3,26 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from hashlib import sha256
 
-KEY = re.compile(r'nodekey:[0-9a-f]{64}\Z')
+KEY = re.compile(r'nodekey:([0-9a-f]{64})\Z')
 AUTHORITY_FIELDS = {'owner', 'deviceId', 'masterPublic', 'serverPublic', 'address', 'controlPort'}
 INVITE_FIELDS = {'version', 'tailnetId', 'authority', 'inviteId', 'token', 'owner', 'expiresAtMs'}
+UID_INVITE_FIELDS = INVITE_FIELDS | {'orgBinding', 'authorityKeyFingerprint'}
+
+
+def authority_key_fingerprint(server_public: str) -> str:
+    """Hash the full public key bytes of the authenticated Tailcat server."""
+    matched = KEY.fullmatch(server_public)
+    if matched is None:
+        raise ValueError('tailnet authority key is invalid')
+    return 'sha256:' + sha256(bytes.fromhex(matched[1])).hexdigest()
 
 
 def validate_tailnet_invite(
-    value: object, *, space_id: str, allow_inherited: bool = False
+    value: object, *, org: str, org_token: str, space_id: str, allow_inherited: bool = False,
 ) -> dict:
-    if not isinstance(value, Mapping) or set(value) != INVITE_FIELDS:
+    if not isinstance(value, Mapping) or value.keys() not in (INVITE_FIELDS, UID_INVITE_FIELDS):
         raise ValueError('tailnet invitation fields are invalid')
     if type(value['version']) is not int or value['version'] != 2:
         raise ValueError('tailnet invitation version must be 2')
@@ -42,4 +52,12 @@ def validate_tailnet_invite(
             raise ValueError('tailnet authority key is invalid')
     if type(authority['controlPort']) is not int or not 1 <= authority['controlPort'] <= 65535:
         raise ValueError('tailnet control port is invalid')
-    return dict(value) | {'authority': dict(authority)}
+    result = dict(value) | {'authority': dict(authority)}
+    if 'orgBinding' in value:
+        binding = {'org': org, 'inviteId': sha256(org_token.encode('utf-8')).hexdigest()}
+        if value['orgBinding'] != binding:
+            raise ValueError('tailnet invitation does not bind this org invitation')
+        if value['authorityKeyFingerprint'] != authority_key_fingerprint(authority['serverPublic']):
+            raise ValueError('tailnet authority key fingerprint is invalid')
+        result['orgBinding'] = binding
+    return result

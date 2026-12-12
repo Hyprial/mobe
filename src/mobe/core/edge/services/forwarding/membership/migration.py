@@ -56,6 +56,7 @@ from .hardening.spaces import SKIP_NO_ROWS, SKIP_SPACE_MISSING, log_skip, space_
 from .hardening.store import store_tailnets
 from .detach import local_detach_path, redemption_files_lock, redemption_retry_lock
 from .settings import durable_json_write as atomic_json_write, pin_authority, tailnet_settings
+from .wire import valid_invite_proof
 
 
 def start_before_transport(app: Any, *, listen: tuple[str, ...], connect: tuple[str, ...]) -> None:
@@ -121,6 +122,8 @@ def initialize_once(
             return
         if receipt and receipt['state'] == 'skipped':
             return
+        if receipt and 'orgBinding' in receipt.get('redemption', {}).get('invite', {}):
+            raise ForwardingSidecarError('UID invite redemption requires an explicit org join.', code='INVITE_INVALID')
         if receipt is None:
             receipt = {'state': 'pending', 'params': params, 'diagnostics': diagnostics or {}}
             atomic_json_write(path, receipt)
@@ -169,7 +172,61 @@ def stale_redemption_error(code: str) -> str:
             'retry with a fresh invite from the same authority.')
 
 
-def redeem_once(home: Path, invite: dict, rpc) -> None:
+def _redeem_uid_invite(home: Path, invite: dict, rpc, id_token: str) -> None:
+    tailnet_id, authority = invite['tailnetId'], invite['authority']
+    path = receipt_path(home, tailnet_id)
+    detach = local_detach_path(home, tailnet_id)
+    mismatch = 'Explicit re-pin required.'
+    with redemption_files_lock:
+        if detach.exists():
+            raise ForwardingSidecarError('Local Tailnet departure is pending.', code='INVITE_INVALID')
+        pins = tailnet_settings(home)['authorities']
+        if tailnet_id in pins and pins[tailnet_id] != authority:
+            raise ForwardingSidecarError(mismatch, code='AUTHORITY_PIN_MISMATCH')
+        try:
+            previous = json.loads(path.read_text())
+        except FileNotFoundError:
+            previous = None
+        if previous and previous['params']['authority'] != authority and tailnet_id not in pins:
+            raise ForwardingSidecarError(mismatch, code='AUTHORITY_PIN_MISMATCH')
+    if previous and previous['state'] == 'complete':
+        status = rpc('membership-status', {})
+        if not any(row['tailnetId'] == tailnet_id for row in status['tailnets']):
+            raise ForwardingSidecarError(
+                'Restore the missing membership store before rejoining.', code='MEMBERSHIP_NOT_INITIALIZED',
+            )
+    invite_id = invite['inviteId']
+    operation_id = 'redeem-' + invite_id
+    result = rpc('invite-redeem', {'operationId': operation_id, 'invite': invite, 'idToken': id_token})
+    if result.get('tailnetId') != tailnet_id or result.get('authority') != authority:
+        raise ForwardingSidecarError('Unexpected redemption authority.', code='AUTHORITY_PIN_MISMATCH')
+    with redemption_files_lock:
+        try:
+            current = json.loads(path.read_text())
+        except FileNotFoundError:
+            current = None
+        if detach.exists() or current != previous:
+            raise ForwardingSidecarError('Local Tailnet redemption changed.', code='INVITE_INVALID')
+        pin_authority(home, tailnet_id, authority)
+        binding = invite['orgBinding']
+        atomic_json_write(path, {
+            'state': 'complete', 'params': {'tailnetId': tailnet_id, 'authority': authority},
+            'redemption': {'operationId': operation_id, 'invite': {
+                'inviteId': invite_id, 'orgBinding': {'org': binding['org'], 'inviteId': binding['inviteId']},
+            }},
+            'diagnostics': {'source': 'invite-v2'},
+        })
+        clear_degraded_redemption(home, tailnet_id=tailnet_id)
+
+
+def redeem_once(home: Path, invite: dict, rpc, *, id_token: str | None = None) -> None:
+    if 'orgBinding' in invite:
+        if id_token is None or not valid_invite_proof(id_token):
+            raise ForwardingSidecarError('UID invite redemption requires a live Org join proof.', code='INVITE_INVALID')
+        _redeem_uid_invite(home, invite, rpc, id_token)
+        return
+    if id_token is not None:
+        raise ForwardingSidecarError('Org join proof requires a UID invitation.', code='INVITE_INVALID')
     tailnet_id = invite['tailnetId']
     params = {'tailnetId': tailnet_id, 'authority': invite['authority']}
     # Filtered status refuses unknown tailnets; initial redemption enumerates.
