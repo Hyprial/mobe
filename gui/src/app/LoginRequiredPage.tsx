@@ -1,21 +1,16 @@
-/** Shared signed-out page state; protected controllers are mounted only after account confirmation. */
-import { Button, Card, EmptyState, PageHeader } from '../components/primitives';
+/**
+ * Decision record (first-use onboarding, #522 F01/B01, 2026-12-12):
+ * - Shared signed-out page state; protected controllers are mounted only after account
+ *   confirmation. Delegates to FirstUseWelcome so signed-out confirmed users get the
+ *   welcoming transition and setup progress while unconfirmed accounts keep the honest
+ *   verification gate.
+ */
 import type { GuiPage } from '../state/gui-view-model';
-
-const titles: Partial<Record<GuiPage, string>> = {
-  contacts: 'Agent', chat: '聊天', org: '组织',
-};
+import { FirstUseWelcome } from './first-use';
 
 export function LoginRequiredPage({ page, confirmed, onLogin, onRefresh }: {
   readonly page: GuiPage; readonly confirmed: boolean;
   readonly onLogin: () => void; readonly onRefresh: () => void;
 }) {
-  return <section className="page" data-page={page}>
-    <PageHeader title={titles[page] ?? '聊天'} />
-    <Card padding="lg">
-      <EmptyState title={confirmed ? '请先登录' : '账号状态未确认'} />
-      <Button variant="primary" onClick={onLogin}>去登录</Button>
-      {!confirmed && <Button variant="secondary" onClick={onRefresh}>刷新账号状态</Button>}
-    </Card>
-  </section>;
+  return <FirstUseWelcome page={page} confirmed={confirmed} onLogin={onLogin} onRefresh={onRefresh} />;
 }
