@@ -517,4 +517,7 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/adapter_contracts/claims.py": ("resident", ("new-module: signed adapter claim receipt owned by runtime ports, moved from domain/cells",)),
     "core/runtime/ports/adapter_contracts/identity.py": ("resident", ("new-module: adapter-facing agent identity and organization projection owned by runtime ports, moved from domain/cells",)),
     "core/runtime/ports/adapter_contracts/management.py": ("resident", ("new-module: management authorization reference owned by runtime ports, moved from domain/cells",)),
+    "core/app/configuration/daemon_proxy/__init__.py": ("resident", ("new-module: per-home proxy settings facade",)),
+    "core/app/configuration/daemon_proxy/policy.py": ("resident", ("new-module: outbound proxy resolution and local bypass policy",)),
+    "core/app/configuration/daemon_proxy/store.py": ("resident", ("new-module: private versioned proxy preference storage",)),
 }
