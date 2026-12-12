@@ -1,31 +1,26 @@
-"""Daemon assembly points derive the issuer transport proxy from ALL_PROXY (step 4, Q2).
+"""Exercise Auto policy at the three daemon issuer assembly points.
 
-Decision record (t1rd 2026-12-08, Q2): the transport handed to the one OIDC
-client is chosen at the assembly points -- ``_assemble_onboarding``, the
-promoted install and the bootstrap dispatcher -- by filling
-``HttpTransport.proxy`` from ``derived_proxy_environment(os.environ)``.  The
-domain client never reads the environment.  On an ALL_PROXY-only host the
-derived https proxy must therefore be on the assembled transport, and a
-discovery made with that transport must pass through the proxy.
-
-Every case first asserts that the derivation itself yields the proxy, so an
-empty derivation cannot pass as ``None == None``.  The explicit-proxy case is a
-control that is green before the change: it proves the relay fixture can see a
-proxied discovery.  The control runs under the same ALL_PROXY-only environment
-as the red cases: without any proxy variable urllib consults the platform's
-proxy exceptions (on the macOS host this was written on,
-``proxy_bypass("127.0.0.1")`` is True), which would bypass the relay for
-reasons unrelated to the transport.  The environment is set before each
-assembly runs.
+On an ALL_PROXY-only host a synthetic remote issuer must use the relay.
+Inspect the actual HTTP connection target, including after promotion.
+A caller-supplied transport remains independent of the daemon setting.
 """
 
 from __future__ import annotations
 
+import http.client
 import os
 from pathlib import Path
+import socket
+import urllib.error
 
 import pytest
 
+from mobe.kernel import manysys
+from tests.daemon.onboarding.issuer_proxy.support import (
+    REMOTE_ISSUER,
+    RecordingHttpProxy,
+    SyntheticIssuerResponder,
+)
 from tests.fixtures.network.fake_oidc import fake_oidc
 
 from .support import (
@@ -49,9 +44,36 @@ def _derived_https_proxy() -> str | None:
 
 def _all_proxy_only(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
     clear_proxy_environment(monkeypatch)
+    monkeypatch.setattr(manysys, "system_proxy_settings", lambda: {})
     monkeypatch.delenv("MOBE_OWNER", raising=False)
     monkeypatch.setenv("ALL_PROXY", url)
     assert _derived_https_proxy() == url
+
+
+def _patch_remote_example_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_getaddrinfo = socket.getaddrinfo
+
+    def _resolver(host: object, *args: object, **kwargs: object) -> object:
+        if isinstance(host, str) and host.endswith(".example"):
+            raise socket.gaierror("synthetic remote host")
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", _resolver)
+
+
+def _selected_proxy_host(transport, monkeypatch: pytest.MonkeyPatch) -> str:
+    _patch_remote_example_dns(monkeypatch)
+    seen: list[str] = []
+
+    def record(connection: http.client.HTTPConnection) -> None:
+        seen.append(f"{connection.host}:{connection.port}")
+        raise OSError("recorded")
+
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", record)
+    with pytest.raises(urllib.error.URLError):
+        transport.build_opener().open("http://issuer.example/.well-known/openid-configuration")
+    assert len(seen) == 1
+    return f"http://{seen[0]}"
 
 
 def _serving_port(tmp_path: Path):
@@ -92,19 +114,19 @@ def test_serving_assembly_transport_carries_the_derived_all_proxy(
 
     port = _serving_port(tmp_path)
 
-    assert port._transport.proxy == _derived_https_proxy()
+    assert port._transport.proxy_handler_factory is not None
+    assert _selected_proxy_host(port._transport, monkeypatch) == _derived_https_proxy()
 
 
 def test_serving_assembly_transport_routes_discovery_through_the_all_proxy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with ForwardingProxy() as proxy:
+    _patch_remote_example_dns(monkeypatch)
+    with RecordingHttpProxy(SyntheticIssuerResponder()) as proxy:
         _all_proxy_only(monkeypatch, proxy.url)
-        port = _serving_port(tmp_path)
-        with fake_oidc() as server:
-            endpoints = _discover_through(port._transport, server.issuer)
-    assert endpoints.token_endpoint.startswith(server.issuer)
-    assert len(_discovery_lines(proxy)) == 1, proxy.seen
+        endpoints = _discover_through(_serving_port(tmp_path)._transport, REMOTE_ISSUER)
+        assert endpoints.token_endpoint == f"{REMOTE_ISSUER}/api/token"
+        assert proxy.requests == [("GET", f"{REMOTE_ISSUER}/.well-known/openid-configuration")]
 
 
 def test_control_an_explicit_transport_proxy_routes_discovery_through_the_relay(
@@ -137,7 +159,8 @@ def test_promoted_install_transport_carries_the_derived_all_proxy(
     assert len(RecordingGateway.constructed) == 1
     assert application.installed and isinstance(application.installed[0], RecordingGateway)
     transport = RecordingGateway.constructed[0]["transport"]
-    assert transport.proxy == _derived_https_proxy()
+    assert transport.proxy_handler_factory is not None
+    assert _selected_proxy_host(transport, monkeypatch) == _derived_https_proxy()
 
 
 def test_bootstrap_dispatcher_transport_carries_the_derived_all_proxy(
@@ -169,8 +192,9 @@ def test_bootstrap_dispatcher_transport_carries_the_derived_all_proxy(
             gateway = app._onboarding_port
             assert gateway is not None
             transport = gateway._transport
+            assert transport.proxy_handler_factory is not None
+            assert _selected_proxy_host(transport, monkeypatch) == _derived_https_proxy()
         finally:
             dispatcher.close()
     finally:
         ownerless.cleanup()
-    assert transport.proxy == _derived_https_proxy()

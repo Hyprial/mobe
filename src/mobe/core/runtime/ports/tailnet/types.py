@@ -6,12 +6,13 @@
 # - Lives under runtime/ports/tailnet/ because runtime/ports/ already sits at
 #   the 7-direct-file structural limit.
 # Decision record (tailnet-module-unification slice 2, 2026-12-12):
-# - Adds immutable invitation grants and receipts.
+# - Adds immutable invite and join value types (InviteGrant, InviteReceipt,
+#   RedeemInvite, ResumeReceipt, JoinEntry, JoinStage, JoinReceipt).
 # - InviteGrant enforces the structural all-three-or-none invariant for device-
 #   bound issuance (bound_owner, bound_subject, bound_client_public) so a
 #   partially bound grant cannot downgrade to an unbound bearer link; wire-level
 #   validation lives in core/edge/services/tailnet/.
-"""Cross-layer immutable value types for tailnet bind, status, create, and invite."""
+"""Cross-layer immutable value types for tailnet bind, status, create, invite, and join."""
 
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from typing import Any, Literal
 
 BindingKind = Literal["root", "sub", "personal"]
 SnapshotSource = Literal["sidecar", "unavailable"]
+JoinStage = Literal["any", "pending", "complete"]
 
 
 def _freeze(value: Any) -> Any:
@@ -342,6 +344,48 @@ class InviteReceipt:
         return {"invite": _mutable(self.invite)}
 
 
+@dataclass(frozen=True, slots=True)
+class RedeemInvite:
+    """Immutable join entry redeeming one tailnet v3 invitation envelope."""
+
+    invite: Mapping[str, Any]
+    announce: bool = False
+    address: str | None = None
+    announce_deadline: float | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "invite", _freeze(self.invite))
+
+
+@dataclass(frozen=True, slots=True)
+class ResumeReceipt:
+    """Immutable join entry resuming a persisted redemption or post-redeem stage."""
+
+    invite_id: str | None = None
+    operation_id: str | None = None
+    expected_stage: JoinStage = "any"
+    announce: bool = False
+    address: str | None = None
+    announce_deadline: float | None = None
+
+
+JoinEntry = RedeemInvite | ResumeReceipt
+
+
+@dataclass(frozen=True, slots=True)
+class JoinReceipt:
+    """Immutable outcome of executing the Tailcat stage of a tailnet join."""
+
+    target: Binding
+    operation_id: str
+    invite_id: str
+    redeemed: bool
+    already_redeemed: bool = False
+    announced: bool = False
+    device_id: str | None = None
+    revision: int | None = None
+
+
 __all__ = [
     "AllLocal",
     "AuthoritySeed",
@@ -351,11 +395,16 @@ __all__ = [
     "DeviceKeyMaterial",
     "InviteGrant",
     "InviteReceipt",
+    "JoinEntry",
+    "JoinReceipt",
+    "JoinStage",
     "MemberRecord",
     "MembershipSnapshot",
     "Op",
     "PreparedSpaceImport",
     "Readiness",
+    "RedeemInvite",
+    "ResumeReceipt",
     "RootSpace",
     "Scope",
     "SnapshotSource",
