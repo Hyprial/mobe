@@ -47,6 +47,8 @@ class MembershipBudget:
 MEMBERSHIP_BUDGETS: Mapping[str, MembershipBudget] = MappingProxyType({
     "membership-init": MembershipBudget(10.0, ("membership-init",)),
     "membership-status": MembershipBudget(10.0, ("membership-status",)),
+    "invite-decisions": MembershipBudget(10.0, ("invite-decisions",)),
+    "invite-withdraw": MembershipBudget(10.0, ("invite-withdraw",)),
     "invite-create": MembershipBudget(10.0, ("invite-create",)),
     "authority-repin": MembershipBudget(10.0, ("authority-repin",)),
     "tailnet-shutdown": MembershipBudget(10.0, ("tailnet-shutdown",)),

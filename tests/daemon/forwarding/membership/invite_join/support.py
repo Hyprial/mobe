@@ -66,7 +66,7 @@ class StubKeyPort:
 
 
 class StoreOnlySidecarDouble:
-    """Synthetic v7 sidecar supporting store-only invite-create and invite-redeem."""
+    """Synthetic v8 sidecar supporting store-only invite-create and invite-redeem."""
 
     _REQUIRED = {
         "membership-status": set(),

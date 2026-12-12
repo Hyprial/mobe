@@ -1,26 +1,4 @@
-# Decision notes (P1 authority-side org-member-admit callback):
-# - Lives alongside serve_org_admission in the app layer to satisfy M2/M7
-#   module boundaries and avoid adding a new daemon resident inventory file.
-# - Shares one active org parent-chain walker (_walk_active_org_chain) between
-#   _admission_scope and admit_org_member, and one idempotent two-space CAS
-#   commit path (_apply_redemption_writes) between first write and retry.
-# - Executes purely against local OrgFS state, the committed authority org cell,
-#   and a durable per-(spaceId, inviteId) record under
-#   <MOBE_HOME>/state/org/member-admit/. Never issues nested membership_request
-#   calls while Go holds its lock and never dispatches into OrgCellActor
-#   mailboxes.
-# - Acquires per-(spaceId, inviteId) then per-(spaceId, uid) locks in fixed
-#   total order (in-process then ProcessFileLock).
-# - Authority org cell lookup is fail-closed: closed/unavailable cell runtime,
-#   missing or retired target/ancestor authority org cell, or corrupt
-#   org.members returns AUTHORITY_UNREACHABLE. Never treats an unreadable or
-#   absent cell as no-conflict.
-# - Internal stdio NO_WRITE_* codes are emitted ONLY when no prior durable
-#   authority record exists for (spaceId, inviteId) AND zero OrgFS/record
-#   writes have occurred on a deterministic business rejection; any historical
-#   record, post-record write failure, unreadable target/ancestor, or protocol
-#   error returns the plain code so Go keeps its claim bound (fail closed).
-"""Authenticated fixed-authority OrgFS description exchange and org-member-admit."""
+"""Authority description exchange and idempotent directory and ACL writes."""
 
 from __future__ import annotations
 
@@ -54,7 +32,7 @@ from mobe.kernel import (
     keyed_cell_id,
 )
 
-_RECORD_VERSION = 1
+_RECORD_VERSION = 2
 _MAX_FIELD_LEN = 1024
 _FILE_LOCK_TIMEOUT_SECONDS = 15.0
 _LEFT_ORGS_RELPATH = "state/tailcat/left-orgs.json"
@@ -76,6 +54,8 @@ _RECORD_KEYS = frozenset(
         "peer",
         "deviceId",
         "uid",
+        "generation",
+        "boundSubject",
         "dirExpected",
         "dirAddedAt",
         "aclExpected",
@@ -442,7 +422,9 @@ def _read_redemption_record(
         or set(raw) != _RECORD_KEYS
         or type(raw["version"]) is not int
         or raw["version"] != _RECORD_VERSION
-        or raw["state"] not in ("pending", "completed")
+        or raw["state"] not in ("pending", "completed", "withdrawn")
+        or not isinstance(raw["boundSubject"], str)
+        or not isinstance(raw["generation"], str) or not raw["generation"]
     ):
         raise _AdmitFailure("AUTHORITY_UNREACHABLE")
     for field in ("tailnetId", "spaceId", "aclSpaceId", "inviteId", "peer", "deviceId", "uid"):
@@ -869,6 +851,7 @@ def precheck_org_member_admission(
 
 def admit_org_member(
     app: Any, *, tailnet_id: str, space_id: str, invite_id: str, owner: str, device_id: str, peer: str,
+    generation: str, bound_subject: str = "",
 ) -> str:
     """Admit one authenticated invite redeemer into target org directory (rw) and ACL (ro)."""
     claim_releasable = False
@@ -879,6 +862,11 @@ def admit_org_member(
             principal = canonical_user_uri(owner)
         except ValueError as error:
             raise _AdmitFailure("BAD_REQUEST") from error
+        generation = _valid_field(generation)
+        aliases = ()
+        if bound_subject:
+            sub = _valid_field(bound_subject)
+            aliases = (sub,) if is_user_id_segment(sub) else (sub, f"u.{sub}")
         bare_uid = owner
         home_raw = getattr(app, "mobe_home", None)
         if not home_raw:
@@ -896,6 +884,7 @@ def admit_org_member(
                 _inspect_target_membership(
                     app, fs, home, space_id=space_id, acl_space_id=acl_space_id,
                     target=target, target_cell=target_cell, bare_uid=bare_uid, principal=principal,
+                    extra_aliases=aliases,
                 )
             )
 
@@ -914,6 +903,8 @@ def admit_org_member(
                     "peer": peer,
                     "deviceId": device_id,
                     "uid": principal,
+                    "generation": generation,
+                    "boundSubject": bound_subject,
                     "dirExpected": _serialize_member(dir_row),
                     "dirAddedAt": dir_added_at,
                     "aclExpected": _serialize_member(acl_row),
@@ -924,7 +915,10 @@ def admit_org_member(
                 _write_redemption_record(record_path, record)
             else:
                 identity_matches = (
-                    existing["tailnetId"] == tailnet_id
+                    existing["state"] != "withdrawn"
+                    and existing["generation"] == generation
+                    and existing["boundSubject"] == bound_subject
+                    and existing["tailnetId"] == tailnet_id
                     and existing["spaceId"] == space_id
                     and existing["aclSpaceId"] == acl_space_id
                     and existing["inviteId"] == invite_id

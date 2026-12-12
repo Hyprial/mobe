@@ -172,6 +172,7 @@ def _holds(fs: Any, space_id: str) -> bool:
 def link_replicas(owner_app: Any, member_app: Any) -> LinkedReplicas:
     """Link the OrgFS facades of two org test applications."""
 
+    member_app.authority_app = owner_app
     return LinkedReplicas(
         (owner_app._require_orgfs_runtime().facade, owner_app.node_id),
         (member_app._require_orgfs_runtime().facade, member_app.node_id),

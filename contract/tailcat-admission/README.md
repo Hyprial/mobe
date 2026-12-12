@@ -1,6 +1,8 @@
-# Sidecar-owned tailnet admission (stdio v7)
+# Sidecar-owned tailnet admission (stdio v8)
 
-The frozen wire/control and store contract is
+The [invitation contract](../sidecar-tailcat/README.md) defines the v8 stdio operations and v2 peer exchange. The [proof vectors](redeem-proof.md) cover the device and unrestricted modes. The organization reads committed decisions after redemption. Upstream revocation can precede durable withdrawal. See the [upgrade guide](../../docs/guides/migration-sidecar-protocol-v8.md).
+
+The original wire/control and store baseline is
 [tailcat-cycle-fix](../../docs/design/tailcat-cycle-fix-contract-2026-10-27.md)
 (commit `040be17c7fd95b4c2e9515d61347647cf4f3b2c4`). This replaces the v5
 Directory-to-allow model. Python does not compute or replay admission sets.
@@ -16,8 +18,8 @@ Directory-to-allow model. Python does not compute or replay admission sets.
 | Direct OrgFS mutation | Does not revoke tailnet membership |
 | Failed projection | Stop selecting stale candidates; retain diagnostic error |
 
-Managed v7 rejects `allow`, `allowAny` and open exposure admission. It requires
-`tailnet-membership-v1`, `tailnet-control-v1`, `unix-inbound-v1` and private Unix
+Managed v8 rejects `allow`, `allowAny` and open exposure admission. It requires
+`tailnet-membership-v1`, `tailnet-control-v2`, `unix-inbound-v1` and private Unix
 inbound; no old-sidecar or TCP fallback. Per-server derivation and single-active
 DERP client generation remain unchanged. Before TCP dialing, the existing pooled
 client resends Tailcat transport registration so a restarted server can relearn
@@ -40,7 +42,7 @@ Python imports local directory state only once, offline. Its compatibility
 parser may accept a missing derived map but discards that map. Only the pinned
 org-owner authority imports membership. Other devices import the pin and fetch
 the roster. Ambiguous authority refuses migration. Durable completed receipts
-prevent reimport after store loss. Old invitations require reissue as InviteV2.
+prevent reimport after store loss. Old invitations require reissue as InviteV3.
 
 Removal freezes devices/revision/operation ID in a private journal. Confirmation
 precedes OrgFS changes, followed by `zenohDeny:not-implemented-0.5.5.1`, then
@@ -212,15 +214,15 @@ non-authority restarts need a fresh roster lease. Removal completion reports
 the durable phase and result fields.
 
 Python coverage: `tests/daemon/forwarding/membership/`, forwarding lifecycle and
-InviteV2 tests. Real lease/DERP/revoke/multi-node delivery requires separate
+InviteV3 tests. Real lease/DERP/revoke/multi-node delivery requires separate
 integration evidence; mock or unit PASS is not real-network acceptance.
 
 ## 固定 authority 取整空间准入描述
 
-本地 daemon 向 v7 边车发送 `{v:7, op:"org-admission-fetch", requestId, params:{tailnetId, spaceId}}`。成功事件为 `{v:7, event:"membership-result", requestId, op:"org-admission-fetch", data:{tailnetId, spaceId, authorityDeviceId, description}}`。`tailnetId` 和 `spaceId` 必须为非空 ID。`description` 是 JSON 对象，结果受成员控制帧的 1 MiB 上限约束。操作只读且无 `operationId`。远端交换复用 v1 成员控制协议的 `sender` 和请求关联，操作名及参数与本地相同。
+本地 daemon 向 v8 边车发送 `{v:8, op:"org-admission-fetch", requestId, params:{tailnetId, spaceId}}`。成功事件为 `{v:8, event:"membership-result", requestId, op:"org-admission-fetch", data:{tailnetId, spaceId, authorityDeviceId, description}}`。`tailnetId` 和 `spaceId` 必须为非空 ID。`description` 是 JSON 对象，结果受成员控制帧的 1 MiB 上限约束。操作只读且无 `operationId`。远端交换复用 v1 成员控制协议的 `sender` 和请求关联，操作名及参数与本地相同。
 
 - 请求设备需要当前已初始化、有效的成员状态。它通过本地固定的 authority 地址和服务端公钥拨号。对端按已提交设备表核对请求所指的活跃设备、owner 和实际连接的派生客户端公钥。在 provider 返回后，服务端重核设备和 pin。请求端核对应答的 `tailnetId`、`spaceId`、`authorityDeviceId` 及本机 pin 和成员状态。
-- authority 边车经私有 stdio 发 `{v:7, event:"org-admission-read", requestId, data:{tailnetId, spaceId, requester}}`。`requester` 来自已核对设备行的 owner。daemon 回 `{v:7, op:"org-admission-description", requestId, description}`。两帧使用独立的回调请求关联，`description:null` 表示无可提供的描述，映射为 `AUTHORITY_UNREACHABLE`。活跃回调最多 16 个，共用控制连接的期限。回调只访问 authority daemon 已提交的 OrgFS 状态，边车不持久化描述。
+- authority 边车经私有 stdio 发 `{v:8, event:"org-admission-read", requestId, data:{tailnetId, spaceId, requester}}`。`requester` 来自已核对设备行的 owner。daemon 回 `{v:8, op:"org-admission-description", requestId, description}`。两帧使用独立的回调请求关联，`description:null` 表示无可提供的描述，映射为 `AUTHORITY_UNREACHABLE`。活跃回调最多 16 个，共用控制连接的期限。回调只访问 authority daemon 已提交的 OrgFS 状态，边车不持久化描述。
 - daemon 校验目标是活跃的组织目录或目录元数据中绑定的 ACL 空间，按照已提交父目录 ID 链定位根 Tailnet，并核对 OrgFS owner 与本机 Tailnet pin 对应的活跃设备 owner。provider 只向目标空间当前已提交的有效成员提供与已提交名册修订一致的描述。
 - `description` 的封套为 `{schema:1, snapshot, digest}`，与 OrgFS 本地记录使用同一编码。成员 daemon 核对空间、owner、摘要、已提交名册修订、现行保护约束及严格增加的版本，通过本机 CAS 原子安装。比较值为取描述前观测的本机已装版本，空值要求此前无描述。读回版本和摘要可确认丢失的本机安装回执。`stale-write` 表示名册修订、候选版本或本机比较值冲突。边车失败在应用操作中以 `unavailable` 返回，保留可用的 `sidecarCode`。摘要或记录格式错误返回 `invalid-argument`。
 - 应用内调用为 `refresh_org_admission(directory_id, space_id)`，由完成名册同步的调用方使用。安装只提交该空间的本机策略。grant 文档的写者证据和本轮同步结果由各自的检查给出。
@@ -236,7 +238,7 @@ for both request-path and background membership commands:
 | --- | ---: | --- |
 | `invite-redeem` | 65 | Redeem plus roster fetch: two Go exchanges, each up to 30s |
 | `member-announce`, `roster-fetch`, `member-revoke`, `org-admission-fetch` | 35 | One Go control exchange |
-| `membership-init`, `membership-status`, `invite-create`, `authority-repin`, `tailnet-shutdown`, `tailnet-forget` | 10 | Local command |
+| `membership-init`, `membership-status`, `invite-create`, `invite-withdraw`, `invite-decisions`, `authority-repin`, `tailnet-shutdown`, `tailnet-forget` | 10 | Local command |
 | Join | 105 | Shared monotonic deadline across membership and bootstrap |
 | CLI join / pending autojoin / login autojoin | 120 | Outer IPC wait, including reply margin |
 

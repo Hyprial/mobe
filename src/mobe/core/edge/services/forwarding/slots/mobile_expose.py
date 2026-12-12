@@ -8,7 +8,7 @@ from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError
 
 
 class MobileExposeMixin:
-    """Protocol-v7 ``mobile-expose`` / ``mobile-unexpose`` controller operations."""
+    """Protocol-v8 ``mobile-expose`` / ``mobile-unexpose`` controller operations."""
 
     _mobile_expose_capable: bool
     _mobile_exposed_port: int | None

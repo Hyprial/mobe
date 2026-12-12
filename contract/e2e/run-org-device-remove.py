@@ -1,4 +1,4 @@
-"""Real v7 sidecar + OrgFS device removal in disposable homes.
+"""Real v8 sidecar + OrgFS device removal in disposable homes.
 
 Only disposable homes and a loopback labrelay are used. Run with --binary and
 --relay; no production state or external issuer is contacted.

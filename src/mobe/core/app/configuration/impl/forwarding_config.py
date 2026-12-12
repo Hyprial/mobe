@@ -87,7 +87,7 @@ def daemon_forwarding_environment(
     *,
     node_id: str,
 ) -> dict[str, str]:
-    """Return managed v7 sidecar launch variables, or none when not configured.
+    """Return managed v8 sidecar launch variables, or none when not configured.
 
     The sidecar binary is the installed ``mobe-tailcat`` (located via
     ``MOBE_TAILCAT_BINARY`` or ``$MOBE_HOME/bin``); the device key and

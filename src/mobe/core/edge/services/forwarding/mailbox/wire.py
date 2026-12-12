@@ -4,7 +4,7 @@
 #   and bound invite-create over existing membership_request.
 # - All exceptions use static redacted messages and never echo payload,
 #   ciphertext, invite links, PSK, or private keys.
-"""Protocol-v7 mailbox wire operations mixin for ForwardingSidecarController."""
+"""Protocol-v8 mailbox wire operations mixin for ForwardingSidecarController."""
 
 from __future__ import annotations
 
@@ -183,7 +183,7 @@ def validate_bound_invite_params(
 
 
 class MailboxWireMixin:
-    """Correlated protocol-v7 mailbox-seal, mailbox-open, and bound invite-create."""
+    """Correlated protocol-v8 mailbox-seal, mailbox-open, and bound invite-create."""
 
     def _record_stale_request(self, request_id: str) -> None:
         self._ensure_response_state()

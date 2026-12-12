@@ -286,7 +286,7 @@ def _create_org_spaces(fs: FakeFs, org: str = "group-acme") -> None:
         members=[member("inviter@example", "node-b", address=INVITER_ADDRESS)],
     )
     fs.membership_sidecar.tailnets[f"space-{org}"]["invites"][invite["inviteId"]] = {
-        "invite": invite, "deviceId": "", "spaceId": f"space-{org}",
+        "invite": invite, "generation": "fixture-issue", "deviceId": "", "spaceId": f"space-{org}",
     }
 
 

@@ -1,6 +1,6 @@
-# sidecar-tailcat — 协议 v7 契约样例
+# sidecar-tailcat — 协议 v8 契约样例
 
-`mobe-tailcat` 边车的 stdio JSON 协议 v7 的 golden 样例。子命令与 key 文件格式见
+`mobe-tailcat` 边车的 stdio JSON 协议 v8 的 golden 样例。子命令与 key 文件格式见
 [tailnet-cutover-architecture-2026-10-03.md §3.1–§3.2](../../docs/design/tailnet-cutover-architecture-2026-10-03.md)，
 forward 基线见同文档 [§3.3](../../docs/design/tailnet-cutover-architecture-2026-10-03.md)，
 service-connect-v1 扩展以 [service-connect baseline-C contract](../service-connect/README.md)
@@ -10,9 +10,17 @@ service-connect-v1 扩展以 [service-connect baseline-C contract](../service-co
 
 `invite-create` 接受 `operationId`、`tailnetId`、目标目录 `spaceId` 和 `expiresAtMs`。返回的 v3 邀请最多有效一小时。子组织使用根组织的 `tailnetId` 和自己的 `spaceId`。签发时只在 authority 的 membership store 中登记邀请。
 
-兑换时，边车用认证连接上的派生公钥识别 `peer`，从签发记录读取 `spaceId`，再通过 stdio 发出 `org-member-admit`。事件携带 `requestId`、`tailnetId`、`spaceId`、`inviteId`、`owner`、`deviceId` 和 `peer`。daemon 校验目标组织后为目录写入 `rw`、为 ACL 写入 `ro`，用相同 `requestId` 回复 `org-member-admitted`。`code` 为空表示成功。等待回调期间，daemon 直接读取本地组织状态。
+审批设备时，组织核验签发方的 JWT，将 `boundOwner`、`boundSubject` 和 `boundClientPublic` 一起下推。无限制链接省略这三个字段。`operationId` 是稳定的 `generation`。签发结果持久化后才能交付。
 
-成功后，同一设备的 authority 兑换重试可读取原收据，另一 `peer` 会收到 `INVITE_CONSUMED`。回调超时或写入结果未知时，边车保留该 `peer` 的绑定以便重启后继续。旧版邀请保留在存储中，升级操作见 [v3 迁移指南](../../docs/guides/migration-org-invite-v3.md)。
+本地 stdio 使用 v8，握手声明 `tailnet-control-v2`。对端控制帧使用 v2。固定 authority 读取自己的存储，通过同一条已认证连接回复 `invite-challenge`，其中包含 `proofKey`、`spaceId`、`generation` 和新鲜的 `nonce`。加入端在同一连接回复 `invite-proof`，关联原 `requestId`，携带 `mac`。两项二进制值均为 32 字节，使用无填充的规范 base64url。设备绑定模式为 `device`，要求认证 `peer` 等于受批的派生公钥。一次性链接模式为 `master`。见[证明及向量](../tailcat-admission/redeem-proof.md)。
+
+验证后在锁内复核同一决定，一次提交消费、设备绑定、必要的名册变更和操作收据。原设备以同一操作重试时需重新证明，成功后读取原收据并单独刷新名册。其他设备和更换操作标识的重复消费均遭拒绝。旧控制帧返回 `PEER_UPGRADE_REQUIRED`。边车不再请求组织层决定是否兑换。
+
+本机 authority 支持两个下行操作，均使用 `membership-result`。`invite-decisions` 接受 `tailnetId` 和可选的排他游标 `after`，按邀请标识升序返回至多 64 个 `decisions` 和 `next`，空串表示末页。每行含网络、目标空间、邀请、代次和状态（`issued`、`redeemed`、`withdrawn`），设备审批另含 `boundSubject`。消费后保留 `owner`、`deviceId`、`peer`、`masterPublic`、`serverPublic`。未消费时这五项为空串。列表不含邀请令牌、挑战或收据内容。
+
+`invite-withdraw` 接受 `operationId`、`tailnetId`、`inviteId` 和 `generation`，返回 `withdrawn`、`consumed` 及原决定标识和消费信息。先撤回则拒绝兑换，先兑换则保留消费身份供组织层对账。组织维护任务核对当前名册，按代次写入目录和 ACL 或撤销对应授权。独立的 `org-admission-read` 仍用于描述读取。升级前请阅读 [v8 指南](../../docs/guides/migration-sidecar-protocol-v8.md)。
+
+同一子组织已有该成员或设备的已兑换决定时，另一张邀请返回 `MEMBER_CONFLICT`，新邀请保持未消费。确认移除子组织成员时，组织层先定位原决定，移除目录和 ACL 席位，再按邀请和代次下推撤回。收到撤回确认后可用新邀请重新加入。子组织撤回不改根网名册，根网设备被撤销也不自动删除子组织席位。
 
 ## HTTP proxy underlay (0.5.5.4)
 
@@ -77,7 +85,7 @@ below and is not evidence of a specific network cause.
 
 ## Membership transport diagnostic byte counts (0.5.5.3)
 
-A correlated v7 membership `error` may carry a `data` diagnostic object.
+A correlated v8 membership `error` may carry a `data` diagnostic object.
 The Python consumer validates the complete object before copying any of it
 into IPC error data. Required closed fields:
 
@@ -112,8 +120,8 @@ invite credential, proxy URL or remote prose is included in the diagnostic.
 
 ## 布局
 
-- `golden/commands.jsonl`：合法命令（daemon → 边车，每行一个 JSON 对象，`{"v":7,"op":…}`）。
-- `golden/events.jsonl`：合法事件（边车 → daemon，`{"v":7,"event":…}`）。
+- `golden/commands.jsonl`：合法命令（daemon → 边车，每行一个 JSON 对象，`{"v":8,"op":…}`）。
+- `golden/events.jsonl`：合法事件（边车 → daemon，`{"v":8,"event":…}`）。
 - `golden/invalid-commands.jsonl`：必须被解析器拒绝（`BAD_REQUEST`）的命令行。
 
 ## PROXY v2 target admission (2026-10-30)
@@ -192,7 +200,7 @@ region auto 从该 map 选路，并把最后一次成功 map 缓存在 sidecar �
 `derpMapSource`（`configured`/`override`/`default`）。这些字段可选：Running
 事件不带 `derpMapURL` 时，daemon 按默认 map 处理。这不是旧版本兼容路径：旧版本
 边车在上文 flag-day 边界被整体拒绝（daemon `forwarding/controller.py` 与
-`internal/proto/message.go` 都只接受当前协议版本 v7）。
+`internal/proto/message.go` 都只接受当前协议版本 v8）。
 `mobe-tailcat-labrelay` 输出的 `{"v": 3, "derp": …}` 是它自己的 relay 配置信封，
 版本号与边车协议无关。
 
@@ -282,13 +290,13 @@ v4 引入固定槽位池（design-stable-zenoh-session-slots-2026-10-08 §4）�
   内核分配的端口并组装 connect set。
 - `allow` 不变：入站准入与出站槽位是两件事。
 
-## OrgFS admission description（协议 v7）
+## OrgFS admission description（协议 v8）
 
 `org-admission-fetch` 通过固定 Tailcat authority 读取已提交的整空间准入描述。请求、应答、私有 provider 回调以及成员副本的安装条件见 [固定 authority 取描述](../tailcat-admission/README.md#固定-authority-取整空间准入描述)。
 
-## expose key-set admission（协议 v7）
+## expose key-set admission（协议 v8）
 
-v7 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"keys"`；缺省直接拒绝并返回 `BAD_REQUEST`，不再默认 `"allow"`），并在 `admission: "keys"` 时新增 `keys` 数组：
+v8 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"keys"`；缺省直接拒绝并返回 `BAD_REQUEST`，不再默认 `"allow"`），并在 `admission: "keys"` 时新增 `keys` 数组：
 
 - `keys` 编码与上限：仅在 `admission: "keys"` 时出现且不得为 `null`；每项必须是规范写法（小写 `nodekey:` 前缀 + 64 位小写十六进制非零公钥，与成员表公钥写法一致），拒绝大写十六进制、无前缀写法、零值公钥与重复项；数组上限为 **4096** 项，超限时返回带 `requestId` 的 `BAD_REQUEST` 且边车不退出。
 - 准入语义：对端必须先通过 tailnet 成员准入，且其连接本机 server 时出示的每 server 派生客户端公钥（本边车成员名册中该成员的 `clientPublicByServer[本机 serverPublic]`，daemon 经 `membership-status` 读取；不取自目录设备行）必须命中该端口的 `keys` 集合；未命中的连接在 accept 或入池复查阶段直接关闭并计入 `deniedCount`，不触达本地后端。
@@ -296,7 +304,7 @@ v7 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"ke
 - 对同一端口、同一 `target` 与 `proxyProtocol` 再次发送 `expose` 时，在原监听上就地替换准入规则（支持 `keys` 集合增删以及 `keys` ↔ `allow` 切换），并关闭已建连接中不再被新规则放行的连接；仍被放行的连接不受影响。
 - `exposed` 事件回显 `admission`（`"allow"` 或 `"keys"`），仅在 `keys` 模式下附带整型 `keyCount`（`0..4096`），永不回显完整 `keys` 数组（含 `keys`、或 `keys` 模式缺 `keyCount`、或 `allow` 模式带 `keyCount` 的事件均在 `invalid-events.jsonl` 中被拒绝）。
 - daemon 对用户暴露端口只下发 `admission: "keys"`：集合由服务授权推导（含 `@members` 授权，展开为该 org 成员设备的公钥），没有授权时为空集合；`"allow"` 仍是协议的合法值，但 daemon 不再对用户暴露使用它。推导规则与日志事件见 [service-grants 契约](../service-grants/README.md)。
-- 协议为封闭格式，v6 及更早版本一律返回 `SIDECAR_PROTOCOL_MISMATCH`；升级步骤见 [migration-sidecar-protocol-v7.md](../../docs/guides/migration-sidecar-protocol-v7.md)。
+- 协议为封闭格式，v7 及更早版本一律返回 `SIDECAR_PROTOCOL_MISMATCH`；升级步骤见 [migration-sidecar-protocol-v8.md](../../docs/guides/migration-sidecar-protocol-v8.md)。
 
 ## mobile-expose-v1
 

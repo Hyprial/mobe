@@ -129,7 +129,7 @@ def _app(
         "MOBE_FORWARDING_UP",
         json.dumps(
             {
-                "v": 7, "requestId": "up-fixture",
+                "v": 8, "requestId": "up-fixture",
                 "op": "up",
                 "keyFile": str(tmp_path / "device-key.json"),
                 "membershipStore": str(tmp_path / 'membership.json'),

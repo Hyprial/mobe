@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -52,6 +54,60 @@ from .projection import (
     readiness_from_observation,
     snapshot_from_raw,
 )
+
+
+_FIELDS = {
+    "tailnetId",
+    "spaceId",
+    "inviteId",
+    "generation",
+    "state",
+    "owner",
+    "deviceId",
+    "peer",
+    "masterPublic",
+    "serverPublic",
+}
+
+
+def _page(raw: dict, tailnet_id: str, after: str) -> tuple[list[dict], str]:
+    decisions, cursor = raw.get("decisions"), raw.get("next")
+    if (
+        set(raw) != {"decisions", "next"}
+        or not isinstance(decisions, list)
+        or len(decisions) > 64
+    ):
+        raise ValueError("invalid decision page")
+    for row in decisions:
+        if (
+            not isinstance(row, dict)
+            or set(row) not in (_FIELDS, _FIELDS | {"boundSubject"})
+            or any(not isinstance(value, str) for value in row.values())
+            or row["tailnetId"] != tailnet_id
+            or not row["spaceId"]
+            or not row["generation"]
+            or row["inviteId"] <= after
+            or row["state"] not in ("issued", "redeemed", "withdrawn")
+            or (
+                "boundSubject" in row
+                and (not row["boundSubject"] or row["boundSubject"].startswith("user:"))
+            )
+        ):
+            raise ValueError("invalid decision")
+        identity = [
+            row[key]
+            for key in ("owner", "deviceId", "peer", "masterPublic", "serverPublic")
+        ]
+        if (
+            any(identity) != all(identity)
+            or (row["state"] == "issued" and any(identity))
+            or (row["state"] == "redeemed" and not all(identity))
+        ):
+            raise ValueError("invalid decision consumer")
+        after = row["inviteId"]
+    if cursor != "" and (not decisions or cursor != after):
+        raise ValueError("invalid decision cursor")
+    return decisions, cursor
 
 
 class TailnetService:
@@ -179,6 +235,85 @@ class TailnetService:
             deadline=deadline,
             now_ms=now_ms,
             log=log if log is not None else self._log,
+        )
+
+    def invitation_decisions(
+        self, tailnet_id: str, after: str = ""
+    ) -> tuple[list[dict], str]:
+        params = {"tailnetId": tailnet_id}
+        if after:
+            params["after"] = after
+        raw = self._rpc.request("invite-decisions", params, deadline=1.0)
+        try:
+            return _page(raw, tailnet_id, after)
+        except (AttributeError, TypeError, ValueError) as error:
+            raise ForwardingSidecarError(
+                "Invalid invitation decisions.", code="INVALID_STATUS"
+            ) from error
+
+    def child_admission(self, target: Binding, owner: str) -> tuple[str, str] | None:
+        if target.kind != "sub" or target.local_scope_id == target.tailnet_id:
+            raise ValueError("Expected inherited organization binding")
+        after = ""
+        deadline = time.monotonic() + 1.0
+        while True:
+            rows, after = self.invitation_decisions(target.tailnet_id, after)
+            for row in rows:
+                if (
+                    row["state"] == "redeemed"
+                    and row["spaceId"] == target.local_scope_id
+                    and row["owner"] == owner
+                ):
+                    return row["inviteId"], row["generation"]
+            if not after:
+                return None
+            if time.monotonic() >= deadline:
+                raise ForwardingSidecarError(
+                    "Invitation lookup timed out.", code="AUTHORITY_UNREACHABLE"
+                )
+
+    def withdraw_invitation(
+        self, tailnet_id: str, invite_id: str, generation: str
+    ) -> None:
+        digest = hashlib.sha256(
+            f"{tailnet_id}\0{invite_id}\0{generation}".encode()
+        ).hexdigest()
+        result = self._rpc.request(
+            "invite-withdraw",
+            {
+                "operationId": f"withdraw-invite-{digest}",
+                "tailnetId": tailnet_id,
+                "inviteId": invite_id,
+                "generation": generation,
+            },
+            deadline=1.0,
+        )
+        if (
+            result.get("withdrawn") is not True
+            or result.get("state") != "withdrawn"
+            or result.get("tailnetId") != tailnet_id
+            or result.get("inviteId") != invite_id
+            or result.get("generation") != generation
+            or type(result.get("consumed")) is not bool
+        ):
+            raise ForwardingSidecarError(
+                "Invalid withdrawal receipt.", code="INVALID_STATUS"
+            )
+
+    def revoke_withdrawn_device(
+        self, tailnet_id: str, device_id: str, revision: int, op: Op
+    ) -> None:
+        self._rpc.request(
+            "member-revoke",
+            {
+                "operationId": op.operation_id,
+                "tailnetId": tailnet_id,
+                "deviceIds": [device_id],
+                "expectedRevision": revision,
+                "confirmed": True,
+                "reason": "invite-withdrawn",
+            },
+            deadline=op.deadline,
         )
 
     def candidates(

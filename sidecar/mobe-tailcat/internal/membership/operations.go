@@ -64,7 +64,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 	tn := m.store.Tailnets[id]
 	if tn != nil && tn.Closed {
 		switch r.Op {
-		case "roster-fetch", "membership-status", "tailnet-forget", "tailnet-shutdown":
+		case "roster-fetch", "membership-status", "invite-decisions", "tailnet-forget", "tailnet-shutdown":
 		default:
 			m.mu.Unlock()
 			return nil, fail("MEMBER_REVOKED")
@@ -77,6 +77,21 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 			return nil, err
 		}
 		return bounded(status)
+	}
+	if r.Op == "invite-decisions" {
+		if tn == nil {
+			m.mu.Unlock()
+			return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
+		}
+		if !isAuthority(tn.Authority, m.self) {
+			m.mu.Unlock()
+			return nil, fail("AUTHORITY_REQUIRED")
+		}
+		var p DecisionsParams
+		json.Unmarshal(r.Params, &p)
+		data, err := decisionsPage(tn, p.After)
+		m.mu.Unlock()
+		return data, err
 	}
 	if r.Op == admissionFetchOp {
 		if tn == nil {
@@ -112,7 +127,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		}
 		return data, err
 	}
-	if r.Op == "invite-create" || (r.Op == "tailnet-shutdown" && tn != nil && !isAuthority(tn.Authority, m.self)) {
+	if r.Op == "invite-create" || ((r.Op == "invite-withdraw" || r.Op == "tailnet-shutdown") && tn != nil && !isAuthority(tn.Authority, m.self)) {
 		m.mu.Unlock()
 		return nil, fail("AUTHORITY_REQUIRED")
 	}
@@ -337,12 +352,24 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			if string(receipt.Request) != string(normal) {
 				return nil, fail("OPERATION_CONFLICT")
 			}
+			if r.Op == "invite-create" {
+				var out struct {
+					Invite InviteV3 `json:"invite"`
+				}
+				if json.Unmarshal(receipt.Result, &out) != nil || tn == nil {
+					return nil, fail("MEMBERSHIP_STORE_INVALID")
+				}
+				inv, exists := tn.Invites[out.Invite.InviteID]
+				if !exists || inv.Generation != operation || inv.State == InviteStateWithdrawn {
+					return nil, fail("INVITE_WITHDRAWN")
+				}
+			}
 			return receipt.Result, nil
 		}
 	}
 	if tn != nil && tn.Closed {
 		switch r.Op {
-		case "roster-fetch", "tailnet-forget", "tailnet-shutdown":
+		case "roster-fetch", "invite-decisions", "tailnet-forget", "tailnet-shutdown":
 		default:
 			return nil, fail("MEMBER_REVOKED")
 		}
@@ -474,18 +501,56 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		if !ID(p.SpaceID, 1024) || p.ExpiresAtMs <= now || p.ExpiresAtMs > now+3600000 || !validInviteBinding(p.BoundOwner, p.BoundSubject, p.BoundClientPublic) {
 			return nil, fail("BAD_REQUEST")
 		}
+		for _, existing := range current.Invites {
+			if existing.Generation == p.OperationID {
+				if existing.State == InviteStateWithdrawn {
+					return nil, fail("INVITE_WITHDRAWN")
+				}
+				return nil, fail("OPERATION_CONFLICT")
+			}
+		}
 		invite := Invite{
 			InviteID:          randomToken(),
+			Generation:        p.OperationID,
 			Token:             randomToken(),
 			SpaceID:           p.SpaceID,
 			BoundOwner:        p.BoundOwner,
 			BoundSubject:      p.BoundSubject,
 			BoundClientPublic: p.BoundClientPublic,
 			ExpiresAtMs:       p.ExpiresAtMs,
-			State:             "issued",
+			State:             InviteStateIssued,
 		}
 		current.Invites[invite.InviteID] = invite
 		result = map[string]any{"invite": InviteV3{3, id, current.Authority, invite.InviteID, invite.Token, invite.ExpiresAtMs}}
+	case "invite-withdraw":
+		if remote || current == nil || !isAuthority(current.Authority, m.self) {
+			return nil, fail("AUTHORITY_REQUIRED")
+		}
+		var p WithdrawParams
+		json.Unmarshal(r.Params, &p)
+		invite, ok := current.Invites[p.InviteID]
+		if !ok {
+			return nil, fail("INVITE_INVALID")
+		}
+		if invite.Generation != p.Generation {
+			return nil, fail("INVITE_GENERATION_MISMATCH")
+		}
+		invite.State = InviteStateWithdrawn
+		current.Invites[p.InviteID] = invite
+		result = WithdrawResult{
+			TailnetID:    id,
+			SpaceID:      invite.SpaceID,
+			InviteID:     invite.InviteID,
+			Generation:   invite.Generation,
+			State:        invite.State,
+			Withdrawn:    true,
+			Consumed:     invite.DeviceID != "",
+			Owner:        invite.Owner,
+			DeviceID:     invite.DeviceID,
+			Peer:         invite.Peer,
+			MasterPublic: invite.MasterPublic,
+			ServerPublic: invite.ServerPublic,
+		}
 	case "invite-redeem":
 		return nil, fail("MEMBER_CONFLICT")
 	case "authority-repin":
@@ -547,7 +612,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			current.Members[device] = member
 		}
 		for inviteID, invite := range current.Invites {
-			invite.State = "revoked"
+			invite.State = InviteStateWithdrawn
 			current.Invites[inviteID] = invite
 		}
 		result = map[string]any{"tailnetId": id, "revision": current.Revision, "closed": true,

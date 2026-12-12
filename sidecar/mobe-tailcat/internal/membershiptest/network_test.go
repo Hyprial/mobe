@@ -39,9 +39,7 @@ func start(t *testing.T, id string, derp *engine.DERPOverride) *node {
 		t.Fatal(err)
 	}
 	cfg := engine.UpConfig{KeyFile: keyFile, MembershipStore: filepath.Join(dir, "tailnet", "membership.json"), Owner: "owner-" + id, DeviceID: id, ControlPort: 7448, PeerPort: 7447, InboundTarget: "unix:" + filepath.Join(dir, "backend"), AddressFile: filepath.Join(dir, "address"), DERP: derp, Slots: []string{filepath.Join(dir, "slot-00"), filepath.Join(dir, "slot-a"), filepath.Join(dir, "slot-b"), filepath.Join(dir, "slot-c")}}
-	e := &engine.Engine{
-		MemberAdmit: func(context.Context, membership.MemberAdmitParams) error { return nil },
-	}
+	e := &engine.Engine{}
 	if _, _, err := e.Up(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +55,7 @@ func pin(n *node) membership.Authority {
 }
 func run(n *node, op string, p any) (json.RawMessage, error) {
 	b, _ := json.Marshal(p)
-	return n.e.Membership(context.Background(), membership.Request{V: 7, Op: op, RequestID: "r", Params: b})
+	return n.e.Membership(context.Background(), membership.Request{V: 8, Op: op, RequestID: "r", Params: b})
 }
 func call(t *testing.T, n *node, op string, p any) json.RawMessage {
 	t.Helper()

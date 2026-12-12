@@ -123,7 +123,7 @@ def _admitted(daemon: Daemon, device: Any) -> bool:
     """Whether the sidecar's gate now admits ``device`` to the port."""
 
     controller = daemon.supervisor.endpoints().controller._controller
-    probe = {"v": 7, "op": "fixture-connect", "port": PORT, "device": device.device_id}
+    probe = {"v": 8, "op": "fixture-connect", "port": PORT, "device": device.device_id}
     return controller._request(probe, "fixture-connected")["admitted"] is True
 
 
