@@ -105,6 +105,7 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "agent.home-census",
         "agent.list",
         "user.provider.login",
+        "user.provider.catalog",
         "user.provider.list",
         "user.provider.logout",
         "user.provider.login.status", "user.provider.login.cancel", "user.provider.login.callback",
