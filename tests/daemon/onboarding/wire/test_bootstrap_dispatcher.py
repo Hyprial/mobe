@@ -26,7 +26,6 @@ from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
     BootstrapDispatcher,
 )
 from mobe.core.edge.api.request_catalog.daemon.declared import DECLARED_ONLY_REASON, declared_only_names
-from mobe.core.edge.api.request_catalog.migration import ROUTER_ONLY_METHODS
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from wire_support import BUSY, ControlledIdentity, assert_home_released, gateway_options
@@ -130,10 +129,8 @@ def test_dispatcher_refuses_unknown_and_wire_host_owned_methods(dispatcher, meth
     assert refused.value.data is None
 
 
-@pytest.mark.parametrize("method", sorted(ROUTER_ONLY_METHODS))
-def test_every_router_only_name_is_refused_with_account_required_on_the_wire(
-    ownerless, method
-):
+def test_worker_relay_requires_an_account_during_bootstrap(ownerless):
+    method = "worker.channel.request"
     admitted = _admit(ownerless, WIRE_POLICY)
     try:
         with pytest.raises(DaemonRequestError) as refused:

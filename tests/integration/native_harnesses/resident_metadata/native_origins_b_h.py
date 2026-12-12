@@ -536,4 +536,7 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/tailnet/__init__.py": ("binding", ("new-module: runtime tailnet port contracts package entry (slice 1)",)),
     "core/runtime/ports/tailnet/ports.py": ("resident", ("new-module: runtime tailnet Protocol definitions (slice 1)",)),
     "core/runtime/ports/tailnet/types.py": ("resident", ("new-module: runtime tailnet immutable cross-layer value types (slice 1)",)),
+    "core/app/configuration/daemon_proxy/__init__.py": ("resident", ("new-module: per-home proxy settings facade",)),
+    "core/app/configuration/daemon_proxy/policy.py": ("resident", ("new-module: outbound proxy resolution and local bypass policy",)),
+    "core/app/configuration/daemon_proxy/store.py": ("resident", ("new-module: private versioned proxy preference storage",)),
 }
