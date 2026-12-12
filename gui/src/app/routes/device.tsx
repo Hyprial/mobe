@@ -79,7 +79,7 @@ type DeviceRoute = Extract<GuiRoute, { page: 'device' }>;
 type SettingsRoute = Extract<GuiRoute, { page: 'settings' }>;
 
 const SECTION_TITLES: Readonly<Record<DeviceSectionLink, string>> = {
-  'provider-keys': '模型服务商 Key',
+  'provider-keys': '模型服务商',
   platforms: '平台接入',
   diagnostics: '运行诊断',
   updates: '服务更新与迁移记录',
@@ -88,7 +88,7 @@ const SECTION_TITLES: Readonly<Record<DeviceSectionLink, string>> = {
 function sectionsOf(ctx: Ctx, ports: DevicePorts): Record<DeviceSectionLink, boolean> {
   const device = ports.device;
   return {
-    'provider-keys': Boolean(ports.providers),
+    'provider-keys': true,
     platforms: ctx.canCall('adapter.list'),
     diagnostics: Boolean(device.diagnostic || device.logs),
     updates: Boolean(device.autoupdate || device.steps || device.history),
@@ -125,7 +125,7 @@ function UpdatesSection({ apis }: { readonly apis: DeviceApis }) {
 }
 
 function sectionBody(section: DeviceSectionLink, ports: DevicePorts): ReactNode {
-  if (section === 'provider-keys') return ports.providers ? <ProviderKeysSection api={ports.providers} /> : null;
+  if (section === 'provider-keys') return ports.providers ? <ProviderKeysSection api={ports.providers} /> : <ProviderKeysView listAvailable={false} />;
   if (section === 'platforms') return <PlatformsSection api={ports.platforms} />;
   if (section === 'diagnostics') return <DiagnosticsSection apis={ports.device} />;
   return <UpdatesSection apis={ports.device} />;
