@@ -81,7 +81,7 @@ launch fails the visual check even if the installer produced a receipt. A missin
 image review. Confirm shutdown, service removal and restoration of the isolation setting. Separate
 ad-hoc behavior from Developer ID, notarization, stapling and Gatekeeper results.
 
-The [first hosted comparison](https://github.com/Hyprial/mobe/actions/runs/48995807261) used
+The first hosted comparison (`gh run view 48995807261`) used
 `d8fff05003` as the old control and `453d36e7d2` and `8d0d2f26e5` as seeded builds. Its second
 attempt captured the old install error. Both seeded installers wrote receipts but stopped at
 service readiness. The window image and the bootstrap stage were both needed to identify that
