@@ -174030,7 +174030,7 @@
                       "type": "integer"
                     },
                     "shut": {
-                      "type": "integer"
+                      "type": "boolean"
                     }
                   },
                   "required": [

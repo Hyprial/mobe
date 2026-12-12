@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator
 
+from mobe.core.app.hooks.service import DaemonHookService
 from mobe.core.edge.api.ipc import router as ipc_router
 from mobe.core.edge.api.request_catalog import (
     METHOD_REGISTRY,
@@ -20,7 +21,7 @@ from mobe.core.edge.api.request_catalog import (
     daemon_openapi,
 )
 from mobe.core.edge.api.request_catalog.migration import ROUTER_ONLY_METHODS
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, HookBus, HookEvent, ipc_errors
 
 from .support import (
     ProxyPsApp,
@@ -158,6 +159,34 @@ def test_ps_registry_delegates_copied_open_params_and_accepts_extended_results(
         assert actual == variant
         assert proxy.calls == [params]
         assert proxy.calls[0] is not params
+
+
+@pytest.mark.parametrize("shut", [False, True])
+def test_ps_registry_accepts_real_hook_lane(tmp_path: Path, actor_host, shut: bool) -> None:
+    class Observer:
+        def observe(self, event: HookEvent) -> None:
+            raise AssertionError(f"unexpected event: {event}")
+
+    app = base_application(tmp_path)
+    bus = HookBus(actor_host=actor_host)
+    app._hook_bus = bus
+    try:
+        bus.register("status-test", Observer(), ["turn.completed"])
+        app._daemon_hooks = DaemonHookService(
+            bus=bus,
+            config_path_for_agent=lambda _actor: tmp_path / "hooks.json",
+            consumers={},
+            handler_notifier=lambda *_args, **_kwargs: None,
+        )
+        if shut:
+            assert bus.close()
+
+        result = METHOD_REGISTRY.invoke(app, "ps", {})
+        [lane] = result["daemon"]["hooks"]
+        assert lane["name"] == "status-test"
+        assert lane["shut"] is shut
+    finally:
+        close_application(app)
 
 
 def test_ps_registry_preserves_wire_output_and_errors_and_rejects_malformed_result(

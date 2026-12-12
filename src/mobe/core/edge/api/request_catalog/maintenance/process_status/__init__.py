@@ -83,7 +83,7 @@ _HOOK_LANE_SCHEMA = _open_object(
         "closed": _INTEGER,
         "delivered": _INTEGER,
         "failed": _INTEGER,
-        "shut": _INTEGER,
+        "shut": _BOOLEAN,
     },
     (
         "name",

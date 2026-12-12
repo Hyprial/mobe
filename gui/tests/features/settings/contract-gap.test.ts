@@ -172,6 +172,7 @@ describe('daemon request HTTP projection gap', () => {
       'workflow.status',
       'autoupdate.trigger',
       'down',
+      'ps',
       'message.member_delivery.retry',
       'mobile.pair.confirm',
       'mobile.pair.create',
