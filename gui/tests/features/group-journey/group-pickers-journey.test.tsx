@@ -1,0 +1,571 @@
+/**
+ * Decision record (DEV-UI-04 group pickers, 2026-12-12):
+ * - Behavior tests covering #522 F12, B07, B08, B09 and #455 J01, J03 across GroupNewView and GroupPanel:
+ *   search filtering with surviving selected summary/count, explicit confirm/cancel, organization setup
+ *   round-trip with scoped session draft and candidate revalidation, subject isolation, no replay on unknown,
+ *   factual owner/device/addedBy attribution, ordinary member application vs manager approval notifications,
+ *   cross-owner refusal while preserving same-owner flows, and missing title/avatar edit notifications.
+ * - jsdom evidence with hand-written ports and real NotificationsProvider/ToastHost only.
+ */
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
+import { DomainError, TransportError } from '../../../src/client';
+import type { AgentsApi } from '../../../src/features/agents';
+import {
+  GroupNewView,
+  GroupPanel,
+  useGroupNewController,
+  useGroupPanel,
+  type ConversationPorts,
+} from '../../../src/features/chat';
+import type { GroupAdminApi, GroupDetail, GroupMember, MessageReadApi } from '../../../src/features/chat-channels';
+import { OrgDomainProvider, UNWIRED_SNAPSHOT, createUnwiredGateway, type OrgDomainSource } from '../../../src/features/org';
+import type { GuiRoute, ObjectPanelSubject } from '../../../src/state/routes';
+import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
+
+const ALICE = 'user:alice';
+const ZHOU = 'user:zhou';
+const GROUP_ID = 'g.journeygroupaaaaaaaaaaaaaa';
+const RESEARCH_ID = 'a.researchaaaaaaaaaaaaaaaaaa';
+const ASSISTANT_ID = 'a.assistantaaaaaaaaaaaaaaaaa';
+const REMOVED_ID = 'a.removedaaaaaaaaaaaaaaaaaaa';
+const RESEARCH_URI = 'agent:alice:mac-mini:research';
+const ASSISTANT_URI = 'agent:alice:mac-mini:assistant';
+const REMOVED_URI = 'agent:alice:mac-mini:removed';
+
+const DIAGNOSTICS = {
+  method: 'conversations.create',
+  requestId: 'req-journey-1',
+  status: 400,
+  dispatch: 'dispatched' as const,
+  catalogDigest: 'd1',
+  attempts: 1,
+  startedAt: 1,
+  durationMs: 4,
+};
+
+afterEach(() => {
+  window.history.replaceState(null, '');
+});
+
+function makeAgentRow(uri: string, actor: string, displayName: string, agentId: string, owner = 'alice', host = 'mac-mini') {
+  return {
+    actor,
+    agentId,
+    uri,
+    displayName,
+    owner,
+    host,
+    provider: null,
+    model: null,
+    harness: null,
+    preferredHarness: null,
+    capabilities: [],
+    runState: { runtime: 'online' as const },
+    cwd: null,
+    homeMtimeMs: null,
+    createdAtMs: null,
+    hasLastSessionId: null,
+    lastActiveAtMs: null,
+  };
+}
+
+function makeReadApi(): MessageReadApi {
+  return {
+    query: async () => [],
+    conversations: async () => ({ entries: [], groups: [], nextCursor: null, recordAvailable: true }),
+    history: async () => ({ entries: [], nextCursor: null, recordAvailable: true }),
+    lookup: async () => ({ status: 'unknown', reason: 'not-found' }),
+  };
+}
+
+function makeMember(
+  memberId: string,
+  kind: 'user' | 'agent',
+  displayName: string,
+  options: { manager?: boolean; addedBy?: string; address?: string } = {},
+): GroupMember {
+  return {
+    memberId,
+    kind,
+    displayName,
+    manager: options.manager ?? false,
+    joinedAtMs: 10_000,
+    addedBy: options.addedBy ?? ALICE,
+    ...(options.address ? { address: options.address } : {}),
+  };
+}
+
+function makeGroupDetail(overrides: Partial<GroupDetail> = {}): GroupDetail {
+  return {
+    conversationId: GROUP_ID,
+    title: '周末协作',
+    createdBy: ALICE,
+    createdAtMs: 10_000,
+    self: ALICE,
+    canManageMembers: true,
+    members: [
+      makeMember(ALICE, 'user', 'Alice', { manager: true, addedBy: ALICE }),
+      makeMember(ZHOU, 'user', '小周', { addedBy: ALICE }),
+      makeMember(RESEARCH_ID, 'agent', 'Research', { addedBy: ALICE, address: RESEARCH_URI }),
+    ],
+    ...overrides,
+  };
+}
+
+const STATIC_PEOPLE = async () => [
+  { createdAtMs: 0, updatedAtMs: 0, userKey: 'u-alice', displayName: 'Alice', nickname: null, realName: null, owner: 'alice', kind: 'member' as const },
+  { createdAtMs: 0, updatedAtMs: 0, userKey: 'u-zhou', displayName: '小周', nickname: null, realName: null, owner: 'zhou', kind: 'member' as const },
+];
+
+function makeOrgSource(orgs: readonly { id: string; name: string }[]): OrgDomainSource {
+  return {
+    initial: {
+      ...UNWIRED_SNAPSHOT,
+      status: 'ready',
+      orgs: orgs.map((o) => ({
+        id: o.id,
+        name: o.name,
+        kind: 'work' as const,
+        role: 'owner' as const,
+        lifecycle: 'active' as const,
+        ownerLabel: 'Alice',
+        authorityDevice: true,
+        deviceCount: 1,
+        parentId: null,
+        tailnetId: null,
+      })),
+    },
+    createGateway: () => createUnwiredGateway(),
+  };
+}
+
+function makeNewCapabilities(options: {
+  actor?: string;
+  generation?: string;
+  includeRemoved?: boolean;
+  createGroup?: GroupAdminApi['createGroup'];
+} = {}): GuiCapabilities {
+  const actor = options.actor ?? ALICE;
+  const generation = options.generation ?? 'gen-1';
+  const rows = [
+    makeAgentRow(RESEARCH_URI, 'research', 'Research', RESEARCH_ID, 'alice', 'mac-mini'),
+    makeAgentRow(ASSISTANT_URI, 'assistant', '周末小帮手', ASSISTANT_ID, 'alice', 'mac-mini'),
+    ...(options.includeRemoved ? [makeAgentRow(REMOVED_URI, 'removed', '待删助手', REMOVED_ID, 'alice', 'mac-mini')] : []),
+  ];
+  const targets = [
+    { targetKind: 'agent', targetUri: RESEARCH_URI, actor: RESEARCH_URI, deliverable: true, agentId: RESEARCH_ID, displayName: 'Research' },
+    { targetKind: 'agent', targetUri: ASSISTANT_URI, actor: ASSISTANT_URI, deliverable: true, agentId: ASSISTANT_ID, displayName: '周末小帮手' },
+    ...(options.includeRemoved
+      ? [{ targetKind: 'agent', targetUri: REMOVED_URI, actor: REMOVED_URI, deliverable: true, agentId: REMOVED_ID, displayName: '待删助手' }]
+      : []),
+  ];
+  return {
+    ...createWebGuiCapabilities(),
+    agents: { list: async () => rows } as AgentsApi,
+    messageRead: makeReadApi(),
+    chatTargets: async () => targets,
+    groupAdmin: {
+      createGroup: options.createGroup ?? (async ({ title, members }) => makeGroupDetail({
+        title,
+        members: [
+          makeMember(ALICE, 'user', 'Alice', { manager: true, addedBy: ALICE }),
+          ...members.map((id) => makeMember(id, id.startsWith('user:') ? 'user' : 'agent', id === ASSISTANT_ID ? '周末小帮手' : id === RESEARCH_ID ? 'Research' : '小周')),
+        ],
+      })),
+      getGroup: async () => makeGroupDetail(),
+      addMember: async () => ({ conversationId: GROUP_ID, members: [], entryId: null }),
+      removeMember: async () => ({ conversationId: GROUP_ID, members: [], entryId: null }),
+    },
+    chatSession: { actor, generation },
+  };
+}
+
+function GroupNewHarness({
+  capabilities,
+  navigate = vi.fn(),
+  toast = vi.fn(),
+  backToChat,
+  people = STATIC_PEOPLE,
+}: {
+  readonly capabilities: GuiCapabilities;
+  readonly navigate?: (route: GuiRoute) => void;
+  readonly toast?: Parameters<typeof useGroupNewController>[0]['notify'];
+  readonly backToChat?: () => void;
+  readonly people?: Parameters<typeof useGroupNewController>[0]['people'];
+}) {
+  const view = useGroupNewController({ capabilities, navigate, notify: toast, backToChat, people });
+  return <GroupNewView {...view} />;
+}
+
+function GroupPanelHarness({
+  capabilities,
+  ports,
+  canCall = () => true,
+  canChangeAvatar = false,
+  navigate = vi.fn(),
+  openPanel = vi.fn(),
+  toast = vi.fn(),
+}: {
+  readonly capabilities: GuiCapabilities;
+  readonly ports?: Partial<ConversationPorts>;
+  readonly canCall?: (method: string) => boolean;
+  readonly canChangeAvatar?: boolean;
+  readonly navigate?: (route: GuiRoute) => void;
+  readonly openPanel?: (subject: ObjectPanelSubject | null) => void;
+  readonly toast?: Parameters<typeof useGroupPanel>[0]['notify'];
+}) {
+  const view = useGroupPanel({
+    conversationId: GROUP_ID,
+    capabilities,
+    ports: ports as ConversationPorts | undefined,
+    canCall,
+    canChangeAvatar,
+    navigate,
+    openPanel,
+    notify: toast,
+  });
+  return <GroupPanel {...view} />;
+}
+
+describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', () => {
+  it('supports search with surviving selected names/count, factual owner/device attribution, and explicit confirm', async () => {
+    const createGroup = vi.fn<GroupAdminApi['createGroup']>(async ({ title, members }) => makeGroupDetail({ title, members: members.map((id) => makeMember(id, id.startsWith('user:') ? 'user' : 'agent', id)) }));
+    const navigate = vi.fn();
+    renderWithNotifications(<GroupNewHarness capabilities={makeNewCapabilities({ createGroup })} navigate={navigate} />);
+
+    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    const selectedRegion = screen.getByLabelText('已选成员');
+    expect(within(selectedRegion).getByText('已选 0 位')).toBeInTheDocument();
+    expect(screen.getAllByText(/Alice 的 Agent · 设备 mac-mini/).length).toBeGreaterThanOrEqual(2);
+
+    const search = screen.getByRole('searchbox', { name: '搜索成员' });
+    fireEvent.change(search, { target: { value: '小周' } });
+    expect(screen.queryByRole('switch', { name: 'Research · Agent' })).toBeNull();
+    fireEvent.click(screen.getByRole('switch', { name: '小周' }));
+    expect(within(selectedRegion).getByText('已选 1 位')).toBeInTheDocument();
+    expect(within(selectedRegion).getByText('小周')).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: '周末小帮手' } });
+    expect(screen.queryByRole('switch', { name: '小周' })).toBeNull();
+    expect(within(selectedRegion).getByText('已选 1 位')).toBeInTheDocument();
+    expect(within(selectedRegion).getByText('小周')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手 · Agent' }));
+    expect(within(selectedRegion).getByText('已选 2 位')).toBeInTheDocument();
+    expect(within(selectedRegion).getByText('周末小帮手')).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: '不存在的关键词' } });
+    expect(screen.getByText('没有匹配的成员')).toBeInTheDocument();
+    expect(within(selectedRegion).getByText('已选 2 位')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '清空搜索' }));
+    expect(screen.getByRole('switch', { name: '小周' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('switch', { name: '周末小帮手 · Agent' })).toHaveAttribute('aria-checked', 'true');
+
+    expect(createGroup).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '周末协作' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID }));
+    expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({
+      title: '周末协作',
+      members: [ZHOU, ASSISTANT_ID],
+    }));
+  });
+
+  it('persists owner-scoped draft in merged history.state without URL rewrite or web storage, revalidates candidates, and clears on cancel or success', async () => {
+    const navigate = vi.fn();
+    const backToChat = vi.fn();
+    const createGroup = vi.fn<GroupAdminApi['createGroup']>(async ({ title }) => makeGroupDetail({ title }));
+    const initialUrl = window.location.href;
+    window.history.replaceState({ existingRouteKey: 'keep-me' }, '');
+
+    const first = renderWithNotifications(
+      <OrgDomainProvider source={makeOrgSource([])}>
+        <GroupNewHarness
+          capabilities={makeNewCapabilities({ actor: ALICE, generation: 'g-b07', includeRemoved: true, createGroup })}
+          navigate={navigate}
+          backToChat={backToChat}
+        />
+      </OrgDomainProvider>,
+    );
+
+    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '组织前草稿' } });
+    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手 · Agent' }));
+    fireEvent.click(screen.getByRole('switch', { name: '待删助手 · Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: '先创建组织' }));
+    expect(navigate).toHaveBeenCalledWith({ page: 'org' });
+    expect(window.location.href).toBe(initialUrl);
+    expect((window.history.state as Record<string, unknown>)?.existingRouteKey).toBe('keep-me');
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+    first.unmount();
+
+    const otherSubject = renderWithNotifications(
+      <GroupNewHarness
+        capabilities={makeNewCapabilities({ actor: ZHOU, generation: 'g-b07', createGroup })}
+        navigate={navigate}
+      />,
+    );
+    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    expect(screen.getByLabelText('群聊名称')).toHaveValue('');
+    expect(within(screen.getByLabelText('已选成员')).getByText('已选 0 位')).toBeInTheDocument();
+    otherSubject.unmount();
+
+    const restored = renderWithNotifications(
+      <OrgDomainProvider source={makeOrgSource([{ id: 'org-acme', name: 'Acme' }])}>
+        <GroupNewHarness
+          capabilities={makeNewCapabilities({ actor: ALICE, generation: 'g-b07', includeRemoved: false, createGroup })}
+          navigate={navigate}
+          backToChat={backToChat}
+        />
+      </OrgDomainProvider>,
+    );
+    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    expect(screen.getByLabelText('群聊名称')).toHaveValue('组织前草稿');
+    await waitFor(() => expect(within(screen.getByLabelText('已选成员')).getByText('已选 1 位')).toBeInTheDocument());
+    expect(screen.getByRole('switch', { name: '周末小帮手 · Agent' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(screen.getByLabelText('已选成员')).queryByText('待删助手')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(backToChat).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('群聊名称')).toHaveValue('');
+    expect(within(screen.getByLabelText('已选成员')).getByText('已选 0 位')).toBeInTheDocument();
+    expect((window.history.state as Record<string, unknown>)?.existingRouteKey).toBe('keep-me');
+    restored.unmount();
+
+    const afterCancel = renderWithNotifications(
+      <GroupNewHarness
+        capabilities={makeNewCapabilities({ actor: ALICE, generation: 'g-b07', createGroup })}
+        navigate={navigate}
+      />,
+    );
+    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    expect(screen.getByLabelText('群聊名称')).toHaveValue('');
+    expect(within(screen.getByLabelText('已选成员')).getByText('已选 0 位')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '成功清草稿' } });
+    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手 · Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: '前往组织设置' }));
+    fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
+    await waitFor(() => expect(createGroup).toHaveBeenCalledTimes(1));
+    afterCancel.unmount();
+
+    renderWithNotifications(
+      <GroupNewHarness
+        capabilities={makeNewCapabilities({ actor: ALICE, generation: 'g-b07', createGroup })}
+        navigate={navigate}
+      />,
+    );
+    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    expect(screen.getByLabelText('群聊名称')).toHaveValue('');
+    expect(within(screen.getByLabelText('已选成员')).getByText('已选 0 位')).toBeInTheDocument();
+    expect((window.history.state as Record<string, unknown>)?.existingRouteKey).toBe('keep-me');
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it('preserves unsubmitted draft across browser refresh via history.state without touching web storage', async () => {
+    const first = renderWithNotifications(
+      <GroupNewHarness capabilities={makeNewCapabilities({ actor: ALICE, generation: 'g-refresh' })} />,
+    );
+    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '刷新保留群' } });
+    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手 · Agent' }));
+    window.dispatchEvent(new Event('beforeunload'));
+    first.unmount();
+
+    renderWithNotifications(
+      <GroupNewHarness capabilities={makeNewCapabilities({ actor: ALICE, generation: 'g-refresh' })} />,
+    );
+    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    expect(screen.getByLabelText('群聊名称')).toHaveValue('刷新保留群');
+    expect(within(screen.getByLabelText('已选成员')).getByText('已选 1 位')).toBeInTheDocument();
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it('does not replay creation or overwrite unsettled title when remounting in unknown state', async () => {
+    const createGroup = vi.fn<GroupAdminApi['createGroup']>(async () => {
+      throw new TransportError('network', 'DAEMON_UNAVAILABLE', 'dropped', { ...DIAGNOSTICS, dispatch: 'unknown' });
+    });
+    const caps = makeNewCapabilities({ actor: ALICE, generation: 'g-unk', createGroup });
+    const first = renderWithNotifications(<GroupNewHarness capabilities={caps} />);
+
+    await screen.findByRole('switch', { name: '周末小帮手 · Agent' });
+    fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '未知群' } });
+    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手 · Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: '前往组织设置' }));
+    fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
+    expect(await screen.findByText('结果未知。')).toBeInTheDocument();
+    expect(createGroup).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    renderWithNotifications(<GroupNewHarness capabilities={caps} />);
+    expect(await screen.findByText('结果未知。')).toBeInTheDocument();
+    expect(screen.getByLabelText('群聊名称')).toHaveValue('未知群');
+    expect(screen.getByRole('button', { name: '取消' })).toBeDisabled();
+    expect(createGroup).toHaveBeenCalledTimes(1);
+  });
+
+  it('surfaces cross-owner refusal on group create while preserving the same-owner path', async () => {
+    const createGroup = vi.fn<GroupAdminApi['createGroup']>(async ({ title, members }) => {
+      if (members.includes(ZHOU)) {
+        throw new DomainError('UNSUPPORTED_TARGET', 'cross owner', null, DIAGNOSTICS);
+      }
+      return makeGroupDetail({ title });
+    });
+    const toast = vi.fn();
+    const navigate = vi.fn();
+    renderWithNotifications(<GroupNewHarness capabilities={makeNewCapabilities({ createGroup })} navigate={navigate} toast={toast} />);
+
+    await screen.findByRole('switch', { name: '小周' });
+    fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '评审群' } });
+    fireEvent.click(screen.getByRole('switch', { name: '小周' }));
+    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手 · Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
+
+    expect(await screen.findByText(/不能将其他所有者的对象加入群聊/)).toBeInTheDocument();
+    expect(toast).toHaveBeenCalledWith({ tone: 'error', text: '创建群聊暂不可用。' });
+    expect(navigate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '移除 小周' }));
+    fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID }));
+    expect(createGroup).toHaveBeenLastCalledWith(expect.objectContaining({ members: [ASSISTANT_ID] }));
+  });
+});
+
+describe('DEV-UI-04 group panel attribution, search, role actions and missing edits (#522 B08, B09; #455 J01, J03)', () => {
+  it('shows factual owner, device and addedBy attribution, supports add-members search/cancel, and handles cross-owner refusal while preserving same-owner add', async () => {
+    let members = [
+      makeMember(ALICE, 'user', 'Alice', { manager: true, addedBy: ALICE }),
+      makeMember(RESEARCH_ID, 'agent', 'Research', { addedBy: ALICE, address: RESEARCH_URI }),
+    ];
+    const addMember = vi.fn<GroupAdminApi['addMember']>(async ({ conversationId, member: targetId }) => {
+      if (targetId === ZHOU) {
+        throw new DomainError('UNSUPPORTED_TARGET', 'cross owner', null, { ...DIAGNOSTICS, method: 'conversations.members.add' });
+      }
+      members = [...members, makeMember(targetId, 'agent', '周末小帮手', { addedBy: ALICE, address: ASSISTANT_URI })];
+      return { conversationId, members, entryId: 'e-1' };
+    });
+    const caps: GuiCapabilities = {
+      ...makeNewCapabilities(),
+      groupAdmin: {
+        createGroup: async () => makeGroupDetail({ members }),
+        getGroup: async () => makeGroupDetail({ members, canManageMembers: true }),
+        addMember,
+        removeMember: async () => ({ conversationId: GROUP_ID, members, entryId: null }),
+      },
+    };
+    renderWithNotifications(<GroupPanelHarness capabilities={caps} ports={{ people: STATIC_PEOPLE }} />);
+
+    expect(await screen.findByText('2 位成员')).toBeInTheDocument();
+    const memberList = screen.getByRole('list', { name: '群聊成员' });
+    expect(within(memberList).getByText(/Alice 的 Agent · 设备 mac-mini · 由你添加/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    await screen.findByRole('switch', { name: '周末小帮手' });
+    expect(screen.queryByRole('switch', { name: 'Research' })).toBeNull();
+
+    const search = screen.getByRole('searchbox', { name: '搜索成员' });
+    const selectedRegion = screen.getByLabelText('已选成员');
+    fireEvent.change(search, { target: { value: '小周' } });
+    fireEvent.click(screen.getByRole('switch', { name: '小周' }));
+    fireEvent.change(search, { target: { value: '周末小帮手' } });
+    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手' }));
+    expect(within(selectedRegion).getByText('已选 2 位')).toBeInTheDocument();
+    expect(within(selectedRegion).getByText('小周')).toBeInTheDocument();
+    expect(within(selectedRegion).getByText('周末小帮手')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(addMember).not.toHaveBeenCalled();
+    expect(screen.getByRole('list', { name: '群聊成员' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    await screen.findByRole('switch', { name: '小周' });
+    expect(within(screen.getByLabelText('已选成员')).getByText('已选 0 位')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('switch', { name: '小周' }));
+    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+
+    expect(await screen.findByText(/不能将其他所有者的对象加入群聊/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '放弃' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    expect(await screen.findByText('3 位成员')).toBeInTheDocument();
+    expect(addMember).toHaveBeenLastCalledWith(expect.objectContaining({ member: ASSISTANT_ID }));
+  });
+
+  it('distinguishes ordinary member application and manager approval via useNotifyUnavailable without granting permissions', async () => {
+    const addMember = vi.fn<GroupAdminApi['addMember']>();
+    const memberCaps: GuiCapabilities = {
+      ...makeNewCapabilities({ actor: ZHOU }),
+      groupAdmin: {
+        createGroup: async () => makeGroupDetail(),
+        getGroup: async () => makeGroupDetail({ self: ZHOU, canManageMembers: false }),
+        addMember,
+        removeMember: async () => ({ conversationId: GROUP_ID, members: [], entryId: null }),
+      },
+    };
+    const memberRender = renderWithNotifications(<GroupPanelHarness capabilities={memberCaps} ports={{ people: STATIC_PEOPLE }} />);
+    expect(await screen.findByText('3 位成员')).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: '群聊成员' })).getAllByText(/由 Alice 添加/).length).toBe(2);
+    expect(screen.queryByRole('button', { name: '＋ 添加成员' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '审批入群申请' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '申请带入 Agent' }));
+    expectUnavailableToast('申请带入 Agent暂不可用。');
+    expect(addMember).not.toHaveBeenCalled();
+    memberRender.unmount();
+
+    const managerCaps: GuiCapabilities = {
+      ...makeNewCapabilities({ actor: ALICE }),
+      groupAdmin: {
+        createGroup: async () => makeGroupDetail(),
+        getGroup: async () => makeGroupDetail({ self: ALICE, canManageMembers: true }),
+        addMember,
+        removeMember: async () => ({ conversationId: GROUP_ID, members: [], entryId: null }),
+      },
+    };
+    renderWithNotifications(<GroupPanelHarness capabilities={managerCaps} ports={{ people: STATIC_PEOPLE }} />);
+    expect(await screen.findByRole('button', { name: '＋ 添加成员' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '申请带入 Agent' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '审批入群申请' }));
+    expectUnavailableToast('审批入群申请暂不可用。');
+    expect(addMember).not.toHaveBeenCalled();
+  });
+
+  it('reports unavailable warning on missing group title and avatar edits without mutating title or navigating', async () => {
+    const navigate = vi.fn();
+    const caps: GuiCapabilities = {
+      ...makeNewCapabilities(),
+      groupAdmin: {
+        createGroup: async () => makeGroupDetail(),
+        getGroup: async () => makeGroupDetail({ title: '原群名' }),
+        addMember: async () => ({ conversationId: GROUP_ID, members: [], entryId: null }),
+        removeMember: async () => ({ conversationId: GROUP_ID, members: [], entryId: null }),
+      },
+    };
+    renderWithNotifications(
+      <GroupPanelHarness capabilities={caps} ports={{}} canChangeAvatar={false} navigate={navigate} />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '编辑' }));
+    fireEvent.click(screen.getByRole('button', { name: '更换头像' }));
+    expectUnavailableToast('更换群头像暂不可用。');
+    expect(navigate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭提示' }));
+    fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '伪改名' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expectUnavailableToast('修改群聊名称暂不可用。');
+
+    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    expect(screen.getByRole('heading', { name: '原群名' })).toBeInTheDocument();
+  });
+});

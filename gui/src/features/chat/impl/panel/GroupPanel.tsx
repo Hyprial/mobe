@@ -4,11 +4,13 @@
  *   group does not belong to an organisation (owner decision #2). No 「移出成员」 entry (owner decision #4).
  * - Title refusals render under the input with the typed text kept; an unknown result replaces 保存 with
  *   重新确认 and locks the input so the retried key carries the same title.
+ * - DEV-UI-04 (2026-12-12): adds search, surviving selected chips/count and explicit cancel in AddMembers,
+ *   cross-owner refusal alert markup, and separate ordinary-member application vs manager approval buttons.
  */
 import './panels.css';
 import { useId } from 'react';
 import { Avatar } from '../../../../components/avatar';
-import { Button, EmptyState, ErrorState, Field, ListRow, LoadingState, Switch } from '../../../../components/primitives';
+import { Button, Chip, EmptyState, ErrorState, Field, ListRow, LoadingState, Switch } from '../../../../components/primitives';
 import { ObjectOrgPill, ObjectPanelFrame } from '../../../../components/shell';
 import { GROUP_TITLE_MAX_LENGTH } from '../new/new-view-model';
 import type { GroupPanelActions, GroupPanelModel } from './group-panel-model';
@@ -16,26 +18,75 @@ import type { GroupPanelActions, GroupPanelModel } from './group-panel-model';
 interface Props { readonly model: GroupPanelModel; readonly actions: GroupPanelActions }
 
 function AddMembers({ model, actions }: Props) {
+  const searchId = useId();
   const { add } = model;
+  const locked = add.busy || add.failed !== null;
   if (add.status === 'loading') return <LoadingState title="正在读取成员" />;
   if (add.status === 'error') return <ErrorState title="成员读取失败" message={add.error ?? '暂时读不到可加入的成员。'}
     retryable={Boolean(actions.onRetryCandidates)} onRetry={actions.onRetryCandidates} />;
   if (add.candidates.length === 0) return <EmptyState title="所有成员都已在群里" />;
   return <>
-    <ul className="chat-panel__members" aria-label="待添加成员">
-      {add.candidates.map(row => <li key={row.id}>
-        <ListRow title={row.label} subtitle={row.typeLabel} leading={<Avatar size={32} subject={row.avatar} decorative />}
-          trailing={<Switch label={row.label} hideLabel checked={add.selected.includes(row.id)}
-            disabled={add.busy || add.failed?.id === row.id} onChange={checked => actions.onToggle(row.id, checked)} />} />
-        {add.failed?.id === row.id && <div className="chat-panel__controls" role="status">
-          <span>{add.failed.notice}</span>
-          {actions.onRetryMember && <Button variant="ghost" size="sm" onClick={actions.onRetryMember}>重试</Button>}
-          {actions.onDismissMember && <Button variant="ghost" size="sm" onClick={actions.onDismissMember}>放弃</Button>}
-        </div>}
-      </li>)}
-    </ul>
-    <Button disabled={add.selected.length === 0 || add.busy || add.failed !== null} loading={add.busy}
-      onClick={actions.onAddSelected}>添加</Button>
+    {actions.onSearchCandidates ? (
+      <div className="chat-panel__search">
+        <label className="chat-panel__search-label" htmlFor={searchId}>搜索成员</label>
+        <input
+          id={searchId}
+          className="ui-input chat-panel__search-input"
+          type="search"
+          value={add.searchQuery}
+          disabled={add.busy}
+          placeholder="按名称、属主或设备搜索"
+          onChange={event => actions.onSearchCandidates?.(event.target.value)}
+        />
+      </div>
+    ) : null}
+    <div className="chat-panel__selected" role="region" aria-label="已选成员">
+      <span className="chat-panel__selected-count" role="status">已选 {add.selectedItems.length} 位</span>
+      {add.selectedItems.length > 0 ? (
+        <div className="chat-panel__chips">
+          {add.selectedItems.map(item => (
+            <Chip
+              key={item.id}
+              label={item.label}
+              onRemove={locked ? undefined : () => actions.onToggle(item.id, false)}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+    {add.visibleCandidates.length === 0 ? (
+      <EmptyState
+        title="没有匹配的成员"
+        action={actions.onSearchCandidates ? { label: '清空搜索', onClick: () => actions.onSearchCandidates?.('') } : undefined}
+      />
+    ) : (
+      <ul className="chat-panel__members" aria-label="待添加成员">
+        {add.visibleCandidates.map(row => <li key={row.id}>
+          <ListRow title={row.label} subtitle={row.typeLabel} leading={<Avatar size={32} subject={row.avatar} decorative />}
+            trailing={<Switch label={row.label} hideLabel checked={add.selected.includes(row.id)}
+              disabled={add.busy || add.failed?.id === row.id} onChange={checked => actions.onToggle(row.id, checked)} />} />
+          {add.failed?.id === row.id && (
+            <div
+              className="chat-panel__controls"
+              role={add.failed.crossOwner ? 'alert' : 'status'}
+              data-rejection-kind={add.failed.crossOwner ? 'cross-owner' : undefined}
+            >
+              <span>{add.failed.notice}</span>
+              {actions.onRetryMember && <Button variant="ghost" size="sm" onClick={actions.onRetryMember}>重试</Button>}
+              {actions.onDismissMember && <Button variant="ghost" size="sm" onClick={actions.onDismissMember}>放弃</Button>}
+            </div>
+          )}
+        </li>)}
+      </ul>
+    )}
+    <div className="chat-panel__actions">
+      <Button variant="primary" disabled={add.selected.length === 0 || add.busy || add.failed !== null} loading={add.busy}
+        onClick={actions.onAddSelected}>添加</Button>
+      {actions.onCancelAdd && (
+        <Button variant="secondary" disabled={add.busy || Boolean(actions.onRetryMember)}
+          onClick={actions.onCancelAdd}>取消</Button>
+      )}
+    </div>
   </>;
 }
 
@@ -83,7 +134,17 @@ export function GroupPanel({ model, actions }: Props) {
                   onClick={model.view === 'members' && row.subject ? () => { if (row.subject) actions.onOpenMember(row.subject); } : undefined} />
               </li>)}
             </ul>
-            {actions.onAdd && <Button variant="secondary" onClick={actions.onAdd}>＋ 添加成员</Button>}
+            {(actions.onAdd || actions.onReviewApplications || actions.onApplyAgent) && (
+              <div className="chat-panel__role-actions">
+                {actions.onAdd && <Button variant="secondary" onClick={actions.onAdd}>＋ 添加成员</Button>}
+                {actions.onReviewApplications && (
+                  <Button variant="ghost" onClick={actions.onReviewApplications}>审批入群申请</Button>
+                )}
+                {actions.onApplyAgent && (
+                  <Button variant="secondary" onClick={actions.onApplyAgent}>申请带入 Agent</Button>
+                )}
+              </div>
+            )}
           </>}
       </div>
     </ObjectPanelFrame>
