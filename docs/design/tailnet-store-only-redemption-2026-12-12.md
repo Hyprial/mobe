@@ -13,11 +13,13 @@
 
 `src/mobe/core/domain/cells/kinds/org/network/request/requester/__init__.py:177–210` 和同级 `issuer.py:264–279` 使用面向 authority 派生的 `devicePublicKey`。`sidecar/mobe-tailcat/internal/membership/validation.go:182–189` 要求该公钥与 `masterPublic` 不同。两者不可改名替代。
 
-兑换携带 `masterPublic` 和主密钥对 **（派生对端公钥、authority 标识、邀请标识、决定代次）** 的签名。签名输入必须有固定的协议域和无歧义编码。验证方使用传输实测对端及本地存储中的 authority、邀请和代次重建签名输入，在 Tailcat 内完成验证，不信任请求自报的关联。两种邀请均须验证；验签失败不消费。不限定用户的链接绑定此次验证的主公钥，已绑定邀请还须比对签发时的主公钥。设备证明不等同于用户身份证明。
+2026-12-12 补充裁定：使用会话绑定的静态 X25519 密钥协商证明，不要求签名。`sidecar/mobe-tailcat/internal/engine/clients.go:240` 使用 `ClientPublic()` 作为 `masterPublic`，`sidecar/mobe-tailcat/internal/keys/keys.go:43–73` 持有 `key.NodePrivate` 并使用 HKDF 派生连接密钥。`sidecar/mobe-tailcat/go.mod` 所钉 `tailscale.com/types/key/node.go` 的 `NodePrivate.Public()` 调用 `curve25519.ScalarBaseMult`；它不是用户 Ed25519 签名密钥。证明使用 Go 标准库 `crypto/ecdh.X25519`、`crypto/hkdf`、`crypto/hmac`、`crypto/sha256` 和 `crypto/rand`，不自行实现曲线运算。私钥和派生的共享秘密不离开持钥端。
 
-基线 `sidecar/mobe-tailcat/internal/engine/clients.go:240` 使用 `ClientPublic()` 作为 `masterPublic`，`internal/keys/keys.go:43–73` 使用 `key.NodePrivate` 派生连接密钥。它不是用户 Ed25519 签名密钥。须用能针对实际主公钥验证的、经审查的签名方案，不把另一把签名钥匙或未经验证的公钥当作主密钥。私钥不离开持钥端。
+1. 在已认证的控制连接上，由 authority 对本次兑换生成独立、一次性的随机挑战，只在该连接、该请求和原有期限内有效。连接关闭、使用或超时即作废；不接受由申请者自行提供的新鲜度凭据。等待网络对端证明不依赖任何上层响应。
+2. 兑换端用主私钥与已固定的 authority 静态服务公钥协商，authority 用相应服务私钥与 `masterPublic` 协商。拒绝无效公钥、全零共享秘密或协商错误。HKDF-SHA256 采用独立且固定的版本化用途标签；HMAC-SHA256 覆盖无歧义编码的版本、传输实测派生对端公钥、authority 身份及服务公钥、根网和作用域、邀请标识、决定代次、主公钥、操作标识和本连接挑战。域标签、字段顺序、长度、字节序和公钥编码固定在契约，不能复用连接派生或信箱密封的用途域。
+3. authority 从本地记录、传输对端和本次挑战重建输入，以 `hmac.Equal` 验证。两种邀请均须验证，失败不消费。不限定用户的链接绑定此次验证的主公钥，已绑定邀请还须比对签发时的主公钥。该证明仅用于指定 authority 本地验证，不是可转交的签名，也不证明用户身份。
 
-Tailcat 只读自身状态和认证传输，核对 authority、作用域、有效期、代次、撤销和设备条件。根网执行设备准入；子组织只使用已有有效根网设备，不另建网或扩大根网权限。成功只在原子提交后返回，无上行调用、等待、保留回复槽或 pending 对端码。重启后同一对端的同一操作通过证明及当前撤销检查后读原回执，不重复授权、不续租。证明的随机签名字节不是操作身份；不同语义的请求不能复用回执。未提交的失败不产生半个准入结果。
+Tailcat 只读自身状态和认证传输，核对 authority、作用域、有效期、代次、撤销和设备条件。根网执行设备准入；子组织只使用已有有效根网设备，不另建网或扩大根网权限。成功只在原子提交后返回，无上行调用、等待、保留回复槽或 pending 对端码。重启后同一对端的同一操作通过证明及当前撤销检查后读原回执，不重复授权、不续租。重试须通过新连接的新挑战；挑战和 MAC 不进入持久操作身份或回执，不同语义的请求不能复用回执。未提交的失败不产生半个准入结果。
 
 ## 组织层事后对账
 
@@ -25,6 +27,6 @@ Tailcat 只读自身状态和认证传输，核对 authority、作用域、有�
 
 ## 帧、升级与验收
 
-撤掉兑换用的 `org-member-admit` / `org-member-admitted`。为签名、审批绑定、撤回和可重读结果同步修改版本化契约和两端实现，提交成对的正反 golden。保留同步 `invite-redeem` 成功后再 `roster-fetch` 的顺序。明确拒绝不支持的旧版本并写升级指南；不做双栈、降级、旧 claim 自动转换或迁移代码。`org-admission-read` 的发布、新鲜度与失效屏障单独排在本片之后，不作为兑换输入。
+撤掉兑换用的 `org-member-admit` / `org-member-admitted`。为挑战与证明、审批绑定、撤回和可重读结果同步修改版本化契约和两端实现。提交固定合成输入的双端 golden 向量，核对编码与预期 MAC，并包含错代次、错对端、错 authority、旧连接重放和无效公钥反例。保留同步 `invite-redeem` 成功后再 `roster-fetch` 的顺序。明确拒绝不支持的旧版本并写升级指南；不做双栈、降级、旧 claim 自动转换或迁移代码。`org-admission-read` 的发布、新鲜度与失效屏障单独排在本片之后，不作为兑换输入。
 
-验收须覆盖无上层运行时的独立兑换、未登记用户、自动签发、已绑定设备、逐字段错配、无效签名、并发消费、重启和丢回复、撤回竞态、子组织、目录部分成功恢复及旧版拒绝。以上场景均待实测。
+验收须覆盖无上层运行时的独立兑换、未登记用户、自动签发、已绑定设备、逐字段错配、无效证明、跨连接重放、并发消费、重启和丢回复、撤回竞态、子组织、目录部分成功恢复及旧版拒绝。以上场景均待实测。
