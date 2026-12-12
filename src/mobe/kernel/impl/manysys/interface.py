@@ -98,6 +98,7 @@ from mobe.kernel.impl.manysys.signals import (
     StdinStopWatcher,
     deliver_main_termination,
 )
+from mobe.kernel.impl.manysys.system_proxy import system_proxy_settings
 
 local_ipc_peer_pid = peer_process_id
 
@@ -180,6 +181,7 @@ __all__ = [
     "secure_private_directory",
     "spawn_detached_daemon",
     "spawn_kwargs",
+    "system_proxy_settings",
     "terminate_fenced_process",
     "terminate_process_tree",
     "unregister_macos_app_bundle",
