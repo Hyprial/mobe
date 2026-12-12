@@ -76,6 +76,8 @@ export interface ChatViewModel {
 }
 
 export interface ChatActions extends RecapActions {
+  readonly assistantOwner?: string;
+  readonly onCreateAssistant?: (task: 'todo' | 'packing') => void;
   readonly onSend?: (draft: string) => void;
   readonly onDraftChange: (draft: string) => void;
   readonly onLoadOlder?: () => void;

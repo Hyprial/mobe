@@ -13,6 +13,7 @@
 import { Avatar, defaultMobeLook } from '../../../../components/avatar';
 import { Button, Icon } from '../../../../components/primitives';
 import type { MessageItemModel, TextSegment } from './message-view-model';
+import { TaskHint, type TaskHintProps } from '../assistant/TaskHint';
 import { RecapCard } from './RecapCard';
 import type { RecapActions, RecapShareTarget } from './recap-model';
 
@@ -33,6 +34,7 @@ function renderText(segments: readonly TextSegment[], onOpenReference: (ref: str
 }
 
 export interface MessageRowProps {
+  readonly hint?: TaskHintProps;
   readonly item: MessageItemModel;
   readonly onOpenReference: (ref: string) => void;
   readonly onQuote?: (messageId: string) => void;
@@ -42,7 +44,7 @@ export interface MessageRowProps {
   readonly shareTarget: RecapShareTarget;
 }
 
-export function MessageRow({ item, onOpenReference, onQuote, onLocate, highlighted, recapActions, shareTarget }: MessageRowProps) {
+export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, highlighted, recapActions, shareTarget }: MessageRowProps) {
   const mine = item.author === 'me';
   const inlineMentions = new Set(item.segments.flatMap(segment => segment.kind === 'mention' ? [segment.name] : []));
   const additionalMentions = [...new Set(item.mentions)].filter(name => name && !inlineMentions.has(name));
@@ -79,6 +81,7 @@ export function MessageRow({ item, onOpenReference, onQuote, onLocate, highlight
             </div>}
           </div>
         )}
+        {hint && <TaskHint key={hint.owner} {...hint} />}
         {(item.delivery || onQuote) && (
           <div className="chat-message__meta">
             {item.delivery && (
