@@ -10,6 +10,8 @@ import { Button, ConfirmDialog, EmptyState, ErrorState, ListRow, LoadingState, N
 import type { DevicePageActions, DevicePageViewModel } from './device-page-view-model';
 
 export interface DevicePageViewProps {
+  readonly onRestartDeclined?: () => void;
+  readonly onRemove?: () => void;
   readonly model: DevicePageViewModel;
   readonly actions: DevicePageActions;
 }
@@ -97,7 +99,7 @@ function SectionsBlock({ model, actions }: DevicePageViewProps) {
   );
 }
 
-export function DevicePageView({ model, actions }: DevicePageViewProps) {
+export function DevicePageView({ model, actions, onRestartDeclined, onRemove }: DevicePageViewProps) {
   if (model.status === 'loading') return <LoadingState title="正在读取设备" />;
   if (model.status === 'error') {
     return <ErrorState title="设备信息读取失败" message="这次没有拿到设备列表，请重试。" retryable retryLabel="重试" onRetry={actions.onRetryDevices} />;
@@ -118,6 +120,12 @@ export function DevicePageView({ model, actions }: DevicePageViewProps) {
       <StatusBlock model={model} actions={actions} />
       <AgentsBlock model={model} actions={actions} />
       <SectionsBlock model={model} actions={actions} />
+      {model.scope === 'current' && (onRemove || onRestartDeclined) && (
+        <div className="device-page__actions">
+          {!restart && onRestartDeclined && <Button onClick={onRestartDeclined}>重启 daemon</Button>}
+          {onRemove && <Button variant="danger" onClick={onRemove}>移除设备</Button>}
+        </div>
+      )}
       {restart && actions.onAskRestart && actions.onConfirmRestart ? (
         <>
           <div className="device-page__actions">

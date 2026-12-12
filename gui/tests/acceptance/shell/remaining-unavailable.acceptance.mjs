@@ -29,11 +29,13 @@ async function checkAccountAndDevice(page) {
   await devices.getByRole('button', { name: '这台设备 的设置' }).click();
   const device = page.locator('.device-page');
   await device.getByRole('button', { name: '服务更新与迁移记录' }).waitFor();
-  assert.equal(await device.getByRole('button', { name: '重启 daemon' }).count(), 0);
+  await device.getByRole('button', { name: '重启 daemon' }).click();
+  await page.getByText('重启服务暂不可用。', { exact: true }).waitFor();
   await device.getByRole('button', { name: '服务更新与迁移记录' }).click();
   await page.getByRole('heading', { name: '自动更新', exact: true }).waitFor();
   await page.getByRole('heading', { name: '迁移记录', exact: true }).waitFor();
-  assert.equal(await page.getByRole('heading', { name: '版本记录', exact: true }).count(), 0);
+  await page.getByRole('button', { name: '查看版本记录' }).click();
+  await page.getByText('查看版本记录暂不可用。', { exact: true }).waitFor();
 }
 
 async function checkAgent(page, name) {
