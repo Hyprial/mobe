@@ -25,7 +25,9 @@ export interface PiGuideDialogProps {
 }
 
 function linkUrlFor(link: PiOfficialLink, externalLinks?: FirstUseExternalLinks): string | undefined {
-  const raw = link.id === 'home' ? externalLinks?.piHome : externalLinks?.piQuickstart;
+  const raw = externalLinks
+    ? (link.id === 'home' ? externalLinks.piHome : externalLinks.piQuickstart)
+    : document.head.querySelector<HTMLLinkElement>(`link[rel="help"]#pi-${link.id}`)?.href;
   return safeAuthorizationUrl(raw);
 }
 

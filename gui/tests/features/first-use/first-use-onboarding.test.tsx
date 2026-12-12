@@ -2,6 +2,8 @@
  * Behavior tests for DEV-UI-06 #522 F01-F04 and B01-B03 first-use onboarding
  * through the real SettingsPageRoute (deviceModule) and first-use components.
  */
+import { resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -319,6 +321,21 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     expect(alert).toHaveTextContent('设备登记失败，请重试。');
     await user.click(within(alert).getByRole('button', { name: '重试' }));
     expect(initializeDevice).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the same two Pi documentation links supplied by the shared entry document', () => {
+    const source = readFileSync(resolve(import.meta.dirname, '../../../index.html'), 'utf8');
+    const metadata = new DOMParser().parseFromString(source, 'text/html');
+    const links = [...metadata.head.querySelectorAll<HTMLLinkElement>('link[rel="help"]')];
+    expect(links.map(link => new URL(link.href).host)).toEqual(['pi.dev', 'docs.pi.dev']);
+    document.head.append(...links);
+    try {
+      renderWithNotifications(<PiGuideDialog open onClose={vi.fn()} onUsePi={vi.fn()} />);
+      expect(screen.getByRole('link', { name: 'Pi 官网' })).toHaveAttribute('href', links[0]?.href);
+      expect(screen.getByRole('link', { name: '安装指南' })).toHaveAttribute('href', links[1]?.href);
+    } finally {
+      links.forEach(link => link.remove());
+    }
   });
 
   it('renders safe external anchors in PiGuideDialog only for validated https URLs', async () => {
