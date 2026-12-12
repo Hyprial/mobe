@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -10,7 +11,7 @@ import sys
 import tempfile
 from typing import Any
 
-from mobe.kernel import DaemonLaunchResult, ipc_errors
+from mobe.kernel import DaemonLaunchResult, file_modes_are_significant, ipc_errors
 
 from mobe.cli.commands.common.daemon_stop import (
     _observe_restart_process,
@@ -57,6 +58,7 @@ def _install_channel_wheel(
     uv: str,
     wheel: Any,
     resolved: JsonObject,
+    tool_dir: str,
 ) -> tuple[subprocess.CompletedProcess[str], Any]:
     """Download, verify and install the track's wheel, then rewrite the receipt."""
     services = get_services()
@@ -109,14 +111,27 @@ def _install_channel_wheel(
             {**resolved, "installedVersion": installed.version},
         )
     try:
+        tool_path = Path(tool_dir)
+        if ".." in tool_path.parts:
+            tool_dir = str(tool_path.resolve(strict=True))
+        elif not tool_path.is_absolute():
+            tool_dir = str(tool_path.absolute())
+        check_execute_mode = file_modes_are_significant()
+        interpreter = Path(tool_dir) / "mobe" / (
+            "bin/python" if check_execute_mode else "Scripts/python.exe"
+        )
+        if not interpreter.is_file() or (
+            check_execute_mode and not os.access(interpreter, os.X_OK)
+        ):
+            raise OSError(f"tool interpreter is missing or not executable: {interpreter}")
         updates.write_install_receipt(
             track=wheel.track,
             wheel_asset_name=wheel.name,
             wheel_sha256=wheel.sha256,
             installed_version=wheel.version,
-            tool_dir=str(Path(sys.prefix).parent),
+            tool_dir=tool_dir,
         )
-    except OSError as error:
+    except (OSError, ValueError) as error:
         raise services.CliError(
             "UPGRADE_REPORT_FAILED",
             f"installed {wheel.version} but could not rewrite the install receipt: {error}",

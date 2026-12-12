@@ -28,16 +28,13 @@ mod platform;
 mod record;
 
 pub use bootstrap::{
-    bootstrap_decision, init_service_ready, prepare_gui, BootstrapConfig, BootstrapDecision,
-    BootstrapError, BootstrapFacts, BootstrapRepair, BootstrapState, ChildProcessRunner,
-    ExistingInstall, ProcessError, ProcessOutput, ProcessRequest, ProcessRunner,
+    init_service_ready, prepare_gui, BootstrapConfig, BootstrapError, BootstrapRepair,
+    ChildProcessRunner, ProcessError, ProcessOutput, ProcessRequest, ProcessRunner,
 };
 pub use child::{
     spawn, ChildProcess, ChildStatus, LauncherError, SessionEnd, StopBudget, CLI_ARGS,
 };
-pub use command::{
-    resolve_bundled_command, resolve_command, LaunchCommand, ResolveError, INSTALLED_PREFIX,
-};
+pub use command::{resolve_bundled_command, LaunchCommand, INSTALLED_PREFIX};
 pub use handoff::{read_handoff, HandoffError, LaunchUrl};
 pub use home::{
     app_environment, apply_environment, ensure_app_home, AppHomeError, EnvChange, NoHome,
@@ -89,7 +86,7 @@ impl BootstrapChildSlot {
     }
 
     pub fn stop(&self) {
-        let _ = self.stop_with(StopBudget::PLANNED);
+        let _ = self.stop_with(StopBudget::BOOTSTRAP);
     }
 
     pub fn stop_with(&self, budget: StopBudget) -> Result<(), LauncherError> {

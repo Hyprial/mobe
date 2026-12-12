@@ -5,7 +5,6 @@ from __future__ import annotations
 from tests.support.runtime.environment import home_with_node_id
 import json
 import subprocess
-import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +13,7 @@ from typing import Any
 import pytest
 
 
-from tests.support.upgrade_channel import fake_script_channel
+from tests.support.upgrade_channel import fake_script_channel, fake_uv_tool_install
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonLaunchResult
 from mobe.cli.commands.common import support as _cli_support
@@ -51,9 +50,7 @@ def _fake_upgrade(
     home_with_node_id(tmp_path / "home")
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
-    # Guard 3's positive shape: this process sits inside the tool directory
-    # uv would write, so the upgrade under test reaches its (faked) install.
-    monkeypatch.setenv("UV_TOOL_DIR", str(Path(sys.prefix).resolve().parent))
+    fake_uv_tool_install(monkeypatch, tmp_path / "tools")
     monkeypatch.delenv("HARNESS_SOCKET_PATH", raising=False)
     monkeypatch.delenv("HARNESS_CONFIG", raising=False)
     import mobe.cli.commands.daemon.service as service_module

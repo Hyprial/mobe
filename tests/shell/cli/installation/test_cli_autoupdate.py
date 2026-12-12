@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import typer
@@ -14,24 +15,34 @@ from typer.testing import CliRunner
 from mobe.kernel import ipc_errors
 
 import mobe.core.app.updates as updates
-from mobe.cli.commands.common import support as _cli_support
+from mobe.cli.commands.common import pending_restart, support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.commands.upgrade.autoupdate as _cli_owner_1
 import subprocess as _cli_subprocess
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
-from tests.support.upgrade_channel import FakeChannel, channel_wheel, fake_script_channel, script_receipt
+from tests.support.upgrade_channel import (
+    FakeChannel,
+    channel_wheel,
+    fake_script_channel,
+    fake_uv_tool_install,
+    script_receipt,
+)
+
+
+@pytest.fixture
+def tool_interpreter(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    return fake_uv_tool_install(monkeypatch, tmp_path / "tools")
 
 
 @pytest.fixture(autouse=True)
-def channel(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeChannel:
+def channel(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tool_interpreter: Path) -> FakeChannel:
     """An initialized isolated home on a script install offered 0.4.0.dev2."""
 
     (tmp_path / "home").mkdir(mode=0o700)
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.setenv("UV_TOOL_DIR", str(Path(sys.prefix).resolve().parent))
     for name in ("HARNESS_SOCKET_PATH", "MOBE_SOCKET_PATH", "HARNESS_CONFIG", updates.CHANNEL_BASE_ENV):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(_cli_get_services(), "_running_daemon_before_upgrade", lambda _version: None)
@@ -127,12 +138,17 @@ def test_usage_advertises_upgrade_commands() -> None:
     assert "  mobe daemon upgrade" not in json.loads(result.stdout)["usage"]
 
 
+@pytest.mark.parametrize("tool_dir", ["absolute", "relative", "with-parent"])
 def test_perform_upgrade_installs_the_verified_wheel_with_this_interpreter(
-    monkeypatch: pytest.MonkeyPatch, channel: FakeChannel
+    monkeypatch: pytest.MonkeyPatch, channel: FakeChannel, tmp_path: Path, tool_dir: str
 ) -> None:
-    """uv's default may name another minor version; the in-process upgrade keeps
-    the interpreter whose sys.path the caller is using.  No git environment."""
+    """Keep this process's interpreter and record the tool directory as a clean absolute path."""
 
+    if tool_dir == "relative":
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("UV_TOOL_DIR", "tools")
+    elif tool_dir == "with-parent":
+        monkeypatch.setenv("UV_TOOL_DIR", str(tmp_path / "home" / ".." / "tools"))
     monkeypatch.setenv("UV_PYTHON", "3.99")
     calls: dict[str, object] = {}
 
@@ -163,9 +179,63 @@ def test_perform_upgrade_installs_the_verified_wheel_with_this_interpreter(
             "wheel_asset_name": offered.name,
             "wheel_sha256": offered.sha256,
             "installed_version": "0.4.0.dev2",
-            "tool_dir": str(Path(sys.prefix).parent),
+            "tool_dir": str(tmp_path / "tools"),
         }
     ]
+
+
+@pytest.mark.parametrize("interpreter_state", ["missing", "directory", "non-executable"])
+def test_perform_upgrade_preserves_receipt_when_installed_interpreter_is_unusable(
+    monkeypatch: pytest.MonkeyPatch,
+    channel: FakeChannel,
+    tool_interpreter: Path,
+    interpreter_state: str,
+) -> None:
+    if interpreter_state == "non-executable":
+        posix_interpreter = tool_interpreter.parents[1] / "bin" / "python"
+        posix_interpreter.parent.mkdir(exist_ok=True)
+        posix_interpreter.touch()
+        tool_interpreter = posix_interpreter
+
+        def deny_execute(path: Path, mode: int) -> bool:
+            assert (path, mode) == (posix_interpreter, 1)
+            return False
+
+        monkeypatch.setattr(pending_restart, "file_modes_are_significant", lambda: True)
+        monkeypatch.setattr(pending_restart, "os", SimpleNamespace(access=deny_execute, X_OK=1))
+
+    def fake_run(argv, **_kwargs):
+        if interpreter_state != "non-executable":
+            tool_interpreter.unlink()
+            if interpreter_state == "directory":
+                tool_interpreter.mkdir()
+        return subprocess.CompletedProcess(argv, 0, "installed\n", "")
+
+    monkeypatch.setattr(_cli_subprocess, "run", fake_run)
+
+    with pytest.raises(_cli_get_services().CliError) as caught:
+        _cli_get_services()._perform_upgrade(force=False)
+
+    assert caught.value.code == "UPGRADE_REPORT_FAILED"
+    assert str(tool_interpreter) in str(caught.value)
+    assert channel.downloads == [channel_wheel("0.4.0.dev2").name]
+    assert channel.receipts_written == []
+
+
+def test_perform_upgrade_reports_rejected_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        _cli_subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, "", "")
+    )
+
+    def reject_receipt(**_kwargs):
+        raise ValueError("invalid wheel data")
+
+    monkeypatch.setattr(updates, "write_install_receipt", reject_receipt)
+
+    with pytest.raises(_cli_get_services().CliError, match="invalid wheel data") as caught:
+        _cli_get_services()._perform_upgrade(force=False)
+
+    assert caught.value.code == "UPGRADE_REPORT_FAILED"
 
 
 def test_perform_upgrade_noop_skips_uv_install(

@@ -55,7 +55,9 @@ stays exactly one JSON object.
   daemon and prints the launch result with `phase: "bootstrap"`, `owner: null`
   and `nextSteps: ["mobe login"]` (exit 0); it has no `identity`, `device`,
   `verificationUri` or `userCode`. A bootstrap daemon that is already running
-  gets the same `nextSteps`.
+  gets the same `nextSteps`. The macOS shell invokes the idempotent
+  `mobe init --service --json` for the selected home before each GUI launch. It
+  requires exit 0 and the JSON boolean `service.ok` to be `true`.
 - `mobe login` on a home with no owner (a bootstrap daemon answers, or no daemon
   answers and the home has no owner) is one daemon operation: one
   `auth.login.begin` with `until: "serving"`, the verification URL and user code
@@ -330,6 +332,23 @@ now admits them; a POSIX host still writes `/...`. A consumer that validates
 with the old pattern refuses only records it already refused.
 
 ## Installation upgrades
+
+The macOS shell uses the user-level install receipt at
+`${XDG_CONFIG_HOME:-~/.config}/mobe/install.json` as its sole installation
+record. The optional `install.tool_dir` field in a schema-1 wheel receipt is
+an absolute path to the uv tool root containing `mobe/`. The shell checks for
+an executable `mobe/bin/python` under that root. Older receipts may omit the
+field and use the documented legacy uv lookup.
+
+The Python and native readers accept a UTF-8 JSON object up to 64 KiB with
+integer `schema: 1` and an `install` object: `method` is `wheel`, `track` is
+`stable`, `nightly` or `internal`, `installed_version` and `wheel_asset_name`
+are 1–1,024 ASCII letters, digits or `.!+_-`, and `wheel_sha256` is 64 hex
+digits. When present, `tool_dir` is a non-empty platform-absolute string of at
+most 1,024 characters without NUL or `..` path components. Unknown fields are
+not used by the native shell. [Shared fixtures](install-receipt-fixtures.json)
+check receipt shape independently of executable resolution. See
+[macOS interpreter resolution](../../packaging/clients/README.md#interpreter-resolution).
 
 `mobe daemon upgrade` upgrades a script installation from the track recorded in
 `install.json`. The active distribution must identify a local wheel with the
