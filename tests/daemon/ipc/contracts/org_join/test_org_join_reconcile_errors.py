@@ -16,6 +16,7 @@ import pytest
 
 from mobe.core.domain.cells.kinds.org.network.ipc import _translate
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.api.request_catalog.org import ORG_JOIN_SPEC, ORG_REQUEST_SPEC
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, MethodRegistry
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
@@ -59,6 +60,27 @@ def test_the_redial_error_passes_the_declared_error_check(
     METHOD_REGISTRY._check_declared_error(METHOD_REGISTRY.get(method), error)
 
     assert (error.code, error.data) == (code, details)
+
+
+@pytest.mark.parametrize("code", ["not-a-member", "no-holder-online"])
+def test_join_preserves_public_orgfs_details_without_the_supplier(monkeypatch, code: str) -> None:
+    from mobe.core.domain.cells.kinds.org.network import ipc
+
+    public = {"spaceId": "space-a", "reason": code}
+    metrics = {"pages": 1, "requestBytes": 125, "responseBytes": 88, "elapsedMs": 500}
+    details = {**public, **metrics, "supplier": "node-a", "message": "join refused"}
+    if code == "no-holder-online":
+        public.update(metrics)
+
+    def refuse(_app, _link):
+        raise OrgFsError(code, details)
+
+    monkeypatch.setattr(ipc, "_join_and_settle", refuse)
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(SimpleNamespace(), "org.join", {"link": "mobe://join/example"})
+
+    assert (caught.value.code, caught.value.data) == (code, public)
+    assert "join refused" in str(caught.value)
 
 
 def test_an_undeclared_code_still_folds_but_the_original_code_is_logged() -> None:
