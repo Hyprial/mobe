@@ -219,7 +219,8 @@ def test_join_cli_budget_and_stage_plan_use_stderr(capsys, json_output):
         assert captured.err == message + "\n"
 
 
-def test_committed_join_waits_for_directory_reconciliation_without_redeeming_again():
+@pytest.mark.parametrize("details", [{}, {"reason": "not-a-member"}])
+def test_committed_join_waits_for_directory_reconciliation_without_redeeming_again(details):
     from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
     from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
 
@@ -228,7 +229,7 @@ def test_committed_join_waits_for_directory_reconciliation_without_redeeming_aga
     def join(space, *, timeout):
         attempts.append(timeout)
         if len(attempts) == 1:
-            raise OrgFsError("not-a-member", {"spaceId": space})
+            raise OrgFsError("not-a-member", {"spaceId": space, **details})
 
     service = object.__new__(OrgNetworkService)
     service._join_budget = JoinBudget(clock=lambda: 0.0)
@@ -237,3 +238,21 @@ def test_committed_join_waits_for_directory_reconciliation_without_redeeming_aga
     service._sleep = lambda seconds: None
     service._join_with_retry("directory")
     assert len(attempts) == 2 and attempts[1] <= attempts[0]
+
+
+@pytest.mark.parametrize("committed,reason", [(False, "not-a-member"), (True, "supplier-not-member")])
+def test_no_reconciliation_wait_outside_join_or_for_invalid_supplier(committed, reason):
+    from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+    from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
+
+    def refuse(space, *, timeout=None):
+        raise OrgFsError("not-a-member", {"spaceId": space, "reason": reason})
+
+    service = object.__new__(OrgNetworkService)
+    service._join_budget = JoinBudget() if committed else None
+    service._join_timeout_seconds = 30
+    service._fs = SimpleNamespace(join=refuse)
+    service._sleep = lambda seconds: pytest.fail("unexpected reconciliation wait")
+    with pytest.raises(OrgFsError) as caught:
+        service._join_with_retry("directory")
+    assert caught.value.details["reason"] == reason

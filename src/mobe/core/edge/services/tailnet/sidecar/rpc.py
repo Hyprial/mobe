@@ -82,7 +82,8 @@ class SidecarRpc:
                 code="MEMBERSHIP_NOT_INITIALIZED",
             )
         effective_timeout = (
-            None if bound is None else membership_wait_seconds(op, bound)
+            membership_wait_seconds(op, bound)
+            if bound is not None or op == "invite-create" else None
         )
         payload = dict(params)
         if _accepts_timeout(caller):
