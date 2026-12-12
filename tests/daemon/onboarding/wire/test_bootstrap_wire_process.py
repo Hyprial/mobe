@@ -170,6 +170,9 @@ def test_proxy_cli_on_bootstrap_socket(root):
         result = cli("set", "custom", "--stdin", "--no-proxy", ".example.org", stdin="http://localhost:3128\n")
         assert result["revision"] == 1
         assert cli("show") == result
+        isolated = cli("test", "--expected-revision", "0", code=1)
+        assert isolated["code"] == "SERVICE_UNAVAILABLE"
+        assert "endpoint" not in isolated
         stale = cli("set", "off", "--expected-revision", "0", code=1)
         assert stale["code"] == "PROXY_REVISION_CONFLICT"
         assert cli("reset") == {

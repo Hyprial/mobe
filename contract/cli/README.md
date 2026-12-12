@@ -390,10 +390,18 @@ path as the settings editor.
 | `mobe daemon proxy set off` | Select direct transport for modules that use the setting. |
 | `mobe daemon proxy set custom --stdin` | Read a single credential-free HTTP proxy URL with port from a pipe. |
 | `mobe daemon proxy reset` | Save Auto with empty exclusions. |
-| `mobe daemon proxy test` | Return `UNSUPPORTED_CAPABILITY` until the diagnostic is available. |
+| `mobe daemon proxy test` | Check the saved revision against the public Cloudflare trace endpoint. Provides a separate direct comparison when a proxy is selected. |
 
 Use `--json` for a single machine-readable result. Repeat `--no-proxy` on
 a set command for each host, suffix or address to save. Each write replaces
 the full setting. Supply `--expected-revision` for a conditional write or
 let the command read the current revision. On conflict or an uncertain
 outcome, run `show` before deciding whether to submit another write.
+
+Running `mobe daemon proxy test` explicitly requests the public check, including
+the direct control. It sends no draft or caller-supplied destination.
+`--expected-revision` pins the test to a specific saved revision. The result
+names each attempted route and its status. A failed selected route exits
+with status 1 and `ok=false` even when the control succeeds. A bypass is
+reported separately. Observations are transient and may include public exit
+addresses, so avoid sharing the output without reviewing it first.

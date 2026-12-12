@@ -436,23 +436,33 @@ def test_worker_shell_refused_before_ipc_and_stdin(
 
 
 def test_proxy_test_returns_typed_unavailable_feedback(daemon: FakeDaemon) -> None:
+    daemon.answers["daemon.proxy.get"] = proxy_state(revision=2)
+    daemon.answers["daemon.proxy.test"] = get_services().CliError(
+        codes.METHOD_NOT_FOUND, "unknown daemon method daemon.proxy.test"
+    )
     json_res = invoke(["daemon", "proxy", "test", "--json"])
     assert json_res.exit_code == 1
     assert json.loads(json_res.stdout) == {
         "ok": False,
         "code": codes.UNSUPPORTED_CAPABILITY,
-        "error": "Daemon proxy link test is not available yet.",
+        "error": "Daemon proxy link test is not available on this daemon.",
         "data": {"feature": "daemon.proxy.test", "available": False},
     }
+    assert daemon.calls == [
+        ("daemon.proxy.get", {}),
+        ("daemon.proxy.test", {"expectedRevision": 2}),
+    ]
 
+    daemon.calls.clear()
     human_res = invoke(["daemon", "proxy", "test"])
     assert human_res.exit_code == 1
     assert "not available" in (human_res.stderr + human_res.stdout).lower()
 
+    daemon.calls.clear()
     rev_res = invoke(["daemon", "proxy", "test", "--expected-revision", "0", "--json"])
     assert rev_res.exit_code == 1
     assert json.loads(rev_res.stdout)["code"] == codes.UNSUPPORTED_CAPABILITY
-    assert daemon.calls == []
+    assert daemon.calls == [("daemon.proxy.test", {"expectedRevision": 0})]
 
 
 @pytest.mark.parametrize("overrides", [
