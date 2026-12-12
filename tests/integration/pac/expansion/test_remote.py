@@ -1,8 +1,10 @@
 """Remote expansion custody binds text, digest, attempt, and frame size."""
 
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
+import threading
 from types import MethodType
 
 import pytest
@@ -16,8 +18,10 @@ from mobe.core.domain.messaging.dispatch.remote.expansion import (
 from mobe.core.domain.pac.graphs.authority import PacGraphAuthority
 from mobe.core.domain.pac.graphs.reactor import NullSender
 from mobe.core.domain.pac.storage.store import PacGraphStore
+from mobe.core.edge.api.ipc.router import _IpcDispatchMixin
+from mobe.core.edge.api.ipc.server import _IpcServerMixin
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.identity import PAC_EXPANSION_INVALID, PacError
+from mobe.identity import PAC_EXPANSION_INVALID, PAC_PRINCIPAL_SHAPE_INVALID, PacError
 from mobe.kernel import DaemonRequestError
 
 from .support import assert_expansion_unpublished, child_document
@@ -108,8 +112,40 @@ def test_only_definitive_invalid_result_allows_corrected_attempt():
     db.close()
 
 
+def _wire_flag_set(executor, params):
+    restore_done = threading.Event()
+    restore_done.set()
+    executor._restore_done = restore_done
+    executor._inbox = object()
+    executor._harnesses = object()
+    executor._presence = object()
+    executor.handle = MethodType(_IpcDispatchMixin.handle, executor)
+    executor._timed_handle = (
+        lambda method, body, _trusted_message_origin=None: executor.handle(
+            method, body, _trusted_message_origin=_trusted_message_origin
+        )
+    )
+    frame = json.dumps(
+        {"version": 1, "id": "wire-flag-set", "method": "pac.flag.set", "params": params}
+    ).encode()
+    return _IpcServerMixin._response(executor, frame)
+
+
 @pytest.mark.parametrize("use_authority", [False, True])
-@pytest.mark.parametrize("method", ["expansion_preview", "outcome", "flag-set", "flag-set-artifact-producer", "flag-set-artifact-registry"])
+@pytest.mark.parametrize(
+    "method",
+    [
+        "expansion_preview",
+        "outcome",
+        "flag-set",
+        "flag-set-artifact-producer",
+        "flag-set-artifact-registry",
+        "flag-set-op-conflict-producer",
+        "flag-set-op-conflict-registry",
+        "flag-set-legacy-creator-producer",
+        "flag-set-legacy-creator-registry",
+    ],
+)
 @pytest.mark.parametrize("selection", [{"tier": "fast"}, {
     "harness": "codex", "provider": "openai", "model": "gpt-5.6-luna",
 }], ids=["tier", "explicit"])
@@ -204,7 +240,7 @@ def test_two_daemon_remote_expansion_is_preflighted_on_origin(
         def complete(expansion):
             if method.startswith("flag-set"):
                 params = {**completion, "expectedRequest": request_id, "expansion": expansion}
-                if method == "flag-set-artifact-producer":
+                if method.endswith("-producer"):
                     return _WorkflowSurfaceMixin._ipc_pac_write(executor, "pac.flag.set", params)
                 return METHOD_REGISTRY.invoke(executor, "pac.flag.set", params)
             return _WorkflowSurfaceMixin._ipc_workflow_complete_or_fail(
@@ -217,6 +253,59 @@ def test_two_daemon_remote_expansion_is_preflighted_on_origin(
             with pytest.raises(DaemonRequestError) as missing:
                 complete(child_document(1, launch=selection))
             assert (missing.value.code, missing.value.data) == ("WORKFLOW_ARTIFACT_UNAVAILABLE", None)
+            assert_expansion_unpublished(origin.remote.database, graph_id, request_id)
+            return
+
+        if method in (
+            "flag-set-op-conflict-producer",
+            "flag-set-op-conflict-registry",
+            "flag-set-legacy-creator-producer",
+            "flag-set-legacy-creator-registry",
+        ):
+            if method.startswith("flag-set-op-conflict"):
+                origin._workflow_service.start(
+                    yaml_text=yaml.safe_dump(
+                        {
+                            "version": 2,
+                            "name": "occupier",
+                            "nodes": [
+                                {"id": "work", "owner": "user:test", "task": "occupy"}
+                            ],
+                        }
+                    ),
+                    sender="user:test",
+                    operation_key=f"expand:{graph_id}:slot:1",
+                )
+                expected_code = "WORKFLOW_OPERATION_CONFLICT"
+                expected_message = "operation key belongs to a different request"
+            else:
+                with closing(sqlite3.connect(origin.remote.database)) as db:
+                    db.execute(
+                        "UPDATE graphs SET created_by=? WHERE graph_id=?",
+                        ("bad:principal", graph_id),
+                    )
+                    db.commit()
+                expected_code = PAC_PRINCIPAL_SHAPE_INVALID
+                expected_message = (
+                    "owner 'bad:principal' is not a storable principal: "
+                    "not a canonical principal URI"
+                )
+            expansion_doc = child_document(1, launch=selection)
+            params = {**completion, "expectedRequest": request_id, "expansion": expansion_doc}
+            with pytest.raises(DaemonRequestError) as refused:
+                complete(expansion_doc)
+            assert (refused.value.code, refused.value.data) == (expected_code, None)
+            assert str(refused.value) == expected_message
+            if method.endswith("-registry"):
+                wire_reply = _wire_flag_set(executor, dict(params))
+                assert wire_reply == {
+                    "version": 1,
+                    "id": "wire-flag-set",
+                    "error": {
+                        "code": expected_code,
+                        "message": expected_message,
+                    },
+                }
             assert_expansion_unpublished(origin.remote.database, graph_id, request_id)
             return
 

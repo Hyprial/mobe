@@ -171169,6 +171169,11 @@
           "description": ""
         },
         {
+          "code": "PAC_PRINCIPAL_SHAPE_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "PAC_WORKTREE_PREPARE_FAILED",
           "dataSchema": null,
           "description": ""
@@ -171205,6 +171210,11 @@
         },
         {
           "code": "WORKFLOW_OUTPUT_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_OPERATION_CONFLICT",
           "dataSchema": null,
           "description": ""
         },
