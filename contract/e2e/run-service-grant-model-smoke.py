@@ -55,12 +55,10 @@ ADAPTER = """
 import json, sys
 from pathlib import Path
 import mobe
-from mobe.core.edge.adapters.provider.magpie.admin import MagpieManagement
-from mobe.core.edge.adapters.provider.magpie.grants import MagpieGrantGateways, OwnedOrigin
-from mobe.core.edge.adapters.provider.magpie.service import MagpieProvider
+from mobe.core.app.composition import build_grant_gateways
+from mobe.core.edge.adapters.provider.magpie.grants import OwnedOrigin
 state, org, grantor, grant_id, port = Path(sys.argv[1]), *sys.argv[2:5], sys.argv[5]
-gateways = MagpieGrantGateways(MagpieManagement(MagpieProvider(state / "model-provider")),
-                               state / "service-grants" / "gateway-ledger.json")
+gateways = build_grant_gateways(state)
 wanted = {} if port == "-" else {OwnedOrigin(org, grantor, grant_id): {"loopbackHost": "127.0.0.1", "actualPort": int(port)}}
 states = gateways.reconcile(wanted, lambda origin: False)
 print(json.dumps({"module": mobe.__file__, "states": [[*key, value] for key, value in states.items()]}))
