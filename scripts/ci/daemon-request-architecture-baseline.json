@@ -1426,44 +1426,8 @@
     },
     {
       "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/common/support.py",
-      "subject": "_daemon_probe:ps",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/daemon/commands.py",
-      "subject": "daemon_status.operation:ps",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/daemon/restart.py",
-      "subject": "_restart_status:ps",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/doctor/commands.py",
-      "subject": "_doctor_result:ps",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/upgrade/commands.py",
-      "subject": "_pending_connector_count:ps",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
       "path": "src/mobe/cli/commands/upgrade/commands.py",
       "subject": "_read_restore_phase:ping",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/workflow/overview.py",
-      "subject": "_overview_model:ps",
       "count": 1
     }
   ]

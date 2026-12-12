@@ -162,7 +162,7 @@ OTHER_NOT_A_TARGET = frozenset({
     "message.ack", "message.pending.list",
     "message.pending.wait", "message.read_body", "message.reply", "message.settle_hint",
     "pac.actor.stop", "pac.flag.reset", "pac.flag.set",
-    "pac.graph.activate", "pac.graph.close", "ping", "ps", "routine.add",
+    "pac.graph.activate", "pac.graph.close", "ping", "routine.add",
     "routine.remove", "routine.set", "shutdown", "worker.channel.request",
     "workflow.cancel", "workflow.history.status", "workflow.node.inspect",
     "workflow.status",

@@ -310,6 +310,17 @@ def _assert_no_runtime_metadata(document: dict) -> None:
             for segment in path:
                 schema = schema[segment]
             assert schema.pop("pid") == {"minimum": 0, "type": "integer"}
+    ps = methods["ps"]["resultSchema"]["properties"]
+    nullable_pid = {"type": ["integer", "null"]}
+    for name in ("adapters", "connectors"):
+        assert ps[name]["items"]["properties"].pop("pid") == nullable_pid
+    assert ps["daemon"]["properties"].pop("pid") == {
+        "description": "Current daemon process id (CLI status/restart).",
+        "type": "integer",
+    }
+    assert ps["forwarding"]["properties"].pop("pid") == nullable_pid
+    for name in ("daemon", "forwarding"):
+        ps[name]["required"].remove("pid")
     for case in methods["top.inspect"]["x-mobe-examples"]:
         if "pid" in case.get("params", {}):
             assert case["params"]["pid"] == 123

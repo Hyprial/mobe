@@ -406,11 +406,12 @@ def _repository_edges(*names: str) -> dict[str, set[str]]:
 def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> None:
     from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
     from mobe.core.edge.api.request_catalog.maintenance.controls import BINDINGS as MAINTENANCE_BINDINGS
+    from mobe.core.edge.api.request_catalog.maintenance.process_status import PS_BINDING
     from mobe.core.edge.api.request_catalog.pac_control import BINDINGS as PAC_BINDINGS
     from mobe.core.edge.api.request_catalog.workflow.control import BINDINGS as CONTROL_BINDINGS
     from mobe.core.edge.api.request_catalog.workflow.state import BINDINGS as STATE_BINDINGS
 
-    bindings = (*CONTROL_BINDINGS, *STATE_BINDINGS, *PAC_BINDINGS, *MAINTENANCE_BINDINGS)
+    bindings = (*CONTROL_BINDINGS, *STATE_BINDINGS, *PAC_BINDINGS, *MAINTENANCE_BINDINGS, PS_BINDING)
     producers = {
         "dispatch.matrix.resolve": "_ipc_dispatch_matrix_resolve",
         "workflow.remote.current": "_ipc_workflow_remote_current",
@@ -434,6 +435,7 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
     producers = {method: f"{WORKFLOW_PRODUCERS}.{name}" for method, name in producers.items()}
     producers["autoupdate.trigger"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_autoupdate_trigger"
     producers["down"] = "mobe.core.app.application.actors.lifecycle_ops._LifecycleOpsMixin._ipc_down"
+    producers["ps"] = "mobe.core.app.application.messaging.status.views._StatusViewsMixin._ipc_ps"
     assert {spec.name for spec, _ in bindings} == producers.keys()
     callbacks = {}
     for spec, handler in bindings:
