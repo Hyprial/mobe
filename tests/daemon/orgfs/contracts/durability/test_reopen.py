@@ -96,6 +96,39 @@ def _assert_modified_by(fs, space_id: str, node_id: str, expected: str) -> None:
     assert fs.stat(space_id, f"id:{node_id}").modified_by == expected
 
 
+def test_remove_member_freezes_default_and_reopen_only_loads_membership(orgfs_impl, tmp_path, monkeypatch):
+    from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _RemoveMember
+    from mobe.core.edge.adapters.storage.replicated_spaces.document.space_state import FacadeSpaceState
+
+    executed = []
+    execute = FacadeSpaceState._execute_space_operation
+
+    def capture_execute(self, operation):
+        if isinstance(operation, _RemoveMember):
+            executed.append(operation)
+        return execute(self, operation)
+
+    monkeypatch.setattr(FacadeSpaceState, "_execute_space_operation", capture_execute)
+    node = orgfs_impl.make_runtime(tmp_path / "node", "node-a", "user:owner")
+    fs = node.facade
+    space = fs.create_space("team").space_id
+    user = "user:reader"
+    fs.invite(space, user, "rw")
+    fs.remove_member(space, user)
+    assert len(executed) == 1 and executed[0].expected is None
+
+    fs.invite(space, user, "rw")
+    replacement = next(row for row in fs.read_space_members(space).rows if row.principal == user)
+    reopened = node.reopen()
+    assert replacement in reopened.read_space_members(space).rows
+    assert len(executed) == 1
+
+    reopened.remove_member(space, user, expected=replacement)
+    assert len(executed) == 2 and executed[1].expected == replacement
+    assert {row.user for row in node.reopen().members(space)} == {"user:owner"}
+    assert len(executed) == 2
+
+
 def test_write_text_freezes_defaults_and_reopen_only_loads_content(orgfs_impl, tmp_path, monkeypatch):
     from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _WriteText
     from mobe.core.edge.adapters.storage.replicated_spaces.document.space_state import FacadeSpaceState
