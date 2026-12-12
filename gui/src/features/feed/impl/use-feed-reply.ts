@@ -13,7 +13,8 @@
  * - A failed replies read can be retried in place; a refused one cannot, since asking again changes nothing and the
  *   unavailable notice already said why.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { readNavigationValue, writeNavigationValue } from '../../../lib/navigation-state';
 import type { FeedApi } from './daemon-api/feed-api';
 import { FEED_COPY } from './daemon-api/feed-outcomes';
 import type { FeedComposerViewModel, FeedPost, FeedReply, FeedRepliesViewModel } from './model/feed-view-model';
@@ -57,6 +58,7 @@ interface ThreadState {
 }
 
 export interface FeedReplyDeps {
+  readonly draftScope?: string;
   readonly feed: FeedApi | undefined;
   readonly post: FeedReplyPort | undefined;
   readonly toast: (message: string) => void;
@@ -89,7 +91,33 @@ function composerFor(post: FeedPost, state: ComposerState, port: FeedReplyPort |
   return { mode: 'open', replyTo: state.replyTo, draft: state.draft, busy: state.busy, notice: state.notice };
 }
 
-export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSent }: FeedReplyDeps): FeedReplyController {
+function replyDrafts(scope?: string) {
+  const memory = new Map<string, ComposerState>();
+  const key = (id: string) => JSON.stringify(['feed-reply', scope, id]);
+  return {
+    save(id: string, value: ComposerState) {
+      const keep = value.draft.length > 0 && !value.busy;
+      if (keep) memory.set(id, value);
+      else memory.delete(id);
+      if (!scope) return;
+      writeNavigationValue(key(id), keep ? [value.draft, value.replyTo, value.notice !== null] : undefined);
+    },
+    load(id: string): ComposerState {
+      const saved = memory.get(id);
+      if (saved) return saved;
+      if (!scope) return EMPTY_COMPOSER;
+      const stored = readNavigationValue(key(id));
+      if (!Array.isArray(stored)) return EMPTY_COMPOSER;
+      const [draft, replyTo, uncertain] = stored;
+      if (typeof draft !== 'string' || (replyTo !== null && (typeof replyTo?.messageId !== 'string'
+        || typeof replyTo?.author !== 'string'))) return EMPTY_COMPOSER;
+      return { draft, replyTo, busy: false, notice: uncertain ? FEED_COPY.replyUnknown : null };
+    },
+  };
+}
+
+export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSent, draftScope }: FeedReplyDeps): FeedReplyController {
+  const drafts = useMemo(() => replyDrafts(draftScope), [draftScope]);
   const [threads, setThreads] = useState<ReadonlyMap<string, ThreadState>>(new Map());
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
@@ -127,18 +155,20 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
 
   const open = useCallback((postId: string, replyTo: ReplyTarget | null) => {
     const existing = threadsRef.current.get(postId);
+    const saved = drafts.load(postId);
     setThreads((current) => {
       const next = new Map(current);
       const thread = current.get(postId);
       next.set(postId, thread
         ? { ...thread, composer: { ...thread.composer, replyTo } }
-        : { status: 'loading', refused: false, replies: [], composer: { ...EMPTY_COMPOSER, replyTo } });
+        : { status: 'loading', refused: false, replies: [], composer: { ...saved, replyTo: replyTo ?? saved.replyTo } });
       return next;
     });
     if (!existing) void load(postId);
-  }, [load]);
+  }, [drafts, load]);
 
   const toggle = useCallback((postId: string) => {
+    if (threadsRef.current.get(postId)?.composer.busy) return;
     if (threadsRef.current.has(postId)) {
       update(postId, () => null);
       return;
@@ -154,12 +184,18 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
   }, [load, update]);
 
   const replyTo = useCallback((postId: string, target: ReplyTarget | null) => {
+    const composer = threadsRef.current.get(postId)?.composer;
+    if (!composer || composer.busy) return;
+    drafts.save(postId, { ...composer, replyTo: target });
     update(postId, (thread) => ({ ...thread, composer: { ...thread.composer, replyTo: target } }));
-  }, [update]);
+  }, [drafts, update]);
 
   const setDraft = useCallback((postId: string, text: string) => {
+    const composer = threadsRef.current.get(postId)?.composer;
+    if (!composer || composer.busy) return;
+    drafts.save(postId, { ...composer, draft: text });
     update(postId, (thread) => ({ ...thread, composer: { ...thread.composer, draft: text } }));
-  }, [update]);
+  }, [drafts, update]);
 
   const submit = useCallback((target: FeedPost) => {
     const postId = target.postId;
@@ -169,7 +205,13 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     if (message.trim() === '') return;
     const replyToId = thread.composer.replyTo?.messageId ?? target.source.recapMessageId;
     update(postId, (current) => ({ ...current, composer: { ...current.composer, busy: true, notice: null } }));
+    drafts.save(postId, { ...thread.composer, notice: FEED_COPY.replyUnknown });
     void port.post({ conversationId: target.source.conversationId, message, replyTo: replyToId }).then((outcome) => {
+      if (drafts.load(postId).draft === message) {
+        drafts.save(postId, outcome.status === 'accepted' ? EMPTY_COMPOSER : {
+          ...thread.composer, notice: outcome.status === 'unknown' ? FEED_COPY.replyUnknown : null,
+        });
+      }
       if (!mounted.current) return;
       if (outcome.status === 'accepted') {
         update(postId, (current) => ({ ...current, composer: EMPTY_COMPOSER }));
@@ -186,7 +228,7 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
       const notice = outcome.status === 'unknown' ? FEED_COPY.replyUnknown : (outcome.notice ?? FEED_COPY.writeFailed);
       update(postId, (current) => ({ ...current, composer: { ...current.composer, busy: false, notice } }));
     });
-  }, [load, notifyUnavailable, onSent, port, toast, update]);
+  }, [drafts, load, notifyUnavailable, onSent, port, toast, update]);
 
   const repliesFor = useCallback((target: FeedPost, items: FeedRepliesViewModel['items']): FeedRepliesViewModel | null => {
     const thread = threads.get(target.postId);

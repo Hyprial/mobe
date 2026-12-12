@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { Button, Chip, ConfirmDialog } from '../../../../components/primitives';
+import { Button, Chip, ConfirmDialog, Icon } from '../../../../components/primitives';
 import { publishedLine, type RecapActions, type RecapItemModel, type RecapShareTarget } from './recap-model';
 
 export function RecapCard({ item, actions, shareTarget, children }: {
@@ -17,6 +17,11 @@ export function RecapCard({ item, actions, shareTarget, children }: {
   const unknown = item.operation === 'share-unknown';
   const postId = record.state === 'shared' ? record.publishedPostId : null;
   const share = draft && actions.onShare;
+  function declined(label: string, subject = label) {
+    return actions.onDeclined && !busy && !unknown
+      ? <Button size="sm" variant="text" onClick={() => actions.onDeclined?.(subject)}>{label}</Button>
+      : null;
+  }
   const addTag = draft && actions.onAddTag;
 
   async function submitTag(event: FormEvent<HTMLFormElement>) {
@@ -31,7 +36,7 @@ export function RecapCard({ item, actions, shareTarget, children }: {
   return (
     <article className={`chat-recap chat-recap--${record.state}`} aria-label="Recap">
       <header className="chat-recap__head">
-        <span>✧ Recap</span>
+        <span><Icon name="sparkle" size="sm" /> 小结</span>
         {record.state === 'superseded' && <span>已更新</span>}
         {record.state === 'shared' && <span>{publishedLine(record)}</span>}
       </header>
@@ -46,6 +51,11 @@ export function RecapCard({ item, actions, shareTarget, children }: {
       )}
       {item.notice && <p className="chat-recap__notice" role="status">{item.notice}</p>}
       <div className="chat-recap__actions">
+        {draft && !addTag && declined('＋ 标签', '添加标签')}
+        {draft && !share && declined('分享到动态')}
+        {record.state !== 'superseded' && declined('重整小结')}
+        {postId && declined('发布接续动态')}
+        {postId && record.publishedBy?.self && declined('撤销发布')}
         {addTag && !adding && <Button variant="text" size="sm" disabled={busy || unknown} onClick={() => setAdding(true)}>＋ 标签</Button>}
         {draft && unknown && actions.onConfirmShare && <>
           <span role="status">结果未知</span>

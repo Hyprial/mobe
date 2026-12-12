@@ -8,12 +8,13 @@
  */
 import type { AgentEditTab } from '../../../../state/routes';
 import type { AgentModelConfigureRequest } from '../api/model-binding';
-import type { CellDocument, CellDraft } from './cell-draft';
+import { emptyDraft, type CellDocument, type CellDraft } from './cell-draft';
 import type { ModelEdits } from './model/publication';
 
 export type DraftKey = 'create' | `agent:${string}`;
 
 export interface AgentEditDraft {
+  readonly assistantTask?: { readonly kind: 'todo' | 'packing'; readonly owner: string };
   readonly base: CellDocument | null;
   readonly draft: CellDraft;
   readonly displayName: string;
@@ -50,6 +51,19 @@ export function createAgentDraftStore(): AgentDraftStore {
       drafts.delete(key);
     },
   };
+}
+
+export function prepareAssistantDraft(client: object, task: 'todo' | 'packing', owner: string): boolean {
+  const store = draftStoreFor(client);
+  if (store.get('create')) return false;
+  const packing = task === 'packing';
+  store.set('create', {
+    base: null, assistantTask: { kind: task, owner },
+    displayName: packing ? '行李助手' : '待办助手',
+    draft: { ...emptyDraft(), responsibility: packing ? '按行程和天气整理行李清单' : '整理待办并安排先后顺序' },
+    cwd: '', startAfterCreate: false, tab: 'basics',
+  });
+  return true;
 }
 
 export function clearPendingModel(store: AgentDraftStore | undefined, key: DraftKey, request: AgentModelConfigureRequest): void {
