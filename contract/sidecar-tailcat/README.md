@@ -114,7 +114,9 @@ invite credential, proxy URL or remote prose is included in the diagnostic.
 
 - `golden/commands.jsonl`：合法命令（daemon → 边车，每行一个 JSON 对象，`{"v":7,"op":…}`）。
 - `golden/events.jsonl`：合法事件（边车 → daemon，`{"v":7,"event":…}`）。
-- `golden/invalid-commands.jsonl`：必须被解析器拒绝（`BAD_REQUEST`）的命令行。
+- `golden/invalid-commands.jsonl` 收录必须被解析器拒绝（`BAD_REQUEST`）的命令行。
+  在仓库根目录运行 `uv run python -I scripts/verify/generate_tailcat_invalid_commands.py` 核对内容，
+  修改生成器后加 `--write` 重新生成。
 
 ## PROXY v2 target admission (2026-10-30)
 
