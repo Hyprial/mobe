@@ -1,8 +1,12 @@
 /**
- * Decision record (GUI rework P4 layer A, 2026-12-09; P4-plan §2.3, provider-settings.md v4.1 §3–§5):
+ * Decision record (GUI rework P4 layer A, 2026-12-09; P1 provider intent & login fix, 2026-12-12):
  * - The controller turns the provider port into `{model, actions}`. An action exists only when its port exists,
  *   so the view draws no control for an absent port; a call refused at runtime keeps the control and toasts
  *   through useNotifyUnavailable (§4.7).
+ * - `onOpenAdd` preserves caller inputs for V1 compatibility: an existing row passes `keepExisting: true` (pins
+ *   the provider name and appends by omitting `new`), a new preset intent passes `new: true` (create-only `new:
+ *   true`), and a manual entry detects whether the typed ID is already listed so existing IDs append explicitly
+ *   without surprise while unknown IDs send `new: true`.
  * - Secrets arrive as a `take` function the view builds over an uncontrolled field: it reads the value and clears
  *   the field before anything is sent. The controller passes the value to the port and keeps it nowhere else.
  * - An unknown write outcome closes the dialog and latches the add button; only a successful list read clears
@@ -29,6 +33,7 @@ import {
   safeVerificationUrl,
   toProviderRows,
   validProviderName,
+  type AddKeyMode,
   type AddMethod,
   type GatewayState,
   type ProviderDialogModel,
@@ -41,13 +46,13 @@ export type TakeSecret = () => string;
 export interface AddPatch {
   readonly provider?: string;
   readonly method?: AddMethod;
-  readonly keepExisting?: boolean;
 }
 
 export interface AddPreset {
-  readonly provider: string;
-  readonly method: AddMethod;
+  readonly provider?: string;
+  readonly method?: AddMethod;
   readonly keepExisting?: boolean;
+  readonly new?: boolean;
 }
 
 export interface ProviderKeysActions {
@@ -67,10 +72,28 @@ export interface ProviderKeysActions {
   readonly onCloseDialog: () => void;
 }
 
+type AddIntent = 'auto' | 'append' | 'create-only';
+
 type DialogState =
-  | { readonly kind: 'add'; readonly provider: string; readonly method: AddMethod; readonly keepExisting: boolean; readonly busy: boolean; readonly error: string | null }
+  | {
+      readonly kind: 'add';
+      readonly provider: string;
+      readonly method: AddMethod;
+      readonly pinned: boolean;
+      readonly intent: AddIntent;
+      readonly busy: boolean;
+      readonly error: string | null;
+    }
   | { readonly kind: 'login' }
   | { readonly kind: 'remove'; readonly provider: string; readonly credential: ProviderCredential; readonly busy: boolean; readonly error: string | null };
+
+function resolveKeyMode(intent: AddIntent, provider: string, entries: readonly ProviderEntry[]): AddKeyMode {
+  if (intent === 'append') return 'append';
+  if (intent === 'create-only') return 'create';
+  const trimmed = provider.trim();
+  if (trimmed.length > 0 && entries.some((entry) => entry.provider === trimmed)) return 'append';
+  return 'create';
+}
 
 function asFailure(error: unknown, action: ProviderAction): ProviderRequestError {
   return error instanceof ProviderRequestError ? error : new ProviderRequestError('CLIENT_ERROR', action, 'unknown');
@@ -148,17 +171,28 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
 
   const subscription = useSubscriptionLogin(api, {
     onDone: (provider) => refresh(provider),
+    onCanceled: () => refresh(),
     onRefused: refused,
     onUnknown: latchUnknown,
   });
 
   const openAdd = useCallback((preset?: AddPreset) => {
     const method: AddMethod = preset?.method ?? (api.importKey ? 'api-key' : 'subscription');
-    setDialog({ kind: 'add', provider: preset?.provider ?? '', method, keepExisting: preset?.keepExisting ?? false, busy: false, error: null });
+    const provider = preset?.provider ?? '';
+    const explicitAppend = preset?.keepExisting === true;
+    const explicitCreate = !explicitAppend && preset?.new === true;
+    const pinned = explicitAppend || (provider.length > 0 && !explicitCreate);
+    const intent: AddIntent = explicitAppend ? 'append' : explicitCreate ? 'create-only' : 'auto';
+    setDialog({ kind: 'add', provider, method, pinned, intent, busy: false, error: null });
   }, [api.importKey]);
 
   const changeAdd = useCallback((patch: AddPatch) => {
-    setDialog((current) => (current?.kind === 'add' ? { ...current, ...patch, error: null } : current));
+    setDialog((current) => {
+      if (current?.kind !== 'add') return current;
+      const provider = current.pinned ? current.provider : (patch.provider ?? current.provider);
+      const method = patch.method ?? current.method;
+      return { ...current, provider, method, error: null };
+    });
   }, []);
 
   const addFailed = useCallback((failure: ProviderRequestError) => {
@@ -189,10 +223,10 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
       setDialog({ ...dialog, error: PAGE_COPY.badKey });
       return;
     }
-    const keepExisting = dialog.keepExisting;
+    const createOnly = resolveKeyMode(dialog.intent, provider, entries) === 'create';
     const mine = epoch.current;
     setDialog({ ...dialog, busy: true, error: null });
-    importKey({ provider, secret, keepExisting }).then(
+    importKey({ provider, secret, createOnly }).then(
       () => {
         if (mine !== epoch.current) return;
         setDialog(null);
@@ -203,10 +237,10 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
         if (mine === epoch.current) addFailed(asFailure(error, 'import-key'));
       },
     );
-  }, [addFailed, api.importKey, dialog, notify, refresh]);
+  }, [addFailed, api.importKey, dialog, entries, notify, refresh]);
 
   const beginLogin = useCallback(() => {
-    if (dialog?.kind !== 'add') return;
+    if (!api.beginLogin || dialog?.kind !== 'add' || dialog.busy) return;
     const provider = dialog.provider.trim();
     if (!validProviderName(provider)) {
       setDialog({ ...dialog, error: PAGE_COPY.badProviderName });
@@ -214,7 +248,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
     }
     setDialog({ kind: 'login' });
     subscription.begin(provider);
-  }, [dialog, subscription]);
+  }, [api.beginLogin, dialog, subscription]);
 
   const closeDialog = useCallback(() => {
     if (dialog?.kind === 'login') {
@@ -286,7 +320,17 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
   const model = useMemo<ProviderKeysViewModel>(() => {
     let dialogModel: ProviderDialogModel | null = null;
     if (dialog?.kind === 'add') {
-      dialogModel = { ...dialog, canImportKey: api.importKey !== undefined, canLogin: api.beginLogin !== undefined };
+      dialogModel = {
+        kind: 'add',
+        provider: dialog.provider,
+        method: dialog.method,
+        pinned: dialog.pinned,
+        keyMode: resolveKeyMode(dialog.intent, dialog.provider, entries),
+        busy: dialog.busy,
+        error: dialog.error,
+        canImportKey: api.importKey !== undefined,
+        canLogin: api.beginLogin !== undefined,
+      };
     } else if (dialog?.kind === 'remove') {
       const entry = entries.find((item) => item.provider === dialog.provider);
       dialogModel = { ...dialog, impact: entry ? removalImpact(entry, dialog.credential) : '' };
@@ -299,6 +343,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
         userCode: login.userCode,
         verificationUrl: safeVerificationUrl(login.verificationUrl),
         error: login.error,
+        cancelRequested: login.cancelRequested,
         canCallback: api.submitCallback !== undefined,
         callbackBusy: login.callbackBusy,
         callbackError: login.callbackError,

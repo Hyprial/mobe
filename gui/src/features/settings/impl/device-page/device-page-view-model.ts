@@ -19,7 +19,7 @@ import { formatDuration, formatWhen, platformLabel } from '../shared/format';
 export type DeviceSectionLink = 'provider-keys' | 'platforms' | 'diagnostics' | 'updates';
 
 export const SECTION_LABELS: Record<DeviceSectionLink, string> = {
-  'provider-keys': '模型服务商 Key',
+  'provider-keys': '模型服务商',
   platforms: '平台接入',
   diagnostics: '运行诊断',
   updates: '服务更新与迁移记录',
