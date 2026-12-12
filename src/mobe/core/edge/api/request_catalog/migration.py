@@ -256,39 +256,39 @@ MIGRATED_METHODS = frozenset(
         'workflow.history.list',
         'workflow.list',
         'workflow.node.context',
+        'dispatch.matrix.resolve',
+        'workflow.remote.current',
+        'workflow.worker.stop',
+        'workflow.worker.restart',
+        'workflow.start',
+        'workflow.plan',
+        'workflow.expansion.plan',
+        'workflow.complete',
+        'workflow.fail',
+        'pac.actor.stop',
+        'pac.flag.reset',
+        'pac.flag.set',
+        'pac.graph.activate',
+        'pac.graph.close',
+        'workflow.cancel',
+        'workflow.history.status',
+        'workflow.node.inspect',
+        'workflow.status',
     }
 )
 
 #: Families whose *every* member has migrated.  Only a family with no legacy
 #: member left may enter here: once it does, even an undeclared name in that
 #: family is refused rather than handled by the legacy chain.
-MIGRATED_FAMILIES = frozenset({"daemon", "identity", "orgfs", "routine", "user", "userKey"})
+MIGRATED_FAMILIES = frozenset({"daemon", "dispatch", "identity", "orgfs", "pac", "routine", "user", "userKey", "workflow"})
 
 
 ROUTER_ONLY_METHODS = frozenset(
     {
         'autoupdate.trigger',
-        'dispatch.matrix.resolve',
         'down',
-        'pac.actor.stop',
-        'pac.flag.reset',
-        'pac.flag.set',
-        'pac.graph.activate',
-        'pac.graph.close',
         'ps',
         'worker.channel.request',
-        'workflow.cancel',
-        'workflow.complete',
-        'workflow.expansion.plan',
-        'workflow.fail',
-        'workflow.history.status',
-        'workflow.node.inspect',
-        'workflow.plan',
-        'workflow.remote.current',
-        'workflow.start',
-        'workflow.status',
-        'workflow.worker.restart',
-        'workflow.worker.stop',
     }
 )
 

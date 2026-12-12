@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "a6ec00c97a6e206ab5e5322927d8cb4ea87b4aca",
+  "rules": [
+    {
+      "rule_id": "tailnet.projection.layout",
+      "kind": "layout_move",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Move read-only roster projections to the Tailnet lifecycle module.",
+      "moves": [
+        {
+          "from": "src/mobe/core/edge/services/forwarding/membership/projection.py",
+          "to": "src/mobe/core/edge/services/tailnet/lifecycle/projection.py",
+          "from_sha256": "45caf499006518b5173e5b43acf8d891ee827ed9011aca290947b01d2d4c87cf"
+        }
+      ]
+    },
+    {
+      "rule_id": "tailnet.projection.import",
+      "kind": "import_module",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 14,
+      "reason": "Consume the public Tailnet face. Wiring and typed snapshot changes remain handwritten.",
+      "old_module": "mobe.core.edge.services.forwarding.membership.projection",
+      "new_module": "mobe.core.edge.services.tailnet"
+    },
+    {
+      "rule_id": "tailnet.receipt_path",
+      "kind": "import_symbol",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 28,
+      "reason": "Place startup orchestration in app and receipt operations in the Tailnet service.",
+      "old_module": "mobe.core.edge.services.forwarding.membership.migration",
+      "new_module": "mobe.core.edge.services.tailnet",
+      "old_symbol": "receipt_path",
+      "new_symbol": "receipt_path"
+    },
+    {
+      "rule_id": "tailnet.initialize_once",
+      "kind": "import_symbol",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 5,
+      "reason": "Place startup orchestration in app and receipt operations in the Tailnet service.",
+      "old_module": "mobe.core.edge.services.forwarding.membership.migration",
+      "new_module": "mobe.core.edge.services.tailnet",
+      "old_symbol": "initialize_once",
+      "new_symbol": "initialize_once"
+    },
+    {
+      "rule_id": "tailnet.migrate_for_app",
+      "kind": "import_symbol",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 12,
+      "reason": "Place startup orchestration in app and receipt operations in the Tailnet service.",
+      "old_module": "mobe.core.edge.services.forwarding.membership.migration",
+      "new_module": "mobe.core.app.composition.tailnet.startup",
+      "old_symbol": "migrate_for_app",
+      "new_symbol": "migrate_for_app"
+    },
+    {
+      "rule_id": "tailnet.plan_migrations",
+      "kind": "import_symbol",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Place startup orchestration in app and receipt operations in the Tailnet service.",
+      "old_module": "mobe.core.edge.services.forwarding.membership.migration",
+      "new_module": "mobe.core.app.composition.tailnet.startup",
+      "old_symbol": "plan_migrations",
+      "new_symbol": "plan_migrations"
+    },
+    {
+      "rule_id": "tailnet.start_before_transport",
+      "kind": "import_symbol",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 8,
+      "reason": "Place startup orchestration in app and receipt operations in the Tailnet service.",
+      "old_module": "mobe.core.edge.services.forwarding.membership.migration",
+      "new_module": "mobe.core.app.composition.tailnet.startup",
+      "old_symbol": "start_before_transport",
+      "new_symbol": "start_before_transport"
+    },
+    {
+      "rule_id": "tailnet.read_degraded_redemption",
+      "kind": "import_symbol",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 10,
+      "reason": "Place startup orchestration in app and receipt operations in the Tailnet service.",
+      "old_module": "mobe.core.edge.services.forwarding.membership.migration",
+      "new_module": "mobe.core.edge.services.tailnet",
+      "old_symbol": "read_degraded_redemption",
+      "new_symbol": "read_degraded_redemption"
+    },
+    {
+      "rule_id": "tailnet.parse_legacy_member",
+      "kind": "import_symbol",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 3,
+      "reason": "Place startup orchestration in app and receipt operations in the Tailnet service.",
+      "old_module": "mobe.core.edge.services.forwarding.membership.migration",
+      "new_module": "mobe.core.edge.services.tailnet",
+      "old_symbol": "parse_legacy_member",
+      "new_symbol": "parse_legacy_member"
+    }
+  ]
+}

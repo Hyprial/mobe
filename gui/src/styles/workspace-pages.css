@@ -145,7 +145,9 @@
 .mobile-shell {
   display: flex;
   flex-direction: column;
-  min-height: 100dvh;
+  height: 100dvh;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   background: var(--ui-ground);
 }
 
@@ -227,8 +229,12 @@
 }
 
 .mobile-shell__content {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
+}
+
+.mobile-shell__content > .app-frame {
+  height: 100%;
 }
 
 .mobile-shell__card {

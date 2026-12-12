@@ -35,15 +35,6 @@ CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_UV = "astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d"
 UPLOAD = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 RUN_NAME = "E2E-007 and E2E-011 isolated gate"
-EXPECTED_RUN_ENV = {
-    "MOBE_E2E_EXPECT_SHA": "${{ inputs.sha }}",
-    "MOBE_E2E_ROOT": "${E2E_BASE}/root",
-    "MOBE_HOME": "${E2E_BASE}/home",
-    "HARNESS_STATE_DIR": "${E2E_BASE}/state",
-    "MOBE_INIT_READY_TIMEOUT": "45",
-    "CLAUDE_CONFIG_DIR": "${E2E_BASE}/claude",
-    "TMPDIR": "${E2E_BASE}/tmp",
-}
 
 
 def workflow_path() -> Path:
@@ -274,16 +265,48 @@ def test_install_raises_fd_soft_limit_before_uv_sync_and_nowhere_else() -> None:
             assert "ulimit" not in str(step.get("run", ""))
 
 
-def test_run_environment_is_run_scoped_and_pins_the_requested_tree() -> None:
+def test_run_environment_is_run_scoped_and_pins_the_requested_tree(tmp_path: Path) -> None:
+    runner_temp = tmp_path / "runner temp"
+    github_env = tmp_path / "runner-env"
+    capture = tmp_path / "gate-env"
+    stub = tmp_path / "bin"
+    env = {
+        "PATH": f"{stub}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "RUNNER_TEMP": str(runner_temp),
+        "GITHUB_ENV": str(github_env),
+        "CAPTURE": str(capture),
+    }
+    prepare = step_named("Prepare run-scoped directories")
+    result = _bash_step(prepare["run"], env, tmp_path)
+    assert result.returncode == 0, result.stderr
+    env.update(line.split("=", 1) for line in github_env.read_text(encoding="utf-8").splitlines())
+    base = runner_temp / "e2e-macos"
+    source = base / "src"
+    assert env["E2E_BASE"] == str(base)
+    assert env["E2E_SOURCE"] == str(source)
+    source.mkdir()
+
+    _stub_executable(
+        stub,
+        "uv",
+        'set -eu\n'
+        'printf "%s\\n" "$MOBE_E2E_ROOT" "$MOBE_HOME" "$HARNESS_STATE_DIR" '
+        '"$TMPDIR" "$CLAUDE_CONFIG_DIR" "$MOBE_E2E_EXPECT_SHA" > "$CAPTURE"\n'
+        'mkdir -p "$MOBE_E2E_ROOT/diag"\n',
+    )
     run = step_named(RUN_NAME)
-    assert run["env"] == EXPECTED_RUN_ENV
-    prepare = step_named("Prepare run-scoped directories")["run"]
-    assert 'if [ -z "${RUNNER_TEMP:-}" ]; then' in prepare
-    assert 'base="${RUNNER_TEMP}/e2e-macos"' in prepare
-    for directory in ("home", "state", "root", "tmp"):
-        assert f'"${{base}}/{directory}"' in prepare
-    assert 'echo "E2E_BASE=${base}"' in prepare
-    assert 'echo "TMPDIR=${base}/tmp"' in prepare
+    env.update(run["env"])
+    assert env["MOBE_E2E_EXPECT_SHA"] == "${{ inputs.sha }}"
+    assert env["MOBE_INIT_READY_TIMEOUT"] == "45"
+    requested = "a" * 40
+    env["MOBE_E2E_EXPECT_SHA"] = requested
+    result = _bash_step(run["run"], env, tmp_path)
+    assert result.returncode == 0, result.stderr
+    paths = [base / name for name in ("root", "home", "state", "tmp", "claude")]
+    assert capture.read_text(encoding="utf-8").splitlines() == [*map(str, paths), requested]
+    assert all(path.stat().st_mode & 0o777 == 0o700 for path in (base, *paths))
+    assert (base / "root" / "diag").is_dir()
+    assert list(source.iterdir()) == []
 
 
 def test_declared_sha_override_handles_a_dispatch_head_different_from_the_tested_tree(

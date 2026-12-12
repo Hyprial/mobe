@@ -239,6 +239,7 @@
 | KP-431 | E2E-004 运维文档把实测 Linux ARM64 runner 写成 macOS；E2E-011 registry 的真实环境标记易被误读为 CI 前缀也需要生产环境 | 文档已更正（2026-12-12，Gap 2）；E2E-011 保留整场景标记，CI 只跑 loopback/pty 前缀，不含真人扫码 |
 | KP-432 | macOS 薄壳被 SIGKILL 时，正在运行的独立 bootstrap 进程组会继续成为 orphan；SIGTERM/SIGINT 已走受管退出并整组回收 | 已知限制（2026-12-12 真机实测；SIGKILL 不可捕获，macOS 无 pdeathsig 保证，不硬绕；只能按已核实的测试进程身份清理） |
 | KP-433 | 慢网络下 uv 读取依赖响应体超时，macOS DMG 首开和 CLI 安装可能失败 | 待修（2026-12-12；进程级 `UV_HTTP_TIMEOUT` 临时规避；DMG 改离线种子，CLI 在线安装另行处理超时和镜像） |
+| KP-434 | GUI 请求架构检查在基线上已有差异，当前 dev 门未执行该脚本 | 已登记（2026-12-12）。接入 CI 前按每个切片的干净基线逐字节比较，禁止新增条目或扩容账本 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -3846,3 +3847,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：DMG 改离线种子，随包携带 uv、受管 Python 3.12、mobe 和依赖 wheel，不含 harness SDK。首次打开从本地安装，沿用 CLI 的安装回执、所选 home、服务初始化和后续联网升级路径。CLI 在线安装的超时与镜像另行处理；本次只登记问题，不实现改动。
 - 依据：实际 macOS 安装器退出码和脱敏诊断；原生壳首开日志与候选产物内嵌脚本一致性验证。
 - 负责人：原生壳与安装发布线。
+
+## KP-434 GUI 请求架构脚本在基线上已有差异，dev 门未执行
+
+- 现象：2026-12-12 在干净 dev 提交 `b300a4f389dbd60326678a1f4f32addd8387d869` 运行 `node scripts/ci/check_gui_request_architecture.mjs --base-ref b300a4f389dbd60326678a1f4f32addd8387d869 --json`，退出码 1，报告 24 条 violations。完整标准输出 SHA256 为 `225fc8973381db742972e11bd3946cba0b1672769a88a403781bdc2b7835db06`。该数字包括脚本对差异的多种报告。
+- 影响：该提交的 `.github/workflows/gate.yml` 和相关工作流没有运行此脚本。CI 通过不能证明浏览器存储、请求扇出等差异已清除。请求路径、单一 mock 来源和模块边界检查各自独立。
+- 规避：为待审切片固定完整基线 SHA。用相同依赖分别在该 SHA 的干净工作树和候选树运行上述命令，两次传入同一 `--base-ref`。保留退出码和原始 JSON，比较 SHA256 并用 `cmp` 确认逐字节相同。不得删减输出、扩大账本、跳过其他门或把存量失败写成 PASS。差异变化须另行审查。
+- 决定：在维护者将此脚本接入 CI 前，集成分支采用各自基线输出完全相同的临时规则。协调者确认 t2fj、t2ft、t2f3 分别在其树上沿用该规则，各线报告为 24、7、7+3 条。各树和比较参数不同，不能共用固定数量或哈希作为放行条件。
+- 依据：上述 dev 基线与移动线 #664、#670、#682 的脚本实测输出一致。其他线的条数来自协调者报告。
+- 负责人：GUI 与 CI 维护者，移动线登记。

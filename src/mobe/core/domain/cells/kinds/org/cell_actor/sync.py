@@ -42,6 +42,7 @@ from mobe.identity import (
     read_device_record,
     read_home_binding,
 )
+from mobe.core.runtime.ports import RootSpace, TailnetError
 from mobe.kernel import (
     canonical_user_uri,
     is_device_id_segment,
@@ -755,26 +756,29 @@ def _local_legacy_binding(app: Any, authority: str | None) -> dict[str, str]:
 def _roster_devices(
     app: Any, store: Any, org: str, tailnet_id: str | None, refs: Mapping[str, str],
 ) -> dict[str, dict[str, dict[str, Any]]]:
-    supervisor = getattr(app, "_forwarding_supervisor", None)
-    if store is None or supervisor is None or tailnet_id is None:
+    tailnet = getattr(app, "_tailnet_service", None)
+    if store is None or tailnet_id is None or tailnet is None:
         return {}
     try:
         devices = store.list_devices(org)
         if not devices:
             return {}
-        status = supervisor.membership_request(
-            "membership-status", {"tailnetId": tailnet_id}, timeout=NETWORK_STATUS_PROBE_SECONDS,
+        snapshot = tailnet.status(
+            tailnet.bind(RootSpace(space_id=tailnet_id)),
+            deadline=NETWORK_STATUS_PROBE_SECONDS,
         )
-    except (OrgFsError, OSError, RuntimeError, ValueError):
+        if snapshot.source == "unavailable":
+            return {}
+        matches = [row for row in snapshot.tailnets if row.tailnet_id == tailnet_id]
+        if len(matches) != 1 or not matches[0].member_ready:
+            return {}
+        admitted = {
+            (member.owner.removeprefix("user:"), member.device_id, member.master_public, member.server_public)
+            for member in matches[0].members
+            if member.state == "active"
+        }
+    except (OrgFsError, OSError, RuntimeError, TailnetError, ValueError):
         return {}
-    tailnets = [row for row in status.get("tailnets", ()) if row.get("tailnetId") == tailnet_id]
-    if len(tailnets) != 1 or tailnets[0].get("memberReady") is not True:
-        return {}
-    admitted = {
-        (row["owner"].removeprefix("user:"), row["deviceId"], row["masterPublic"], row["serverPublic"])
-        for row in tailnets[0].get("members", ())
-        if row.get("state") == "active"
-    }
     by_member: dict[str, dict[str, dict[str, Any]]] = {}
     for dev in devices:
         owner = dev.owner.removeprefix("user:")

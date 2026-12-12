@@ -43,6 +43,7 @@ const FIXTURE_FILES = [
   'gui/src/app/routes/org.tsx',
   'gui/src/app/routes/agents.tsx',
   'gui/src/app/routes/feed.tsx',
+  'gui/src/features/avatar/impl/data/ports.ts',
   'gui/src/features/model/impl/provider-accounts-api.ts',
   'gui/src/features/chat/impl/controller/use-chat-controller.ts',
   'gui/src/features/settings/impl/device-page/DevicePageView.tsx',
@@ -93,12 +94,28 @@ test('real repository passes Layer 3 and reads MOBILE_WHITELIST from admission.p
   assert.equal(payload.catalogBoundedClient, true);
   assert.deepEqual(payload.whitelist, [...expected.methods].sort());
   assert.deepEqual(payload.verifiedWrites, [...expected.verifiedWrites].sort());
+  assert.ok(payload.mobileGuiMethods.includes('conversations.get'));
+  assert.deepEqual(payload.verifiedWrites, ['conversations.post', 'message.send']);
   for (const method of payload.mobileGuiMethods) {
     assert.ok(expected.methods.has(method), `mobile GUI method ${method} outside MOBILE_WHITELIST`);
   }
 });
 
 const NEGATIVE_CASES = [
+  {
+    id: 'group-management-in-whitelist',
+    relPath: ADMISSION_REL,
+    target: '"daemon.status",',
+    replacement: '"daemon.status",\n    "conversations.members.add",',
+    expectedKind: 'unaudited-method-in-mobile-whitelist',
+  },
+  {
+    id: 'target-directory-in-whitelist',
+    relPath: ADMISSION_REL,
+    target: '"daemon.status",',
+    replacement: '"daemon.status",\n    "targets",',
+    expectedKind: 'forbidden-pc-method-in-mobile-whitelist',
+  },
   {
     id: 'pc-method-in-whitelist',
     relPath: ADMISSION_REL,
@@ -289,6 +306,18 @@ function mutation(id, relPath, target, replacement, expectedKind, capability) {
 }
 
 const REVIEW_CASES = [
+  mutation('feed-unguarded-list', 'gui/src/app/routes/feed.tsx',
+    'const feed = servedFeed(ctx);', 'const feed = ctx.ports?.feed;', HIDDEN_PAGE),
+  mutation('notifications-unguarded-list', 'gui/src/app/routes/feed.tsx',
+    'const port = servedNotifications(ctx);', 'const port = ctx.ports?.notifications;', HIDDEN_PAGE),
+  mutation('feed-unguarded-badge', 'gui/src/app/routes/feed.tsx',
+    'useFeedEntryBadge(servedFeed(ctx),', 'useFeedEntryBadge(ctx.ports?.feed,', HIDDEN_PAGE),
+  mutation('notifications-unguarded-badge', 'gui/src/app/routes/feed.tsx',
+    'useNotificationsBadge(servedNotifications(ctx))', 'useNotificationsBadge(ctx.ports?.notifications)', HIDDEN_PAGE),
+  mutation('avatar-unchecked-set', 'gui/src/features/avatar/impl/data/ports.ts',
+    "accessRefusal(access, 'avatar.set')", 'null', HIDDEN_PAGE),
+  mutation('avatar-unchecked-image', 'gui/src/features/avatar/impl/data/ports.ts',
+    "accessRefusal(access, 'avatar.image.upload.commit')", 'null', HIDDEN_PAGE),
   mutation('review-M1-verified-writes', CONNECTION, 'if (mutates && !verifiedWrites.has(method)) {',
     'if (mutates && verifiedWrites.has(method)) {', REJECT_CLIENT, 'client'),
   mutation('review-M1-invoke-before-check', CONNECTION, '      const availability = methodAccess(method, params);',
@@ -321,9 +350,9 @@ const REVIEW_CASES = [
   ...[
     ['agent-create', "'agent-create': (ctx) => ctx.ports !== undefined && ctx.canCall('agent.create'),"],
     ['agent-edit', "'agent-edit': (ctx) => ctx.ports !== undefined && ctx.canCall('agent.cell.get'),"],
-    ['avatar', "avatar: (ctx) => ctx.ports !== undefined && ctx.canCall('avatar.list') && ctx.canCall('avatar.set'),"],
-    ['feed', 'feed: (ctx) => servedFeed(ctx) !== undefined,'],
-    ['notifications', 'notifications: (ctx) => servedNotifications(ctx) !== undefined,'],
+    ['avatar', "avatar: (ctx) => ctx.authenticated && ctx.ports !== undefined,"],
+    ['feed', 'feed: (ctx) => ctx.authenticated && !!ctx.ports?.feed,'],
+    ['notifications', 'notifications: (ctx) => ctx.authenticated && !!ctx.ports?.notifications,'],
   ].map(([page, statement]) => mutation(`review-M3-${page}`, ['feed', 'notifications'].includes(page)
     ? 'gui/src/app/routes/feed.tsx' : 'gui/src/app/routes/agents.tsx', statement, `${JSON.stringify(page)}: () => true,`, HIDDEN_PAGE)),
   mutation('review-M4-chat-method-access', CHAT_READER, "accessRefusal(capabilities.methodAccess, 'message.query')",

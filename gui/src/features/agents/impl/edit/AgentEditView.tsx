@@ -77,6 +77,7 @@ function Footer({ model, actions }: AgentEditViewProps) {
       ) : null}
       <div className="agent-edit__footer">
         {actions.onReview ? <Button variant="primary" onClick={actions.onReview}>检查并发布</Button> : null}
+        {actions.onTryChat && <Button loading={actions.openingTrial} onClick={actions.onTryChat}>试聊</Button>}
         {actions.onDiscard && model.dirty ? <Button variant="secondary" onClick={actions.onDiscard}>放弃改动</Button> : null}
         {actions.onDelete ? <Button variant="danger" onClick={actions.onDelete}>删除 Agent</Button> : null}
       </div>

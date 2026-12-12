@@ -346,18 +346,26 @@ def _handle_string_constants() -> set[str]:
 
 
 def test_legacy_router_branches_drop_the_migrated_names() -> None:
-    """R2: dead legacy dispatch for the migrated names is gone, siblings stay."""
+    """Routine and workflow names are dispatched by the registry."""
 
     names = _handle_string_constants()
-    for migrated in ("routine.list", "routine.status", "routine.audit", "routine.pause", "routine.resume", "routine.add", "routine.remove", "routine.set", "workflow.list", "workflow.history.list"):
-        assert migrated not in names, migrated
-    for sibling in (
+    for migrated in (
+        "routine.list",
+        "routine.status",
+        "routine.audit",
+        "routine.pause",
+        "routine.resume",
+        "routine.add",
+        "routine.remove",
+        "routine.set",
+        "workflow.list",
+        "workflow.history.list",
         "workflow.status",
         "workflow.node.inspect",
         "workflow.cancel",
         "workflow.history.status",
     ):
-        assert sibling in names, sibling
+        assert migrated not in names, migrated
 
 
 # --- I2 (UUID addressing merge into 0.5.5.4): id-form selectors ---------------

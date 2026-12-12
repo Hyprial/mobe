@@ -26,6 +26,7 @@
 import {
   ChatNewView,
   ChatView,
+  ConnectedCollaborationGuide,
   ConnectedRecents,
   GroupNewView,
   GroupPanel,
@@ -40,12 +41,24 @@ import {
   type ConversationPorts,
 } from '../../features/chat';
 import { SearchView, useSearchController } from '../../features/chat-search';
-import { orgDisplayName, useOrgDomain } from '../../features/org';
-import type { ChatRoute } from '../../state/routes';
+import { orgDisplayName, useJoinOrCreate, useOrgDomain } from '../../features/org';
+import { useCallback } from 'react';
+import { unavailableNotice } from '../../components/notifications';
+import type { ChatRoute, GuiRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
 import { defineRouteModule, type AvailabilityContext, type RouteContext } from './types';
 
 type Ctx = RouteContext<ConversationPorts>;
+
+function useConversationNavigation({ shell: { navigate, notify }, canCall }: Ctx) {
+  return useCallback((next: GuiRoute) => {
+    if (next.page === 'feed' && (!canCall('feed.list') || (next.shareLink && !canCall('feed.ref.resolve')))) {
+      notify(unavailableNotice('动态'));
+      return;
+    }
+    navigate(next);
+  }, [canCall, navigate, notify]);
+}
 
 function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRoute }) {
   const { snapshot } = useOrgDomain();
@@ -55,7 +68,7 @@ function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
   const chat = useChatController({
     capabilities: ctx.capabilities,
     route,
-    navigate: ctx.shell.navigate,
+    navigate: useConversationNavigation(ctx),
     openPanel: ctx.shell.openPanel,
     avatar: ctx.ports?.avatar,
     recap: ctx.ports?.recap,
@@ -74,35 +87,51 @@ function ChatNewRoute({ ctx }: { readonly ctx: Ctx }) {
 }
 
 function GroupNewRoute({ ctx }: { readonly ctx: Ctx }) {
-  const view = useGroupNewController({ capabilities: ctx.capabilities, navigate: ctx.shell.navigate,
+  const onCreateOrg = useJoinOrCreate(ctx.shell);
+  const view = useGroupNewController({ capabilities: ctx.capabilities, navigate: ctx.shell.navigate, onCreateOrg,
     backToChat: ctx.shell.backToChat, notify: ctx.shell.notify, avatar: ctx.ports?.avatar, people: ctx.ports?.people });
   return <GroupNewView {...view} />;
 }
 
 function SearchRoute({ ctx }: { readonly ctx: Ctx }) {
   const view = useSearchController({ capabilities: ctx.capabilities, ports: ctx.ports,
-    navigate: ctx.shell.navigate, closePopover: ctx.shell.closePopover });
+    navigate: useConversationNavigation(ctx), closePopover: ctx.shell.closePopover });
   return <SearchView {...view} />;
 }
 
 function Recents({ ctx }: { readonly ctx: Ctx }) {
-  const { shell, capabilities, ports } = ctx;
+  const { shell, capabilities, ports, canCall, authenticated, state } = ctx;
   const newShown = usePageAvailable('chat-new');
+  const orgShown = usePageAvailable('org');
+  const groupNewShown = usePageAvailable('group-new');
   const selectedId = shell.route.page === 'chat' ? shell.route.conversationId ?? null : null;
   return (
-    <ConnectedRecents
-      capabilities={capabilities}
-      ports={ports}
-      selectedId={selectedId}
-      onOpen={conversationId => shell.navigate({ page: 'chat', conversationId })}
-      onNew={newShown ? () => shell.navigate({ page: 'chat-new' }) : undefined}
-    />
+    <div className="collab-guide-stack">
+      <div className="collab-guide-stack__recents">
+        <ConnectedRecents
+          capabilities={capabilities}
+          ports={ports}
+          selectedId={selectedId}
+          onOpen={conversationId => shell.navigate({ page: 'chat', conversationId })}
+          onNew={newShown ? () => shell.navigate({ page: 'chat-new' }) : undefined}
+        />
+      </div>
+      <ConnectedCollaborationGuide
+        shell={shell}
+        capabilities={capabilities}
+        canCall={canCall}
+        authenticated={authenticated}
+        selectedId={selectedId}
+        sessionIdentity={state.sessionIdentity ?? null}
+        access={{ org: orgShown, groupNew: groupNewShown }}
+      />
+    </div>
   );
 }
 
-function GroupPanelRoute({ ctx, conversationId }: { readonly ctx: Ctx; readonly conversationId: string }) {
+function GroupPanelRoute({ ctx, conversationId, startAdding }: { ctx: Ctx; conversationId: string; startAdding?: boolean }) {
   const avatarShown = usePageAvailable('avatar');
-  const view = useGroupPanel({ conversationId, capabilities: ctx.capabilities, ports: ctx.ports, canCall: ctx.canCall,
+  const view = useGroupPanel({ conversationId, startAdding, capabilities: ctx.capabilities, ports: ctx.ports, canCall: ctx.canCall,
     canChangeAvatar: avatarShown, navigate: ctx.shell.navigate, openPanel: ctx.shell.openPanel, notify: ctx.shell.notify });
   return <GroupPanel {...view} />;
 }
@@ -137,7 +166,8 @@ export const conversationsModule = defineRouteModule<ConversationPorts>({
 
   panels: {
     group: (ctx) => ctx.subject.kind === 'group'
-      ? <GroupPanelRoute key={ctx.subject.conversationId} ctx={ctx} conversationId={ctx.subject.conversationId} /> : null,
+      ? <GroupPanelRoute key={`${ctx.subject.conversationId}:${!!ctx.subject.addMembers}`} ctx={ctx}
+          conversationId={ctx.subject.conversationId} startAdding={ctx.subject.addMembers} /> : null,
     person: (ctx) => ctx.subject.kind === 'person'
       ? <PersonPanelRoute key={ctx.subject.userId} ctx={ctx} userId={ctx.subject.userId} /> : null,
   },

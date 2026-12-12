@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from mobe.core.edge.services.forwarding.membership.migration import initialize_once, receipt_path
+from mobe.core.edge.services.tailnet import initialize_once, receipt_path
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 
 PARAMS = {'operationId': 'init', 'tailnetId': 'space', 'authority': {},

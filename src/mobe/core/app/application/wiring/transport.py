@@ -378,7 +378,7 @@ class _WiringTransportMixin:
             self._forwarding_environment = self._forwarding_automatic.environment(target)
             listen = forwarding_listen
         if self._forwarding_environment:
-            from mobe.core.edge.services.forwarding.membership.migration import start_before_transport
+            from mobe.core.app.composition.tailnet import start_before_transport
             self._startup_step(
                 lambda: start_before_transport(self, listen=listen, connect=connect),
                 DaemonStartupPhase.ACTOR_RUNTIME_FORWARDING_RECONFIGURE,

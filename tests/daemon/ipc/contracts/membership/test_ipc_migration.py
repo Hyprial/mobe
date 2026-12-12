@@ -73,7 +73,7 @@ def test_new_methods_can_be_declared_without_migrating_their_whole_family() -> N
         "agent.migrate.rollback",
     } <= MIGRATED_METHODS
     assert "agent" not in MIGRATED_FAMILIES
-    assert MIGRATED_FAMILIES == {"daemon", "identity", "orgfs", "routine", "user", "userKey"}
+    assert MIGRATED_FAMILIES == {"daemon", "dispatch", "identity", "orgfs", "pac", "routine", "user", "userKey", "workflow"}
 
 
 def test_b4_ledger_accounting_and_prefix_retirement() -> None:
@@ -81,8 +81,8 @@ def test_b4_ledger_accounting_and_prefix_retirement() -> None:
     baseline = json.loads(
         (root / "scripts/ci/legacy-method-baseline.json").read_text(encoding="utf-8")
     )
-    assert len(baseline["methods"]) == 24
-    assert baseline["prefixes"] == ["workflow.history."]
+    assert len(baseline["methods"]) == 6
+    assert baseline["prefixes"] == []
     assert {
         "agent.config.rebind",
         "agent.migrate.preflight",
@@ -150,14 +150,12 @@ def test_every_declared_name_belongs_to_an_explicit_migrated_family() -> None:
         "onboarding",
         "org",
         "outbox",
-        "pac",
         "progress",
         "service",
         "targets",
         "teleport",
         "top",
         "upgrade",
-        "workflow",
     }
     assert "link" not in MIGRATED_FAMILIES
     assert "org" not in MIGRATED_FAMILIES

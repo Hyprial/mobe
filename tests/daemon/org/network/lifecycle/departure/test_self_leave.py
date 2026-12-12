@@ -26,7 +26,7 @@ from mobe.core.domain.cells.kinds.org.network.ipc import (
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
-from mobe.core.edge.services.forwarding.membership.migration import receipt_path
+from mobe.core.edge.services.tailnet import receipt_path
 from mobe.kernel import DaemonRequestError
 
 from tests.daemon.org.cell_actor.replica_support import link_replicas

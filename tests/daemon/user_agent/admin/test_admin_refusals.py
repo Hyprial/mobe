@@ -106,10 +106,24 @@ GROUP_NOT_A_TARGET = {
 }
 """The group conversation methods (slice GC2) in ``OTHER_NOT_A_TARGET``, and why."""
 _CALLER_WHY = (
-    "its only target-like param is the caller alias ``actor``; declared only, so every "
-    "call is refused until it is implemented and classified again"
+    "its only target-like param is the caller alias ``actor``; it identifies the caller, "
+    "not an agent to administer"
 )
 DECLARED_NOT_A_TARGET = {
+    "dispatch.matrix.resolve": (
+        "selects a dispatch tier by the workflow's declared agent name; it does not administer that agent"
+    ),
+    "workflow.worker.stop": (
+        "actor is the caller and actorName selects a PAC graph worker; it does not administer an Agent record"
+    ),
+    "workflow.worker.restart": (
+        "actor is the caller and actorName selects a PAC graph worker; it does not administer an Agent record"
+    ),
+    "workflow.start": "actor identifies the caller who starts a PAC graph",
+    "workflow.plan": "actor identifies the caller whose PAC plan is being admitted",
+    "workflow.expansion.plan": "actor identifies the caller preparing a PAC graph expansion",
+    "workflow.complete": "actor identifies the caller settling a PAC graph node",
+    "workflow.fail": "actor identifies the caller settling a PAC graph node",
     "conversations.find": (
         "finds the default private conversation with ``target`` and reads only; "
         "it administers no agent, and ``actor`` is the caller alias"
@@ -144,16 +158,14 @@ OTHER_NOT_A_TARGET = frozenset({
     "routine.status", "service.connect", "service.disconnect", "service.grant", "service.guide",
     "targets", "userKey.sign", "workflow.history.list",
     "workflow.list", "workflow.node.context",
-    "autoupdate.trigger", "dispatch.matrix.resolve", "down",
+    "autoupdate.trigger", "down",
     "message.ack", "message.pending.list",
     "message.pending.wait", "message.read_body", "message.reply", "message.settle_hint",
     "pac.actor.stop", "pac.flag.reset", "pac.flag.set",
     "pac.graph.activate", "pac.graph.close", "ping", "ps", "routine.add",
     "routine.remove", "routine.set", "shutdown", "worker.channel.request",
-    "workflow.cancel", "workflow.complete", "workflow.expansion.plan", "workflow.fail",
-    "workflow.history.status", "workflow.node.inspect", "workflow.plan",
-    "workflow.remote.current", "workflow.start", "workflow.status",
-    "workflow.worker.restart", "workflow.worker.stop",
+    "workflow.cancel", "workflow.history.status", "workflow.node.inspect",
+    "workflow.status",
 }) | frozenset(GROUP_NOT_A_TARGET) | frozenset(DECLARED_NOT_A_TARGET)
 ALLOWED_TARGETS = {
     "message.member_delivery.retry": "requires an original pending native delivery; it does not create a member for the user agent",

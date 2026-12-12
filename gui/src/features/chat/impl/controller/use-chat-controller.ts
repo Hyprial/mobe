@@ -38,6 +38,7 @@ import {
   GROUP_POST_UNKNOWN_NOTICE,
   GroupSendController,
   historyNotice,
+  isCanonicalAgentUri,
   mergeGroupDisplayedMessages,
   useGroupChat,
   type ConnectedChatController,
@@ -61,6 +62,8 @@ import type { RecapShareTarget } from '../message/recap-model';
 import type { ConversationPorts, RecapPorts } from '../ports';
 import { useSharedConnectedChat } from './shared-connected-chat';
 import { useSharedGroupAdmin } from './shared-group-admin';
+import { prepareAssistantDraft } from '../../../agents';
+import { usePageAvailable } from '../../../../app/page-availability';
 import { useRecapController } from './use-recap-controller';
 import { useReadMarker } from './use-read-marker';
 import { useTargetConversation } from './use-target-conversation';
@@ -180,11 +183,12 @@ function useChatProjection({
   const trusted = typeof identity === 'string' && identity.length > 0;
   const refreshDirectory = useCallback(async () => { await controller?.refreshDirectory(); }, [controller]);
 
+  const participant = state.participant ?? identity;
   const groupPort = useMemo<GroupChatPort | undefined>(() => (
     capabilities.groupChatRead && controller
-      ? { read: capabilities.groupChatRead, refreshDirectory, reportUnavailable, identity }
+      ? { read: capabilities.groupChatRead, refreshDirectory, reportUnavailable, identity: participant }
       : undefined
-  ), [capabilities.groupChatRead, controller, refreshDirectory, reportUnavailable, identity]);
+  ), [capabilities.groupChatRead, controller, refreshDirectory, reportUnavailable, participant]);
   const groupController = useGroupChat(groupPort, state.groups, state.targets);
   const groupState = useSyncExternalStore(
     groupController?.subscribe ?? noSubscription,
@@ -317,10 +321,11 @@ function useChatProjection({
     groupSend.reconcileMessages(groupSelected, groupEntry.messages);
   }, [groupSend, groupSelected, groupEntry?.historyStatus, groupEntry?.messages]);
 
-  const sendable = capabilities.chatTargets !== undefined && capabilities.chatSend !== undefined && trusted;
-  const groupSendable = capabilities.groupPost !== undefined && trusted && groupSend !== null;
   const directEntry = directSelected ? state.entries[directSelected] : undefined;
   const confirmed = typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
+  const sendable = capabilities.chatSend !== undefined && trusted && (capabilities.chatTargets !== undefined
+    || (selection.kind === 'session' && confirmed && isCanonicalAgentUri(selection.peer)));
+  const groupSendable = capabilities.groupPost !== undefined && trusted && groupSend !== null;
   const groupOperation = groupSelected ? groupSendState.operations[groupSelected] : undefined;
   const conversationId = groupEntry?.membershipStatus ? null : groupSelected ?? (confirmed ? subject?.id ?? null : null);
   const entry = groupEntry ?? directEntry;
@@ -425,7 +430,18 @@ function useChatProjection({
   const groupComposing = groupSelected !== null && groupSend !== null && model.composer.capability === 'ready';
 
   const panel = subject?.panel ?? null;
+  const createShown = usePageAvailable('agent-create');
+  const client = capabilities.client;
   const actions: ChatActions = {
+    assistantOwner: identity,
+    onCreateAssistant: client && trusted ? task => {
+      if (!createShown) {
+        reportUnavailable('创建助手', {});
+        return;
+      }
+      if (!prepareAssistantDraft(client, task, identity)) toast?.('已有创建草稿，已为你保留。');
+      navigate({ page: 'agent-create' });
+    } : undefined,
     ...recaps.actions,
     onLatestVisible,
     onDraftChange: (draft) => {

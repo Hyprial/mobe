@@ -34,6 +34,8 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useReducer } from 'react';
+import { App } from '../../src/App';
+import { connectContractMock } from '../../src/dev/contract-mock';
 import { AppShell } from '../../src/app/AppShell';
 import { GuiCapabilitiesProvider } from '../../src/app/capabilities';
 import { ROUTE_REGISTRY } from '../../src/app/routes';
@@ -83,6 +85,23 @@ function stubViewport(width: number) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('phone layout', () => {
+  it('shows the fresh-bootstrap welcome in the visible phone home at 390×844', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    stubViewport(window.innerWidth);
+    const { connection } = await connectContractMock({
+      scenario: 'success', cases: { 'onboarding.status': 'fresh-bootstrap' },
+    });
+    const { container } = render(<App backend={{ status: 'connected', connection }} />);
+    const sidebar = within(screen.getByRole('navigation', { name: '侧栏' }));
+    fireEvent.click(await sidebar.findByRole('button', { name: '立即加入' }));
+    expect(sidebar.getByRole('heading', { name: '登录 mobe 账号' })).toBeInTheDocument();
+    expect(container.querySelectorAll('.first-use-page')).toHaveLength(1);
+    expect(sidebar.queryByRole('navigation', { name: '最近对话' })).toBeNull();
+    fireEvent.click(sidebar.getByRole('button', { name: '去登录' }));
+    expect(await screen.findByRole('heading', { name: '用户设置' })).toBeInTheDocument();
+  });
+
   it('uses one breakpoint for the hook and the stylesheet', () => {
     expect(COMPACT_QUERY).toBe('(max-width: 820px)');
     expect(shellCss).toContain('@media (max-width: 820px) {');

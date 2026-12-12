@@ -382,10 +382,10 @@ class _WorkflowSurfaceMixin:
         from mobe.core.domain.pac.storage.legacy import LegacyWorkflowHistory
         from mobe.identity import PacError
         try:
-            if method.startswith("workflow.history."):
+            if method in ("workflow.history.list", "workflow.history.status"):
                 history = LegacyWorkflowHistory(self.state_dir)
                 viewer = None if caller == canonical_user_uri(self.owner) else caller
-                if method.endswith("list"):
+                if method == "workflow.history.list":
                     return history.list(limit=int(params.get("limit", 50)), viewer=viewer)
                 return history.status(_required_string(params.get("runId"), "runId"), viewer=viewer)
             if self._workflow_service is None:

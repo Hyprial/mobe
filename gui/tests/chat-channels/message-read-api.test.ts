@@ -49,7 +49,7 @@ it('uses declared message read methods and keeps an unknown send unresolved', as
   expect(await api.lookup({ target: 'agent:owner:node:worker', text: 'hello', conversationId: 'conv-1', idempotencyKey: 'key-1' }))
     .toEqual({ status: 'unknown', reason: 'not-found' });
   expect(await api.history('c.cell')).toEqual({ entries: [], nextCursor: null });
-  expect(await api.conversations('cursor')).toEqual({ entries: [
+  expect(await api.conversations('cursor')).toEqual({ participant: 'user:owner', entries: [
     { documentId: 'c.cell', conversationId: 'conv-1', peer: 'agent:owner:node:worker', lastMessageAtMs: 5 },
   ], nextCursor: 'next' });
   expect(await api.query('outbox')).toEqual([]);
@@ -160,6 +160,7 @@ it('separates group heads from direct heads when kinds includes group and valida
   const read = createMessageReadApiFromClient(client);
   const listed = await read.conversations(undefined, ['direct', 'group']);
   expect(listed).toEqual({
+    participant: 'user:alice',
     entries: [{ documentId: 'c.cell', conversationId: 'conv-1', peer: 'agent:alice:node:worker', lastMessageAtMs: 10 }],
     groups: [{ conversationId: 'g.5nwm5tv7i6fkxiryphjufinzvu', title: 'release', memberCount: 3, lastMessageAtMs: 20 }],
     nextCursor: null,
