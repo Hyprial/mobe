@@ -1,6 +1,7 @@
 """Admission of the same-run arm64 wheel and nested-code verification."""
 
 import hashlib
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -11,15 +12,21 @@ HERE = Path(__file__).resolve().parents[4] / "packaging/clients/offline_seed"
 SHA = "c" * 40
 
 
+def _module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 @pytest.fixture
 def candidate(monkeypatch):
-    monkeypatch.syspath_prepend(str(HERE))
-    original = sys.path.copy()
-    import candidate
-
-    sys.path[:] = original
-    monkeypatch.syspath_prepend(str(HERE.parent / "signing"))
-    return candidate
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    inventory = _module("seed_inventory", HERE / "inventory.py")
+    archives = _module("seed_archives", HERE.parent / "signing/archives.py")
+    monkeypatch.setitem(sys.modules, "inventory", inventory)
+    monkeypatch.setitem(sys.modules, "archives", archives)
+    return _module("seed_candidate", HERE / "candidate.py")
 
 
 @pytest.mark.parametrize("track", ["internal", "nightly", "stable"])
