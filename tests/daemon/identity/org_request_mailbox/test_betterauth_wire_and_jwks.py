@@ -547,7 +547,7 @@ def test_betterauth_v1_end_to_end_with_opaque_access_token_and_jwks_verifier(
             home,
             lambda: MailboxPrincipal(issuer=server.issuer, uid=UID, owner=OWNER, generation=1),
         )
-        verifier = org_request_verifier_factory()
+        verifier = org_request_verifier_factory(home=home)
 
         created = port.create_mailbox(ORG_ID)
         assert isinstance(created, MailboxCreated)

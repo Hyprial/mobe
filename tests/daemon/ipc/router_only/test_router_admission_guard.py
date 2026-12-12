@@ -1,10 +1,4 @@
-"""The serving router admits only the listed router-only names and the registry's.
-
-Decision: daemon-first-z4b-router-only-refusal-20261117.  A recording stand-in
-for the application proves two things without a daemon: every listed name still
-reaches its own branch, and a name that is neither listed, registered nor
-``shutdown`` is refused with ``METHOD_NOT_FOUND`` before any branch runs.
-"""
+"""Registry admission and unknown-method refusals at the serving router."""
 
 from __future__ import annotations
 
@@ -19,7 +13,6 @@ from mobe.core.app.application.actors.agents_admin import (
     registry_ops as agents_registry_ops,
 )
 from mobe.core.edge.api.ipc import router as ipc_router
-from mobe.core.edge.api.request_catalog.migration import ROUTER_ONLY_METHODS
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 SENTINEL = object()
@@ -46,11 +39,6 @@ class _Router:
         return reached
 
 
-class _EveryName:
-    def __contains__(self, name: str) -> bool:
-        return True
-
-
 _REAL_HANDLERS = {
     "_handle_agent": agents_registry_ops._AgentRegistryOpsMixin._handle_agent,
     "_handle_agent_migration": agents_migration._AgentMigrationMixin._handle_agent_migration,
@@ -69,18 +57,6 @@ def _outcome(method: str):
         return "refused", error.code, str(error)
 
 
-@pytest.mark.parametrize("method", sorted(ROUTER_ONLY_METHODS))
-def test_a_serving_router_still_reaches_the_branch_of_every_listed_name(
-    method, monkeypatch
-) -> None:
-    router = _Router()
-    monkeypatch.setitem(
-        _REAL_HANDLERS, "_handle_agent", lambda self, name, params: SENTINEL
-    )
-    answer = ipc_router._IpcDispatchMixin.handle(router, method, {})
-    assert answer is SENTINEL
-
-
 UNKNOWN_NAMES = [
     "no.such.method",
     "agent.bogus",
@@ -96,15 +72,6 @@ UNKNOWN_NAMES = [
     "outbox.bogus",
     "",
 ]
-
-
-@pytest.mark.parametrize("method", UNKNOWN_NAMES)
-def test_an_unknown_name_gets_the_answer_it_got_without_the_guard(
-    method, monkeypatch
-) -> None:
-    guarded = _outcome(method)
-    monkeypatch.setattr(ipc_router, "ROUTER_ONLY_METHODS", _EveryName())
-    assert _outcome(method) == guarded
 
 
 @pytest.mark.parametrize(

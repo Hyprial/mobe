@@ -33,6 +33,7 @@ from mobe.core.edge.services.forwarding.mailbox import (
     MAILBOX_CANCELLED,
     MAILBOX_TIMEOUT,
 )
+from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.kernel import GenerationScheduler
 
 AUTH_PUB = "nodekey:" + "a1" * 32
@@ -206,7 +207,7 @@ for raw in sys.stdin:
 
 def _make_up(tmp_path: Path, *, owner: str = "u.bob", device: str = "dev-1") -> dict[str, Any]:
     return {
-        "v": 7,
+        "v": FORWARD_PROTOCOL_VERSION,
         "op": "up",
         "keyFile": str(tmp_path / "device.key"),
         "addressFile": str(tmp_path / "device.addr"),
@@ -646,7 +647,7 @@ def test_mailbox_adapter_real_go_sidecar_stdio_interop(tmp_path: Path) -> None:
         auth_ctrl = ForwardingSidecarController(
             [str(binary), "forward"],
             {
-                "v": 7,
+                "v": FORWARD_PROTOCOL_VERSION,
                 "op": "up",
                 "keyFile": str(auth_key),
                 "addressFile": str(auth_dir / "dev.addr"),
@@ -662,7 +663,7 @@ def test_mailbox_adapter_real_go_sidecar_stdio_interop(tmp_path: Path) -> None:
         bob_ctrl = ForwardingSidecarController(
             [str(binary), "forward"],
             {
-                "v": 7,
+                "v": FORWARD_PROTOCOL_VERSION,
                 "op": "up",
                 "keyFile": str(bob_key),
                 "addressFile": str(bob_dir / "dev.addr"),
@@ -678,7 +679,7 @@ def test_mailbox_adapter_real_go_sidecar_stdio_interop(tmp_path: Path) -> None:
         utf8_ctrl = ForwardingSidecarController(
             [str(binary), "forward"],
             {
-                "v": 7,
+                "v": FORWARD_PROTOCOL_VERSION,
                 "op": "up",
                 "keyFile": str(utf8_key),
                 "addressFile": str(utf8_dir / "dev.addr"),

@@ -1,20 +1,25 @@
 /**
- * Decision record (ppx-v1, 2026-12-12; docs/design/provider-proxy-magpie-2026-12-12.md §4):
- * - Reusable provider disclosure row keeping the provider switch outside the disclosure button so clicking
- *   either control has unambiguous focus and activation semantics.
- * - Expanded panel separates 订阅账号 and API Key sections, explains shared gateway impact, preserves the
- *   existing onOpenAdd({provider, method: 'api-key', keepExisting: true}) contract, and reports unavailable
- *   feedback when a write port is absent rather than hiding the entry.
+ * Decision record (ppx-v1, 2026-12-12; ppx-p4-view, 2026-12-12; docs/design/provider-proxy-magpie-2026-12-12.md §4):
+ * - Reusable provider disclosure row keeping the provider switch outside the disclosure button.
+ * - Connects provider and API-key switches to `actions.onSetEnabled` only when BOTH catalog capabilities and
+ *   method access allow that exact target; subscription accounts never switch.
+ * - Enforces per-row `canAddAccount`/`canImportKey` and per-child `canRemove` via `catalogAllows`, denying
+ *   mutations on `catalog: null` until refresh while preserving legacy `catalog: undefined` port-gated actions.
  */
+import type { UserProviderCatalogResult, UserProviderSetEnabledParams } from '../../../../../client/generated/types';
 import { Button, Icon, Switch } from '../../../../../components/primitives';
 import type { ProviderKeysActions } from '../../use-provider-keys-controller';
 import type { ProviderKeysViewModel, ProviderRowModel } from '../../provider-keys-view-model';
 import { CredentialRow } from './CredentialRow';
+import { canSwitchTarget, catalogAllows } from './provider-capabilities';
 
 export interface ProviderDirectoryRowProps {
   readonly row: ProviderRowModel;
   readonly model: ProviderKeysViewModel;
   readonly actions: ProviderKeysActions;
+  readonly catalog: UserProviderCatalogResult | null | undefined;
+  readonly switchBusy: boolean;
+  readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
   readonly writeBlocked: boolean;
   readonly onUnavailable: (subject: string, source: string) => void;
 }
@@ -23,27 +28,62 @@ export function ProviderDirectoryRow({
   row,
   model,
   actions,
+  catalog,
+  switchBusy,
+  onSetEnabled,
   writeBlocked,
   onUnavailable,
 }: ProviderDirectoryRowProps) {
   const panelId = `provider-${row.provider}-credentials`;
   const accounts = row.credentials.filter((item) => item.kind === 'account');
   const keys = row.credentials.filter((item) => item.kind === 'key');
+  const switchDisabled = writeBlocked || switchBusy;
+  const hasRemovePort = Boolean(actions.onAskRemove && model.canRemove);
+  const canSwitchProvider = canSwitchTarget(catalog, Boolean(onSetEnabled), row.provider);
+  const canAddAccount = catalogAllows(
+    catalog,
+    Boolean(actions.onOpenAdd && model.canLogin),
+    (loaded) => loaded.capabilities.find((c) => c.provider === row.provider)?.canAddAccount === true,
+  );
+  const canImportKey = catalogAllows(
+    catalog,
+    Boolean(actions.onOpenAdd && model.canImportKey),
+    (loaded) => loaded.capabilities.find((c) => c.provider === row.provider)?.canImportKey === true,
+  );
+  const canRemoveChild = (kind: 'account' | 'key', id: string) =>
+    catalogAllows(catalog, hasRemovePort, (loaded) => {
+      const entry = loaded.capabilities.find((c) => c.provider === row.provider);
+      if (!entry) return false;
+      return kind === 'key'
+        ? entry.keys.some((k) => k.keyId === id && k.canRemove)
+        : entry.accounts.some((a) => a.accountId === id && a.canRemove);
+    });
+
+  const handleToggleProvider = (nextEnabled: boolean) => {
+    if (switchDisabled) return;
+    if (canSwitchProvider && onSetEnabled) {
+      onSetEnabled({ provider: row.provider, scope: 'provider', enabled: nextEnabled });
+      return;
+    }
+    onUnavailable(`切换 ${row.provider} 状态`, 'user.provider.setEnabled');
+  };
 
   const openAddAccount = () => {
-    if (actions.onOpenAdd && model.canLogin) {
+    if (writeBlocked) return;
+    if (canAddAccount && actions.onOpenAdd) {
       actions.onOpenAdd({ provider: row.provider, method: 'subscription' });
       return;
     }
-    onUnavailable('订阅账号登录', 'user.provider.login');
+    onUnavailable('订阅账号登录', catalog === null ? 'user.provider.catalog' : 'user.provider.login');
   };
 
   const openAddKey = () => {
-    if (actions.onOpenAdd && model.canImportKey) {
+    if (writeBlocked) return;
+    if (canImportKey && actions.onOpenAdd) {
       actions.onOpenAdd({ provider: row.provider, method: 'api-key', keepExisting: true });
       return;
     }
-    onUnavailable('添加 Key', 'user.provider.login');
+    onUnavailable('添加 Key', catalog === null ? 'user.provider.catalog' : 'user.provider.login');
   };
 
   return (
@@ -76,8 +116,8 @@ export function ProviderDirectoryRow({
             hideLabel
             label={`切换 ${row.provider} 启用状态`}
             checked={row.enabled}
-            disabled={writeBlocked}
-            onChange={() => onUnavailable(`切换 ${row.provider} 状态`, 'user.provider.setEnabled')}
+            disabled={switchDisabled}
+            onChange={handleToggleProvider}
           />
         </div>
       </div>
@@ -99,6 +139,10 @@ export function ProviderDirectoryRow({
                     credential={credential}
                     index={index}
                     writeBlocked={writeBlocked}
+                    switchBusy={switchBusy}
+                    canSwitch={false}
+                    canRemove={canRemoveChild('account', credential.id)}
+                    onSetEnabled={onSetEnabled}
                     onAskRemove={actions.onAskRemove}
                     onUnavailable={onUnavailable}
                   />
@@ -128,6 +172,10 @@ export function ProviderDirectoryRow({
                     credential={credential}
                     index={index}
                     writeBlocked={writeBlocked}
+                    switchBusy={switchBusy}
+                    canSwitch={canSwitchTarget(catalog, Boolean(onSetEnabled), row.provider, credential.id)}
+                    canRemove={canRemoveChild('key', credential.id)}
+                    onSetEnabled={onSetEnabled}
                     onAskRemove={actions.onAskRemove}
                     onUnavailable={onUnavailable}
                   />

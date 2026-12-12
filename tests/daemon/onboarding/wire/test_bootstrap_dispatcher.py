@@ -26,7 +26,6 @@ from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
     BootstrapDispatcher,
 )
 from mobe.core.edge.api.request_catalog.daemon.declared import DECLARED_ONLY_REASON, declared_only_names
-from mobe.core.edge.api.request_catalog.migration import ROUTER_ONLY_METHODS
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from wire_support import BUSY, ControlledIdentity, assert_home_released, gateway_options
@@ -122,17 +121,16 @@ def test_methods_outside_the_callable_set_are_refused_as_account_required(dispat
     }
 
 
-def test_undeclared_names_are_unknown_methods(dispatcher):
+@pytest.mark.parametrize("method", ["no.such.method", "shutdown"])
+def test_dispatcher_refuses_unknown_and_wire_host_owned_methods(dispatcher, method):
     with pytest.raises(DaemonRequestError) as refused:
-        dispatcher.call("no.such.method", {})
+        dispatcher.call(method, {})
     assert refused.value.code == ipc_errors.METHOD_NOT_FOUND
     assert refused.value.data is None
 
 
-@pytest.mark.parametrize("method", sorted(ROUTER_ONLY_METHODS))
-def test_every_router_only_name_is_refused_with_account_required_on_the_wire(
-    ownerless, method
-):
+def test_worker_relay_requires_an_account_during_bootstrap(ownerless):
+    method = "worker.channel.request"
     admitted = _admit(ownerless, WIRE_POLICY)
     try:
         with pytest.raises(DaemonRequestError) as refused:
@@ -189,8 +187,10 @@ def test_initialize_is_refused_until_a_foreground_owner_enables_promotion(dispat
         dispatcher.enable_promotion(wake.set)
 
 
-def test_callable_set_is_the_seven_onboarding_methods():
+def test_callable_set_includes_onboarding_and_local_proxy_settings():
     assert BOOTSTRAP_CALLABLE_METHODS == {
+        "daemon.proxy.get",
+        "daemon.proxy.set",
         "onboarding.status",
         "auth.login.begin",
         "auth.operation.get",

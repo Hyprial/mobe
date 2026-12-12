@@ -100,7 +100,7 @@ def seed_legacy(daemons, addresses):
 
 
 def receipt(d, space):
-    from mobe.core.edge.services.forwarding.membership.migration import receipt_path
+    from mobe.core.edge.services.tailnet import receipt_path
     return json.loads(receipt_path(d.root / 'home', space).read_text())
 
 

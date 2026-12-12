@@ -25,6 +25,10 @@ from mobe.core.app.configuration.launchd_jobs import (
     owned_unit_file,
     printed_plist_path,
 )
+from mobe.core.app.updates.environment import (
+    AUTOUPDATE_CHILD_ENV as AUTOUPDATE_CHILD_ENV,
+    AUTOUPDATE_TRIGGER_ENV as AUTOUPDATE_TRIGGER_ENV,
+)
 from mobe.kernel import configured_mobe_home
 
 AUTOUPDATE_LABEL = "com.hyprial.mobe.autoupdate"
@@ -32,8 +36,6 @@ SYSTEMD_SERVICE_UNIT = "mobe-autoupdate.service"
 SYSTEMD_TIMER_UNIT = "mobe-autoupdate.timer"
 LAST_RUN_FILENAME = "autoupdate-last.json"
 LOG_FILENAME = "autoupdate.log"
-AUTOUPDATE_CHILD_ENV = "MOBE_AUTOUPDATE_IN_PROCESS_CHILD"
-AUTOUPDATE_TRIGGER_ENV = "MOBE_AUTOUPDATE_TRIGGER"
 CALENDAR_RECHECK_SECONDS = 30.0
 
 # Fixed twice-daily schedule (local time), deliberately off round hours so
@@ -242,18 +244,38 @@ class InProcessAutoUpdateScheduler:
                 with self._lock:
                     self._active = False
 
-    def _auto_upgrade_enabled(self) -> bool:
-        """Read the autoUpgrade switch from the home this scheduler serves."""
-
+    def _resolved_home(self) -> Path:
         home = self._mobe_home
         if home is None:
             home, _source = configured_mobe_home()
-        return updates.auto_upgrade_enabled(home)
+        return home
 
-    def _execute(self, reason: str) -> subprocess.CompletedProcess[str]:
-        environment = dict(os.environ)
+    def _auto_upgrade_enabled(self) -> bool:
+        """Read the autoUpgrade switch from the home this scheduler serves."""
+
+        return updates.auto_upgrade_enabled(self._resolved_home())
+
+    def _child_environment(self, reason: str) -> dict[str, str]:
+        from mobe.core.app.configuration.daemon_proxy import (
+            DaemonProxy,
+            ProxyUnavailableError,
+            StoreUnavailable,
+        )
+
+        source = dict(os.environ)
+        try:
+            snapshot = DaemonProxy.for_home(
+                self._resolved_home(), environ=source
+            ).snapshot()
+        except StoreUnavailable:
+            raise ProxyUnavailableError("daemon proxy policy is unavailable") from None
+        environment = snapshot.child_environment(source, opt_in=True, export_schemes=False)
         environment[AUTOUPDATE_CHILD_ENV] = "1"
         environment[AUTOUPDATE_TRIGGER_ENV] = reason
+        return environment
+
+    def _execute(self, reason: str) -> subprocess.CompletedProcess[str]:
+        environment = self._child_environment(reason)
         self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         log_path = self.state_dir / LOG_FILENAME
         with log_path.open("a", encoding="utf-8") as stream:

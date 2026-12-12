@@ -49,7 +49,12 @@ from mobe.identity import (
 )
 from mobe.kernel import secure_private_directory
 from tests.daemon.orgfs.contracts.support.network import FakeNetwork
-from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
+from tests.support.tailnet_membership import (
+    FakeMembershipSidecar,
+    key,
+    make_tailnet_service,
+    member,
+)
 
 ORG = "group-issuer"
 SUB_ORG = "group-issuer-sub"
@@ -75,19 +80,14 @@ class _FakeSidecarMailbox:
         self.fail_seal_once = False
         self._sealed_boxes: dict[str, tuple[dict[str, Any], str]] = {}
 
-    def create_bound_invite(
-        self,
-        *,
-        operation_id: str,
-        tailnet_id: str,
-        space_id: str,
-        expires_at_ms: int,
-        bound_owner: str,
-        bound_subject: str,
-        bound_client_public: str,
-        timeout: float | None = None,
-        cancel: Any = None,
-    ) -> dict[str, Any]:
+    def invite_create(self, params: dict[str, Any]) -> dict[str, Any]:
+        operation_id = params["operationId"]
+        tailnet_id = params["tailnetId"]
+        space_id = params["spaceId"]
+        expires_at_ms = params["expiresAtMs"]
+        bound_owner = params["boundOwner"]
+        bound_subject = params["boundSubject"]
+        bound_client_public = params["boundClientPublic"]
         self.create_calls.append(
             {
                 "operationId": operation_id,
@@ -234,9 +234,19 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
         grants = role_grants_from_document(default_role_grants_document())
         policy = CasbinOrgPolicy({ORG: {OWNER: ROLE_OWNER, "mallory": ROLE_MEMBER}}, grants)
 
+        sidecar = _FakeSidecarMailbox(authority_member=authority.local)
+
+        def rpc_for(mailbox: _FakeSidecarMailbox):
+            def request(op: str, params: dict[str, Any], *, timeout: float | None = None):
+                if op == "invite-create":
+                    return mailbox.invite_create(params)
+                return authority.membership_request(op, params)
+            return request
+
         def make_svc(
             *,
             actor_owner: str = OWNER,
+            mailbox: _FakeSidecarMailbox = sidecar,
             ttl_seconds: float = 7200.0,
             store: Any = None,
         ) -> OrgNetworkService:
@@ -256,6 +266,11 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
                 map_peer=lambda _p, _a: 41000,
                 read_own_address=lambda: authority.local["address"],
                 membership_request=authority.membership_request,
+                tailnet=make_tailnet_service(
+                    owner_home,
+                    rpc=rpc_for(mailbox),
+                    own_address=lambda: authority.local["address"],
+                ),
                 invite_ttl_seconds=ttl_seconds,
                 deployed_issuer=lambda: ISSUER,
                 sleep=lambda _s: None,
@@ -268,7 +283,6 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
         space_id = created["spaceId"]
         acl_space_id = created["aclSpaceId"]
 
-        sidecar = _FakeSidecarMailbox(authority_member=authority.local)
         issuer = build_org_credential_issuer(
             owner_app,
             sidecar_mailbox=sidecar,
@@ -380,7 +394,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             max_expires_at_ms=int((base_now + timedelta(minutes=10)).timestamp() * 1000),
         )
         clamped_issuer = OrgCredentialIssuer(
-            service_factory=lambda: owner_svc,
+            service_factory=lambda: make_svc(mailbox=clamped_sidecar),
             sidecar_mailbox=clamped_sidecar,
         )
         clamped_reply = clamped_issuer.issue_and_encrypt(
@@ -413,10 +427,9 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
         ).isoformat().replace("+00:00", "Z")
 
         clock["now"] = base_now - timedelta(seconds=7200)
-        past_svc = make_svc(ttl_seconds=60.0)
         expired_sidecar = _FakeSidecarMailbox(authority_member=authority.local)
         expired_issuer = OrgCredentialIssuer(
-            service_factory=lambda: past_svc,
+            service_factory=lambda: make_svc(ttl_seconds=60.0, mailbox=expired_sidecar),
             sidecar_mailbox=expired_sidecar,
         )
         expired_reply = expired_issuer.issue_and_encrypt(
@@ -446,7 +459,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
 
         with pytest.raises(OrgNetworkError) as retry_exp_err:
             OrgCredentialIssuer(
-                service_factory=lambda: owner_svc,
+                service_factory=lambda: make_svc(mailbox=expired_sidecar),
                 sidecar_mailbox=expired_sidecar,
             ).issue_and_encrypt(
                 operation_id="op-past",
@@ -461,11 +474,10 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             )
         assert retry_exp_err.value.code == "INVITE_EXPIRED"
 
-        unauth_svc = make_svc(actor_owner="mallory")
         unauth_sidecar = _FakeSidecarMailbox(authority_member=authority.local)
         with pytest.raises(OrgNetworkError) as auth_err:
             OrgCredentialIssuer(
-                service_factory=lambda: unauth_svc,
+                service_factory=lambda: make_svc(actor_owner="mallory", mailbox=unauth_sidecar),
                 sidecar_mailbox=unauth_sidecar,
             ).issue_and_encrypt(
                 operation_id="op-unauth",
@@ -494,6 +506,11 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             map_peer=lambda _p, _a: 41000,
             read_own_address=lambda: authority.local["address"],
             membership_request=authority.membership_request,
+            tailnet=make_tailnet_service(
+                owner_home,
+                rpc=rpc_for(sidecar),
+                own_address=lambda: authority.local["address"],
+            ),
             deployed_issuer=lambda: ISSUER,
             sleep=lambda _s: None,
             now=lambda: clock["now"],
@@ -661,7 +678,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
         oversized_sidecar = _OversizedSealSidecar(authority_member=authority.local)
         with pytest.raises(OrgNetworkError) as oversized_err:
             OrgCredentialIssuer(
-                service_factory=lambda: owner_svc,
+                service_factory=lambda: make_svc(mailbox=oversized_sidecar),
                 sidecar_mailbox=oversized_sidecar,
             ).issue_and_encrypt(
                 operation_id="op-oversized",
@@ -680,7 +697,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
         deleted_sidecar = _FakeSidecarMailbox(authority_member=authority.local)
         with pytest.raises(OrgNetworkError) as del_err:
             OrgCredentialIssuer(
-                service_factory=lambda: owner_svc,
+                service_factory=lambda: make_svc(mailbox=deleted_sidecar),
                 sidecar_mailbox=deleted_sidecar,
             ).issue_and_encrypt(
                 operation_id="op-deleted",

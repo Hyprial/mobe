@@ -58,6 +58,9 @@ class _App:
         if not hasattr(runtime, "membership_sidecar"):
             runtime.membership_sidecar = FakeMembershipSidecar(now_ms=None)
         self._forwarding_supervisor = runtime.membership_sidecar
+        from mobe.core.app.composition.tailnet import build_tailnet_service
+
+        self._tailnet_service = build_tailnet_service(self)
         self.events: list[tuple[str, str, dict[str, Any]]] = []
 
     def _require_orgfs_runtime(self) -> OrgFsRuntime:

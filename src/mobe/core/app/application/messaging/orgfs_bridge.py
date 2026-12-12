@@ -56,6 +56,7 @@ from mobe.core.domain.cells.kinds.org.network.state import (
     read_left_orgs,
     read_org_acl_grants,
 )
+from mobe.core.runtime.ports import AllLocal, MembershipSnapshot
 from mobe.core.runtime.ports.interface import UserDeliveryRequest
 from mobe.kernel import (
     canonical_user_uri,
@@ -86,7 +87,7 @@ class TailnetDeviceOwners:
 
     def __init__(
         self,
-        status: Callable[[], dict[str, Any]],
+        status: Callable[[], MembershipSnapshot | dict[str, Any]],
         *,
         ttl: float = _TAILNET_OWNERS_TTL_S,
         clock: Callable[[], float] = time.monotonic,
@@ -108,17 +109,20 @@ class TailnetDeviceOwners:
             if self._clock() < self._expires:
                 return self._owners
         try:
-            owners = self._parse(self._status())
+            status = self._status()
+            if isinstance(status, MembershipSnapshot) and status.source == "unavailable":
+                return {}
+            owners = self._parse(status)
         except Exception as exc:  # noqa: BLE001 - an unreadable roster gives no hint
             self._emit("orgfs.gate.roster-unavailable", code=getattr(exc, "code", type(exc).__name__))
-            owners = {}
+            return {}
         with self._lock:
             self._owners = owners
             self._expires = self._clock() + self._ttl
             return owners
 
-    def _parse(self, status: dict[str, Any]) -> dict[str, str | None]:
-        from mobe.core.edge.services.forwarding.membership.projection import active_members
+    def _parse(self, status: MembershipSnapshot | dict[str, Any]) -> dict[str, str | None]:
+        from mobe.core.edge.services.tailnet import active_members
 
         owners: dict[str, str | None] = {}
         for member in active_members(status):
@@ -320,10 +324,8 @@ class _OrgFsBridgeMixin:
                 ),
                 actor_host=self._actor_hosts.host_for("orgfs"),
             )
-            from mobe.core.edge.services.forwarding.membership.projection import status_for_app
-
             self._orgfs_runtime.bind_device_owner_hint(TailnetDeviceOwners(
-                lambda: status_for_app(self, timeout=_TAILNET_STATUS_TIMEOUT_S),
+                lambda: self._tailnet_service.status(AllLocal(), deadline=_TAILNET_STATUS_TIMEOUT_S),
                 log=self._orgfs_runtime.logger,
             ))
         return self._orgfs_runtime

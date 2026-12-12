@@ -20,14 +20,14 @@ from mobe.core.edge.api.request_catalog.migration import ROUTER_ONLY_METHODS
 from .router_branches import disagreement, router_branch_names
 
 REGISTERED = frozenset(METHOD_REGISTRY.names)
-ANCHOR = '        if method == "down":\n'
+ANCHOR = '        raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}")\n'
 ROUTER_SOURCE = inspect.getsource(ipc_router)
 MIGRATION_SOURCE = inspect.getsource(agents_migration)
 
 
 def test_the_table_names_are_not_declarations() -> None:
     assert ROUTER_ONLY_METHODS.isdisjoint(REGISTERED)
-    assert len(ROUTER_ONLY_METHODS) == 4
+    assert not ROUTER_ONLY_METHODS
 
 
 def test_the_table_equals_the_branches_of_the_router() -> None:
@@ -46,10 +46,8 @@ def test_a_branch_added_to_the_router_is_reported_missing_from_the_table() -> No
 
 
 def test_a_branch_removed_from_the_router_is_reported_stale_in_the_table() -> None:
-    removed = ROUTER_SOURCE.replace(ANCHOR, '        if method == "scratch.renamed":\n', 1)
-    names = router_branch_names({ipc_router.__name__: removed})
-    missing, stale = disagreement(names, REGISTERED, ROUTER_ONLY_METHODS)
-    assert stale == ["down"] and missing == ["scratch.renamed"]
+    names = router_branch_names()
+    assert disagreement(names, REGISTERED, {"scratch.removed"}) == ([], ["scratch.removed"])
 
 
 def test_a_branch_added_to_the_agent_migration_handler_is_reported() -> None:
@@ -67,5 +65,5 @@ def test_a_branch_added_to_the_agent_migration_handler_is_reported() -> None:
 
 def test_a_name_that_gets_registered_must_leave_the_table() -> None:
     names = router_branch_names()
-    registered_now = REGISTERED | {"down"}
-    assert disagreement(names, registered_now, ROUTER_ONLY_METHODS) == ([], ["down"])
+    stale_table = frozenset({"worker.channel.request"})
+    assert disagreement(names, REGISTERED, stale_table) == ([], ["worker.channel.request"])

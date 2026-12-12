@@ -1,18 +1,8 @@
-"""Which method names have left the legacy string router.
+"""Inventory of method names and families migrated to the daemon registry.
 
-Decision: daemon-first-z4b-router-only-refusal-20261117.  The complement is
-recorded too: ``ROUTER_ONLY_METHODS`` lists the names the serving router still
-answers from its own branches and that no declaration covers.  Both the
-bootstrap dispatcher (to refuse them with ``ACCOUNT_REQUIRED``) and the serving
-router (as its admission guard) read this one table; a name leaves it in the
-commit that registers it or deletes its branch, and ``ping``,
-``daemon.catalog`` and ``shutdown`` are never in it.  A test reads the
-router's source and fails when the table and the branches disagree.
-
-Migration is recorded per method name.  A family may hold both declared and
-legacy-only members for a long time (``org`` and ``agent`` do), so the record
-cannot be the family name: a partially migrated family that entered
-``MIGRATED_FAMILIES`` would refuse every name it has not declared yet.
+The inventory records exact migrated names, including those in partial
+families, and the families whose serving methods all migrated. The empty
+router-only inventory lets the branch guard detect new inline serving routes.
 """
 
 from __future__ import annotations
@@ -21,9 +11,6 @@ from collections.abc import Iterable
 
 from mobe.kernel import MethodSpec
 
-#: Precise record of the method names the catalog owns.  A name in this set is
-#: served by a declaration and a binding or not at all: the router refuses it
-#: with METHOD_NOT_FOUND instead of handing it to a compatibility branch.
 MIGRATED_METHODS = frozenset(
     {
         'service.connect',
@@ -135,6 +122,8 @@ MIGRATED_METHODS = frozenset(
         'avatar.image.read',
         'agent.library.list',
         'daemon.catalog',
+        'daemon.proxy.get',
+        'daemon.proxy.set',
         'daemon.restart',
         'daemon.status',
         'hosts',
@@ -247,6 +236,7 @@ MIGRATED_METHODS = frozenset(
         'user.provider.login.status',
         'user.provider.login.callback',
         'user.provider.login.cancel',
+        'user.provider.setEnabled',
         'userKey.renew',
         'userKey.revoke',
         'userKey.rotate',
@@ -275,23 +265,19 @@ MIGRATED_METHODS = frozenset(
         'workflow.history.status',
         'workflow.node.inspect',
         'workflow.status',
-    }
-)
-
-#: Families whose *every* member has migrated.  Only a family with no legacy
-#: member left may enter here: once it does, even an undeclared name in that
-#: family is refused rather than handled by the legacy chain.
-MIGRATED_FAMILIES = frozenset({"daemon", "dispatch", "identity", "orgfs", "pac", "routine", "user", "userKey", "workflow"})
-
-
-ROUTER_ONLY_METHODS = frozenset(
-    {
         'autoupdate.trigger',
         'down',
         'ps',
+        'ping',
+        'shutdown',
         'worker.channel.request',
     }
 )
+
+MIGRATED_FAMILIES = frozenset({"autoupdate", "daemon", "dispatch", "identity", "orgfs", "pac", "routine", "user", "userKey", "workflow"})
+
+
+ROUTER_ONLY_METHODS: frozenset[str] = frozenset()
 
 
 def validate_migration_coverage(
@@ -300,12 +286,7 @@ def validate_migration_coverage(
     methods: Iterable[str] = MIGRATED_METHODS,
     families: Iterable[str] = MIGRATED_FAMILIES,
 ) -> None:
-    """Refuse a declaration the migration record does not own.
-
-    A binding without a marker would be served by the catalog while the
-    router's refusal test still treats the name as legacy, so the two halves
-    must agree before the registry freezes.
-    """
+    """Require each declaration to be listed by exact name or by family."""
 
     migrated_methods = frozenset(methods)
     migrated_families = frozenset(families)

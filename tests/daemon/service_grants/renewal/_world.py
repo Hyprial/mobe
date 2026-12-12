@@ -44,7 +44,7 @@ from tests.daemon.service_grants.enforcement._support import (
     Device,
     Harness,
 )
-from tests.support.tailnet_membership import key
+from tests.support.tailnet_membership import key, make_tailnet_service
 
 SECRET = "SYNTHETIC-RENEWAL-KEY-0123456789"
 ROTATED = "SYNTHETIC-RENEWAL-KEY-ROTATED-9876543210"
@@ -87,15 +87,21 @@ class World(Harness):
         self.recorder = Recorder()
 
     def publisher(self, member: Device) -> OrgNetworkService:
+        rpc = self.membership.for_device(
+            member.owner, member.device_id
+        ).membership_request
         return OrgNetworkService(
             fs=self.fs,
             home=self.homes[member.owner],
             node_id=member.device_id,
             owner=member.owner,
             store=self.store,
-            membership_request=self.membership.for_device(
-                member.owner, member.device_id
-            ).membership_request,
+            membership_request=rpc,
+            tailnet=make_tailnet_service(
+                self.homes[member.owner],
+                rpc=rpc,
+                own_address=lambda: tailcat_address(member),
+            ),
             invalid_devices=InvalidDeviceQuarantine(),
             derive_client_key=lambda server: key(f"derive|{server}"),
             read_own_address=lambda: tailcat_address(member),

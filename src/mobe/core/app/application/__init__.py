@@ -27,6 +27,8 @@ from uuid import uuid4
 
 from mobe.core.runtime.ports.interface import Registration, UserDeliveryPort
 from mobe.core.app.composition.actors import ActorHostRegistry, create_generation_scheduler
+from mobe.core.app.configuration.daemon_proxy import DaemonProxy
+from mobe.core.app.configuration.daemon_proxy.requests import DaemonProxyRequests
 from mobe.core.app.terminals import private_core_hosts_peer
 from mobe.core.app.correlation.bounded_cadence  import BoundedCadence
 from mobe.core.edge.services.service_connect  import CatalogEntry
@@ -363,6 +365,7 @@ class DaemonApplication(
             == _SENDER_AUTH_ENFORCE
         )
         self._ipc_peer, self._gui_transport = threading.local(), None
+        self.daemon_proxy = DaemonProxyRequests(DaemonProxy.for_home(self.mobe_home))
         self.zenoh_listen = zenoh_listen
         self.zenoh_connect = zenoh_connect
         #: Set by from_environment when MOBE_NETWORK_ISOLATED is on: no
@@ -403,6 +406,7 @@ class DaemonApplication(
         self._forwarding_effective: tuple[str, ...] = ()
         self._forwarding_start_attempted = forwarding_discovery is not None
         self._forwarding_supervisor: ForwardingSidecarSupervisor | None = None
+        self._tailnet_service = self._require_tailnet_service()
         self._service_admission_lock = threading.Lock()
         self._service_manager_lock = threading.Lock()
         self._service_manager: Any | None = None

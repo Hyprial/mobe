@@ -126,7 +126,7 @@ def test_ping_carries_what_the_launch_result_and_status_readers_need(open_wire):
         assert key in ping
 
 
-def test_catalog_shares_the_ping_epoch_and_lists_the_eight_callable_methods(open_wire):
+def test_catalog_shares_the_ping_epoch_and_lists_admitted_bootstrap_methods(open_wire):
     running = open_wire()
     catalog = _ask(running, "daemon.catalog")
     assert catalog["epoch"] == _ask(running, "ping")["epoch"]
@@ -134,6 +134,8 @@ def test_catalog_shares_the_ping_epoch_and_lists_the_eight_callable_methods(open
         entry["name"] for entry in catalog["methods"] if entry["callable"]
     }
     assert callable_names == {
+        "daemon.proxy.get",
+        "daemon.proxy.set",
         "onboarding.status",
         "auth.login.begin",
         "auth.operation.get",
@@ -328,8 +330,9 @@ def test_shutdown_answers_then_stops_and_releases_everything(open_wire, ownerles
     assert reply["ok"] is True and reply["stopping"] is True
     assert reply["pid"] == os.getpid()
     assert reply["epoch"] == running.host.dispatcher.epoch
-    assert reply["stateDir"] == str(ownerless.state)
-    assert reply["lockPath"] == str(ownerless.state / "daemon.lock")
+    state_dir = ownerless.state.resolve()
+    assert reply["stateDir"] == str(state_dir)
+    assert reply["lockPath"] == str(state_dir / "daemon.lock")
     assert running.wait() == "stop"
     assert not ownerless.socket.exists()
     running.host.close()
