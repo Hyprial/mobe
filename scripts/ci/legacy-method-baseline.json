@@ -1,9 +1,6 @@
 {
   "methods": [
-    "autoupdate.trigger",
-    "down",
     "ping",
-    "ps",
     "shutdown",
     "worker.channel.request"
   ],

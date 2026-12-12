@@ -36,7 +36,7 @@ class _RestoredDispatchHost:
         self.calls.append(params)
         return {"ok": True}
 
-    def _ipc_down(self, params):
+    def _ipc_worker_channel_request(self, params):
         self.calls.append(params)
         return {"ok": True}
 
@@ -58,11 +58,13 @@ def test_a_method_outside_the_migration_tables_still_uses_its_legacy_branch(
 ) -> None:
     host = _RestoredDispatchHost()
     monkeypatch.setattr(router_module, "MIGRATED_METHODS", frozenset())
-    assert "down" not in router_module.METHOD_REGISTRY
-    assert "down" not in router_module.MIGRATED_FAMILIES
-    result = _IpcDispatchMixin.handle(host, "down", {"target": "group-x"})
+    method = "worker.channel.request"
+    assert method not in router_module.METHOD_REGISTRY
+    assert method.split(".", 1)[0] not in router_module.MIGRATED_FAMILIES
+    params = {"request": {"method": "targets"}}
+    result = _IpcDispatchMixin.handle(host, method, params)
     assert result == {"ok": True}
-    assert host.calls == [{"target": "group-x"}]
+    assert host.calls == [params]
 
 
 def test_the_daemon_facade_table_and_allowlist_still_agree() -> None:
