@@ -171,7 +171,8 @@ def test_perform_upgrade_installs_the_verified_wheel_with_this_interpreter(
     ]
     assert len(install_argv) == 8
     assert Path(install_argv[7]).name == offered.name
-    assert "env" not in calls["kwargs"]  # type: ignore[operator]
+    assert calls["kwargs"]["env"] == updates.uv_install_environment()
+    assert calls["kwargs"]["env"]["UV_PYTHON"] == "3.99"
     assert channel.downloads == [offered.name]
     assert channel.receipts_written == [
         {
@@ -669,7 +670,8 @@ def test_perform_upgrade_reports_a_failed_uv_install(
     with pytest.raises(_cli_get_services().CliError) as caught:
         _cli_get_services()._perform_upgrade(force=False)
     assert caught.value.code == "UPGRADE_FAILED"
-    assert "error: wheel is not supported" in str(caught.value)
+    assert "uv tool install failed (exit 2)" in str(caught.value)
+    assert "error: wheel is not supported" not in str(caught.value)
     assert channel.receipts_written == []
 
 
