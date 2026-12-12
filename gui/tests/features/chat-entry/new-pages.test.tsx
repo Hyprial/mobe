@@ -163,6 +163,23 @@ describe('new-view-model validation and projections', () => {
       ['Worker · Agent', true],
       ['小周', false],
     ]);
+    expect(readyModel.selectedItems.map((item) => item.name)).toEqual(['Worker']);
+
+    const filteredModel = groupNewViewModel({
+      available: true,
+      candidateStatus: 'ready',
+      candidates: [
+        { id: WORKER_ID, name: 'Worker', kind: 'agent', ownerLabel: 'Alice', deviceLabel: 'mac-mini' },
+        { id: 'user:zhou', name: '小周', kind: 'user' },
+      ],
+      name: '讨论群',
+      searchQuery: '小周',
+      selectedIds: [WORKER_ID],
+      createState: { status: 'idle' },
+    });
+    expect(filteredModel.visibleCandidates.map((c) => c.id)).toEqual(['user:zhou']);
+    expect(filteredModel.selectedItems.map((item) => item.id)).toEqual([WORKER_ID]);
+    expect(filteredModel.candidates[0]?.attribution).toBe('Alice 的 Agent · 设备 mac-mini');
   });
 
   it('projects chat-new states cleanly', () => {

@@ -13,8 +13,8 @@ brief GC3):
   subset.  The fields that only mean something for a 1:1 delivery
   (``_DIRECT_ONLY``: attachments, dispatch role and gates, relay, topic and
   an adapter's metadata) are refused with a group id rather than dropped.  ``mentions`` is accepted only with a group id.
-- The author is ``member_id_for`` of the caller's stored sender, the rule a
-  direct send stores: ``onBehalfOf`` does not move it, so the owner acting
+- The author is the group member id of the authenticated sender.
+  The bound local UID maps to the owner member and ``onBehalfOf`` does not move it, so the owner acting
   for an agent writes as ``user:<owner>``.  The author must be a current
   member (``CONVERSATION_NOT_MEMBER``); a ``g.`` id whose document holds no
   ``created`` entry is ``CONVERSATION_NOT_FOUND``.
@@ -72,12 +72,12 @@ from mobe.core.domain.messaging.conversations.groups import (
     GroupLog,
     GroupState,
     ReplyTo,
-    member_id_for,
 )
 from mobe.core.domain.messaging.conversations.record.segments import ENTRY_MAX_BYTES
 from mobe.kernel import DaemonRequestError, ipc_errors, reply_message_id
 
 from .delivery import ROW_GROUP_MESSAGE, deliver_written
+from .members import member_id_of
 from .requests import _existing, _not_member, _stamp, _write, _writer, group_log
 
 EXCERPT_CHARS = 120
@@ -87,13 +87,6 @@ _DIRECT_ONLY = ("resourcePaths", "role", "relay", "topic", "providerMetadata",
 
 def _invalid(message: str) -> DaemonRequestError:
     return DaemonRequestError(ipc_errors.INVALID_ARGUMENT, message)
-
-
-def _author(sender: str) -> str | None:
-    try:
-        return member_id_for(sender)[0]
-    except ValueError:
-        return None
 
 
 def _mentions(value: object, state: GroupState) -> tuple[str, ...]:
@@ -188,7 +181,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
     text = params.get("message")
     if not isinstance(text, str) or not text:
         raise _invalid("message is required")
-    author = _author(sender)
+    author = member_id_of(app, sender)
     log = group_log(app)
     entries, state = _existing(log, group_id)
     operation_id = str(params.get("idempotencyKey") or uuid4())
@@ -270,7 +263,7 @@ def reply_in_group(
     log = group_log(app)
     entries, state = _existing(log, group_id)
     entry_id = reply_message_id(row.message_id)
-    author = _author(sender)
+    author = member_id_of(app, sender)
     stored = next((entry for entry in entries if entry.entry_id == entry_id), None)
     if stored is not None and stored.sender == author:
         return stored
