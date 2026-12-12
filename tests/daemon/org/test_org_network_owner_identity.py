@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from mobe.core.edge.services.forwarding.membership.projection import owner_for_key
+from mobe.core.edge.services.tailnet import owner_for_key
 from mobe.core.domain.cells.kinds.org.org_directory import DIRECTORY_DIR
 from tests.daemon.org.network import test_org_network_service as _svc
 from tests.daemon.org.network.test_org_network_service import (

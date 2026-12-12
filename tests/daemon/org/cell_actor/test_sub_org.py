@@ -36,7 +36,7 @@ from mobe.core.domain.cells.kinds.org.membership.context import for_app
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
-from mobe.core.edge.services.forwarding.membership.migration import receipt_path
+from mobe.core.edge.services.tailnet import receipt_path
 from mobe.core.edge.api.request_catalog.org import ORG_LIST_SPEC
 from mobe.identity import ORG_META_DOC
 from mobe.core.domain.cells.kinds.org.org_directory import decode_invite

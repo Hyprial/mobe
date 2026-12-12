@@ -169,12 +169,17 @@ def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch, t
             return {}
         raise AssertionError(f"unexpected op {op}")
 
+    from tests.support.tailnet_membership import make_tailnet_service
+
     service = object.__new__(OrgNetworkService)
     steps = (SimpleNamespace(kind="join-org"), SimpleNamespace(kind="register-device"))
     service._home = tmp_path
     service._join_tokens = module.JoinTokenLedger()
     service._validate_join = lambda _parsed: (steps, None)
     service._membership_request = slow_rpc
+    service._start_tailnet = None
+    service._membership_timeout = None
+    service._tailnet = make_tailnet_service(tmp_path, rpc=slow_rpc)
     service._read_own_address = lambda: "100.64.0.1:41641"
     service._join_timeout_seconds = 30
     service._fs = SimpleNamespace(join=never_answers)

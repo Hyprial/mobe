@@ -19,7 +19,7 @@ def test_no_record_means_no_check(tmp_path) -> None:
 
 
 def test_degraded_redemption_warns_with_the_exact_reason(tmp_path) -> None:
-    from mobe.core.edge.services.forwarding.membership.migration import record_degraded_redemption
+    from mobe.core.edge.services.tailnet import record_degraded_redemption
 
     record_degraded_redemption(
         tmp_path, tailnet_id='space-1', invite_id='i1',
@@ -37,7 +37,7 @@ def test_degraded_redemption_warns_with_the_exact_reason(tmp_path) -> None:
 
 
 def test_permanently_refused_invite_asks_for_a_fresh_invite(tmp_path) -> None:
-    from mobe.core.edge.services.forwarding.membership.migration import record_degraded_redemption
+    from mobe.core.edge.services.tailnet import record_degraded_redemption
 
     record_degraded_redemption(
         tmp_path, tailnet_id='space-1', invite_id='old', code='INVITE_EXPIRED',
@@ -61,9 +61,7 @@ def test_check_survives_a_corrupt_record(tmp_path) -> None:
 def test_doctor_report_carries_the_degraded_redemption_row(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Any,
 ) -> None:
-    from mobe.core.edge.services.forwarding.membership.migration import (
-        record_degraded_redemption,
-    )
+    from mobe.core.edge.services.tailnet import record_degraded_redemption
     from mobe.cli.commands.common.services import (
         get_services as _cli_get_services,
     )

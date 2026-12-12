@@ -326,9 +326,7 @@ def test_legacy_router_branches_and_history_prefix_retire() -> None:
     for method in STATE_METHODS:
         assert method not in handle_strings
         assert method in ipc_router._IPC_STATS_METHODS
-    assert 'if method == "down":' in handle_source
     assert 'if method == "worker.channel.request":' in handle_source
-    assert 'if method == "autoupdate.trigger":' in handle_source
 
     helper_source = inspect.getsource(
         DaemonApplication._ipc_workflow_status_group

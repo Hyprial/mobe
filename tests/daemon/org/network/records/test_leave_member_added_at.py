@@ -28,6 +28,7 @@ from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_
 
 from tests.support.tailnet_membership import (
     FakeMembershipSidecar,
+    make_tailnet_service,
     key,
     member,
 )
@@ -72,6 +73,11 @@ def _service(
         node_id=node_id,
         owner=owner,
         membership_request=sidecar.membership_request,
+        tailnet=make_tailnet_service(
+            home,
+            rpc=sidecar.membership_request,
+            own_address=lambda: sidecar.local["address"],
+        ),
         invalid_devices=InvalidDeviceDiagnostics(),
         read_own_address=lambda: "tcp://10.0.0.2:7447#own-psk",
         now=lambda: datetime(2026, 10, 3, 12, 0, 0, tzinfo=UTC),

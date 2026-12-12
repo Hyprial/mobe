@@ -126344,6 +126344,169 @@
       "errors": [
         {
           "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "No data payload."
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": "No data payload."
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": "No data payload."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "autoupdate.trigger"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "autoupdate.trigger",
+      "owner": "daemon.autoupdate",
+      "paramsSchema": {
+        "additionalProperties": {
+          "description": "Legacy JSON metadata; no new authority is inferred from this value.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {},
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "reason": {
+            "enum": [
+              "accepted by daemon scheduler",
+              "an update is already active or pending"
+            ],
+            "type": "string"
+          },
+          "scheduler": {
+            "additionalProperties": false,
+            "properties": {
+              "active": {
+                "type": "boolean"
+              },
+              "autoUpgradeEnabled": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "lastError": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lastExitCode": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "lastRun": {
+                "additionalProperties": {
+                  "description": "Legacy JSON metadata; no new authority is inferred from this value.",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "lastSkipReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lastTrigger": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lastTriggeredAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "nextRunAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "pending": {
+                "type": "boolean"
+              },
+              "running": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "running",
+              "active",
+              "pending",
+              "nextRunAt",
+              "lastTriggeredAt",
+              "lastTrigger",
+              "lastExitCode",
+              "autoUpgradeEnabled",
+              "lastSkipReason",
+              "lastRun"
+            ],
+            "type": "object"
+          },
+          "triggered": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "triggered",
+          "reason",
+          "scheduler"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
@@ -135768,6 +135931,345 @@
           "params": {}
         }
       ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "AGENT_ERROR",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "LIFECYCLE_MANAGER_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "LIFECYCLE_OPERATION_UNSETTLED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "operationId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "operationId"
+            ],
+            "type": "object"
+          },
+          "description": "The lifecycle reservation outcome is unknown: the stop may or may not have taken effect and is never retried; data names the operation id to reconcile against lifecycle records."
+        },
+        {
+          "code": "DAEMON_START_FAILED",
+          "dataSchema": null,
+          "description": "The live lifecycle manager refused the stop's admission, or a non-completed lifecycle result carried no code of its own; the stop did not take effect."
+        },
+        {
+          "code": "LIFECYCLE_OPERATION_TIMEOUT",
+          "dataSchema": null,
+          "description": "The lifecycle manager exceeded its operation deadline and its settled work was compensated; the stop did not complete."
+        },
+        {
+          "code": "PORT_CLOSING",
+          "dataSchema": null,
+          "description": "A lifecycle step was dispatched while its domain port was closing; the stop did not run."
+        },
+        {
+          "code": "PORT_OVERLOADED",
+          "dataSchema": null,
+          "description": "A lifecycle step was refused because its domain port was overloaded; the stop did not run."
+        },
+        {
+          "code": "LIFECYCLE_DOMAIN_FAILED",
+          "dataSchema": null,
+          "description": "A lifecycle step's domain dispatch failed without a code of its own; the stop did not complete."
+        },
+        {
+          "code": "LIFECYCLE_COMPENSATION_TIMEOUT",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "DOMAIN_COMMAND_TIMEOUT",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "ROUTE_LEASE_STALE",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "ROUTE_IO_FAILED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "ROUTE_CLOSED_BEFORE_COMPLETION",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "TRANSFER_CUSTODY_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "AGENT_INCARNATION_MISMATCH",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "LIFECYCLE_INCARNATION_UNSUPPORTED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_RUNTIME_CLOSING",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_LIFECYCLE_IN_PROGRESS",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "LIFECYCLE_ATTEMPT_SETTLED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_LIFECYCLE_RECEIPT_MISMATCH",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_LIFECYCLE_STORE_MISSING",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_IO_FAILED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "STALE_HARNESS_IO_COMPLETION",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_START_TIMEOUT",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_START_FAILED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_COMPLETION_HANDOFF_FAILED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "ACTOR_STOPPED_UNDELIVERED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code ACTOR_STOPPED_UNDELIVERED; the write did not take effect."
+        },
+        {
+          "code": "ACTOR_RESTARTED_UNDELIVERED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code ACTOR_RESTARTED_UNDELIVERED; the write did not take effect."
+        },
+        {
+          "code": "ACTOR_QUARANTINED_UNDELIVERED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code ACTOR_QUARANTINED_UNDELIVERED; the write did not take effect."
+        },
+        {
+          "code": "AGENT_ALREADY_RUNNING",
+          "dataSchema": null,
+          "description": "The harness member belongs to another Agent or the Agent registry refused a running binding. The write did not take effect."
+        },
+        {
+          "code": "AGENT_HOME_ACCESS_FAILED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_HOME_ACCESS_FAILED; the write did not take effect."
+        },
+        {
+          "code": "AGENT_RUNTIME_CONTEXT_STALE",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_RUNTIME_CONTEXT_STALE; the write did not take effect."
+        },
+        {
+          "code": "AGENT_RUNTIME_LAUNCH_MISMATCH",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_RUNTIME_LAUNCH_MISMATCH; the write did not take effect."
+        },
+        {
+          "code": "AGENT_LAUNCH_IN_PROGRESS",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_LAUNCH_IN_PROGRESS; the write did not take effect."
+        },
+        {
+          "code": "AGENT_MIGRATION_BUSY",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_MIGRATION_BUSY; the write did not take effect."
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code SENDER_UNRESOLVED; the write did not take effect."
+        },
+        {
+          "code": "AGENT_DESTROY_SETTLEMENT_UNKNOWN",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_DESTROY_SETTLEMENT_UNKNOWN; the write did not take effect."
+        },
+        {
+          "code": "AGENT_VERSION_CONFLICT",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_VERSION_CONFLICT; the write did not take effect."
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code INVALID_AGENT_NAME; the write did not take effect."
+        },
+        {
+          "code": "AGENT_EXISTS",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_EXISTS; the write did not take effect."
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": "No data: the IPC restore gate refused dispatch."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "down"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "down",
+      "owner": "daemon.agent.lifecycle",
+      "paramsSchema": {
+        "additionalProperties": {
+          "description": "Legacy JSON metadata; no new authority is inferred from this value.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "agentsOnly": {
+            "description": "Only exact boolean True skips adapter shutdown.",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "all": {
+            "description": "Only exact boolean True stops every desired adapter and harness.",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "provider": {
+            "description": "Optional harness or adapter kind filter.",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "target": {
+            "description": "Required non-empty string when all is not True: agent name, URI, id, qualified name, or adapter selector.",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "removed": {
+            "description": "The deactivated harness or adapter rows.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "removed"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
     },
     {
       "audience": [

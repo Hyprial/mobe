@@ -276,19 +276,19 @@ MIGRATED_METHODS = frozenset(
         'workflow.history.status',
         'workflow.node.inspect',
         'workflow.status',
+        'autoupdate.trigger',
+        'down',
     }
 )
 
 #: Families whose *every* member has migrated.  Only a family with no legacy
 #: member left may enter here: once it does, even an undeclared name in that
 #: family is refused rather than handled by the legacy chain.
-MIGRATED_FAMILIES = frozenset({"daemon", "dispatch", "identity", "orgfs", "pac", "routine", "user", "userKey", "workflow"})
+MIGRATED_FAMILIES = frozenset({"autoupdate", "daemon", "dispatch", "identity", "orgfs", "pac", "routine", "user", "userKey", "workflow"})
 
 
 ROUTER_ONLY_METHODS = frozenset(
     {
-        'autoupdate.trigger',
-        'down',
         'ps',
         'worker.channel.request',
     }

@@ -1,54 +1,29 @@
-# Decision record (org-network-membership slice 2, 2026-12-11):
-# - Implements the internal daemon-only resolve/attach/detach/revoke surface
-#   described in docs/design/org-network-membership-2026-12-11.md sections 2
-#   and 6.  Operates strictly on the Zenoh and Tailcat layers and never reads
-#   or writes OrgFS.
-# - MembershipTarget models root, sub, and personal as data: only root owns
-#   network mutations; sub inherits the root tailnetId and is a no-op for
-#   direct network operations; personal is a placeholder no-op in slices 0-5.
-# - The public face lives at forwarding/membership/__init__.py (declared in
-#   DECLARED_CORE_FACES) rather than an 8th direct file interface.py because
-#   forwarding/membership/ already sits at the 7-direct-file structural limit
-#   and its six resident modules are pinned by the resident inventory gate.
-"""Internal root-scoped network membership surface (resolve/attach/detach/revoke)."""
+# Decision record (tailnet-module-unification slice 1, 2026-12-12):
+# - The Tailnet service binds trusted scopes to runtime Binding values.
+# - ``attach``, ``detach``, and ``revoke`` remain here for slices 2 and 3 and
+#   accept immutable ``Binding`` targets (treating non-root bindings as no-op
+#   until personal P1/P3 activates).
+"""Transitional attach/detach/revoke helpers over immutable Binding targets."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
+
+from mobe.core.runtime.ports import Binding
 
 from ...policy import ForwardingSidecarError
-from ..migration import redeem_once
 
-TargetKind = Literal["personal", "root", "sub"]
 MembershipRpc = Callable[[str, dict[str, Any]], dict[str, Any]]
 
 
 @dataclass(frozen=True, slots=True)
-class MembershipTarget:
-    """Resolved network membership unit keyed by root space."""
-
-    root_space_id: str
-    kind: TargetKind
-    tailnet_id: str | None
-    network_owned: bool
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "rootSpaceId": self.root_space_id,
-            "kind": self.kind,
-            "tailnetId": self.tailnet_id,
-            "networkOwned": self.network_owned,
-        }
-
-
-@dataclass(frozen=True, slots=True)
 class AttachReceipt:
-    """Result of attaching this device to a resolved membership target."""
+    """Result of attaching this device to a resolved Binding."""
 
-    target: MembershipTarget
+    target: Binding
     tailnet_changed: bool
     redeemed: bool = False
     announced: bool = False
@@ -58,9 +33,9 @@ class AttachReceipt:
 
 @dataclass(frozen=True, slots=True)
 class DetachReceipt:
-    """Result of detaching this device from a resolved membership target."""
+    """Result of detaching this device from a resolved Binding."""
 
-    target: MembershipTarget
+    target: Binding
     tailnet_unchanged: bool
     zenoh_rebuilt: bool = False
     tailnet_forgotten: bool = False
@@ -70,76 +45,21 @@ class DetachReceipt:
 
 @dataclass(frozen=True, slots=True)
 class RevokeReceipt:
-    """Result of an authority-side member-revoke against a resolved target."""
+    """Result of an authority-side member-revoke against a resolved Binding."""
 
-    target: MembershipTarget
+    target: Binding
     operation_id: str
     device_ids: tuple[str, ...]
     tailnet_unchanged: bool
     result: dict[str, Any] | None = None
 
 
-def resolve(
-    org: str | MembershipTarget | None = None,
-    *,
-    space_id: str | None = None,
-    parent_org: str | None = None,
-    tailnet_id: str | None = None,
-    kind: TargetKind | None = None,
-) -> MembershipTarget:
-    """Resolve an org or personal descriptor into a root-scoped MembershipTarget."""
-    if isinstance(org, MembershipTarget):
-        return org
-    if kind is not None and kind not in ("personal", "root", "sub"):
-        raise ValueError(f"unsupported membership target kind: {kind!r}")
-    if kind == "personal" or (
-        kind is None
-        and org == "personal"
-        and space_id is None
-        and parent_org is None
-        and tailnet_id is None
-    ):
-        return MembershipTarget(
-            root_space_id=space_id or "",
-            kind="personal",
-            tailnet_id=None,
-            network_owned=False,
-        )
-    is_sub = (
-        kind == "sub"
-        or parent_org is not None
-        or (
-            tailnet_id is not None
-            and space_id is not None
-            and tailnet_id != space_id
-        )
-    )
-    if is_sub:
-        if kind == "root":
-            raise ValueError("root membership target cannot have a parent or inherited tailnet")
-        if not isinstance(tailnet_id, str) or not tailnet_id:
-            raise ValueError("sub membership target requires an inherited root tailnet_id")
-        if space_id is not None and tailnet_id == space_id:
-            raise ValueError("sub membership target tailnet_id must differ from its local space_id")
-        return MembershipTarget(
-            root_space_id=tailnet_id,
-            kind="sub",
-            tailnet_id=tailnet_id,
-            network_owned=False,
-        )
-    effective = space_id if isinstance(space_id, str) and space_id else tailnet_id
-    if not isinstance(effective, str) or not effective:
-        raise ValueError("root membership target requires a non-empty space_id")
-    return MembershipTarget(
-        root_space_id=effective,
-        kind="root",
-        tailnet_id=effective,
-        network_owned=True,
-    )
+def _is_active_root(target: Binding) -> bool:
+    return target.kind == "root" and target.owns_network and bool(target.tailnet_id)
 
 
 def attach(
-    target: MembershipTarget,
+    target: Binding,
     *,
     invite: Mapping[str, Any] | None,
     home: Path | None = None,
@@ -153,7 +73,7 @@ def attach(
     redeem: Callable[[Mapping[str, Any] | None], Any] | None = None,
 ) -> AttachReceipt:
     """Attach this device to ``target`` in tailnet -> zenoh order."""
-    if not target.network_owned or target.tailnet_id is None:
+    if not _is_active_root(target):
         return AttachReceipt(target=target, tailnet_changed=False)
     tailnet_id = target.tailnet_id
     redeemed = False
@@ -176,6 +96,8 @@ def attach(
             if home is None:
                 raise ValueError("home is required to redeem an invite")
             assert invite is not None
+            from ..migration import redeem_once
+
             redeem_once(Path(home), dict(invite), rpc)
         redeemed = True
         if on_redeemed is not None:
@@ -206,7 +128,7 @@ def attach(
 
 
 def detach(
-    target: MembershipTarget,
+    target: Binding,
     *,
     operation_id: str,
     rpc: MembershipRpc | None = None,
@@ -217,7 +139,7 @@ def detach(
     """Detach this device from ``target`` in zenoh -> tailnet order."""
     if not isinstance(operation_id, str) or not operation_id:
         raise ValueError("operation_id must be a non-empty string")
-    if not target.network_owned or target.tailnet_id is None:
+    if not _is_active_root(target):
         return DetachReceipt(
             target=target,
             tailnet_unchanged=True,
@@ -273,7 +195,7 @@ def _normalize_device_ids(device_id: str | Sequence[str]) -> tuple[str, ...]:
 
 
 def revoke(
-    target: MembershipTarget,
+    target: Binding,
     device_id: str | Sequence[str],
     *,
     operation_id: str,
@@ -286,7 +208,7 @@ def revoke(
     if not isinstance(operation_id, str) or not operation_id:
         raise ValueError("operation_id must be a non-empty string")
     devices = _normalize_device_ids(device_id)
-    if not target.network_owned or target.tailnet_id is None or not devices:
+    if not _is_active_root(target) or not devices:
         return RevokeReceipt(
             target=target,
             operation_id=operation_id,
@@ -321,11 +243,8 @@ def revoke(
 __all__ = [
     "AttachReceipt",
     "DetachReceipt",
-    "MembershipTarget",
     "RevokeReceipt",
-    "TargetKind",
     "attach",
     "detach",
-    "resolve",
     "revoke",
 ]

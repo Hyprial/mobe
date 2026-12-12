@@ -332,7 +332,6 @@ def test_legacy_pac_write_branch_retires_while_stats_and_survivors_remain() -> N
     assert "self._ipc_pac_write(" not in source
     for method in PAC_CONTROL_METHODS:
         assert method in ipc_router._IPC_STATS_METHODS
-    assert 'if method == "down":' in source
     assert 'if method == "worker.channel.request":' in source
 
 

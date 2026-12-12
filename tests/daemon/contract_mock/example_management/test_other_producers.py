@@ -140,13 +140,18 @@ def test_repair_examples_match_real_recovery_and_create(tmp_path):
         )
         for row in fs.metadata.values()
     ]
+    from tests.support.tailnet_membership import make_tailnet_service
+
+    def rpc(_op, _params):
+        return {"tailnets": [{"tailnetId": space}]}
     service = OrgNetworkService(
         fs=fs,
         home=tmp_path,
         node_id="node-1",
         owner="alice",
         invalid_devices=InvalidDeviceQuarantine(),
-        membership_request=lambda op, params: {"tailnets": [{"tailnetId": space}]},
+        membership_request=rpc,
+        tailnet=make_tailnet_service(tmp_path, rpc=rpc),
     )
     case = example("org.repair", "repairable-candidate")
     assert service.repair(apply=True) == example_to_json(case)["result"]

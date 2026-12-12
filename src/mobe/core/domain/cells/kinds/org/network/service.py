@@ -102,6 +102,7 @@ from mobe.identity import (
     parse_bootstrap_yaml,
 )
 
+from mobe.core.runtime.ports import TailnetPort
 from .tailnet import TailnetLifecycle
 from .tailnet.budget import JoinBudget
 from .lifecycle import (
@@ -164,6 +165,9 @@ class OrgNetworkService(TailnetLifecycle):
         read_own_address: Callable[[], str | None] | None = None,
         forwarding_status: Callable[[], Mapping[str, Any] | None] | None = None,
         membership_request: Callable[[str, dict], dict] | None = None,
+        tailnet: TailnetPort | None = None,
+        start_tailnet: Callable[[], None] | None = None,
+        membership_timeout: float | None = None,
         network_probe: Callable[[], dict] | None = None,
         network_isolated: bool = False,
         logger: _Logger | None = None,
@@ -217,6 +221,9 @@ class OrgNetworkService(TailnetLifecycle):
         self._read_own_address = read_own_address
         self._forwarding_status = forwarding_status
         self._membership_request = membership_request
+        self._tailnet = tailnet
+        self._start_tailnet = start_tailnet
+        self._membership_timeout = membership_timeout
         self._network_probe = network_probe
         self._network_isolated = network_isolated
         self._invite_ttl_seconds = invite_ttl_seconds
@@ -312,8 +319,8 @@ class OrgNetworkService(TailnetLifecycle):
         self._store.ensure_org_directory_roots(org)
         if (existing is None or pending is not None) and self._ensure_owner_cell is not None:
             self._ensure_owner_cell(org, info.space_id)
-        if not self._network_isolated and sub_context is None:
-            self._ensure_new_tailnet(info)
+        if not self._network_isolated:
+            self._ensure_new_tailnet(info, sub_context=sub_context)
         finish_org_create(self._home, org)
         if self._network_isolated:
             tailnet_initialized = False

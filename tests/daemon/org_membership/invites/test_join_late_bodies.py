@@ -55,7 +55,7 @@ from mobe.kernel import DaemonRequestError, ORGFS_CONTENT_PENDING
 from tests.daemon.orgfs.contracts.support.network import FakeNetwork
 from tests.daemon.orgfs.runtime_state.support import eventually
 from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
-from tests.support.tailnet_membership import FakeMembershipSidecar
+from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service
 
 OWNER = "owner@example"
 INVITEE = "x@example"
@@ -108,6 +108,12 @@ def _service(
         now=lambda: NOW,
     )
     values.update(extra)
+    if "tailnet" not in values and values.get("membership_request") is not None:
+        values["tailnet"] = make_tailnet_service(
+            values["home"],
+            rpc=values["membership_request"],
+            own_address=values.get("read_own_address"),
+        )
     return OrgNetworkService(**values)
 
 

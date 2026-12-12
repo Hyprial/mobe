@@ -84,3 +84,48 @@ def dedupe_rows(rows: list[dict]) -> tuple[list[dict], list[dict]]:
     dropped = [{'deviceId': row['deviceId'], 'keptDeviceId': rows[winners[index]]['deviceId'], 'reason': DUPLICATE_KEY}
                for index, row in enumerate(rows) if winners[index] != index]
     return kept, dropped
+
+
+def offline_rows(fs, space) -> tuple[list[dict], dict]:
+    import hashlib
+    import json
+    from mobe.core.edge.services.tailnet import parse_legacy_member
+    from mobe.identity import directory_owner_principal, protected_directory_doc_id
+
+    accepted, rejected, sources = [], [], []
+    current = {member.user.removeprefix('user:') for member in fs.members(space.space_id)}
+    owners = fs.listdir(space.space_id, 'directory/devices')
+    for owner in owners:
+        if owner.kind != 'dir':
+            continue
+        try:
+            principal = directory_owner_principal(owner.name).removeprefix('user:')
+            entries = fs.listdir(space.space_id, f'id:{owner.node_id}')
+        except ValueError:
+            rejected.append({'owner': owner.name, 'code': 'INVALID_OWNER'})
+            continue
+        for entry in entries:
+            if entry.kind != 'doc' or not entry.name.endswith('.json'):
+                continue
+            path = f'directory/devices/{owner.name}/{entry.name}'
+            try:
+                if entry.doc_id != protected_directory_doc_id(space.space_id, path, space_owner=space.owner):
+                    raise ValueError('document identity mismatch')
+                text, _ = fs.read_text(space.space_id, path)
+                sources.append((path, text))
+                row = parse_legacy_member(json.loads(text))
+                if row['owner'] != principal or row['deviceId'] != entry.name[:-5] or principal not in current:
+                    raise ValueError('owner/device mismatch or removed member')
+                code = validate_row(row)
+                if code is not None:
+                    rejected.append({'path': path, 'code': code})
+                    continue
+                accepted.append(row)
+            except Exception as error:
+                rejected.append({'path': path, 'code': getattr(error, 'code', 'INVALID_ROW')})
+    kept, dropped = dedupe_rows(accepted)
+    members = [{key: value for key, value in row.items() if key != 'updatedAt'} for row in kept]
+    digest = hashlib.sha256(json.dumps(sorted(sources), separators=(',', ':')).encode()).hexdigest()
+    return members, {'sourceDigest': digest, 'accepted': [row['deviceId'] for row in members],
+                     'rejected': rejected, 'dropped': dropped,
+                     'droppedDeviceIds': [item['deviceId'] for item in dropped]}
