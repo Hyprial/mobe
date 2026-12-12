@@ -47,7 +47,9 @@ const failure = (code: string, action: ProviderRequestError['action'], dispatch:
   new ProviderRequestError(code, action, dispatch);
 
 async function openAddDialog() {
-  fireEvent.click(await screen.findByRole('button', { name: '添加' }));
+  const add = await screen.findByRole('button', { name: '添加' });
+  await waitFor(() => expect(add).toBeEnabled());
+  fireEvent.click(add);
   return screen.findByRole('dialog', { name: '添加 provider' });
 }
 
