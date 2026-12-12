@@ -20,7 +20,7 @@ from mobe.core.edge.api.request_catalog import (
     daemon_catalog,
     daemon_openapi,
 )
-from mobe.core.edge.api.request_catalog.migration import MIGRATED_METHODS, ROUTER_ONLY_METHODS
+from mobe.core.edge.api.request_catalog.migration import ROUTER_ONLY_METHODS
 from mobe.kernel import DaemonRequestError, HookBus, HookEvent, ipc_errors
 
 from .support import (
