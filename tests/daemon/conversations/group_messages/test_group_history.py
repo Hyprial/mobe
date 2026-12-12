@@ -7,6 +7,8 @@ writer, system entries included.
 
 from __future__ import annotations
 
+from dataclasses import replace
+from functools import partial
 import hashlib
 from typing import Any
 
@@ -169,6 +171,35 @@ def test_a_removed_member_can_no_longer_read(golden_daemon, monkeypatch) -> None
 
     assert error.code == "CONVERSATION_NOT_MEMBER"
     assert history(booted, group)["entries"][-1]["system"]["event"] == "member-removed"
+
+
+def test_group_in_old_segments_is_absent_without_reading_them(golden_daemon, monkeypatch) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    live = make_group(booted, ("alpha",))
+    log = group_log(booted.app)
+    fs = booted.fs.inner
+    space = log._placement.write_space()
+    legacy = f"conversations/{UNKNOWN}/log-node-1"
+    fs.mkdir(space, f"conversations/{UNKNOWN}")
+    fs.mkdir(space, legacy)
+    rows = (replace(entry, conversation_id=UNKNOWN).to_line() for entry in log.read(live))
+    segment = fs.write_text(space, f"{legacy}/000000.jsonl", "".join(rows), create_only=True)
+
+    def guard(read, space_id, node, *args, **kwargs):
+        if str(node).startswith(f"{legacy}/") or node == f"id:{segment.node_id}":
+            pytest.fail(f"unexpected read of an old group segment: {node}")
+        return read(space_id, node, *args, **kwargs)
+
+    for method in ("read_text", "read_text_snapshot", "read_bytes"):
+        monkeypatch.setattr(fs, method, partial(guard, getattr(fs, method)))
+
+    for caller in (OWNER, "alpha"):
+        heads = handle(booted, "conversations.list", caller, kinds=["group"])["conversations"]
+        assert [head["conversationId"] for head in heads] == [live]
+        for method in ("conversations.get", "conversations.history"):
+            error = refused(booted, method, caller, conversationId=UNKNOWN)
+            assert error.code == "CONVERSATION_NOT_FOUND"
+    assert not any(node.name == f"{UNKNOWN}.blocks" for node in fs.listdir(space, "conversations"))
 
 
 def test_an_unknown_group_is_not_found(golden_daemon, monkeypatch) -> None:
