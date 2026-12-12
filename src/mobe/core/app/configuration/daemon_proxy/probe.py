@@ -363,7 +363,7 @@ def run_link_test(home: Path, *, revision: int, snapshot: ProxySnapshot) -> dict
             for fut in not_done:
                 fut.cancel()
         results = {
-            name: (_make_leg("timeout", clock() - start, used_proxy=False) if fut in not_done else fut.result())
+            name: (_make_leg("timeout", clock() - start, used_proxy=False) if fut in not_done else fut.result(timeout=0))
             for name, fut in futures.items()
         }
         direct_res, through_res = results["direct"], results.get("through")

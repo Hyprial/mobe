@@ -90,10 +90,15 @@ from .. import admitted_onboarding_context
 from ..first_login import FirstLogin
 from ..service import BootstrapOnboardingGateway
 
-LOCAL_OPERATOR_IPC_METHODS = frozenset({"daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"})
+_PROXY_GET = "daemon.proxy.get"
+_PROXY_SET = "daemon.proxy.set"
+_PROXY_TEST = "daemon.proxy.test"
+LOCAL_OPERATOR_IPC_METHODS = frozenset({_PROXY_GET, _PROXY_SET, _PROXY_TEST})
 BOOTSTRAP_CALLABLE_METHODS = frozenset(
     {
-        *LOCAL_OPERATOR_IPC_METHODS,
+        _PROXY_GET,
+        _PROXY_SET,
+        _PROXY_TEST,
         "onboarding.status",
         "auth.login.begin",
         "auth.operation.get",

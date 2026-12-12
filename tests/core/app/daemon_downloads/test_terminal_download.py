@@ -414,4 +414,4 @@ def test_explicit_helper_proxy_overrides_off_once(tmp_path, monkeypatch):
         with pytest.raises(HcAcquisitionError, match="proxy_unavailable"):
             download_hc_archive(target, home / "other", home=home, proxy_override="")
         assert calls == [("GET", url)]
-    assert settings.get()["mode"] == "off"
+    assert settings.read_settings()["mode"] == "off"
