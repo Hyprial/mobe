@@ -317,7 +317,7 @@ def test_v1_1_jwks_opaque_preferred_username_mandatory_item_fields_and_5m_ttl_ca
             home,
             lambda: MailboxPrincipal(issuer=server.issuer, uid=UID, owner=OWNER),
         )
-        verifier = org_request_verifier_factory()
+        verifier = org_request_verifier_factory(home=home)
         created = port.create_mailbox(ORG_ID)
         posted = port.post_request(
             created.mailbox_id, device_public_key=V1_NODEKEY, nonce=V1_NONCE

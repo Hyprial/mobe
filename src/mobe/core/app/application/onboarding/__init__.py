@@ -15,9 +15,8 @@ The MRO line that adds this mixin to ``DaemonApplication`` is a public-line
 (contract/assembly) edit.  Here the mixin is deliberately independent of the
 concrete port and of the runtime.
 
-Decision: step 4 OIDC client merge (t1rd 2026-12-08, Q2).  The serving port's
-issuer transport is ``issuer_transport(os.environ)``, the shared proxy rule
-that the promoted install, the bootstrap dispatcher and the CLI refresh use too.
+The serving port binds issuer traffic to the same selected home as the
+bootstrap dispatcher and the promoted serving runtime.
 """
 
 from __future__ import annotations
@@ -225,7 +224,7 @@ class _OnboardingAssemblyMixin:
         decision = startup_decision(home=self.mobe_home)
         if decision.mode != "serving":
             return
-        transport = issuer_transport(os.environ)
+        transport = issuer_transport(os.environ, home=self.mobe_home)
         service = OperationService.open(self.state_dir / "onboarding")
         gateway = ServingOnboardingGateway(
             operations=service,

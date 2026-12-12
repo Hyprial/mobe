@@ -43,3 +43,13 @@ Only the read is safe to retry. A write has `retry=never`. After a lost reply, r
 | `DAEMON_ERROR` | 500 | The request failed unexpectedly. Inspect only sanitized diagnostics. |
 
 See [the generated contract](openapi.json) for validated synthetic examples.
+
+## Issuer traffic
+
+Daemon bootstrap, promotion and serving bind the selected home to issuer
+access. OIDC, BetterAuth mailbox and JWKS clients use the effective
+`MOBE_PROXY`. A new login reads the current policy. The client already
+driving a login keeps its opener through polling. Mailbox and JWKS reads
+resolve again on new network work. Explicit CA bundles, refusal of
+redirects and the existing refresh replay rules remain in effect.
+A caller that explicitly supplies its own transport retains that transport.
