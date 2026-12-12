@@ -41,11 +41,23 @@ import {
 } from '../../features/chat';
 import { SearchView, useSearchController } from '../../features/chat-search';
 import { orgDisplayName, useOrgDomain } from '../../features/org';
-import type { ChatRoute } from '../../state/routes';
+import { useCallback } from 'react';
+import { unavailableNotice } from '../../components/notifications';
+import type { ChatRoute, GuiRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
 import { defineRouteModule, type AvailabilityContext, type RouteContext } from './types';
 
 type Ctx = RouteContext<ConversationPorts>;
+
+function useConversationNavigation({ shell: { navigate, notify }, canCall }: Ctx) {
+  return useCallback((next: GuiRoute) => {
+    if (next.page === 'feed' && (!canCall('feed.list') || (next.shareLink && !canCall('feed.ref.resolve')))) {
+      notify(unavailableNotice('动态'));
+      return;
+    }
+    navigate(next);
+  }, [canCall, navigate, notify]);
+}
 
 function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRoute }) {
   const { snapshot } = useOrgDomain();
@@ -55,7 +67,7 @@ function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
   const chat = useChatController({
     capabilities: ctx.capabilities,
     route,
-    navigate: ctx.shell.navigate,
+    navigate: useConversationNavigation(ctx),
     openPanel: ctx.shell.openPanel,
     avatar: ctx.ports?.avatar,
     recap: ctx.ports?.recap,
@@ -81,7 +93,7 @@ function GroupNewRoute({ ctx }: { readonly ctx: Ctx }) {
 
 function SearchRoute({ ctx }: { readonly ctx: Ctx }) {
   const view = useSearchController({ capabilities: ctx.capabilities, ports: ctx.ports,
-    navigate: ctx.shell.navigate, closePopover: ctx.shell.closePopover });
+    navigate: useConversationNavigation(ctx), closePopover: ctx.shell.closePopover });
   return <SearchView {...view} />;
 }
 
