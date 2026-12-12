@@ -2,9 +2,10 @@
  * Decision record (GUI rework P2 layer 7, 2026-12-09; P2-plan §1.9, F §9.1, §9.8):
  * - The page root is `ShellPage` titled 「头像」 with the subject's own back target and wording; the page draws no back
  *   control of its own.
- * - Every control renders only with its action: without `avatar.set` the page shows the preview and the 「当前：…」 line
- *   and nothing else. While a save or an upload runs the controls stay in place, disabled; the upload line shows the
- *   bytes sent and 取消上传.
+ * - Every control renders only with its action: without connected ports or a valid target the page shows the preview
+ *   and the 「当前：…」 line and nothing else. When upload is declined (`onUploadRefused`), the upload button reports
+ *   refusal without rendering a file input. While a save or an upload runs the controls stay in place, disabled; the
+ *   upload line shows the bytes sent and 取消上传.
  * - Shape and colour are toggle buttons (`aria-pressed`) from the F mobé lists; the file input takes JPG / PNG.
  */
 import { useRef } from 'react';
@@ -26,8 +27,8 @@ export interface AvatarPageViewProps {
 
 export function AvatarPageView({ model, actions }: AvatarPageViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const { onUpload } = actions;
-  const imageSection = onUpload !== undefined || actions.onRemoveImage !== undefined;
+  const { onUpload, onUploadRefused } = actions;
+  const imageSection = onUpload !== undefined || onUploadRefused !== undefined || actions.onRemoveImage !== undefined;
   return (
     <ShellPage title={model.title} onBack={actions.onBack} backLabel={model.backLabel}>
       <div className="avatar-page">
@@ -58,6 +59,10 @@ export function AvatarPageView({ model, actions }: AvatarPageViewProps) {
                     {model.uploadLabel}
                   </Button>
                 </>
+              ) : onUploadRefused ? (
+                <Button variant="secondary" size="sm" disabled={model.busy} onClick={onUploadRefused}>
+                  {model.uploadLabel}
+                </Button>
               ) : null}
               {actions.onRemoveImage ? (
                 <Button variant="text" size="sm" disabled={model.busy} onClick={actions.onRemoveImage}>

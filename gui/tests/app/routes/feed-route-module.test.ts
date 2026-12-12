@@ -2,7 +2,7 @@
  * Decision record (GUI rework P5, 2026-12-09; P5-plan §2, F-interfaces §8.3, §9.16):
  * - The feed module owns exactly the feed and notifications pages, the notifications popover and the two sidebar
  *   values; it registers no panel and no organisation pill.
- * - A page is available only while its ports exist and its list method is served, each page on its own method.
+ * - A connected route remains visible when its list is declined. Absence of the port still hides it.
  * - The viewed organisation is the shell current organisation until resolveViewedOrgId reaches intg.
  */
 import { describe, expect, it } from 'vitest';
@@ -12,7 +12,7 @@ import type { AvailabilityContext, RouteContext } from '../../../src/app/routes/
 const PORTS = { feed: {}, notifications: {}, avatar: {} } as unknown as FeedPorts;
 
 function availability(ports: FeedPorts | undefined, served: readonly string[]): AvailabilityContext<FeedPorts> {
-  return { ports, canCall: (method: string) => served.includes(method) } as unknown as AvailabilityContext<FeedPorts>;
+  return { ports, authenticated: true, canCall: (method: string) => served.includes(method) } as unknown as AvailabilityContext<FeedPorts>;
 }
 
 function shown(ports: FeedPorts | undefined, served: readonly string[]) {
@@ -38,10 +38,10 @@ describe('feed route module', () => {
     expect(shown(undefined, ['feed.list', 'notifications.list'])).toEqual({ feed: false, notifications: false });
   });
 
-  it('shows each page only while its own list method is served', () => {
-    expect(shown(PORTS, [])).toEqual({ feed: false, notifications: false });
-    expect(shown(PORTS, ['feed.list'])).toEqual({ feed: true, notifications: false });
-    expect(shown(PORTS, ['notifications.list'])).toEqual({ feed: false, notifications: true });
+  it('retains both connected pages when either list method is declined', () => {
+    expect(shown(PORTS, [])).toEqual({ feed: true, notifications: true });
+    expect(shown(PORTS, ['feed.list'])).toEqual({ feed: true, notifications: true });
+    expect(shown(PORTS, ['notifications.list'])).toEqual({ feed: true, notifications: true });
     expect(shown(PORTS, ['feed.list', 'notifications.list'])).toEqual({ feed: true, notifications: true });
   });
 

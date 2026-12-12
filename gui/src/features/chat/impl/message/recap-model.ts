@@ -22,6 +22,7 @@ export interface SummarizeModel {
 }
 
 export interface RecapActions {
+  readonly onDeclined?: (subject: string) => void;
   readonly onSummarize?: () => void;
   readonly onConfirmSummarize?: () => void;
   readonly onAddTag?: (recapId: string, tag: string) => Promise<boolean>;

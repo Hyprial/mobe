@@ -9,8 +9,8 @@
  * - A user subject needs the signed-in owner; without one there is nothing to load or save and only the preview shows.
  * - The draft store is read first on entry, then the loader; with neither the preview is the stable default look
  *   (`a.<id>` for agents, the draft key for new subjects).
- * - Shape, colour, image and 完成 render only while `avatar.set` is reachable (and, for a saved subject, the subject maps
- *   to a daemon avatar); upload only while the three upload steps are. Without them the page is preview only.
+ * - Shape, colour, image and 完成 render when connected ports and a valid target exist (for a saved subject, the
+ *   subject maps to a daemon avatar); without connected ports or a valid target the page is preview only.
  */
 import {
   MOBE_HUES,
@@ -64,6 +64,7 @@ export interface AvatarPageActions {
   readonly onShape?: (shape: MobeShape) => void;
   readonly onHue?: (hue: MobeHue) => void;
   readonly onUpload?: (file: File) => void;
+  readonly onUploadRefused?: () => void;
   readonly onCancelUpload?: () => void;
   readonly onRemoveImage?: () => void;
   readonly onDone?: () => void;
