@@ -1224,6 +1224,10 @@
    "covered": false,
    "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
   },
+  "user.provider.setEnabled": {
+   "covered": false,
+   "reason": "The golden harness has no gateway to mutate. Dedicated switch tests cover admission, version support and verified read-back."
+  },
   "userKey.renew": {
    "covered": false,
    "reason": "User-key lifecycle was added after G0; the golden harness has no signed user-key authority."

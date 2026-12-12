@@ -1,0 +1,304 @@
+"""Deterministic tests for verified Magpie provider and key switches."""
+
+import http.client
+import json
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from threading import Event, Lock
+from types import SimpleNamespace
+
+import pytest
+
+from mobe.core.edge.adapters.provider.magpie import admin, gateway
+from mobe.core.edge.adapters.provider.magpie.accounts import MagpieAccounts
+from mobe.core.edge.adapters.provider.magpie.admin import MagpieManagement
+from mobe.core.edge.adapters.provider.magpie.gateway import Gateway
+from mobe.core.edge.adapters.provider.magpie.grants import MagpieMutationPolicy, OwnedOrigin, provider_id
+from mobe.core.runtime.ports import ModelProviderError
+
+PINNED = "0.1.6098"
+
+
+@pytest.fixture
+def policy(tmp_path):
+    return MagpieMutationPolicy(tmp_path / "ledger.json")
+
+
+def _row(ident="vendor", *, off=False, keys=(("k1", True), ("k2", True)), accounts=(("acct-1", True),), name=None):
+    row = {
+        "id": ident, "off": off, "headers": {"Authorization": "secret-header"},
+        "keyList": [{"id": k, "on": on, "masked": "secret-mask"} for k, on in keys],
+        "account": {"agent": "sub-agent", "logins": [{"user": u, "on": on, "token": "secret-token"} for u, on in accounts]},
+    }
+    return {**row, "name": name} if name is not None else row
+
+
+class MockManagement:
+    def __init__(self, rows=None, *, version=PINNED, handler=None):
+        self.rows, self.version, self.handler, self.calls = ([_row()] if rows is None else deepcopy(rows)), version, handler, []
+
+    def open_session(self):
+        return SimpleNamespace(version=self.version, request=self.request)
+
+    def snapshot(self):
+        return {"providers": deepcopy(self.rows), "gateway": {"status": "raw-internal"}}
+
+    def request(self, path, body=None):
+        self.calls.append((path, deepcopy(body)))
+        if self.handler is not None and (reply := self.handler(self, path, body)) is not None:
+            return reply
+        if path == "providers":
+            return self.snapshot()
+        target = next((r for r in self.rows if r["id"] == body["id"]), None)
+        if target is None:
+            raise ModelProviderError("target_not_found")
+        if path.startswith("provider/"):
+            target["off"] = path.endswith("/off")
+        else:
+            key = next((k for k in target.get("keyList", []) if k["id"] == body["ref"]), None)
+            if key is None:
+                raise ModelProviderError("target_not_found")
+            key["on"] = path.endswith("/on")
+        return self.snapshot()
+
+
+@pytest.fixture
+def fake_http(monkeypatch, tmp_path):
+    def build(handler, receipt_factory=None):
+        requests = []
+
+        class Conn:
+            def __init__(self, *_a, **_kw):
+                self._next = None
+
+            def request(self, method, path, body=None, headers=None):
+                requests.append((method, path, body))
+                self._next = handler(method, path, body)
+
+            def getresponse(self):
+                if isinstance(self._next, Exception):
+                    raise self._next
+                status, payload = self._next
+                raw = json.dumps(payload).encode() if isinstance(payload, (dict, list)) else (payload.encode() if isinstance(payload, str) else payload)
+                return SimpleNamespace(status=status, read=lambda n=-1: raw if n is None or n < 0 else raw[:n])
+
+            def close(self):
+                return None
+
+        monkeypatch.setattr(gateway.http.client, "HTTPConnection", Conn)
+        if receipt_factory is None:
+            return requests
+        p = tmp_path / "admin.json"
+        p.write_text(json.dumps({"phase": "active", "name": "mobe-" + ("b" * 32), "secret": "mobe-admin-" + ("a" * 64)}))
+        p.chmod(0o600)
+        monkeypatch.setattr(admin, "discover", lambda *, require_receipt: receipt_factory())
+        monkeypatch.setattr(admin, "command", lambda *a, **kw: pytest.fail("unexpected CLI"))
+        return MagpieManagement(SimpleNamespace(directory=tmp_path, ready=lambda: (receipt_factory(), ()))), requests
+
+    return build
+
+
+def test_permissions_catalog_and_guard_serialization(tmp_path):
+    ledger_id = provider_id(OwnedOrigin("org-1", "grantor-1", "grant-1"))
+    ledger, corrupt = tmp_path / "grants.json", tmp_path / "corrupt.json"
+    ledger.write_text(json.dumps({"version": 1, "owned": [["org-1", "grantor-1", "grant-1"]]}))
+    corrupt.write_text("{bad")
+    ledger.chmod(0o600)
+    corrupt.chmod(0o600)
+    mgmt = MockManagement([_row("vendor"), _row(ledger_id, name=ledger_id), _row("mobe-grant-syn"), _row("ambig", name="MOBE-GRANT-x")])
+    accounts = MagpieAccounts(mgmt, policy=MagpieMutationPolicy(ledger))
+    by_id = {e["provider"]: e for e in accounts.catalog()["capabilities"]}
+    assert by_id["vendor"]["canSetEnabled"] and all(k["canSetEnabled"] for k in by_id["vendor"]["keys"])
+    assert all(not a["canSetEnabled"] for a in by_id["vendor"]["accounts"])
+    for blocked in (ledger_id, "mobe-grant-syn", "ambig"):
+        assert not by_id[blocked]["canSetEnabled"] and all(not x["canSetEnabled"] for x in (*by_id[blocked]["keys"], *by_id[blocked]["accounts"]))
+    mgmt.calls.clear()
+    with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
+        MagpieAccounts(mgmt, policy=MagpieMutationPolicy(corrupt)).set_enabled(
+            provider="vendor", scope="provider", enabled=False
+        )
+    for target, acct in ((ledger_id, accounts), ("mobe-grant-syn", accounts)):
+        with pytest.raises(ModelProviderError, match="^managed_provider$"):
+            acct.set_enabled(provider=target, scope="provider", enabled=False)
+    assert mgmt.calls == []
+    with pytest.raises(ModelProviderError, match="^managed_provider$"):
+        accounts.set_enabled(provider="ambig", scope="key", keyId="k1", enabled=False)
+    assert all(path == "providers" for path, _ in mgmt.calls)
+
+    mgmt.calls.clear()
+    lock, protected, held, release = Lock(), set(), Event(), Event()
+    guarded = MagpieAccounts(mgmt, policy=SimpleNamespace(guard=lambda: lock, protected=lambda p: p in protected))
+
+    def hold():
+        with lock:
+            held.set()
+            assert release.wait(5)
+            protected.add("vendor")
+
+    with ThreadPoolExecutor(2) as pool:
+        t1 = pool.submit(hold)
+        assert held.wait(5)
+        t2 = pool.submit(guarded.set_enabled, provider="vendor", scope="provider", enabled=False)
+        release.set()
+        t1.result(timeout=5)
+        with pytest.raises(ModelProviderError, match="^managed_provider$"):
+            t2.result(timeout=5)
+    assert mgmt.calls == []
+
+
+def test_unsupported_legacy_and_invalid_inputs(policy):
+    for version in (None, "", "0.1.6097", "0.1.6099", "v0.1.6098", 6098):
+        mgmt = MockManagement(version=version)
+        accounts = MagpieAccounts(mgmt, policy=policy)
+        cap = accounts.catalog()["capabilities"][0]
+        assert not cap["canSetEnabled"] and all(not k["canSetEnabled"] for k in cap["keys"])
+        mgmt.calls.clear()
+        with pytest.raises(ModelProviderError, match="^switch_unavailable$"):
+            accounts.set_enabled(provider="vendor", scope="provider", enabled=False)
+        assert mgmt.calls == []
+    mgmt = MockManagement()
+    for kwargs in (
+        {"provider": "../bad", "scope": "provider", "enabled": False},
+        {"provider": "a" * 129, "scope": "provider", "enabled": False},
+        {"provider": "vendor", "scope": "provider", "enabled": 0},
+        {"provider": "vendor", "scope": "provider", "enabled": False, "keyId": "k1"},
+        {"provider": "vendor", "scope": "key", "enabled": False},
+        {"provider": "vendor", "scope": "key", "enabled": False, "keyId": " \n"},
+        {"provider": "vendor", "scope": "key", "enabled": False, "keyId": "k" * 513},
+        {"provider": "vendor", "scope": "account", "enabled": False},
+    ):
+        with pytest.raises(ModelProviderError, match="^invalid_target$"):
+            MagpieAccounts(mgmt, policy=policy).set_enabled(**kwargs)
+    with pytest.raises(TypeError):
+        MagpieAccounts(mgmt, policy=policy).set_enabled(provider="vendor", scope="account", accountId="acct-1", enabled=False)
+    assert mgmt.calls == []
+
+
+def test_switches_duplicate_click_disabled_parent_and_missing_target(policy):
+    mgmt = MockManagement([_row("vendor", off=False, keys=(("k1", True), ("k2", True)))])
+    accounts = MagpieAccounts(mgmt, policy=policy)
+    for params, path, body in (
+        ({"provider": "vendor", "scope": "provider", "enabled": False}, "provider/off", {"id": "vendor"}),
+        ({"provider": "vendor", "scope": "key", "keyId": "k1", "enabled": False}, "keys/off", {"id": "vendor", "ref": "k1", "hours": 0}),
+        ({"provider": "vendor", "scope": "key", "keyId": "k1", "enabled": True}, "keys/on", {"id": "vendor", "ref": "k1"}),
+        ({"provider": "vendor", "scope": "provider", "enabled": True}, "provider/on", {"id": "vendor"}),
+    ):
+        mgmt.calls.clear()
+        assert accounts.set_enabled(**params) == accounts.set_enabled(**params) == params
+        assert mgmt.calls == [("providers", None), (path, body), ("providers", None), ("providers", None)]
+    mgmt.calls.clear()
+    for missing in ({"provider": "absent", "scope": "provider", "enabled": False}, {"provider": "vendor", "scope": "key", "keyId": "x", "enabled": False}):
+        with pytest.raises(ModelProviderError, match="^target_not_found$"):
+            accounts.set_enabled(**missing)
+    assert all(path == "providers" for path, _ in mgmt.calls)
+
+
+@pytest.mark.parametrize(("phase", "field", "value", "expected"), [
+    ("before_write", "pid", 402, "gateway_identity"),
+    ("before_write", "port", 3426, "gateway_identity"),
+    ("before_write", "version", "0.1.6097", "gateway_identity"),
+    ("before_write", "name", "other", "gateway_identity"),
+    ("readback", "pid", 402, "outcome_unknown"),
+    ("readback", "version", "0.1.6099", "outcome_unknown"),
+])
+def test_changed_gateway_identity(fake_http, phase, field, value, expected, policy):
+    rows, state, reads = [_row("vendor")], {"pid": 401, "port": 3425, "version": PINNED, "name": "magpie"}, [0]
+
+    def handler(method, path, body):
+        if path == "/":
+            return 200, {"name": state["name"], "pid": state["pid"], "version": state["version"]}
+        if path == "/v1/magpie/admin/providers":
+            reads[0] += 1
+            if phase == "before_write" and reads[0] == 2:
+                state[field] = value
+            return 200, {"providers": deepcopy(rows), "gateway": {}}
+        rows[0]["off"] = True
+        if phase == "readback":
+            state[field] = value
+        return 200, {"providers": deepcopy(rows), "gateway": {}}
+
+    mgmt, requests = fake_http(handler, lambda: Gateway("localhost", state["port"], state["pid"]))
+    with pytest.raises(ModelProviderError, match=f"^{expected}$"):
+        MagpieAccounts(mgmt, policy=policy).set_enabled(provider="vendor", scope="provider", enabled=False)
+    assert phase != "before_write" or not any(m == "POST" for m, _, _ in requests)
+    fake_http(lambda *_: (404, b"unrelated"))
+    with pytest.raises(ModelProviderError, match="^gateway_identity$"):
+        Gateway("localhost", 3425, 100).verify()
+
+
+@pytest.mark.parametrize(("stage", "reply", "expected"), [
+    ("write", (204, b"raw-secret"), "outcome_unknown"),
+    ("write", (500, b"raw-secret"), "outcome_unknown"),
+    ("write", (400, b"raw-secret"), "request_refused"),
+    ("write", (401, b"raw-secret"), "authorization_rejected"),
+    ("write", (404, b"raw-secret"), "target_not_found"),
+    ("write", http.client.RemoteDisconnected("lost"), "outcome_unknown"),
+    ("write", TimeoutError("timeout"), "outcome_unknown"),
+    ("write", (200, b"{truncated"), "outcome_unknown"),
+    ("write", (200, {"status": "ok"}), "outcome_unknown"),
+    ("write", (200, {"providers": [], "fileError": "/private/path"}), "outcome_unknown"),
+    ("readback", ConnectionRefusedError("offline"), "outcome_unknown"),
+    ("readback", (500, b"raw-secret"), "outcome_unknown"),
+    ("readback", (200, {"providers": []}), "outcome_unknown"),
+    ("readback", (200, {"providers": [_row("vendor", off="yes")]}), "outcome_unknown"),
+])
+def test_raw_status_and_lost_replies(fake_http, stage, reply, expected, policy):
+    rows, wrote = [_row("vendor")], [False]
+
+    def handler(method, path, body):
+        if path == "/":
+            return 200, {"name": "magpie", "pid": 601, "version": PINNED}
+        if path == "/v1/magpie/admin/providers":
+            return reply if (stage == "readback" and wrote[0]) else (200, {"providers": deepcopy(rows), "gateway": {}})
+        wrote[0] = True
+        if stage == "write":
+            return reply
+        rows[0]["off"] = True
+        return 200, {"providers": deepcopy(rows), "gateway": {}}
+
+    mgmt, _ = fake_http(handler, lambda: Gateway("localhost", 3425, 601))
+    with pytest.raises(ModelProviderError) as caught:
+        MagpieAccounts(mgmt, policy=policy).set_enabled(provider="vendor", scope="provider", enabled=False)
+    assert caught.value.reason == expected and caught.value.gateway_status is None
+    assert "secret" not in str(caught.value) and "/private" not in str(caught.value)
+
+
+def test_last_key_in_use_and_cross_target_mismatches(fake_http, policy):
+    rows = [_row("vendor", keys=(("k1", True),))]
+
+    def last_key_handler(method, path, body):
+        if path == "/":
+            return 200, {"name": "magpie", "pid": 701, "version": PINNED}
+        if path == "/v1/magpie/admin/providers":
+            return 200, {"providers": deepcopy(rows), "gateway": {}}
+        assert path == "/v1/magpie/admin/keys/off" and json.loads(body) == {"id": "vendor", "ref": "k1", "hours": 0}
+        return 400, b"cannot turn off k1: that's the only key in use\n"
+
+    mgmt, requests = fake_http(last_key_handler, lambda: Gateway("localhost", 3425, 701))
+    with pytest.raises(ModelProviderError) as caught:
+        MagpieAccounts(mgmt, policy=policy).set_enabled(provider="vendor", scope="key", keyId="k1", enabled=False)
+    assert caught.value.reason == "last_key_in_use" and "only key in use" not in str(caught.value)
+    assert [p for _, p, _ in requests if p.startswith("/v1/magpie/admin/")][-1] == "/v1/magpie/admin/keys/off"
+    with pytest.raises(ModelProviderError, match="^target_not_found$"):
+        MagpieAccounts(MockManagement([_row("alpha", keys=(), accounts=(("k1", False),))]), policy=policy).set_enabled(provider="alpha", scope="key", keyId="k1", enabled=False)
+    for case, params in (
+        ("other_and_sibling", {"provider": "alpha", "scope": "key", "keyId": "k1", "enabled": False}),
+        ("parent_for_key", {"provider": "alpha", "scope": "key", "keyId": "k1", "enabled": False}),
+        ("stale_readback", {"provider": "alpha", "scope": "provider", "enabled": False}),
+    ):
+        wrote = [False]
+
+        def mismatch_handler(mgr, path, body, case=case, wrote=wrote):
+            if case == "other_and_sibling" and path == "keys/off":
+                mgr.rows[1]["keyList"][0]["on"] = mgr.rows[0]["keyList"][1]["on"] = False
+                return mgr.snapshot()
+            if case == "parent_for_key" and path == "keys/off":
+                mgr.rows[0]["off"] = True
+                return mgr.snapshot()
+            if case == "stale_readback" and path == "provider/off":
+                wrote[0] = True
+                return {"providers": [_row("alpha", off=True), _row("beta", off=True, keys=(("k1", False),))]}
+            return mgr.snapshot() if (case == "stale_readback" and path == "providers" and wrote[0]) else None
+
+        with pytest.raises(ModelProviderError, match="^outcome_unknown$"):
+            MagpieAccounts(MockManagement([_row("alpha"), _row("beta", off=True, keys=(("k1", False),))], handler=mismatch_handler), policy=policy).set_enabled(**params)

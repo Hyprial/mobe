@@ -26,12 +26,57 @@ if TYPE_CHECKING:
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _FLOW_ID = _IDENTIFIER
 _GRANT_PREFIX = "mobe-grant-"
+_SUPPORTED_SWITCH_VERSIONS = frozenset({"0.1.6098"})
 _TERMINAL = frozenset({"done", "failed", "canceled"})
 _WAIT_SLICE_SECONDS = 1.0
 
 
 def _valid_id(value) -> bool:
     return isinstance(value, str) and _IDENTIFIER.fullmatch(value) is not None
+
+
+def _valid_text(value) -> bool:
+    return (
+        isinstance(value, str)
+        and 1 <= len(value) <= 512
+        and value.isprintable()
+        and bool(value.strip())
+    )
+
+
+def _supports_switches(version) -> bool:
+    return isinstance(version, str) and version in _SUPPORTED_SWITCH_VERSIONS
+
+
+def _target_result(provider: str, scope: str, enabled: bool, key_id: str | None) -> dict:
+    if scope == "key":
+        return {
+            "provider": provider,
+            "scope": "key",
+            "keyId": key_id,
+            "enabled": enabled,
+        }
+    return {"provider": provider, "scope": "provider", "enabled": enabled}
+
+
+def _find_target_enabled(
+    providers: dict,
+    raw_rows: dict,
+    provider: str,
+    scope: str,
+    key_id: str | None,
+) -> bool | None:
+    entry = providers.get(provider)
+    if entry is None:
+        return None
+    if _is_reserved(raw_rows[provider].get("name")):
+        raise ModelProviderError("managed_provider")
+    if scope == "provider":
+        return entry["enabled"]
+    for item in entry["keys"]:
+        if item["keyId"] == key_id:
+            return item["enabled"]
+    return None
 
 
 def _is_reserved(value) -> bool:
@@ -176,7 +221,9 @@ class MagpieAccounts:
     def catalog(self):
         with self._policy.guard():
             self._policy.require_readable()
-            state = self._management.request("providers")
+            session = self._management.open_session()
+            state = session.request("providers")
+            switch_supported = _supports_switches(session.version)
             providers, agents, raw_rows = self._project_rows(state)
             presets = _rows(state, "presets", nullable=True)
             ambiguous = {
@@ -202,6 +249,7 @@ class MagpieAccounts:
             capabilities = []
             for name, entry in providers.items():
                 managed = name in ambiguous or self._policy.protected(name)
+                can_switch = switch_supported and not managed
                 agent = agents.get(name)
                 agent_usable = (
                     not managed
@@ -222,12 +270,12 @@ class MagpieAccounts:
                         "provider": name,
                         "canImportKey": not managed,
                         "canAddAccount": agent_usable,
-                        "canSetEnabled": False,
+                        "canSetEnabled": can_switch,
                         "keys": [
                             {
                                 "keyId": item["keyId"],
                                 "canRemove": not managed,
-                                "canSetEnabled": False,
+                                "canSetEnabled": can_switch and _valid_text(item["keyId"]),
                             }
                             for item in entry["keys"]
                         ],
@@ -242,6 +290,67 @@ class MagpieAccounts:
                     }
                 )
             return {"choices": choices, "capabilities": capabilities}
+
+    def set_enabled(self, provider, *, scope, enabled, keyId=None):
+        if not _valid_id(provider) or type(enabled) is not bool:
+            raise ModelProviderError("invalid_target")
+        if scope == "provider":
+            if keyId is not None:
+                raise ModelProviderError("invalid_target")
+        elif scope == "key":
+            if not _valid_text(keyId):
+                raise ModelProviderError("invalid_target")
+        else:
+            raise ModelProviderError("invalid_target")
+        with self._policy.guard():
+            self._require_ordinary(provider)
+            session = self._management.open_session()
+            if not _supports_switches(session.version):
+                raise ModelProviderError("switch_unavailable")
+            before_providers, _, before_raw = self._project_rows(
+                session.request("providers")
+            )
+            current = _find_target_enabled(
+                before_providers, before_raw, provider, scope, keyId
+            )
+            if current is None:
+                raise ModelProviderError("target_not_found")
+            if current is enabled:
+                return _target_result(provider, scope, current, keyId)
+            if scope == "provider":
+                path = "provider/on" if enabled else "provider/off"
+                body = {"id": provider}
+            else:
+                path = "keys/on" if enabled else "keys/off"
+                body = (
+                    {"id": provider, "ref": keyId}
+                    if enabled
+                    else {"id": provider, "ref": keyId, "hours": 0}
+                )
+            try:
+                reply = session.request(path, body)
+            except ModelProviderError as error:
+                if error.reason == "gateway_response":
+                    raise ModelProviderError("outcome_unknown") from None
+                raise
+            try:
+                reply_providers, _, reply_raw = self._project_rows(reply)
+                observed_reply = _find_target_enabled(
+                    reply_providers, reply_raw, provider, scope, keyId
+                )
+                if observed_reply is not enabled:
+                    raise ModelProviderError("outcome_unknown")
+                after_providers, _, after_raw = self._project_rows(
+                    session.request("providers")
+                )
+                observed_after = _find_target_enabled(
+                    after_providers, after_raw, provider, scope, keyId
+                )
+            except ModelProviderError:
+                raise ModelProviderError("outcome_unknown") from None
+            if observed_after is not enabled:
+                raise ModelProviderError("outcome_unknown")
+            return _target_result(provider, scope, observed_after, keyId)
 
     def list_accounts(self, provider=None):
         rows, _ = self._catalog(provider)

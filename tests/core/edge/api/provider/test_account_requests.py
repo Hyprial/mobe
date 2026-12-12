@@ -165,7 +165,7 @@ def test_provider_catalog_spec_migration_and_examples():
     assert "user.provider.catalog" in METHOD_REGISTRY
     assert "user.provider.catalog" in MIGRATED_METHODS
     assert set(METHOD_REGISTRY.names) == MIGRATED_METHODS
-    assert "user.provider.setEnabled" not in METHOD_REGISTRY
+    assert "user.provider.setEnabled" in METHOD_REGISTRY
 
     binding = METHOD_REGISTRY.get("user.provider.catalog")
     assert binding is not None
@@ -200,9 +200,10 @@ def test_provider_catalog_spec_migration_and_examples():
         if case.result is None:
             continue
         for entry in case.result["capabilities"]:
-            assert entry["canSetEnabled"] is False
+            ordinary = entry["provider"] == "example"
+            assert entry["canSetEnabled"] is ordinary
             for key in entry["keys"]:
-                assert key["canSetEnabled"] is False
+                assert key["canSetEnabled"] is ordinary
             for account in entry["accounts"]:
                 assert account["canSetEnabled"] is False
 

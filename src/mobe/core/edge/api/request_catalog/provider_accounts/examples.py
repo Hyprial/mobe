@@ -4,6 +4,9 @@ from mobe.kernel import MethodExample, MethodExampleError, MethodExampleSet, ipc
 
 
 _REF = {"provider": "example", "keyId": "sample-key-id"}
+_TOGGLE_KEY = {**_REF, "scope": "key", "enabled": False}
+_TOGGLE_ENTRY = {"provider": "example", "scope": "provider", "enabled": False}
+_SUBSCRIPTION = {"provider": "example-sub", "kind": "subscription"}
 _OP = {"operationId": "example-flow"}
 _WAITING = {
     **_OP,
@@ -34,23 +37,19 @@ _EXAMPLES = {
                     "label": "Example API",
                     "kind": "api-key",
                 },
-                {
-                    "provider": "example-sub",
-                    "label": "Example Subscription",
-                    "kind": "subscription",
-                },
+                {**_SUBSCRIPTION, "label": "Example Subscription"},
             ],
             "capabilities": [
                 {
                     "provider": "example",
                     "canImportKey": True,
                     "canAddAccount": False,
-                    "canSetEnabled": False,
+                    "canSetEnabled": True,
                     "keys": [
                         {
                             "keyId": "sample-key-id",
                             "canRemove": True,
-                            "canSetEnabled": False,
+                            "canSetEnabled": True,
                         }
                     ],
                     "accounts": [],
@@ -80,6 +79,7 @@ _EXAMPLES = {
         {**_OP, "callbackUrl": "https://example.test/callback"},
         {**_OP, "state": "done"},
     ),
+    "setEnabled": (_TOGGLE_ENTRY, _TOGGLE_ENTRY),
 }
 
 
@@ -118,7 +118,15 @@ def examples(action, params, result):
             ),
         )
     )
-    if action in ("catalog", "login", "logout"):
+    if action == "login":
+        cases.append(
+            MethodExample(
+                "catalog-subscription", "success",
+                "Start sign-in for the subscription offered by the directory.",
+                _SUBSCRIPTION, _WAITING,
+            )
+        )
+    if action in ("catalog", "login", "logout", "setEnabled"):
         cases.append(
             MethodExample(
                 "ledger-unavailable",
@@ -132,7 +140,7 @@ def examples(action, params, result):
                 ),
             )
         )
-    if action in ("login", "logout"):
+    if action in ("login", "logout", "setEnabled"):
         cases.append(
             MethodExample(
                 "managed",
@@ -142,6 +150,58 @@ def examples(action, params, result):
                 error=MethodExampleError(
                     ipc_errors.MODEL_CONFIGURATION_CONFLICT,
                     "This entry is managed by a service grant and cannot be changed directly.",
+                ),
+            )
+        )
+    if action == "setEnabled":
+        cases.extend(
+            (
+                MethodExample(
+                    "key-disabled",
+                    "success",
+                    "Disable a single API key.",
+                    _TOGGLE_KEY,
+                    result=_TOGGLE_KEY,
+                ),
+                MethodExample(
+                    "last-key",
+                    "domain-error",
+                    "Cannot disable the last active key in use.",
+                    _TOGGLE_KEY,
+                    error=MethodExampleError(
+                        ipc_errors.MODEL_CONFIGURATION_CONFLICT,
+                        "Enable another key before disabling or removing the last key in use.",
+                    ),
+                ),
+                MethodExample(
+                    "unsupported",
+                    "domain-error",
+                    "Gateway version does not support enabled-state switches.",
+                    params,
+                    error=MethodExampleError(
+                        ipc_errors.UNSUPPORTED_CAPABILITY,
+                        "This model gateway version does not support changing enabled state.",
+                    ),
+                ),
+                MethodExample(
+                    "missing",
+                    "domain-error",
+                    "Target entry or key does not exist.",
+                    _TOGGLE_KEY,
+                    error=MethodExampleError(
+                        ipc_errors.TARGET_NOT_FOUND,
+                        "The requested entry, account, key or login does not exist.",
+                    ),
+                ),
+                MethodExample(
+                    "unknown-outcome",
+                    "domain-error",
+                    "Switch outcome could not be confirmed on re-read.",
+                    _TOGGLE_KEY,
+                    error=MethodExampleError(
+                        ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+                        "The operation outcome could not be confirmed.",
+                    ),
                 ),
             )
         )
