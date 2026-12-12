@@ -1,13 +1,16 @@
 /**
  * Decision record (ppx-v1, 2026-12-12):
- * - Pins the V1 device route contract for `provider-keys`: visible heading and device-page label rename to
- *   「模型服务商」, unqueried view when the list port is absent, and preservation of current-device and
- *   authenticated-device access restrictions.
+ * - Pins the V1 device route contract for `provider-keys`: missing `ports.providers` is a denied read so the
+ *   section stays hidden on overview and direct `provider-keys` routes fall back to the device overview.
+ * - When `ports.providers` is admitted, the section uses the renamed 「模型服务商」 label, opens for the
+ *   current device, calls the admitted list read, and preserves unavailable feedback for missing actions.
+ * - Preserves current-device and authenticated-device access restrictions without fake secrets.
  */
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { deviceModule } from '../../../src/app/routes/device';
 import type { RouteContext } from '../../../src/app/routes/types';
+import type { ProviderAccountsApi, ProviderEntry } from '../../../src/features/model';
 import { type DeviceApis, type DeviceRecord } from '../../../src/features/settings';
 import type { GuiRoute } from '../../../src/state/routes';
 import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
@@ -35,16 +38,43 @@ function deviceApis(): DeviceApis {
   };
 }
 
-function mount(route: DeviceRoute, overrides: Partial<Record<'authenticated' | 'ports', unknown>> = {}) {
+function providerApis(entries: readonly ProviderEntry[] = [
+  {
+    provider: 'alpha-provider',
+    enabled: true,
+    accounts: [{ accountId: 'acct-1', enabled: true }],
+    keys: [{ keyId: 'key-1', enabled: true }],
+  },
+]): ProviderAccountsApi & { readonly list: ReturnType<typeof vi.fn> } {
+  return {
+    list: vi.fn(async () => entries),
+  };
+}
+
+function mount(
+  route: DeviceRoute,
+  overrides: {
+    readonly authenticated?: boolean;
+    readonly ports?: {
+      readonly device: DeviceApis;
+      readonly providers: ProviderAccountsApi | undefined;
+      readonly platforms: Record<string, never>;
+      readonly profile: Record<string, never>;
+      readonly avatar: Record<string, never>;
+    } | undefined;
+  } = {},
+) {
   const navigate = vi.fn();
+  const hasPortsOverride = Object.prototype.hasOwnProperty.call(overrides, 'ports');
   const ctx = {
     shell: { navigate, openPanel: vi.fn(), openPopover: vi.fn(), closePopover: vi.fn() },
     capabilities: {},
-    ports: { device: deviceApis(), providers: undefined, platforms: {}, profile: {}, avatar: {} },
+    ports: hasPortsOverride
+      ? overrides.ports
+      : { device: deviceApis(), providers: undefined, platforms: {}, profile: {}, avatar: {} },
     canCall: () => false,
-    authenticated: true,
+    authenticated: overrides.authenticated ?? true,
     route,
-    ...overrides,
   } as unknown as RouteContext & { readonly route: DeviceRoute };
   const page = deviceModule.pages.device;
   if (!page) throw new Error('device page not registered');
@@ -53,33 +83,67 @@ function mount(route: DeviceRoute, overrides: Partial<Record<'authenticated' | '
 }
 
 describe('device provider-keys V1 route', () => {
-  it('renames the visible provider section label to 模型服务商', async () => {
-    mount({ page: 'device' });
+  it('hides the provider section on overview and falls back on direct denied routes when ports.providers is absent', async () => {
+    const overview = mount({ page: 'device' });
+    expect(await screen.findByRole('heading', { level: 1, name: 'desk' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '模型服务商' })).toBeNull();
+    overview.unmount();
+
+    const direct = mount({ page: 'device', section: 'provider-keys' });
+    expect(await screen.findByRole('heading', { level: 1, name: 'desk' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: '模型服务商' })).toBeNull();
+    expect(screen.queryByText('尚未读取模型服务商列表')).toBeNull();
+    expect(screen.queryByRole('button', { name: '模型服务商' })).toBeNull();
+    direct.unmount();
+
+    mount({ page: 'device', deviceId: 'dev-a', section: 'provider-keys' });
+    expect(await screen.findByRole('heading', { level: 1, name: 'desk' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: '模型服务商' })).toBeNull();
+  });
+
+  it('renames the visible provider section label to 模型服务商 when ports.providers is admitted', async () => {
+    const providers = providerApis();
+    mount({ page: 'device' }, {
+      ports: { device: deviceApis(), providers, platforms: {}, profile: {}, avatar: {} },
+    });
     expect(await screen.findByRole('button', { name: '模型服务商' })).toBeInTheDocument();
     expect(screen.queryByText('模型服务商 Key')).toBeNull();
   });
 
-  it('opens the provider page with visible unqueried state when the list port is absent', async () => {
-    mount({ page: 'device', section: 'provider-keys' });
+  it('opens the admitted provider page, calls list, and preserves unavailable feedback for missing actions', async () => {
+    const providers = providerApis();
+    mount({ page: 'device', section: 'provider-keys' }, {
+      ports: { device: deviceApis(), providers, platforms: {}, profile: {}, avatar: {} },
+    });
     expect(await screen.findByRole('heading', { level: 1, name: '模型服务商' })).toBeInTheDocument();
-    expect(screen.getByText('尚未读取模型服务商列表')).toBeInTheDocument();
-    expect(screen.queryByRole('listitem')).toBeNull();
+    expect(await screen.findByRole('button', { name: /alpha-provider/ })).toBeInTheDocument();
+    expect(providers.list).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
-    expectUnavailableToast('读取模型服务商列表暂不可用。');
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    expectUnavailableToast('添加模型服务商暂不可用。');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByLabelText('Key')).toBeNull();
+    expect(providers.list).toHaveBeenCalledTimes(1);
   });
 
-  it('opens the provider page for this device when addressed by its own deviceId', async () => {
-    mount({ page: 'device', deviceId: 'dev-a', section: 'provider-keys' });
+  it('opens the admitted provider page for this device when addressed by its own deviceId', async () => {
+    const providers = providerApis();
+    mount({ page: 'device', deviceId: 'dev-a', section: 'provider-keys' }, {
+      ports: { device: deviceApis(), providers, platforms: {}, profile: {}, avatar: {} },
+    });
     expect(await screen.findByRole('heading', { level: 1, name: '模型服务商' })).toBeInTheDocument();
-    expect(screen.getByText('尚未读取模型服务商列表')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /alpha-provider/ })).toBeInTheDocument();
+    expect(providers.list).toHaveBeenCalledTimes(1);
   });
 
-  it('preserves current-device restriction for remote devices and shows renamed 模型服务商 label', async () => {
-    mount({ page: 'device', deviceId: 'dev-b', section: 'provider-keys' });
+  it('preserves current-device restriction for remote devices even when ports.providers is admitted', async () => {
+    const providers = providerApis();
+    mount({ page: 'device', deviceId: 'dev-b', section: 'provider-keys' }, {
+      ports: { device: deviceApis(), providers, platforms: {}, profile: {}, avatar: {} },
+    });
     expect(await screen.findByRole('heading', { level: 1, name: 'laptop' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 1, name: '模型服务商' })).toBeNull();
-    expect(screen.queryByText('尚未读取模型服务商列表')).toBeNull();
+    expect(providers.list).not.toHaveBeenCalled();
     expect(screen.getByText('模型服务商')).toBeInTheDocument();
     expect(screen.queryByText('模型服务商 Key')).toBeNull();
   });

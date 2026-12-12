@@ -3,7 +3,8 @@
  * - Shared provider screen built over the existing six daemon methods, keeping existing compatibility labels
  *   while adding search, state filtering, a folded disabled section, separated account/key groups, safe label
  *   masking, accessible switches and action menus, an Add choice sheet handing off to AddProviderDialog,
- *   visible stale-read retention on refresh failure, and an unqueried state when the list port is absent.
+ *   and visible stale-read retention on refresh failure. The route gates entry on `ports.providers`
+ *   (a missing list port is a denied read).
  * - Missing capabilities stay visible and keyboard reachable on the authorized page and report via
  *   useNotifyUnavailable without sending refused requests, collecting secrets or inventing synthetic rows.
  * - Denied access (forbidden) immediately clears any prior directory snapshot.
@@ -31,82 +32,16 @@ import { ProviderDirectoryRow } from './provider-screen/ProviderDirectoryRow';
 import { filterProviders, maskCredentialLabel, type ProviderFilter } from './provider-screen/provider-mask';
 import './model-providers.css';
 
-export type ProviderKeysViewProps =
-  | {
-      readonly model: ProviderKeysViewModel;
-      readonly actions: ProviderKeysActions;
-      readonly listAvailable?: true;
-    }
-  | {
-      readonly listAvailable: false;
-      readonly model?: undefined;
-      readonly actions?: undefined;
-    };
+export interface ProviderKeysViewProps {
+  readonly model: ProviderKeysViewModel;
+  readonly actions: ProviderKeysActions;
+}
 
 const FILTER_OPTIONS: readonly { readonly id: ProviderFilter; readonly label: string }[] = [
   { id: 'all', label: '全部' },
   { id: 'enabled', label: '已启用' },
   { id: 'disabled', label: '已停用' },
 ];
-
-function UnqueriedProviderView() {
-  const notifyUnavailable = useNotifyUnavailable();
-  const [choiceOpen, setChoiceOpen] = useState(false);
-  const [choiceQuery, setChoiceQuery] = useState('');
-
-  const handleUnavailable = useCallback((subject: string, source: string) => {
-    notifyUnavailable(subject, { source });
-  }, [notifyUnavailable]);
-
-  return (
-    <section className="model-providers" data-state="unqueried">
-      <div className="model-providers__toolbar">
-        <div className="model-providers__actions">
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => handleUnavailable('添加模型服务商', 'user.provider.login')}
-          >
-            添加
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setChoiceOpen(true)}
-          >
-            选择服务商
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => handleUnavailable('读取模型服务商列表', 'user.provider.list')}
-          >
-            刷新
-          </Button>
-        </div>
-      </div>
-      <EmptyState
-        title="尚未读取模型服务商列表"
-        description="当前没有模型服务商列表数据。可点击「刷新」再次尝试，或按需选择添加方式。"
-      />
-      <ProviderAddChoiceDialog
-        open={choiceOpen}
-        query={choiceQuery}
-        canLogin={false}
-        canImportKey={false}
-        onChangeQuery={setChoiceQuery}
-        onChoose={() => handleUnavailable('添加模型服务商', 'user.provider.login')}
-        onUnavailable={handleUnavailable}
-        onClose={() => setChoiceOpen(false)}
-      />
-    </section>
-  );
-}
-
-interface ConnectedViewProps {
-  readonly model: ProviderKeysViewModel;
-  readonly actions: ProviderKeysActions;
-}
 
 function removeDisplayLabel(
   providers: readonly ProviderRowModel[],
@@ -119,7 +54,7 @@ function removeDisplayLabel(
   return maskCredentialLabel(credential.id, credential.kind, index >= 0 ? index : 0).label;
 }
 
-function ConnectedProviderView({ model, actions }: ConnectedViewProps) {
+export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
   const notifyUnavailable = useNotifyUnavailable();
   const searchId = useId();
   const disabledFoldId = useId();
@@ -382,11 +317,4 @@ function ConnectedProviderView({ model, actions }: ConnectedViewProps) {
       ) : null}
     </section>
   );
-}
-
-export function ProviderKeysView(props: ProviderKeysViewProps) {
-  if (props.listAvailable === false) {
-    return <UnqueriedProviderView />;
-  }
-  return <ConnectedProviderView model={props.model} actions={props.actions} />;
 }

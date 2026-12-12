@@ -4,7 +4,7 @@
  * - Covers search, state filtering, disabled fold, separate account/key groups, safe masking of identifying
  *   labels, parent-disabled vs individually-off status, accessible switches and catalog actions routing to
  *   useNotifyUnavailable with zero extra requests, labeled action menus, Add choice UI handing off to the
- *   existing AddProviderDialog via actions.onOpenAdd, unqueried state when no list port exists, and stale
+ *   existing AddProviderDialog via actions.onOpenAdd, missing write actions on the admitted page, and stale
  *   read retention on refresh failure while clearing on forbidden.
  */
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -255,27 +255,30 @@ describe('V1 add choice UI, missing ports and stale reads', () => {
     expect(within(reopened).getByRole('searchbox', { name: '搜索服务商' })).toHaveValue('custom-gw');
   });
 
-  it('renders visible unqueried state when list port is absent, with no synthetic rows and unavailable notices on action', async () => {
-    renderWithNotifications(<ProviderKeysView listAvailable={false} />);
-    expect(screen.getByText('尚未读取模型服务商列表')).toBeInTheDocument();
-    expect(screen.queryByRole('listitem')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
-    expectUnavailableToast('读取模型服务商列表暂不可用。');
-    dismissToasts();
-
-    fireEvent.click(screen.getByRole('button', { name: '添加' }));
-    expectUnavailableToast('添加模型服务商暂不可用。');
-    expect(screen.queryByRole('dialog')).toBeNull();
-    dismissToasts();
+  it('keeps add-choice actions reachable with unavailable notices on an admitted read-only page without collecting secrets', async () => {
+    const { importKey: _i, beginLogin: _b, removeCredential: _r, ...readOnly } = makeApi([activeAlpha]);
+    renderWithNotifications(<Page api={readOnly} />);
+    await screen.findByRole('button', { name: /alpha-provider/ });
 
     fireEvent.click(screen.getByRole('button', { name: '选择服务商' }));
     const choice = await screen.findByRole('dialog', { name: '选择模型服务商' });
+
+    fireEvent.click(within(choice).getByRole('button', { name: '读取预设目录' }));
+    expectUnavailableToast('读取预设服务商目录暂不可用。');
+    dismissToasts();
+
+    const subSection = within(choice).getByRole('region', { name: '订阅账号' });
+    fireEvent.click(within(subSection).getByRole('button', { name: /手动输入服务商名/ }));
+    expectUnavailableToast('订阅账号登录暂不可用。');
+    expect(screen.queryByRole('dialog', { name: '添加 provider' })).toBeNull();
+    dismissToasts();
+
     const keySection = within(choice).getByRole('region', { name: 'API Key' });
     fireEvent.click(within(keySection).getByRole('button', { name: /手动输入服务商名/ }));
     expectUnavailableToast('添加 Key暂不可用。');
     expect(screen.queryByRole('dialog', { name: '添加 provider' })).toBeNull();
     expect(screen.queryByLabelText('Key')).toBeNull();
+    expect(readOnly.list).toHaveBeenCalledTimes(1);
   });
 
   it('keeps missing write actions reachable with unavailable notices without collecting secrets or bypassing remove restriction', async () => {
