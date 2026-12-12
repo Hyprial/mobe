@@ -17,16 +17,13 @@
     <p id="guidance" hidden>See the private bootstrap.log and launcher.log in the app log directory. Reopen mobe to retry.</p>
   </main>
   <script>
-    const params = new URLSearchParams(location.hash.slice(1));
-    const code = params.get('error');
-    const stage = location.hash.slice(1);
     const stages = {
       installing: 'Installing mobe…',
       initializing: 'Initializing the mobe service…',
       starting: 'Starting GUI…'
     };
     const errors = {
-      RETRY_INSTALL: 'The first install needs the download channel, uv bootstrap, Python, and PyPI dependencies. Installation did not complete.',
+      RETRY_INSTALL: 'The offline installation failed. Reopen mobe to retry. If the problem continues, replace the app from a fresh DMG and try again.',
       RETRY_INIT: 'The mobe service could not be initialized. The existing installation was kept.',
       BOOTSTRAP_REPAIR: 'The mobe install receipt or its interpreter needs repair before the app can continue.',
       BOOTSTRAP_LOCK: 'Another mobe bootstrap attempt could not be joined safely.',
@@ -39,13 +36,19 @@
       GUI_SESSION_ENDED: 'The mobe GUI session ended.',
       GUI_SESSION_FAILED: 'The mobe GUI session failed.'
     };
-    if (code) {
-      document.getElementById('status').textContent = 'mobe could not start.';
-      document.getElementById('error').textContent = `${code}: ${errors[code] || 'The app could not complete startup.'}`;
-      document.getElementById('guidance').hidden = false;
-    } else {
-      document.getElementById('status').textContent = stages[stage] || stages.starting;
+    function renderStatus() {
+      const stage = location.hash.slice(1);
+      const code = new URLSearchParams(stage).get('error');
+      document.getElementById('status').textContent = code
+        ? 'mobe could not start.'
+        : stages[stage] || stages.starting;
+      document.getElementById('error').textContent = code
+        ? `${code}: ${errors[code] || 'The app could not complete startup.'}`
+        : '';
+      document.getElementById('guidance').hidden = !code;
     }
+    window.addEventListener('hashchange', renderStatus);
+    renderStatus();
   </script>
 </body>
 </html>

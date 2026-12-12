@@ -31,13 +31,16 @@ from tests.tooling.release.shell.support import PACKAGING, load
 
 sign_bundle = load("sign_bundle")
 RUNNER = '''
-import hashlib, importlib.util, sys
+import hashlib, importlib.util, os, sys
+from pathlib import Path
 spec = importlib.util.spec_from_file_location("sign_bundle_under_test", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
 module.APPLE_ROOT_SHA256 = hashlib.sha256(b"fake apple root certificate").hexdigest()
 module.NOTARY_POLL_SECONDS = 0.2
+if hasattr(module, "seed_module") and "FAKE_REPO_INVENTORY" in os.environ:
+    module.seed_module.REPO_INVENTORY_PATH = Path(os.environ["FAKE_REPO_INVENTORY"])
 raise SystemExit(module.main(sys.argv[2:]))
 '''
 
