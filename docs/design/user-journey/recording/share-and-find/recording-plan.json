@@ -1,0 +1,98 @@
+{
+  "id": "ShareAndFind",
+  "title": "分享原帖后从点赞和收藏找回",
+  "fps": 25,
+  "width": 1920,
+  "height": 1080,
+  "duration_s": 54,
+  "focus_mode": "none",
+  "prototype_sha256": "f4bd226416beb5734f5dc80e48d9afb0ba1f27ef2b6cfcd306234417928b4702",
+  "scenes": [
+    {
+      "id": "share-01",
+      "from_s": 0,
+      "to_s": 3,
+      "actor": "Alice",
+      "title": "Alice 的已发布原帖"
+    },
+    {
+      "id": "share-02",
+      "from_s": 3,
+      "to_s": 11,
+      "actor": "Alice",
+      "title": "第 2 个按钮分享完整原帖链接"
+    },
+    {
+      "id": "share-03",
+      "from_s": 11,
+      "to_s": 17,
+      "actor": "小周",
+      "title": "小周按真实链接打开同帖"
+    },
+    {
+      "id": "share-04",
+      "from_s": 17,
+      "to_s": 26,
+      "actor": "小周",
+      "title": "点赞并收藏"
+    },
+    {
+      "id": "share-05",
+      "from_s": 26,
+      "to_s": 32,
+      "actor": "小周",
+      "title": "刷新后关系保留"
+    },
+    {
+      "id": "share-06",
+      "from_s": 32,
+      "to_s": 42,
+      "actor": "小周",
+      "title": "从我赞过的找回原帖全文"
+    },
+    {
+      "id": "share-07",
+      "from_s": 42,
+      "to_s": 54,
+      "actor": "小周",
+      "title": "从我的收藏找回同一原帖全文"
+    }
+  ],
+  "captions": [
+    {
+      "from_s": 0,
+      "to_s": 3,
+      "text": "Alice 把这篇动态\n分享给小周。"
+    },
+    {
+      "from_s": 8,
+      "to_s": 14.5,
+      "text": "小周打开收到的\n原帖链接。"
+    },
+    {
+      "from_s": 17,
+      "to_s": 24,
+      "text": "小周点赞，\n并收藏这篇动态。"
+    },
+    {
+      "from_s": 26,
+      "to_s": 31,
+      "text": "刷新后，\n点赞和收藏仍保留。"
+    },
+    {
+      "from_s": 33,
+      "to_s": 40,
+      "text": "从“我赞过的”\n找回这篇动态。"
+    },
+    {
+      "from_s": 43,
+      "to_s": 51,
+      "text": "“我的收藏”里，\n仍是同一篇动态。"
+    }
+  ],
+  "handoff": "只在 Alice→小周处切换实际浏览器页。字幕提前说明视角变化，小周先停在原型走查群，再按链接导航。其余保持同一页连续操作。",
+  "limits": [
+    "筛选结果正文点击定位原帖；显式查看对话仍回来源群。",
+    "本机同浏览器的两个演示账号，不接真人或飞书。"
+  ]
+}

@@ -1,0 +1,2325 @@
+[
+  {
+    "id": "Alice",
+    "title": "Alice · 群聊与动态：提及与小结",
+    "asset": "alice.webm",
+    "fps": 25,
+    "width": 1920,
+    "height": 1080,
+    "durationInFrames": 2100,
+    "captions": [
+      {
+        "from": 0,
+        "to": 75,
+        "text": "Alice 想请助手\n比较架构和成本。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 888,
+        "to": 975,
+        "text": "讨论有了结论，\nAlice 请 Research 总结。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 28,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 25,
+        "fontDescent": 4,
+        "baselines": [
+          860,
+          905
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 1125,
+        "to": 1225,
+        "text": "从成功提示\n打开这条动态。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 1250,
+        "to": 1325,
+        "text": "Alice 接着这张\n小结提问。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 1725,
+        "to": 1850,
+        "text": "回到原群，\n找到同一条评论。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      }
+    ],
+    "scenes": [
+      {
+        "id": "alice-01",
+        "from": 0,
+        "to": 60,
+        "title": "展示空白设计评审群与本轮动机"
+      },
+      {
+        "id": "alice-02",
+        "from": 60,
+        "to": 151,
+        "title": "真实输入 @，展示人和 Agent 候选，再选择 Research"
+      },
+      {
+        "id": "alice-03",
+        "from": 151,
+        "to": 359,
+        "title": "输入提问正文，再输入 @ 并选择 Code，完成首问"
+      },
+      {
+        "id": "alice-04",
+        "from": 359,
+        "to": 501,
+        "title": "发送带样式的提及，展示 Alice 首问"
+      },
+      {
+        "id": "alice-05",
+        "from": 501,
+        "to": 651,
+        "title": "Research 建议逐条抵达并停留阅读"
+      },
+      {
+        "id": "alice-06",
+        "from": 651,
+        "to": 801,
+        "title": "Code 工期抵达并停留阅读"
+      },
+      {
+        "id": "alice-07",
+        "from": 801,
+        "to": 888,
+        "title": "小周安排抵达并停留阅读"
+      },
+      {
+        "id": "alice-08",
+        "from": 888,
+        "to": 951,
+        "title": "Alice 点击总结新消息，呈现生成状态"
+      },
+      {
+        "id": "alice-09",
+        "from": 951,
+        "to": 1084,
+        "title": "Research 发出简短三条小结，先静置阅读"
+      },
+      {
+        "id": "alice-10",
+        "from": 1084,
+        "to": 1134,
+        "title": "从卡发布，拍到成功提示中的立即查看"
+      },
+      {
+        "id": "alice-11",
+        "from": 1134,
+        "to": 1259,
+        "title": "点击立即查看直达准确原帖"
+      },
+      {
+        "id": "alice-12",
+        "from": 1259,
+        "to": 1509,
+        "title": "普通评论展开，输入处不重复引用；真实输入原话"
+      },
+      {
+        "id": "alice-13",
+        "from": 1509,
+        "to": 1734,
+        "title": "提交后帖下保留同一评论"
+      },
+      {
+        "id": "alice-14",
+        "from": 1734,
+        "to": 1900,
+        "title": "回群查看同一评论引用原小结，定位原卡"
+      },
+      {
+        "id": "alice-15",
+        "from": 1900,
+        "to": 2100,
+        "title": "保留群内引用与原话的可读画面"
+      }
+    ],
+    "source": {
+      "approvedMovie": "mobe-Alice-群聊与动态-提及与小结.mp4",
+      "approvedMovieSha256": "35c7d0952fbc5f4a53727134b71b33f02e0a9ada436123dca8cadc53a256eb9a",
+      "capture": "capture-1796711694711",
+      "pipeline": "original browser PNG frames → fps=25 → tpad clone 1s → trim 84s → VP9; no caption overlay"
+    },
+    "styleNotes": [
+      "手工换行，不自动折行。因果字幕为28像素，其余为30像素。",
+      "原字幕字体为Source Han Sans CN Regular；字体文件未包含在本3个文件中。",
+      "textX/textY是原Pillow左上升部锚点；baselines给出实际文字基线。底板原栅格含右/下端点。"
+    ],
+    "assetSha256": "15e7f69c808c7c7b28c29b003fac334631f94d0f89df1e53417502b2ac22eadb"
+  },
+  {
+    "id": "Zhou",
+    "title": "小周 · 发现新动态",
+    "asset": "zhou.webm",
+    "fps": 25,
+    "width": 1920,
+    "height": 1080,
+    "durationInFrames": 750,
+    "captions": [
+      {
+        "from": 0,
+        "to": 126,
+        "text": "小周在另一个群，\n系统通知为 2。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 150,
+        "to": 276,
+        "text": "新进展出现\n在动态入口。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 300,
+        "to": 426,
+        "text": "作者旁标出未读；\n读到正文后消点。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 450,
+        "to": 576,
+        "text": "该帖已读，\n作者旁的小点消失。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 600,
+        "to": 726,
+        "text": "新进展已读，\n系统通知仍为 2。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      }
+    ],
+    "scenes": [
+      {
+        "id": "zhou-01",
+        "from": 0,
+        "to": 150,
+        "title": "小周停在另一个群（原型走查群），系统铃铛为 2"
+      },
+      {
+        "id": "zhou-02",
+        "from": 150,
+        "to": 300,
+        "title": "另一 Alice 标签真实发布；小周入口出现小点"
+      },
+      {
+        "id": "zhou-03",
+        "from": 300,
+        "to": 450,
+        "title": "小周点击动态；实时捕获作者旁小点及约 1.2 秒后的消点"
+      },
+      {
+        "id": "zhou-04",
+        "from": 450,
+        "to": 600,
+        "title": "停留目标帖正文；展示阅读后无小点状态"
+      },
+      {
+        "id": "zhou-05",
+        "from": 600,
+        "to": 750,
+        "title": "只此一条未读时入口小点消失；铃铛仍 2"
+      }
+    ],
+    "source": {
+      "approvedMovie": "mobe-小周-发现新动态.mp4",
+      "approvedMovieSha256": "5776db8cf1a06da551bed0d608c0054f5c437888d4a1bf2c75f3a3fcaef0dad2",
+      "capture": "zhou-1796707531027",
+      "pipeline": "original browser PNG frames → fps=25 → clone final captured UI frame through recorded 30s endpoint → trim 30s → VP9; clock revision retained; no caption overlay",
+      "tailPolicy": "Last original PNG was captured at 26.52933s; original capture ended at 30.00275s. Repeat the same UI frame to frame 749, matching the approved clock-revised film."
+    },
+    "styleNotes": [
+      "保留clock修订后的实际字幕区间。旧成片使用闭区间叠字，因此每条末帧多1帧；to已转换为不含。",
+      "手工换行，全部为30像素；字体及底板样式与Alice版相同。"
+    ],
+    "assetSha256": "240a822915b26d30cdc386370589bdadce1102a030db0240da61e06436515445"
+  },
+  {
+    "id": "ShareAndFind",
+    "title": "从飞书演示消息打开原帖，再从赞藏找回",
+    "asset": "share.webm",
+    "fps": 25,
+    "width": 1920,
+    "height": 1080,
+    "durationInFrames": 1650,
+    "captions": [
+      {
+        "from": 11,
+        "to": 111,
+        "text": "Alice 要把这篇动态\n发给小周。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 243,
+        "to": 368,
+        "text": "在演示私聊里，\n粘贴原帖链接。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 461,
+        "to": 574,
+        "text": "小周收到 Alice\n分享的原帖。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 594,
+        "to": 719,
+        "text": "点击消息里的链接，\n打开同一篇动态。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 842,
+        "to": 962,
+        "text": "点赞并收藏，\n方便以后找回。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 962,
+        "to": 1087,
+        "text": "刷新后，\n点赞和收藏仍保留。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 1218,
+        "to": 1393,
+        "text": "从“我赞过的”\n打开原帖。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 1493,
+        "to": 1650,
+        "text": "从“我的收藏”\n打开同一篇动态。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      }
+    ],
+    "scenes": [
+      {
+        "id": "share-01",
+        "from": 0,
+        "to": 200,
+        "title": "从原帖第2分享真实复制链接",
+        "actor": "Alice"
+      },
+      {
+        "id": "share-02",
+        "from": 200,
+        "to": 450,
+        "title": "粘贴到飞书演示私聊并发送",
+        "actor": "Alice"
+      },
+      {
+        "id": "share-03",
+        "from": 450,
+        "to": 575,
+        "title": "演示私聊收到Alice的原帖链接",
+        "actor": "小周"
+      },
+      {
+        "id": "share-04",
+        "from": 575,
+        "to": 725,
+        "title": "点击消息anchor打开同一原帖",
+        "actor": "小周"
+      },
+      {
+        "id": "share-05",
+        "from": 725,
+        "to": 950,
+        "title": "点赞并收藏",
+        "actor": "小周"
+      },
+      {
+        "id": "share-06",
+        "from": 950,
+        "to": 1100,
+        "title": "刷新后关系保留",
+        "actor": "小周"
+      },
+      {
+        "id": "share-07",
+        "from": 1100,
+        "to": 1375,
+        "title": "我赞过的结果打开原帖",
+        "actor": "小周"
+      },
+      {
+        "id": "share-08",
+        "from": 1375,
+        "to": 1650,
+        "title": "我的收藏结果打开同一原帖",
+        "actor": "小周"
+      }
+    ],
+    "steps": [
+      {
+        "event": "recording.start",
+        "actor": "Alice",
+        "t": 0.04088401794433594,
+        "selector": "article[data-post-id=\"p1796784714843\"]",
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 163.390625
+        },
+        "position": {
+          "x": 1110,
+          "y": 144.6953125
+        },
+        "post_id": "p1796784714843",
+        "frame": 2
+      },
+      {
+        "event": "post.share_link",
+        "actor": "Alice",
+        "t": 3.288383960723877,
+        "selector": "article[data-post-id=\"p1796784714843\"] button[aria-label=\"分享\"]",
+        "box": {
+          "x": 843.234375,
+          "y": 165.390625,
+          "width": 70,
+          "height": 36
+        },
+        "position": {
+          "x": 878.234375,
+          "y": 183.390625
+        },
+        "end_t": 3.3265841007232666,
+        "frame": 83
+      },
+      {
+        "event": "clipboard.copy.success",
+        "actor": "Alice",
+        "t": 3.354583978652954,
+        "selector": null,
+        "box": {
+          "x": 918.4765625,
+          "y": 951.609375,
+          "width": 83.046875,
+          "height": 17
+        },
+        "position": {
+          "x": 960,
+          "y": 960.109375
+        },
+        "post_id": "p1796784714843",
+        "clipboard_sha256": "208798856c780924cacc267679da09dc15fda790b3f95c161a92b3f5f50e7bab",
+        "clipboard_length": 1110,
+        "method": "native browser clipboard.readText; no replacement",
+        "frame": 84
+      },
+      {
+        "event": "surface.open_demo_chat",
+        "actor": "Alice",
+        "t": 8.026884078979492,
+        "selector": null,
+        "box": null,
+        "position": null,
+        "role": "Alice",
+        "surface": "飞书 · 演示会话",
+        "frame": 201
+      },
+      {
+        "event": "chat.composer.focus",
+        "actor": "Alice",
+        "t": 9.303583860397339,
+        "selector": "#composer",
+        "box": {
+          "x": 340,
+          "y": 886.40625,
+          "width": 1180,
+          "height": 110
+        },
+        "position": {
+          "x": 930,
+          "y": 941.40625
+        },
+        "end_t": 9.34148383140564,
+        "frame": 233
+      },
+      {
+        "event": "chat.paste.visible",
+        "actor": "Alice",
+        "t": 9.347983837127686,
+        "selector": "#composer",
+        "box": {
+          "x": 340,
+          "y": 886.40625,
+          "width": 1180,
+          "height": 110
+        },
+        "position": {
+          "x": 930,
+          "y": 941.40625
+        },
+        "post_id": "p1796784714843",
+        "clipboard_sha256": "208798856c780924cacc267679da09dc15fda790b3f95c161a92b3f5f50e7bab",
+        "isTrusted": true,
+        "frame": 234
+      },
+      {
+        "event": "chat.message.send",
+        "actor": "Alice",
+        "t": 13.269883871078491,
+        "selector": "#send",
+        "box": {
+          "x": 1432,
+          "y": 1008.40625,
+          "width": 88,
+          "height": 43.59375
+        },
+        "position": {
+          "x": 1476,
+          "y": 1030.203125
+        },
+        "end_t": 13.307283639907837,
+        "frame": 332
+      },
+      {
+        "event": "chat.message.sent",
+        "actor": "Alice",
+        "t": 13.318483829498291,
+        "selector": ".message[data-message-id=\"chat-c5b92734-e616-475f-b782-9c949bda1f3c\"]",
+        "box": {
+          "x": 348,
+          "y": 236.796875,
+          "width": 1164,
+          "height": 191.171875
+        },
+        "position": {
+          "x": 930,
+          "y": 332.3828125
+        },
+        "post_id": "p1796784714843",
+        "message_id": "chat-c5b92734-e616-475f-b782-9c949bda1f3c",
+        "frame": 333
+      },
+      {
+        "event": "chat.message.received",
+        "actor": "小周",
+        "t": 18.05398392677307,
+        "selector": ".message[data-message-id=\"chat-c5b92734-e616-475f-b782-9c949bda1f3c\"]",
+        "box": {
+          "x": 348,
+          "y": 236.796875,
+          "width": 1164,
+          "height": 191.171875
+        },
+        "position": {
+          "x": 930,
+          "y": 332.3828125
+        },
+        "post_id": "p1796784714843",
+        "message_id": "chat-c5b92734-e616-475f-b782-9c949bda1f3c",
+        "from": "Alice",
+        "to": "小周",
+        "frame": 452
+      },
+      {
+        "event": "chat.original_link.click",
+        "actor": "小周",
+        "t": 23.290183782577515,
+        "selector": "a.link-card[data-post-id=\"p1796784714843\"]",
+        "box": {
+          "x": 427,
+          "y": 286.1875,
+          "width": 601.96875,
+          "height": 96.59375
+        },
+        "position": {
+          "x": 727.984375,
+          "y": 334.484375
+        },
+        "end_t": 23.345183849334717,
+        "frame": 583
+      },
+      {
+        "event": "share.original.visible",
+        "actor": "小周",
+        "t": 23.39428400993347,
+        "selector": "article[data-post-id=\"p1796784714843\"]",
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 163.390625
+        },
+        "position": {
+          "x": 1110,
+          "y": 144.6953125
+        },
+        "post_id": "p1796784714843",
+        "viewer": "zhou",
+        "org": "Acme",
+        "link_click_trusted": true,
+        "frame": 585
+      },
+      {
+        "event": "post.like",
+        "actor": "小周",
+        "t": 29.286083698272705,
+        "selector": "article[data-post-id=\"p1796784714843\"] button[aria-label=\"喜欢\"]",
+        "box": {
+          "x": 915.234375,
+          "y": 165.390625,
+          "width": 51.234375,
+          "height": 36
+        },
+        "position": {
+          "x": 940.8515625,
+          "y": 183.390625
+        },
+        "end_t": 29.32318377494812,
+        "frame": 733
+      },
+      {
+        "event": "post.save",
+        "actor": "小周",
+        "t": 33.2846839427948,
+        "selector": "article[data-post-id=\"p1796784714843\"] button[aria-label=\"收藏\"]",
+        "box": {
+          "x": 968.46875,
+          "y": 165.390625,
+          "width": 44,
+          "height": 36
+        },
+        "position": {
+          "x": 990.46875,
+          "y": 183.390625
+        },
+        "end_t": 33.322383880615234,
+        "frame": 833
+      },
+      {
+        "event": "browser.reload",
+        "actor": "小周",
+        "t": 38.02808380126953,
+        "selector": null,
+        "box": null,
+        "position": null,
+        "method": "browser reload",
+        "frame": 951
+      },
+      {
+        "event": "personal.relations.restored",
+        "actor": "小周",
+        "t": 38.11138391494751,
+        "selector": "article[data-post-id=\"p1796784714843\"]",
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 163.390625
+        },
+        "position": {
+          "x": 1110,
+          "y": 144.6953125
+        },
+        "post_id": "p1796784714843",
+        "liked": true,
+        "saved": true,
+        "frame": 953
+      },
+      {
+        "event": "feed.filter.open",
+        "actor": "小周",
+        "t": 44.283583641052246,
+        "selector": "summary[aria-label=\"筛选\"]",
+        "box": {
+          "x": 1400.03125,
+          "y": 12,
+          "width": 69.96875,
+          "height": 40
+        },
+        "position": {
+          "x": 1435.015625,
+          "y": 32
+        },
+        "end_t": 44.319883823394775,
+        "frame": 1108
+      },
+      {
+        "event": "feed.filter.select",
+        "actor": "小周",
+        "t": 46.30038380622864,
+        "selector": "button:has-text(\"我赞过的\")",
+        "box": {
+          "x": 1326,
+          "y": 106,
+          "width": 138,
+          "height": 44
+        },
+        "position": {
+          "x": 1395,
+          "y": 128
+        },
+        "end_t": 46.337583780288696,
+        "frame": 1158
+      },
+      {
+        "event": "feed.filter.result",
+        "actor": "小周",
+        "t": 46.33838391304016,
+        "selector": "article[data-post-id=\"p1796784714843\"]",
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 163.390625
+        },
+        "position": {
+          "x": 1110,
+          "y": 144.6953125
+        },
+        "filter": "我赞过的",
+        "post_id": "p1796784714843",
+        "frame": 1159
+      },
+      {
+        "event": "feed.result.open",
+        "actor": "小周",
+        "t": 48.28288388252258,
+        "selector": "article[data-post-id=\"p1796784714843\"] p",
+        "box": {
+          "x": 800,
+          "y": 109.390625,
+          "width": 670,
+          "height": 48
+        },
+        "position": {
+          "x": 1135,
+          "y": 133.390625
+        },
+        "end_t": 48.3213837146759,
+        "frame": 1208
+      },
+      {
+        "event": "feed.original.opened",
+        "actor": "小周",
+        "t": 48.33308386802673,
+        "selector": "article[data-post-id=\"p1796784714843\"]",
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 163.390625
+        },
+        "position": {
+          "x": 1110,
+          "y": 144.6953125
+        },
+        "filter": "我赞过的",
+        "post_id": "p1796784714843",
+        "frame": 1209
+      },
+      {
+        "event": "feed.filter.open",
+        "actor": "小周",
+        "t": 55.282984018325806,
+        "selector": "summary[aria-label=\"筛选\"]",
+        "box": {
+          "x": 1400.03125,
+          "y": 12,
+          "width": 69.96875,
+          "height": 40
+        },
+        "position": {
+          "x": 1435.015625,
+          "y": 32
+        },
+        "end_t": 55.3193838596344,
+        "frame": 1383
+      },
+      {
+        "event": "feed.filter.select",
+        "actor": "小周",
+        "t": 57.28288388252258,
+        "selector": "button:has-text(\"我的收藏\")",
+        "box": {
+          "x": 1326,
+          "y": 150,
+          "width": 138,
+          "height": 44
+        },
+        "position": {
+          "x": 1395,
+          "y": 172
+        },
+        "end_t": 57.31978392601013,
+        "frame": 1433
+      },
+      {
+        "event": "feed.filter.result",
+        "actor": "小周",
+        "t": 57.320483922958374,
+        "selector": "article[data-post-id=\"p1796784714843\"]",
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 163.390625
+        },
+        "position": {
+          "x": 1110,
+          "y": 144.6953125
+        },
+        "filter": "我的收藏",
+        "post_id": "p1796784714843",
+        "frame": 1434
+      },
+      {
+        "event": "feed.result.open",
+        "actor": "小周",
+        "t": 59.28268384933472,
+        "selector": "article[data-post-id=\"p1796784714843\"] p",
+        "box": {
+          "x": 800,
+          "y": 109.390625,
+          "width": 670,
+          "height": 48
+        },
+        "position": {
+          "x": 1135,
+          "y": 133.390625
+        },
+        "end_t": 59.32088375091553,
+        "frame": 1483
+      },
+      {
+        "event": "feed.original.opened",
+        "actor": "小周",
+        "t": 59.33358383178711,
+        "selector": "article[data-post-id=\"p1796784714843\"]",
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 163.390625
+        },
+        "position": {
+          "x": 1110,
+          "y": 144.6953125
+        },
+        "filter": "我的收藏",
+        "post_id": "p1796784714843",
+        "frame": 1484
+      },
+      {
+        "event": "recording.end",
+        "actor": "小周",
+        "t": 66.02658367156982,
+        "selector": null,
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 163.390625
+        },
+        "position": {
+          "x": 1110,
+          "y": 144.6953125
+        },
+        "frame": 1651
+      }
+    ],
+    "observedIds": {
+      "organization_name": "Acme",
+      "post_id": "p1796784714843",
+      "source_card_id": "seed:design:11",
+      "source_conversation_id": "design",
+      "chat_message_id": "chat-c5b92734-e616-475f-b782-9c949bda1f3c"
+    },
+    "source": {
+      "prototype": "sha256-0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205.html",
+      "prototypeSha256": "0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205",
+      "recordingScriptSha256": "0ef1fc349b7b188be13bae6f388084b3c7dee74c6e9dcb27c0c6a836b6f60fde",
+      "recordingPlanSha256": "c598e7edd83c8640abab62fa5cbc7190e3e21b77c3f6df71944fd247f8a3883e",
+      "pipeline": "real browser PNG screencast, continuous actor segments; fps=25 before encoding; no captions or audio",
+      "chatDemoSha256": "fca58de6d41d88e267ecb0098c5acf19a676d840a17250b42590e60c54f66583",
+      "clipboardReal": true,
+      "roleHandoff": "Alice really copies the post link, pastes and sends it in a visibly labelled local Feishu demo. Zhou receives the same message and clicks its original href in his own demo page; no goto replaces the anchor click."
+    },
+    "assetSha256": "713ac8ac24555248efa5a07fee2b58c9f959bb132931a849d29b632c44e49fa9",
+    "styleNotes": [
+      "字幕独立存放，不在WebM中烙入。from含、to不含，全部以25帧/秒计。",
+      "沿用已验收两片的手工换行、右下角底板和字体；字体文件不随本单条JSON打包。",
+      "本片实际点击标签为“喜欢”；字幕以任务已确认的“点赞”描述同一动作。"
+    ]
+  },
+  {
+    "id": "UpdateConclusion",
+    "title": "已有回复后，讨论并更新结论",
+    "asset": "update-conclusion.webm",
+    "fps": 25,
+    "width": 1920,
+    "height": 1080,
+    "durationInFrames": 2700,
+    "captions": [
+      {
+        "from": 1,
+        "to": 126,
+        "text": "原小结记录：\nCode 预估 2 天。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 28,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 25,
+        "fontDescent": 4,
+        "baselines": [
+          860,
+          905
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 188,
+        "to": 363,
+        "text": "小周补充联调，\n建议改为 3 天。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 28,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 25,
+        "fontDescent": 4,
+        "baselines": [
+          860,
+          905
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 383,
+        "to": 558,
+        "text": "Alice 先回应小结，\n没有自动回复小周。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 28,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 25,
+        "fontDescent": 4,
+        "baselines": [
+          860,
+          905
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 708,
+        "to": 908,
+        "text": "这次明确回复小周，\n输入区保留小周原话。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 28,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 25,
+        "fontDescent": 4,
+        "baselines": [
+          860,
+          905
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 1058,
+        "to": 1208,
+        "text": "点击引用，\n回到群里的小周原话。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 28,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 25,
+        "fontDescent": 4,
+        "baselines": [
+          860,
+          905
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 1258,
+        "to": 1483,
+        "text": "在原帖请 Research\n按 3 天重新整理。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 28,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 25,
+        "fontDescent": 4,
+        "baselines": [
+          860,
+          905
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 1725,
+        "to": 1925,
+        "text": "Research 给出新小结，\n尚未发布成动态。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 28,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 25,
+        "fontDescent": 4,
+        "baselines": [
+          860,
+          905
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 1960,
+        "to": 2135,
+        "text": "Alice 从新卡手动发布，\n原帖保持原样。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 28,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 25,
+        "fontDescent": 4,
+        "baselines": [
+          860,
+          905
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 2185,
+        "to": 2360,
+        "text": "新动态注明接续来源，\n可以回到原帖。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 28,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 25,
+        "fontDescent": 4,
+        "baselines": [
+          860,
+          905
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 2426,
+        "to": 2626,
+        "text": "原帖仍是 2 天，\n旧回复也留在这里。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 28,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 25,
+        "fontDescent": 4,
+        "baselines": [
+          860,
+          905
+        ],
+        "originalRasterInclusiveEdges": true
+      }
+    ],
+    "scenes": [
+      {
+        "id": "update-01",
+        "from": 0,
+        "to": 188,
+        "title": "原帖保留 Code 的 2 天估计",
+        "actor": "Alice"
+      },
+      {
+        "id": "update-02",
+        "from": 188,
+        "to": 383,
+        "title": "小周从另一真实页面补充联调，Alice 看见留言",
+        "actor": "Alice"
+      },
+      {
+        "id": "update-03",
+        "from": 383,
+        "to": 708,
+        "title": "Alice 普通评论回应原小结",
+        "actor": "Alice"
+      },
+      {
+        "id": "update-04",
+        "from": 708,
+        "to": 1058,
+        "title": "Alice 定向回复小周，保留作者与原话",
+        "actor": "Alice"
+      },
+      {
+        "id": "update-05",
+        "from": 1058,
+        "to": 1258,
+        "title": "点击引用，定位群里的小周原话，再回原帖",
+        "actor": "Alice"
+      },
+      {
+        "id": "update-06",
+        "from": 1258,
+        "to": 1725,
+        "title": "Alice 在原帖请求 Research 按 3 天重整",
+        "actor": "Alice"
+      },
+      {
+        "id": "update-07",
+        "from": 1725,
+        "to": 1960,
+        "title": "群里显示未发布的新卡，原帖仍为 2 天",
+        "actor": "Alice"
+      },
+      {
+        "id": "update-08",
+        "from": 1960,
+        "to": 2185,
+        "title": "Alice 手动发布新卡",
+        "actor": "Alice"
+      },
+      {
+        "id": "update-09",
+        "from": 2185,
+        "to": 2426,
+        "title": "新动态注明接续来源，能回到原帖",
+        "actor": "Alice"
+      },
+      {
+        "id": "update-10",
+        "from": 2426,
+        "to": 2700,
+        "title": "原帖的 2 天与全部旧回复仍在",
+        "actor": "Alice"
+      }
+    ],
+    "camera": [
+      {
+        "frame": 0,
+        "zoom": 1,
+        "centerX": 0.5,
+        "centerY": 0.5,
+        "easing": "linear"
+      }
+    ],
+    "steps": [
+      {
+        "event": "recording.start",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 0.026685714721679688,
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 163.390625
+        },
+        "post_id": "p1796716543361",
+        "source_card_id": "seed:design:11",
+        "frame": 1
+      },
+      {
+        "event": "zhou.reply.open",
+        "actor": "小周",
+        "captured_actor": "Alice",
+        "t": 6.331886053085327,
+        "box": {
+          "x": 790,
+          "y": 165.390625,
+          "width": 51.234375,
+          "height": 36
+        },
+        "frame": 159
+      },
+      {
+        "event": "zhou.reply.visible",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 7.508685827255249,
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 273.78125
+        },
+        "message_id": "message:zhou:2c4fb25b-cc0b-4624-9be4-20fade04ac1b",
+        "frame": 188
+      },
+      {
+        "event": "ordinary.open",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 15.318285942077637,
+        "box": {
+          "x": 790,
+          "y": 165.390625,
+          "width": 51.234375,
+          "height": 36
+        },
+        "frame": 383
+      },
+      {
+        "event": "ordinary.persisted",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 16.339385747909546,
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 384.171875
+        },
+        "message_id": "message:alice:c56c82c3-098f-4f31-8580-e344c2e78623",
+        "quote": {
+          "conv": "design",
+          "id": "seed:design:11"
+        },
+        "frame": 409
+      },
+      {
+        "event": "direct.open",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 28.301385641098022,
+        "box": {
+          "x": 832,
+          "y": 269.78125,
+          "width": 40,
+          "height": 36
+        },
+        "frame": 708
+      },
+      {
+        "event": "direct.persisted",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 29.240285873413086,
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 542.9375
+        },
+        "message_id": "message:alice:c8553f6f-222a-4539-9f86-a57267785fa2",
+        "quote": {
+          "conv": "design",
+          "id": "message:zhou:2c4fb25b-cc0b-4624-9be4-20fade04ac1b"
+        },
+        "frame": 732
+      },
+      {
+        "event": "quote.navigate",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 42.31768584251404,
+        "box": {
+          "x": 832,
+          "y": 460.171875,
+          "width": 302.265625,
+          "height": 48.375
+        },
+        "frame": 1058
+      },
+      {
+        "event": "quote.target.visible",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 42.939785957336426,
+        "box": {
+          "x": 750,
+          "y": 450.296875,
+          "width": 720,
+          "height": 127.5625
+        },
+        "target_id": "message:zhou:2c4fb25b-cc0b-4624-9be4-20fade04ac1b",
+        "visibility": {
+          "rect": {
+            "x": 750,
+            "y": 450.296875,
+            "width": 720,
+            "height": 127.5625
+          },
+          "clip": {
+            "left": 300,
+            "top": 68,
+            "right": 1920,
+            "bottom": 960
+          },
+          "visible_ratio": 1,
+          "text": "设计评审群 · Recap\n群里对齐了 memory 架构：per-agent + 共享 blackboard，Code 预估 2 天，明早过原型。\n小周\n还需要补充联调，原来的 2 天不够，建议改为 3 天。\n回复"
+        },
+        "frame": 1074
+      },
+      {
+        "event": "quote.target.hold_end",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 47.81808590888977,
+        "box": {
+          "x": 750,
+          "y": 450.296875,
+          "width": 720,
+          "height": 127.5625
+        },
+        "target_id": "message:zhou:2c4fb25b-cc0b-4624-9be4-20fade04ac1b",
+        "visibility": {
+          "rect": {
+            "x": 750,
+            "y": 450.296875,
+            "width": 720,
+            "height": 127.5625
+          },
+          "clip": {
+            "left": 300,
+            "top": 68,
+            "right": 1920,
+            "bottom": 960
+          },
+          "visible_ratio": 1,
+          "text": "设计评审群 · Recap\n群里对齐了 memory 架构：per-agent + 共享 blackboard，Code 预估 2 天，明早过原型。\n小周\n还需要补充联调，原来的 2 天不够，建议改为 3 天。\n回复"
+        },
+        "frame": 1196
+      },
+      {
+        "event": "revision.open",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 50.30088567733765,
+        "box": {
+          "x": 790,
+          "y": 165.390625,
+          "width": 51.234375,
+          "height": 36
+        },
+        "frame": 1258
+      },
+      {
+        "event": "revision.requested",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 51.902485847473145,
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 653.328125
+        },
+        "message_id": "message:alice:86ea17bc-008b-420c-aae9-3d0429e03c34",
+        "quote": {
+          "conv": "design",
+          "id": "seed:design:11"
+        },
+        "frame": 1298
+      },
+      {
+        "event": "revision.result.persisted",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 52.8045859336853,
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 653.328125
+        },
+        "new_card_id": "recap-revise:mxeeo6tf:1",
+        "frame": 1321
+      },
+      {
+        "event": "source.conversation.open",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 67.31568574905396,
+        "box": {
+          "x": 1376,
+          "y": 165.390625,
+          "width": 94,
+          "height": 36
+        },
+        "frame": 1683
+      },
+      {
+        "event": "new_card.visible",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 68.98818588256836,
+        "box": {
+          "x": 750,
+          "y": 796.359375,
+          "width": 720,
+          "height": 147.921875
+        },
+        "card_id": "recap-revise:mxeeo6tf:1",
+        "visibility": {
+          "rect": {
+            "x": 750,
+            "y": 796.359375,
+            "width": 720,
+            "height": 147.921875
+          },
+          "clip": {
+            "left": 300,
+            "top": 68,
+            "right": 1920,
+            "bottom": 960
+          },
+          "visible_ratio": 1,
+          "text": "Research\nRecap\n\n本次结论：实现与联调合计 3 天，明早评审时间不变。\n\n#Agent 记忆架构\n＋ 标签\n分享到动态\n回复"
+        },
+        "frame": 1725
+      },
+      {
+        "event": "new_card.publish_control.visible",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 68.99668574333191,
+        "box": {
+          "x": 1355,
+          "y": 870.28125,
+          "width": 103,
+          "height": 36
+        },
+        "visibility": {
+          "rect": {
+            "x": 1355,
+            "y": 870.28125,
+            "width": 103,
+            "height": 36
+          },
+          "clip": {
+            "left": 300,
+            "top": 68,
+            "right": 1920,
+            "bottom": 960
+          },
+          "visible_ratio": 1,
+          "text": "分享到动态"
+        },
+        "frame": 1725
+      },
+      {
+        "event": "new_card.hold_2s",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 71.04678583145142,
+        "box": {
+          "x": 750,
+          "y": 796.359375,
+          "width": 720,
+          "height": 147.921875
+        },
+        "card_id": "recap-revise:mxeeo6tf:1",
+        "visibility": {
+          "rect": {
+            "x": 750,
+            "y": 796.359375,
+            "width": 720,
+            "height": 147.921875
+          },
+          "clip": {
+            "left": 300,
+            "top": 68,
+            "right": 1920,
+            "bottom": 960
+          },
+          "visible_ratio": 1,
+          "text": "Research\nRecap\n\n本次结论：实现与联调合计 3 天，明早评审时间不变。\n\n#Agent 记忆架构\n＋ 标签\n分享到动态\n回复"
+        },
+        "frame": 1777
+      },
+      {
+        "event": "new_card.publish_control.hold",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 71.05078601837158,
+        "box": {
+          "x": 1355,
+          "y": 870.28125,
+          "width": 103,
+          "height": 36
+        },
+        "visibility": {
+          "rect": {
+            "x": 1355,
+            "y": 870.28125,
+            "width": 103,
+            "height": 36
+          },
+          "clip": {
+            "left": 300,
+            "top": 68,
+            "right": 1920,
+            "bottom": 960
+          },
+          "visible_ratio": 1,
+          "text": "分享到动态"
+        },
+        "frame": 1777
+      },
+      {
+        "event": "new_card.hold_5s",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 74.0961856842041,
+        "box": {
+          "x": 750,
+          "y": 796.359375,
+          "width": 720,
+          "height": 147.921875
+        },
+        "card_id": "recap-revise:mxeeo6tf:1",
+        "visibility": {
+          "rect": {
+            "x": 750,
+            "y": 796.359375,
+            "width": 720,
+            "height": 147.921875
+          },
+          "clip": {
+            "left": 300,
+            "top": 68,
+            "right": 1920,
+            "bottom": 960
+          },
+          "visible_ratio": 1,
+          "text": "Research\nRecap\n\n本次结论：实现与联调合计 3 天，明早评审时间不变。\n\n#Agent 记忆架构\n＋ 标签\n分享到动态\n回复"
+        },
+        "frame": 1853
+      },
+      {
+        "event": "new_card.publish_control.hold",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 74.102285861969,
+        "box": {
+          "x": 1355,
+          "y": 870.28125,
+          "width": 103,
+          "height": 36
+        },
+        "visibility": {
+          "rect": {
+            "x": 1355,
+            "y": 870.28125,
+            "width": 103,
+            "height": 36
+          },
+          "clip": {
+            "left": 300,
+            "top": 68,
+            "right": 1920,
+            "bottom": 960
+          },
+          "visible_ratio": 1,
+          "text": "分享到动态"
+        },
+        "frame": 1853
+      },
+      {
+        "event": "new_card.publish",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 78.38238573074341,
+        "box": {
+          "x": 1355,
+          "y": 870.28125,
+          "width": 103,
+          "height": 36
+        },
+        "frame": 1960
+      },
+      {
+        "event": "new_post.persisted",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 78.43488574028015,
+        "box": {
+          "x": 750,
+          "y": 796.359375,
+          "width": 720,
+          "height": 147.921875
+        },
+        "post_id": "p1796716622490",
+        "parent_post_id": "p1796716543361",
+        "frame": 1961
+      },
+      {
+        "event": "successor.open",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 87.31508588790894,
+        "box": {
+          "x": 1367,
+          "y": 870.28125,
+          "width": 91,
+          "height": 36
+        },
+        "frame": 2183
+      },
+      {
+        "event": "successor.visible",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 87.38158583641052,
+        "box": {
+          "x": 742,
+          "y": 63,
+          "width": 736,
+          "height": 179.390625
+        },
+        "post_id": "p1796716622490",
+        "parent_post_id": "p1796716543361",
+        "frame": 2185
+      },
+      {
+        "event": "successor.back_to_original",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 93.29908585548401,
+        "box": {
+          "x": 800,
+          "y": 109.390625,
+          "width": 211.671875,
+          "height": 36
+        },
+        "frame": 2333
+      },
+      {
+        "event": "original.preserved",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 97.0247859954834,
+        "box": {
+          "x": 742,
+          "y": 213.390625,
+          "width": 736,
+          "height": 653.328125
+        },
+        "post_id": "p1796716543361",
+        "old_reply_ids": [
+          "message:zhou:2c4fb25b-cc0b-4624-9be4-20fade04ac1b",
+          "message:alice:c56c82c3-098f-4f31-8580-e344c2e78623",
+          "message:alice:c8553f6f-222a-4539-9f86-a57267785fa2",
+          "message:alice:86ea17bc-008b-420c-aae9-3d0429e03c34"
+        ],
+        "frame": 2426
+      },
+      {
+        "event": "recording.end",
+        "actor": "Alice",
+        "captured_actor": "Alice",
+        "t": 108.01558589935303,
+        "box": {
+          "x": 742,
+          "y": 213.390625,
+          "width": 736,
+          "height": 653.328125
+        },
+        "frame": 2701
+      }
+    ],
+    "observedIds": {
+      "r1": "seed:design:11",
+      "p1": "p1796716543361",
+      "original_summary": "群里对齐了 memory 架构：per-agent + 共享 blackboard，Code 预估 2 天，明早过原型。",
+      "original_tags": [
+        "Agent 记忆架构"
+      ],
+      "m2": "message:zhou:2c4fb25b-cc0b-4624-9be4-20fade04ac1b",
+      "m3": "message:alice:c56c82c3-098f-4f31-8580-e344c2e78623",
+      "m4": "message:alice:c8553f6f-222a-4539-9f86-a57267785fa2",
+      "request": "message:alice:86ea17bc-008b-420c-aae9-3d0429e03c34",
+      "k2": "recap-revise:mxeeo6tf:1",
+      "p2": "p1796716622490"
+    },
+    "source": {
+      "prototype": "mobe-原型.html",
+      "prototypeSha256": "1ffaa7a13229073af1357f8b4158d2ab6fde7bee538508bcb32f58c498575fbf",
+      "recordingScriptSha256": "45aaf6203297c8d7b0a29ad3e8e77c6a4b5c22fe897113a71f8c8763f10000ed",
+      "recordingPlanSha256": "a749e856fa4a19fc47cf1a87373c8e26f318872bc60d961c58acae77cabf35da",
+      "reviewerReleaseSha256": "75595da44650330a2a8a080e1f663c6772fe317972238768cd6c5a00598be4f6",
+      "pipeline": "Alice real-page PNG screencast → continuous timestamp concat → fps=25 → VP9, no caption overlay or audio",
+      "secondaryActor": "Zhou acts through a second actual same-organization browser page. No business-state injection."
+    },
+    "assetSha256": "c40ae53c74661b25a7f2625530d3817faf8b1d13cce0966cc3f2f3d57799e8d5",
+    "styleNotes": [
+      "固定 Alice 全屏机位，默认 zoom=1，不裁切。",
+      "字幕为独立可编辑数据，按实际事件时间生成。from 含、to 不含，单位为帧。",
+      "沿用已有影片的 Source Han Sans CN 字体与右下角底板；字体文件不在单条 JSON 中。"
+    ]
+  }
+]

@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "base_sha256": "cc5a4d3c5cf6cc7ab113684a79090dcf9c4aaad7b428827a8cbad994842dbcdf",
+  "target_sha256": "c5d3032d4257d58982d42185e0883663798cc741c47e93185e07fa13917a9bf7",
+  "target_bytes": 832470,
+  "operations": [
+    {
+      "copy": [
+        0,
+        169975
+      ]
+    },
+    {
+      "text": "      const isPersonalResult = s.feedList === 'liked' || s.feedList === 'saved';\n"
+    },
+    {
+      "copy": [
+        169975,
+        1423
+      ]
+    },
+    {
+      "text": "        // DEC8_PERSONAL_POST_OPEN_V1: only personal result-card activation opens the original post.\n        isPersonalResult, resultRole: isPersonalResult ? 'link' : undefined, resultTabIndex: isPersonalResult ? 0 : undefined,\n        resultLabel: isPersonalResult ? '查看原动态：' + p.summary.slice(0, 80) : undefined,\n        openResult: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); if (this.state.feedList === 'liked' || this.state.feedList === 'saved') this.openFeedPost(p.id); else this.openConv(p.conv, p.mid); },\n        resultKey: (ev) => { if (ev.target !== ev.currentTarget || !(this.state.feedList === 'liked' || this.state.feedList === 'saved') || (ev.key !== 'Enter' && ev.key !== ' ')) return; ev.preventDefault(); ev.stopPropagation(); this.openFeedPost(p.id); },\n"
+    },
+    {
+      "copy": [
+        171398,
+        435207
+      ]
+    },
+    {
+      "text": ".feedcard[role=\"link\"]:focus-visible{outline:3px solid var(--focus);outline-offset:2px}\n"
+    },
+    {
+      "copy": [
+        606605,
+        28788
+      ]
+    },
+    {
+      "text": "            <article class=\"feedcard\" data-post-id=\"{{ p.id }}\" data-personal-result=\"{{ p.isPersonalResult }}\" role=\"{{ p.resultRole }}\" tabindex=\"{{ p.resultTabIndex }}\" aria-label=\"{{ p.resultLabel }}\" onKeyDown=\"{{ p.resultKey }}\" onClick=\"{{ p.openResult }}\" style=\"display: flex; gap: 12px; padding: 20px 8px; margin: 0 -8px; border-bottom: 1px solid var(--line); cursor: pointer; border-radius: 16px\">\n"
+    },
+    {
+      "copy": [
+        635625,
+        170185
+      ]
+    },
+    {
+      "text": "      const isPersonalResult = s.feedList === 'liked' || s.feedList === 'saved';\n"
+    },
+    {
+      "copy": [
+        805810,
+        1423
+      ]
+    },
+    {
+      "text": "        // DEC8_PERSONAL_POST_OPEN_V1: only personal result-card activation opens the original post.\n        isPersonalResult, resultRole: isPersonalResult ? 'link' : undefined, resultTabIndex: isPersonalResult ? 0 : undefined,\n        resultLabel: isPersonalResult ? '查看原动态：' + p.summary.slice(0, 80) : undefined,\n        openResult: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); if (this.state.feedList === 'liked' || this.state.feedList === 'saved') this.openFeedPost(p.id); else this.openConv(p.conv, p.mid); },\n        resultKey: (ev) => { if (ev.target !== ev.currentTarget || !(this.state.feedList === 'liked' || this.state.feedList === 'saved') || (ev.key !== 'Enter' && ev.key !== ' ')) return; ev.preventDefault(); ev.stopPropagation(); this.openFeedPost(p.id); },\n"
+    },
+    {
+      "copy": [
+        807233,
+        23204
+      ]
+    }
+  ]
+}

@@ -1,0 +1,311 @@
+{
+  "schema": 1,
+  "base_sha256": "cc5a4d3c5cf6cc7ab113684a79090dcf9c4aaad7b428827a8cbad994842dbcdf",
+  "target_sha256": "993e5afac868bc09891fc2b292d105fd7f8e76e322239135024a56d7712c608c",
+  "target_bytes": 863956,
+  "operations": [
+    {
+      "copy": [
+        0,
+        70159
+      ]
+    },
+    {
+      "text": "  componentDidMount() { this.dec8Mount(); this.mountFeedState(); this.filmSyncMount(); this._rs = () => this.forceUpdate(); window.addEventListener('resize', this._rs); }\n  componentDidUpdate() { this.dec8AfterUpdate(); this.updateFeedState(); this.filmSyncScan(); }\n  componentWillUnmount() { this.recapCancelJobs(); this.filmSyncUnmount(); this.dec8Unmount(); this.unmountFeedState(); window.removeEventListener('resize', this._rs); clearTimeout(this._t); clearTimeout(this._r); clearTimeout(this._referenceTimer); }\n"
+    },
+    {
+      "copy": [
+        70611,
+        5641
+      ]
+    },
+    {
+      "text": "\n  // MOBE_FILM4_COMMENT_SYNC_V1\n  filmSyncAccess(post, peer) {\n    const s = this.state, viewer = this._dec8Viewer;\n    if (!['alice', 'zhou'].includes(viewer) || !['alice', 'zhou'].includes(peer) || viewer === peer || s.org !== 'Acme' || viewer === 'zhou' && this._dec8Scope !== 'Acme') return null;\n    if (!post || post.visibility === 'private' || post.scope === 'private') return null;\n    const group = s.ents[post.conv], members = (group?.members || []).map(k => k === 'me' ? viewer : k);\n    if (group?.kind !== 'group' || !members.includes(viewer) || !members.includes(peer)) return null;\n    const grant = s.dec8Published?.[post.id];\n    const seeded = POSTS.some(p => p.id === post.id && p.conv === post.conv && p.title === post.title && p.summary === post.summary);\n    if (viewer === 'alice' && !seeded && (!grant || grant.org !== s.org || !grant.audience.includes(peer))) return null;\n    if (viewer === 'zhou' && !seeded && (!post.dec8Remote || post.dec8Org !== s.org || !s.dec8Received?.[post.id])) return null;\n    const source = (s.threads[post.conv] || [])[post.mid];\n    if (!source?.recap || source.postId !== post.id) return null;\n    return { post, source, members, peer };\n  }\n  filmSyncKey(viewer) { return this.dec8InboxKey(viewer, this.state.org || '') + ':comments-v1'; }\n  filmSyncRecord(m, conv, postId) {\n    const from = m.from === 'me' ? this._dec8Viewer : m.from;\n    const record = { id: m.id, from, text: m.text || '' };\n    if (m.replyPostId === postId) record.replyPostId = postId;\n    if (m.quote?.conv === conv) record.quote = { conv, id: m.quote.id };\n    if (Array.isArray(m.mentions)) record.mentions = m.mentions.map(t => ({ id: t.id === 'me' ? this._dec8Viewer : t.id, label:t.label, start:t.start, end:t.end }));\n    return record;\n  }\n  filmSyncEnvelope(post, m, access) {\n    const th = this.state.threads[post.conv] || [], parents = [], visited = new Set([m.id]);\n    let ref = m.quote;\n    while (ref && ref.conv === post.conv && ref.id !== access.source.id && parents.length < 8) {\n      if (visited.has(ref.id)) return null; visited.add(ref.id);\n      const parent = th.find(n => n.id === ref.id);\n      if (!parent || parent.recap || parent.t || parent.replyPostId && parent.replyPostId !== post.id) return null;\n      const record = this.filmSyncRecord(parent, post.conv, post.id);\n      if (!access.members.includes(record.from)) return null;\n      parents.push(record); ref = parent.quote;\n    }\n    if (ref && (ref.conv !== post.conv || ref.id !== access.source.id)) return null;\n    const message = this.filmSyncRecord(m, post.conv, post.id);\n    return { version:1, actor:this._dec8Viewer, org:this.state.org, target:access.peer, postId:post.id, conv:post.conv, sourceId:access.source.id, message, parents:parents.reverse() };\n  }\n  filmSyncSend(event) {\n    const key = this.filmSyncKey(event.target);\n    try {\n      const rows = JSON.parse(localStorage.getItem(key) || '[]');\n      if (!Array.isArray(rows)) return false;\n      if (!rows.some(r => r.actor === event.actor && r.message?.id === event.message.id)) localStorage.setItem(key, JSON.stringify(rows.concat([event]).slice(-200)));\n    } catch { return false; }\n    try { const channel = new BroadcastChannel(key); channel.postMessage(event); setTimeout(() => channel.close(), 100); } catch {}\n    return true;\n  }\n  filmSyncScan(force) {\n    if (!this._filmSyncMounted) return;\n    this.filmSyncBind();\n    const s = this.state;\n    if (!force && this._filmSyncThreads === s.threads && this._filmSyncPosts === s.posts && this._filmSyncOrg === s.org) return;\n    const postsChanged = this._filmSyncPosts !== s.posts;\n    this._filmSyncThreads = s.threads; this._filmSyncPosts = s.posts; this._filmSyncOrg = s.org;\n    const sent = Object.assign({}, s.filmSyncSent || {}); let changed = false;\n    for (const post of s.posts) {\n      const access = this.filmSyncAccess(post, this._dec8Viewer === 'alice' ? 'zhou' : 'alice');\n      if (!access) continue;\n      for (const m of s.threads[post.conv] || []) {\n        if (m.from !== 'me' || !m.id || !m.text?.trim() || m.replyPostId !== post.id || m.filmSyncEvent || sent[m.id]) continue;\n        const event = this.filmSyncEnvelope(post, m, access); if (!event) continue;\n        if (this.filmSyncSend(event)) { sent[m.id] = post.id; changed = true; }\n        else if (!this._filmSyncWarned) { this._filmSyncWarned = true; this.flash('评论已留在本机，同步保存失败。请检查本机存储后刷新。'); }\n      }\n    }\n    if (changed) this.setState({ filmSyncSent: sent });\n    if (postsChanged) this.filmSyncDrain(true);\n  }\n  filmSyncReceive(event) {\n    if (!event || event.version !== 1 || event.target !== this._dec8Viewer || event.org !== this.state.org) return false;\n    const post = this.state.posts.find(p => p.id === event.postId), access = this.filmSyncAccess(post, event.actor);\n    if (!access || event.conv !== post.conv || event.sourceId !== access.source.id || !Array.isArray(event.parents) || event.parents.length > 8) return false;\n    const safe = x => typeof x === 'string' && x.length > 0 && x.length <= 300;\n    const valid = m => m && safe(m.id) && access.members.includes(m.from) && typeof m.text === 'string' && m.text.length <= 12000 && (!m.replyPostId || m.replyPostId === post.id) && (!m.quote || m.quote.conv === post.conv && safe(m.quote.id));\n    const message = event.message;\n    if (!valid(message) || message.from !== event.actor || message.replyPostId !== post.id || !message.text.trim() || event.parents.some(m => !valid(m))) return false;\n    if (this.state.filmSyncSeen?.[event.actor + ':' + message.id]) return true;\n    const th = (this.state.threads[post.conv] || []).slice(), records = event.parents.concat([message]);\n    const available = new Set(th.map(m => m.id));\n    for (const record of records) {\n      if (record.quote && !available.has(record.quote.id)) return false;\n      const existing = th.find(m => m.id === record.id);\n      if (existing) {\n        const from = existing.from === 'me' ? this._dec8Viewer : existing.from;\n        if (existing.recap || from !== record.from || existing.text !== record.text || existing.replyPostId !== record.replyPostId) return false;\n      } else {\n        const m = { id:record.id, from:record.from === this._dec8Viewer ? 'me' : record.from, text:record.text, filmSyncEvent: true };\n        if (record.replyPostId) m.replyPostId = record.replyPostId;\n        if (record.quote) m.quote = { conv:post.conv, id:record.quote.id };\n        if (Array.isArray(record.mentions)) m.mentions = record.mentions.filter(t => access.members.includes(t.id) && Number.isInteger(t.start) && Number.isInteger(t.end) && t.start >= 0 && t.end <= m.text.length && typeof t.label === 'string').map(t => Object.assign({}, t, {id:t.id === this._dec8Viewer ? 'me' : t.id}));\n        th.push(m);\n      }\n      available.add(record.id);\n    }\n    const E = Object.assign({}, this.state.ents);\n    for (const record of records) if (record.from !== this._dec8Viewer && !E[record.from]) E[record.from] = { name:record.from === 'alice' ? 'Alice' : record.from === 'zhou' ? '小周' : record.from, kind:'person', cell:'droplet-pink' };\n    const count = th.filter(m => m.replyPostId === post.id).length;\n    const changes = { ents:E, threads:Object.assign({},this.state.threads,{[post.conv]:th}), posts:this.state.posts.map(p => p.id === post.id ? Object.assign({},p,{replies:Math.max(Number(p.replies)||0,count)}) : p), filmSyncSeen:Object.assign({},this.state.filmSyncSeen,{[event.actor + ':' + message.id]:true}) };\n    this.setState(changes); return true;\n  }\n  filmSyncBind() {\n    const key = this.filmSyncKey(this._dec8Viewer);\n    if (key === this._filmSyncBound) return;\n    this._filmSyncChannel?.close(); this._filmSyncBound = key; this._filmSyncRaw = null;\n    try { this._filmSyncChannel = new BroadcastChannel(key); this._filmSyncChannel.onmessage = e => this.filmSyncReceive(e.data); } catch {}\n  }\n  filmSyncDrain(force) {\n    if (!this._filmSyncMounted) return;\n    this.filmSyncBind();\n    try { const raw = localStorage.getItem(this._filmSyncBound) || '[]'; if (!force && raw === this._filmSyncRaw) return; this._filmSyncRaw = raw; const rows=JSON.parse(raw); if (Array.isArray(rows)) rows.forEach(row => this.filmSyncReceive(row)); } catch {}\n  }\n  filmSyncMount() {\n    if (this._filmSyncMounted) return; this._filmSyncMounted = true;\n    const push = this.push.bind(this);\n    this.push = (id, m) => {\n      if (m.from === 'me' && !m.id) m = Object.assign({}, m, {id:'message:' + this._dec8Viewer + ':' + crypto.randomUUID()});\n      return push(id,m);\n    };\n    this._filmSyncStorage = e => { if (e.key === this._filmSyncBound) this.filmSyncDrain(); };\n    window.addEventListener('storage',this._filmSyncStorage);\n    this._filmSyncTimer = setInterval(() => this.filmSyncDrain(),700);\n    window.MobeFilmSync = Object.freeze({ status:() => ({viewer:this._dec8Viewer,org:this.state.org,inbox:this._filmSyncBound,sentIds:Object.keys(this.state.filmSyncSent||{}),receivedIds:Object.keys(this.state.filmSyncSeen||{})}) });\n    this.filmSyncScan(true); this.filmSyncDrain(true);\n  }\n  filmSyncUnmount() {\n    this._filmSyncMounted=false; clearInterval(this._filmSyncTimer); this._filmSyncChannel?.close(); window.removeEventListener('storage',this._filmSyncStorage);\n  }\n\n"
+    },
+    {
+      "copy": [
+        76252,
+        1324
+      ]
+    },
+    {
+      "text": "    return { version: 1, actor: 'alice', org: 'Acme', audience: raw.audience.filter(k => ['alice', 'zhou'].includes(k)), post: { id: p.id, sourceMessageId: typeof p.sourceMessageId === 'string' ? p.sourceMessageId : undefined, parentPostId:typeof p.parentPostId === 'string' && p.parentPostId.length<=200 ? p.parentPostId : null, by: p.by === 'me' ? 'alice' : p.by, conv: g.id, mid: Number.isInteger(p.mid) ? p.mid : 0, title: p.title, summary: p.summary, tags: p.tags.slice(), time: '刚刚', likes: Math.max(0, Number(p.likes) || 0), reposts: Math.max(0, Number(p.reposts) || 0), replies: Math.max(0, Number(p.replies) || 0) }, source: { id: g.id, name: g.name.slice(0, 120), kind: 'group', members: g.members.filter(k => typeof k === 'string').slice(0, 32) }, from: typeof raw.from === 'string' ? raw.from : 'research' };\n"
+    },
+    {
+      "copy": [
+        78298,
+        1229
+      ]
+    },
+    {
+      "text": "    const event = { version: 1, actor: 'alice', org: 'Acme', audience, post: { id: post.id, sourceMessageId: m.id, parentPostId:post.parentPostId || null, by: post.by === 'me' ? 'alice' : post.by, conv: post.conv, mid: post.mid, title: post.title, summary: post.summary, tags: (post.tags || []).slice(), time: post.time, likes: post.likes, reposts: post.reposts, replies: post.replies }, source: { id: post.conv, name: group.name, kind: 'group', members }, from: m.from === 'me' ? 'alice' : m.from };\n"
+    },
+    {
+      "copy": [
+        79988,
+        51695
+      ]
+    },
+    {
+      "text": "    const card=(this.state.threads[id]||[])[idx];if(!card?.recap||card.postId||card.recapSupersededBy)return;\n"
+    },
+    {
+      "copy": [
+        131683,
+        12907
+      ]
+    },
+    {
+      "text": "    if (m.recapSupersededBy) { this._dec8Intent=null; return this.flash('这张小结已更新，请使用最新成果。'); }\n"
+    },
+    {
+      "copy": [
+        144590,
+        34
+      ]
+    },
+    {
+      "text": "    const post = { id: pid, by: 'me', conv: id, mid: idx, title: m.recap.title, parentPostId:m.recapParentPostId || null, tags: m.recap.tags.slice(), time: '刚刚', summary: m.recap.summary, likes: 0, reposts: 0, replies: 0 };\n"
+    },
+    {
+      "copy": [
+        144810,
+        18773
+      ]
+    },
+    {
+      "text": "  recapCancelJobs() { this.reviseCancelJobs();\n"
+    },
+    {
+      "copy": [
+        163605,
+        133
+      ]
+    },
+    {
+      "text": "  // DEC8_D04_REVISE_V1: one source recap chain; published objects remain immutable.\n  reviseRoot(m) { return m && (m.recapRootId || m.id); }\n  reviseChanges(text) {\n    let value = String(text || '').replace(/@[\\w\\u3400-\\u9fff-]+\\s*/g, '').trim();\n    const instruction = /(?:重新(?:整理|梳理|总结|归纳)|重整|重新修订)/;\n    const match = value.match(instruction);\n    if (match) value = value.slice(match.index + match[0].length).replace(/^(?:一下|这份小结|这段小结|小结|内容|本次结论|新结论|按以下建议|按新结论)*[\\s：:，,。；;]*/, '');\n    else { const colon=value.search(/[：:]/); value=colon>=0 && /调整|修改|更新|修订|改进|补充/.test(value.slice(0,colon)) ? value.slice(colon+1) : value.replace(/^(?:请|帮我|麻烦)\\s*/, ''); }\n    value = value.replace(/^(?:新的?结论|修改建议|调整为)[：:\\s]*/, '').trim();\n    return /[\\p{L}\\p{N}]{2}/u.test(value) ? value : '';\n  }\n  reviseFromQuote(conv, request, context) {\n    const ref = context && context.quote, info = ref && ref.conv === conv && this.quoteInfo(ref), source = info && info.message;\n    if (!source?.recap || !/(?:重新(?:整理|梳理|总结|归纳|修订)|重整|(?:请|帮我|麻烦).*(?:调整|修改|更新|修订|改进|补充))/.test(request.text)) return false;\n    const ctx = this.recapContext(conv), E = this.state.ents;\n    const explicit = (request.mentions || []).map(m => m.id).find(id => E[id]?.kind === 'agent' && E[id] && this.state.enabled?.[id] !== false);\n    const agent = explicit || (E[source.from]?.kind === 'agent' && this.state.enabled?.[source.from] !== false ? source.from : ctx.agent);\n    if (!agent) { this.setState({typing:this.state.typing === conv ? null : this.state.typing}); this.flash('当前对话没有可处理建议的 Agent。'); return true; }\n    const changes = this.reviseChanges(request.text);\n    if (!changes) { this.push(conv, M(agent, '请补充新的结论或要调整的内容，再引用这份小结发送。')); this.setState({typing:this.state.typing === conv ? null : this.state.typing}); return true; }\n    const root = this.reviseRoot(source), key = conv + '|' + root, jobs = this._reviseJobs || (this._reviseJobs = Object.create(null));\n    if (jobs[key]) { this.flash('这份小结正在重整，请等结果返回后再提建议。'); return true; }\n    const chain = (this.state.threads[conv] || []).filter(m => m.recap && this.reviseRoot(m) === root), head = chain[chain.length-1];\n    const job = { viewer:this._dec8Viewer,org:this.state.org,requestId:request.id,sourceId:source.id,headId:head?.id };\n    jobs[key] = job;\n    job.timer = setTimeout(() => {\n      if (jobs[key] !== job) return;\n      delete jobs[key];\n      const s = this.state, th = s.threads[conv] || [], currentSource = th.find(m=>m.id===job.sourceId), currentRequest = th.find(m=>m.id===job.requestId);\n      const currentChain = th.filter(m=>m.recap && this.reviseRoot(m)===root), currentHead = currentChain[currentChain.length-1];\n      if (this._dec8Viewer !== job.viewer || s.org !== job.org || !currentSource?.recap || !currentRequest || currentHead?.id !== job.headId) { this.setState({typing:this.state.typing === conv ? null : this.state.typing}); this.flash('这份小结已有变化，请检查后重试。'); return; }\n      const newId = 'recap-revise:' + Date.now().toString(36) + ':' + (++this._reviseSeq || (this._reviseSeq=1));\n      const result = { id:newId,from:agent,text:'',postId:null,recap:{title:currentSource.recap.title.replace(/ · 重整$/, '')+' · 重整',summary:'本次结论：'+changes,tags:currentSource.recap.tags.slice()},\n        recapRootId:root,recapPreviousId:currentSource.id,recapRequestId:request.id,recapSourceIds:[currentSource.id,request.id],recapThrough:request.id,\n        recapParentPostId:currentSource.postId || currentSource.recapParentPostId || currentHead?.postId || currentHead?.recapParentPostId || null };\n      const updated = th.map(m => m.recap && !m.postId && this.reviseRoot(m) === root ? Object.assign({},m,{recapSupersededBy:newId}) : m).concat([result]);\n      const threads = Object.assign({},s.threads,{[conv]:updated}), next = Object.assign({},s,{threads,typing:s.typing === conv ? null : s.typing,times:Object.assign({},s.times,{[conv]:now()})});\n      if (typeof this.dec8Save === 'function' && !this.dec8Save(next)) { this.setState({typing:this.state.typing === conv ? null : this.state.typing}); this.flash('重整结果未能保存，原小结保持不变。请稍后重试。'); return; }\n      this.setState({threads:next.threads,typing:next.typing,times:next.times});\n      if (s.view === 'chat' && s.conv === conv) setTimeout(()=>{const node=Array.from(document.querySelectorAll('.chat-msg[data-message-id]')).find(n=>n.dataset.messageId===newId);node?.scrollIntoView({block:'end',behavior:'auto'});},60);\n    }, 900);\n    return true;\n  }\n  reviseCancelJobs() { for (const job of Object.values(this._reviseJobs || {})) clearTimeout(job.timer); this._reviseJobs=Object.create(null); }\n\n"
+    },
+    {
+      "copy": [
+        163738,
+        178
+      ]
+    },
+    {
+      "text": "    if (this.reviseFromQuote(id, sent, context)) return sent;\n"
+    },
+    {
+      "copy": [
+        163916,
+        4343
+      ]
+    },
+    {
+      "text": "      isRecap: !!m.recap, recapTitle: m.recap ? m.recap.title : '', recapSummary: m.recap ? m.recap.summary : '', recapTags: m.recap ? m.recap.tags.map((t) => '#' + t) : [], canAddTag: !!m.recap && !m.postId && !m.recapSupersededBy && s.tagEdit !== id + ':' + mi, tagEditing: !m.recapSupersededBy && s.tagEdit === id + ':' + mi,\n"
+    },
+    {
+      "copy": [
+        168540,
+        599
+      ]
+    },
+    {
+      "text": "      recapUpdated:!!m.recapSupersededBy && !m.postId, canUseRecap:!!m.postId || !m.recapSupersededBy, revisionStyle:m.recapSupersededBy && !m.postId ? 'opacity:.55;' : '', recapShared: !!m.postId, recapLabel: m.postId ? '查看动态' : '分享到动态', recapBtnStyle: m.postId ? 'color: var(--accent);' : 'color: var(--fg2);',\n"
+    },
+    {
+      "copy": [
+        169303,
+        672
+      ]
+    },
+    {
+      "text": "      const isPersonalResult = s.feedList === 'liked' || s.feedList === 'saved';\n"
+    },
+    {
+      "copy": [
+        169975,
+        1423
+      ]
+    },
+    {
+      "text": "        // DEC8_PERSONAL_POST_OPEN_V1: only personal result-card activation opens the original post.\n        isPersonalResult, resultRole: isPersonalResult ? 'link' : undefined, resultTabIndex: isPersonalResult ? 0 : undefined,\n        resultLabel: isPersonalResult ? '查看原动态：' + p.summary.slice(0, 80) : undefined,\n        openResult: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); if (this.state.feedList === 'liked' || this.state.feedList === 'saved') this.openFeedPost(p.id); else this.openConv(p.conv, p.mid); },\n        resultKey: (ev) => { if (ev.target !== ev.currentTarget || !(this.state.feedList === 'liked' || this.state.feedList === 'saved') || (ev.key !== 'Enter' && ev.key !== ' ')) return; ev.preventDefault(); ev.stopPropagation(); this.openFeedPost(p.id); },\n        parentPostId:p.parentPostId || '',hasRecapParent:!!p.parentPostId,parentPostLabel:'接续动态：'+(s.posts.find(x=>x.id===p.parentPostId)?.title || '原动态'),openRecapParent:(ev)=>{ev?.stopPropagation();this.openFeedPost(p.parentPostId);}, id: p.id, by: E[p.by].name, who: who(p.by, 38, E), time: p.time,\n"
+    },
+    {
+      "copy": [
+        171471,
+        435134
+      ]
+    },
+    {
+      "text": ".feedcard[role=\"link\"]:focus-visible{outline:3px solid var(--focus);outline-offset:2px}\n"
+    },
+    {
+      "copy": [
+        606605,
+        15997
+      ]
+    },
+    {
+      "text": "                  <section aria-label=\"Recap\" style=\"box-sizing: border-box; padding: 10px 12px 6px; border-radius: 14px; background: var(--recap); color: var(--muted); font-size: 13px; line-height: 1.55; display: flex; flex-direction: column; gap: 3px; {{ msg.hiStyle }} {{ msg.revisionStyle }}\">\n"
+    },
+    {
+      "copy": [
+        622876,
+        1756
+      ]
+    },
+    {
+      "text": "                      <sc-if value=\"{{ msg.recapUpdated }}\" hint-placeholder-val=\"{{ false }}\"><span data-recap-updated style=\"margin-left:auto;font-size:12px\">已更新</span></sc-if><sc-if value=\"{{ msg.canUseRecap }}\" hint-placeholder-val=\"{{ true }}\"><button type=\"button\" class=\"hv\" onClick=\"{{ msg.shareRecap }}\" style=\"box-sizing: border-box; margin-left: auto; display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 10px; border-radius: 999px; font-size: 12px; {{ msg.recapBtnStyle }}\"><x-import component-from-global-scope=\"MobeDesignSystem_6d0be5.Icon\" name=\"share-network\" size=\"sm\" hint-size=\"14px,14px\"></x-import>{{ msg.recapLabel }}</button></sc-if>\n"
+    },
+    {
+      "copy": [
+        625083,
+        10310
+      ]
+    },
+    {
+      "text": "            <article class=\"feedcard\" data-post-id=\"{{ p.id }}\" data-personal-result=\"{{ p.isPersonalResult }}\" role=\"{{ p.resultRole }}\" tabindex=\"{{ p.resultTabIndex }}\" aria-label=\"{{ p.resultLabel }}\" onKeyDown=\"{{ p.resultKey }}\" onClick=\"{{ p.openResult }}\" style=\"display: flex; gap: 12px; padding: 20px 8px; margin: 0 -8px; border-bottom: 1px solid var(--line); cursor: pointer; border-radius: 16px\">\n"
+    },
+    {
+      "copy": [
+        635625,
+        1090
+      ]
+    },
+    {
+      "text": "                <sc-if value=\"{{ p.hasRecapParent }}\" hint-placeholder-val=\"{{ false }}\"><button type=\"button\" class=\"hv\" data-recap-parent=\"{{ p.parentPostId }}\" onClick=\"{{ p.openRecapParent }}\" style=\"align-self:flex-start;min-height:36px;padding:0 10px;border-radius:999px;background:var(--side);color:var(--accent);font-size:12px;max-width:100%;text-align:left\">{{ p.parentPostLabel }}</button></sc-if><p style=\"margin: 0; font-size: 15px; line-height: 1.6; color: var(--fg)\">{{ p.summary }}<sc-for list=\"{{ p.tags }}\" as=\"t\" hint-placeholder-count=\"1\"> <button type=\"button\" onClick=\"{{ t.pick }}\" aria-label=\"{{ t.aria }}\" title=\"{{ t.aria }}\" style=\"display: inline; padding: 0; font: inherit; color: var(--accent); {{ t.style }}\">{{ t.label }}</button></sc-for></p>\n"
+    },
+    {
+      "copy": [
+        637099,
+        68895
+      ]
+    },
+    {
+      "text": "  componentDidMount() { this.dec8Mount(); this.mountFeedState(); this.filmSyncMount(); this._rs = () => this.forceUpdate(); window.addEventListener('resize', this._rs); }\n  componentDidUpdate() { this.dec8AfterUpdate(); this.updateFeedState(); this.filmSyncScan(); }\n  componentWillUnmount() { this.recapCancelJobs(); this.filmSyncUnmount(); this.dec8Unmount(); this.unmountFeedState(); window.removeEventListener('resize', this._rs); clearTimeout(this._t); clearTimeout(this._r); clearTimeout(this._referenceTimer); }\n"
+    },
+    {
+      "copy": [
+        706446,
+        5641
+      ]
+    },
+    {
+      "text": "\n  // MOBE_FILM4_COMMENT_SYNC_V1\n  filmSyncAccess(post, peer) {\n    const s = this.state, viewer = this._dec8Viewer;\n    if (!['alice', 'zhou'].includes(viewer) || !['alice', 'zhou'].includes(peer) || viewer === peer || s.org !== 'Acme' || viewer === 'zhou' && this._dec8Scope !== 'Acme') return null;\n    if (!post || post.visibility === 'private' || post.scope === 'private') return null;\n    const group = s.ents[post.conv], members = (group?.members || []).map(k => k === 'me' ? viewer : k);\n    if (group?.kind !== 'group' || !members.includes(viewer) || !members.includes(peer)) return null;\n    const grant = s.dec8Published?.[post.id];\n    const seeded = POSTS.some(p => p.id === post.id && p.conv === post.conv && p.title === post.title && p.summary === post.summary);\n    if (viewer === 'alice' && !seeded && (!grant || grant.org !== s.org || !grant.audience.includes(peer))) return null;\n    if (viewer === 'zhou' && !seeded && (!post.dec8Remote || post.dec8Org !== s.org || !s.dec8Received?.[post.id])) return null;\n    const source = (s.threads[post.conv] || [])[post.mid];\n    if (!source?.recap || source.postId !== post.id) return null;\n    return { post, source, members, peer };\n  }\n  filmSyncKey(viewer) { return this.dec8InboxKey(viewer, this.state.org || '') + ':comments-v1'; }\n  filmSyncRecord(m, conv, postId) {\n    const from = m.from === 'me' ? this._dec8Viewer : m.from;\n    const record = { id: m.id, from, text: m.text || '' };\n    if (m.replyPostId === postId) record.replyPostId = postId;\n    if (m.quote?.conv === conv) record.quote = { conv, id: m.quote.id };\n    if (Array.isArray(m.mentions)) record.mentions = m.mentions.map(t => ({ id: t.id === 'me' ? this._dec8Viewer : t.id, label:t.label, start:t.start, end:t.end }));\n    return record;\n  }\n  filmSyncEnvelope(post, m, access) {\n    const th = this.state.threads[post.conv] || [], parents = [], visited = new Set([m.id]);\n    let ref = m.quote;\n    while (ref && ref.conv === post.conv && ref.id !== access.source.id && parents.length < 8) {\n      if (visited.has(ref.id)) return null; visited.add(ref.id);\n      const parent = th.find(n => n.id === ref.id);\n      if (!parent || parent.recap || parent.t || parent.replyPostId && parent.replyPostId !== post.id) return null;\n      const record = this.filmSyncRecord(parent, post.conv, post.id);\n      if (!access.members.includes(record.from)) return null;\n      parents.push(record); ref = parent.quote;\n    }\n    if (ref && (ref.conv !== post.conv || ref.id !== access.source.id)) return null;\n    const message = this.filmSyncRecord(m, post.conv, post.id);\n    return { version:1, actor:this._dec8Viewer, org:this.state.org, target:access.peer, postId:post.id, conv:post.conv, sourceId:access.source.id, message, parents:parents.reverse() };\n  }\n  filmSyncSend(event) {\n    const key = this.filmSyncKey(event.target);\n    try {\n      const rows = JSON.parse(localStorage.getItem(key) || '[]');\n      if (!Array.isArray(rows)) return false;\n      if (!rows.some(r => r.actor === event.actor && r.message?.id === event.message.id)) localStorage.setItem(key, JSON.stringify(rows.concat([event]).slice(-200)));\n    } catch { return false; }\n    try { const channel = new BroadcastChannel(key); channel.postMessage(event); setTimeout(() => channel.close(), 100); } catch {}\n    return true;\n  }\n  filmSyncScan(force) {\n    if (!this._filmSyncMounted) return;\n    this.filmSyncBind();\n    const s = this.state;\n    if (!force && this._filmSyncThreads === s.threads && this._filmSyncPosts === s.posts && this._filmSyncOrg === s.org) return;\n    const postsChanged = this._filmSyncPosts !== s.posts;\n    this._filmSyncThreads = s.threads; this._filmSyncPosts = s.posts; this._filmSyncOrg = s.org;\n    const sent = Object.assign({}, s.filmSyncSent || {}); let changed = false;\n    for (const post of s.posts) {\n      const access = this.filmSyncAccess(post, this._dec8Viewer === 'alice' ? 'zhou' : 'alice');\n      if (!access) continue;\n      for (const m of s.threads[post.conv] || []) {\n        if (m.from !== 'me' || !m.id || !m.text?.trim() || m.replyPostId !== post.id || m.filmSyncEvent || sent[m.id]) continue;\n        const event = this.filmSyncEnvelope(post, m, access); if (!event) continue;\n        if (this.filmSyncSend(event)) { sent[m.id] = post.id; changed = true; }\n        else if (!this._filmSyncWarned) { this._filmSyncWarned = true; this.flash('评论已留在本机，同步保存失败。请检查本机存储后刷新。'); }\n      }\n    }\n    if (changed) this.setState({ filmSyncSent: sent });\n    if (postsChanged) this.filmSyncDrain(true);\n  }\n  filmSyncReceive(event) {\n    if (!event || event.version !== 1 || event.target !== this._dec8Viewer || event.org !== this.state.org) return false;\n    const post = this.state.posts.find(p => p.id === event.postId), access = this.filmSyncAccess(post, event.actor);\n    if (!access || event.conv !== post.conv || event.sourceId !== access.source.id || !Array.isArray(event.parents) || event.parents.length > 8) return false;\n    const safe = x => typeof x === 'string' && x.length > 0 && x.length <= 300;\n    const valid = m => m && safe(m.id) && access.members.includes(m.from) && typeof m.text === 'string' && m.text.length <= 12000 && (!m.replyPostId || m.replyPostId === post.id) && (!m.quote || m.quote.conv === post.conv && safe(m.quote.id));\n    const message = event.message;\n    if (!valid(message) || message.from !== event.actor || message.replyPostId !== post.id || !message.text.trim() || event.parents.some(m => !valid(m))) return false;\n    if (this.state.filmSyncSeen?.[event.actor + ':' + message.id]) return true;\n    const th = (this.state.threads[post.conv] || []).slice(), records = event.parents.concat([message]);\n    const available = new Set(th.map(m => m.id));\n    for (const record of records) {\n      if (record.quote && !available.has(record.quote.id)) return false;\n      const existing = th.find(m => m.id === record.id);\n      if (existing) {\n        const from = existing.from === 'me' ? this._dec8Viewer : existing.from;\n        if (existing.recap || from !== record.from || existing.text !== record.text || existing.replyPostId !== record.replyPostId) return false;\n      } else {\n        const m = { id:record.id, from:record.from === this._dec8Viewer ? 'me' : record.from, text:record.text, filmSyncEvent: true };\n        if (record.replyPostId) m.replyPostId = record.replyPostId;\n        if (record.quote) m.quote = { conv:post.conv, id:record.quote.id };\n        if (Array.isArray(record.mentions)) m.mentions = record.mentions.filter(t => access.members.includes(t.id) && Number.isInteger(t.start) && Number.isInteger(t.end) && t.start >= 0 && t.end <= m.text.length && typeof t.label === 'string').map(t => Object.assign({}, t, {id:t.id === this._dec8Viewer ? 'me' : t.id}));\n        th.push(m);\n      }\n      available.add(record.id);\n    }\n    const E = Object.assign({}, this.state.ents);\n    for (const record of records) if (record.from !== this._dec8Viewer && !E[record.from]) E[record.from] = { name:record.from === 'alice' ? 'Alice' : record.from === 'zhou' ? '小周' : record.from, kind:'person', cell:'droplet-pink' };\n    const count = th.filter(m => m.replyPostId === post.id).length;\n    const changes = { ents:E, threads:Object.assign({},this.state.threads,{[post.conv]:th}), posts:this.state.posts.map(p => p.id === post.id ? Object.assign({},p,{replies:Math.max(Number(p.replies)||0,count)}) : p), filmSyncSeen:Object.assign({},this.state.filmSyncSeen,{[event.actor + ':' + message.id]:true}) };\n    this.setState(changes); return true;\n  }\n  filmSyncBind() {\n    const key = this.filmSyncKey(this._dec8Viewer);\n    if (key === this._filmSyncBound) return;\n    this._filmSyncChannel?.close(); this._filmSyncBound = key; this._filmSyncRaw = null;\n    try { this._filmSyncChannel = new BroadcastChannel(key); this._filmSyncChannel.onmessage = e => this.filmSyncReceive(e.data); } catch {}\n  }\n  filmSyncDrain(force) {\n    if (!this._filmSyncMounted) return;\n    this.filmSyncBind();\n    try { const raw = localStorage.getItem(this._filmSyncBound) || '[]'; if (!force && raw === this._filmSyncRaw) return; this._filmSyncRaw = raw; const rows=JSON.parse(raw); if (Array.isArray(rows)) rows.forEach(row => this.filmSyncReceive(row)); } catch {}\n  }\n  filmSyncMount() {\n    if (this._filmSyncMounted) return; this._filmSyncMounted = true;\n    const push = this.push.bind(this);\n    this.push = (id, m) => {\n      if (m.from === 'me' && !m.id) m = Object.assign({}, m, {id:'message:' + this._dec8Viewer + ':' + crypto.randomUUID()});\n      return push(id,m);\n    };\n    this._filmSyncStorage = e => { if (e.key === this._filmSyncBound) this.filmSyncDrain(); };\n    window.addEventListener('storage',this._filmSyncStorage);\n    this._filmSyncTimer = setInterval(() => this.filmSyncDrain(),700);\n    window.MobeFilmSync = Object.freeze({ status:() => ({viewer:this._dec8Viewer,org:this.state.org,inbox:this._filmSyncBound,sentIds:Object.keys(this.state.filmSyncSent||{}),receivedIds:Object.keys(this.state.filmSyncSeen||{})}) });\n    this.filmSyncScan(true); this.filmSyncDrain(true);\n  }\n  filmSyncUnmount() {\n    this._filmSyncMounted=false; clearInterval(this._filmSyncTimer); this._filmSyncChannel?.close(); window.removeEventListener('storage',this._filmSyncStorage);\n  }\n\n"
+    },
+    {
+      "copy": [
+        712087,
+        1324
+      ]
+    },
+    {
+      "text": "    return { version: 1, actor: 'alice', org: 'Acme', audience: raw.audience.filter(k => ['alice', 'zhou'].includes(k)), post: { id: p.id, sourceMessageId: typeof p.sourceMessageId === 'string' ? p.sourceMessageId : undefined, parentPostId:typeof p.parentPostId === 'string' && p.parentPostId.length<=200 ? p.parentPostId : null, by: p.by === 'me' ? 'alice' : p.by, conv: g.id, mid: Number.isInteger(p.mid) ? p.mid : 0, title: p.title, summary: p.summary, tags: p.tags.slice(), time: '刚刚', likes: Math.max(0, Number(p.likes) || 0), reposts: Math.max(0, Number(p.reposts) || 0), replies: Math.max(0, Number(p.replies) || 0) }, source: { id: g.id, name: g.name.slice(0, 120), kind: 'group', members: g.members.filter(k => typeof k === 'string').slice(0, 32) }, from: typeof raw.from === 'string' ? raw.from : 'research' };\n"
+    },
+    {
+      "copy": [
+        714133,
+        1229
+      ]
+    },
+    {
+      "text": "    const event = { version: 1, actor: 'alice', org: 'Acme', audience, post: { id: post.id, sourceMessageId: m.id, parentPostId:post.parentPostId || null, by: post.by === 'me' ? 'alice' : post.by, conv: post.conv, mid: post.mid, title: post.title, summary: post.summary, tags: (post.tags || []).slice(), time: post.time, likes: post.likes, reposts: post.reposts, replies: post.replies }, source: { id: post.conv, name: group.name, kind: 'group', members }, from: m.from === 'me' ? 'alice' : m.from };\n"
+    },
+    {
+      "copy": [
+        715823,
+        51695
+      ]
+    },
+    {
+      "text": "    const card=(this.state.threads[id]||[])[idx];if(!card?.recap||card.postId||card.recapSupersededBy)return;\n"
+    },
+    {
+      "copy": [
+        767518,
+        12907
+      ]
+    },
+    {
+      "text": "    if (m.recapSupersededBy) { this._dec8Intent=null; return this.flash('这张小结已更新，请使用最新成果。'); }\n"
+    },
+    {
+      "copy": [
+        780425,
+        34
+      ]
+    },
+    {
+      "text": "    const post = { id: pid, by: 'me', conv: id, mid: idx, title: m.recap.title, parentPostId:m.recapParentPostId || null, tags: m.recap.tags.slice(), time: '刚刚', summary: m.recap.summary, likes: 0, reposts: 0, replies: 0 };\n"
+    },
+    {
+      "copy": [
+        780645,
+        18773
+      ]
+    },
+    {
+      "text": "  recapCancelJobs() { this.reviseCancelJobs();\n"
+    },
+    {
+      "copy": [
+        799440,
+        133
+      ]
+    },
+    {
+      "text": "  // DEC8_D04_REVISE_V1: one source recap chain; published objects remain immutable.\n  reviseRoot(m) { return m && (m.recapRootId || m.id); }\n  reviseChanges(text) {\n    let value = String(text || '').replace(/@[\\w\\u3400-\\u9fff-]+\\s*/g, '').trim();\n    const instruction = /(?:重新(?:整理|梳理|总结|归纳)|重整|重新修订)/;\n    const match = value.match(instruction);\n    if (match) value = value.slice(match.index + match[0].length).replace(/^(?:一下|这份小结|这段小结|小结|内容|本次结论|新结论|按以下建议|按新结论)*[\\s：:，,。；;]*/, '');\n    else { const colon=value.search(/[：:]/); value=colon>=0 && /调整|修改|更新|修订|改进|补充/.test(value.slice(0,colon)) ? value.slice(colon+1) : value.replace(/^(?:请|帮我|麻烦)\\s*/, ''); }\n    value = value.replace(/^(?:新的?结论|修改建议|调整为)[：:\\s]*/, '').trim();\n    return /[\\p{L}\\p{N}]{2}/u.test(value) ? value : '';\n  }\n  reviseFromQuote(conv, request, context) {\n    const ref = context && context.quote, info = ref && ref.conv === conv && this.quoteInfo(ref), source = info && info.message;\n    if (!source?.recap || !/(?:重新(?:整理|梳理|总结|归纳|修订)|重整|(?:请|帮我|麻烦).*(?:调整|修改|更新|修订|改进|补充))/.test(request.text)) return false;\n    const ctx = this.recapContext(conv), E = this.state.ents;\n    const explicit = (request.mentions || []).map(m => m.id).find(id => E[id]?.kind === 'agent' && E[id] && this.state.enabled?.[id] !== false);\n    const agent = explicit || (E[source.from]?.kind === 'agent' && this.state.enabled?.[source.from] !== false ? source.from : ctx.agent);\n    if (!agent) { this.setState({typing:this.state.typing === conv ? null : this.state.typing}); this.flash('当前对话没有可处理建议的 Agent。'); return true; }\n    const changes = this.reviseChanges(request.text);\n    if (!changes) { this.push(conv, M(agent, '请补充新的结论或要调整的内容，再引用这份小结发送。')); this.setState({typing:this.state.typing === conv ? null : this.state.typing}); return true; }\n    const root = this.reviseRoot(source), key = conv + '|' + root, jobs = this._reviseJobs || (this._reviseJobs = Object.create(null));\n    if (jobs[key]) { this.flash('这份小结正在重整，请等结果返回后再提建议。'); return true; }\n    const chain = (this.state.threads[conv] || []).filter(m => m.recap && this.reviseRoot(m) === root), head = chain[chain.length-1];\n    const job = { viewer:this._dec8Viewer,org:this.state.org,requestId:request.id,sourceId:source.id,headId:head?.id };\n    jobs[key] = job;\n    job.timer = setTimeout(() => {\n      if (jobs[key] !== job) return;\n      delete jobs[key];\n      const s = this.state, th = s.threads[conv] || [], currentSource = th.find(m=>m.id===job.sourceId), currentRequest = th.find(m=>m.id===job.requestId);\n      const currentChain = th.filter(m=>m.recap && this.reviseRoot(m)===root), currentHead = currentChain[currentChain.length-1];\n      if (this._dec8Viewer !== job.viewer || s.org !== job.org || !currentSource?.recap || !currentRequest || currentHead?.id !== job.headId) { this.setState({typing:this.state.typing === conv ? null : this.state.typing}); this.flash('这份小结已有变化，请检查后重试。'); return; }\n      const newId = 'recap-revise:' + Date.now().toString(36) + ':' + (++this._reviseSeq || (this._reviseSeq=1));\n      const result = { id:newId,from:agent,text:'',postId:null,recap:{title:currentSource.recap.title.replace(/ · 重整$/, '')+' · 重整',summary:'本次结论：'+changes,tags:currentSource.recap.tags.slice()},\n        recapRootId:root,recapPreviousId:currentSource.id,recapRequestId:request.id,recapSourceIds:[currentSource.id,request.id],recapThrough:request.id,\n        recapParentPostId:currentSource.postId || currentSource.recapParentPostId || currentHead?.postId || currentHead?.recapParentPostId || null };\n      const updated = th.map(m => m.recap && !m.postId && this.reviseRoot(m) === root ? Object.assign({},m,{recapSupersededBy:newId}) : m).concat([result]);\n      const threads = Object.assign({},s.threads,{[conv]:updated}), next = Object.assign({},s,{threads,typing:s.typing === conv ? null : s.typing,times:Object.assign({},s.times,{[conv]:now()})});\n      if (typeof this.dec8Save === 'function' && !this.dec8Save(next)) { this.setState({typing:this.state.typing === conv ? null : this.state.typing}); this.flash('重整结果未能保存，原小结保持不变。请稍后重试。'); return; }\n      this.setState({threads:next.threads,typing:next.typing,times:next.times});\n      if (s.view === 'chat' && s.conv === conv) setTimeout(()=>{const node=Array.from(document.querySelectorAll('.chat-msg[data-message-id]')).find(n=>n.dataset.messageId===newId);node?.scrollIntoView({block:'end',behavior:'auto'});},60);\n    }, 900);\n    return true;\n  }\n  reviseCancelJobs() { for (const job of Object.values(this._reviseJobs || {})) clearTimeout(job.timer); this._reviseJobs=Object.create(null); }\n\n"
+    },
+    {
+      "copy": [
+        799573,
+        178
+      ]
+    },
+    {
+      "text": "    if (this.reviseFromQuote(id, sent, context)) return sent;\n"
+    },
+    {
+      "copy": [
+        799751,
+        4343
+      ]
+    },
+    {
+      "text": "      isRecap: !!m.recap, recapTitle: m.recap ? m.recap.title : '', recapSummary: m.recap ? m.recap.summary : '', recapTags: m.recap ? m.recap.tags.map((t) => '#' + t) : [], canAddTag: !!m.recap && !m.postId && !m.recapSupersededBy && s.tagEdit !== id + ':' + mi, tagEditing: !m.recapSupersededBy && s.tagEdit === id + ':' + mi,\n"
+    },
+    {
+      "copy": [
+        804375,
+        599
+      ]
+    },
+    {
+      "text": "      recapUpdated:!!m.recapSupersededBy && !m.postId, canUseRecap:!!m.postId || !m.recapSupersededBy, revisionStyle:m.recapSupersededBy && !m.postId ? 'opacity:.55;' : '', recapShared: !!m.postId, recapLabel: m.postId ? '查看动态' : '分享到动态', recapBtnStyle: m.postId ? 'color: var(--accent);' : 'color: var(--fg2);',\n"
+    },
+    {
+      "copy": [
+        805138,
+        672
+      ]
+    },
+    {
+      "text": "      const isPersonalResult = s.feedList === 'liked' || s.feedList === 'saved';\n"
+    },
+    {
+      "copy": [
+        805810,
+        1423
+      ]
+    },
+    {
+      "text": "        // DEC8_PERSONAL_POST_OPEN_V1: only personal result-card activation opens the original post.\n        isPersonalResult, resultRole: isPersonalResult ? 'link' : undefined, resultTabIndex: isPersonalResult ? 0 : undefined,\n        resultLabel: isPersonalResult ? '查看原动态：' + p.summary.slice(0, 80) : undefined,\n        openResult: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); if (this.state.feedList === 'liked' || this.state.feedList === 'saved') this.openFeedPost(p.id); else this.openConv(p.conv, p.mid); },\n        resultKey: (ev) => { if (ev.target !== ev.currentTarget || !(this.state.feedList === 'liked' || this.state.feedList === 'saved') || (ev.key !== 'Enter' && ev.key !== ' ')) return; ev.preventDefault(); ev.stopPropagation(); this.openFeedPost(p.id); },\n        parentPostId:p.parentPostId || '',hasRecapParent:!!p.parentPostId,parentPostLabel:'接续动态：'+(s.posts.find(x=>x.id===p.parentPostId)?.title || '原动态'),openRecapParent:(ev)=>{ev?.stopPropagation();this.openFeedPost(p.parentPostId);}, id: p.id, by: E[p.by].name, who: who(p.by, 38, E), time: p.time,\n"
+    },
+    {
+      "copy": [
+        807306,
+        23131
+      ]
+    }
+  ]
+}

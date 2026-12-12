@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "base_sha256": "cc5a4d3c5cf6cc7ab113684a79090dcf9c4aaad7b428827a8cbad994842dbcdf",
+  "target_sha256": "de78bfc0a724c95c8d7443290bb421a3c794531dd368d30e0e96f0b6d8ce67aa",
+  "target_bytes": 837344,
+  "operations": [
+    {
+      "copy": [
+        0,
+        70998
+      ]
+    },
+    {
+      "text": "    this._dec8Key = 'mobe-dec8-explicit-discussion-role-v1:' + encodeURIComponent(new URLSearchParams(location.search).get('sceneRun') || 'take-1') + ':' + this._dec8Viewer + ':' + encodeURIComponent(this._dec8Scope);\n"
+    },
+    {
+      "copy": [
+        71103,
+        7199
+      ]
+    },
+    {
+      "text": "  dec8InboxKey(viewer, org) { return 'mobe-dec8-explicit-discussion-inbox-v1:' + encodeURIComponent(new URLSearchParams(location.search).get('sceneRun') || 'take-1') + ':' + encodeURIComponent(org) + ':' + viewer; }\n"
+    },
+    {
+      "copy": [
+        78405,
+        8017
+      ]
+    },
+    {
+      "text": "    try { this._dec8Requests = new BroadcastChannel('mobe-dec8-explicit-discussion-publication-requests-v1:' + encodeURIComponent(new URLSearchParams(location.search).get('sceneRun') || 'take-1')); this._dec8Requests.onmessage = e => { if (this._dec8Viewer !== 'alice' || e.data?.org !== this.state.org) return; Object.values(this.state.dec8Published).forEach(event => { if (event.org === e.data.org && event.audience.includes(e.data.viewer) && e.data.viewer !== 'alice') this.dec8Send(e.data.viewer, event); }); }; } catch {}\n"
+    },
+    {
+      "copy": [
+        86841,
+        113288
+      ]
+    },
+    {
+      "text": ";return (typeof Component!==\"undefined\"&&Component)}}];</script><script id=\"mobe-live-discussion-adapter\">/* Recording-only data adapter. The approved Main rendering and business methods remain in use. */\n(() => {\n  const pre = (window.__dcPre || []).find(p => p.k === 'const ENT = {');\n  if (!pre) throw new Error('Approved Main precompiled component not found');\n  const originalFactory = pre.f;\n  const run = new URLSearchParams(location.search).get('sceneRun') || 'take-1';\n  const lines = Object.freeze({\n    alice: '@Research 把 memory 架构的对比发到群里，@Code 看看实现成本。',\n    research: '三类架构已整理：shared blackboard、per-agent memory、分层 memory。小团队建议 per-agent + 共享 blackboard。',\n    code: '实现成本可控，blackboard 用 Postgres 一张表就够，预计 2 天。',\n    zhou: '可以，明天上午过一下原型。',\n  });\n  const empty = new URLSearchParams(location.search).get('sceneHistory') !== 'keep';\n  const parts = ['research', 'code', 'zhou'];\n  pre.f = function (...args) {\n    const Main = originalFactory.apply(this, args);\n    return class LiveDiscussionScene extends Main {\n      constructor(props) {\n        super(props);\n        if (this._dec8Viewer !== 'alice') return;\n        if (!this.state.liveDiscussion?.version) {\n          const history = this.state.threads.design.filter(m => !Object.values(lines).includes(m.text) && !m.recapSourceIds && m.recap?.summary !== '群里对齐了 memory 架构：per-agent + 共享 blackboard，Code 预估 2 天，明早过原型。');\n          this.state = Object.assign({}, this.state, {\n            threads: Object.assign({}, this.state.threads, { design: empty ? [] : history }),\n            posts: this.state.posts.filter(p => empty ? p.conv !== 'design' : p.summary !== '群里对齐了 memory 架构：per-agent + 共享 blackboard，Code 预估 2 天，明早过原型。'),\n            org: 'Acme', view: 'chat', conv: 'design', m: 'main', draft: '',\n            times: Object.assign({}, this.state.times, { design: empty ? '' : '昨天' }),\n            unread: Object.assign({}, this.state.unread, { design: empty ? 0 : this.state.unread.design }),\n            liveDiscussion: { version: 2, run, aliceSentAt: null }\n          });\n        }\n      }\n      feedStoreKey() { return super.feedStoreKey() + ':scene=' + encodeURIComponent(run); }\n      componentDidMount() {\n        super.componentDidMount();\n        if (this._dec8Viewer !== 'alice') return;\n        window.MobeDemoScene = Object.freeze({\n          ready: true,\n          lines,\n          deliver: part => this.sceneQueue(part),\n          status: () => this.sceneStatus()\n        });\n        window.dispatchEvent(new Event('mobe-demo:ready'));\n      }\n      sceneStatus() {\n        const messages = (this.state.threads.design || []).filter(m => m.demoScenePart || m.recapSourceIds || (m.from === 'me' && m.text === lines.alice));\n        const alice = messages.some(m => m.from === 'me' && m.text === lines.alice);\n        return {\n          run, ready: true, conversation: 'design', currentConv: this.state.conv, view: this.state.view,\n          next: !alice ? 'alice' : parts.find(p => !messages.some(m => m.demoScenePart === p)) || (messages.some(m => m.recapSourceIds) ? null : 'click-recap'),\n          recapReady: this.recapContext('design').messages.length >= 2, recapBusy: this.recapContext('design').busy,\n          aliceSentAt: this.state.liveDiscussion?.aliceSentAt || null,\n          messages: messages.map(m => ({ id: m.id, from: m.from, text: m.recap ? m.recap.summary : m.text, part: m.recapSourceIds ? 'recap' : m.demoScenePart || 'alice', postId: m.postId || null })),\n          postIds: this.state.posts.map(p => p.id)\n        };\n      }\n      say(id, text, context) {\n        if (this._dec8Viewer !== 'alice' || id !== 'design') return super.say(id, text, context);\n        // Invoke the product send path, then suppress only the recording's generic simulated reply.\n        const sent = super.say(id, text, context);\n        clearTimeout(this._r);\n        const changes = { typing: null };\n        if (text === lines.alice && !this.state.liveDiscussion?.aliceSentAt) changes.liveDiscussion = Object.assign({}, this.state.liveDiscussion, { aliceSentAt: Date.now() });\n        this.setState(changes);\n        if (text === lines.alice) window.dispatchEvent(new CustomEvent('mobe-demo:alice-sent', { detail: { id: sent.id, at: performance.now() } }));\n        return sent;\n      }\n      sceneQueue(part) {\n        this._sceneInFlight = this._sceneInFlight || Object.create(null);\n        if (this._sceneInFlight[part]) return this._sceneInFlight[part];\n        const promise = this.sceneDeliver(part); this._sceneInFlight[part] = promise;\n        promise.finally(() => { delete this._sceneInFlight[part]; }); return promise;\n      }\n      async sceneDeliver(part) {\n        if (!parts.includes(part)) return { ok: false, reason: 'unknown-part' };\n        const messages = this.state.threads.design || [];\n        const previous = messages.find(m => m.demoScenePart === part);\n        if (previous) { const stored = this.dec8Save(this.state) && this.persistFeedState(); return { ok: !!stored, duplicate: true, id: previous.id, part, conversation: 'design' }; }\n        if (this.sceneStatus().next !== part) return { ok: false, reason: 'out-of-order', expected: this.sceneStatus().next };\n        const message = { from: part, text: lines[part] };\n        const sent = this.push('design', Object.assign(message, { id: 'scene:' + run + ':' + part, demoScenePart: part }));\n        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));\n        if (this.state.view === 'chat' && this.state.conv === 'design') {\n          const element = Array.from(document.querySelectorAll('.chat-msg[data-message-id]')).find(el => el.getAttribute('data-message-id') === sent.id);\n          element?.scrollIntoView({ block: 'end', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });\n        }\n        const stored = this.dec8Save(this.state) && this.persistFeedState();\n        return { ok: !!stored, reason: stored ? undefined : 'storage-failed', id: sent.id, part, conversation: 'design' };\n      }\n    };\n  };\n})();\n</script><script>window.__resources={\"./Av.dc.html\":\"local:Av.dc.html\"};window.__resourceBlobs={\"local:Av.dc.html\":new Blob([window.__dcFiles[\"Av.dc.html\"]],{type:\"text/html\"})};</script><script>/**\n"
+    },
+    {
+      "copy": [
+        200383,
+        506450
+      ]
+    },
+    {
+      "text": "    this._dec8Key = 'mobe-dec8-explicit-discussion-role-v1:' + encodeURIComponent(new URLSearchParams(location.search).get('sceneRun') || 'take-1') + ':' + this._dec8Viewer + ':' + encodeURIComponent(this._dec8Scope);\n"
+    },
+    {
+      "copy": [
+        706938,
+        7199
+      ]
+    },
+    {
+      "text": "  dec8InboxKey(viewer, org) { return 'mobe-dec8-explicit-discussion-inbox-v1:' + encodeURIComponent(new URLSearchParams(location.search).get('sceneRun') || 'take-1') + ':' + encodeURIComponent(org) + ':' + viewer; }\n"
+    },
+    {
+      "copy": [
+        714240,
+        8017
+      ]
+    },
+    {
+      "text": "    try { this._dec8Requests = new BroadcastChannel('mobe-dec8-explicit-discussion-publication-requests-v1:' + encodeURIComponent(new URLSearchParams(location.search).get('sceneRun') || 'take-1')); this._dec8Requests.onmessage = e => { if (this._dec8Viewer !== 'alice' || e.data?.org !== this.state.org) return; Object.values(this.state.dec8Published).forEach(event => { if (event.org === e.data.org && event.audience.includes(e.data.viewer) && e.data.viewer !== 'alice') this.dec8Send(e.data.viewer, event); }); }; } catch {}\n"
+    },
+    {
+      "copy": [
+        722676,
+        107761
+      ]
+    }
+  ]
+}
