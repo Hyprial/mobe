@@ -156,11 +156,11 @@ Each measured sample records `removedRows` in physical pixels and the SHA-256 of
 PNG. A capture taken after a driver failure without layout measurements stays raw.
 Never trim a band based on its color or apply this crop to native window captures.
 
-The [AppKit control](https://github.com/Hyprial/mobe/actions/runs/49018998096/artifacts/16637100006)
-paired a WebDriver snapshot with native `screencapture` images of the same window immediately
-before and after. Both native captures were pixel-identical. The WebDriver PNG matched
-[the original snapshot](https://github.com/Hyprial/mobe/actions/runs/49016730942/artifacts/16634919268)
-byte for byte. In `results.json`, `scan.before.native` and `scan.after.native` recorded the
+The AppKit control in run `49018998096` (artifact `16637100006`) paired a WebDriver
+snapshot with native `screencapture` images of the same window immediately before and
+after. Both native captures were pixel-identical. The WebDriver PNG matched the original
+snapshot from run `49016730942` (artifact `16634919268`) byte for byte.
+In `results.json`, `scan.before.native` and `scan.after.native` recorded the
 same window and WKWebView frames, 1024 × 681, with the WebView at (0, 0). AppKit's
 `contentLayoutRect` and the DOM viewport were both 1024 × 653.
 
