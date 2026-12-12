@@ -381,6 +381,23 @@ describe('ChatView renders its model', () => {
     expect(container.querySelector('.chat-starters .ui-avatar')).toHaveStyle({ width: '72px' });
   });
 
+  it('offers one task-specific draft after a reply and lets the user skip it', () => {
+    const onCreateAssistant = vi.fn();
+    const model = chatViewModel({
+      subject: SUBJECT, now: NOW, composer: 'ready', history: { status: 'ready', messages: [
+        { id: 'ask', author: 'user', targetId: WORKER, text: '请整理待办' },
+        { id: 'reply', author: 'assistant', targetId: WORKER, text: '先去还书' },
+        { id: 'later', author: 'assistant', targetId: WORKER, text: '再买菜' },
+      ] },
+    });
+    show(model, { ...NOOP, onCreateAssistant, assistantOwner: OWNER });
+    expect(screen.getAllByText('创建待办助手')).toHaveLength(1);
+    fireEvent.click(screen.getByText('创建待办助手'));
+    expect(onCreateAssistant).toHaveBeenCalledWith('todo');
+    fireEvent.click(screen.getByText('以后再说'));
+    expect(screen.queryByText('创建待办助手')).toBeNull();
+  });
+
   it('keeps the page root and names each state', () => {
     const { container, rerender } = show(chatViewModel({ subject: null, now: NOW }));
     expect(container.querySelector('[data-page="chat"]')).toHaveAttribute('data-chat-status', 'landing');

@@ -86,6 +86,8 @@ function Body({ model, actions }: { readonly model: ChatViewModel; readonly acti
         <MessageList
           key={model.subject?.id ?? 'none'}
           items={model.items}
+          assistantOwner={model.subject?.kind === 'direct' ? actions.assistantOwner : undefined}
+          onCreateAssistant={actions.onCreateAssistant}
           canLoadOlder={model.history.canLoadOlder}
           loadingOlder={model.history.loadingOlder}
           historyNotice={model.history.notice}
