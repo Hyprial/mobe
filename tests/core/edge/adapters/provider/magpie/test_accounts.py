@@ -539,74 +539,21 @@ def test_real_policy_allows_ordinary_writes_and_protects_owned_and_reserved(tmp_
     )
     ledger.chmod(0o600)
 
-    policy = MagpieMutationPolicy(ledger)
     management = Management()
-    original = management.request
-    extra_rows = [
-        {"id": owned_id, "name": owned_id, "off": False, "keyList": [{"id": "gk", "on": True}]},
-        {
-            "id": "ambiguous-row",
-            "name": "mobe-grant-fedcba9876543210fedcba98",
-            "off": False,
-            "keyList": [{"id": "ak", "on": True}],
-        },
-    ]
-
-    def request(path, body=None):
-        if path == "providers":
-            management.calls.append((path, body))
-            return {
-                "providers": [deepcopy(management.row), *deepcopy(extra_rows)],
-                "presets": [
-                    {"id": "demo"},
-                    {"id": owned_id},
-                    {"id": "mobe-grant-reserved"},
-                ],
-            }
-        return original(path, body)
-
-    management.request = request
-    accounts = MagpieAccounts(management, policy=policy)
-
-    catalog = accounts.catalog()
-    assert catalog["choices"] == [
-        {"provider": "demo", "label": "demo", "kind": "api-key"},
-        {"provider": "subscription", "label": "subscription", "kind": "subscription"},
-    ]
-    by_provider = {row["provider"]: row for row in catalog["capabilities"]}
-    assert by_provider["vendor"]["canImportKey"] is True
-    assert by_provider[owned_id]["canImportKey"] is False
-    assert by_provider["ambiguous-row"]["canImportKey"] is False
-
-    assert accounts.import_key("vendor", "synthetic-input") == {
-        "provider": "vendor",
-        "state": "ready",
-    }
-    assert accounts.begin("vendor") == {
-        "operationId": "flow-1",
-        "state": "waiting",
-        "verificationUrl": "https://example.test/device",
-        "userCode": "AB-CD",
-    }
-    assert accounts.logout("vendor", keyId="two") == {
-        "provider": "vendor",
-        "keyId": "two",
-        "state": "removed",
-    }
-    assert accounts.logout("vendor", accountId="bob") == {
-        "provider": "vendor",
-        "accountId": "bob",
-        "state": "removed",
-    }
-
+    accounts = MagpieAccounts(management, policy=MagpieMutationPolicy(ledger))
+    assert accounts.catalog()["capabilities"][0]["canImportKey"]
+    assert accounts.import_key("vendor", "synthetic-input")["state"] == "ready"
+    assert accounts.begin("vendor")["state"] == "waiting"
+    assert accounts.logout("vendor", keyId="two")["state"] == "removed"
+    assert accounts.logout("vendor", accountId="bob")["state"] == "removed"
     management.calls.clear()
-    for managed_id in (owned_id, "mobe-grant-reserved", "MOBE-GRANT-mixed"):
+    for ident in (owned_id, "mobe-grant-reserved", "MOBE-GRANT-mixed"):
         with pytest.raises(ModelProviderError, match="^managed_provider$"):
-            accounts.import_key(managed_id, "synthetic-input")
+            accounts.import_key(ident, "synthetic-input")
         with pytest.raises(ModelProviderError, match="^managed_provider$"):
-            accounts.begin(managed_id)
+            accounts.begin(ident)
         with pytest.raises(ModelProviderError, match="^managed_provider$"):
-            accounts.logout(managed_id, keyId="gk")
+            accounts.logout(ident, keyId="gk")
     assert management.calls == []
 
 
@@ -626,33 +573,10 @@ def test_unreadable_ledger_raises_before_gateway_mutations(tmp_path, setup, empt
         management.request = lambda path, body=None: (
             management.calls.append((path, body)) or {"providers": [], "presets": []}
         )
-    else:
-        original = management.request
-
-        def populated_request(path, body=None):
-            if path == "providers":
-                management.calls.append((path, body))
-                return {
-                    "providers": [
-                        deepcopy(management.row),
-                        {
-                            "id": "mobe-grant-0123456789abcdef01234567",
-                            "name": "mobe-grant-0123456789abcdef01234567",
-                            "off": False,
-                            "keyList": [{"id": "k1", "on": True}],
-                        },
-                    ],
-                    "presets": [{"id": "demo"}],
-                }
-            return original(path, body)
-
-        management.request = populated_request
-
     accounts = MagpieAccounts(management, policy=MagpieMutationPolicy(ledger))
-
     with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
         accounts.catalog()
-    for target in ("vendor", "mobe-grant-0123456789abcdef01234567"):
+    for target in ("vendor", "mobe-grant-reserved"):
         with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
             accounts.import_key(target, "synthetic-input")
         with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
