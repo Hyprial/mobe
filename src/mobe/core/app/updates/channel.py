@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import os
 import platform
 import re
@@ -28,6 +29,16 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 from packaging.version import InvalidVersion, Version
+
+from mobe.core.app.configuration.daemon_proxy.policy import (
+    ProxySnapshot,
+    normalize as normalize_proxy,
+    resolve as resolve_proxy,
+)
+from mobe.core.app.configuration.daemon_proxy import (
+    DaemonProxyTransportError,
+    handler_for_snapshot,
+)
 
 from .installation import Installation, UpdateProbeError
 from .receipt import InstallReceipt
@@ -57,6 +68,20 @@ DECISION_DOWNGRADE = "downgrade"
 
 
 _DIGEST = re.compile(r"[0-9a-fA-F]{64}")
+
+
+_MANAGED_CHILD_ENV = "MOBE_AUTOUPDATE_IN_PROCESS_CHILD"
+
+
+_MANAGED_PROXY_ENV = "MOBE_PROXY"
+
+
+_REDIRECT_ERROR_MESSAGES = frozenset(
+    {
+        "invalid channel redirect origin",
+        "cross-origin channel redirect refused",
+    }
+)
 
 
 Opener = Callable[[str, float], Any]
@@ -145,6 +170,65 @@ def _default_opener(url: str, timeout: float) -> Any:
     return urllib.request.build_opener(_SameOriginRedirects()).open(url, timeout=timeout)
 
 
+def managed_child_proxy_snapshot(
+    environ: Mapping[str, str] | None = None,
+) -> ProxySnapshot | None:
+    """Parse the scheduler-projected proxy snapshot inside a managed upgrade job."""
+
+    env = os.environ if environ is None else environ
+    if env.get(_MANAGED_CHILD_ENV) != "1":
+        return None
+    raw_proxy = env.get(_MANAGED_PROXY_ENV)
+    if not isinstance(raw_proxy, str) or not raw_proxy:
+        return ProxySnapshot(source="unavailable", value=None, no_proxy=())
+    bypass_env: dict[str, str] = {}
+    for key in ("NO_PROXY", "no_proxy"):
+        if key in env:
+            bypass_env[key] = env[key]
+    if raw_proxy == "direct":
+        return resolve_proxy("auto", None, (), environ=bypass_env, system=lambda: {})
+    try:
+        _, endpoint, _ = normalize_proxy("custom", raw_proxy, ())
+    except ValueError:
+        return ProxySnapshot(source="unavailable", value=None, no_proxy=())
+    assert endpoint is not None
+    return resolve_proxy(
+        "auto",
+        None,
+        (),
+        environ={"HTTPS_PROXY": endpoint, **bypass_env},
+        system=lambda: {},
+    )
+
+
+def _channel_opener(
+    environ: Mapping[str, str] | None, opener: Opener | None,
+) -> tuple[Opener, bool]:
+    if opener is not None:
+        return opener, False
+    snapshot = managed_child_proxy_snapshot(environ)
+    if snapshot is None:
+        return _default_opener, False
+    handler = handler_for_snapshot(snapshot)
+
+    def _open(url: str, timeout: float) -> Any:
+        return urllib.request.build_opener(_SameOriginRedirects(), handler).open(
+            url, timeout=timeout
+        )
+
+    return _open, True
+
+
+def _download_error_detail(error: Exception, *, managed: bool) -> str:
+    if isinstance(error, DaemonProxyTransportError):
+        return str(error.reason)
+    if not managed:
+        return str(error)
+    if isinstance(error, ValueError) and str(error) in _REDIRECT_ERROR_MESSAGES:
+        return str(error)
+    return "download transport failed"
+
+
 def fetch_manifest(
     track: str,
     *,
@@ -152,23 +236,21 @@ def fetch_manifest(
     opener: Opener | None = None,
 ) -> str:
     url = f"{track_url(track, environ)}/{MANIFEST_NAME}"
-    open_url = _default_opener if opener is None else opener
+    open_url, managed = _channel_opener(environ, opener)
     try:
         with open_url(url, MANIFEST_TIMEOUT) as response:
             body = response.read()
     except urllib.error.HTTPError as error:
-        if error.code == 404:
-            raise UpdateProbeError(
-                f"{MANIFEST_NAME} missing for track {track} (HTTP 404)"
-            ) from error
-        raise UpdateProbeError(
-            f"{MANIFEST_NAME} download failed for track {track} (HTTP {error.code})"
-        ) from error
-    except (OSError, ValueError) as error:
-        raise UpdateProbeError(
-            f"{MANIFEST_NAME} download failed for track {track}: {error}"
-        ) from error
-    return body.decode("utf-8", errors="replace")
+        code = error.code
+        error.close()
+        reason = "missing" if code == 404 else "download failed"
+        failure = f"{MANIFEST_NAME} {reason} for track {track} (HTTP {code})"
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        detail = _download_error_detail(error, managed=managed)
+        failure = f"{MANIFEST_NAME} download failed for track {track}: {detail}"
+    else:
+        return body.decode("utf-8", errors="replace")
+    raise UpdateProbeError(failure)
 
 
 def resolve_channel_wheel(
@@ -201,26 +283,35 @@ def download_wheel(
     wheel: ChannelWheel,
     directory: Path,
     *,
+    environ: Mapping[str, str] | None = None,
     opener: Opener | None = None,
 ) -> Path:
     """Download the wheel into ``directory`` and verify it; nothing else is trusted."""
 
     target = Path(directory) / wheel.name
-    open_url = _default_opener if opener is None else opener
+    open_url, managed = _channel_opener(environ, opener)
     digest = hashlib.sha256()
+    writing = False
     try:
         with open_url(wheel.url, WHEEL_TIMEOUT) as response, target.open("wb") as stream:
+            writing = True
             while chunk := response.read(1 << 20):
                 digest.update(chunk)
                 stream.write(chunk)
-    except (OSError, ValueError) as error:
-        raise UpdateProbeError(f"wheel download failed: {wheel.name}: {error}") from error
-    if digest.hexdigest() != wheel.sha256:
+    except urllib.error.HTTPError as error:
+        code = error.code
+        error.close()
+        failure = f"wheel download failed: {wheel.name} (HTTP {code})"
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        detail = _download_error_detail(error, managed=managed)
+        failure = f"wheel download failed: {wheel.name}: {detail}"
+    else:
+        if digest.hexdigest() == wheel.sha256:
+            return target
+        failure = f"SHA-256 mismatch: {wheel.name} (nothing installed)"
+    if writing:
         target.unlink(missing_ok=True)
-        raise UpdateProbeError(
-            f"SHA-256 mismatch: {wheel.name} (nothing installed)"
-        )
-    return target
+    raise UpdateProbeError(failure)
 
 
 def _public_version(value: str | None) -> Version | None:

@@ -9,7 +9,7 @@ import stat
 import tarfile
 import uuid
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 from mobe.kernel import create_relative_file_symlink
 from mobe.kernel import hc_bin_root
@@ -236,6 +236,7 @@ def ensure_pinned_hc_installed(
     *,
     opener: object | None = None,
     sleep: object | None = None,
+    environ: Mapping[str, str] | None = None,
 ) -> Path:
     """Ensure the current host's pinned hc executable is downloaded and installed."""
     resolved_lock = lock or load_bundled_hc_lock()
@@ -249,6 +250,11 @@ def ensure_pinned_hc_installed(
         kwargs: dict[str, object] = {}
         if opener is not None:
             kwargs["opener"] = opener
+        else:
+            if home is not None:
+                kwargs["home"] = home
+            if environ is not None:
+                kwargs["environ"] = environ
         if sleep is not None:
             kwargs["sleep"] = sleep
         download_hc_archive(resolved_lock.target(target_name), archive, **kwargs)
