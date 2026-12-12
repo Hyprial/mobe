@@ -177,6 +177,8 @@ def main() -> None:
     parser.add_argument("commit")
     parser.add_argument("digest", nargs="?")
     args = parser.parse_args()
+    if build_path := os.environ.pop("MOBE_SEED_BUILD_PATH", None):
+        os.environ["PATH"] = build_path
     if args.mode == "stage":
         stage(args.path, args.commit)
     elif args.mode == "verify":

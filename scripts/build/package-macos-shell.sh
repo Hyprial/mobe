@@ -546,7 +546,7 @@ current_source_commit() {
 }
 
 seed_tool() {
-    uv run --no-project --python "${PYTHON_VERSION}" python -B packaging/clients/offline_seed/candidate.py "$@"
+    MOBE_SEED_BUILD_PATH="$PATH" uv run --no-project --python "${PYTHON_VERSION}" python -B packaging/clients/offline_seed/candidate.py "$@"
 }
 
 write_bootstrap_manifest() {
