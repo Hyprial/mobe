@@ -17,10 +17,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mobe.core.domain.messaging.conversations.record.blocks import ROOT, SUFFIX, block_path, parse_records
+from mobe.core.domain.messaging.conversations.record.blocks import (
+    ROOT,
+    SUFFIX,
+    block_path,
+    decode_blocks,
+    parse_records,
+)
 from mobe.core.domain.messaging.conversations.record.contracts import (
     RecordEntry,
     RecordUnavailable,
+)
+from mobe.core.domain.messaging.conversations.record.kinds import (
+    BlockOverlays,
+    EMPTY_OVERLAYS,
+    merge_overlays,
+    parse_block_overlays,
 )
 from mobe.core.runtime.ports import StorageError
 from mobe.kernel import ORGFS_CONTENT_PENDING
@@ -44,6 +56,7 @@ def _file_cell(path: str, base: str) -> str | None:
 class CellRead:
     entries: tuple[RecordEntry, ...]
     pending: bool
+    overlays: BlockOverlays = EMPTY_OVERLAYS
 
 
 class ConversationDocuments:
@@ -66,7 +79,7 @@ class ConversationDocuments:
         self._base = ROOT
         self._lock = threading.Lock()
         self._light: dict[FileKey, tuple[str, tuple[RecordEntry, ...]]] = {}
-        self._full: OrderedDict[FileKey, tuple[str, tuple[RecordEntry, ...]]] = (
+        self._full: OrderedDict[FileKey, tuple[str, tuple[RecordEntry, ...], BlockOverlays]] = (
             OrderedDict()
         )
         self._cells: dict[str, set[FileKey]] = {}
@@ -177,6 +190,7 @@ class ConversationDocuments:
             self._light.pop(key, None)
             self._full.pop(key, None)
         entries: list[RecordEntry] = []
+        overlay_sets: list[BlockOverlays] = []
         pending = False
         for (space, path), version in sorted(files.items()):
             known = self._light.get((space, path))
@@ -186,7 +200,9 @@ class ConversationDocuments:
             if file is None:
                 pending = True
             elif with_bodies:
-                entries.extend(entry for entry in file if entry.cell_id == cell_id)
+                file_entries, file_overlays = file
+                entries.extend(entry for entry in file_entries if entry.cell_id == cell_id)
+                overlay_sets.append(file_overlays)
         if files:
             self._cells[cell_id] = set(files)
         else:
@@ -195,16 +211,17 @@ class ConversationDocuments:
             self._pending_cells.add(cell_id)
         else:
             self._pending_cells.discard(cell_id)
-        return CellRead(tuple(entries), pending)
+        overlays = merge_overlays(overlay_sets) if overlay_sets else EMPTY_OVERLAYS
+        return CellRead(tuple(entries), pending, overlays)
 
     def _full_file(
         self, fs: Any, space: str, path: str, version: str
-    ) -> tuple[RecordEntry, ...] | None:
+    ) -> tuple[tuple[RecordEntry, ...], BlockOverlays] | None:
         key = (space, path)
         cached = self._full.get(key)
         if cached is not None and cached[0] == version:
             self._full.move_to_end(key)
-            return cached[1]
+            return cached[1], cached[2]
         self.reads += 1
         try:
             content, read_version = fs.read_text(space, path)
@@ -213,18 +230,20 @@ class ConversationDocuments:
                 raise RecordUnavailable(str(error.code)) from error
             self._light.pop(key, None)
             self._full.pop(key, None)
-            return None if error.code == ORGFS_CONTENT_PENDING else ()
+            return None if error.code == ORGFS_CONTENT_PENDING else ((), EMPTY_OVERLAYS)
         except Exception as error:  # noqa: BLE001 - any OrgFS failure falls back to the queue
             raise RecordUnavailable(type(error).__name__) from error
-        entries = tuple(parse_records(str(content)).values())
+        text = str(content)
+        entries = tuple(parse_records(text).values())
+        overlays = parse_block_overlays(decode_blocks(text))
         self._light[key] = (
             str(read_version), tuple(dataclasses.replace(entry, body=b"") for entry in entries)
         )
-        self._full[key] = (str(read_version), entries)
+        self._full[key] = (str(read_version), entries, overlays)
         self._full.move_to_end(key)
         while len(self._full) > FULL_CACHE_FILES:
             self._full.popitem(last=False)
-        return entries
+        return entries, overlays
 
     def _index_markers(self) -> dict[str, tuple[int, int]]:
         if self._index is None or not self._index.is_file():

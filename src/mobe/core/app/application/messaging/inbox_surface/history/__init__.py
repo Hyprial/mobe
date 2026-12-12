@@ -231,7 +231,7 @@ class _MessageHistoryMixin:
 
         from mobe.core.domain.messaging.conversations import merged_read, thread_filtered
 
-        from .records import record_messages_for
+        from .records import record_cell_for
 
         if is_group_id_segment(str(params.get("conversationId") or "")):
             from ..groups.history import group_history
@@ -248,7 +248,7 @@ class _MessageHistoryMixin:
             ),
             None,
         )
-        recorded, available, pending = record_messages_for(
+        recorded, overlays, available, pending = record_cell_for(
             self,
             cell_id,
             keys=self._consumer_read_keys(participant),
@@ -277,6 +277,7 @@ class _MessageHistoryMixin:
             participant=participant,
             conversation_id=cell_id,
             classed=True,
+            project=partial(_classed_entry, overlays=overlays),
         )
         completeness = "complete"
         if not available:
@@ -328,6 +329,27 @@ class _MessageHistoryMixin:
             )
             for key in self._consumer_read_keys(participant)
         )
+
+    def _ipc_conversations_block_edit(
+        self, params: JsonObject, _trusted_message_origin: str | None = None
+    ) -> JsonObject:
+        from ..blocks import edit_block
+
+        return edit_block(self, dict(params), trusted_origin=_trusted_message_origin)
+
+    def _ipc_conversations_members_publish_set(
+        self, params: JsonObject, _trusted_message_origin: str | None = None
+    ) -> JsonObject:
+        from ..blocks import set_member_publish
+
+        return set_member_publish(self, dict(params), trusted_origin=_trusted_message_origin)
+
+    def _ipc_feed_blocks_publish(
+        self, params: JsonObject, _trusted_message_origin: str | None = None
+    ) -> JsonObject:
+        from ..blocks import publish_block
+
+        return publish_block(self, dict(params), trusted_origin=_trusted_message_origin)
 
 
 HistoryRead = Callable[..., Sequence[Any]]
@@ -840,19 +862,28 @@ def _v2_page(
     }
 
 
-def _classed_entry(message: Any) -> JsonObject:
+def _classed_entry(message: Any, *, overlays: Any = None) -> JsonObject:
     entry = {
         **_query_entry(message, kind="message"),
         "messageClass": message_class_of(message).value,
     }
-    from mobe.core.domain.messaging.interface import direct_metadata, recap_fields
+    from mobe.core.domain.messaging.interface import (
+        apply_block_overlay,
+        direct_metadata,
+        recap_fields,
+    )
 
     if metadata := direct_metadata(message.payload):
         entry.update(recap_fields(message.message_id, message.sender, metadata["tags"]))
     omitted = getattr(message, "body_omitted", None)
     if isinstance(omitted, str) and omitted:
         entry["bodyOmitted"] = omitted
-    return entry
+    return apply_block_overlay(
+        entry,
+        block_id=message.message_id,
+        kind=entry["kind"],
+        overlays=overlays,
+    )
 
 
 def _encode_history_cursor_v2(

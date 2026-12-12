@@ -357,6 +357,10 @@ Rules:
   a group conversation (``g.`` id) that no readable chat space holds, and
   a caller that is not a current member of the group it names.  Both were
   approved by the repository owner on 2026-11-19.
+- ``BLOCK_NOT_FOUND`` and ``BLOCK_NOT_PUBLISHABLE`` (feed/recap #746, Slice 3,
+  2026-12-13): raised by ``conversations.block.edit`` and ``feed.blocks.publish``
+  when a conversation has no block with the given id or when a non-recap block
+  is targeted for publication.
 """
 
 USER_KEY_ABSENT = "USER_KEY_ABSENT"
@@ -429,6 +433,8 @@ INVALID_AGENT_NAME = "INVALID_AGENT_NAME"
 USER_AGENT_IMMUTABLE = "USER_AGENT_IMMUTABLE"
 CONVERSATION_NOT_FOUND = "CONVERSATION_NOT_FOUND"
 CONVERSATION_NOT_MEMBER = "CONVERSATION_NOT_MEMBER"
+BLOCK_NOT_FOUND = "BLOCK_NOT_FOUND"
+BLOCK_NOT_PUBLISHABLE = "BLOCK_NOT_PUBLISHABLE"
 AGENT_ADDRESS_RETIRED = "AGENT_ADDRESS_RETIRED"
 AGENT_CREATE_COMMIT_FAILED = "AGENT_CREATE_COMMIT_FAILED"
 AGENT_CREATE_ROLLBACK_PENDING = "AGENT_CREATE_ROLLBACK_PENDING"
