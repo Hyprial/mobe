@@ -1,0 +1,271 @@
+/*
+ * Decision record (first-use onboarding, #522 F01-F04 B01-B03, 2026-12-12):
+ * - First-use welcome hero, onboarding setup card and Pi guide dialog styles.
+ * - Consumes --ui-* tokens only; shared desktop and 390x844 phone responsive layout
+ *   with min-width: 0, safe-area padding and reduced-motion fallback.
+ */
+
+.first-use-page {
+  display: grid;
+  gap: var(--ui-space-5);
+  width: 100%;
+  max-width: var(--ui-measure-content);
+  min-width: 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.first-use-welcome {
+  display: grid;
+  gap: var(--ui-space-4);
+  min-width: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+}
+
+.first-use-welcome__hero,
+.first-use-welcome__step {
+  display: grid;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.first-use-welcome__hero {
+  justify-items: start;
+}
+
+.first-use-welcome__title {
+  margin: 0;
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-2xl);
+  font-weight: var(--ui-weight-semibold);
+  line-height: var(--ui-leading-tight);
+}
+
+.first-use-welcome__title:focus-visible {
+  outline: var(--ui-focus-width) solid var(--ui-focus);
+  outline-offset: 2px;
+  border-radius: var(--ui-radius-xs);
+}
+
+.first-use-welcome__tagline,
+.first-use-welcome__body,
+.first-use-welcome__cue,
+.first-use__hint,
+.first-use__guidance-summary,
+.first-use__guidance-text,
+.first-use__guide-note {
+  margin: 0;
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-md);
+  line-height: var(--ui-leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.first-use-welcome__cue {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-sm);
+}
+
+.first-use-section {
+  min-width: 0;
+}
+
+.first-use-card {
+  display: grid;
+  gap: var(--ui-space-4);
+  min-width: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+}
+
+.first-use-card__head {
+  display: grid;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.first-use-card__title {
+  margin: 0;
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-lg);
+  font-weight: var(--ui-weight-semibold);
+  line-height: var(--ui-leading-tight);
+}
+
+.first-use__panel {
+  display: grid;
+  gap: var(--ui-space-4);
+  min-width: 0;
+}
+
+.first-use__panel-bar {
+  display: flex;
+  align-items: center;
+}
+
+.first-use__engine-head {
+  display: grid;
+  gap: var(--ui-space-1);
+  min-width: 0;
+}
+
+.first-use__engine-title {
+  margin: 0;
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-lg);
+  font-weight: var(--ui-weight-semibold);
+  line-height: var(--ui-leading-snug);
+}
+
+.first-use__group {
+  display: grid;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.first-use__group-label {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-sm);
+  font-weight: var(--ui-weight-medium);
+}
+
+.first-use__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.first-use__choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-height: var(--ui-control-height-md);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
+  cursor: pointer;
+  transition: background-color var(--ui-motion-fast) var(--ui-ease-standard),
+    border-color var(--ui-motion-fast) var(--ui-ease-standard);
+}
+
+.first-use__choice:has(input:checked) {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-selected);
+}
+
+.first-use__choice:has(input:focus-visible) {
+  outline: var(--ui-focus-width) solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+.first-use__guidance {
+  display: grid;
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-muted);
+  min-width: 0;
+}
+
+.first-use__guidance-summary {
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
+  font-weight: var(--ui-weight-medium);
+}
+
+.first-use__guidance-text {
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-sm);
+}
+
+.first-use__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.first-use__guide {
+  display: grid;
+  gap: var(--ui-space-4);
+  min-width: 0;
+}
+
+.first-use__guide-steps {
+  display: grid;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding-left: var(--ui-space-5);
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-md);
+  line-height: var(--ui-leading-relaxed);
+}
+
+.first-use__guide-links {
+  display: grid;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-muted);
+  min-width: 0;
+}
+
+.first-use__guide-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.first-use__guide-anchor {
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
+  font-weight: var(--ui-weight-medium);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.first-use__guide-host {
+  color: var(--ui-ink-3);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-xs);
+  overflow-wrap: anywhere;
+}
+
+.first-use__guide-note {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+}
+
+@media (max-width: 640px) {
+  .first-use__choices {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .first-use__choice {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .first-use__actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .first-use__actions > .ui-button {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .first-use__choice {
+    transition: none;
+  }
+}

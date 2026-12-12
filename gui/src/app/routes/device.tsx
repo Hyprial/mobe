@@ -61,7 +61,8 @@ import {
   type DeviceApis,
   type DeviceSectionLink,
 } from '../../features/settings';
-import type { DeviceSection, GuiRoute } from '../../state/routes';
+import type { GuiRoute, DeviceSection } from '../../state/routes';
+import { FirstUseSetupCard } from '../first-use';
 import { usePageAvailable } from '../page-availability';
 import { useTheme } from '../theme';
 import { defineRouteModule, type RouteContext } from './types';
@@ -189,12 +190,28 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
     onAskLogout: () => ctx.shell.openPopover('logout-confirm'),
   });
   const sub = model.section !== 'list';
+  const canOpenProviderKeys = ctx.authenticated && ctx.ports !== undefined
+    && hasDeviceRead(ctx.ports.device) && Boolean(ctx.ports.providers);
+  const onboarding = model.section === 'list' ? (
+    <FirstUseSetupCard
+      account={session.snapshot.account}
+      device={session.snapshot.device}
+      statusLoaded={session.statusLoaded}
+      busy={session.busy}
+      hasDeviceInit={session.hasDeviceInit}
+      deviceName={deviceName}
+      canOpenProviderKeys={canOpenProviderKeys}
+      onInitializeDevice={() => void session.run('device', '准备当前设备')}
+      onRefreshStatus={() => void session.run('read', '核对设备状态')}
+      onOpenProviderKeys={() => ctx.shell.navigate(deviceRoute(null, 'provider-keys'))}
+    />
+  ) : undefined;
   return (
     <ShellPage
       title={model.title}
       {...(sub ? { onBack: () => ctx.shell.navigate({ page: 'settings' }), backLabel: '返回用户设置' } : {})}
     >
-      <UserSettingsView model={model} actions={actions} />
+      <UserSettingsView model={model} actions={actions} onboarding={onboarding} />
     </ShellPage>
   );
 }
