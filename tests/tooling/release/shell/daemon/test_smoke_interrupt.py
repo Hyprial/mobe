@@ -54,7 +54,7 @@ def _command(tmp_path: Path, parent: Path, mode: str, evidence: Path, hold: int)
         "from tests.tooling.release.shell.daemon.test_smoke_daemon import _prepare_thin\n"
         "from tests.tooling.release.shell.support import load\n"
         "patch = pytest.MonkeyPatch()\n"
-        f"fixture = _prepare_thin(patch, Path({str(tmp_path)!r}), {mode!r}, app_home=False)\n"
+        f"fixture = _prepare_thin(patch, Path({str(tmp_path)!r}), {mode!r})\n"
         "raise SystemExit(load('smoke_bundle').main([\n"
         "    '--app', str(fixture.app),\n"
         f"    '--root-parent', {str(parent)!r},\n"

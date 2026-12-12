@@ -78,6 +78,11 @@ pub struct StopBudget {
 }
 
 impl StopBudget {
+    pub const BOOTSTRAP: StopBudget = StopBudget {
+        stdin_grace: Duration::ZERO,
+        ..Self::PLANNED
+    };
+
     pub const PLANNED: StopBudget = StopBudget {
         stdin_grace: Duration::from_secs(8),
         term_grace: Duration::from_secs(7),

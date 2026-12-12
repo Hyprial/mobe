@@ -1,29 +1,11 @@
 //! Resumable bootstrap orchestration and bounded one-shot child execution.
 //!
-//! Decisions (desktop shared-install plan sections 4, 8.2, and 10.1):
-//! - The process runner is the only replaceable side effect. Receipt parsing,
-//!   private state transitions, serialization, and bounded diagnostics remain
-//!   production behavior under both fake and real runners.
-//! - Unix attempts serialize on an OS-backed flock whose ownership ends on file
-//!   close or process death. State is re-read after acquisition so a waiter
-//!   adopts a completed install. Windows compilation is retained without
-//!   claiming equivalent concurrency semantics in this slice.
-//! - Child stdout/stderr travel through bounded channels and fixed-size reads.
-//!   Timeout, overflow, and I/O failures all use the existing planned stop/reap
-//!   path. Typed errors and the webview never receive arbitrary child output.
-//! - Default-home absence is observed before creation; a matching ready record
-//!   alone returns to init. Explicit homes retain their inherited state root,
-//!   while the default home drops an unrelated inherited state override.
-//! - Only NotFound proves that a tool environment is absent. An app-owned
-//!   installing record may adopt a valid receipt's authoritative tool root;
-//!   other state/receipt mismatches remain fail closed.
+//! The user receipt selects installation or the installed CLI. The shell runs
+//! init for the selected home before GUI launch and keeps no readiness record.
+//! The advisory lock serializes shell invocations sharing a receipt.
 
-use super::receipt::{resolve_install, ResolveError, ResolvedInstall};
-use super::state::{read_state, write_state, BootstrapRecord, StateError};
-use super::{
-    bootstrap_decision, init_service_ready, installer_invocation, BootstrapDecision,
-    BootstrapFacts, BootstrapRepair, BootstrapState, ExistingInstall,
-};
+use super::receipt::{resolve_install, ResolveError};
+use super::{init_service_ready, installer_invocation, BootstrapRepair};
 use crate::child::{spawn_captured, CaptureEvent, ChildProcess, StopBudget};
 use crate::command::{LaunchCommand, INSTALLED_PREFIX};
 use crate::home::{ensure_app_home, EnvChange};
@@ -207,9 +189,8 @@ fn stop_after_error(child: &ChildProcess, budget: StopBudget) {
 pub struct BootstrapConfig {
     pub home: PathBuf,
     pub receipt_path: PathBuf,
-    pub state_path: PathBuf,
+    pub explicit_home: bool,
     pub log_dir: PathBuf,
-    pub tool_dir: PathBuf,
     pub launcher_override: Option<OsString>,
     pub uv_tool_dir: Option<PathBuf>,
     pub xdg_data_home: Option<PathBuf>,
@@ -223,7 +204,6 @@ pub enum BootstrapError {
     RetryInstall,
     RetryInit,
     Repair(BootstrapRepair),
-    State,
     Home,
     Lock,
 }
@@ -238,7 +218,6 @@ impl Display for BootstrapError {
                 f.write_str("mobe service initialization did not complete; reopen the app to retry")
             }
             Self::Repair(error) => Display::fmt(error, f),
-            Self::State => f.write_str("the shell bootstrap state could not be written safely"),
             Self::Home => f.write_str("the app home could not be created safely"),
             Self::Lock => {
                 f.write_str("concurrent shell bootstrap attempts could not be serialized")
@@ -260,146 +239,63 @@ pub fn prepare_gui(
     {
         return Ok(LaunchCommand::new(program));
     }
-    let home_missing = match fs::symlink_metadata(&config.home) {
-        Ok(_) => false,
-        Err(error) => error.kind() == io::ErrorKind::NotFound,
-    };
-    if !has_explicit_home(config) {
+    if !config.explicit_home {
         let changes = [EnvChange::Set(
             OsString::from("MOBE_HOME"),
             config.home.clone().into_os_string(),
         )];
         ensure_app_home(&changes).map_err(|_| BootstrapError::Home)?;
     }
-    let _lock = BootstrapLock::acquire(&config.state_path)?;
-    let mut record = read_state(&config.state_path).map_err(map_state_read)?;
-    if let Some(record) = &record {
-        if record.home != config.home {
-            return Err(BootstrapError::Repair(BootstrapRepair::ConflictingState));
+    let interpreter = match installed_interpreter(config)? {
+        Some(interpreter) => interpreter,
+        None => {
+            let _lock = BootstrapLock::acquire(&config.receipt_path, config.install_timeout)?;
+            match installed_interpreter(config)? {
+                Some(interpreter) => interpreter,
+                None => install(config, runner)?,
+            }
         }
+    };
+    let command = installed_command(&interpreter);
+    initialize(config, runner, &command)?;
+    Ok(command)
+}
+
+fn installed_interpreter(config: &BootstrapConfig) -> Result<Option<PathBuf>, BootstrapError> {
+    match resolve(config) {
+        Ok(interpreter) => Ok(Some(interpreter)),
+        Err(ResolveError::Io(error)) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(ResolveError::InvalidInterpreter(_) | ResolveError::NoUsableInterpreter) => {
+            Err(BootstrapError::Repair(BootstrapRepair::MissingInterpreter))
+        }
+        Err(_) => Err(BootstrapError::Repair(BootstrapRepair::InvalidInstall)),
     }
-    let resolved = match resolve_install(
+}
+
+fn resolve(config: &BootstrapConfig) -> Result<PathBuf, ResolveError> {
+    resolve_install(
         &config.receipt_path,
         config.uv_tool_dir.as_deref(),
         config.xdg_data_home.as_deref(),
         config.user_home.as_deref(),
-    ) {
-        Ok(install) => Some(install),
-        Err(ResolveError::Io(error)) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(ResolveError::InvalidInterpreter(_) | ResolveError::NoUsableInterpreter) => {
-            return Err(BootstrapError::Repair(BootstrapRepair::MissingInterpreter));
-        }
-        Err(_) => return Err(BootstrapError::Repair(BootstrapRepair::InvalidInstall)),
-    };
-    if let Some(record) = &record {
-        let expected_tool_dir = resolved
-            .as_ref()
-            .map(|install| &install.tool_dir)
-            .unwrap_or(&config.tool_dir);
-        if &record.tool_dir != expected_tool_dir {
-            if record.state != BootstrapState::Installing || resolved.is_none() {
-                return Err(BootstrapError::Repair(BootstrapRepair::ConflictingState));
-            }
-        }
-    }
-    if record
-        .as_ref()
-        .is_some_and(|record| record.state == BootstrapState::Installing)
-    {
-        if let Some(install) = resolved.as_ref() {
-            record.as_mut().unwrap().tool_dir = install.tool_dir.clone();
-        }
-    }
-    if home_missing
-        && record
-            .as_ref()
-            .is_some_and(|record| record.state == BootstrapState::Ready)
-    {
-        let tool_dir = record.as_ref().unwrap().tool_dir.clone();
-        write_record(config, BootstrapState::Installed, &tool_dir)?;
-        record.as_mut().unwrap().state = BootstrapState::Installed;
-    }
-    let state = record
-        .as_ref()
-        .map(|record| record.state)
-        .unwrap_or(BootstrapState::Missing);
-    let tool_environment_exists = match resolved.as_ref() {
-        Some(_) => false,
-        None => tool_environment_exists(config).map_err(|_| BootstrapError::State)?,
-    };
-    let facts = BootstrapFacts {
-        install: resolved.as_ref().map(|install| ExistingInstall {
-            installed_version: install.installed_version.clone(),
-            interpreter_exists: true,
-        }),
-        tool_environment_exists,
-        state,
-    };
-    let decision = bootstrap_decision(&facts).map_err(BootstrapError::Repair)?;
-    match decision {
-        BootstrapDecision::Launch => Ok(installed_command(resolved.as_ref().unwrap())),
-        BootstrapDecision::Initialize => {
-            let install = resolved.as_ref().unwrap();
-            write_record(config, BootstrapState::Installed, &install.tool_dir)?;
-            initialize(config, runner, install)
-        }
-        BootstrapDecision::Install => {
-            let install = install(config, runner)?;
-            initialize(config, runner, &install)
-        }
-    }
-}
-
-fn installed_command(install: &ResolvedInstall) -> LaunchCommand {
-    LaunchCommand::new(&install.interpreter).with_prefix(INSTALLED_PREFIX)
-}
-
-fn tool_environment_exists(config: &BootstrapConfig) -> io::Result<bool> {
-    match fs::symlink_metadata(config.tool_dir.join("mobe")) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
-    }
-}
-
-fn write_record(
-    config: &BootstrapConfig,
-    state: BootstrapState,
-    tool_dir: &Path,
-) -> Result<(), BootstrapError> {
-    write_state(
-        &config.state_path,
-        &BootstrapRecord {
-            state,
-            home: config.home.clone(),
-            tool_dir: tool_dir.to_path_buf(),
-        },
     )
-    .map_err(|_| BootstrapError::State)
 }
 
-fn map_state_read(error: StateError) -> BootstrapError {
-    match error {
-        StateError::Malformed
-        | StateError::TooLarge
-        | StateError::InvalidPath(_)
-        | StateError::NotPrivate => BootstrapError::Repair(BootstrapRepair::ConflictingState),
-        _ => BootstrapError::State,
-    }
+fn installed_command(interpreter: &Path) -> LaunchCommand {
+    LaunchCommand::new(interpreter).with_prefix(INSTALLED_PREFIX)
 }
 
 fn install(
     config: &BootstrapConfig,
     runner: &dyn ProcessRunner,
-) -> Result<ResolvedInstall, BootstrapError> {
-    write_record(config, BootstrapState::Installing, &config.tool_dir)?;
+) -> Result<PathBuf, BootstrapError> {
     let invocation = installer_invocation();
     let request = ProcessRequest {
         command: with_home(config, invocation.command),
         args: Vec::new(),
         stdin: invocation.script.as_bytes().to_vec(),
         timeout: config.install_timeout,
-        stop_budget: StopBudget::PLANNED,
+        stop_budget: StopBudget::BOOTSTRAP,
         output_limit: OUTPUT_LIMIT,
     };
     match runner.run(&request) {
@@ -413,34 +309,26 @@ fn install(
             return Err(BootstrapError::RetryInstall);
         }
     }
-    let install = resolve_install(
-        &config.receipt_path,
-        config.uv_tool_dir.as_deref(),
-        config.xdg_data_home.as_deref(),
-        config.user_home.as_deref(),
-    )
-    .map_err(|_| {
+    resolve(config).map_err(|_| {
         record_failure(config, "install", "INVALID_RECEIPT", None);
         BootstrapError::RetryInstall
-    })?;
-    write_record(config, BootstrapState::Installed, &install.tool_dir)?;
-    Ok(install)
+    })
 }
 
 fn initialize(
     config: &BootstrapConfig,
     runner: &dyn ProcessRunner,
-    install: &ResolvedInstall,
-) -> Result<LaunchCommand, BootstrapError> {
+    command: &LaunchCommand,
+) -> Result<(), BootstrapError> {
     let request = ProcessRequest {
-        command: with_home(config, installed_command(install)),
+        command: with_home(config, command.clone()),
         args: ["init", "--service", "--json"]
             .into_iter()
             .map(OsString::from)
             .collect(),
         stdin: Vec::new(),
         timeout: config.init_timeout,
-        stop_budget: StopBudget::PLANNED,
+        stop_budget: StopBudget::BOOTSTRAP,
         output_limit: OUTPUT_LIMIT,
     };
     match runner.run(&request) {
@@ -449,8 +337,7 @@ fn initialize(
                 .ok()
                 .is_some_and(|text| init_service_ready(output.status, text)) =>
         {
-            write_record(config, BootstrapState::Ready, &install.tool_dir)?;
-            Ok(installed_command(install))
+            Ok(())
         }
         Ok(output) => {
             record_failure(config, "init", "NOT_READY", output.status);
@@ -463,18 +350,13 @@ fn initialize(
     }
 }
 
-fn has_explicit_home(config: &BootstrapConfig) -> bool {
-    std::env::var_os("MOBE_HOME")
-        .is_some_and(|value| !value.is_empty() && PathBuf::from(value) == config.home)
-}
-
 fn with_home(config: &BootstrapConfig, command: LaunchCommand) -> LaunchCommand {
     let mut environment = command.environment().to_vec();
     environment.push(EnvChange::Set(
         OsString::from("MOBE_HOME"),
         config.home.clone().into_os_string(),
     ));
-    if !has_explicit_home(config) {
+    if !config.explicit_home {
         environment.push(EnvChange::Remove(OsString::from("HARNESS_STATE_DIR")));
     }
     command.with_environment(environment)
@@ -577,11 +459,11 @@ struct BootstrapLock {
 
 impl BootstrapLock {
     #[cfg(unix)]
-    fn acquire(state_path: &Path) -> Result<Self, BootstrapError> {
+    fn acquire(receipt_path: &Path, timeout: Duration) -> Result<Self, BootstrapError> {
         use std::os::fd::AsRawFd;
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
-        let parent = state_path.parent().ok_or(BootstrapError::Lock)?;
+        let parent = receipt_path.parent().ok_or(BootstrapError::Lock)?;
         fs::create_dir_all(parent).map_err(|_| BootstrapError::Lock)?;
         let path = parent.join("shell-bootstrap.lock");
         let file = OpenOptions::new()
@@ -594,18 +476,27 @@ impl BootstrapLock {
             .map_err(|_| BootstrapError::Lock)?;
         file.set_permissions(fs::Permissions::from_mode(0o600))
             .map_err(|_| BootstrapError::Lock)?;
+        let started = Instant::now();
         loop {
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
                 return Ok(Self { _file: file });
             }
-            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            if !matches!(
+                io::Error::last_os_error().kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+            ) {
                 return Err(BootstrapError::Lock);
             }
+            let remaining = timeout.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                return Err(BootstrapError::Lock);
+            }
+            thread::sleep(remaining.min(Duration::from_millis(50)));
         }
     }
 
     #[cfg(not(unix))]
-    fn acquire(_state_path: &Path) -> Result<Self, BootstrapError> {
+    fn acquire(_receipt_path: &Path, _timeout: Duration) -> Result<Self, BootstrapError> {
         Ok(Self {})
     }
 }

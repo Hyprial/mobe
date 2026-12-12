@@ -246,7 +246,9 @@ def _perform_upgrade(
             {**resolved, **tool_guard},
         )
     services._prime_post_install_restart_imports()
-    completed, installed = _install_channel_wheel(uv=uv, wheel=wheel, resolved=resolved)
+    completed, installed = _install_channel_wheel(
+        uv=uv, wheel=wheel, resolved=resolved, tool_dir=tool_guard["toolDir"]
+    )
     installed_version = installed.version or wheel.version
     result: JsonObject = {
         "ok": True,
