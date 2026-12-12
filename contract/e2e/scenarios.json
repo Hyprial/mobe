@@ -601,7 +601,7 @@
       "assertions": [
         "two disposable daemons use only explicit loopback endpoints and no system discovery, Tailnet, or Headscale",
         "A sees B actor liveliness, both users join one orgfs space, and an A-authored update reaches B before redial",
-        "a protocol-v5 fixture binds the first directory peer inside a one-slot pool without redialing",
+        "a protocol-v8 fixture binds the first directory peer inside a one-slot pool without redialing",
         "a second directory peer exhausts the pool, grows one fixed slot, and logs zenoh.forwarding.redialed with both slots",
         "maintenance remains unstalled and the retry pump continues after redial",
         "an A to B request and correlated B to A reply both deliver after redial",

@@ -29,6 +29,31 @@ def scenario_root():
         yield Path(temporary)
 
 
+def seed_directory(authority, member, org: str) -> str:
+    """Prepare the two-member fixture before the authority starts. B must still join over Zenoh."""
+    from mobe.core.domain.cells.kinds.org.network.create import write_default_acl_policy
+    from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
+    from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+
+    owner = 'user:' + authority.env['MOBE_OWNER']
+    user = 'user:' + member.env['MOBE_OWNER']
+    runtime = OrgFsRuntime(authority.root / 'state', node_id=authority.node_id, author=owner)
+    try:
+        fs = runtime.facade
+        directory = fs.create_space(org)
+        store = OrgFsDirectoryStore(fs)
+        store.ensure_org_directory_roots(org)
+        acl = fs.create_space(org + '-acl')
+        write_default_acl_policy(fs, acl.space_id)
+        fs.update_space_meta(directory.space_id, {'aclSpaceId': acl.space_id})
+        store.put_org_meta(org, {'state': 'active'})
+        fs.invite(directory.space_id, user, 'rw')
+        fs.invite(acl.space_id, user, 'ro')
+        return directory.space_id
+    finally:
+        runtime.close()
+
+
 def install_member_harness(daemon):
     """Put a fake ``codex`` on the daemon's PATH that ends turns and touches no flag."""
 
