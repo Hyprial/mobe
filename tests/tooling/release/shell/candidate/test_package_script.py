@@ -89,7 +89,7 @@ def test_the_stages_of_the_plan_run_in_order() -> None:
         "codesign --verify --deep --strict",
         "--stop sigterm --second-start",
         "--stop kill9 --app-home",
-        "SHA256SUMS",
+        '${OUT}/SHA256SUMS',
     ]
     positions = [code.index(needle) for needle in order]
     assert positions == sorted(positions)
