@@ -16,11 +16,18 @@ service-connect-v1 扩展以 [service-connect baseline-C contract](../service-co
 
 ## HTTP proxy underlay (0.5.5.4)
 
-The daemon passes an immutable launch snapshot of `HTTP_PROXY`, `HTTPS_PROXY`,
-`http_proxy`, `https_proxy`, `NO_PROXY`, and `no_proxy`. Uppercase wins over
-lowercase; HTTPS falls back to HTTP proxy when neither HTTPS variable is set.
-`ALL_PROXY`/`all_proxy` and ambient `TS_*` remain excluded. Restart with a new
-launch snapshot to change proxy settings. No URL or credential is logged.
+At each managed launch or relaunch, the daemon reads the current home's
+`MOBE_PROXY` and projects a single immutable route into both cases of
+`HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. Direct mode removes scheme proxies.
+Bare host exclusions match exactly and leading-dot exclusions match
+subdomains. Loopback addresses and localhost names always bypass the proxy.
+An unavailable policy stops launch within the existing restart budget.
+Saving a new setting leaves the running sidecar and peer streams alone.
+
+Offline maintenance keeps its own environment. For independent launches,
+uppercase takes precedence and HTTPS inherits HTTP if unset.
+The child environment still excludes `ALL_PROXY`, `all_proxy` and ambient
+`TS_*` settings. No proxy address or credential is logged.
 
 DERP map HTTPS and DERP TCP use this policy. DERP CONNECT targets use the map's
 hostname, never its IPv4/IPv6 hint; the port defaults to 443. NO_PROXY applies

@@ -58,3 +58,29 @@ func TestNodeProxyClassificationHonoursNoProxy(t *testing.T) {
 		t.Fatal("node classified as proxied without any proxy configuration")
 	}
 }
+
+func TestManagedRouteUsesExactHostsAndMandatoryBypass(t *testing.T) {
+	endpoint := "http://proxy.invalid:8080"
+	env := map[string]string{
+		"MOBE_PROXY": endpoint, "HTTP_PROXY": endpoint, "HTTPS_PROXY": endpoint,
+		"NO_PROXY": "exact.invalid,.group.invalid",
+	}
+	p := newPolicy(func(k string) string { return env[k] })
+	for _, tc := range []struct {
+		host string
+		via  bool
+	}{
+		{"exact.invalid", false}, {"exact.invalid.", false}, {"nested.exact.invalid", true},
+		{"group.invalid", true}, {"nested.group.invalid", false}, {"notgroup.invalid", true},
+		{"localhost.", false}, {"app.localhost", false}, {"relay.invalid", true},
+	} {
+		req := &http.Request{URL: &url.URL{Scheme: "https", Host: tc.host}}
+		proxy, err := p.proxy(req)
+		if err != nil || (proxy != nil) != tc.via {
+			t.Errorf("map route for %s should use proxy %v", tc.host, tc.via)
+		}
+		if p.proxiesNode(&tailcfg.DERPNode{HostName: tc.host}) != tc.via {
+			t.Errorf("DERP route for %s should use proxy %v", tc.host, tc.via)
+		}
+	}
+}

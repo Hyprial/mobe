@@ -455,6 +455,11 @@ def test_close_cancels_pending_relaunch_and_is_terminal() -> None:
 
 
 def _app(tmp_path: Path, monkeypatch, *, command: str) -> DaemonApplication:
+    from mobe.core.app.configuration.daemon_proxy import DaemonProxy
+
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700, exist_ok=True)
+    DaemonProxy.for_home(home).set(expected_revision=0, mode="off", no_proxy=[])
     monkeypatch.setenv("MOBE_FORWARDING_COMMAND", command)
     monkeypatch.setenv(
         "MOBE_FORWARDING_UP",
