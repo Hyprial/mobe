@@ -914,9 +914,8 @@ def export_openapi(
             for item in projected:
                 item["params"] = _http_example_params(item["params"], params_schema)
                 if constraints is not None and item["kind"] != "invalid-params":
-                    if not Draft202012Validator(
-                        http_params_schema, format_checker=FormatChecker(),
-                    ).is_valid(item["params"]):
+                    from ..json_schema import SchemaValidator
+                    if not SchemaValidator(http_params_schema, format_checker=FormatChecker()).is_valid(item["params"]):
                         raise MethodSpecError(
                             f"{spec.name}: {item['name']} example violates HTTP constraints"
                         )

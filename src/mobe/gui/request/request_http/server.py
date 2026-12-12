@@ -74,12 +74,13 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import FormatChecker
 
 from mobe import __version__
 from mobe.kernel import (
     DaemonRequestError,
     RequestPortError,
+    SchemaValidator,
     canonical_user_uri,
     daemon_request_declarations,
     daemon_request_once,
@@ -916,7 +917,7 @@ def _superseded() -> HttpFailure:
 
 
 def _first_schema_error(schema: Any, value: Any) -> Any | None:
-    validator = Draft202012Validator(_plain(schema), format_checker=FormatChecker())
+    validator = SchemaValidator(_plain(schema), format_checker=FormatChecker())
     error = next(iter(sorted(validator.iter_errors(value), key=lambda item: tuple(str(part) for part in item.absolute_path))), None)
     return error
 

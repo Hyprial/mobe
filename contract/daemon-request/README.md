@@ -165,7 +165,9 @@ or additional-properties policy. Constraints must be inline (no references).
 Declarations must add a new required field or a validation assertion: empty,
 annotation-only, and obviously repeated/weaker rules are rejected. Formats known
 to the default `jsonschema.FormatChecker()` are executable assertions, matching
-the HTTP listener and Contract Mock; unknown formats remain annotations. Exported
+the HTTP listener and Contract Mock; unknown formats remain annotations. Schema
+`pattern` anchors follow ECMA-262: `$` matches only at the end of the value,
+not before a trailing line feed. Exported
 HTTP examples use that same format checker. This guard is not a general JSON Schema
 implication solver; arbitrary equivalent combinators are not proved distinct.
 The safety guarantee is the `allOf` intersection: an HTTP constraint cannot
@@ -518,7 +520,10 @@ The same module also runs inside the browser for front-end development
 (`connectContractMock` in `gui/src/dev/contract-mock`). The Python package
 `contract/daemon-request/contract_mock` no longer serves anything: it loads and
 validates the examples (`load_contract`, `check_contract`) for the exporter and
-the example gates.
+the example gates. Both the JavaScript Contract Mock and the Python
+`contract_mock` validator evaluate schema `pattern` end anchors with the same
+ECMA-262 meaning as the daemon (`$` matches only at the end of the value, not
+before a trailing line feed).
 
 `http-envelope.schema.json` pins the transport envelope/status map read from
 H-01 candidate `02b9001fae32bd998a75654c0ea259d94276c7c5`. It is a temporary

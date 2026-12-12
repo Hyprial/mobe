@@ -20,7 +20,7 @@ CONTRACT = Path(__file__).with_name("http-contract.v1.json")
 from jsonschema import Draft202012Validator  # noqa: E402
 from jsonschema.exceptions import SchemaError  # noqa: E402
 
-from mobe.kernel import LEGACY_KEBAB_CODES  # noqa: E402
+from mobe.kernel import LEGACY_KEBAB_CODES, SchemaValidator  # noqa: E402
 from mobe.gui.request.request_http.errors import (  # noqa: E402
     RETRYABLE_CODES,
     STATUS_BY_CODE,
@@ -82,7 +82,7 @@ def validate_catalog(path: Path) -> list[str]:
     payload = json.loads(path.read_text(encoding="utf-8"))
     issues = [
         f"catalog: {error.message}"
-        for error in Draft202012Validator(document["catalog"]).iter_errors(payload)
+        for error in SchemaValidator(document["catalog"]).iter_errors(payload)
     ]
     for method in payload.get("methods", []):
         if method.get("state") not in {"available", "not-ready"}:
@@ -99,7 +99,7 @@ def validate_response(path: Path) -> list[str]:
     schema = document["successEnvelope"] if payload.get("ok") else document["errorEnvelope"]
     return [
         f"response: {error.message}"
-        for error in Draft202012Validator(schema).iter_errors(payload)
+        for error in SchemaValidator(schema).iter_errors(payload)
     ]
 
 

@@ -41,12 +41,13 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, Protocol
 
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import FormatChecker
 
 from mobe.kernel import (
     DaemonRequestError,
     MethodSpec,
     MethodSpecError,
+    SchemaValidator,
     ipc_errors,
     validate_method_specs,
 )
@@ -107,8 +108,8 @@ class MethodRegistry:
 
     def __init__(self) -> None:
         self._bindings: dict[str, BoundMethod] = {}
-        self._params: dict[str, Draft202012Validator] = {}
-        self._results: dict[str, Draft202012Validator] = {}
+        self._params: dict[str, SchemaValidator] = {}
+        self._results: dict[str, SchemaValidator] = {}
         self._validator_lock = threading.Lock()
         self._format_checker = FormatChecker()
         self._frozen = False
@@ -206,15 +207,15 @@ class MethodRegistry:
             self._params_validator(spec.name)
             self._results_validator(spec.name)
 
-    def _params_validator(self, method: str) -> Draft202012Validator:
+    def _params_validator(self, method: str) -> SchemaValidator:
         return self._lazy_validator(self._params, method, "params_schema")
 
-    def _results_validator(self, method: str) -> Draft202012Validator:
+    def _results_validator(self, method: str) -> SchemaValidator:
         return self._lazy_validator(self._results, method, "result_schema")
 
     def _lazy_validator(
-        self, cache: dict[str, Draft202012Validator], method: str, attribute: str
-    ) -> Draft202012Validator:
+        self, cache: dict[str, SchemaValidator], method: str, attribute: str
+    ) -> SchemaValidator:
         validator = cache.get(method)
         if validator is not None:
             return validator
@@ -222,7 +223,7 @@ class MethodRegistry:
             validator = cache.get(method)
             if validator is None:
                 schema = getattr(self._bindings[method].spec, attribute)
-                validator = Draft202012Validator(
+                validator = SchemaValidator(
                     _plain(schema), format_checker=self._format_checker
                 )
                 cache[method] = validator
@@ -326,7 +327,7 @@ class MethodRegistry:
         if spec_error.data_schema is None:
             raise _folded(app, binding, error, "undeclared-data",
                           f"{binding.spec.name} handler attached undeclared error data")
-        validator = Draft202012Validator(
+        validator = SchemaValidator(
             _plain(spec_error.data_schema), format_checker=FormatChecker()
         )
         if next(iter(sorted(validator.iter_errors(error.data), key=_error_order)), None) is not None:
@@ -335,7 +336,7 @@ class MethodRegistry:
 
     @staticmethod
     def _refuse_invalid(
-        validator: Draft202012Validator,
+        validator: SchemaValidator,
         value: Any,
         method: str,
         *,

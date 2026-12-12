@@ -14,6 +14,9 @@
 #   They are lazy entries of _ENGINE_AND_HOOK_EXPORTS, not module-level
 #   imports: an eager import adds the projection reader to every kernel import
 #   and grows the committed post-install import surface (2026-12-08).
+# - JSON Schema validator (2026-12-11): lazily re-exports SchemaValidator from
+#   contracts/json_schema.py so every layer shares ECMA-262 ``$`` end-anchor
+#   semantics without adding to the eager post-install import surface.
 """Explicit shared contracts and primitives for the five-domain architecture."""
 
 from typing import TYPE_CHECKING
@@ -727,6 +730,7 @@ __all__ = [
     "safe_channel_build_version",
     "safe_turn_identifier",
     "safe_turn_tool_names",
+    "SchemaValidator",
     "SESSION_CARRIER_SOURCES",
     "StreamSpec",
     "SERVICE_CONTROL_TIMEOUT_SECONDS",
@@ -850,6 +854,7 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.hooks import worker_cleanup_complete_event_payload as worker_cleanup_complete_event_payload
     from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_declarations as daemon_request_declarations
     from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_examples as daemon_request_examples
+    from mobe.kernel.impl.contracts.json_schema import SchemaValidator as SchemaValidator
     from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost as GuiRuntimeHost
 
 _ENGINE_AND_HOOK_EXPORTS = {
@@ -907,6 +912,7 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'worker_cleanup_complete_event_payload': ('mobe.kernel.impl.hooks', 'worker_cleanup_complete_event_payload'),
     'daemon_request_declarations': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_declarations'),
     'daemon_request_examples': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_examples'),
+    'SchemaValidator': ('mobe.kernel.impl.contracts.json_schema', 'SchemaValidator'),
     'GuiRuntimeHost': ('mobe.kernel.impl.ipc.gui_host', 'GuiRuntimeHost'),
 }
 

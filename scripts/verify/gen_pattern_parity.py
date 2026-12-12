@@ -1,33 +1,37 @@
 #!/usr/bin/env python3
-"""Record Python `re` verdicts for every request-params `pattern` of the contract.
+"""Record daemon ``SchemaValidator`` verdicts for every request-params ``pattern``.
 
-Decision record (1e-2 after review, 2026-11-15)
-- The daemon validates request params with Python `jsonschema` (Draft 2020-12),
-  which evaluates `pattern` with `re.search`.  The JavaScript Contract Mock must
-  answer like it.  This script is the one place that asks Python: it collects
-  every distinct `pattern` of the committed `openapi.json` params schemas,
-  applies each to a fixed edge-character input set, and writes the verdicts to
-  `gui/tests/contract-mock/pattern-parity.fixture.json`.
-- A vitest replays the fixture against the mock's translated patterns, so CI
-  needs no Python for the differential.  `--check` regenerates in memory and
-  fails when the committed file differs, so the fixture cannot drift from
-  Python's behaviour or from the contract's pattern set.
+Decision record (1e-2 after review, 2026-11-15; updated 2026-12-11)
+- The daemon validates request params with ``mobe.kernel.SchemaValidator``
+  (Draft 2020-12 with ECMA-262 ``$`` end-anchor meaning over Python ``re``).
+  Both the JavaScript Contract Mock and the Python ``contract_mock`` must
+  answer like it.  This script is the one place that asks the product
+  validator: it collects every distinct ``pattern`` of the committed
+  ``openapi.json`` params schemas, applies each to a fixed edge-character
+  input set, and writes the verdicts to
+  ``gui/tests/contract-mock/pattern-parity.fixture.json``.
+- A vitest replays the fixture against the JavaScript mock's translated
+  patterns, so CI needs no Python for the differential; a pytest replays the
+  same fixture against ``contract_mock``.  ``--check`` regenerates in memory
+  and fails when the committed file differs, so the fixture cannot drift from
+  ``SchemaValidator`` or from the contract's pattern set.
 - The input set is not random: the characters on which ECMAScript and Python
-  differ (newline before the end anchor, the `\\s` sets, `.` and line
+  differ (newline before the end anchor, the ``\\s`` sets, ``.`` and line
   terminators, U+FEFF, U+180E, U+200B) plus ordinary neighbours, each placed
   alone, before, after and around a per-pattern valid sample.
-- The fixture is test data under `gui/tests/`; it is not a mock data source
-  for `gui/src` and carries no daemon method name.
+- The fixture is test data under ``gui/tests/``; it is not a mock data source
+  for ``gui/src`` and carries no daemon method name.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from pathlib import Path
 from typing import Any
+
+from mobe.kernel import SchemaValidator
 
 ROOT = Path(__file__).resolve().parents[2]
 OPENAPI = ROOT / "contract" / "daemon-request" / "openapi.json"
@@ -105,13 +109,13 @@ def build() -> dict[str, Any]:
     openapi = json.loads(OPENAPI.read_text(encoding="utf-8"))
     entries = []
     for pattern in contract_patterns(openapi):
-        compiled = re.compile(pattern)
+        validator = SchemaValidator({"type": "string", "pattern": pattern})
         inputs = inputs_for(pattern)
-        verdicts = "".join("1" if compiled.search(text) else "0" for text in inputs)
+        verdicts = "".join("1" if validator.is_valid(text) else "0" for text in inputs)
         entries.append({"pattern": pattern, "inputs": inputs, "verdicts": verdicts})
     return {
         "version": 1,
-        "engine": "python-re-search",
+        "engine": "mobe-schema-validator",
         "generator": "scripts/verify/gen_pattern_parity.py",
         "patterns": entries,
     }
@@ -133,9 +137,9 @@ def main(argv: list[str]) -> int:
     if args.check:
         current = target.read_text(encoding="utf-8") if target.exists() else ""
         if current != text:
-            print(f"FAIL {target} differs from Python re; run without --check", file=sys.stderr)
+            print(f"FAIL {target} differs from daemon SchemaValidator; run without --check", file=sys.stderr)
             return 1
-        print(f"PASS {target} matches Python re")
+        print(f"PASS {target} matches daemon SchemaValidator")
         return 0
     target.write_text(text, encoding="utf-8")
     print(f"wrote {target} ({len(text)} bytes)")

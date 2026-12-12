@@ -108,6 +108,7 @@ _LAZY_EXPORTS_BY_MODULE = {
         "daemon_request_declarations",
         "daemon_request_examples",
     ),
+    "mobe.kernel.impl.contracts.json_schema": ("SchemaValidator",),
     "mobe.kernel.impl.ipc.gui_host": ("GuiRuntimeHost",),
 }
 
