@@ -5,7 +5,13 @@
 #   core/edge/services/tailnet/.
 # - Lives under runtime/ports/tailnet/ because runtime/ports/ already sits at
 #   the 7-direct-file structural limit.
-"""Cross-layer immutable value types for tailnet bind, status, and create."""
+# Decision record (tailnet-module-unification slice 2, 2026-12-12):
+# - Adds immutable invitation grants and receipts.
+# - InviteGrant enforces the structural all-three-or-none invariant for device-
+#   bound issuance (bound_owner, bound_subject, bound_client_public) so a
+#   partially bound grant cannot downgrade to an unbound bearer link; wire-level
+#   validation lives in core/edge/services/tailnet/.
+"""Cross-layer immutable value types for tailnet bind, status, create, and invite."""
 
 from __future__ import annotations
 
@@ -290,6 +296,52 @@ class PreparedSpaceImport:
         return _mutable(self.members), _mutable(self.diagnostics)
 
 
+@dataclass(frozen=True, slots=True)
+class InviteGrant:
+    """Immutable authority-side invitation grant for one target scope."""
+
+    space_id: str
+    expires_at_ms: int
+    bound_owner: str | None = None
+    bound_subject: str | None = None
+    bound_client_public: str | None = None
+
+    def __post_init__(self) -> None:
+        bound = (
+            self.bound_owner,
+            self.bound_subject,
+            self.bound_client_public,
+        )
+        present = sum(value is not None for value in bound)
+        if present not in (0, 3):
+            raise ValueError(
+                "InviteGrant bound fields must all be set together or all None"
+            )
+
+    @property
+    def is_bound(self) -> bool:
+        return self.bound_owner is not None
+
+
+@dataclass(frozen=True, slots=True)
+class InviteReceipt:
+    """Immutable outcome of issuing one tailnet v3 invitation."""
+
+    target: Binding
+    operation_id: str
+    space_id: str
+    invite_id: str
+    expires_at_ms: int
+    invite: Mapping[str, Any]
+    bound: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "invite", _freeze(self.invite))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"invite": _mutable(self.invite)}
+
+
 __all__ = [
     "AllLocal",
     "AuthoritySeed",
@@ -297,6 +349,8 @@ __all__ = [
     "BindingKind",
     "CreateReceipt",
     "DeviceKeyMaterial",
+    "InviteGrant",
+    "InviteReceipt",
     "MemberRecord",
     "MembershipSnapshot",
     "Op",
