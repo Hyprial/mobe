@@ -69,4 +69,11 @@ describe('daemon proxy layout regression guard', () => {
     expect(mobileCss).toMatch(/\.daemon-proxy-dialog\s+\.ui-dialog__actions\s*\{[^}]*grid-template-columns\s*:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s);
     expect(mobileCss).toMatch(/\.daemon-proxy-dialog\s*\{[^}]*max-height\s*:[^;]*env\(safe-area-inset-bottom\)[^}]*margin-bottom\s*:[^;]*env\(safe-area-inset-bottom\)/s);
   });
+
+  it('styles inline feedback reload layout and disabled segmented states with tokens and wrapping', () => {
+    expect(proxyCss).toContain('.daemon-proxy-segmented__option:disabled');
+    expect(proxyCss).toMatch(/\.daemon-proxy-feedback\b[\s\S]*?min-width\s*:\s*0;/);
+    expect(proxyCss).toMatch(/\.daemon-proxy-feedback__row\b[\s\S]*?flex-wrap\s*:\s*wrap;/);
+    expect(proxyCss).toMatch(/\.daemon-proxy-feedback__message\b[\s\S]*?overflow-wrap\s*:\s*anywhere;/);
+  });
 });
