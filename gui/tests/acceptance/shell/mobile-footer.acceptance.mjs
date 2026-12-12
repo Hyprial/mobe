@@ -42,7 +42,9 @@ test('connected mobile shell keeps footer and Back reachable without scrolling',
   t.after(() => browser.close());
   for (const [width, height] of [[375, 667], [390, 844], [820, 1024], [821, 1024]]) {
     await t.test(`${width}×${height}`, async child => {
-      const page = await browser.newPage({ viewport: { width, height }, hasTouch: true });
+      const page = await browser.newPage({
+        viewport: { width, height }, hasTouch: true, colorScheme: width % 2 ? 'dark' : 'light',
+      });
       child.after(() => page.close());
       page.setDefaultTimeout(10000);
       const session = await page.context().newCDPSession(page);
@@ -55,6 +57,14 @@ test('connected mobile shell keeps footer and Back reachable without scrolling',
       for (const available of [height, height - 260]) {
         await page.setViewportSize({ width, height: available });
         await tap(page, '我的账号');
+        const menu = page.locator('.app-account-menu');
+        await menu.waitFor();
+        const bounds = await menu.boundingBox();
+        assert.ok(bounds.y + bounds.height <= available - insets.bottom);
+        assert.equal(await menu.evaluate(el => {
+          const style = getComputedStyle(el);
+          return style.backgroundColor === getComputedStyle(document.querySelector('.mobile-shell__bar')).backgroundColor;
+        }), true, 'account menu must cover the footer with the shell surface');
         await tap(page, '用户设置');
         await page.locator('[data-shell-page="settings"]').waitFor();
         await tap(page, width <= 820 ? '返回' : '返回对话');
