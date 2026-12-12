@@ -60,8 +60,11 @@ adapter 接入 Lark 等外部平台，PAC 负责声明式派单与跟踪（不�
   在原进程内换绑，GUI 进程与它的 origin 不变。`mobe init` 从不登录；无 owner 的 home 上的 `mobe login`
   是 daemon 的一个操作，CLI 必要时建 home、拉起 bootstrap daemon，其余只负责呈现（显示 URL 与用户码、打开浏览器、等待）；`--no-daemon` 已移除；一个 home
   永久绑定一个 uid（`settings.homeAccount`），同一账号的重新登录由 serving daemon 的 `auth.relogin` 驱动，
-  `--switch-account` 已删除，换账号即换 home（见 `docs/guides/migration-account-binding.md`；KP-112 已关闭）。原生壳（`clients/native/`、`packaging/clients/`，2026-11-15 起重建）
-  运行 `mobe gui --no-open --json --port 0 --stdin-stop`。
+  `--switch-account` 已删除，换账号即换 home（见 `docs/guides/migration-account-binding.md`；KP-112 已关闭）。macOS 原生壳与 CLI 共享脚本安装，
+  只以用户级 `install.json` 为安装权威。缺回执时运行内嵌的原版 `install.sh`（`/bin/sh -s`，stable 轨道），
+  即使留有工具文件也一样。回执无效或解释器不可用时提示修复。有有效回执（包括刚安装生成的回执）时，
+  每次为所选 `MOBE_HOME` 先执行幂等的 `mobe init --service --json`，成功后运行
+  `mobe gui --no-open --json --port 0 --stdin-stop`。操作约定见 [桌面打包说明](packaging/clients/README.md#launch-install-and-initialization-contract)。
 - 单一 Python host 进程（#2822：步骤 1–4 已合入 #2985、#2995、#2996）：daemon driver 下由会话 host
   在自己的进程内提供 `request_http`，`mobe gui` 只起一个 Python 子进程、一个 loopback 监听端口；launcher 不写
   `server.json` 与 `frontend-authority.json`，不给 host 传 bearer。启动记录的 `backend_pid` 为 `null`、
@@ -167,8 +170,10 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 ## 仓库布局纪律
 
 - 产品源码根为 `src/mobe/`；共享网页 UI 为根 `gui/`。最小原生壳位于
-  `clients/native/`，只负责窗口、单实例和监督 `mobe gui` 子进程；不持有 GUI/backend/session/inbox
-  权威。旧 `src/gui/`、`app/src/` 与 `app/src-tauri/` 不恢复、不继续扩展。文档归 `docs/`
+  `clients/native/`，负责窗口、单实例与监督 `mobe gui` 子进程，macOS 壳还负责引导与 CLI 共享的脚本安装，
+  并为所选 home 初始化服务。壳不写安装回执，不保存服务就绪状态，也不持有 GUI/backend/session/inbox 权威。
+  回执旁的 `shell-bootstrap.lock` 只在缺回执时串行化共享同一回执的 app 首装。旧 `src/gui/`、`app/src/` 与
+  `app/src-tauri/` 不恢复、不继续扩展。文档归 `docs/`
   （design/guides/reference/domains/evidence 五桶），
   证据与复现材料归 `docs/notes/`（WORM，只追加）；脚本归 `scripts/`（ci/build/verify/archived）。
 - 根目录不新增 md 文件（白名单：README、ROADMAP、CHANGELOG、CONTRIBUTING、LICENSE、AGENTS.md、CLAUDE.md、GLOSSARY.md）。
