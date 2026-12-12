@@ -33,12 +33,12 @@ def _binding(method: str):
 
 def test_exact_b4_registry_router_family_and_ledger_accounting() -> None:
     expected = set(CONTROL_METHODS)
-    assert len(METHOD_REGISTRY.names) == 255
+    assert len(METHOD_REGISTRY.names) == 256
     assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 150
     assert expected <= set(METHOD_REGISTRY.names)
     assert expected <= MIGRATED_METHODS
     assert expected.isdisjoint(ROUTER_ONLY_METHODS)
-    assert len(ROUTER_ONLY_METHODS) == 1
+    assert not ROUTER_ONLY_METHODS
     assert MIGRATED_FAMILIES == {
         "autoupdate",
         "daemon",
@@ -54,7 +54,7 @@ def test_exact_b4_registry_router_family_and_ledger_accounting() -> None:
     baseline = json.loads(
         (ROOT / "scripts/ci/legacy-method-baseline.json").read_text(encoding="utf-8")
     )
-    assert baseline["methods"] == ["worker.channel.request"]
+    assert baseline["methods"] == []
     assert baseline["prefixes"] == []
     assert expected.isdisjoint(baseline["methods"])
 
@@ -288,8 +288,6 @@ def test_three_legacy_branches_and_prefix_precheck_retire_but_survivors_remain()
         assert f'if method == "{method}":' not in source
         assert method in ipc_router._IPC_STATS_METHODS
     assert 'method.startswith("routine.")' not in source
-    assert ipc_router._NAMES_CHECKED_BEFORE_REFUSAL == ()
-    assert 'if method == "worker.channel.request":' in source
 
 
 def test_unknown_routine_name_remains_method_not_found() -> None:

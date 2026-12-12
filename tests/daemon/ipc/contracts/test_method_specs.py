@@ -195,7 +195,7 @@ def test_registered_reads_have_no_legacy_dispatch_shadow() -> None:
 
 
 def test_agent_family_stays_partially_migrated() -> None:
-    assert len(METHOD_REGISTRY.names) == 255
+    assert len(METHOD_REGISTRY.names) == 256
     assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 150
     assert {"dispatch", "pac", "workflow"} <= MIGRATED_FAMILIES
     assert "agent" not in MIGRATED_FAMILIES
@@ -289,6 +289,7 @@ def test_every_declared_name_is_served_before_any_legacy_fallback() -> None:
         'top',
         'upgrade',
         'workflow',
+        'worker',
         'user',
         'userKey',
     }

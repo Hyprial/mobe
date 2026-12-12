@@ -232,16 +232,8 @@ class MethodRegistrationTests(unittest.TestCase):
                               report["violations"], report)
 
     def compiled_handle(self):
-        from mobe.core.edge.api.ipc.router import (
-            _NAMES_CHECKED_BEFORE_REFUSAL,
-            _RESTORE_GATE_LIGHT_METHODS,
-        )
+        from mobe.core.edge.api.ipc.router import _RESTORE_GATE_LIGHT_METHODS
         from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
-        from mobe.core.edge.api.request_catalog.migration import (
-            MIGRATED_FAMILIES,
-            MIGRATED_METHODS,
-            ROUTER_ONLY_METHODS,
-        )
         from mobe.kernel import (
             DaemonRequestError,
             IPC_MESSAGE_READ_BODY,
@@ -265,10 +257,6 @@ class MethodRegistrationTests(unittest.TestCase):
         module.body.append(function)
         namespace = {
             "METHOD_REGISTRY": RegistryProbe(),
-            "MIGRATED_FAMILIES": MIGRATED_FAMILIES,
-            "MIGRATED_METHODS": MIGRATED_METHODS,
-            "ROUTER_ONLY_METHODS": ROUTER_ONLY_METHODS,
-            "_NAMES_CHECKED_BEFORE_REFUSAL": _NAMES_CHECKED_BEFORE_REFUSAL,
             "_RESTORE_GATE_LIGHT_METHODS": _RESTORE_GATE_LIGHT_METHODS,
             "DaemonRequestError": DaemonRequestError,
             "ipc_errors": ipc_errors,
@@ -297,15 +285,13 @@ class MethodRegistrationTests(unittest.TestCase):
                     ("registry", method, params, {"trusted_message_origin": "worker"}),
                 )
 
-    def test_unregistered_legacy_routes_keep_authorization_and_unknown_rejection(self):
+    def test_unregistered_routes_return_method_not_found(self):
         from mobe.kernel import DaemonRequestError, ipc_errors
 
         handle, app = self.compiled_handle()
-        app._ipc_worker_channel_request = lambda _params: "legacy-worker-relay"
         with self.assertRaises(DaemonRequestError) as retired:
             handle(app, "work.unregistered", {})
         self.assertEqual(retired.exception.code, ipc_errors.METHOD_NOT_FOUND)
-        self.assertEqual(handle(app, "worker.channel.request", {}), "legacy-worker-relay")
         with self.assertRaises(DaemonRequestError) as unlisted:
             handle(app, "agent.unregistered", {})
         self.assertEqual(unlisted.exception.code, ipc_errors.METHOD_NOT_FOUND)

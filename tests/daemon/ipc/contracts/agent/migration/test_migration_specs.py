@@ -230,11 +230,5 @@ def test_open_agent_and_migration_prefix_dispatch_are_retired() -> None:
     assert 'method.startswith("agent.")' not in router_source
     assert 'method.startswith("agent.migrate.")' not in registry_source
     assert 'method.startswith("agent.migrate.")' not in migration_source
-    assert ipc_router._NAMES_CHECKED_BEFORE_REFUSAL == ()
     for name in MIGRATION_METHODS:
         assert name in METHOD_REGISTRY
-
-
-def test_worker_relay_keeps_its_legacy_router_branch() -> None:
-    source = inspect.getsource(ipc_router._IpcDispatchMixin.handle)
-    assert 'if method == "worker.channel.request":' in source
