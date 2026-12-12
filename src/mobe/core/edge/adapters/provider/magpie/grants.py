@@ -24,14 +24,26 @@
 # - A failed withdrawal keeps its row and is retried ("withdrawing"); a conflict
 #   means the object is not provably ours, so the row is released and nothing is
 #   written or deleted.
+# Decisions (P2 grant boundary, 2026-12-12):
+# - Operator mutations and grant reconciliation share one per-home lock through
+#   MagpieMutationPolicy; unrelated homes never share a lock.
+# - protected() consults the existing ledger and fails closed for ledger-owned
+#   IDs, ambiguous reserved mobe-grant- names (even when no ledger exists) and
+#   unreadable ledgers. Reserved names alone never prove grant ownership for
+#   reconciliation or withdrawal.
+# - While the current thread holds guard(), protected() caches one lazy ledger
+#   snapshot (including None for unreadable) and clears it on outermost guard
+#   exit or ledger write, avoiding repeated ledger reads/hashes per catalog().
 """Recipient Magpie provider for a model-gateway service grant."""
 
 import hashlib
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock, get_ident
 from typing import Protocol
 
 from mobe.core.runtime.ports import ModelProviderError
@@ -41,6 +53,7 @@ from .accounts import _rows
 from .admin import MagpieManagement
 
 _CHAT = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}/v1")
+GRANT_PROVIDER_PREFIX = "mobe-grant-"
 
 
 class GrantOrigin(Protocol):
@@ -51,7 +64,7 @@ class GrantOrigin(Protocol):
 
 def provider_id(origin: GrantOrigin) -> str:
     digest = hashlib.sha256(json.dumps([origin.org, origin.grantor, origin.grant_id]).encode()).hexdigest()
-    return "mobe-grant-" + digest[:24]
+    return GRANT_PROVIDER_PREFIX + digest[:24]
 
 
 def _catalog(state: dict) -> dict[str, dict]:
@@ -156,39 +169,124 @@ def _write_ledger(path: Path, owned: set[tuple[str, str, str]]) -> bool:
     return True
 
 
+def _owned_provider_ids(path: Path) -> frozenset[str] | None:
+    owned = _read_ledger(path)
+    if owned is None:
+        return None
+    return frozenset(provider_id(OwnedOrigin(*key)) for key in owned)
+
+
+def _is_reserved_grant_name(provider: str) -> bool:
+    return isinstance(provider, str) and provider.lower().startswith(GRANT_PROVIDER_PREFIX)
+
+
+class MutationPolicy(Protocol):
+    def guard(self) -> AbstractContextManager[object]: ...
+    def protected(self, provider: str) -> bool: ...
+
+
+_UNSET = object()
+
+
+class MagpieMutationPolicy:
+    """Per-home mutation lock and fail-closed grant-ownership guard."""
+
+    def __init__(
+        self,
+        ledger: Path,
+        *,
+        lock: AbstractContextManager[object] | None = None,
+    ):
+        self._ledger = Path(ledger)
+        self._lock = RLock() if lock is None else lock
+        self._guard_owner: int | None = None
+        self._guard_depth = 0
+        self._snapshot: frozenset[str] | None | object = _UNSET
+
+    @contextmanager
+    def guard(self) -> Iterator[None]:
+        with self._lock:
+            ident = get_ident()
+            if self._guard_depth == 0:
+                self._guard_owner = ident
+                self._snapshot = _UNSET
+            self._guard_depth += 1
+            try:
+                yield
+            finally:
+                self._guard_depth -= 1
+                if self._guard_depth == 0:
+                    self._guard_owner = None
+                    self._snapshot = _UNSET
+
+    def _invalidate(self) -> None:
+        if self._guard_owner == get_ident():
+            self._snapshot = _UNSET
+
+    def _owned_snapshot(self) -> frozenset[str] | None:
+        if self._guard_owner != get_ident():
+            return _owned_provider_ids(self._ledger)
+        if self._snapshot is _UNSET:
+            self._snapshot = _owned_provider_ids(self._ledger)
+        return self._snapshot
+
+    def protected(self, provider: str) -> bool:
+        owned = self._owned_snapshot()
+        if owned is None:
+            return True
+        if provider in owned:
+            return True
+        return _is_reserved_grant_name(provider)
+
+
+def _invalidate_policy(policy: MutationPolicy) -> None:
+    if isinstance(policy, MagpieMutationPolicy):
+        policy._invalidate()
+
+
 class MagpieGrantGateways:
     """Keep one owned provider per wanted grant, and only those, across restarts."""
 
-    def __init__(self, management: MagpieManagement, ledger: Path):
+    def __init__(
+        self,
+        management: MagpieManagement,
+        ledger: Path,
+        *,
+        policy: MutationPolicy | None = None,
+    ):
         self._providers = MagpieGrantProviders(management)
         self._ledger = Path(ledger)
+        self._policy: MutationPolicy = MagpieMutationPolicy(self._ledger) if policy is None else policy
 
     def reconcile(
         self, wanted: Mapping[GrantOrigin, dict | str], held: Callable[[OwnedOrigin], bool]
     ) -> dict[tuple[str, str, str], str]:
-        owned = _read_ledger(self._ledger)
-        if owned is None:
-            return {_key(origin): "unavailable" for origin in wanted}
-        recorded = set(owned)
-        states = {}
-        for origin, mapping in wanted.items():
-            key = _key(origin)
-            if not isinstance(mapping, dict):
-                states[key] = self._withdraw(origin, owned, "pending") if key in owned else "pending"
-                continue
-            if key not in owned:
-                if not _write_ledger(self._ledger, owned | {key}):
-                    states[key] = "unavailable"
+        with self._policy.guard():
+            owned = _read_ledger(self._ledger)
+            if owned is None:
+                return {_key(origin): "unavailable" for origin in wanted}
+            recorded = set(owned)
+            states = {}
+            for origin, mapping in wanted.items():
+                key = _key(origin)
+                if not isinstance(mapping, dict):
+                    states[key] = self._withdraw(origin, owned, "pending") if key in owned else "pending"
                     continue
-                owned.add(key)
-                recorded = set(owned)
-            states[key] = self._apply(origin, mapping, owned)
-        for key in sorted(owned - set(map(_key, wanted))):
-            origin = OwnedOrigin(*key)
-            states[key] = "held" if held(origin) else self._withdraw(origin, owned, "removed")
-        if owned != recorded:
-            _write_ledger(self._ledger, owned)
-        return states
+                if key not in owned:
+                    if not _write_ledger(self._ledger, owned | {key}):
+                        states[key] = "unavailable"
+                        continue
+                    _invalidate_policy(self._policy)
+                    owned.add(key)
+                    recorded = set(owned)
+                states[key] = self._apply(origin, mapping, owned)
+            for key in sorted(owned - set(map(_key, wanted))):
+                origin = OwnedOrigin(*key)
+                states[key] = "held" if held(origin) else self._withdraw(origin, owned, "removed")
+            if owned != recorded:
+                if _write_ledger(self._ledger, owned):
+                    _invalidate_policy(self._policy)
+            return states
 
     def _apply(self, origin: GrantOrigin, mapping: dict, owned: set[tuple[str, str, str]]) -> str:
         try:

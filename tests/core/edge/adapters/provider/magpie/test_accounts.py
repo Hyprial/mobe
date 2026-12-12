@@ -1,9 +1,28 @@
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from copy import deepcopy
+from threading import Event, Lock
 
 import pytest
 
 from mobe.core.edge.adapters.provider.magpie.accounts import MagpieAccounts
 from mobe.core.runtime.ports import ModelProviderError
+
+
+class FakePolicy:
+    def __init__(self, protected=()):
+        self.protected_ids = set(protected)
+        self.lock = Lock()
+        self.guard_entries = 0
+
+    @contextmanager
+    def guard(self):
+        with self.lock:
+            self.guard_entries += 1
+            yield
+
+    def protected(self, provider):
+        return provider in self.protected_ids
 
 
 class Management:
@@ -176,3 +195,304 @@ def test_operation_reference_cannot_change_management_route(operation):
     with pytest.raises(ModelProviderError, match="invalid_operation"):
         MagpieAccounts(management).status(operation)
     assert management.calls == []
+
+
+def test_catalog_uses_single_read_allowlists_choices_and_projects_capabilities():
+    state = {
+        "presets": [
+            {"id": "demo", "name": "Opaque Label", "baseUrl": "https://example.test/raw"},
+            {"id": "demo", "name": "Duplicate"},
+            {"id": "shared", "label": "Opaque"},
+            {"id": "bad/preset"},
+            {"id": "has space"},
+            {"id": "-leading"},
+            {"id": "a" * 129},
+            {"id": "mobe-grant-0123456789abcdef01234567"},
+            {"id": "MOBE-GRANT-uppercase"},
+            {"id": "protected-preset"},
+        ],
+        "providers": [
+            {
+                "id": "vendor",
+                "name": "Opaque Vendor",
+                "off": False,
+                "keyList": [{"id": "k1", "on": True, "masked": "private"}],
+                "account": {
+                    "agent": "subscription",
+                    "logins": [{"user": "alice", "on": True, "token": "private"}],
+                },
+                "headers": {"Authorization": "private"},
+            },
+            {
+                "id": "vendor-extra",
+                "off": True,
+                "keyList": [],
+                "account": {"agent": "subscription", "logins": []},
+            },
+            {
+                "id": "shared-sub",
+                "off": False,
+                "account": {"agent": "shared", "logins": [{"user": "carol", "on": False}]},
+            },
+            {
+                "id": "key-only",
+                "off": False,
+                "keyList": [{"id": "k2", "on": False}],
+            },
+            {
+                "id": "bad-agent-row",
+                "off": False,
+                "keyList": [{"id": "k3", "on": True}],
+                "account": {
+                    "agent": "bad/agent",
+                    "logins": [{"user": "dave", "on": True}],
+                },
+            },
+            {
+                "id": "mobe-grant-0123456789abcdef01234567",
+                "name": "mobe-grant-0123456789abcdef01234567",
+                "off": False,
+                "keyList": [{"id": "gk", "on": True}],
+                "account": {
+                    "agent": "grant-agent",
+                    "logins": [{"user": "grant-user", "on": True}],
+                },
+            },
+            {
+                "id": "policy-managed",
+                "off": False,
+                "keyList": [{"id": "pk", "on": True}],
+                "account": {
+                    "agent": "policy-agent",
+                    "logins": [{"user": "policy-user", "on": True}],
+                },
+            },
+            {
+                "id": "ambiguous-row",
+                "name": "mobe-grant-fedcba9876543210fedcba98",
+                "off": False,
+                "keyList": [{"id": "ak", "on": True}],
+                "account": {
+                    "agent": "ambiguous-agent",
+                    "logins": [{"user": "ambiguous-user", "on": True}],
+                },
+            },
+        ],
+    }
+    management = Management()
+    management.request = lambda path, body=None: (
+        management.calls.append((path, body)) or deepcopy(state)
+    )
+    policy = FakePolicy(protected={"protected-preset", "policy-managed"})
+    result = MagpieAccounts(management, policy=policy).catalog()
+
+    assert management.calls == [("providers", None)]
+    assert result == {
+        "choices": [
+            {"provider": "demo", "label": "demo", "kind": "api-key"},
+            {"provider": "shared", "label": "shared", "kind": "api-key"},
+            {"provider": "subscription", "label": "subscription", "kind": "subscription"},
+            {"provider": "shared", "label": "shared", "kind": "subscription"},
+        ],
+        "capabilities": [
+            {
+                "provider": "vendor",
+                "canImportKey": True,
+                "canAddAccount": True,
+                "canSetEnabled": False,
+                "keys": [{"keyId": "k1", "canRemove": True, "canSetEnabled": False}],
+                "accounts": [{"accountId": "alice", "canRemove": True, "canSetEnabled": False}],
+            },
+            {
+                "provider": "vendor-extra",
+                "canImportKey": True,
+                "canAddAccount": True,
+                "canSetEnabled": False,
+                "keys": [],
+                "accounts": [],
+            },
+            {
+                "provider": "shared-sub",
+                "canImportKey": True,
+                "canAddAccount": True,
+                "canSetEnabled": False,
+                "keys": [],
+                "accounts": [{"accountId": "carol", "canRemove": True, "canSetEnabled": False}],
+            },
+            {
+                "provider": "key-only",
+                "canImportKey": True,
+                "canAddAccount": False,
+                "canSetEnabled": False,
+                "keys": [{"keyId": "k2", "canRemove": True, "canSetEnabled": False}],
+                "accounts": [],
+            },
+            {
+                "provider": "bad-agent-row",
+                "canImportKey": True,
+                "canAddAccount": False,
+                "canSetEnabled": False,
+                "keys": [{"keyId": "k3", "canRemove": True, "canSetEnabled": False}],
+                "accounts": [{"accountId": "dave", "canRemove": False, "canSetEnabled": False}],
+            },
+            {
+                "provider": "mobe-grant-0123456789abcdef01234567",
+                "canImportKey": False,
+                "canAddAccount": False,
+                "canSetEnabled": False,
+                "keys": [{"keyId": "gk", "canRemove": False, "canSetEnabled": False}],
+                "accounts": [{"accountId": "grant-user", "canRemove": False, "canSetEnabled": False}],
+            },
+            {
+                "provider": "policy-managed",
+                "canImportKey": False,
+                "canAddAccount": False,
+                "canSetEnabled": False,
+                "keys": [{"keyId": "pk", "canRemove": False, "canSetEnabled": False}],
+                "accounts": [{"accountId": "policy-user", "canRemove": False, "canSetEnabled": False}],
+            },
+            {
+                "provider": "ambiguous-row",
+                "canImportKey": False,
+                "canAddAccount": False,
+                "canSetEnabled": False,
+                "keys": [{"keyId": "ak", "canRemove": False, "canSetEnabled": False}],
+                "accounts": [{"accountId": "ambiguous-user", "canRemove": False, "canSetEnabled": False}],
+            },
+        ],
+    }
+    assert "Opaque" not in str(result)
+    assert "private" not in str(result)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,
+        {"providers": [], "fileError": "/private/path"},
+        {"providers": None},
+        {"providers": ["bad"]},
+        {"providers": [], "presets": "bad"},
+        {"providers": [], "presets": ["bad"]},
+        {"providers": [], "presets": [{}]},
+        {"providers": [], "presets": [{"id": 123}]},
+        {"providers": [{"id": "bad/id", "off": False}]},
+        {"providers": [{"id": "dup", "off": False}, {"id": "dup", "off": False}]},
+        {"providers": [{"id": "vendor", "off": "no"}]},
+        {"providers": [{"id": "vendor", "off": False, "account": "bad"}]},
+    ],
+)
+def test_catalog_rejects_file_error_and_malformed_output(payload):
+    management = Management()
+    management.request = lambda *args: payload
+    with pytest.raises(ModelProviderError, match="^gateway_response$"):
+        MagpieAccounts(management).catalog()
+
+
+def test_begin_resolves_existing_subscription_agent_when_id_differs():
+    management = Management()
+    accounts = MagpieAccounts(management)
+    assert accounts.begin("vendor") == {
+        "operationId": "flow-1",
+        "state": "waiting",
+        "verificationUrl": "https://example.test/device",
+        "userCode": "AB-CD",
+    }
+    assert management.calls == [
+        ("providers", None),
+        ("signin", {"agent": "subscription"}),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("provider", "protected"),
+    [
+        ("mobe-grant-0123456789abcdef01234567", ()),
+        ("MOBE-GRANT-mixed", ()),
+        ("vendor", ("vendor",)),
+    ],
+)
+def test_reserved_namespace_and_policy_deny_ordinary_writes_before_management(
+    provider, protected
+):
+    management = Management()
+    accounts = MagpieAccounts(management, policy=FakePolicy(protected))
+
+    with pytest.raises(ModelProviderError, match="^managed_provider$"):
+        accounts.import_key(provider, "synthetic-input")
+    with pytest.raises(ModelProviderError, match="^managed_provider$"):
+        accounts.logout(provider, keyId="one")
+    with pytest.raises(ModelProviderError, match="^managed_provider$"):
+        accounts.logout(provider, accountId="alice")
+    with pytest.raises(ModelProviderError, match="^managed_provider$"):
+        accounts.begin(provider)
+    assert management.calls == []
+
+
+def test_ambiguous_managed_row_denies_writes_before_mutating():
+    management = Management()
+    management.row["name"] = "mobe-grant-0123456789abcdef01234567"
+    accounts = MagpieAccounts(management)
+
+    with pytest.raises(ModelProviderError, match="^managed_provider$"):
+        accounts.import_key("vendor", "synthetic-input")
+    with pytest.raises(ModelProviderError, match="^managed_provider$"):
+        accounts.logout("vendor", keyId="two")
+    with pytest.raises(ModelProviderError, match="^managed_provider$"):
+        accounts.logout("vendor", accountId="bob")
+    with pytest.raises(ModelProviderError, match="^managed_provider$"):
+        accounts.begin("vendor")
+    assert all(path == "providers" for path, _ in management.calls)
+
+
+def test_policy_guard_serializes_account_mutations_with_grant_updates():
+    policy = FakePolicy()
+    management = Management()
+    accounts = MagpieAccounts(management, policy=policy)
+    held = Event()
+    release = Event()
+
+    def hold_guard_and_protect():
+        with policy.guard():
+            held.set()
+            assert release.wait(5)
+            policy.protected_ids.add("vendor")
+
+    with ThreadPoolExecutor(2) as pool:
+        holder = pool.submit(hold_guard_and_protect)
+        assert held.wait(5)
+        writer = pool.submit(accounts.import_key, "vendor", "synthetic-input")
+        assert management.calls == []
+        release.set()
+        holder.result(timeout=5)
+        with pytest.raises(ModelProviderError, match="^managed_provider$"):
+            writer.result(timeout=5)
+    assert management.calls == []
+    assert policy.guard_entries >= 2
+
+
+def test_catalog_handles_missing_presets_and_waits_for_concurrent_grant_withdrawal():
+    grant_id = "mobe-grant-0123456789abcdef01234567"
+    policy = FakePolicy(protected={grant_id})
+    rows = [{"id": grant_id, "name": grant_id, "off": False, "keyList": []}]
+    management = Management()
+    management.request = lambda path, body=None: {"providers": deepcopy(rows)}
+    accounts = MagpieAccounts(management, policy=policy)
+    held = Event()
+    release = Event()
+
+    def withdraw_grant():
+        with policy.guard():
+            held.set()
+            assert release.wait(5)
+            rows.clear()
+            policy.protected_ids.discard(grant_id)
+
+    with ThreadPoolExecutor(2) as pool:
+        holder = pool.submit(withdraw_grant)
+        assert held.wait(5)
+        reader = pool.submit(accounts.catalog)
+        release.set()
+        holder.result(timeout=5)
+        assert reader.result(timeout=5) == {"choices": [], "capabilities": []}
+    assert policy.guard_entries >= 2
