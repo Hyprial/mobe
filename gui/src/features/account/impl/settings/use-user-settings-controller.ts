@@ -134,7 +134,13 @@ function useProfile(apis: UserProfileApis | undefined) {
 
   const save = useCallback(async () => {
     const set = apis?.set;
-    if (!set || profile?.kind !== 'ready' || form.saving) return;
+    if (form.saving) return;
+    const refusal = apis?.refusals?.set ?? apis?.refusals?.get;
+    if (refusal) {
+      notifyUnavailable(PROFILE_COPY.subject, refusal);
+      return;
+    }
+    if (!set || profile?.kind !== 'ready') return;
     const invalid = validateDisplayName(form.draft);
     if (invalid) {
       setForm((prev) => ({ ...prev, error: invalid, notice: null }));
@@ -206,14 +212,15 @@ export function useUserSettingsController(
 ): { readonly model: UserSettingsViewModel; readonly actions: UserSettingsActions } {
   const session = useAccountSettings(input.accountActions);
   const profile = useProfile(input.profile);
-  const canEditName = Boolean(input.profile?.get && input.profile?.set);
+  const canEditName = Boolean((input.profile?.get || input.profile?.refusals?.get)
+    && (input.profile?.set || input.profile?.refusals?.set));
   const canLogout = Boolean(input.onAskLogout) && session.hasLogout;
   const model = toUserSettingsViewModel({
     section: input.section,
     account: accountStateOf(session, input.connected),
     canChangeAvatar: Boolean(input.onOpenAvatar),
     avatar: input.avatar ?? null,
-    profile: profile.profile,
+    profile: input.profile?.refusals?.get ? { kind: 'declined' } : profile.profile,
     canEditName,
     form: profile.form,
     theme: input.theme,
