@@ -1,0 +1,357 @@
+/**
+ * Decision record (ppx-p4-view, 2026-12-12):
+ * - Focused behavioral and CSS regression tests for ProviderKeysView with generated `user.provider.catalog`
+ *   and `user.provider.setEnabled` interfaces, driven strictly by contract examples.
+ * - Distinguishes `catalog: undefined` (legacy manual actions allowed, no switches), `catalog: null`
+ *   (modern pending/failed read: denies mutations and credential collection until refresh), and loaded
+ *   catalog (single Add button, grouped searchable tiles, exact per-target capability enforcement).
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import type {
+  UserProviderCatalogResult,
+  UserProviderListResult,
+  UserProviderSetEnabledParams,
+} from '../../../src/client/generated/types';
+import { contractExamples } from '../../../src/dev/contract-mock/index.ts';
+import {
+  ProviderKeysView,
+  toProviderRows,
+  type ProviderEntry,
+  type ProviderKeysActions,
+  type ProviderKeysViewModel,
+} from '../../../src/features/model';
+import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
+
+const GUI_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+
+function isCatalogResult(value: unknown): value is UserProviderCatalogResult {
+  return (
+    value !== null
+    && typeof value === 'object'
+    && 'choices' in value
+    && Array.isArray(value.choices)
+    && 'capabilities' in value
+    && Array.isArray(value.capabilities)
+  );
+}
+
+function isListResult(value: unknown): value is UserProviderListResult {
+  return value !== null && typeof value === 'object' && 'providers' in value && Array.isArray(value.providers);
+}
+
+function contractCatalog(name: 'accepted' | 'empty'): UserProviderCatalogResult {
+  const found = contractExamples('user.provider.catalog').find((item) => item.name === name);
+  if (!found || !('result' in found) || !isCatalogResult(found.result)) {
+    throw new Error(`Missing contract example user.provider.catalog:${name}`);
+  }
+  return found.result;
+}
+
+function contractList(): readonly ProviderEntry[] {
+  const found = contractExamples('user.provider.list').find((item) => item.name === 'accepted');
+  if (!found || !('result' in found) || !isListResult(found.result)) {
+    throw new Error('Missing contract example user.provider.list:accepted');
+  }
+  return found.result.providers;
+}
+
+const ACCEPTED_CATALOG = contractCatalog('accepted');
+const EMPTY_CATALOG = contractCatalog('empty');
+const ACCEPTED_LIST = contractList();
+const MANAGED_CAP = ACCEPTED_CATALOG.capabilities[1]!;
+const SUB_CHOICE = ACCEPTED_CATALOG.choices.find((item) => item.kind === 'subscription')!;
+
+const MANAGED_ROW: ProviderEntry = {
+  provider: MANAGED_CAP.provider,
+  enabled: true,
+  accounts: [],
+  keys: MANAGED_CAP.keys.map((key) => ({ keyId: key.keyId, enabled: true })),
+};
+
+const SUB_ROW: ProviderEntry = {
+  provider: SUB_CHOICE.provider,
+  enabled: true,
+  accounts: [{ accountId: 'acct-1', enabled: true }],
+  keys: [],
+};
+
+function dismissToasts() {
+  for (const button of screen.queryAllByRole('button', { name: '关闭提示' })) fireEvent.click(button);
+}
+
+function makeModel(overrides: Partial<ProviderKeysViewModel> = {}): ProviderKeysViewModel {
+  return {
+    gateway: 'running',
+    refreshing: false,
+    outcomeUnknown: false,
+    providers: toProviderRows(ACCEPTED_LIST, new Set()),
+    dialog: null,
+    canAdd: true,
+    canImportKey: true,
+    canLogin: true,
+    writable: true,
+    canRemove: true,
+    catalog: ACCEPTED_CATALOG,
+    switchBusy: false,
+    ...overrides,
+  };
+}
+
+function makeActions(overrides: Partial<ProviderKeysActions> = {}): ProviderKeysActions {
+  return {
+    onRefresh: vi.fn(),
+    onToggle: vi.fn(),
+    onOpenAdd: vi.fn(),
+    onChangeAdd: vi.fn(),
+    onSubmitKey: vi.fn(),
+    onBeginLogin: vi.fn(),
+    onSubmitCallback: vi.fn(),
+    onCancelLogin: vi.fn(),
+    onRecheckLogin: vi.fn(),
+    onRetryLogin: vi.fn(),
+    onCopyCode: vi.fn(),
+    onAskRemove: vi.fn(),
+    onConfirmRemove: vi.fn(),
+    onCloseDialog: vi.fn(),
+    onSetEnabled: vi.fn(),
+    ...overrides,
+  };
+}
+
+function renderView(initialModel: ProviderKeysViewModel, initialActions: ProviderKeysActions) {
+  let setProps!: (next: { readonly model: ProviderKeysViewModel; readonly actions: ProviderKeysActions }) => void;
+  function Shell() {
+    const [props, setState] = useState({ model: initialModel, actions: initialActions });
+    setProps = setState;
+    return <ProviderKeysView model={props.model} actions={props.actions} />;
+  }
+  const result = renderWithNotifications(<Shell />);
+  return {
+    ...result,
+    update(model: ProviderKeysViewModel, actions: ProviderKeysActions) {
+      act(() => setProps({ model, actions }));
+    },
+  };
+}
+
+describe('catalog add flow', () => {
+  it('opens searchable grouped catalog tiles from one Add button, supports keyboard nav and preserves query on Back', async () => {
+    const actions = makeActions();
+    const view = renderView(makeModel(), actions);
+
+    expect(screen.queryByRole('button', { name: '选择服务商' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    const dialog = await screen.findByRole('dialog', { name: '选择模型服务商' });
+    const search = within(dialog).getByRole('searchbox', { name: '搜索服务商' });
+    expect(document.activeElement).toBe(search);
+    expect(within(dialog).queryByRole('button', { name: '读取预设目录' })).toBeNull();
+
+    fireEvent.change(search, { target: { value: 'sub' } });
+    const subTile = within(dialog).getByRole('button', { name: /Example Subscription/ });
+    expect(within(dialog).queryByRole('button', { name: /Example API/ })).toBeNull();
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(subTile);
+    fireEvent.keyDown(subTile, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(search);
+
+    fireEvent.change(search, { target: { value: 'example' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /Example API/ }));
+    expect(actions.onOpenAdd).toHaveBeenCalledWith({ provider: 'example', method: 'api-key', keepExisting: true });
+
+    view.update(
+      makeModel({
+        dialog: {
+          kind: 'add',
+          provider: 'example',
+          method: 'api-key',
+          pinned: true,
+          keyMode: 'append',
+          busy: false,
+          error: null,
+          canImportKey: true,
+          canLogin: true,
+        },
+      }),
+      actions,
+    );
+    const addDialog = await screen.findByRole('dialog', { name: '添加 provider' });
+    const keyInput = within(addDialog).getByLabelText('Key') as HTMLInputElement;
+    fireEvent.change(keyInput, { target: { value: 'sk-clear-on-back' } });
+    fireEvent.click(within(addDialog).getByRole('button', { name: '返回' }));
+    expect(keyInput.value).toBe('');
+    expect(actions.onCloseDialog).toHaveBeenCalledTimes(1);
+
+    view.update(makeModel({ dialog: null }), actions);
+    const reopened = await screen.findByRole('dialog', { name: '选择模型服务商' });
+    expect(within(reopened).getByRole('searchbox', { name: '搜索服务商' })).toHaveValue('example');
+    expect(document.body.innerHTML).not.toContain('sk-clear-on-back');
+  });
+
+  it('uses new:true for unconfigured presets, omits new for subscriptions and keeps manual fallback on empty catalog', async () => {
+    const actions = makeActions();
+    const view = renderView(makeModel({ providers: [] }), actions);
+
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    const dialog = await screen.findByRole('dialog', { name: '选择模型服务商' });
+    fireEvent.click(within(dialog).getByRole('button', { name: /Example API/ }));
+    expect(actions.onOpenAdd).toHaveBeenCalledWith({ provider: 'example', method: 'api-key', new: true });
+
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '选择模型服务商' })).getByRole('button', { name: /Example Subscription/ }));
+    expect(actions.onOpenAdd).toHaveBeenLastCalledWith({ provider: 'example-sub', method: 'subscription' });
+
+    view.update(makeModel({ catalog: EMPTY_CATALOG, providers: [] }), actions);
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    const emptyDialog = await screen.findByRole('dialog', { name: '选择模型服务商' });
+    fireEvent.click(within(within(emptyDialog).getByRole('region', { name: 'API Key' })).getByRole('button', { name: /手动输入服务商名/ }));
+    expect(actions.onOpenAdd).toHaveBeenLastCalledWith({ provider: '', method: 'api-key' });
+  });
+});
+
+describe('switches, capabilities and catalog states', () => {
+  it('dispatches provider and key switches without optimistic mutation and never switches accounts', () => {
+    const onSetEnabled = vi.fn<(target: UserProviderSetEnabledParams) => void>();
+    const model = makeModel({
+      providers: toProviderRows([...ACCEPTED_LIST, SUB_ROW], new Set(['example', SUB_ROW.provider])),
+    });
+    renderWithNotifications(<ProviderKeysView model={model} actions={makeActions({ onSetEnabled })} />);
+
+    const providerSwitch = screen.getByRole('switch', { name: '切换 example 启用状态' });
+    fireEvent.click(providerSwitch);
+    expect(onSetEnabled).toHaveBeenCalledWith({ provider: 'example', scope: 'provider', enabled: false });
+    expect('keyId' in (onSetEnabled.mock.calls[0]?.[0] ?? {})).toBe(false);
+    expect(providerSwitch).toHaveAttribute('aria-checked', 'true');
+
+    const keySwitch = screen.getByRole('switch', { name: '切换 example Key sample-key-id 启用状态' });
+    fireEvent.click(keySwitch);
+    expect(onSetEnabled).toHaveBeenLastCalledWith({ provider: 'example', scope: 'key', keyId: 'sample-key-id', enabled: false });
+    expect(keySwitch).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.click(screen.getByRole('switch', { name: `切换 ${SUB_ROW.provider} 订阅账号 acct-1 启用状态` }));
+    expect(onSetEnabled).toHaveBeenCalledTimes(2);
+    expectUnavailableToast('切换 订阅账号 状态暂不可用。');
+  });
+
+  it('enforces managed/restricted capabilities and fails closed for rows absent from capabilities', () => {
+    const actions = makeActions();
+    const model = makeModel({
+      providers: toProviderRows([...ACCEPTED_LIST, MANAGED_ROW, SUB_ROW], new Set(['example', MANAGED_ROW.provider, SUB_ROW.provider])),
+    });
+    renderWithNotifications(<ProviderKeysView model={model} actions={actions} />);
+
+    const exampleRow = document.getElementById('provider-example-credentials')!.closest('li')!;
+    fireEvent.click(within(exampleRow).getByRole('button', { name: '再登录一个账号' }));
+    expectUnavailableToast('订阅账号登录暂不可用。');
+    expect(actions.onOpenAdd).not.toHaveBeenCalled();
+    dismissToasts();
+
+    const managedRow = document.getElementById(`provider-${MANAGED_ROW.provider}-credentials`)!.closest('li')!;
+    fireEvent.click(within(managedRow).getByRole('switch', { name: `切换 ${MANAGED_ROW.provider} 启用状态` }));
+    expectUnavailableToast(`切换 ${MANAGED_ROW.provider} 状态暂不可用。`);
+    dismissToasts();
+    fireEvent.click(within(managedRow).getByRole('button', { name: '再添加一把 Key' }));
+    expectUnavailableToast('添加 Key暂不可用。');
+    dismissToasts();
+    fireEvent.click(within(managedRow).getByRole('switch', { name: `切换 ${MANAGED_ROW.provider} Key ${MANAGED_CAP.keys[0]!.keyId} 启用状态` }));
+    expectUnavailableToast('切换 Key 状态暂不可用。');
+    dismissToasts();
+    fireEvent.click(within(managedRow).getByRole('button', { name: `Key ${MANAGED_CAP.keys[0]!.keyId} 操作菜单` }));
+    fireEvent.click(within(screen.getByRole('menu', { name: `Key ${MANAGED_CAP.keys[0]!.keyId} 操作菜单` })).getByRole('menuitem', { name: '删除 Key' }));
+    expectUnavailableToast('删除账号或 Key暂不可用。');
+    dismissToasts();
+
+    const unlistedRow = document.getElementById(`provider-${SUB_ROW.provider}-credentials`)!.closest('li')!;
+    fireEvent.click(within(unlistedRow).getByRole('switch', { name: `切换 ${SUB_ROW.provider} 启用状态` }));
+    expectUnavailableToast(`切换 ${SUB_ROW.provider} 状态暂不可用。`);
+    dismissToasts();
+    fireEvent.click(within(unlistedRow).getByRole('button', { name: '再添加一把 Key' }));
+    expectUnavailableToast('添加 Key暂不可用。');
+
+    expect(actions.onSetEnabled).not.toHaveBeenCalled();
+    expect(actions.onOpenAdd).not.toHaveBeenCalled();
+    expect(actions.onAskRemove).not.toHaveBeenCalled();
+  });
+
+  it('denies target mutations and credential collection on catalog:null until refresh while keeping catalog:undefined legacy usable', () => {
+    const actions = makeActions();
+    const expanded = toProviderRows(ACCEPTED_LIST, new Set(['example']));
+    const view = renderView(makeModel({ catalog: null, providers: expanded }), actions);
+
+    expect(screen.queryByRole('button', { name: '选择服务商' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    expectUnavailableToast('添加模型服务商暂不可用。');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    dismissToasts();
+
+    fireEvent.click(screen.getByRole('switch', { name: '切换 example 启用状态' }));
+    expectUnavailableToast('切换 example 状态暂不可用。');
+    dismissToasts();
+
+    fireEvent.click(screen.getByRole('button', { name: '再添加一把 Key' }));
+    expectUnavailableToast('添加 Key暂不可用。');
+    dismissToasts();
+
+    fireEvent.click(screen.getByRole('button', { name: '再登录一个账号' }));
+    expectUnavailableToast('订阅账号登录暂不可用。');
+    dismissToasts();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Key sample-key-id 操作菜单' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Key sample-key-id 操作菜单' })).getByRole('menuitem', { name: '删除 Key' }));
+    expectUnavailableToast('删除账号或 Key暂不可用。');
+    dismissToasts();
+
+    expect(actions.onOpenAdd).not.toHaveBeenCalled();
+    expect(actions.onAskRemove).not.toHaveBeenCalled();
+    expect(actions.onSetEnabled).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '刷新' })).toBeEnabled();
+
+    view.update(makeModel({ catalog: undefined, providers: expanded }), actions);
+    expect(screen.getByRole('button', { name: '选择服务商' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    expect(actions.onOpenAdd).toHaveBeenCalledWith();
+    fireEvent.click(screen.getByRole('switch', { name: '切换 example 启用状态' }));
+    expectUnavailableToast('切换 example 状态暂不可用。');
+    expect(actions.onSetEnabled).not.toHaveBeenCalled();
+  });
+
+  it('blocks dispatch when onSetEnabled is missing, switchBusy is true, or list is stale', () => {
+    const onSetEnabled = vi.fn();
+    const expanded = toProviderRows(ACCEPTED_LIST, new Set(['example']));
+    const view = renderView(makeModel({ providers: expanded }), makeActions({ onSetEnabled: undefined }));
+
+    fireEvent.click(screen.getByRole('switch', { name: '切换 example 启用状态' }));
+    expectUnavailableToast('切换 example 状态暂不可用。');
+    dismissToasts();
+
+    view.update(makeModel({ switchBusy: true, providers: expanded }), makeActions({ onSetEnabled }));
+    expect(screen.getByRole('switch', { name: '切换 example 启用状态' })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: '切换 example Key sample-key-id 启用状态' })).toBeDisabled();
+
+    view.update(makeModel({ gateway: 'read-failed', writable: false, providers: [] }), makeActions({ onSetEnabled }));
+    expect(screen.getByText(/当前显示上次读取结果/)).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: '切换 example 启用状态' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    expect(onSetEnabled).not.toHaveBeenCalled();
+  });
+});
+
+describe('catalog layout regression guards', () => {
+  it('enforces scrollable sheet, responsive grid, wrapping and focus styles in model-providers.css', () => {
+    const css = readFileSync(resolve(GUI_ROOT, 'src/features/model/impl/views/model-providers.css'), 'utf8');
+    const scroll = css.match(/\.model-choice__scroll\s*\{([^}]*)\}/s)?.[1] ?? '';
+    expect(scroll).toContain('overflow-y: auto;');
+    expect(css).toMatch(/\.model-choice__grid > :only-child\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;/s);
+    expect(scroll).toContain('min-height: 0;');
+    expect(css).toMatch(/\.model-choice__search:focus-visible\s*\{[^}]*outline-offset:\s*calc\(-1 \* var\(--ui-focus-width\)\);/s);
+    expect(css).toMatch(/\.model-choice__grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/s);
+    expect(css).toMatch(/\.model-choice-tile\s+\.ui-list-row__title[\s\S]*overflow-wrap:\s*anywhere;/);
+    expect(css).toMatch(/\.model-choice-tile:focus-visible\s*\{[^}]*outline:\s*var\(--ui-focus-width\)\s+solid\s+var\(--ui-focus\);/s);
+    const mobile = css.match(/@media\s*\(max-width:\s*640px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(mobile).toMatch(/\.model-choice__grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
+  });
+});
