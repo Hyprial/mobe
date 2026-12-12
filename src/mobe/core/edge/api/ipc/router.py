@@ -399,12 +399,8 @@ class _IpcDispatchMixin:
             )
         if method == "worker.channel.request":
             return self._ipc_worker_channel_request(params)
-        if method == "autoupdate.trigger":
-            return self._ipc_autoupdate_trigger()
         if method == "ps":
             return self._ipc_ps(params)
-        if method == "down":
-            return self._ipc_down(params)
         if method == "shutdown":
             return self._ipc_shutdown(params)
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}")

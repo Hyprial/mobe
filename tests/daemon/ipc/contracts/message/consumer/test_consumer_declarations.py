@@ -246,6 +246,5 @@ def test_all_seven_legacy_branches_retire_but_stats_and_survivors_remain() -> No
     for method in CONSUMER_METHODS:
         assert f'if method == "{method}":' not in source
         assert method in ipc_router._IPC_STATS_METHODS
-    assert 'if method == "down":' in source
     assert 'if method == "worker.channel.request":' in source
     assert ipc_router._NAMES_CHECKED_BEFORE_REFUSAL == ()
