@@ -26,6 +26,11 @@
 #   any change cancels the in-flight pass immediately; same-account relogin
 #   recovers cleanly under the new login generation while logout or principal
 #   mismatch halts polling until re-started.
+# - Tailnet slice 2 verified device binding (2026-12-12): re-uses existing
+#   signed JWT identity and derived key (``sub``, ``preferred_username``,
+#   non-zero ``devicePublicKey``), cross-checks raw list-item fields, enforces
+#   durable retry-state binding across ``issuing``/``issued`` records, and
+#   refuses missing/drifted bindings without ever downgrading to bearer.
 """Authority-side BetterAuth mailbox processor, worker, and daemon lifecycle hooks."""
 
 from __future__ import annotations
@@ -40,7 +45,7 @@ from typing import Any
 from mobe.identity import normalize_issuer
 from mobe.kernel import ipc_errors
 
-from .address import validate_issuer, validate_mailbox_id, validate_nodekey
+from .address import normalize_wire_nodekey, validate_issuer, validate_mailbox_id, validate_nodekey
 from .policy import read_accept_requests, read_request_mailbox_ref
 from .ports import (
     MailboxReplyTerminal,
@@ -66,6 +71,7 @@ _MAX_FIELD_LEN = 1024
 _REFUSE_REASON_RE = re.compile(r"[^a-z0-9_]+")
 _TERMINAL_REPLY_CODES = frozenset({"request_not_pending", "request_expired", "mailbox_closed"})
 _STALE_PROOF_CODES = frozenset({"request_expired", "proof_expired", "proof_stale"})
+_TERMINAL_ISSUER_CODES = frozenset({"OPERATION_CONFLICT", "INVITE_INVALID"})
 
 
 def _normalize_refuse_reason(code: str) -> str:
@@ -138,6 +144,19 @@ def _is_mailbox_active(home: Path, space_id: str, mailbox_id: str, issuer: str) 
     )
 
 
+def _has_valid_device_binding(record: Mapping[str, Any]) -> bool:
+    if (
+        _valid_claim_token(record.get("sub")) is None
+        or _valid_preferred_username(record.get("preferredUsername")) is None
+    ):
+        return False
+    try:
+        validate_nodekey(record.get("devicePublicKey"), "devicePublicKey")
+    except ValueError:
+        return False
+    return True
+
+
 def _validate_verified(
     verified: VerifiedMailboxRequest,
     *,
@@ -152,7 +171,7 @@ def _validate_verified(
             return "invalid_request", False
         if validate_mailbox_id(verified.mailbox_id) != expected_mailbox_id:
             return "invalid_request", False
-        validate_nodekey(verified.device_public_key, "devicePublicKey")
+        device_key = validate_nodekey(verified.device_public_key, "devicePublicKey")
     except ValueError:
         return "invalid_request", False
     if (
@@ -163,6 +182,9 @@ def _validate_verified(
     ):
         return "invalid_request", False
     if item.uid is not None and verified.sub != item.uid:
+        return "invalid_request", False
+    item_dev = getattr(item, "device_public_key", None)
+    if item_dev is not None and normalize_wire_nodekey(item_dev) != device_key:
         return "invalid_request", False
     if item.nonce is not None and verified.nonce is not None and verified.nonce != item.nonce:
         return "invalid_request", False
@@ -315,6 +337,8 @@ def _process_one_item(
     if existing is not None:
         if existing["state"] == "replied":
             return "skipped"
+        if existing["state"] == "issued" and not _has_valid_device_binding(existing):
+            return reject(ipc_errors.INVALID_REQUEST)
         if existing["state"] in {"issued", "rejected"}:
             if not send_reply(existing):
                 return "deferred"
@@ -372,6 +396,15 @@ def _process_one_item(
         existing = read_request_record(home, space_id, mailbox_id, item.request_id)
         if existing is not None and existing["state"] == "issuing":
             operation_id = str(existing["operationId"])
+    if existing is not None and existing["state"] == "issuing" and (
+        existing.get("sub") != verified.sub
+        or existing.get("preferredUsername") != verified.preferred_username
+        or existing.get("devicePublicKey") != verified.device_public_key
+    ):
+        return reject(
+            "operation_conflict", sub=verified.sub, preferred_username=verified.preferred_username,
+            device_public_key=verified.device_public_key,
+        )
 
     if ports.precheck is None:
         log("warn", "org", "org.request.precheck_unconfigured", org=org, spaceId=space_id)
@@ -414,17 +447,11 @@ def _process_one_item(
                 quota_rec = write_request_record(
                     home,
                     _request_record(
-                        space_id=space_id,
-                        mailbox_id=mailbox_id,
-                        request_id=item.request_id,
-                        state="rejected",
-                        decision="refuse",
-                        now_ms=now_ms,
-                        sub=verified.sub,
+                        space_id=space_id, mailbox_id=mailbox_id, request_id=item.request_id,
+                        state="rejected", decision="refuse", now_ms=now_ms, sub=verified.sub,
                         preferred_username=verified.preferred_username,
                         device_public_key=verified.device_public_key,
-                        error_code="rate_limited",
-                        retry_after_ms=retry_after_ms,
+                        error_code="rate_limited", retry_after_ms=retry_after_ms,
                     ),
                 )
             else:
@@ -432,14 +459,9 @@ def _process_one_item(
                 write_request_record(
                     home,
                     _request_record(
-                        space_id=space_id,
-                        mailbox_id=mailbox_id,
-                        request_id=item.request_id,
-                        state="issuing",
-                        decision="approve",
-                        now_ms=now_ms,
-                        operation_id=operation_id,
-                        sub=verified.sub,
+                        space_id=space_id, mailbox_id=mailbox_id, request_id=item.request_id,
+                        state="issuing", decision="approve", now_ms=now_ms,
+                        operation_id=operation_id, sub=verified.sub,
                         preferred_username=verified.preferred_username,
                         device_public_key=verified.device_public_key,
                     ),
@@ -463,7 +485,13 @@ def _process_one_item(
             device_public_key=verified.device_public_key,
             request_id=item.request_id,
         )
-    except Exception:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001
+        err_code = getattr(error, "code", None)
+        if isinstance(err_code, str) and err_code in _TERMINAL_ISSUER_CODES:
+            return reject(
+                err_code, sub=verified.sub, preferred_username=verified.preferred_username,
+                device_public_key=verified.device_public_key,
+            )
         log("warn", "org", "org.request.issue_deferred", org=org, spaceId=space_id)
         return "deferred"
 
@@ -472,14 +500,9 @@ def _process_one_item(
         issued_record = write_request_record(
             home,
             _request_record(
-                space_id=space_id,
-                mailbox_id=mailbox_id,
-                request_id=item.request_id,
-                state="issued",
-                decision="approve",
-                now_ms=now_ms,
-                operation_id=operation_id,
-                sub=verified.sub,
+                space_id=space_id, mailbox_id=mailbox_id, request_id=item.request_id,
+                state="issued", decision="approve", now_ms=now_ms,
+                operation_id=operation_id, sub=verified.sub,
                 preferred_username=verified.preferred_username,
                 device_public_key=verified.device_public_key,
                 reply_ciphertext=issued.reply_ciphertext,

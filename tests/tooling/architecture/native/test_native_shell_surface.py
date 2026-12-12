@@ -252,6 +252,7 @@ def test_tauri_wiring_has_no_ipc_command_or_network_fetch() -> None:
 
 def test_launcher_embeds_exact_root_installer_with_fixed_stable_invocation() -> None:
     source = BOOTSTRAP.read_text()
+    seed_source = (LAUNCHER / "src/bootstrap/seed.rs").read_text()
     embedded = re.search(
         r'EMBEDDED_INSTALL_SCRIPT[^;]*include_(?:str|bytes)!\("([^"]+)"\)',
         source,
@@ -266,12 +267,28 @@ def test_launcher_embeds_exact_root_installer_with_fixed_stable_invocation() -> 
     ):
         value = re.search(rf'{constant}[^=]*=\s*"([^"]*)"\s*;', source)
         assert value and value.group(1) == expected, constant
-        assert source.count(constant) >= 2, f"{constant} is declared but never used"
-    arguments = re.search(r"INSTALLER_ARGS[^=]*=\s*&\[([^]]*)\]\s*;", source)
-    assert arguments and re.findall(r'"([^"]*)"', arguments.group(1)) == ["-s"]
+        assert (source + seed_source).count(constant) >= 2, f"{constant} is declared but never used"
+    arguments = re.search(
+        r'#\[cfg\(target_os = "macos"\)\]\s*pub\(crate\) const INSTALLER_ARGS[^=]*=\s*&\[([^]]*)\]\s*;',
+        source,
+    )
+    assert arguments and re.findall(r'"([^"]*)"', arguments.group(1)) == ["-s", "--", "--local-seed"]
+    assert '#[cfg(target_os = "macos")]\nmod seed;' in source
+    assert seed_source.startswith('#![cfg(target_os = "macos")]\n')
     assert source.count("INSTALLER_ARGS") >= 2, "INSTALLER_ARGS is declared but never used"
     assert source.count("EMBEDDED_INSTALL_SCRIPT") >= 2, "embedded installer is never used"
-    assert "MOBE_TRACK" in source
+    codesign_program = re.search(r'CODESIGN_PROGRAM[^=]*=\s*"([^"]*)"\s*;', seed_source)
+    assert codesign_program and codesign_program.group(1) == "/usr/bin/codesign"
+    codesign_args = re.search(r"CODESIGN_ARGS[^=]*=\s*&\[([^]]*)\]\s*;", seed_source)
+    assert codesign_args and re.findall(r'"([^"]*)"', codesign_args.group(1)) == [
+        "--verify",
+        "--deep",
+        "--strict",
+    ]
+    seed_dir = re.search(r'OFFLINE_SEED_DIR[^=]*=\s*"([^"]*)"\s*;', seed_source)
+    assert seed_dir and seed_dir.group(1) == "offline-seed"
+    assert '"MOBE_TRACK"' in seed_source
+    assert '"MOBE_DL_BASE"' in seed_source
 
 
 def test_macos_launcher_has_no_bundled_runtime_or_path_python_fallback() -> None:
@@ -293,8 +310,12 @@ def test_macos_launcher_has_no_bundled_runtime_or_path_python_fallback() -> None
     ):
         assert forbidden not in receipt_resolver + installed_command, forbidden
     assert "resolve_install(" in bootstrap
+    assert '#[cfg(target_os = "macos")]\nfn install(' in bootstrap
+    assert "resolve_offline_seed(" in bootstrap
+    assert "codesign_invocation(" in bootstrap
     assert "LaunchCommand::new(interpreter).with_prefix(INSTALLED_PREFIX)" in installed_command
-    assert "resource_dir(" not in macos_command
+    assert "resolve_bundled_command" not in macos_command
+    assert "app.path().resource_dir().ok()" in macos_command
     assert "prepare_gui" in macos_command
     assert "shell-bootstrap.json" not in bootstrap + main
 
@@ -694,3 +715,10 @@ def test_mobile_bridge_check_rejects_desktop_leaks() -> None:
         assert changed != lib, label
         assert mobile_bridge_problems(changed), label
     assert mobile_bridge_problems(lib) == []
+
+
+def test_first_install_error_explains_the_offline_recovery_path() -> None:
+    page = (NATIVE / "src-tauri/ui/index.html").read_text(encoding="utf-8")
+    message = next(line for line in page.splitlines() if "RETRY_INSTALL:" in line)
+    assert "offline" in message and "DMG" in message
+    assert "PyPI" not in message and "download channel" not in message
