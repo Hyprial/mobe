@@ -45,6 +45,7 @@ from .bind import bind as bind_scope_impl
 from .create import create_tailnet
 from .invite import invite_tailnet
 from .join import (
+    announce_join as announce_join_impl,
     join_tailnet,
     retry_degraded_redemption as retry_degraded_redemption_impl,
 )
@@ -220,6 +221,13 @@ class TailnetService:
             rpc=self._rpc,
             status_reader=self.status,
             clock=self._clock,
+        )
+
+    def announce_join(
+        self, receipt: JoinReceipt, *, address: str | None, deadline: float | None,
+    ) -> JoinReceipt:
+        return announce_join_impl(
+            receipt, address=address, deadline=deadline, keys=self._keys, rpc=self._rpc,
         )
 
     def retry_degraded_redemption(

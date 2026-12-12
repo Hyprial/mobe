@@ -17,8 +17,17 @@ from mobe.core.edge.services.forwarding.membership import (
     revoke,
 )
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
-from mobe.core.edge.services.tailnet import bind
-from mobe.core.runtime.ports import Binding, RootSpace, SubSpace, UserCell
+from mobe.core.edge.services.tailnet import TailnetService, bind
+from mobe.core.runtime.ports import (
+    Binding,
+    JoinReceipt,
+    Op,
+    RedeemInvite,
+    ResumeReceipt,
+    RootSpace,
+    SubSpace,
+    UserCell,
+)
 from mobe.kernel import subject_cell_id
 from tests.support.tailnet_membership import confirmation
 
@@ -129,12 +138,13 @@ def test_attach_root_preserves_order_of_redeem_consume_announce_map_and_redial(
         assert op == "invite-redeem"
         return {"tailnetId": "space-root", "revision": 1}
 
+    tailnet = TailnetService(home=tmp_path, rpc=rpc)
     target = bind(RootSpace(space_id="space-root"))
     receipt = attach(
         target,
-        invite=_sample_invite("space-root"),
-        home=tmp_path,
-        rpc=rpc,
+        tailnet=tailnet,
+        entry=RedeemInvite(invite=_sample_invite("space-root"), announce=False),
+        op=Op(operation_id="attach-root-1"),
         on_redeemed=lambda: events.append(("consumed",)),
         announce=lambda tailnet_id: events.append(("announce", tailnet_id)),
         peers=lambda tailnet_id: {"peer-b": "addr-b", "peer-a": "addr-a"},
@@ -163,19 +173,42 @@ def test_attach_root_preserves_order_of_redeem_consume_announce_map_and_redial(
 
 def test_attach_resuming_skips_redeem_and_consume(tmp_path: Path) -> None:
     events: list[tuple[Any, ...]] = []
+    initialized = False
 
-    def fail_rpc(op: str, params: dict[str, Any]) -> dict[str, Any]:
-        raise AssertionError(f"unexpected rpc {op}")
+    def rpc(op: str, params: dict[str, Any]) -> dict[str, Any]:
+        nonlocal initialized
+        events.append(("rpc", op))
+        if op == "membership-status":
+            return {"tailnets": [{"tailnetId": "space-root"}] if initialized else []}
+        if op == "invite-redeem":
+            initialized = True
+            return {"tailnetId": "space-root", "revision": 1}
+        assert op == "member-announce"
+        return {"tailnetId": "space-root", "revision": 2}
 
+    tailnet = TailnetService(
+        home=tmp_path,
+        rpc=rpc,
+        own_address=lambda: "100.64.0.2:41641",
+    )
     target = bind(RootSpace(space_id="space-root"))
+    tailnet.join(
+        target,
+        RedeemInvite(invite=_sample_invite("space-root"), announce=False),
+        Op(operation_id="seed-redeem"),
+    )
+    events.clear()
+
     receipt = attach(
         target,
-        invite=_sample_invite("space-root"),
-        home=tmp_path,
-        rpc=fail_rpc,
-        resuming=True,
+        tailnet=tailnet,
+        entry=ResumeReceipt(
+            invite_id="inv-1",
+            expected_stage="complete",
+            announce=True,
+        ),
+        op=Op(operation_id="resume-1"),
         on_redeemed=lambda: events.append(("consumed",)),
-        announce=lambda tailnet_id: events.append(("announce", tailnet_id)),
         redial=lambda: events.append(("redial",)),
     )
     assert receipt == AttachReceipt(
@@ -186,7 +219,11 @@ def test_attach_resuming_skips_redeem_and_consume(tmp_path: Path) -> None:
         mapped_peers=(),
         redialed=True,
     )
-    assert events == [("announce", "space-root"), ("redial",)]
+    assert events == [
+        ("rpc", "membership-status"),
+        ("rpc", "member-announce"),
+        ("redial",),
+    ]
 
 
 def test_attach_receipt_flags_reflect_peer_connect_only_and_idle_work() -> None:
@@ -196,8 +233,6 @@ def test_attach_receipt_flags_reflect_peer_connect_only_and_idle_work() -> None:
 
     peer_only = attach(
         target,
-        invite=None,
-        resuming=True,
         peers=lambda _tid: {"peer-b": "addr-b", "peer-a": "addr-a"},
         map_peer=lambda peer, addr: mapped.append((peer, addr)),
         redial=lambda: redials.append("redial"),
@@ -213,7 +248,7 @@ def test_attach_receipt_flags_reflect_peer_connect_only_and_idle_work() -> None:
     assert mapped == [("peer-a", "addr-a"), ("peer-b", "addr-b")]
     assert redials == ["redial"]
 
-    idle = attach(target, invite=None, resuming=True)
+    idle = attach(target)
     assert idle == AttachReceipt(
         target=target,
         tailnet_changed=False,
@@ -233,13 +268,14 @@ def test_attach_failure_stops_before_consume_and_redial(tmp_path: Path) -> None:
             return {"tailnets": []}
         raise ForwardingSidecarError("timed out", code="MEMBERSHIP_SIDECAR_TIMEOUT")
 
+    tailnet = TailnetService(home=tmp_path, rpc=rpc)
     target = bind(RootSpace(space_id="space-root"))
     with pytest.raises(ForwardingSidecarError) as caught:
         attach(
             target,
-            invite=_sample_invite("space-root"),
-            home=tmp_path,
-            rpc=rpc,
+            tailnet=tailnet,
+            entry=RedeemInvite(invite=_sample_invite("space-root"), announce=False),
+            op=Op(operation_id="attach-fail-1"),
             on_redeemed=lambda: events.append("consumed"),
             announce=lambda _tid: events.append("announce"),
             redial=lambda: events.append("redial"),
@@ -249,39 +285,83 @@ def test_attach_failure_stops_before_consume_and_redial(tmp_path: Path) -> None:
 
 
 def test_attach_rejects_mismatched_invite_tailnet(tmp_path: Path) -> None:
+    tailnet = TailnetService(
+        home=tmp_path,
+        rpc=lambda _op, _params: pytest.fail("rpc must not run on tailnet mismatch"),
+    )
     target = bind(RootSpace(space_id="space-root"))
     with pytest.raises(ForwardingSidecarError) as caught:
         attach(
             target,
-            invite=_sample_invite("space-other"),
-            home=tmp_path,
-            rpc=lambda _op, _params: pytest.fail("rpc must not run on tailnet mismatch"),
+            tailnet=tailnet,
+            entry=RedeemInvite(invite=_sample_invite("space-other"), announce=False),
+            op=Op(operation_id="attach-mismatch"),
         )
     assert caught.value.code == "BAD_REQUEST"
 
 
-@pytest.mark.parametrize(
-    "target",
-    [
-        bind(SubSpace(space_id="space-dept", root_space_id="space-root", parent_space_id="space-root")),
-        bind(UserCell(uid="u.alice")),
-    ],
-)
-def test_attach_is_noop_for_sub_and_personal_targets(
-    tmp_path: Path, target: Binding
+def test_attach_bootstraps_sub_space_and_is_noop_for_personal_target(
+    tmp_path: Path,
 ) -> None:
-    receipt = attach(
-        target,
-        invite=_sample_invite("space-root"),
-        home=tmp_path,
-        rpc=lambda _op, _params: pytest.fail("no-op target must not call rpc"),
+    events: list[tuple[Any, ...]] = []
+
+    def rpc(op: str, params: dict[str, Any]) -> dict[str, Any]:
+        events.append(("rpc", op))
+        if op == "membership-status":
+            return {"tailnets": []}
+        assert op == "invite-redeem"
+        return {"tailnetId": "space-root", "revision": 1}
+
+    tailnet = TailnetService(home=tmp_path, rpc=rpc)
+    sub_target = bind(
+        SubSpace(
+            space_id="space-dept",
+            root_space_id="space-root",
+            parent_space_id="space-root",
+        )
+    )
+    sub_receipt = attach(
+        sub_target,
+        tailnet=tailnet,
+        entry=RedeemInvite(invite=_sample_invite("space-root"), announce=False),
+        op=Op(operation_id="attach-sub-1"),
+        on_redeemed=lambda: events.append(("consumed",)),
+        peers=lambda tid: {"peer-a": f"addr-{tid}"},
+        map_peer=lambda peer, addr: events.append(("map", peer, addr)),
+        redial=lambda: events.append(("redial",)),
+    )
+    assert sub_receipt == AttachReceipt(
+        target=sub_target,
+        tailnet_changed=True,
+        redeemed=True,
+        announced=False,
+        mapped_peers=("peer-a",),
+        redialed=True,
+    )
+    assert events == [
+        ("rpc", "membership-status"),
+        ("rpc", "invite-redeem"),
+        ("consumed",),
+        ("map", "peer-a", "addr-space-root"),
+        ("redial",),
+    ]
+
+    personal = bind(UserCell(uid="u.alice"))
+    personal_receipt = attach(
+        personal,
+        tailnet=TailnetService(
+            home=tmp_path,
+            rpc=lambda _op, _params: pytest.fail("personal target must not call rpc"),
+        ),
+        entry=RedeemInvite(invite=_sample_invite("space-root"), announce=False),
+        op=Op(operation_id="attach-personal"),
         on_redeemed=lambda: pytest.fail("no-op target must not call on_redeemed"),
         announce=lambda _tid: pytest.fail("no-op target must not call announce"),
         peers=lambda _tid: pytest.fail("no-op target must not read peers"),
         map_peer=lambda _peer, _addr: pytest.fail("no-op target must not map peers"),
         redial=lambda: pytest.fail("no-op target must not redial"),
     )
-    assert receipt == AttachReceipt(target=target, tailnet_changed=False)
+    assert personal_receipt == AttachReceipt(target=personal, tailnet_changed=False)
 
 
 def test_detach_root_runs_zenoh_before_tailnet_forget_and_local_cleanup() -> None:
@@ -604,6 +684,16 @@ def test_org_join_routes_network_steps_through_attach_surface(
     recorder = Recorder()
     service = _service(fs, tmp_path, recorder=recorder)
 
+    join_calls: list[tuple[Binding, bool, bool]] = []
+    real_join = service._tailnet.join
+
+    def spy_join(target: Binding, entry: Any, op: Op) -> JoinReceipt:
+        receipt = real_join(target, entry, op)
+        join_calls.append((target, receipt.redeemed, receipt.announced))
+        return receipt
+
+    monkeypatch.setattr(service._tailnet, "join", spy_join)
+
     attach_calls: list[tuple[Binding, bool, bool, bool]] = []
     real_attach = tailnet_module.attach
 
@@ -622,8 +712,8 @@ def test_org_join_routes_network_steps_through_attach_surface(
         "connect-members",
     ]
     expected_target = bind(RootSpace(space_id="space-group-acme"))
+    assert join_calls == [(expected_target, True, False)]
     assert attach_calls == [
-        (expected_target, True, True, False),
         (expected_target, False, False, True),
         (expected_target, False, False, True),
     ]
@@ -686,6 +776,15 @@ def test_org_request_approved_join_routes_through_attach_surface(
         )
     )
 
+    join_targets: list[Binding] = []
+    real_join = service._tailnet.join
+
+    def spy_join(target: Binding, entry: Any, op: Op) -> JoinReceipt:
+        join_targets.append(target)
+        return real_join(target, entry, op)
+
+    monkeypatch.setattr(service._tailnet, "join", spy_join)
+
     attach_targets: list[Binding] = []
     real_attach = tailnet_module.attach
 
@@ -722,8 +821,8 @@ def test_org_request_approved_join_routes_through_attach_surface(
 
     result = requester.request(address_text)
     assert result["org"] == parsed.org
+    assert join_targets == [bind(RootSpace(space_id=parsed.space_id))]
     assert attach_targets == [
-        bind(RootSpace(space_id=parsed.space_id)),
         bind(RootSpace(space_id=parsed.space_id)),
         bind(RootSpace(space_id=parsed.space_id)),
     ]

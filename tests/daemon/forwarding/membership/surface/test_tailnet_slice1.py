@@ -47,13 +47,10 @@ def test_old_resolve_export_is_removed_from_forwarding_membership() -> None:
             assert name not in module.__all__
 
 
-def test_redemption_does_not_reexport_tailnet_receipt_helpers() -> None:
-    from mobe.core.edge.services import tailnet
-    from mobe.core.edge.services.forwarding.membership import migration
+def test_forwarding_redemption_module_is_retired() -> None:
+    from importlib.util import find_spec
 
-    assert callable(migration.redeem_once)
-    assert callable(migration.retry_degraded_redemption)
-    assert not {name for name in tailnet.__all__ if hasattr(migration, name)}
+    assert find_spec("mobe.core.edge.services.forwarding.membership.migration") is None
 
 
 def test_runtime_ports_exports_tailnet_contracts() -> None:

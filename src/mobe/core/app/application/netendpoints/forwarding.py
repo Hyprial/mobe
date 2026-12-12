@@ -32,6 +32,12 @@
 #   which only the maintenance tick submits and nothing waits on.
 # - Raising the cap was rejected: the other end of the cycle is the org
 #   actor's 30 s call timeout, so a larger cap only makes the join stall longer.
+#
+# Decision notes (tailnet-module-unification slice 2, 2026-12-12):
+# - Degraded invite redemption retry dispatches through the per-home
+#   TailnetService.retry_degraded_redemption instead of the legacy
+#   forwarding.membership.migration helper, preserving bounded backoff
+#   throttling, late-bound app logging, and the invite-redeem deadline.
 """Forwarding sidecar operations: supervisor start, exposure warnings, redial and status."""
 
 from __future__ import annotations
@@ -41,7 +47,12 @@ import json
 import os
 import time
 from typing import TYPE_CHECKING, Any
-from mobe.kernel import AdmissionResult, FORWARDING_COMMAND_ENV, ipc_errors
+from mobe.kernel import (
+    AdmissionResult,
+    FORWARDING_COMMAND_ENV,
+    MEMBERSHIP_BUDGETS,
+    ipc_errors,
+)
 from mobe.core.app.correlation.bounded_cadence import BoundedCadence, CadenceCompleted
 from mobe.core.app.application.netendpoints.reconcile_requests import (
     ForwardingReconcileRequests,
@@ -597,18 +608,36 @@ class _ForwardingOpsMixin:
             durationMs=int((time.monotonic() - started_at) * 1000),
         )
 
-    def _retry_degraded_redemption_throttled(self) -> None:
+    def _retry_degraded_redemption_throttled(
+        self,
+        *,
+        deadline: float | None = None,
+        now_ms: int | None = None,
+    ) -> bool:
         """Finish a degraded pending invite redemption once its backoff allows.
 
-        The backoff and the durable record live in
-        ``membership.migration``; this only binds them to the app.
+        Delegates to the per-home TailnetService so bounded backoff, durable
+        receipt handling, logging, and deadlines live in one owner.
         """
 
-        from mobe.core.edge.services.forwarding.membership.migration import (
-            retry_degraded_redemption,
+        if (
+            getattr(self, "_tailnet_service", None) is None
+            and getattr(self, "mobe_home", None) is None
+        ):
+            return False
+        service = _ForwardingOpsMixin._require_tailnet_service(self)
+        effective_deadline = (
+            MEMBERSHIP_BUDGETS["invite-redeem"].seconds
+            if deadline is None
+            else deadline
         )
-
-        retry_degraded_redemption(self)
+        return bool(
+            service.retry_degraded_redemption(
+                deadline=effective_deadline,
+                now_ms=now_ms,
+                log=getattr(self, "_log", None),
+            )
+        )
 
     def _membership_redemption_projection(self) -> dict[str, object] | None:
         """The degraded-redemption record for the ``ps`` daemon block."""

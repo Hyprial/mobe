@@ -110,6 +110,10 @@ class TailnetJoinPort(Protocol):
         op: Op,
     ) -> JoinReceipt: ...
 
+    def announce_join(
+        self, receipt: JoinReceipt, *, address: str | None, deadline: float | None,
+    ) -> JoinReceipt: ...
+
 
 class TailnetPort(
     TailnetBindPort,

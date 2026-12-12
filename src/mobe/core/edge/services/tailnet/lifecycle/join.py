@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 import math
 from pathlib import Path
 import time
@@ -475,43 +476,47 @@ def join_tailnet(
         remaining_fn=_remaining,
     )
 
-    announced = False
-    if entry.announce:
-        announce_bound = _remaining("member-announce", announce_extra)
-        address = (
-            entry.address if entry.address is not None else keys.read_own_address()
-        )
-        if not address:
-            raise ForwardingSidecarError(
-                "Local address not ready.",
-                code="AUTHORITY_UNREACHABLE",
-            )
-        announce_result = rpc.request(
-            "member-announce",
-            {
-                "operationId": "announce-" + uuid.uuid4().hex,
-                "tailnetId": target.tailnet_id,
-                "address": address,
-                "clientPublicByServer": {},
-            },
-            deadline=announce_bound,
-        )
-        announced = True
-        if isinstance(announce_result, Mapping):
-            announced_rev = announce_result.get("revision")
-            if isinstance(announced_rev, int) and not isinstance(announced_rev, bool):
-                revision = announced_rev
-
-    return JoinReceipt(
+    receipt = JoinReceipt(
         target=target,
         operation_id=operation_id,
         invite_id=invite_id,
         redeemed=redeemed,
         already_redeemed=already_redeemed,
-        announced=announced,
+        announced=False,
         device_id=device_id,
         revision=revision,
     )
+    if not entry.announce:
+        return receipt
+    return announce_join(
+        receipt, address=entry.address, deadline=_remaining("member-announce", announce_extra),
+        keys=keys, rpc=rpc,
+    )
+
+
+def announce_join(
+    receipt: JoinReceipt, *, address: str | None, deadline: float | None,
+    keys: TailnetDeviceKeyPort, rpc: SidecarRpc,
+) -> JoinReceipt:
+    """Complete the fresh join after the caller has committed local consumption."""
+    if receipt.announced or not (receipt.redeemed or receipt.already_redeemed):
+        raise ForwardingSidecarError("Expected completed redemption.", code="BAD_REQUEST")
+    if address is None:
+        address = keys.read_own_address()
+    if not address:
+        raise ForwardingSidecarError("Local address not ready.", code="AUTHORITY_UNREACHABLE")
+    result = rpc.request(
+        "member-announce",
+        {
+            "operationId": "announce-" + uuid.uuid4().hex,
+            "tailnetId": receipt.target.tailnet_id,
+            "address": address,
+            "clientPublicByServer": {},
+        },
+        deadline=deadline,
+    )
+    revision = result.get("revision") if isinstance(result, Mapping) else None
+    return replace(receipt, announced=True, revision=revision if type(revision) is int else receipt.revision)
 
 
 def retry_degraded_redemption(
