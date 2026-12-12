@@ -19,7 +19,7 @@ def daemon_stdio_stamp():
 
 
 def org_request_mailbox_factory(home, resolve_principal, *, wire_contract=None):
-    """Composition-root factory holding ``issuer_transport(os.environ)``."""
+    """Composition-root factory holding ``issuer_transport(os.environ, home=home)``."""
     import os
     from mobe.core.app.configuration.network_profile import issuer_transport
     from mobe.identity import IdentityCredentialService
@@ -27,18 +27,20 @@ def org_request_mailbox_factory(home, resolve_principal, *, wire_contract=None):
     return IdentityCredentialService().create_org_request_mailbox(
         home,
         resolve_principal=resolve_principal,
-        transport=issuer_transport(os.environ),
+        transport=issuer_transport(os.environ, home=home),
         wire_contract=wire_contract,
     )
 
 
-def org_request_verifier_factory(*, keys_source=None, timeout: float = 15.0):
+def org_request_verifier_factory(*, home, keys_source=None, timeout: float = 15.0):
     import os
     from mobe.core.app.configuration.network_profile import issuer_transport
     from mobe.core.app.identity.jwks import JwksMailboxRequestVerifier
 
     return JwksMailboxRequestVerifier(
-        transport=issuer_transport(os.environ), keys_source=keys_source, timeout=timeout,
+        transport=issuer_transport(os.environ, home=home),
+        keys_source=keys_source,
+        timeout=timeout,
     )
 
 
@@ -67,7 +69,9 @@ def daemon_dependencies():
         "reply_reminder_consumer_factory": reply_reminder_consumer_factory,
         "hook_consumers": hook_consumers,
         "org_request_admission_factory": lambda app: OrgRequestAdmission(
-            app, org_request_mailbox_factory, org_request_verifier_factory(),
+            app,
+            org_request_mailbox_factory,
+            org_request_verifier_factory(home=app.mobe_home),
         ),
         "routine_runtime_factory": routine_runtime_factory,
         "routine_text_loader": routine_text_loader,
