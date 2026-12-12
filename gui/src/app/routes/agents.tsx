@@ -35,8 +35,14 @@
  * - `agent-create` opens: it is available when connected and the catalog serves `agent.create`, so the shell's ＋ menu
  *   lists 创建 Agent. The later steps (`agent.cell.get` / `agent.cell.update`, start, avatar) follow their own ports
  *   inside the page; a failed second step lands on the edit page per decision #9.
+ * Decision record (DEV-UI-05, 2026-12-12):
+ * - `avatar` route is available for an authenticated principal with connected ports even when `avatar.*` methods are
+ *   declined, so the shared avatar editor opens for local shape/colour preview and reports missing upload/save via
+ *   `useNotifyUnavailable` without fake save; unauthenticated principals and absent ports stay hidden.
+ * - `AgentPanel` and `AvatarPage` wire `useNotifyUnavailable()` into their controllers.
  */
 import { useMemo, useRef, useState } from 'react';
+import { useNotifyUnavailable } from '../../components/notifications';
 import {
   AgentEditView,
   AgentPanelView,
@@ -147,9 +153,13 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
 function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: string }) {
   const ref = useRef(ctx.shell);
   ref.current = ctx.shell;
+  const notifyUnavailable = useNotifyUnavailable();
+  const notifyUnavailableRef = useRef(notifyUnavailable);
+  notifyUnavailableRef.current = notifyUnavailable;
   const shell = useMemo<AgentPanelShell>(() => ({
     toast: (message) => ref.current.toast(message),
     notify: (input) => ref.current.notify(input),
+    notifyUnavailable: (subject, detail) => notifyUnavailableRef.current(subject, detail),
     close: () => ref.current.openPanel(null),
   }), []);
   const avatar = useAvatar(ctx.ports?.avatar, avatarKey({ kind: 'agent', agentId }));
@@ -235,9 +245,14 @@ function avatarPageKey(subject: AvatarPageSubject): string {
 function AvatarPage({ ctx, subject }: { readonly ctx: Ctx; readonly subject: AvatarPageSubject }) {
   const ref = useRef(ctx.shell);
   ref.current = ctx.shell;
+  const notifyUnavailable = useNotifyUnavailable();
   const session = useAccountSettings(ctx.capabilities.account);
   const account = session.snapshot.account;
-  const owner = account.status === 'authenticated' ? account.owner ?? account.username ?? null : null;
+  const owner = account.status === 'authenticated'
+    ? account.owner ?? account.username ?? null
+    : ctx.authenticated && ctx.state.sessionIdentity
+      ? ctx.state.sessionIdentity
+      : null;
   const drafts = useMemo(() => ({
     get: (key: string) => ref.current.avatarDraft.get(key),
     set: (key: string, draft: Parameters<ShellApi['avatarDraft']['set']>[1]) => ref.current.avatarDraft.set(key, draft),
@@ -249,6 +264,7 @@ function AvatarPage({ ctx, subject }: { readonly ctx: Ctx; readonly subject: Ava
     ports: ctx.ports?.avatar,
     drafts,
     notify: (input) => ref.current.notify(input),
+    notifyUnavailable,
     onBack: () => {
       const back = avatarPageBack(subject);
       if (back.route) ref.current.navigate(back.route);
@@ -274,6 +290,6 @@ export const agentsModule = defineRouteModule<AgentsModulePorts>({
   available: {
     'agent-create': (ctx) => ctx.ports !== undefined && ctx.canCall('agent.create'),
     'agent-edit': (ctx) => ctx.ports !== undefined && ctx.canCall('agent.cell.get'),
-    avatar: (ctx) => ctx.ports !== undefined && ctx.canCall('avatar.list') && ctx.canCall('avatar.set'),
+    avatar: (ctx) => ctx.authenticated && ctx.ports !== undefined,
   },
 });
