@@ -1,20 +1,35 @@
 """Daemon-owned proxy preferences and immutable per-operation routing decisions."""
 
+from __future__ import annotations
+
 from collections.abc import Callable, Mapping
+import os
 from pathlib import Path
+import socket
+import ssl
 from typing import Any
+
+from mobe.kernel import manysys
 
 from .policy import ProxySnapshot, ProxyUnavailableError, normalize, resolve
 from .store import OutcomeUnknown, ProxyStore, RevisionConflict, StoreUnavailable
+from .transport import DaemonProxyHandler, DaemonProxyTransportError, proxy_handler
 
 __all__ = [
     "DaemonProxy",
+    "DaemonProxyHandler",
+    "DaemonProxyTransportError",
     "OutcomeUnknown",
     "ProxySnapshot",
     "ProxyUnavailableError",
     "RevisionConflict",
     "StoreUnavailable",
 ]
+
+
+def _local_addresses(host: str) -> tuple[str, ...]:
+    answers = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    return tuple(dict.fromkeys(address[0] for *_, address in answers))
 
 
 class DaemonProxy:
@@ -30,6 +45,24 @@ class DaemonProxy:
         self._store = ProxyStore(home, normalize=normalize)
         self._environ = environ
         self._system = system
+
+    @classmethod
+    def for_home(cls, home: Path, *, environ: Mapping[str, str] | None = None) -> DaemonProxy:
+        """Bind only this home and the daemon's launch environment."""
+        return cls(
+            home, environ=os.environ if environ is None else environ,
+            system=manysys.system_proxy_settings,
+        )
+
+    def handler(
+        self, *, expected_revision: int | None = None, context: ssl.SSLContext | None = None
+    ) -> DaemonProxyHandler:
+        """Bind the selected route and the caller's optional TLS context to one opener."""
+        return proxy_handler(
+            self.snapshot(expected_revision=expected_revision),
+            resolver=_local_addresses,
+            context=context,
+        )
 
     def _resolve(self, record: dict[str, Any]) -> ProxySnapshot:
         return resolve(

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import mobe.kernel as kernel_module
 from mobe.kernel import interface as kernel_interface, manysys
+import mobe.kernel.impl.manysys as manysys_package
 import mobe.kernel.impl.manysys.interface as manysys_interface
 
 
@@ -51,3 +52,11 @@ def test_new_cross_platform_primitives_are_exported_on_kernel_and_manysys() -> N
     }
     assert expected.issubset(set(manysys.__all__))
     assert expected.issubset(set(kernel_module.__all__))
+
+
+def test_system_proxy_settings_exported_only_on_manysys() -> None:
+    assert "system_proxy_settings" in manysys.__all__
+    assert callable(manysys.system_proxy_settings)
+    assert manysys_package.system_proxy_settings is manysys.system_proxy_settings
+    assert "system_proxy_settings" not in kernel_module.__all__
+    assert "system_proxy_settings" not in kernel_interface.__all__
