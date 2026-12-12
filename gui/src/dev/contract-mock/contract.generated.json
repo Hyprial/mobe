@@ -18619,6 +18619,120 @@
         }
       ]
     },
+    "user.provider.catalog": {
+      "path": "/daemon/request/user.provider.catalog",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {},
+          {},
+          {}
+        ],
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "Local operator request.",
+          "kind": "success",
+          "name": "accepted",
+          "params": {},
+          "result": {
+            "capabilities": [
+              {
+                "accounts": [],
+                "canAddAccount": false,
+                "canImportKey": true,
+                "canSetEnabled": false,
+                "keys": [
+                  {
+                    "canRemove": true,
+                    "canSetEnabled": false,
+                    "keyId": "sample-key-id"
+                  }
+                ],
+                "provider": "example"
+              },
+              {
+                "accounts": [],
+                "canAddAccount": false,
+                "canImportKey": false,
+                "canSetEnabled": false,
+                "keys": [
+                  {
+                    "canRemove": false,
+                    "canSetEnabled": false,
+                    "keyId": "managed-key-id"
+                  }
+                ],
+                "provider": "example-managed"
+              }
+            ],
+            "choices": [
+              {
+                "kind": "api-key",
+                "label": "Example API",
+                "provider": "example"
+              },
+              {
+                "kind": "subscription",
+                "label": "Example Subscription",
+                "provider": "example-sub"
+              }
+            ]
+          }
+        },
+        {
+          "description": "Unexpected parameter.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Account service unavailable.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
+        },
+        {
+          "description": "Only an admitted local operator may access accounts.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Operator required."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {}
+        },
+        {
+          "description": "No choices or configured entries.",
+          "kind": "empty",
+          "name": "empty",
+          "params": {},
+          "reason": "The gateway can report no choices or configured entries.",
+          "result": {
+            "capabilities": [],
+            "choices": []
+          }
+        }
+      ]
+    },
     "user.provider.list": {
       "path": "/daemon/request/user.provider.list",
       "paramsSchema": {
@@ -18715,6 +18829,10 @@
       "paramsSchema": {
         "additionalProperties": false,
         "examples": [
+          {
+            "kind": "subscription",
+            "provider": "example"
+          },
           {
             "kind": "subscription",
             "provider": "example"
@@ -18854,6 +18972,19 @@
           },
           "kind": "domain-error",
           "name": "denied",
+          "params": {
+            "kind": "subscription",
+            "provider": "example"
+          }
+        },
+        {
+          "description": "Managed or ambiguous grant entries cannot be changed directly.",
+          "error": {
+            "code": "MODEL_CONFIGURATION_CONFLICT",
+            "message": "This entry is managed by a service grant and cannot be changed directly."
+          },
+          "kind": "domain-error",
+          "name": "managed",
           "params": {
             "kind": "subscription",
             "provider": "example"
@@ -19151,6 +19282,10 @@
           {
             "keyId": "sample-key-id",
             "provider": "example"
+          },
+          {
+            "keyId": "sample-key-id",
+            "provider": "example"
           }
         ],
         "oneOf": [
@@ -19246,6 +19381,19 @@
           },
           "kind": "domain-error",
           "name": "denied",
+          "params": {
+            "keyId": "sample-key-id",
+            "provider": "example"
+          }
+        },
+        {
+          "description": "Managed or ambiguous grant entries cannot be changed directly.",
+          "error": {
+            "code": "MODEL_CONFIGURATION_CONFLICT",
+            "message": "This entry is managed by a service grant and cannot be changed directly."
+          },
+          "kind": "domain-error",
+          "name": "managed",
           "params": {
             "keyId": "sample-key-id",
             "provider": "example"

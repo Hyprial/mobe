@@ -11611,6 +11611,101 @@
     }
    }
   ],
+  "user.provider.catalog": [
+   {
+    "description": "Local operator request.",
+    "kind": "success",
+    "name": "accepted",
+    "params": {},
+    "result": {
+     "capabilities": [
+      {
+       "accounts": [],
+       "canAddAccount": false,
+       "canImportKey": true,
+       "canSetEnabled": false,
+       "keys": [
+        {
+         "canRemove": true,
+         "canSetEnabled": false,
+         "keyId": "sample-key-id"
+        }
+       ],
+       "provider": "example"
+      },
+      {
+       "accounts": [],
+       "canAddAccount": false,
+       "canImportKey": false,
+       "canSetEnabled": false,
+       "keys": [
+        {
+         "canRemove": false,
+         "canSetEnabled": false,
+         "keyId": "managed-key-id"
+        }
+       ],
+       "provider": "example-managed"
+      }
+     ],
+     "choices": [
+      {
+       "kind": "api-key",
+       "label": "Example API",
+       "provider": "example"
+      },
+      {
+       "kind": "subscription",
+       "label": "Example Subscription",
+       "provider": "example-sub"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Unexpected parameter.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Unexpected parameter."
+    },
+    "kind": "invalid-params",
+    "name": "invalid",
+    "params": {
+     "extra": true
+    }
+   },
+   {
+    "description": "Account service unavailable.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "unavailable",
+    "params": {}
+   },
+   {
+    "description": "Only an admitted local operator may access accounts.",
+    "error": {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "message": "Operator required."
+    },
+    "kind": "domain-error",
+    "name": "denied",
+    "params": {}
+   },
+   {
+    "description": "No choices or configured entries.",
+    "kind": "empty",
+    "name": "empty",
+    "params": {},
+    "reason": "The gateway can report no choices or configured entries.",
+    "result": {
+     "capabilities": [],
+     "choices": []
+    }
+   }
+  ],
   "user.provider.list": [
    {
     "description": "Local operator request.",
@@ -11725,6 +11820,19 @@
     },
     "kind": "domain-error",
     "name": "denied",
+    "params": {
+     "kind": "subscription",
+     "provider": "example"
+    }
+   },
+   {
+    "description": "Managed or ambiguous grant entries cannot be changed directly.",
+    "error": {
+     "code": "MODEL_CONFIGURATION_CONFLICT",
+     "message": "This entry is managed by a service grant and cannot be changed directly."
+    },
+    "kind": "domain-error",
+    "name": "managed",
     "params": {
      "kind": "subscription",
      "provider": "example"
@@ -11934,6 +12042,19 @@
     },
     "kind": "domain-error",
     "name": "denied",
+    "params": {
+     "keyId": "sample-key-id",
+     "provider": "example"
+    }
+   },
+   {
+    "description": "Managed or ambiguous grant entries cannot be changed directly.",
+    "error": {
+     "code": "MODEL_CONFIGURATION_CONFLICT",
+     "message": "This entry is managed by a service grant and cannot be changed directly."
+    },
+    "kind": "domain-error",
+    "name": "managed",
     "params": {
      "keyId": "sample-key-id",
      "provider": "example"
@@ -80710,6 +80831,197 @@
     "type": "object"
    },
    "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_AUTH_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_CONFIGURATION_CONFLICT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_UPSTREAM_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "user.provider.catalog",
+   "owner": "daemon.provider-accounts",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {},
+    "required": [],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "capabilities": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "accounts": {
+         "items": {
+          "additionalProperties": false,
+          "properties": {
+           "accountId": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+           },
+           "canRemove": {
+            "type": "boolean"
+           },
+           "canSetEnabled": {
+            "type": "boolean"
+           }
+          },
+          "required": [
+           "accountId",
+           "canRemove",
+           "canSetEnabled"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "canAddAccount": {
+         "type": "boolean"
+        },
+        "canImportKey": {
+         "type": "boolean"
+        },
+        "canSetEnabled": {
+         "type": "boolean"
+        },
+        "keys": {
+         "items": {
+          "additionalProperties": false,
+          "properties": {
+           "canRemove": {
+            "type": "boolean"
+           },
+           "canSetEnabled": {
+            "type": "boolean"
+           },
+           "keyId": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "keyId",
+           "canRemove",
+           "canSetEnabled"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "provider": {
+         "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+         "type": "string"
+        }
+       },
+       "required": [
+        "provider",
+        "canImportKey",
+        "canAddAccount",
+        "canSetEnabled",
+        "keys",
+        "accounts"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "choices": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "kind": {
+         "enum": [
+          "api-key",
+          "subscription"
+         ]
+        },
+        "label": {
+         "maxLength": 512,
+         "minLength": 1,
+         "type": "string"
+        },
+        "provider": {
+         "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+         "type": "string"
+        }
+       },
+       "required": [
+        "provider",
+        "label",
+        "kind"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "required": [
+     "choices",
+     "capabilities"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
   },
   {
    "audience": [

@@ -4,8 +4,52 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.edge.api.request_catalog.migration import MIGRATED_METHODS
+from mobe.core.edge.api.request_catalog.provider_accounts.examples import (
+    EXAMPLES as ACCOUNT_EXAMPLES,
+)
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.core.runtime.ports import ModelProviderError
+from mobe.kernel import (
+    DaemonRequestError,
+    HttpBinding,
+    IdentityBinding,
+    ipc_errors,
+    validate_method_example_sets,
+)
+
+
+def _sample_catalog():
+    return {
+        "choices": [
+            {"provider": "demo", "label": "Demo API", "kind": "api-key"},
+            {"provider": "demo-sub", "label": "Demo Subscription", "kind": "subscription"},
+        ],
+        "capabilities": [
+            {
+                "provider": "demo",
+                "canImportKey": True,
+                "canAddAccount": False,
+                "canSetEnabled": False,
+                "keys": [
+                    {"keyId": "k1", "canRemove": True, "canSetEnabled": False},
+                ],
+                "accounts": [],
+            },
+            {
+                "provider": "demo-managed",
+                "canImportKey": False,
+                "canAddAccount": False,
+                "canSetEnabled": False,
+                "keys": [
+                    {"keyId": "mk1", "canRemove": False, "canSetEnabled": False},
+                ],
+                "accounts": [
+                    {"accountId": "ma1", "canRemove": False, "canSetEnabled": False},
+                ],
+            },
+        ],
+    }
 
 
 def test_enumeration_uses_composed_accounts_without_owner_store():
@@ -113,3 +157,297 @@ def test_account_error_does_not_return_upstream_body_or_write_only_value(
     assert caught.value.code == ipc_errors.DAEMON_ERROR
     assert caught.value.data is None and caught.value.__context__ is None
     assert "sensitive-input" not in str(caught.value) + caplog.text
+
+
+def test_provider_catalog_spec_migration_and_examples():
+    assert "user.provider.catalog" in METHOD_REGISTRY
+    assert "user.provider.catalog" in MIGRATED_METHODS
+    assert set(METHOD_REGISTRY.names) == MIGRATED_METHODS
+    assert "user.provider.setEnabled" not in METHOD_REGISTRY
+
+    binding = METHOD_REGISTRY.get("user.provider.catalog")
+    assert binding is not None
+    spec = binding.spec
+    assert spec.mode == "unary"
+    assert spec.mutates is False
+    assert spec.retry == "safe"
+    assert spec.audience == ("local-operator",)
+    assert spec.http_exposed is True
+    assert spec.http_binding == HttpBinding(IdentityBinding("none"))
+    assert spec.params_schema["additionalProperties"] is False
+    assert dict(spec.params_schema["properties"]) == {}
+    assert spec.result_schema["additionalProperties"] is False
+    assert set(spec.result_schema["required"]) == {"choices", "capabilities"}
+
+    login_props = METHOD_REGISTRY.get("user.provider.login").spec.params_schema["properties"]
+    assert login_props["secret"]["writeOnly"] is True
+    assert set(login_props) == {"provider", "kind", "secret", "new"}
+    callback_props = METHOD_REGISTRY.get("user.provider.login.callback").spec.params_schema["properties"]
+    assert callback_props["callbackUrl"]["writeOnly"] is True
+    list_spec = METHOD_REGISTRY.get("user.provider.list").spec
+    assert set(list_spec.params_schema["properties"]) == {"provider"}
+    assert set(list_spec.result_schema["properties"]) == {"providers"}
+
+    validated = validate_method_example_sets(METHOD_REGISTRY.specs, ACCOUNT_EXAMPLES)
+    by_method = {item.method: item for item in validated}
+    assert "user.provider.catalog" in by_method
+    catalog_examples = by_method["user.provider.catalog"]
+    kinds = {case.kind for case in catalog_examples.cases}
+    assert {"success", "empty", "invalid-params", "domain-error"} <= kinds
+    for case in catalog_examples.cases:
+        if case.result is None:
+            continue
+        for entry in case.result["capabilities"]:
+            assert entry["canSetEnabled"] is False
+            for key in entry["keys"]:
+                assert key["canSetEnabled"] is False
+            for account in entry["accounts"]:
+                assert account["canSetEnabled"] is False
+
+
+def test_provider_catalog_calls_port_without_args_and_returns_closed_shape():
+    calls = []
+    expected = _sample_catalog()
+
+    def catalog(*args, **kwargs):
+        calls.append((args, kwargs))
+        return expected
+
+    app = SimpleNamespace(provider_accounts=SimpleNamespace(catalog=catalog))
+    result = METHOD_REGISTRY.invoke(
+        app,
+        "user.provider.catalog",
+        {},
+        trusted_message_origin="ipc",
+    )
+    assert calls == [((), {})]
+    assert result == expected
+
+    empty_app = SimpleNamespace(
+        provider_accounts=SimpleNamespace(catalog=lambda: {"choices": [], "capabilities": []})
+    )
+    assert METHOD_REGISTRY.invoke(
+        empty_app,
+        "user.provider.catalog",
+        {},
+        trusted_message_origin="ipc",
+    ) == {"choices": [], "capabilities": []}
+
+
+@pytest.mark.parametrize(
+    "bad_result",
+    [
+        {"choices": []},
+        {"choices": [], "capabilities": [], "extra": True},
+        {"choices": [{"provider": "demo", "label": "Demo", "kind": "other"}], "capabilities": []},
+        {
+            "choices": [{"provider": "demo", "label": "Demo", "kind": "api-key", "extra": 1}],
+            "capabilities": [],
+        },
+        {
+            "choices": [],
+            "capabilities": [
+                {
+                    "provider": "demo",
+                    "canImportKey": True,
+                    "canAddAccount": False,
+                    "keys": [],
+                    "accounts": [],
+                }
+            ],
+        },
+        {
+            "choices": [],
+            "capabilities": [
+                {
+                    "provider": "demo",
+                    "canImportKey": True,
+                    "canAddAccount": False,
+                    "canSetEnabled": False,
+                    "keys": [{"keyId": "k1", "canRemove": True}],
+                    "accounts": [],
+                }
+            ],
+        },
+        {
+            "choices": [],
+            "capabilities": [
+                {
+                    "provider": "demo",
+                    "canImportKey": True,
+                    "canAddAccount": False,
+                    "canSetEnabled": False,
+                    "keys": [],
+                    "accounts": [
+                        {
+                            "accountId": "a1",
+                            "canRemove": False,
+                            "canSetEnabled": False,
+                            "extra": True,
+                        }
+                    ],
+                }
+            ],
+        },
+    ],
+)
+def test_provider_catalog_rejects_malformed_result(bad_result):
+    app = SimpleNamespace(provider_accounts=SimpleNamespace(catalog=lambda: bad_result))
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(
+            app,
+            "user.provider.catalog",
+            {},
+            trusted_message_origin="ipc",
+        )
+    assert caught.value.code == ipc_errors.DAEMON_ERROR
+
+
+@pytest.mark.parametrize("origin", [None, "worker", "http", "daemon"])
+def test_provider_catalog_preauthorize_refuses_non_ipc_origin(origin):
+    calls = []
+    app = SimpleNamespace(
+        provider_accounts=SimpleNamespace(catalog=lambda: calls.append("called") or _sample_catalog())
+    )
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(
+            app,
+            "user.provider.catalog",
+            {},
+            trusted_message_origin=origin,
+        )
+    assert caught.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert calls == []
+
+
+@pytest.mark.parametrize("key", ["actor", "sessionRef"])
+def test_provider_catalog_preauthorize_refuses_identity_params_before_schema(key):
+    calls = []
+    app = SimpleNamespace(
+        provider_accounts=SimpleNamespace(catalog=lambda: calls.append("called") or _sample_catalog())
+    )
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(
+            app,
+            "user.provider.catalog",
+            {key: "agent:demo", "unexpected": 1},
+            trusted_message_origin="ipc",
+        )
+    assert caught.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert calls == []
+
+
+def test_provider_catalog_rejects_invalid_params_without_calling_port():
+    calls = []
+    app = SimpleNamespace(
+        provider_accounts=SimpleNamespace(catalog=lambda: calls.append("called") or _sample_catalog())
+    )
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(
+            app,
+            "user.provider.catalog",
+            {"provider": "demo"},
+            trusted_message_origin="ipc",
+        )
+    assert caught.value.code == ipc_errors.INVALID_ARGUMENT
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "method,params,port_attr",
+    [
+        (
+            "user.provider.login",
+            {"provider": "demo-managed", "kind": "api-key", "secret": "sensitive-key"},
+            "import_key",
+        ),
+        (
+            "user.provider.login",
+            {
+                "provider": "demo-managed",
+                "kind": "api-key",
+                "secret": "sensitive-key",
+                "new": True,
+            },
+            "import_key",
+        ),
+        (
+            "user.provider.login",
+            {"provider": "demo-managed", "kind": "subscription"},
+            "begin",
+        ),
+        (
+            "user.provider.logout",
+            {"provider": "demo-managed", "keyId": "mk1"},
+            "logout",
+        ),
+        (
+            "user.provider.logout",
+            {"provider": "demo-managed", "accountId": "ma1"},
+            "logout",
+        ),
+    ],
+)
+def test_managed_provider_error_maps_to_conflict_and_allows_read_recovery(
+    method, params, port_attr, caplog
+):
+    def refuse(*args, **kwargs):
+        raise ModelProviderError("managed_provider")
+
+    catalog_data = _sample_catalog()
+    list_data = {
+        "providers": [
+            {
+                "provider": "demo-managed",
+                "enabled": True,
+                "keys": [{"keyId": "mk1", "enabled": True}],
+                "accounts": [{"accountId": "ma1", "enabled": True}],
+            }
+        ]
+    }
+    accounts = SimpleNamespace(
+        import_key=refuse,
+        begin=refuse,
+        logout=refuse,
+        catalog=lambda: catalog_data,
+        list_accounts=lambda provider=None: list_data,
+    )
+    assert callable(getattr(accounts, port_attr))
+    app = SimpleNamespace(provider_accounts=accounts)
+
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(
+            app,
+            method,
+            params,
+            trusted_message_origin="ipc",
+        )
+    assert caught.value.code == ipc_errors.MODEL_CONFIGURATION_CONFLICT
+    assert caught.value.data is None and caught.value.__context__ is None
+    assert "sensitive-key" not in str(caught.value) + caplog.text
+
+    recovered_catalog = METHOD_REGISTRY.invoke(
+        app,
+        "user.provider.catalog",
+        {},
+        trusted_message_origin="ipc",
+    )
+    managed = next(
+        row for row in recovered_catalog["capabilities"] if row["provider"] == "demo-managed"
+    )
+    assert managed["canImportKey"] is False
+    assert managed["canAddAccount"] is False
+    assert managed["canSetEnabled"] is False
+    assert all(
+        not key["canRemove"] and not key["canSetEnabled"] for key in managed["keys"]
+    )
+    assert all(
+        not account["canRemove"] and not account["canSetEnabled"]
+        for account in managed["accounts"]
+    )
+    assert METHOD_REGISTRY.invoke(
+        app,
+        "user.provider.list",
+        {},
+        trusted_message_origin="ipc",
+    ) == list_data

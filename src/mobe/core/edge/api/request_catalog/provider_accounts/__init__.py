@@ -41,6 +41,26 @@ ACCOUNT = obj({"accountId": TEXT, "enabled": FLAG})
 PROVIDER = obj(
     {"provider": NAME, "enabled": FLAG, "keys": items(KEY), "accounts": items(ACCOUNT)}
 )
+CHOICE = obj(
+    {
+        "provider": NAME,
+        "label": TEXT,
+        "kind": {"enum": ["api-key", "subscription"]},
+    }
+)
+KEY_CAPABILITY = obj({"keyId": TEXT, "canRemove": FLAG, "canSetEnabled": FLAG})
+ACCOUNT_CAPABILITY = obj({"accountId": TEXT, "canRemove": FLAG, "canSetEnabled": FLAG})
+CAPABILITY = obj(
+    {
+        "provider": NAME,
+        "canImportKey": FLAG,
+        "canAddAccount": FLAG,
+        "canSetEnabled": FLAG,
+        "keys": items(KEY_CAPABILITY),
+        "accounts": items(ACCOUNT_CAPABILITY),
+    }
+)
+CATALOG = obj({"choices": items(CHOICE), "capabilities": items(CAPABILITY)})
 OP = obj({"operationId": NAME})
 STATUS = obj(
     {
@@ -98,6 +118,7 @@ REMOVED = {
 }
 METHODS = {
     "user.provider.list": (obj({"provider": NAME}, []), obj({"providers": items(PROVIDER)})),
+    "user.provider.catalog": (obj({}), CATALOG),
     "user.provider.login": (
         LOGIN,
         {
@@ -127,6 +148,10 @@ _ERRORS = {
     "last_key_in_use": (
         ipc_errors.MODEL_CONFIGURATION_CONFLICT,
         "Enable another key before removing the last key in use.",
+    ),
+    "managed_provider": (
+        ipc_errors.MODEL_CONFIGURATION_CONFLICT,
+        "This entry is managed by a service grant and cannot be changed directly.",
     ),
     "account_discovery_disabled": (
         ipc_errors.MODEL_AUTH_UNAVAILABLE,
@@ -167,6 +192,8 @@ def handle(action, app, params, *, trusted_message_origin=None):
     try:
         if action == "list":
             return accounts.list_accounts(params.get("provider"))
+        if action == "catalog":
+            return accounts.catalog()
         if action == "logout":
             return accounts.logout(**params)
         if action == "login":
@@ -188,7 +215,7 @@ def handle(action, app, params, *, trusted_message_origin=None):
 
 def binding(name, schemas):
     action = name.removeprefix("user.provider.")
-    read = action in ("list", "login.status")
+    read = action in ("list", "catalog", "login.status")
     errors = {code for code, _ in (*_ERRORS.values(), _UNAVAILABLE)} | {
         ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.DAEMON_ERROR
     }

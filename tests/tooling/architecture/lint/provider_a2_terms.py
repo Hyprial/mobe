@@ -45,20 +45,22 @@ _ACCOUNT_TERMS = {
         'self.provider_accounts = build_provider_accounts(self.state_dir)',
     ),
     APP_COMPOSITION: (
-        'from mobe.core.edge.adapters.provider.magpie.interface import MagpieAccounts, MagpieGrantGateways, MagpieManagement, MagpieProvider',
+        'from mobe.core.edge.adapters.provider.magpie.interface import MagpieAccounts, MagpieGrantGateways, MagpieManagement, MagpieMutationPolicy, MagpieProvider',
         'def build_provider_accounts(state_dir: Path) -> MagpieAccounts:',
-        'return MagpieAccounts(MagpieManagement(MagpieProvider(state_dir / "model-provider")))',
-        'return MagpieGrantGateways(MagpieManagement(MagpieProvider(state_dir / "model-provider")), ledger)',
+        'def _magpie_service(state_dir: Path) -> MagpieProvider:',
         '"build_provider_accounts",',
     ),
-    f"{_CATALOG}/migration.py": tuple(
-        f"'user.provider.login.{action}'," for action in ("status", "callback", "cancel")
+    f"{_CATALOG}/migration.py": (
+        "'user.provider.catalog',",
+        *(f"'user.provider.login.{action}'," for action in ("status", "callback", "cancel")),
     ),
     f"{_CATALOG}/registry.py": (
         'from .provider_accounts import BINDINGS as account_bindings',
         'from .provider_accounts.examples import EXAMPLES as ACCOUNT_EXAMPLES',
     ),
     _ACCOUNT_REQUESTS: (
+        '"user.provider.catalog": (obj({}), CATALOG),',
+        '"managed_provider": (',
         '"user.provider.login": (',
         '"user.provider.logout": (TARGET, REMOVED),',
         '"user.provider.login.status": (STATUS, FLOW),',
@@ -83,6 +85,8 @@ A2_PROVIDER_CASES = (
     (_BINDING_SERVICE, "gateway = GatewayModels(app.model_provider, supports)", True),
     (_BINDING_SERVICE, "gateway = GatewayModels(app.model_provider, supports); provider = harness", False),
     (APP_APPLICATION, "gateway = GatewayModels(app.model_provider, supports)", False),
+    (_ACCOUNT_REQUESTS, '"user.provider.catalog": (obj({}), CATALOG),', True),
+    (_ACCOUNT_REQUESTS, '"user.provider.catalog": (obj({}), CATALOG), provider', False),
     (_ACCOUNT_REQUESTS, 'accounts = app.provider_accounts', True),
     (_ACCOUNT_REQUESTS, 'accounts = app.provider_accounts; provider = harness', False),
     (_ACCOUNT_EXAMPLES, 'accounts = app.provider_accounts', False),
