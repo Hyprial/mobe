@@ -74234,6 +74234,200 @@
   },
   {
    "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": null,
+   "httpExposed": false,
+   "ipcParamValidation": "handler",
+   "mode": "unary",
+   "mutates": false,
+   "name": "ping",
+   "owner": "daemon.lifecycle",
+   "paramsSchema": {
+    "additionalProperties": {
+     "type": [
+      "string",
+      "number",
+      "boolean",
+      "null",
+      "array",
+      "object"
+     ]
+    },
+    "properties": {},
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "epoch": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "forwarding": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "properties": {},
+      "type": "object"
+     },
+     "identityIssuer": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "identityMode": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "nodeId": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "owner": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "phase": {
+      "enum": [
+       "bootstrap",
+       "restoring",
+       "serving",
+       "reconciled"
+      ],
+      "type": "string"
+     },
+     "pid": {
+      "minimum": 1,
+      "type": "integer"
+     },
+     "restorePending": {
+      "type": "boolean"
+     },
+     "running": {
+      "const": true
+     },
+     "socket": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "storageHealth": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "properties": {},
+      "type": "object"
+     },
+     "version": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "zenoh": {
+      "additionalProperties": false,
+      "properties": {
+       "connect": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "isolated": {
+        "type": "boolean"
+       },
+       "isolation": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": "object"
+       },
+       "listen": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "session": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": "object"
+       }
+      },
+      "required": [
+       "listen",
+       "connect",
+       "session",
+       "isolated",
+       "isolation"
+      ],
+      "type": "object"
+     }
+    },
+    "required": [
+     "running",
+     "pid",
+     "epoch",
+     "version",
+     "nodeId",
+     "owner",
+     "socket",
+     "phase",
+     "restorePending"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
+  },
+  {
+   "audience": [
     "local-operator",
     "bound-agent"
    ],
@@ -82193,6 +82387,92 @@
     "required": [
      "grantId",
      "revoked"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_EPOCH_MISMATCH",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": null,
+   "httpExposed": false,
+   "ipcParamValidation": "handler",
+   "mode": "unary",
+   "mutates": true,
+   "name": "shutdown",
+   "owner": "daemon.lifecycle",
+   "paramsSchema": {
+    "additionalProperties": {
+     "type": [
+      "string",
+      "number",
+      "boolean",
+      "null",
+      "array",
+      "object"
+     ]
+    },
+    "properties": {
+     "expectedEpoch": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "epoch": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "lockPath": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "ok": {
+      "const": true
+     },
+     "pid": {
+      "minimum": 1,
+      "type": "integer"
+     },
+     "stateDir": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "stopping": {
+      "const": true
+     }
+    },
+    "required": [
+     "ok",
+     "stopping",
+     "pid",
+     "epoch",
+     "stateDir",
+     "lockPath"
     ],
     "type": "object"
    },

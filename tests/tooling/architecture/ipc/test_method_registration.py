@@ -232,7 +232,10 @@ class MethodRegistrationTests(unittest.TestCase):
                               report["violations"], report)
 
     def compiled_handle(self):
-        from mobe.core.edge.api.ipc.router import _NAMES_CHECKED_BEFORE_REFUSAL
+        from mobe.core.edge.api.ipc.router import (
+            _NAMES_CHECKED_BEFORE_REFUSAL,
+            _RESTORE_GATE_LIGHT_METHODS,
+        )
         from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
         from mobe.core.edge.api.request_catalog.migration import (
             MIGRATED_FAMILIES,
@@ -266,6 +269,7 @@ class MethodRegistrationTests(unittest.TestCase):
             "MIGRATED_METHODS": MIGRATED_METHODS,
             "ROUTER_ONLY_METHODS": ROUTER_ONLY_METHODS,
             "_NAMES_CHECKED_BEFORE_REFUSAL": _NAMES_CHECKED_BEFORE_REFUSAL,
+            "_RESTORE_GATE_LIGHT_METHODS": _RESTORE_GATE_LIGHT_METHODS,
             "DaemonRequestError": DaemonRequestError,
             "ipc_errors": ipc_errors,
             "canonical_user_uri": lambda owner: f"user:{owner}",

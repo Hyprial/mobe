@@ -403,6 +403,7 @@ def _build_registry() -> MethodRegistry:
     from .maintenance import MAINTENANCE_BINDINGS
     from .maintenance.controls import BINDINGS as MAINTENANCE_CONTROL_BINDINGS
     from .maintenance.process_status import PS_BINDING
+    from .restore_light import RESTORE_LIGHT_BINDINGS
     from .daemon.message_lookup import MESSAGE_LOOKUP_BINDINGS
     from .org import ORG_BINDINGS
     from .onboarding.handlers import ONBOARDING_BINDINGS
@@ -454,6 +455,7 @@ def _build_registry() -> MethodRegistry:
         *MOBILE_BINDINGS,
         *NETWORK_BINDINGS, *MESSAGE_LOOKUP_BINDINGS,
         *MAINTENANCE_BINDINGS, *MAINTENANCE_CONTROL_BINDINGS, PS_BINDING,
+        *RESTORE_LIGHT_BINDINGS,
         *IDENTITY_PRODUCTION_READ_BINDINGS,
         MESSAGE_STATUS_BINDING, MESSAGE_QUERY_BINDING,
         OUTBOX_LIST_BINDING, MEMBER_DELIVERY_RETRY_BINDING,
