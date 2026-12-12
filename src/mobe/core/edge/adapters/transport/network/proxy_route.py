@@ -13,7 +13,8 @@ derived_proxy_environment`): an explicit per-scheme proxy wins; otherwise an
 http(s) ``ALL_PROXY`` covers both schemes.  Only that derived case needs its
 own opener (it also proxies redirects).  Every other case keeps urllib's
 default opener, unchanged.  urllib cannot speak SOCKS, so a SOCKS
-``ALL_PROXY`` is named in the route note instead of being silently ignored.
+``ALL_PROXY`` is reported as a fixed unsupported route category instead
+of including the raw proxy value.
 """
 
 from __future__ import annotations
@@ -42,20 +43,17 @@ def proxy_opener(
     if derived:
         proxy = derived["HTTPS_PROXY"]
         handler = urllib.request.ProxyHandler({"http": proxy, "https": proxy})
-        return urllib.request.build_opener(handler), f"via ALL_PROXY {proxy}"
+        return urllib.request.build_opener(handler), "environment_all_proxy"
     explicit = (
         env.get("HTTPS_PROXY") or env.get("https_proxy")
         or env.get("HTTP_PROXY") or env.get("http_proxy")
     )
     if explicit:
-        return None, f"via proxy {explicit}"
+        return None, "environment_proxy"
     catch_all = env.get("ALL_PROXY") or env.get("all_proxy")
     if catch_all:
-        return None, (
-            f"direct: ALL_PROXY={catch_all} is not an http(s) proxy and cannot "
-            "be used here; set HTTPS_PROXY to an HTTP proxy"
-        )
-    return None, "platform default proxy settings"
+        return None, "unsupported_all_proxy"
+    return None, "platform_default"
 
 
 def url_opener(
