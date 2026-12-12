@@ -79,7 +79,7 @@ type DeviceRoute = Extract<GuiRoute, { page: 'device' }>;
 type SettingsRoute = Extract<GuiRoute, { page: 'settings' }>;
 
 const SECTION_TITLES: Readonly<Record<DeviceSectionLink, string>> = {
-  'provider-keys': '模型服务商 Key',
+  'provider-keys': '模型服务商',
   platforms: '平台接入',
   diagnostics: '运行诊断',
   updates: '服务更新与迁移记录',

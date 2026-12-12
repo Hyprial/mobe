@@ -36,6 +36,7 @@ import {
 } from './org-entry-view-model';
 
 export interface OrgEntryShell {
+  readonly route?: GuiRoute;
   readonly currentOrgId: string | null;
   readonly setCurrentOrgId: (orgId: string | null) => void;
   readonly popover: ShellPopover | null;
@@ -196,7 +197,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     shell.toast(`${verb} ${org.name} · OrgFS 空间已就绪`);
     shell.setCurrentOrgId(org.id);
     shell.closePopover();
-    shell.navigate({ page: 'org', orgId: org.id });
+    if (shell.route?.page !== 'group-new') shell.navigate({ page: 'org', orgId: org.id });
   }, [shell]);
 
   const settle = (result: OrgResult<OrgSummary>, verb: string, lastStep: JoinStep | null): void => {
