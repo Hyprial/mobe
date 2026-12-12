@@ -301,7 +301,7 @@ def make_mobe_wheel(
             "schemaVersion": 1,
             "packageVersion": version,
             "sourceCommit": commit,
-            "sourceRemote": "https://github.com/Hyprial/mobe.git",
+            "sourceRemote": "https://example.org/example/mobe.git",
             "guiVersion": version,
             "files": [
                 {

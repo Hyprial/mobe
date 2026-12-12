@@ -338,7 +338,7 @@ fn real_codesign_accepts_signed_app_and_rejects_unsigned_or_tampered_app() {
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.hyprial.mobe.test</string>
+<key>CFBundleIdentifier</key><string>org.example.mobe.test</string>
 <key>CFBundleName</key><string>mobe</string>
 <key>CFBundleExecutable</key><string>mobe</string>
 <key>CFBundlePackageType</key><string>APPL</string>
