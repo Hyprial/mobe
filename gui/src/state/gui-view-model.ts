@@ -76,6 +76,12 @@ export interface ConversationMessage {
   readonly replyTo?: MessageReplyReference;
   readonly mentions?: readonly string[];
   readonly membershipEvent?: boolean;
+  readonly blockKind?: 'message' | 'recap';
+  readonly tags?: readonly string[];
+  readonly editedAtMs?: number;
+  readonly published?: boolean;
+  readonly publishedBy?: string;
+  readonly publishedAtMs?: number;
 }
 
 export interface ConnectionSummary {
