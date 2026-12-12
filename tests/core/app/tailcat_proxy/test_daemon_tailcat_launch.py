@@ -323,6 +323,9 @@ def test_supervisor_initial_launch_and_reload_across_auto_custom_off_and_reset(
             endpoint="http://custom.example:3128",
             no_proxy=[".custom-bypass.example"],
         )
+        assert supervisor.state == "running"
+        assert len(factory.controllers) == 1 and not factory.controllers[0].closed
+        assert auto_env["MOBE_PROXY"] == "http://ambient.example:8443"
         slots_state[0] = [f"tcp:{_LOOPBACK_V4}:51230", f"tcp:{_LOOPBACK_V4}:51231"]
         supervisor.restart(reason="proxy-edited")
         assert supervisor.state == "running"
@@ -554,6 +557,9 @@ def test_replacement_with_raw_projector_error_sanitizes_and_detaches_old_control
         assert len(factory.controllers) == 1
 
         fail_next[0] = True
+        with pytest.raises(ForwardingSidecarError) as rejected:
+            supervisor._launch_environ()
+        assert rejected.value.__context__ is None and rejected.value.__cause__ is None
         supervisor.restart(reason="proxy-invalid")
         assert factory.controllers[0].closed is True
         assert len(factory.controllers) == 1
@@ -605,13 +611,14 @@ def test_offline_maintenance_retains_its_own_environment(
     maintenance = TailnetMaintenance(
         home,
         tmp_path / "state",
-        environ={"HTTPS_PROXY": "http://offline-env.example:8443"},
+        environ={"HTTPS_PROXY": "http://offline-env.example:8443", "MOBE_PROXY": "direct"},
     )
     try:
         maintenance._start_controller()
         assert len(seen) == 1
         assert seen[0]["HTTPS_PROXY"] == "http://offline-env.example:8443"
         assert "MOBE_PROXY" not in seen[0]
+        assert maintenance.environ["MOBE_PROXY"] == "direct"
         assert "daemon-only.example" not in json.dumps(seen[0])
     finally:
         if maintenance._temporary is not None:

@@ -66,11 +66,19 @@ func newPolicy(getenv func(string) string) *policy {
 		httpsProxy = httpProxy
 	}
 	cfg := &httpproxy.Config{HTTPProxy: clean(httpProxy), HTTPSProxy: clean(httpsProxy), NoProxy: first("NO_PROXY", "no_proxy")}
-	if route := getenv("MOBE_PROXY"); route != "" && route == httpProxy && route == httpsProxy {
-		p.lookup = managedLookup(cfg)
-	} else {
+	route := getenv("MOBE_PROXY")
+	if route == "" {
 		p.lookup = cfg.ProxyFunc()
+		return p
 	}
+	if route == "direct" {
+		route = ""
+	}
+	if route != httpProxy || route != httpsProxy || route != cfg.HTTPProxy {
+		p.err = errors.New("inconsistent managed proxy settings")
+		return p
+	}
+	p.lookup = managedLookup(cfg)
 	return p
 }
 

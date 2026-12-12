@@ -1,6 +1,7 @@
 package outbound
 
 import (
+	"net"
 	"net/http"
 	"net/url"
 	"testing"
@@ -73,8 +74,10 @@ func TestManagedRouteUsesExactHostsAndMandatoryBypass(t *testing.T) {
 		{"exact.invalid", false}, {"exact.invalid.", false}, {"nested.exact.invalid", true},
 		{"group.invalid", true}, {"nested.group.invalid", false}, {"notgroup.invalid", true},
 		{"localhost.", false}, {"app.localhost", false}, {"relay.invalid", true},
+		{net.IPv4(127, 1, 2, 3).String(), false}, {net.IPv6loopback.String(), false},
+		{"RELAY.GROUP.INVALID.", false}, {"LOCALHOST", false},
 	} {
-		req := &http.Request{URL: &url.URL{Scheme: "https", Host: tc.host}}
+		req := &http.Request{URL: &url.URL{Scheme: "https", Host: net.JoinHostPort(tc.host, "443")}}
 		proxy, err := p.proxy(req)
 		if err != nil || (proxy != nil) != tc.via {
 			t.Errorf("map route for %s should use proxy %v", tc.host, tc.via)
@@ -82,5 +85,28 @@ func TestManagedRouteUsesExactHostsAndMandatoryBypass(t *testing.T) {
 		if p.proxiesNode(&tailcfg.DERPNode{HostName: tc.host}) != tc.via {
 			t.Errorf("DERP route for %s should use proxy %v", tc.host, tc.via)
 		}
+	}
+}
+
+func TestManagedLaunchRejectsInconsistentRoute(t *testing.T) {
+	endpoint := "http://proxy.invalid:8080"
+	for _, env := range []map[string]string{
+		{"MOBE_PROXY": endpoint},
+		{"MOBE_PROXY": endpoint, "HTTP_PROXY": endpoint, "HTTPS_PROXY": "http://other.invalid:8080"},
+		{"MOBE_PROXY": "direct", "HTTPS_PROXY": endpoint},
+	} {
+		p := newPolicy(func(k string) string { return env[k] })
+		if p.err == nil {
+			t.Fatal("inconsistent launch snapshot accepted")
+		}
+	}
+	direct := newPolicy(func(k string) string {
+		if k == "MOBE_PROXY" {
+			return "direct"
+		}
+		return ""
+	})
+	if direct.err != nil || direct.proxiesNode(&tailcfg.DERPNode{HostName: "relay.invalid"}) {
+		t.Fatal("direct launch did not stay direct")
 	}
 }

@@ -781,7 +781,7 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin, ForwardingMailboxMixi
             self._spawn(expected_generation=expected_generation)
 
     def _launch_environ(self) -> Mapping[str, str]:
-        """Build one fresh sidecar launch environment with current slots and policy."""
+        """Refresh slots and policy, keeping raw projection errors out of launch logs."""
 
         environ = dict(self._environ)
         raw = environ.get(FORWARDING_UP_ENV)
@@ -797,11 +797,11 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin, ForwardingMailboxMixi
             return environ
         try:
             projected = self._launch_environ_projector(environ)
+            if isinstance(projected, Mapping):
+                return dict(projected)
         except Exception:
-            raise ForwardingSidecarError("forwarding launch environment is unavailable") from None
-        if not isinstance(projected, Mapping):
-            raise ForwardingSidecarError("forwarding launch environment is unavailable")
-        return dict(projected)
+            pass
+        raise ForwardingSidecarError("forwarding launch environment is unavailable")
 
     def _report_slots(self, controller: Any) -> None:
         """Persist this incarnation's TCP ports before allow replay."""

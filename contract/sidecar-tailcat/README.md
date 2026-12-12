@@ -16,18 +16,21 @@ service-connect-v1 扩展以 [service-connect baseline-C contract](../service-co
 
 ## HTTP proxy underlay (0.5.5.4)
 
-At each managed launch or relaunch, the daemon reads the current home's
-`MOBE_PROXY` and projects a single immutable route into both cases of
-`HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. Direct mode removes scheme proxies.
-Bare host exclusions match exactly and leading-dot exclusions match
-subdomains. Loopback addresses and localhost names always bypass the proxy.
-An unavailable policy stops launch within the existing restart budget.
-Saving a new setting leaves the running sidecar and peer streams alone.
+At launch the daemon resolves `MOBE_PROXY` for the selected home. The sidecar
+receives an immutable snapshot of `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`
+in both cases. Direct mode omits the scheme variables. Tailcat checks that
+the route and scheme values agree. An unavailable policy or inconsistent
+snapshot fails the launch within the existing restart budget.
 
-Offline maintenance keeps its own environment. For independent launches,
-uppercase takes precedence and HTTPS inherits HTTP if unset.
-The child environment still excludes `ALL_PROXY`, `all_proxy` and ambient
-`TS_*` settings. No proxy address or credential is logged.
+On managed launches a bare exclusion matches just that host and a leading
+dot matches subdomains. Loopback and localhost names stay direct. Saving a
+setting leaves the running sidecar and its streams alone. The next launch
+reads the updated setting.
+
+Offline maintenance uses its own proxy environment without the daemon
+marker. Standalone launches retain uppercase precedence and HTTPS falls back
+to HTTP when unset. The daemon still excludes `ALL_PROXY`, `all_proxy` and
+ambient `TS_*` from the child. Proxy addresses and credentials stay out of logs.
 
 DERP map HTTPS and DERP TCP use this policy. DERP CONNECT targets use the map's
 hostname, never its IPv4/IPv6 hint; the port defaults to 443. NO_PROXY applies

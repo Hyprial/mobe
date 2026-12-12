@@ -25,6 +25,7 @@ from typing import Any
 from mobe.core.engine.policies import DEFAULT_POLICIES, PROCESS_LIFECYCLE
 from mobe.core.engine.scheduler import GenerationScheduler
 from mobe.core.app.application import DaemonApplication
+from tests.daemon.forwarding.launch_home import direct_sidecar_home
 from mobe.core.edge.services.forwarding import (
     ForwardingControllerAuthority,
     ForwardingSidecarError,
@@ -456,11 +457,6 @@ def test_close_cancels_pending_relaunch_and_is_terminal() -> None:
 
 
 def _app(tmp_path: Path, monkeypatch, *, command: str) -> DaemonApplication:
-    from mobe.core.app.configuration.daemon_proxy import DaemonProxy
-
-    home = tmp_path / "home"
-    home.mkdir(mode=0o700, exist_ok=True)
-    DaemonProxy.for_home(home).set(expected_revision=0, mode="off", no_proxy=[])
     monkeypatch.setenv("MOBE_FORWARDING_COMMAND", command)
     monkeypatch.setenv(
         "MOBE_FORWARDING_UP",
@@ -487,7 +483,7 @@ def _app(tmp_path: Path, monkeypatch, *, command: str) -> DaemonApplication:
         state_dir=tmp_path / "daemon-state",
         socket_path=tmp_path / "daemon-state/daemon.sock",
         node_id="relaunch-node",
-        mobe_home=tmp_path / "home",
+        mobe_home=direct_sidecar_home(tmp_path),
         owner="tester",
     **_deep_module_daemon_dependencies())
 

@@ -44,11 +44,7 @@ from pathlib import Path
 import time
 from typing import TYPE_CHECKING, Any
 from mobe.kernel import AdmissionResult, FORWARDING_COMMAND_ENV, ipc_errors
-from mobe.core.app.configuration.daemon_proxy import (
-    DaemonProxy,
-    ProxyUnavailableError,
-    StoreUnavailable,
-)
+from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.app.correlation.bounded_cadence import BoundedCadence, CadenceCompleted
 from mobe.core.app.application.netendpoints.reconcile_requests import (
     ForwardingReconcileRequests,
@@ -86,17 +82,8 @@ def _project_forwarding_environment(
 ) -> dict[str, str]:
     """Project one home's daemon proxy policy into a managed sidecar environment."""
 
-    try:
-        return (
-            DaemonProxy.for_home(home, environ=source)
-            .snapshot()
-            .child_environment(source, opt_in=True)
-        )
-    except (ProxyUnavailableError, StoreUnavailable):
-        raise ForwardingSidecarError(
-            "daemon proxy policy is unavailable",
-            code=ipc_errors.SERVICE_UNAVAILABLE,
-        ) from None
+    snapshot = DaemonProxy.for_home(home, environ=source).snapshot()
+    return snapshot.child_environment(source, opt_in=True)
 
 
 def record_tcp_slot_ports(app: object, reported: tuple[str, ...]) -> None:
