@@ -114,7 +114,9 @@ invite credential, proxy URL or remote prose is included in the diagnostic.
 
 - `golden/commands.jsonl`：合法命令（daemon → 边车，每行一个 JSON 对象，`{"v":7,"op":…}`）。
 - `golden/events.jsonl`：合法事件（边车 → daemon，`{"v":7,"event":…}`）。
-- `golden/invalid-commands.jsonl`：必须被解析器拒绝（`BAD_REQUEST`）的命令行。
+- `golden/invalid-commands.jsonl` 收录必须被解析器拒绝（`BAD_REQUEST`）的命令行。
+  在仓库根目录运行 `uv run python -I scripts/verify/generate_tailcat_invalid_commands.py` 核对内容，
+  修改生成器后加 `--write` 重新生成。
 
 ## PROXY v2 target admission (2026-10-30)
 
@@ -290,7 +292,7 @@ v4 引入固定槽位池（design-stable-zenoh-session-slots-2026-10-08 §4）�
 
 v7 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"keys"`；缺省直接拒绝并返回 `BAD_REQUEST`，不再默认 `"allow"`），并在 `admission: "keys"` 时新增 `keys` 数组：
 
-- `keys` 编码与上限：仅在 `admission: "keys"` 时出现且不得为 `null`；每项必须是规范写法（小写 `nodekey:` 前缀 + 64 位小写十六进制非零公钥，与成员表公钥写法一致），拒绝大写十六进制、无前缀写法、零值公钥与重复项；数组上限为 **4096** 项，超限时返回带 `requestId` 的 `BAD_REQUEST` 且边车不退出。
+- `keys` 编码与上限：仅在 `admission: "keys"` 时出现且不得为 `null`；每项必须是规范写法（小写 `nodekey:` 前缀 + 64 位小写十六进制非零公钥，与成员表公钥写法一致），拒绝大写十六进制、无前缀写法、零值公钥与重复项；数组上限为 **4096** 项，超限时返回带 `requestId` 的 `BAD_REQUEST` 且边车不退出。4097 项超限用例不在 `golden/invalid-commands.jsonl` 存字面大行，而由 `sidecar/mobe-tailcat/internal/contracttest/golden_test.go` 确定性重建并校验 4096/4097 边界。
 - 准入语义：对端必须先通过 tailnet 成员准入，且其连接本机 server 时出示的每 server 派生客户端公钥（本边车成员名册中该成员的 `clientPublicByServer[本机 serverPublic]`，daemon 经 `membership-status` 读取；不取自目录设备行）必须命中该端口的 `keys` 集合；未命中的连接在 accept 或入池复查阶段直接关闭并计入 `deniedCount`，不触达本地后端。
 - 空集合（`"keys": []`）拒绝所有对端（包括在册成员），不回退到 `allow`。
 - 对同一端口、同一 `target` 与 `proxyProtocol` 再次发送 `expose` 时，在原监听上就地替换准入规则（支持 `keys` 集合增删以及 `keys` ↔ `allow` 切换），并关闭已建连接中不再被新规则放行的连接；仍被放行的连接不受影响。
