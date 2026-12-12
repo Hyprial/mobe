@@ -54,7 +54,7 @@ def test_exact_b4_registry_router_family_and_ledger_accounting() -> None:
     baseline = json.loads(
         (ROOT / "scripts/ci/legacy-method-baseline.json").read_text(encoding="utf-8")
     )
-    assert baseline["methods"] == ["worker.channel.request"]
+    assert baseline["methods"] == []
     assert baseline["prefixes"] == []
     assert expected.isdisjoint(baseline["methods"])
 

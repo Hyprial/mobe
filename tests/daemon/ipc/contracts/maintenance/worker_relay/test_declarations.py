@@ -19,6 +19,7 @@ from mobe.core.edge.api.request_catalog.migration import ROUTER_ONLY_METHODS
 from mobe.core.edge.api.request_catalog.registry import MethodRegistry
 from mobe.kernel import (
     DaemonRequestError,
+    WORKER_CHANNEL_METHODS,
     WorkerChannelError,
     ipc_errors,
     validate_method_spec,
@@ -57,6 +58,7 @@ def test_allowlist_has_exact_fifteen_methods_and_excludes_recursive_relay() -> N
     """Confirm the worker channel allowlist is unchanged and excludes recursion."""
 
     assert METHOD_PARAMS == EXPECTED_ALLOWED_METHODS
+    assert WORKER_CHANNEL_METHODS == frozenset(METHOD_PARAMS)
     assert len(METHOD_PARAMS) == 15
     assert RELAY_METHOD not in METHOD_PARAMS
 
