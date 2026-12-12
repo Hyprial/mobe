@@ -22,6 +22,7 @@ export {
   createAvatarPorts,
   type AvatarChange,
   type AvatarPortInput,
+  type AvatarPortRefusals,
   type AvatarPorts,
 } from './impl/data/ports';
 export { useAvatar, useAvatarImage, useAvatars } from './impl/data/use-avatar';
