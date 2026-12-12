@@ -10,7 +10,7 @@ Decision notes (slice GC0, 2026-11-18):
   of one owner do (the daemon's OrgFS author is ``user:<owner>``).  Each
   node sees the other as an online host through its presence double and as
   the only holder candidate, the most permissive wiring the daemon has.
-- Record segments are written with the real ``SegmentStore`` under the
+- Record segments are written with the real ``BlockStore`` under the
   writer id of the node that writes them, into the space chosen by the real
   ``CellSpaces`` rule.
 
@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from mobe.core.app.composition.cells.spaces import CellSpaces
-from mobe.core.domain.messaging.conversations import ConversationDocuments, RecordEntry, SegmentStore
+from mobe.core.domain.messaging.conversations import ConversationDocuments, RecordEntry, BlockStore
 from mobe.core.domain.messaging.delivery.ports import SOURCE_SENDER_COPY
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
@@ -159,13 +159,13 @@ def entry(cell_id: str, message_id: str, at_ms: int, *, sender: str, recipient: 
     )
 
 
-def record(node: Node, cell_id: str, entries: list[RecordEntry], seq: int = 0) -> str:
+def record(node: Node, cell_id: str, entries: list[RecordEntry]) -> str:
     """Append *entries* to *node*'s own segment in its write space; returns the space."""
 
     space = node.write_space()
     assert space is not None
-    store = SegmentStore(fs=lambda: node.fs, space_for=lambda _owner: space, writer=node.node_id)
-    store.append(OWNER, cell_id, entries, seq)
+    store = BlockStore(fs=lambda: node.fs, space_for=lambda _owner: space)
+    store.append(OWNER, cell_id, entries)
     return space
 
 

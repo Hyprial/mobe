@@ -7,7 +7,7 @@ Decision notes (phase A, S6; S5 and S7a open issues):
   operations on ``app._inbox`` it logs ``conversation.recorder_unavailable``
   and returns None.
 - The resolver comes first and stands alone: ``ConversationBodies`` needs
-  only the placement and the segment reader, so it is bound with
+  only the placement and the block reader, so it is bound with
   ``app._inbox.bind_body_retention(resolver=...)`` before, and
   independently of, the local ``conversation-records.sqlite3``.  A corrupt
   or unopenable records database stops new records (and so new drops) but
@@ -69,7 +69,6 @@ from mobe.core.domain.messaging.conversations import (
     RecordUnavailable,
     Redaction,
     RetentionFor,
-    SegmentStore,
     direct_key,
     no_redaction,
 )
@@ -171,12 +170,13 @@ def compose_conversation_recorder(
             return None
         try:
             placement = OwnerHomePlacement(app, fs=fs)
-            segments = SegmentStore(
+            from mobe.core.domain.messaging.interface import BlockStore
+
+            blocks = BlockStore(
                 fs=placement.fs,
                 space_for=placement.write_space,
-                writer=str(getattr(app, "node_id", "") or "local"),
             )
-            inbox.bind_body_retention(resolver=ConversationBodies(segments))
+            inbox.bind_body_retention(resolver=ConversationBodies(blocks))
         except Exception as error:  # noqa: BLE001 - composition never breaks startup
             _log(log, "warn", "conversation.recorder_unavailable", reason="resolver-failed",
                  errorType=type(error).__name__, detail=str(error)[:300])
@@ -197,7 +197,7 @@ def compose_conversation_recorder(
         recorder = ConversationRecorder(
             feed=inbox,
             authority=placement.authority,
-            segments=segments,
+            blocks=blocks,
             store=store,
             thread_id_for=_thread_ids(app),
             retention_for=retention_for or default_retention(app),
