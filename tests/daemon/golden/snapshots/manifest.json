@@ -445,6 +445,14 @@
    "covered": false,
    "reason": "Pinned byte for byte by scripts/verify/dump_daemon_openapi.py --check and tests/daemon/ipc/contracts/test_daemon_catalog.py."
   },
+  "daemon.proxy.get": {
+   "covered": false,
+   "reason": "Per-home source selection depends on local configuration. The isolated bootstrap wire process test verifies the operator projection."
+  },
+  "daemon.proxy.set": {
+   "covered": false,
+   "reason": "Isolated bootstrap wire and store tests cover admission, revision conflicts, persistence, and restart."
+  },
   "daemon.restart": {
    "covered": false,
    "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
