@@ -223,6 +223,7 @@
 }
 
 .app-popover,
+.mobile-shell .app-account-menu,
 .app-anchored__layer > .ui-popover-frame {
   min-width: 260px;
   max-width: min(360px, calc(100vw - 2 * var(--ui-space-4)));
@@ -337,6 +338,7 @@
   }
 
   .app-popover,
+  .mobile-shell .app-account-menu,
   .app-anchored__layer > .ui-popover-frame {
     max-width: none;
     border-radius: var(--ui-radius-xl) var(--ui-radius-xl) 0 0;
