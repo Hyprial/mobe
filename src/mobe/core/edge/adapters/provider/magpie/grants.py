@@ -265,11 +265,13 @@ class MagpieGrantGateways:
         management: MagpieManagement,
         ledger: Path,
         *,
-        policy: MutationPolicy | None = None,
+        policy: MutationPolicy,
     ):
+        if policy is None:
+            raise TypeError("policy is required")
         self._providers = MagpieGrantProviders(management)
         self._ledger = Path(ledger)
-        self._policy: MutationPolicy = MagpieMutationPolicy(self._ledger) if policy is None else policy
+        self._policy: MutationPolicy = policy
 
     def reconcile(
         self, wanted: Mapping[GrantOrigin, dict | str], held: Callable[[OwnedOrigin], bool]

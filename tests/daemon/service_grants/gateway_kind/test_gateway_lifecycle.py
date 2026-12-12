@@ -16,7 +16,7 @@ from mobe.core.app.application.netendpoints.gateway_pass import GatewayPass
 from mobe.core.app.composition import build_grant_gateways
 from mobe.core.domain.cells.service_grants.consumer import GrantConsumer
 from mobe.core.domain.cells.service_grants.consumer.maintenance import GatewayView
-from mobe.core.edge.adapters.provider.magpie.grants import MagpieGrantGateways, provider_id
+from mobe.core.edge.adapters.provider.magpie.grants import MagpieGrantGateways, MagpieMutationPolicy, provider_id
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.services.service_connect import ServiceManager
 from mobe.core.runtime.agent.desired_state import ServiceGrantOrigin
@@ -127,7 +127,8 @@ def test_connect_creates_the_provider_and_revoke_withdraws_it(world: dict[str, A
     source.refresh()
     management = Management()
     events: list[tuple[Any, ...]] = []
-    gateways = MagpieGrantGateways(management, tmp_path / "gateway-ledger.json")
+    ledger = tmp_path / "gateway-ledger.json"
+    gateways = MagpieGrantGateways(management, ledger, policy=MagpieMutationPolicy(ledger))
     scheduler = ManualScheduler()
     service = ServiceManager(
         orgfs=world["runtime"].facade, state=world["state"], persistence_late_result=None,

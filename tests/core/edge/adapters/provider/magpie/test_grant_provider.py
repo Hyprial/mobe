@@ -1,14 +1,16 @@
+import inspect
 import json
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from threading import Event, Thread
+from threading import Event
+from unittest.mock import Mock
 
 import pytest
 
 from mobe.core.app import composition
 from mobe.core.edge.adapters.provider.magpie import grants as magpie_grants
-from mobe.core.edge.adapters.provider.magpie import interface as magpie_interface
 from mobe.core.edge.adapters.provider.magpie.grants import MagpieGrantGateways, MagpieGrantProviders, provider_id
+from mobe.core.edge.adapters.provider.magpie.interface import MagpieMutationPolicy
 from mobe.core.runtime.agent.desired_state import ServiceGrantOrigin
 from mobe.core.runtime.ports import ModelProviderError
 
@@ -196,8 +198,20 @@ def ledger_rows(path):
     return json.loads(path.read_text())["owned"] if path.exists() else None
 
 
+def test_grant_gateways_require_injected_policy(tmp_path):
+    policy = inspect.signature(MagpieGrantGateways).parameters["policy"]
+    assert policy.kind is inspect.Parameter.KEYWORD_ONLY
+    assert policy.default is inspect.Parameter.empty
+    ledger = tmp_path / "state" / "gateway-ledger.json"
+    with pytest.raises(TypeError):
+        inspect.signature(MagpieGrantGateways).bind(Management(), ledger)
+    with pytest.raises(TypeError, match="policy is required"):
+        MagpieGrantGateways(Management(), ledger, policy=None)
+
+
 def gateways(management, tmp_path):
-    return MagpieGrantGateways(management, tmp_path / "state" / "gateway-ledger.json")
+    ledger = tmp_path / "state" / "gateway-ledger.json"
+    return MagpieGrantGateways(management, ledger, policy=MagpieMutationPolicy(ledger))
 
 
 def never_held(origin):
@@ -351,12 +365,6 @@ def test_an_unknown_save_keeps_ownership_for_the_next_pass(tmp_path):
     assert management.rows == [owned()]
 
 
-class AccountsStub:
-    def __init__(self, management, *, policy):
-        self.management = management
-        self.policy = policy
-
-
 class LockSpy:
     def __init__(self):
         self.depth = 0
@@ -367,7 +375,7 @@ class LockSpy:
         self.events.append("enter")
         return self
 
-    def __exit__(self, exc_type, exc, tb):
+    def __exit__(self, *_):
         self.events.append("exit")
         self.depth -= 1
         return False
@@ -375,67 +383,49 @@ class LockSpy:
 
 def test_policy_protects_owned_and_reserved_names_without_claiming_unrecorded_rows(tmp_path):
     ledger = tmp_path / "state" / "gateway-ledger.json"
-    policy = magpie_interface.MagpieMutationPolicy(ledger)
-    assert policy.protected("vendor") is False
-    assert policy.protected(PID) is True
-    assert policy.protected("mobe-grant-unrecorded") is True
-    assert policy.protected("MOBE-GRANT-mixed") is True
+    policy = MagpieMutationPolicy(ledger)
+    assert not policy.protected("vendor")
+    for name in (PID, "mobe-grant-unrecorded", "MOBE-GRANT-mixed"):
+        assert policy.protected(name)
 
     management = Management(owned())
-    gate = MagpieGrantGateways(management, ledger, policy=policy)
-    assert gate.reconcile({}, never_held) == {}
-    assert management.calls == []
-    assert management.rows == [owned()]
+    assert MagpieGrantGateways(management, ledger, policy=policy).reconcile({}, never_held) == {}
+    assert management.calls == [] and management.rows == [owned()]
 
     management = Management()
     gate = MagpieGrantGateways(management, ledger, policy=policy)
     assert gate.reconcile({ORIGIN: MAPPING}, never_held) == {KEY: "ready"}
-    assert policy.protected(PID) is True
-    assert policy.protected("mobe-grant-other") is True
-    assert policy.protected("vendor") is False
+    assert policy.protected(PID) and policy.protected("mobe-grant-other") and not policy.protected("vendor")
 
-    assert gate.reconcile({}, lambda origin: False) == {KEY: "removed"}
+    assert gate.reconcile({}, lambda _: False) == {KEY: "removed"}
     assert ledger_rows(ledger) == []
-    assert policy.protected("vendor") is False
-    assert policy.protected(PID) is True
+    assert policy.protected(PID) and not policy.protected("vendor")
 
 
 @pytest.mark.parametrize(
-    "setup",
-    [
-        "corrupt-json",
-        "newer-version",
-        "bad-row",
-        "parent-file",
-    ],
+    "payload",
+    ["{", '{"version": 2, "owned": []}', '{"version": 1, "owned": [["only-two"]]}', None],
+    ids=["corrupt-json", "newer-version", "bad-row", "parent-file"],
 )
-def test_policy_fails_closed_when_ledger_is_unreadable(tmp_path, setup):
+def test_policy_fails_closed_when_ledger_is_unreadable(tmp_path, payload):
     ledger = tmp_path / "state" / "gateway-ledger.json"
-    if setup == "parent-file":
+    if payload is None:
         ledger.parent.write_text("not a directory")
     else:
         ledger.parent.mkdir(mode=0o700)
-        payload = {
-            "corrupt-json": "{",
-            "newer-version": '{"version": 2, "owned": []}',
-            "bad-row": '{"version": 1, "owned": [["only-two"]]}',
-        }[setup]
         ledger.write_text(payload)
         ledger.chmod(0o600)
 
-    policy = magpie_interface.MagpieMutationPolicy(ledger)
-    with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
-        policy.protected(PID)
-    with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
-        policy.protected("mobe-grant-other")
-    with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
-        policy.protected("vendor")
+    policy = MagpieMutationPolicy(ledger)
+    for name in (PID, "mobe-grant-other", "vendor"):
+        with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
+            policy.protected(name)
 
 
 def test_reconcile_mutations_run_inside_policy_guard_spy(tmp_path):
     ledger = tmp_path / "state" / "gateway-ledger.json"
     spy = LockSpy()
-    policy = magpie_interface.MagpieMutationPolicy(ledger, lock=spy)
+    policy = MagpieMutationPolicy(ledger, lock=spy)
     management = Management()
     original = management.request
     depths = []
@@ -447,170 +437,97 @@ def test_reconcile_mutations_run_inside_policy_guard_spy(tmp_path):
     management.request = request
     gate = MagpieGrantGateways(management, ledger, policy=policy)
     assert gate.reconcile({ORIGIN: MAPPING}, never_held) == {KEY: "ready"}
-    assert gate.reconcile({}, lambda origin: False) == {KEY: "removed"}
+    assert gate.reconcile({}, lambda _: False) == {KEY: "removed"}
     assert spy.depth == 0
-    assert depths == [
-        ("providers", 1),
-        ("provider/save", 1),
-        ("providers", 1),
-        ("provider/delete", 1),
-    ]
+    assert depths == [("providers", 1), ("provider/save", 1), ("providers", 1), ("provider/delete", 1)]
     assert spy.events == ["enter", "exit", "enter", "exit"]
 
-    conflict_policy = type(
-        "PolicySpy",
-        (),
-        {
-            "guard": lambda self: _guard_with(spy),
-            "protected": lambda self, provider: False,
-        },
-    )()
-    conflict_mgmt = Management(owned(name="Mine"))
-    conflict_gate = MagpieGrantGateways(conflict_mgmt, tmp_path / "other" / "gateway-ledger.json", policy=conflict_policy)
+    policy_spy = Mock()
+    policy_spy.guard.return_value = spy
+    policy_spy.protected.return_value = False
+    conflict_gate = MagpieGrantGateways(
+        Management(owned(name="Mine")), tmp_path / "other" / "gateway-ledger.json", policy=policy_spy
+    )
     assert conflict_gate.reconcile({ORIGIN: MAPPING}, never_held) == {KEY: "conflict"}
+    policy_spy.guard.assert_called_once_with()
     assert spy.depth == 0
 
 
-@contextmanager
-def _guard_with(spy):
-    with spy:
-        yield
-
-
-def test_composition_wires_shared_per_home_policy_and_isolates_unrelated_homes(tmp_path, monkeypatch):
-    monkeypatch.setattr(composition, "MagpieAccounts", AccountsStub)
-    home_a = tmp_path / "home-a" / "state"
-    home_b = tmp_path / "home-b" / "state"
-
+def test_composition_wires_shared_per_home_policy_and_isolates_unrelated_homes(tmp_path):
+    home_a, home_b = tmp_path / "home-a" / "state", tmp_path / "home-b" / "state"
     accounts_a = composition.build_provider_accounts(home_a)
     gateways_a = composition.build_grant_gateways(home_a)
     gateways_a_alias = composition.build_grant_gateways(home_a / "nested" / "..")
-
     gateways_b = composition.build_grant_gateways(home_b)
     accounts_b = composition.build_provider_accounts(home_b)
 
-    assert isinstance(accounts_a.policy, magpie_interface.MagpieMutationPolicy)
-    assert accounts_a.policy is gateways_a._policy
-    assert gateways_a_alias._policy is accounts_a.policy
-    assert accounts_b.policy is gateways_b._policy
-    assert accounts_a.policy is not accounts_b.policy
+    assert isinstance(accounts_a._policy, MagpieMutationPolicy)
+    assert accounts_a._policy is gateways_a._policy is gateways_a_alias._policy
+    assert accounts_b._policy is gateways_b._policy
+    assert accounts_a._policy is not accounts_b._policy
 
 
-def test_per_home_guard_serializes_same_home_mutations_without_blocking_other_home(tmp_path, monkeypatch):
-    monkeypatch.setattr(composition, "MagpieAccounts", AccountsStub)
-    home_a = tmp_path / "home-a" / "state"
-    home_b = tmp_path / "home-b" / "state"
-
-    accounts_a = composition.build_provider_accounts(home_a)
-    accounts_b = composition.build_provider_accounts(home_b)
+@pytest.mark.parametrize(
+    ("pause_path", "seed", "wanted", "held", "expected"),
+    [
+        ("provider/save", False, {ORIGIN: MAPPING}, never_held, {KEY: "ready"}),
+        ("provider/delete", True, {}, lambda _: False, {KEY: "removed"}),
+    ],
+    ids=["save", "withdraw"],
+)
+def test_per_home_guard_serializes_same_home_without_blocking_other_home(
+    tmp_path, pause_path, seed, wanted, held, expected
+):
+    home_a, home_b = tmp_path / "home-a" / "state", tmp_path / "home-b" / "state"
+    policy_a = composition.build_provider_accounts(home_a)._policy
+    policy_b = composition.build_provider_accounts(home_b)._policy
     ledger_a = home_a / "service-grants" / "gateway-ledger.json"
 
-    entered_save = Event()
-    release_save = Event()
-    same_home_attempting = Event()
-    same_home_entered = Event()
+    mgmt = Management()
+    gate = MagpieGrantGateways(mgmt, ledger_a, policy=policy_a)
+    if seed:
+        assert gate.reconcile({ORIGIN: MAPPING}, never_held) == {KEY: "ready"}
+
+    paused, release, op_ready, op_entered = Event(), Event(), Event(), Event()
     order = []
+    original = mgmt.request
 
-    management_a = Management()
-    original = management_a.request
-
-    def paused_save(path, body=None):
-        if path == "provider/save":
-            order.append("reconcile_save_enter")
-            entered_save.set()
-            assert release_save.wait(timeout=5)
+    def request(path, body=None):
+        if path == pause_path:
+            order.append("mutation_enter")
+            paused.set()
+            assert release.wait(5)
             result = original(path, body)
-            order.append("reconcile_save_exit")
+            order.append("mutation_exit")
             return result
         return original(path, body)
 
-    management_a.request = paused_save
-    gateways_a = MagpieGrantGateways(management_a, ledger_a, policy=accounts_a.policy)
+    mgmt.request = request
 
-    reconcile_result = {}
+    def operator():
+        op_ready.set()
+        with policy_a.guard():
+            op_entered.set()
+            order.append("same_home_enter")
+            assert policy_a.protected(PID) and not policy_a.protected("vendor")
+            assert ledger_rows(ledger_a) == ([] if seed else [list(KEY)])
+            order.append("same_home_exit")
 
-    def run_reconcile():
-        reconcile_result["states"] = gateways_a.reconcile({ORIGIN: MAPPING}, never_held)
+    with ThreadPoolExecutor(2) as pool:
+        reconcile_fut = pool.submit(gate.reconcile, wanted, held)
+        try:
+            assert paused.wait(5)
+            op_fut = pool.submit(operator)
+            assert op_ready.wait(5)
+            with policy_b.guard():
+                order.append("other_home")
+            assert not op_entered.wait(0.05)
+        finally:
+            release.set()
+        assert reconcile_fut.result(timeout=5) == expected
+        op_fut.result(timeout=5)
 
-    def run_same_home_operator():
-        same_home_attempting.set()
-        with accounts_a.policy.guard():
-            same_home_entered.set()
-            order.append("operator_a_enter")
-            assert accounts_a.policy.protected(PID) is True
-            assert accounts_a.policy.protected("vendor") is False
-            order.append("operator_a_exit")
-
-    t_reconcile = Thread(target=run_reconcile)
-    t_operator = Thread(target=run_same_home_operator)
-    t_reconcile.start()
-    try:
-        assert entered_save.wait(timeout=5)
-        t_operator.start()
-        assert same_home_attempting.wait(timeout=5)
-        with accounts_b.policy.guard():
-            order.append("operator_b_unblocked")
-        assert not same_home_entered.wait(timeout=0.05)
-    finally:
-        release_save.set()
-    t_reconcile.join(timeout=5)
-    t_operator.join(timeout=5)
-
-    assert not t_reconcile.is_alive()
-    assert not t_operator.is_alive()
-    assert reconcile_result["states"] == {KEY: "ready"}
-    assert order == [
-        "reconcile_save_enter",
-        "operator_b_unblocked",
-        "reconcile_save_exit",
-        "operator_a_enter",
-        "operator_a_exit",
-    ]
-
-    entered_delete = Event()
-    release_delete = Event()
-    withdraw_attempting = Event()
-    withdraw_operator_entered = Event()
-    withdraw_order = []
-
-    def paused_delete(path, body=None):
-        if path == "provider/delete":
-            withdraw_order.append("withdraw_enter")
-            entered_delete.set()
-            assert release_delete.wait(timeout=5)
-            result = original(path, body)
-            withdraw_order.append("withdraw_exit")
-            return result
-        return original(path, body)
-
-    management_a.request = paused_delete
-
-    def run_withdraw():
-        reconcile_result["withdraw"] = gateways_a.reconcile({}, lambda origin: False)
-
-    def run_withdraw_operator():
-        withdraw_attempting.set()
-        with accounts_a.policy.guard():
-            withdraw_operator_entered.set()
-            withdraw_order.append("operator_after_withdraw")
-
-    t_withdraw = Thread(target=run_withdraw)
-    t_withdraw_op = Thread(target=run_withdraw_operator)
-    t_withdraw.start()
-    try:
-        assert entered_delete.wait(timeout=5)
-        t_withdraw_op.start()
-        assert withdraw_attempting.wait(timeout=5)
-        assert not withdraw_operator_entered.wait(timeout=0.05)
-    finally:
-        release_delete.set()
-    t_withdraw.join(timeout=5)
-    t_withdraw_op.join(timeout=5)
-
-    assert not t_withdraw.is_alive()
-    assert not t_withdraw_op.is_alive()
-    assert reconcile_result["withdraw"] == {KEY: "removed"}
-    assert withdraw_order == ["withdraw_enter", "withdraw_exit", "operator_after_withdraw"]
+    assert order == ["mutation_enter", "other_home", "mutation_exit", "same_home_enter", "same_home_exit"]
 
 
 def test_policy_uses_one_lazy_snapshot_per_guard_and_refreshes_next_guard(tmp_path, monkeypatch):
@@ -620,63 +537,41 @@ def test_policy_uses_one_lazy_snapshot_per_guard_and_refreshes_next_guard(tmp_pa
     ledger.write_text(json.dumps({"version": 1, "owned": [list(KEY), ["org-a", "grantor-b", "grant-other"]]}))
     ledger.chmod(0o600)
 
-    read_calls = 0
-    id_calls = 0
-    real_read = magpie_grants._read_ledger
-    real_id = magpie_grants.provider_id
+    read = Mock(wraps=magpie_grants._read_ledger)
+    derive = Mock(wraps=provider_id)
+    monkeypatch.setattr(magpie_grants, "_read_ledger", read)
+    monkeypatch.setattr(magpie_grants, "provider_id", derive)
 
-    def count_read(path):
-        nonlocal read_calls
-        read_calls += 1
-        return real_read(path)
-
-    def count_id(origin):
-        nonlocal id_calls
-        id_calls += 1
-        return real_id(origin)
-
-    monkeypatch.setattr(magpie_grants, "_read_ledger", count_read)
-    monkeypatch.setattr(magpie_grants, "provider_id", count_id)
-
-    policy = magpie_interface.MagpieMutationPolicy(ledger)
+    policy = MagpieMutationPolicy(ledger)
     with policy.guard():
         pass
-    assert (read_calls, id_calls) == (0, 0)
+    assert (read.call_count, derive.call_count) == (0, 0)
 
     with policy.guard():
-        assert policy.protected("vendor") is False
-        assert policy.protected("another") is False
-        assert policy.protected(PID) is True
-        assert policy.protected(real_id(other_origin)) is True
-        assert policy.protected("mobe-grant-unrecorded") is True
-        assert policy.protected("vendor") is False
-    assert (read_calls, id_calls) == (1, 2)
+        assert not policy.protected("vendor") and not policy.protected("another")
+        assert policy.protected(PID) and policy.protected(provider_id(other_origin))
+        assert policy.protected("mobe-grant-unrecorded") and not policy.protected("vendor")
+    assert (read.call_count, derive.call_count) == (1, 2)
 
     ledger.write_text("{")
     with pytest.raises(RuntimeError, match="boom"):
         with policy.guard():
-            with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
-                policy.protected("vendor")
-            with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
-                policy.protected("another")
-            with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
-                policy.protected(PID)
+            for name in ("vendor", "another", PID):
+                with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
+                    policy.protected(name)
             raise RuntimeError("boom")
-    assert (read_calls, id_calls) == (2, 2)
+    assert (read.call_count, derive.call_count) == (2, 2)
 
     ledger.write_text(json.dumps({"version": 1, "owned": []}))
     with policy.guard():
-        assert policy.protected("vendor") is False
-        assert policy.protected("another") is False
-        assert policy.protected(PID) is True
-    assert (read_calls, id_calls) == (3, 2)
+        assert not policy.protected("vendor") and not policy.protected("another") and policy.protected(PID)
+    assert (read.call_count, derive.call_count) == (3, 2)
 
-    assert policy.protected("vendor") is False
-    assert read_calls == 4
+    assert not policy.protected("vendor")
+    assert read.call_count == 4
 
 
-def test_composition_policy_keeps_original_ledger_path_and_rejects_symlink_ledger(tmp_path, monkeypatch):
-    monkeypatch.setattr(composition, "MagpieAccounts", AccountsStub)
+def test_composition_policy_keeps_original_ledger_path_and_rejects_symlink_ledger(tmp_path):
     external = tmp_path / "external.json"
     external.write_text(json.dumps({"version": 1, "owned": []}))
     external.chmod(0o600)
@@ -688,12 +583,9 @@ def test_composition_policy_keeps_original_ledger_path_and_rejects_symlink_ledge
     ledger.symlink_to(external)
 
     accounts = composition.build_provider_accounts(state_dir)
-    gateways = composition.build_grant_gateways(state_dir)
-
-    assert accounts.policy is gateways._policy
-    assert accounts.policy._ledger == ledger
-    with accounts.policy.guard():
-        with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
-            accounts.policy.protected("vendor")
-        with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
-            accounts.policy.protected(PID)
+    gateways_svc = composition.build_grant_gateways(state_dir)
+    assert accounts._policy is gateways_svc._policy and accounts._policy._ledger == ledger
+    with accounts._policy.guard():
+        for name in ("vendor", PID):
+            with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
+                accounts._policy.protected(name)
