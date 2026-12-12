@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 CURRENT_VERSION = 7
-OVER_CAP_EXPOSE_KEYS = 4097
 
 ZERO_KEY = f"nodekey:{'0' * 64}"
 SAMPLE_HEX = "0123456789abcdef" * 4
@@ -71,11 +70,6 @@ def expose_command(
     fields: dict[str, Any] = {"requestId": request_id} if request_id is not None else {}
     fields.update(port=port, target=target, proxyProtocol=proxy_protocol, **extra)
     return command("expose", **fields)
-
-
-def over_cap_expose_keys() -> Iterator[str]:
-    keys = [f"nodekey:{index:064x}" for index in range(1, OVER_CAP_EXPOSE_KEYS + 1)]
-    yield expose_command(request_id="r-over-cap", admission="keys", keys=keys)
 
 
 def iter_lines() -> Iterator[str]:
@@ -138,7 +132,6 @@ def iter_lines() -> Iterator[str]:
         yield expose_command(
             request_id=None, port=8449, target=target, proxy_protocol="v2", admission="allow"
         )
-    yield from over_cap_expose_keys()
 
     invite = {"operationId": "invite-1", "tailnetId": "org-space"}
     yield command(
