@@ -3840,7 +3840,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
   ```text
   error: Request failed after 3 retries in 83.1s
-    Caused by: Failed to fetch: `[URL]
+    Caused by: Failed to fetch: `[URL]`
     Caused by: error decoding response body
     Caused by: request or response body error
     Caused by: operation timed out; track=stable wheel=mobe-0.5.6+ge829a14-cp312-abi3-macosx_13_0_arm64.whl
@@ -3849,6 +3849,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 复现：仅在新建的临时 HOME 中用候选包离线安装 0.5.6，准备私有的 `$HOME/.mobe`，从回执读取 `install.tool_dir` 赋给 `tool_dir`。恢复该进程的联网能力。将官方 nightly 清单和已验 SHA-256 的目标 wheel（`8f04eea89333bb091950af37dea062cade86edf2baba3bac35c6c982e8d8f6cf`）固定在仅监听回环的测试镜像下，按 `/wheel/stable/` 提供这两个文件。设 `mirror` 为该镜像的根 URL。保留 stable 回执，为 uv 使用空缓存和默认在线依赖源。执行以下命令并比较前后的回执。复现依赖网络条件。
 
   ```sh
+  HOME="$HOME" TMPDIR="$HOME" MOBE_TRACK=stable MOBE_NETWORK_ISOLATED=1 MOBE_USAGE_DISABLE=1 \
   PATH="$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
     MOBE_DL_BASE="$mirror" NO_PROXY=127.0.0.1,localhost,::1 \
     UV_NO_CONFIG=1 UV_CACHE_DIR="$HOME/online-cache" \
