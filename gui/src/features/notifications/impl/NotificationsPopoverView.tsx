@@ -39,7 +39,11 @@ export function NotificationsList({ model, actions }: NotificationsViewProps) {
     );
   }
   if (model.status === 'unavailable') {
-    return null;
+    return actions.onRetry ? (
+      <div className="notifications-more">
+        <Button size="sm" onClick={actions.onRetry}>查看通知</Button>
+      </div>
+    ) : null;
   }
 
   return (

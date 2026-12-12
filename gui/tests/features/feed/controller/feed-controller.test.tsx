@@ -212,6 +212,21 @@ describe('card actions', () => {
 });
 
 describe('replies', () => {
+  it('keeps a local draft on collapse without posting', async () => {
+    const view = await renderFeed({ withReply: true });
+    await view.settled();
+    const toggle = () => act(() => view.current().actions.onToggleReplies?.(RELEASE));
+    const replies = () => view.current().model.cards.find((card) => card.postId === RELEASE)?.replies;
+    toggle();
+    await waitFor(() => expect(replies()?.status).toBe('ready'));
+    act(() => view.current().actions.onDraftChange?.(RELEASE, '未提交'));
+    toggle();
+    expect(replies()).toBeNull();
+    toggle();
+    await waitFor(() => expect(replies()?.composer).toMatchObject({ draft: '未提交' }));
+    expect(view.calls.some((call) => call.method === 'conversations.post')).toBe(false);
+  });
+
   it('opens the replies, keeps a blank draft unsent and sends a draft to the source group', async () => {
     const view = await renderFeed({ withReply: true });
     await view.settled();
