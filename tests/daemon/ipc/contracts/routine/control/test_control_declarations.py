@@ -33,7 +33,7 @@ def _binding(method: str):
 
 def test_exact_b4_registry_router_family_and_ledger_accounting() -> None:
     expected = set(CONTROL_METHODS)
-    assert len(METHOD_REGISTRY.names) == 250
+    assert len(METHOD_REGISTRY.names) == 251
     assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 148
     assert expected <= set(METHOD_REGISTRY.names)
     assert expected <= MIGRATED_METHODS
@@ -54,7 +54,7 @@ def test_exact_b4_registry_router_family_and_ledger_accounting() -> None:
     baseline = json.loads(
         (ROOT / "scripts/ci/legacy-method-baseline.json").read_text(encoding="utf-8")
     )
-    assert len(baseline["methods"]) == 4
+    assert len(baseline["methods"]) == 3
     assert baseline["prefixes"] == []
     assert expected.isdisjoint(baseline["methods"])
 
@@ -66,7 +66,7 @@ def test_cli_architecture_baseline_loses_exactly_the_migrated_method_rows() -> N
         )
     )["findings"]
     undeclared = [row for row in findings if row["kind"] == "undeclared-method"]
-    assert len(undeclared) == 9
+    assert len(undeclared) == 3
     assert not any(
         any(method in row["subject"] for method in CONTROL_METHODS)
         for row in undeclared
