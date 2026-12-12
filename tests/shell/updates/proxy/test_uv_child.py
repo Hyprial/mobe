@@ -118,6 +118,31 @@ def _run_install(uv_bin: str, wheel: SimpleNamespace, tool_dir: Path) -> Any:
     )
 
 
+def test_update_environment_does_not_load_the_scheduler() -> None:
+    check = """
+import sys
+from mobe.core.app import updates
+
+job = {
+    "MOBE_AUTOUPDATE_IN_PROCESS_CHILD": "1",
+    "MOBE_AUTOUPDATE_TRIGGER": "schedule",
+    "MOBE_PROXY": "direct",
+    "NO_PROXY": "localhost",
+    "PATH": "retained",
+}
+assert updates.managed_child_proxy_snapshot(job).value == "direct"
+updates.clear_update_environment(job)
+assert job == {"PATH": "retained"}
+assert "mobe.core.app.autoupdate" not in sys.modules
+"""
+    subprocess.run(
+        [sys.executable, "-c", check],
+        cwd=Path(__file__).resolve().parents[4] / "src",
+        check=True,
+        timeout=30,
+    )
+
+
 def test_marked_job_maps_http_proxy_protects_loopback_and_keeps_parent_untouched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -40,6 +40,7 @@ from mobe.core.app.configuration.daemon_proxy import (
     handler_for_snapshot,
 )
 
+from .environment import AUTOUPDATE_CHILD_ENV
 from .installation import Installation, UpdateProbeError
 from .receipt import InstallReceipt
 
@@ -68,9 +69,6 @@ DECISION_DOWNGRADE = "downgrade"
 
 
 _DIGEST = re.compile(r"[0-9a-fA-F]{64}")
-
-
-_MANAGED_CHILD_ENV = "MOBE_AUTOUPDATE_IN_PROCESS_CHILD"
 
 
 _MANAGED_PROXY_ENV = "MOBE_PROXY"
@@ -176,7 +174,7 @@ def managed_child_proxy_snapshot(
     """Parse the scheduler-projected proxy snapshot inside a managed upgrade job."""
 
     env = os.environ if environ is None else environ
-    if env.get(_MANAGED_CHILD_ENV) != "1":
+    if env.get(AUTOUPDATE_CHILD_ENV) != "1":
         return None
     raw_proxy = env.get(_MANAGED_PROXY_ENV)
     if not isinstance(raw_proxy, str) or not raw_proxy:
