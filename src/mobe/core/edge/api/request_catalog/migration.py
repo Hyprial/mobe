@@ -216,9 +216,12 @@ MIGRATED_METHODS = frozenset(
         'outbox.prune',
         'pac.gc.preview',
         'progress.list',
+        'routine.add',
         'routine.audit',
         'routine.pause',
+        'routine.remove',
         'routine.resume',
+        'routine.set',
         'routine.plan',
         'routine.list',
         'routine.status',
@@ -259,7 +262,7 @@ MIGRATED_METHODS = frozenset(
 #: Families whose *every* member has migrated.  Only a family with no legacy
 #: member left may enter here: once it does, even an undeclared name in that
 #: family is refused rather than handled by the legacy chain.
-MIGRATED_FAMILIES = frozenset({"daemon", "identity", "orgfs", "user", "userKey"})
+MIGRATED_FAMILIES = frozenset({"daemon", "identity", "orgfs", "routine", "user", "userKey"})
 
 
 ROUTER_ONLY_METHODS = frozenset(
@@ -273,9 +276,6 @@ ROUTER_ONLY_METHODS = frozenset(
         'pac.graph.activate',
         'pac.graph.close',
         'ps',
-        'routine.add',
-        'routine.remove',
-        'routine.set',
         'worker.channel.request',
         'workflow.cancel',
         'workflow.complete',

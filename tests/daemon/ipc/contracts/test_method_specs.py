@@ -195,7 +195,7 @@ def test_registered_reads_have_no_legacy_dispatch_shadow() -> None:
 
 
 def test_agent_family_stays_partially_migrated() -> None:
-    assert len(METHOD_REGISTRY.names) == 227
+    assert len(METHOD_REGISTRY.names) == 230
     assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 148
     assert "agent" not in MIGRATED_FAMILIES
     assert "org" not in MIGRATED_FAMILIES
@@ -249,7 +249,7 @@ def test_every_declared_name_is_served_before_any_legacy_fallback() -> None:
     """
 
     families = {name.split(".", 1)[0] for name in METHOD_REGISTRY.names}
-    assert MIGRATED_FAMILIES == {"daemon", "identity", "orgfs", "user", "userKey"}
+    assert MIGRATED_FAMILIES == {"daemon", "identity", "orgfs", "routine", "user", "userKey"}
     assert families == {
         'adapter',
         'agent',

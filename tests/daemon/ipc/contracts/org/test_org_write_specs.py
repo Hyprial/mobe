@@ -852,7 +852,7 @@ def test_the_legacy_router_does_not_shadow_the_lifecycle_methods() -> None:
         Path(__file__).resolve().parents[5]
         / "src/mobe/core/edge/api/ipc/router.py"
     ).read_text(encoding="utf-8")
-    assert 'if method == "routine.add":' in router
+    assert 'if method == "down":' in router
     for name in (
         "org.create",
         "org.delete",

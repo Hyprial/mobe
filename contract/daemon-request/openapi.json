@@ -170719,6 +170719,2015 @@
       "confirmation": "none",
       "errors": [
         {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_OVERLOADED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_CLOSING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_COMMAND_TIMEOUT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_PROTOCOL_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_PRINCIPAL_UNVERIFIED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cause"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_SCHEMA_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "USER_AGENT_IMMUTABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DISPATCH_ROLE_MISMATCH",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "role": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "role"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "sender": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sender"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "lastError": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "lastError"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "lastError": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "sender": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "target",
+                  "candidates"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "alias",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "alias": {
+                "type": "string"
+              },
+              "candidates": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "target"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "alias",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "alias": {
+                "type": "string"
+              },
+              "candidates": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_NOT_OWNER",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_ACTOR_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_EXISTS",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_COORDINATOR_IDENTITY_MISMATCH",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_COORDINATOR_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_COORDINATOR_CONFLICT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_COORDINATOR_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_OPERATION_CONFLICT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_COORDINATOR_BUSY",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_COORDINATOR_FAILED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LIFECYCLE_MANAGER_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure LIFECYCLE_MANAGER_UNAVAILABLE: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "LIFECYCLE_OPERATION_UNSETTLED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure LIFECYCLE_OPERATION_UNSETTLED: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "DAEMON_START_FAILED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "The live lifecycle manager refused the start's admission, or a non-completed lifecycle result carried no code of its own; the start did not take effect."
+        },
+        {
+          "code": "LIFECYCLE_OPERATION_TIMEOUT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "The lifecycle manager exceeded its operation deadline and its settled work was compensated; the start did not complete."
+        },
+        {
+          "code": "PORT_CLOSING",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "A lifecycle step was dispatched while its domain port was closing; the start did not run."
+        },
+        {
+          "code": "PORT_OVERLOADED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "A lifecycle step was refused because its domain port was overloaded; the start did not run."
+        },
+        {
+          "code": "LIFECYCLE_DOMAIN_FAILED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "A lifecycle step's domain dispatch failed without a code of its own; the start did not complete."
+        },
+        {
+          "code": "LIFECYCLE_COMPENSATION_TIMEOUT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure LIFECYCLE_COMPENSATION_TIMEOUT: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "DOMAIN_COMMAND_TIMEOUT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure DOMAIN_COMMAND_TIMEOUT: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "ROUTE_LEASE_STALE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure ROUTE_LEASE_STALE: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "ROUTE_IO_FAILED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure ROUTE_IO_FAILED: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "ROUTE_CLOSED_BEFORE_COMPLETION",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure ROUTE_CLOSED_BEFORE_COMPLETION: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "TRANSFER_CUSTODY_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure TRANSFER_CUSTODY_UNAVAILABLE: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "AGENT_INCARNATION_MISMATCH",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure AGENT_INCARNATION_MISMATCH: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "LIFECYCLE_INCARNATION_UNSUPPORTED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure LIFECYCLE_INCARNATION_UNSUPPORTED: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "HARNESS_RUNTIME_CLOSING",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure HARNESS_RUNTIME_CLOSING: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "HARNESS_LIFECYCLE_IN_PROGRESS",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure HARNESS_LIFECYCLE_IN_PROGRESS: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "LIFECYCLE_ATTEMPT_SETTLED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure LIFECYCLE_ATTEMPT_SETTLED: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "HARNESS_LIFECYCLE_RECEIPT_MISMATCH",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure HARNESS_LIFECYCLE_RECEIPT_MISMATCH: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "HARNESS_LIFECYCLE_STORE_MISSING",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure HARNESS_LIFECYCLE_STORE_MISSING: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "HARNESS_IO_FAILED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure HARNESS_IO_FAILED: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "STALE_HARNESS_IO_COMPLETION",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure STALE_HARNESS_IO_COMPLETION: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "HARNESS_START_TIMEOUT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure HARNESS_START_TIMEOUT: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "HARNESS_START_FAILED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure HARNESS_START_FAILED: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "HARNESS_COMPLETION_HANDOFF_FAILED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "Lifecycle failure HARNESS_COMPLETION_HANDOFF_FAILED: the start did not take effect; data may name the harness's published refusal."
+        },
+        {
+          "code": "ACTOR_STOPPED_UNDELIVERED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code ACTOR_STOPPED_UNDELIVERED; the write did not take effect."
+        },
+        {
+          "code": "ACTOR_RESTARTED_UNDELIVERED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code ACTOR_RESTARTED_UNDELIVERED; the write did not take effect."
+        },
+        {
+          "code": "ACTOR_QUARANTINED_UNDELIVERED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code ACTOR_QUARANTINED_UNDELIVERED; the write did not take effect."
+        },
+        {
+          "code": "AGENT_HOME_ACCESS_FAILED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_HOME_ACCESS_FAILED; the write did not take effect."
+        },
+        {
+          "code": "AGENT_RUNTIME_CONTEXT_STALE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_RUNTIME_CONTEXT_STALE; the write did not take effect."
+        },
+        {
+          "code": "AGENT_RUNTIME_LAUNCH_MISMATCH",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_RUNTIME_LAUNCH_MISMATCH; the write did not take effect."
+        },
+        {
+          "code": "AGENT_LAUNCH_IN_PROGRESS",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_LAUNCH_IN_PROGRESS; the write did not take effect."
+        },
+        {
+          "code": "AGENT_MIGRATION_BUSY",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_MIGRATION_BUSY; the write did not take effect."
+        },
+        {
+          "code": "AGENT_DESTROY_SETTLEMENT_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_DESTROY_SETTLEMENT_UNKNOWN; the write did not take effect."
+        },
+        {
+          "code": "AGENT_VERSION_CONFLICT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_VERSION_CONFLICT; the write did not take effect."
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "operationId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "operationId"
+            ],
+            "type": "object"
+          },
+          "description": "The lifecycle reservation outcome is unknown: the start may or may not have taken effect and is never retried; data names the operation id to reconcile and may carry the harness's published refusal."
+        },
+        {
+          "code": "HARNESS_CWD_MISSING",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "HARNESS_CREDENTIAL_MISSING",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "HARNESS_LAUNCH_UNTRUSTED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_SECRET_RESOLUTION_FAILED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_RUNTIME_LAUNCH_NOT_ACQUIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "SHARED_CREDENTIAL_CONFLICT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "PROVIDER_UNSAFE_PATH",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "UNSUPPORTED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "MODEL_CONFIGURATION_INCOMPLETE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "dependentRequired": {
+              "phase": [
+                "reason"
+              ],
+              "reason": [
+                "phase"
+              ]
+            },
+            "properties": {
+              "lastError": {
+                "type": "string"
+              },
+              "phase": {
+                "const": "bind"
+              },
+              "reason": {
+                "enum": [
+                  "destroy-cleanup-pending",
+                  "operation-in-progress",
+                  "state-unreadable"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "The Pi connection/session precondition refused this start without credential fallback."
+        },
+        {
+          "code": "MODEL_CONFIGURATION_CONFLICT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "dependentRequired": {
+              "phase": [
+                "reason"
+              ],
+              "reason": [
+                "phase"
+              ]
+            },
+            "properties": {
+              "lastError": {
+                "type": "string"
+              },
+              "phase": {
+                "const": "bind"
+              },
+              "reason": {
+                "enum": [
+                  "revision-mismatch",
+                  "cell-intent-mismatch"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "The Pi connection/session precondition refused this start without credential fallback."
+        },
+        {
+          "code": "MODEL_CONFIGURATION_INVALID",
+          "dataSchema": {
+            "additionalProperties": false,
+            "dependentRequired": {
+              "phase": [
+                "reason"
+              ],
+              "reason": [
+                "phase"
+              ]
+            },
+            "properties": {
+              "lastError": {
+                "type": "string"
+              },
+              "phase": {
+                "const": "validate"
+              },
+              "reason": {
+                "enum": [
+                  "invalid-connection"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "The Pi connection/session precondition refused this start without credential fallback."
+        },
+        {
+          "code": "MODEL_SESSION_BUSY",
+          "dataSchema": {
+            "additionalProperties": false,
+            "dependentRequired": {
+              "phase": [
+                "reason"
+              ],
+              "reason": [
+                "phase"
+              ]
+            },
+            "properties": {
+              "lastError": {
+                "type": "string"
+              },
+              "phase": {
+                "const": "admission"
+              },
+              "reason": {
+                "enum": [
+                  "session-reserved"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "The Pi connection/session precondition refused this start without credential fallback."
+        },
+        {
+          "code": "MODEL_RESUME_MISMATCH",
+          "dataSchema": {
+            "additionalProperties": false,
+            "dependentRequired": {
+              "phase": [
+                "reason"
+              ],
+              "reason": [
+                "phase"
+              ]
+            },
+            "properties": {
+              "lastError": {
+                "type": "string"
+              },
+              "phase": {
+                "const": "resume"
+              },
+              "reason": {
+                "enum": [
+                  "binding-changed",
+                  "model-changed",
+                  "provenance-missing"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "The Pi connection/session precondition refused this start without credential fallback."
+        },
+        {
+          "code": "MODEL_COMBINATION_UNSUPPORTED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "dependentRequired": {
+                  "phase": [
+                    "reason"
+                  ],
+                  "reason": [
+                    "phase"
+                  ]
+                },
+                "properties": {
+                  "lastError": {
+                    "type": "string"
+                  },
+                  "phase": {
+                    "const": "admission"
+                  },
+                  "reason": {
+                    "enum": [
+                      "mode",
+                      "sdk-version",
+                      "runtime-option",
+                      "session-storage"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "phase": {
+                    "const": "admission"
+                  },
+                  "reason": {
+                    "const": "model-mismatch"
+                  }
+                },
+                "required": [
+                  "phase",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "lastError": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "phase": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "MODEL_AUTH_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "dependentRequired": {
+              "phase": [
+                "reason"
+              ],
+              "reason": [
+                "phase"
+              ]
+            },
+            "properties": {
+              "lastError": {
+                "type": "string"
+              },
+              "phase": {
+                "const": "authorize"
+              },
+              "reason": {
+                "enum": [
+                  "missing",
+                  "revoked",
+                  "ambiguous",
+                  "unreadable"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "The Pi connection/session precondition refused this start without credential fallback."
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "TARGET_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ERROR",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_EXISTS",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ALREADY_RUNNING",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "USE_ADAPTER_COMMAND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "HARNESS_ARGS_INVALID",
+          "dataSchema": {
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "harness": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "issues": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "message": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "token": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "token"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "harness",
+                  "issues"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "lastError": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "lastError"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "harness": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "issues": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "lastError": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "routine.add"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "routine.add",
+      "owner": "daemon.routine",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "operationId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "yaml": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "yaml"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "coordinator": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "type": "object"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "intervalSeconds": {
+                "type": "number"
+              },
+              "name": {
+                "type": "string"
+              },
+              "nextDueMs": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "enabled",
+              "intervalSeconds",
+              "nextDueMs"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "dependentRequired": {
+              "quarantineReason": [
+                "quarantined"
+              ],
+              "quarantined": [
+                "quarantineReason"
+              ],
+              "readable": [
+                "schemaError"
+              ],
+              "schemaError": [
+                "readable"
+              ]
+            },
+            "properties": {
+              "actor": {
+                "type": "string"
+              },
+              "actorOwnership": {
+                "enum": [
+                  "borrowed",
+                  "routine",
+                  "external"
+                ]
+              },
+              "coordinator": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "type": "object"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "inFlight": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "runId": {
+                      "type": "string"
+                    },
+                    "target": {
+                      "type": "string"
+                    },
+                    "taskUuid": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "taskUuid",
+                    "runId",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "launch": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "missedPeriods": {
+                "enum": [
+                  "skip",
+                  null
+                ]
+              },
+              "mode": {
+                "enum": [
+                  "source",
+                  "scheduled"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "nextDueMs": {
+                "type": "integer"
+              },
+              "outcomes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "overlap": {
+                "enum": [
+                  "skip",
+                  null
+                ]
+              },
+              "owner": {
+                "type": "string"
+              },
+              "produces": {
+                "type": "string"
+              },
+              "quarantineReason": {
+                "type": "string"
+              },
+              "quarantined": {
+                "const": true
+              },
+              "readable": {
+                "const": false
+              },
+              "registrationId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "role": {
+                "enum": [
+                  "execute",
+                  "plan",
+                  "review",
+                  "dispatch"
+                ]
+              },
+              "scheduleEvents": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "count": {
+                      "type": "integer"
+                    },
+                    "disposition": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "recorded_at_ms": {
+                      "type": "integer"
+                    },
+                    "routine": {
+                      "type": "string"
+                    },
+                    "slot_ms": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "routine",
+                    "slot_ms",
+                    "disposition",
+                    "count",
+                    "reason",
+                    "recorded_at_ms"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "schemaError": {
+                "type": "string"
+              },
+              "sourceErrorStreak": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "owner",
+              "enabled",
+              "nextDueMs",
+              "sourceErrorStreak",
+              "outcomes",
+              "registrationId",
+              "mode",
+              "role",
+              "actor",
+              "actorOwnership",
+              "launch",
+              "overlap",
+              "missedPeriods",
+              "inFlight",
+              "scheduleEvents"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "actorOwnership": {
+            "enum": [
+              "borrowed",
+              "routine",
+              "external"
+            ]
+          },
+          "coordinator": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "type": "object"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "inFlight": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "runId": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "taskUuid": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "taskUuid",
+                "runId",
+                "target"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "intervalSeconds": {
+            "type": "number"
+          },
+          "launch": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "missedPeriods": {
+            "enum": [
+              "skip",
+              null
+            ]
+          },
+          "mode": {
+            "enum": [
+              "source",
+              "scheduled"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "nextDueMs": {
+            "type": "integer"
+          },
+          "outcomes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "overlap": {
+            "enum": [
+              "skip",
+              null
+            ]
+          },
+          "owner": {
+            "type": "string"
+          },
+          "produces": {
+            "type": "string"
+          },
+          "quarantineReason": {
+            "type": "string"
+          },
+          "quarantined": {
+            "const": true
+          },
+          "readable": {
+            "const": false
+          },
+          "registrationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "enum": [
+              "execute",
+              "plan",
+              "review",
+              "dispatch"
+            ]
+          },
+          "scheduleEvents": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "type": "integer"
+                },
+                "disposition": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "recorded_at_ms": {
+                  "type": "integer"
+                },
+                "routine": {
+                  "type": "string"
+                },
+                "slot_ms": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "routine",
+                "slot_ms",
+                "disposition",
+                "count",
+                "reason",
+                "recorded_at_ms"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "schemaError": {
+            "type": "string"
+          },
+          "sourceErrorStreak": {
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
           "code": "PAC_PRINCIPAL_UNVERIFIED",
           "dataSchema": {
             "additionalProperties": false,
@@ -172237,6 +174246,476 @@
       "confirmation": "none",
       "errors": [
         {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_OVERLOADED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_CLOSING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_COMMAND_TIMEOUT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_PROTOCOL_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_PRINCIPAL_UNVERIFIED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cause"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_LAST_BINDING",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "actor": {
+                "type": "string"
+              },
+              "routine": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "routine",
+              "actor"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_BUSY",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_NOT_OWNER",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_OVERLOADED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_PENDING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_COORDINATOR_CONFLICT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_COORDINATOR_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_OPERATION_CONFLICT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_COORDINATOR_BUSY",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_COORDINATOR_FAILED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "AGENT_ERROR",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "LIFECYCLE_MANAGER_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "LIFECYCLE_OPERATION_UNSETTLED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "operationId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "operationId"
+            ],
+            "type": "object"
+          },
+          "description": "The lifecycle reservation outcome is unknown: the stop may or may not have taken effect and is never retried; data names the operation id to reconcile against lifecycle records."
+        },
+        {
+          "code": "DAEMON_START_FAILED",
+          "dataSchema": null,
+          "description": "The live lifecycle manager refused the stop's admission, or a non-completed lifecycle result carried no code of its own; the stop did not take effect."
+        },
+        {
+          "code": "LIFECYCLE_OPERATION_TIMEOUT",
+          "dataSchema": null,
+          "description": "The lifecycle manager exceeded its operation deadline and its settled work was compensated; the stop did not complete."
+        },
+        {
+          "code": "PORT_CLOSING",
+          "dataSchema": null,
+          "description": "A lifecycle step was dispatched while its domain port was closing; the stop did not run."
+        },
+        {
+          "code": "PORT_OVERLOADED",
+          "dataSchema": null,
+          "description": "A lifecycle step was refused because its domain port was overloaded; the stop did not run."
+        },
+        {
+          "code": "LIFECYCLE_DOMAIN_FAILED",
+          "dataSchema": null,
+          "description": "A lifecycle step's domain dispatch failed without a code of its own; the stop did not complete."
+        },
+        {
+          "code": "LIFECYCLE_COMPENSATION_TIMEOUT",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "DOMAIN_COMMAND_TIMEOUT",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "ROUTE_LEASE_STALE",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "ROUTE_IO_FAILED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "ROUTE_CLOSED_BEFORE_COMPLETION",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "TRANSFER_CUSTODY_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "AGENT_INCARNATION_MISMATCH",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "LIFECYCLE_INCARNATION_UNSUPPORTED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_RUNTIME_CLOSING",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_LIFECYCLE_IN_PROGRESS",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "LIFECYCLE_ATTEMPT_SETTLED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_LIFECYCLE_RECEIPT_MISMATCH",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_LIFECYCLE_STORE_MISSING",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_IO_FAILED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "STALE_HARNESS_IO_COMPLETION",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_START_TIMEOUT",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_START_FAILED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_COMPLETION_HANDOFF_FAILED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "ACTOR_STOPPED_UNDELIVERED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code ACTOR_STOPPED_UNDELIVERED; the write did not take effect."
+        },
+        {
+          "code": "ACTOR_RESTARTED_UNDELIVERED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code ACTOR_RESTARTED_UNDELIVERED; the write did not take effect."
+        },
+        {
+          "code": "ACTOR_QUARANTINED_UNDELIVERED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code ACTOR_QUARANTINED_UNDELIVERED; the write did not take effect."
+        },
+        {
+          "code": "AGENT_ALREADY_RUNNING",
+          "dataSchema": null,
+          "description": "The harness member belongs to another Agent or the Agent registry refused a running binding. The write did not take effect."
+        },
+        {
+          "code": "AGENT_HOME_ACCESS_FAILED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_HOME_ACCESS_FAILED; the write did not take effect."
+        },
+        {
+          "code": "AGENT_RUNTIME_CONTEXT_STALE",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_RUNTIME_CONTEXT_STALE; the write did not take effect."
+        },
+        {
+          "code": "AGENT_RUNTIME_LAUNCH_MISMATCH",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_RUNTIME_LAUNCH_MISMATCH; the write did not take effect."
+        },
+        {
+          "code": "AGENT_LAUNCH_IN_PROGRESS",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_LAUNCH_IN_PROGRESS; the write did not take effect."
+        },
+        {
+          "code": "AGENT_MIGRATION_BUSY",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_MIGRATION_BUSY; the write did not take effect."
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code SENDER_UNRESOLVED; the write did not take effect."
+        },
+        {
+          "code": "AGENT_DESTROY_SETTLEMENT_UNKNOWN",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_DESTROY_SETTLEMENT_UNKNOWN; the write did not take effect."
+        },
+        {
+          "code": "AGENT_VERSION_CONFLICT",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_VERSION_CONFLICT; the write did not take effect."
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code INVALID_AGENT_NAME; the write did not take effect."
+        },
+        {
+          "code": "AGENT_EXISTS",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_EXISTS; the write did not take effect."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "routine.remove"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "routine.remove",
+      "owner": "daemon.routine",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "operationId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "coordinator": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
           "code": "PAC_PRINCIPAL_UNVERIFIED",
           "dataSchema": {
             "additionalProperties": false,
@@ -172427,6 +174906,373 @@
           }
         }
       ]
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_OVERLOADED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_CLOSING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_COMMAND_TIMEOUT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_PROTOCOL_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_PRINCIPAL_UNVERIFIED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cause"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_SCHEMA_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "USER_AGENT_IMMUTABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DISPATCH_ROLE_MISMATCH",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "role": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "role"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "sender"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "target",
+                  "candidates"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "alias",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "alias": {
+                "type": "string"
+              },
+              "candidates": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "target"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "alias",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "alias": {
+                "type": "string"
+              },
+              "candidates": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_NOT_OWNER",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_ACTOR_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_BUSY",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_NAME_IMMUTABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_BINDING_IMMUTABLE",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "routine.set"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "routine.set",
+      "owner": "daemon.routine",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "yaml": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "yaml"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
     },
     {
       "audience": [

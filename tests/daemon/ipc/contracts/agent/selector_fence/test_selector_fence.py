@@ -349,12 +349,9 @@ def test_legacy_router_branches_drop_the_migrated_names() -> None:
     """R2: dead legacy dispatch for the migrated names is gone, siblings stay."""
 
     names = _handle_string_constants()
-    for migrated in ("routine.list", "routine.status", "routine.audit", "routine.pause", "routine.resume", "workflow.list", "workflow.history.list"):
+    for migrated in ("routine.list", "routine.status", "routine.audit", "routine.pause", "routine.resume", "routine.add", "routine.remove", "routine.set", "workflow.list", "workflow.history.list"):
         assert migrated not in names, migrated
     for sibling in (
-        "routine.add",
-        "routine.remove",
-        "routine.set",
         "workflow.status",
         "workflow.node.inspect",
         "workflow.cancel",
