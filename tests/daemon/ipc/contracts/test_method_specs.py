@@ -264,6 +264,7 @@ def test_every_declared_name_is_served_before_any_legacy_fallback() -> None:
         'daemon',
         'dispatch',
         'doctor',
+        'down',
         'feed',
         'hosts',
         'identity',
