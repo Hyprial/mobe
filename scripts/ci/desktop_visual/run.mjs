@@ -83,7 +83,10 @@ async function resize(browser, width, height) {
     await wait(400);
   }
   const actual = await browser.execute(cssSize);
-  if (actual[0] !== width || actual[1] !== height) throw new Error('viewport-mismatch');
+  if (actual[0] !== width || actual[1] !== height) {
+    console.log('Requested CSS viewport', width, height, 'actual', actual);
+    throw new Error('viewport-mismatch');
+  }
 }
 
 async function capture(browser, name) {
@@ -188,6 +191,7 @@ async function runCase(kind, source, baseline) {
     const capabilities = createTauriCapabilities(app, options);
     browser = await startWdioSession(capabilities, options);
     stage = 'page-or-layout';
+    console.log(tag, 'screen', await browser.execute(() => [screen.width, screen.height, innerWidth, innerHeight]));
     await exercise(browser, kind, tag, baseline);
   } catch (error) {
     const reason = ['viewport-mismatch', 'missing-receipt'].includes(error.message) ? error.message : stage;

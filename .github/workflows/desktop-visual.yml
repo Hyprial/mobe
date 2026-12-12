@@ -72,12 +72,11 @@ jobs:
           test -z "$(launchctl getenv MOBE_NETWORK_ISOLATED || true)"
           xcrun swiftc scripts/ci/desktop_visual/display.swift -o "$RUNNER_TEMP/display"
           launchctl setenv MOBE_NETWORK_ISOLATED 1
-          trap 'launchctl unsetenv MOBE_NETWORK_ISOLATED; "$RUNNER_TEMP/display" restore' EXIT
-          "$RUNNER_TEMP/display" select
+          trap 'launchctl unsetenv MOBE_NETWORK_ISOLATED' EXIT
           app="$RUNNER_TEMP/instrumented/clients/native/src-tauri/target/release/bundle/macos/mobe.app"
           test -x "$app/Contents/MacOS/mobe-desktop"
           cd "$RUNNER_TEMP/driver"
-          env -i PATH="$PATH" HOME="$HOME" USER="$USER" LOGNAME="$USER" \
+          "$RUNNER_TEMP/display" /usr/bin/env -i PATH="$PATH" HOME="$HOME" USER="$USER" LOGNAME="$USER" \
             GITHUB_SHA="$GITHUB_SHA" PROBE_ENVIRONMENT="$PROBE_ENVIRONMENT" \
             MOBE_NETWORK_ISOLATED=1 MOBE_USAGE_DISABLE=1 MOBE_PEER_DISCOVERY=0 \
             VISUAL_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" \
