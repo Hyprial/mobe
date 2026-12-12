@@ -1,7 +1,5 @@
 {
   "methods": [
-    "autoupdate.trigger",
-    "down",
     "ping",
     "ps",
     "shutdown",

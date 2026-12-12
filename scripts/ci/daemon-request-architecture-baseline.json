@@ -1414,12 +1414,6 @@
     },
     {
       "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/agent/runtime/down.py",
-      "subject": "agent_stop.operation:down",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
       "path": "src/mobe/cli/commands/common/daemon_stop.py",
       "subject": "_request_shutdown:shutdown",
       "count": 2
@@ -1452,12 +1446,6 @@
       "kind": "undeclared-method",
       "path": "src/mobe/cli/commands/doctor/commands.py",
       "subject": "_doctor_result:ps",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/upgrade/autoupdate.py",
-      "subject": "autoupdate_run.operation:autoupdate.trigger",
       "count": 1
     },
     {
