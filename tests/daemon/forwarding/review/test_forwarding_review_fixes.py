@@ -43,6 +43,7 @@ from mobe.core.engine.policies import DEFAULT_POLICIES, PROCESS_LIFECYCLE
 from mobe.core.engine.scheduler import GenerationScheduler
 from mobe.core.app.application import DaemonApplication
 from mobe.core.edge.services.forwarding import ForwardingSidecarSupervisor
+from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.core.edge.services.forwarding.slots import slot_endpoints
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 
@@ -129,7 +130,7 @@ def _app(
         "MOBE_FORWARDING_UP",
         json.dumps(
             {
-                "v": 7, "requestId": "up-fixture",
+                "v": FORWARD_PROTOCOL_VERSION, "requestId": "up-fixture",
                 "op": "up",
                 "keyFile": str(tmp_path / "device-key.json"),
                 "membershipStore": str(tmp_path / 'membership.json'),
