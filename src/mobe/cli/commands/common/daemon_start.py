@@ -658,13 +658,9 @@ def _launch_daemon_process_locked(
             # These markers select the scheduler child path only.  A restarted
             # daemon inherits every operator variable (especially PATH), but
             # must not mistake itself for the one-shot updater child.
-            from mobe.daemon import (
-                AUTOUPDATE_CHILD_ENV,
-                AUTOUPDATE_TRIGGER_ENV,
-            )
+            from mobe.daemon import updates
 
-            environment.pop(AUTOUPDATE_CHILD_ENV, None)
-            environment.pop(AUTOUPDATE_TRIGGER_ENV, None)
+            updates.clear_update_environment(environment)
             set_launch_generation(environment, expected_identity_generation)
             # This launch's identity for the readiness fence, on every
             # platform: ``Popen.pid`` is not the daemon's pid behind a venv /

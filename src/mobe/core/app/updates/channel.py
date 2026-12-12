@@ -29,6 +29,16 @@ from urllib.parse import quote, urlsplit
 
 from packaging.version import InvalidVersion, Version
 
+from mobe.core.app.configuration.daemon_proxy.policy import (
+    ProxySnapshot,
+    normalize as normalize_proxy,
+    resolve as resolve_proxy,
+)
+from mobe.core.app.configuration.daemon_proxy import (
+    DaemonProxyTransportError,
+    handler_for_snapshot,
+)
+
 from .installation import Installation, UpdateProbeError
 from .receipt import InstallReceipt
 
@@ -57,6 +67,20 @@ DECISION_DOWNGRADE = "downgrade"
 
 
 _DIGEST = re.compile(r"[0-9a-fA-F]{64}")
+
+
+_MANAGED_CHILD_ENV = "MOBE_AUTOUPDATE_IN_PROCESS_CHILD"
+
+
+_MANAGED_PROXY_ENV = "MOBE_PROXY"
+
+
+_REDIRECT_ERROR_MESSAGES = frozenset(
+    {
+        "invalid channel redirect origin",
+        "cross-origin channel redirect refused",
+    }
+)
 
 
 Opener = Callable[[str, float], Any]
@@ -145,6 +169,57 @@ def _default_opener(url: str, timeout: float) -> Any:
     return urllib.request.build_opener(_SameOriginRedirects()).open(url, timeout=timeout)
 
 
+def managed_child_proxy_snapshot(
+    environ: Mapping[str, str] | None = None,
+) -> ProxySnapshot | None:
+    """Parse the scheduler-projected proxy snapshot inside a managed upgrade job."""
+
+    env = os.environ if environ is None else environ
+    if env.get(_MANAGED_CHILD_ENV) != "1":
+        return None
+    raw_proxy = env.get(_MANAGED_PROXY_ENV)
+    if not isinstance(raw_proxy, str) or not raw_proxy:
+        return ProxySnapshot(source="unavailable", value=None, no_proxy=())
+    bypass_env: dict[str, str] = {}
+    for key in ("NO_PROXY", "no_proxy"):
+        if key in env:
+            bypass_env[key] = env[key]
+    if raw_proxy == "direct":
+        return resolve_proxy("auto", None, (), environ=bypass_env, system=lambda: {})
+    try:
+        _, endpoint, _ = normalize_proxy("custom", raw_proxy, ())
+    except ValueError:
+        return ProxySnapshot(source="unavailable", value=None, no_proxy=())
+    assert endpoint is not None
+    return resolve_proxy(
+        "auto",
+        None,
+        (),
+        environ={"HTTPS_PROXY": endpoint, **bypass_env},
+        system=lambda: {},
+    )
+
+
+def _channel_opener(environ: Mapping[str, str] | None = None) -> tuple[Opener, bool]:
+    snapshot = managed_child_proxy_snapshot(environ)
+    if snapshot is None:
+        return _default_opener, False
+    handler = handler_for_snapshot(snapshot)
+
+    def _open(url: str, timeout: float) -> Any:
+        return urllib.request.build_opener(_SameOriginRedirects(), handler).open(
+            url, timeout=timeout
+        )
+
+    return _open, True
+
+
+def _managed_error_detail(error: OSError | ValueError) -> str:
+    if isinstance(error, ValueError) and str(error) in _REDIRECT_ERROR_MESSAGES:
+        return str(error)
+    return "download transport failed"
+
+
 def fetch_manifest(
     track: str,
     *,
@@ -152,19 +227,33 @@ def fetch_manifest(
     opener: Opener | None = None,
 ) -> str:
     url = f"{track_url(track, environ)}/{MANIFEST_NAME}"
-    open_url = _default_opener if opener is None else opener
+    if opener is None:
+        open_url, managed = _channel_opener(environ)
+    else:
+        open_url, managed = opener, False
     try:
         with open_url(url, MANIFEST_TIMEOUT) as response:
             body = response.read()
     except urllib.error.HTTPError as error:
-        if error.code == 404:
+        code = error.code
+        error.close()
+        if code == 404:
             raise UpdateProbeError(
                 f"{MANIFEST_NAME} missing for track {track} (HTTP 404)"
-            ) from error
+            ) from None
         raise UpdateProbeError(
-            f"{MANIFEST_NAME} download failed for track {track} (HTTP {error.code})"
-        ) from error
+            f"{MANIFEST_NAME} download failed for track {track} (HTTP {code})"
+        ) from None
+    except DaemonProxyTransportError as error:
+        raise UpdateProbeError(
+            f"{MANIFEST_NAME} download failed for track {track}: {error.reason}"
+        ) from None
     except (OSError, ValueError) as error:
+        if managed:
+            raise UpdateProbeError(
+                f"{MANIFEST_NAME} download failed for track {track}: "
+                f"{_managed_error_detail(error)}"
+            ) from None
         raise UpdateProbeError(
             f"{MANIFEST_NAME} download failed for track {track}: {error}"
         ) from error
@@ -201,19 +290,40 @@ def download_wheel(
     wheel: ChannelWheel,
     directory: Path,
     *,
+    environ: Mapping[str, str] | None = None,
     opener: Opener | None = None,
 ) -> Path:
     """Download the wheel into ``directory`` and verify it; nothing else is trusted."""
 
     target = Path(directory) / wheel.name
-    open_url = _default_opener if opener is None else opener
+    if opener is None:
+        open_url, managed = _channel_opener(environ)
+    else:
+        open_url, managed = opener, False
     digest = hashlib.sha256()
     try:
         with open_url(wheel.url, WHEEL_TIMEOUT) as response, target.open("wb") as stream:
             while chunk := response.read(1 << 20):
                 digest.update(chunk)
                 stream.write(chunk)
+    except urllib.error.HTTPError as error:
+        code = error.code
+        error.close()
+        target.unlink(missing_ok=True)
+        raise UpdateProbeError(
+            f"wheel download failed: {wheel.name} (HTTP {code})"
+        ) from None
+    except DaemonProxyTransportError as error:
+        target.unlink(missing_ok=True)
+        raise UpdateProbeError(
+            f"wheel download failed: {wheel.name}: {error.reason}"
+        ) from None
     except (OSError, ValueError) as error:
+        target.unlink(missing_ok=True)
+        if managed:
+            raise UpdateProbeError(
+                f"wheel download failed: {wheel.name}: {_managed_error_detail(error)}"
+            ) from None
         raise UpdateProbeError(f"wheel download failed: {wheel.name}: {error}") from error
     if digest.hexdigest() != wheel.sha256:
         target.unlink(missing_ok=True)

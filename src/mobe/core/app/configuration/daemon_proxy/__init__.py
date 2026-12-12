@@ -23,12 +23,18 @@ __all__ = [
     "ProxyUnavailableError",
     "RevisionConflict",
     "StoreUnavailable",
+    "handler_for_snapshot",
 ]
 
 
 def _local_addresses(host: str) -> tuple[str, ...]:
     answers = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     return tuple(dict.fromkeys(address[0] for *_, address in answers))
+
+
+def handler_for_snapshot(snapshot: ProxySnapshot) -> DaemonProxyHandler:
+    """Apply the same local-address checks to saved and projected snapshots."""
+    return proxy_handler(snapshot, resolver=_local_addresses)
 
 
 class DaemonProxy:
@@ -53,10 +59,12 @@ class DaemonProxy:
             system=manysys.system_proxy_settings,
         )
 
-    def handler(self, *, expected_revision: int | None = None) -> DaemonProxyHandler:
+    def handler(
+        self, *, expected_revision: int | None = None, override: str | None = None,
+    ) -> DaemonProxyHandler:
         """Pin one effective route for the lifetime of an HTTP opener."""
-        return proxy_handler(
-            self.snapshot(expected_revision=expected_revision), resolver=_local_addresses
+        return handler_for_snapshot(
+            self.snapshot(expected_revision=expected_revision, override=override)
         )
 
     def _resolve(self, record: dict[str, Any]) -> ProxySnapshot:
@@ -92,9 +100,20 @@ class DaemonProxy:
         )
         return self._project(saved)
 
-    def snapshot(self, *, expected_revision: int | None = None) -> ProxySnapshot:
+    def snapshot(
+        self, *, expected_revision: int | None = None, override: str | None = None,
+    ) -> ProxySnapshot:
         """Resolve the saved policy once for a new operation or child launch."""
         settings = self._store.get()
         if expected_revision is not None and settings["revision"] != expected_revision:
             raise RevisionConflict(settings["revision"])
+        if override is not None:
+            direct = override == "direct"
+            try:
+                return resolve(
+                    "off" if direct else "custom", None if direct else override,
+                    settings["noProxy"], environ={},
+                )
+            except ValueError:
+                raise ProxyUnavailableError("invalid task proxy") from None
         return self._resolve(settings)

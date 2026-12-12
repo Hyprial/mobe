@@ -112,7 +112,9 @@ class PrivateCoreSupervisor:
         self._client_factory = client_factory or (lambda path: HcClient(path))
         self._client: HcClient | None = None
         self._acquirer = acquirer or (
-            lambda: ensure_pinned_hc_installed(self.home, lock=self.lock)
+            lambda: ensure_pinned_hc_installed(
+                self.home, lock=self.lock, environ=self._source_env
+            )
         )
         self._launcher = launcher or self._default_launcher
         self._restart_runner = restart_runner or self._default_restart_runner
