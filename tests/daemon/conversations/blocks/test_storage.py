@@ -60,3 +60,43 @@ def test_sender_copy_and_inbox_share_one_body_but_keep_delivery_keys():
     assert list(json.loads(content)) == ["d1"]
     assert content.count(first.to_json()["body"]) == 1
     assert parse_records(content) == {first.key: first, inbox.key: inbox}
+
+
+def test_concurrent_replica_edit_rechecks_binding_and_does_not_lose_independent_keys():
+    from mobe.core.domain.messaging.interface import read_blocks, update_blocks
+
+    fs = LocalOrgFs(author=OWNER)
+    space = fs.create_space("private").space_id
+    update_blocks(fs, space, GROUP, lambda values: values.update(seed="original"))
+    calls = []
+
+    def change(values):
+        calls.append(dict(values))
+        if len(calls) == 1:
+            update_blocks(fs, space, GROUP, lambda current: current.update(remote="visible"))
+        values["own"] = values.get("remote", "absent")
+
+    updated = update_blocks(fs, space, GROUP, change)
+    assert updated == read_blocks(fs, space, GROUP)
+    assert updated == {"seed": "original", "remote": "visible", "own": "visible"}
+    assert len(calls) == 2
+
+
+def test_stale_membership_withdraws_a_pending_change():
+    import pytest
+
+    from mobe.core.domain.messaging.interface import read_blocks, update_blocks
+
+    fs = LocalOrgFs(author=OWNER)
+    space = fs.create_space("private").space_id
+    update_blocks(fs, space, GROUP, lambda state: state.update(permission="yes"))
+
+    def permitted(values):
+        if values["permission"] != "yes":
+            raise PermissionError
+        update_blocks(fs, space, GROUP, lambda state: state.update(permission="no"))
+        values["change"] = "no longer allowed"
+
+    with pytest.raises(PermissionError):
+        update_blocks(fs, space, GROUP, permitted)
+    assert read_blocks(fs, space, GROUP) == {"permission": "no"}
