@@ -43095,6 +43095,952 @@
         "x-mobe-retry": "safe"
       }
     },
+    "/daemon/request/daemon.proxy.get": {
+      "post": {
+        "operationId": "daemon.proxy.get",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "auto-environment": {
+                  "description": "Read auto mode resolving through an environment proxy without exposing its address.",
+                  "summary": "auto-environment",
+                  "value": {}
+                },
+                "custom-configured": {
+                  "description": "Read a saved custom daemon proxy configuration.",
+                  "summary": "custom-configured",
+                  "value": {}
+                },
+                "default-unconfigured": {
+                  "description": "No saved daemon proxy file defaults to revision 0 in auto mode.",
+                  "summary": "default-unconfigured",
+                  "value": {}
+                },
+                "denied": {
+                  "description": "Reject callers other than an admitted local operator.",
+                  "summary": "denied",
+                  "value": {}
+                },
+                "unavailable": {
+                  "description": "Report an unreadable or unsafe daemon proxy store.",
+                  "summary": "unavailable",
+                  "value": {}
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {},
+                  {},
+                  {},
+                  {},
+                  {}
+                ],
+                "properties": {},
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "endpoint": "http://proxy.example.test:8080",
+                      "mode": "custom",
+                      "noProxy": [
+                        ".example.test"
+                      ],
+                      "revision": 3,
+                      "source": "custom"
+                    },
+                    {
+                      "mode": "auto",
+                      "noProxy": [],
+                      "revision": 1,
+                      "source": "environment"
+                    },
+                    {
+                      "mode": "auto",
+                      "noProxy": [],
+                      "revision": 0,
+                      "source": "direct"
+                    }
+                  ],
+                  "oneOf": [
+                    {
+                      "properties": {
+                        "mode": {
+                          "const": "custom"
+                        },
+                        "source": {
+                          "const": "custom"
+                        }
+                      },
+                      "required": [
+                        "endpoint"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "endpoint"
+                        ],
+                        "type": "object"
+                      },
+                      "properties": {
+                        "mode": {
+                          "const": "off"
+                        },
+                        "source": {
+                          "const": "direct"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "endpoint"
+                        ],
+                        "type": "object"
+                      },
+                      "properties": {
+                        "mode": {
+                          "const": "auto"
+                        },
+                        "source": {
+                          "enum": [
+                            "environment",
+                            "system",
+                            "direct",
+                            "unavailable"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ],
+                  "properties": {
+                    "endpoint": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "mode": {
+                      "enum": [
+                        "auto",
+                        "off",
+                        "custom"
+                      ],
+                      "type": "string"
+                    },
+                    "noProxy": {
+                      "items": {
+                        "maxLength": 255,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "maxItems": 128,
+                      "type": "array"
+                    },
+                    "revision": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "source": {
+                      "enum": [
+                        "environment",
+                        "system",
+                        "custom",
+                        "direct",
+                        "unavailable"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "revision",
+                    "mode",
+                    "source",
+                    "noProxy"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "daemon.proxy.get result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.proxy: daemon.proxy.get",
+        "tags": [
+          "daemon.proxy"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-examples": [
+          {
+            "description": "Read a saved custom daemon proxy configuration.",
+            "kind": "success",
+            "name": "custom-configured",
+            "params": {},
+            "result": {
+              "endpoint": "http://proxy.example.test:8080",
+              "mode": "custom",
+              "noProxy": [
+                ".example.test"
+              ],
+              "revision": 3,
+              "source": "custom"
+            }
+          },
+          {
+            "description": "Read auto mode resolving through an environment proxy without exposing its address.",
+            "kind": "success",
+            "name": "auto-environment",
+            "params": {},
+            "result": {
+              "mode": "auto",
+              "noProxy": [],
+              "revision": 1,
+              "source": "environment"
+            }
+          },
+          {
+            "description": "No saved daemon proxy file defaults to revision 0 in auto mode.",
+            "kind": "unconfigured",
+            "name": "default-unconfigured",
+            "params": {},
+            "reason": "Absence of daemon-proxy.json defaults to revision 0 in auto mode with direct resolution.",
+            "result": {
+              "mode": "auto",
+              "noProxy": [],
+              "revision": 0,
+              "source": "direct"
+            }
+          },
+          {
+            "description": "Reject unexpected parameters on daemon.proxy.get.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "daemon.proxy.get params do not match the declared schema at <root>"
+            },
+            "kind": "invalid-params",
+            "name": "unexpected-param",
+            "params": {
+              "extra": true
+            }
+          },
+          {
+            "description": "Reject callers other than an admitted local operator.",
+            "error": {
+              "code": "CALLER_NOT_AUTHORIZED",
+              "message": "Daemon proxy methods require an admitted local operator."
+            },
+            "kind": "domain-error",
+            "name": "denied",
+            "params": {}
+          },
+          {
+            "description": "Report an unreadable or unsafe daemon proxy store.",
+            "error": {
+              "code": "SERVICE_UNAVAILABLE",
+              "message": "Daemon proxy settings are unavailable."
+            },
+            "kind": "domain-error",
+            "name": "unavailable",
+            "params": {}
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
+    "/daemon/request/daemon.proxy.set": {
+      "post": {
+        "operationId": "daemon.proxy.set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "denied": {
+                  "description": "Reject callers other than an admitted local operator.",
+                  "summary": "denied",
+                  "value": {
+                    "expectedRevision": 0,
+                    "mode": "off",
+                    "noProxy": []
+                  }
+                },
+                "outcome-unknown": {
+                  "description": "Report an uncertain atomic commit that requires a fresh read.",
+                  "summary": "outcome-unknown",
+                  "value": {
+                    "expectedRevision": 0,
+                    "mode": "off",
+                    "noProxy": []
+                  }
+                },
+                "reset-auto": {
+                  "description": "Reset to auto mode with an empty exclusion list at a new revision.",
+                  "summary": "reset-auto",
+                  "value": {
+                    "expectedRevision": 1,
+                    "mode": "auto",
+                    "noProxy": []
+                  }
+                },
+                "revision-conflict": {
+                  "description": "Reject a write with a stale expectedRevision and return currentRevision only.",
+                  "summary": "revision-conflict",
+                  "value": {
+                    "expectedRevision": 0,
+                    "mode": "off",
+                    "noProxy": []
+                  }
+                },
+                "set-custom": {
+                  "description": "Save a custom HTTP proxy with an exclusion suffix.",
+                  "summary": "set-custom",
+                  "value": {
+                    "endpoint": "http://proxy.example.test:8080",
+                    "expectedRevision": 0,
+                    "mode": "custom",
+                    "noProxy": [
+                      ".example.test"
+                    ]
+                  }
+                },
+                "unavailable": {
+                  "description": "Report an unreadable or unsafe daemon proxy store.",
+                  "summary": "unavailable",
+                  "value": {
+                    "expectedRevision": 0,
+                    "mode": "off",
+                    "noProxy": []
+                  }
+                },
+                "unsupported-endpoint-scheme": {
+                  "description": "Reject a custom endpoint with an unsupported proxy scheme.",
+                  "summary": "unsupported-endpoint-scheme",
+                  "value": {
+                    "endpoint": "socks5://proxy.example.test:1080",
+                    "expectedRevision": 0,
+                    "mode": "custom",
+                    "noProxy": []
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "endpoint": "http://proxy.example.test:8080",
+                    "expectedRevision": 0,
+                    "mode": "custom",
+                    "noProxy": [
+                      ".example.test"
+                    ]
+                  },
+                  {
+                    "expectedRevision": 1,
+                    "mode": "auto",
+                    "noProxy": []
+                  },
+                  {
+                    "endpoint": "socks5://proxy.example.test:1080",
+                    "expectedRevision": 0,
+                    "mode": "custom",
+                    "noProxy": []
+                  },
+                  {
+                    "expectedRevision": 0,
+                    "mode": "off",
+                    "noProxy": []
+                  },
+                  {
+                    "expectedRevision": 0,
+                    "mode": "off",
+                    "noProxy": []
+                  },
+                  {
+                    "expectedRevision": 0,
+                    "mode": "off",
+                    "noProxy": []
+                  },
+                  {
+                    "expectedRevision": 0,
+                    "mode": "off",
+                    "noProxy": []
+                  }
+                ],
+                "oneOf": [
+                  {
+                    "properties": {
+                      "mode": {
+                        "const": "custom"
+                      }
+                    },
+                    "required": [
+                      "endpoint"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "endpoint"
+                      ],
+                      "type": "object"
+                    },
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "auto",
+                          "off"
+                        ]
+                      }
+                    },
+                    "type": "object"
+                  }
+                ],
+                "properties": {
+                  "endpoint": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "expectedRevision": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "mode": {
+                    "enum": [
+                      "auto",
+                      "off",
+                      "custom"
+                    ],
+                    "type": "string"
+                  },
+                  "noProxy": {
+                    "items": {
+                      "maxLength": 255,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 128,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "expectedRevision",
+                  "mode",
+                  "noProxy"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "endpoint": "http://proxy.example.test:8080",
+                      "mode": "custom",
+                      "noProxy": [
+                        ".example.test"
+                      ],
+                      "revision": 1,
+                      "source": "custom"
+                    },
+                    {
+                      "mode": "auto",
+                      "noProxy": [],
+                      "revision": 2,
+                      "source": "direct"
+                    }
+                  ],
+                  "oneOf": [
+                    {
+                      "properties": {
+                        "mode": {
+                          "const": "custom"
+                        },
+                        "source": {
+                          "const": "custom"
+                        }
+                      },
+                      "required": [
+                        "endpoint"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "endpoint"
+                        ],
+                        "type": "object"
+                      },
+                      "properties": {
+                        "mode": {
+                          "const": "off"
+                        },
+                        "source": {
+                          "const": "direct"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "endpoint"
+                        ],
+                        "type": "object"
+                      },
+                      "properties": {
+                        "mode": {
+                          "const": "auto"
+                        },
+                        "source": {
+                          "enum": [
+                            "environment",
+                            "system",
+                            "direct",
+                            "unavailable"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ],
+                  "properties": {
+                    "endpoint": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "mode": {
+                      "enum": [
+                        "auto",
+                        "off",
+                        "custom"
+                      ],
+                      "type": "string"
+                    },
+                    "noProxy": {
+                      "items": {
+                        "maxLength": 255,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "maxItems": 128,
+                      "type": "array"
+                    },
+                    "revision": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "source": {
+                      "enum": [
+                        "environment",
+                        "system",
+                        "custom",
+                        "direct",
+                        "unavailable"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "revision",
+                    "mode",
+                    "source",
+                    "noProxy"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "daemon.proxy.set result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PROXY_REVISION_CONFLICT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "currentRevision": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "currentRevision"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.proxy: daemon.proxy.set",
+        "tags": [
+          "daemon.proxy"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "A successful replacement always returns the committed daemon proxy state."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "Save a custom HTTP proxy with an exclusion suffix.",
+            "kind": "success",
+            "name": "set-custom",
+            "params": {
+              "endpoint": "http://proxy.example.test:8080",
+              "expectedRevision": 0,
+              "mode": "custom",
+              "noProxy": [
+                ".example.test"
+              ]
+            },
+            "result": {
+              "endpoint": "http://proxy.example.test:8080",
+              "mode": "custom",
+              "noProxy": [
+                ".example.test"
+              ],
+              "revision": 1,
+              "source": "custom"
+            }
+          },
+          {
+            "description": "Reset to auto mode with an empty exclusion list at a new revision.",
+            "kind": "success",
+            "name": "reset-auto",
+            "params": {
+              "expectedRevision": 1,
+              "mode": "auto",
+              "noProxy": []
+            },
+            "result": {
+              "mode": "auto",
+              "noProxy": [],
+              "revision": 2,
+              "source": "direct"
+            }
+          },
+          {
+            "description": "Reject an endpoint outside custom mode.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "daemon.proxy.set params do not match the declared schema at <root>"
+            },
+            "kind": "invalid-params",
+            "name": "endpoint-in-off-mode",
+            "params": {
+              "endpoint": "http://proxy.example.test:8080",
+              "expectedRevision": 0,
+              "mode": "off",
+              "noProxy": []
+            }
+          },
+          {
+            "description": "Reject a custom endpoint with an unsupported proxy scheme.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "Invalid daemon proxy settings."
+            },
+            "kind": "semantic-param-error",
+            "name": "unsupported-endpoint-scheme",
+            "params": {
+              "endpoint": "socks5://proxy.example.test:1080",
+              "expectedRevision": 0,
+              "mode": "custom",
+              "noProxy": []
+            }
+          },
+          {
+            "description": "Reject a write with a stale expectedRevision and return currentRevision only.",
+            "error": {
+              "code": "PROXY_REVISION_CONFLICT",
+              "data": {
+                "currentRevision": 2
+              },
+              "message": "Daemon proxy settings changed. Reload and try again."
+            },
+            "kind": "domain-error",
+            "name": "revision-conflict",
+            "params": {
+              "expectedRevision": 0,
+              "mode": "off",
+              "noProxy": []
+            }
+          },
+          {
+            "description": "Reject callers other than an admitted local operator.",
+            "error": {
+              "code": "CALLER_NOT_AUTHORIZED",
+              "message": "Daemon proxy methods require an admitted local operator."
+            },
+            "kind": "domain-error",
+            "name": "denied",
+            "params": {
+              "expectedRevision": 0,
+              "mode": "off",
+              "noProxy": []
+            }
+          },
+          {
+            "description": "Report an unreadable or unsafe daemon proxy store.",
+            "error": {
+              "code": "SERVICE_UNAVAILABLE",
+              "message": "Daemon proxy settings are unavailable."
+            },
+            "kind": "domain-error",
+            "name": "unavailable",
+            "params": {
+              "expectedRevision": 0,
+              "mode": "off",
+              "noProxy": []
+            }
+          },
+          {
+            "description": "Report an uncertain atomic commit that requires a fresh read.",
+            "error": {
+              "code": "SUBMIT_OUTCOME_UNKNOWN",
+              "message": "The daemon could not confirm the change. Reload settings before retrying."
+            },
+            "kind": "domain-error",
+            "name": "outcome-unknown",
+            "params": {
+              "expectedRevision": 0,
+              "mode": "off",
+              "noProxy": []
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
     "/daemon/request/daemon.restart": {
       "post": {
         "operationId": "daemon.restart",
@@ -135361,6 +136307,609 @@
         "type": "object"
       },
       "retry": "safe"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "Only an admitted local operator may read daemon proxy settings."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "Request parameters do not match the declared schema."
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "Daemon proxy settings are unavailable."
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": "Daemon proxy operation failed."
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "daemon-proxy-read"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "daemon.proxy.get",
+      "owner": "daemon.proxy",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "properties": {
+              "mode": {
+                "const": "custom"
+              },
+              "source": {
+                "const": "custom"
+              }
+            },
+            "required": [
+              "endpoint"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "endpoint"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "mode": {
+                "const": "off"
+              },
+              "source": {
+                "const": "direct"
+              }
+            },
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "endpoint"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "mode": {
+                "const": "auto"
+              },
+              "source": {
+                "enum": [
+                  "environment",
+                  "system",
+                  "direct",
+                  "unavailable"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "endpoint": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "auto",
+              "off",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "noProxy": {
+            "items": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 128,
+            "type": "array"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "environment",
+              "system",
+              "custom",
+              "direct",
+              "unavailable"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "mode",
+          "source",
+          "noProxy"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-examples": [
+        {
+          "description": "Read a saved custom daemon proxy configuration.",
+          "kind": "success",
+          "name": "custom-configured",
+          "params": {},
+          "result": {
+            "endpoint": "http://proxy.example.test:8080",
+            "mode": "custom",
+            "noProxy": [
+              ".example.test"
+            ],
+            "revision": 3,
+            "source": "custom"
+          }
+        },
+        {
+          "description": "Read auto mode resolving through an environment proxy without exposing its address.",
+          "kind": "success",
+          "name": "auto-environment",
+          "params": {},
+          "result": {
+            "mode": "auto",
+            "noProxy": [],
+            "revision": 1,
+            "source": "environment"
+          }
+        },
+        {
+          "description": "No saved daemon proxy file defaults to revision 0 in auto mode.",
+          "kind": "unconfigured",
+          "name": "default-unconfigured",
+          "params": {},
+          "reason": "Absence of daemon-proxy.json defaults to revision 0 in auto mode with direct resolution.",
+          "result": {
+            "mode": "auto",
+            "noProxy": [],
+            "revision": 0,
+            "source": "direct"
+          }
+        },
+        {
+          "description": "Reject unexpected parameters on daemon.proxy.get.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "daemon.proxy.get params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-param",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Reject callers other than an admitted local operator.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Daemon proxy methods require an admitted local operator."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {}
+        },
+        {
+          "description": "Report an unreadable or unsafe daemon proxy store.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Daemon proxy settings are unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "Only an admitted local operator may change daemon proxy settings."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "Daemon proxy settings are invalid."
+        },
+        {
+          "code": "PROXY_REVISION_CONFLICT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "currentRevision": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "currentRevision"
+            ],
+            "type": "object"
+          },
+          "description": "Daemon proxy settings changed since the expected revision."
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "Daemon proxy settings are unavailable."
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": null,
+          "description": "The daemon could not confirm the change. Reload settings before retrying."
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": "Daemon proxy operation failed."
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "daemon-proxy-revision"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "daemon.proxy.set",
+      "owner": "daemon.proxy",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "properties": {
+              "mode": {
+                "const": "custom"
+              }
+            },
+            "required": [
+              "endpoint"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "endpoint"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "mode": {
+                "enum": [
+                  "auto",
+                  "off"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "endpoint": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "expectedRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "auto",
+              "off",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "noProxy": {
+            "items": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 128,
+            "type": "array"
+          }
+        },
+        "required": [
+          "expectedRevision",
+          "mode",
+          "noProxy"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "properties": {
+              "mode": {
+                "const": "custom"
+              },
+              "source": {
+                "const": "custom"
+              }
+            },
+            "required": [
+              "endpoint"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "endpoint"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "mode": {
+                "const": "off"
+              },
+              "source": {
+                "const": "direct"
+              }
+            },
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "endpoint"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "mode": {
+                "const": "auto"
+              },
+              "source": {
+                "enum": [
+                  "environment",
+                  "system",
+                  "direct",
+                  "unavailable"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "endpoint": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "auto",
+              "off",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "noProxy": {
+            "items": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 128,
+            "type": "array"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "environment",
+              "system",
+              "custom",
+              "direct",
+              "unavailable"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "mode",
+          "source",
+          "noProxy"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "A successful replacement always returns the committed daemon proxy state."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "Save a custom HTTP proxy with an exclusion suffix.",
+          "kind": "success",
+          "name": "set-custom",
+          "params": {
+            "endpoint": "http://proxy.example.test:8080",
+            "expectedRevision": 0,
+            "mode": "custom",
+            "noProxy": [
+              ".example.test"
+            ]
+          },
+          "result": {
+            "endpoint": "http://proxy.example.test:8080",
+            "mode": "custom",
+            "noProxy": [
+              ".example.test"
+            ],
+            "revision": 1,
+            "source": "custom"
+          }
+        },
+        {
+          "description": "Reset to auto mode with an empty exclusion list at a new revision.",
+          "kind": "success",
+          "name": "reset-auto",
+          "params": {
+            "expectedRevision": 1,
+            "mode": "auto",
+            "noProxy": []
+          },
+          "result": {
+            "mode": "auto",
+            "noProxy": [],
+            "revision": 2,
+            "source": "direct"
+          }
+        },
+        {
+          "description": "Reject an endpoint outside custom mode.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "daemon.proxy.set params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "endpoint-in-off-mode",
+          "params": {
+            "endpoint": "http://proxy.example.test:8080",
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Reject a custom endpoint with an unsupported proxy scheme.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Invalid daemon proxy settings."
+          },
+          "kind": "semantic-param-error",
+          "name": "unsupported-endpoint-scheme",
+          "params": {
+            "endpoint": "socks5://proxy.example.test:1080",
+            "expectedRevision": 0,
+            "mode": "custom",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Reject a write with a stale expectedRevision and return currentRevision only.",
+          "error": {
+            "code": "PROXY_REVISION_CONFLICT",
+            "data": {
+              "currentRevision": 2
+            },
+            "message": "Daemon proxy settings changed. Reload and try again."
+          },
+          "kind": "domain-error",
+          "name": "revision-conflict",
+          "params": {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Reject callers other than an admitted local operator.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Daemon proxy methods require an admitted local operator."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Report an unreadable or unsafe daemon proxy store.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Daemon proxy settings are unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Report an uncertain atomic commit that requires a fresh read.",
+          "error": {
+            "code": "SUBMIT_OUTCOME_UNKNOWN",
+            "message": "The daemon could not confirm the change. Reload settings before retrying."
+          },
+          "kind": "domain-error",
+          "name": "outcome-unknown",
+          "params": {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        }
+      ]
     },
     {
       "audience": [
