@@ -62,13 +62,23 @@
 # - Entitlements: none. Decision 2026-11-19: start with none and add one only
 #   for a measured failure, each with its reason here. Explicit smoke stages
 #   remain responsible for measuring signed-app launch behavior.
-# - Bootstrap manifest: the staged handoff carries bootstrap-manifest.json
-#   beside the app; only the canonical direct-candidate app may fall back to
-#   the repository's dist/shell-macos-work copy. It must contain exactly
-#   sourceCommit (nonempty), track stable and installerSha256 equal to the real
-#   root install.sh. Its
-#   original bytes are retained through signing and emitted unchanged with
-#   SHA256SUMS and BUILD-INFO.txt; signing never regenerates this metadata.
+# - Bootstrap manifest and offline seed (KP-433, macOS arm64 only): the staged
+#   handoff carries bootstrap-manifest.json beside the app (only the canonical
+#   direct-candidate app may fall back to dist/shell-macos-work). It must
+#   contain exactly sourceCommit (nonempty), track stable, installerSha256
+#   equal to the real root install.sh, seedSha256 equal to the SHA-256 of
+#   Contents/Resources/offline-seed/SHA256SUMS and target aarch64-apple-darwin.
+#   Preflight checks the offline-seed tree (regular files and directories only,
+#   arm64 Mach-Os, macOS arm64/universal2/any wheel tags, no unexpanded .whl
+#   files, no legacy runtime) and verifies its inventory through the repository
+#   packaging/clients/offline_seed/inventory.py module without importing or
+#   executing bundled payload code. After nested Mach-O signing (sign-inner)
+#   and before signing the outer app (sign-app), seal-seed re-seals
+#   offline-seed via the repository inventory module, checks inputs.json stayed
+#   unchanged, and updates only seedSha256 in the emitted bootstrap-manifest.json;
+#   final inventory integrity is re-verified after outer signing, after
+#   Gatekeeper, inside the read-only mounted DMG and in --verify-only /
+#   --extract-to (signing/seed.py).
 # - Before any notarization request: `codesign --verify --deep --strict` of
 #   the app, an audit of every signed Mach-O and the app with `codesign -dvv`
 #   (a Developer ID Application authority, the app's Team ID, the `runtime`
@@ -191,7 +201,9 @@ HERE = Path(__file__).resolve().parent
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 TOOL_PATH_ENV = "MOBE_SIGN_BUNDLE_TOOL_PATH"
 MANIFEST_NAME = "bootstrap-manifest.json"
-BOOTSTRAP_FIELDS = {"sourceCommit", "track", "installerSha256"}
+TARGET = "aarch64-apple-darwin"
+BOOTSTRAP_FIELDS = {"sourceCommit", "track", "installerSha256", "seedSha256", "target"}
+SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 INSTALLER = HERE.parent.parent / "install.sh"
 UNFINISHED_MARKER = "UNFINISHED.txt"
 UNFINISHED_NOTE = "NOT a release: the run that signed this has not finished; only an --out without NOT-SIGNED.txt or NOT-BUILT.txt counts\n"
@@ -231,6 +243,7 @@ archives_module = _load("signing/archives")
 modes = _load("signing/modes")
 failure = _load("signing/failure")
 notary = _load("signing/notary")
+seed_module = _load("signing/seed")
 is_macho_header = archives_module.is_macho_header
 archive_kind = archives_module.archive_kind
 scan_archives = archives_module.scan_archives
@@ -394,29 +407,12 @@ def bootstrap_manifest_path(app: Path) -> Path:
 
 
 def read_bootstrap_manifest(path: Path) -> tuple[bytes, dict[str, Any]]:
-    """Read and validate the exact staged bootstrap metadata and repository installer pin."""
+    """Read and validate the exact bootstrap metadata, target, seed digest format and installer pin."""
 
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"missing regular bootstrap manifest: {path}")
-    try:
-        raw = path.read_bytes()
-    except OSError as error:
-        raise ValueError(f"unreadable bootstrap manifest: {error}") from error
-    try:
-        source = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ValueError(f"invalid bootstrap manifest JSON: {error}") from error
-    if not isinstance(source, dict) or set(source) != BOOTSTRAP_FIELDS:
-        raise ValueError(f"bootstrap manifest must contain exactly {sorted(BOOTSTRAP_FIELDS)}")
-    if not isinstance(source["sourceCommit"], str) or not source["sourceCommit"].strip():
-        raise ValueError("bootstrap manifest sourceCommit must be a nonempty string")
-    if source["track"] != "stable":
-        raise ValueError("bootstrap manifest track must be stable")
-    if INSTALLER.is_symlink() or not INSTALLER.is_file():
-        raise ValueError(f"repository installer is missing or not a regular file: {INSTALLER}")
-    if source["installerSha256"] != _sha256(INSTALLER):
-        raise ValueError("bootstrap manifest installerSha256 does not match the repository install.sh")
-    return raw, source
+    return seed_module.read_bootstrap_manifest(path, INSTALLER)
+
+
+format_bootstrap_manifest = seed_module.format_bootstrap_manifest
 
 
 def developer_id_identities(tools: Tools) -> set[str]:
@@ -520,8 +516,16 @@ def detach(tools: Tools, mount: Path) -> None:
         tools.must("hdiutil", "detach", "-force", str(mount), timeout=DETACH_TIMEOUT)
 
 
-def verify_mounted(tools: Tools, dmg: Path, mount: Path, name: str) -> dict[str, Any]:
-    """Attach the final dmg read-only and check the app a user gets from it."""
+def verify_mounted(
+    tools: Tools,
+    dmg: Path,
+    mount: Path,
+    name: str,
+    *,
+    source_commit: str | None = None,
+    seed_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Attach the final dmg read-only and check the app and its offline-seed inventory."""
 
     mount.mkdir()
     tools.must("hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", str(mount), str(dmg), timeout=DEFAULT_TIMEOUT)
@@ -529,7 +533,14 @@ def verify_mounted(tools: Tools, dmg: Path, mount: Path, name: str) -> dict[str,
         app = mount / name
         tools.must("codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app))
         tools.must("xcrun", "stapler", "validate", str(app))
-        result = {"gatekeeper": gatekeeper(tools, "--assess", "--type", "execute", "-vv", str(app))}
+        verdict = gatekeeper(tools, "--assess", "--type", "execute", "-vv", str(app))
+        result: dict[str, Any] = {"gatekeeper": verdict}
+        if source_commit is not None and seed_sha256 is not None:
+            try:
+                seed_module.verify_seed(app, source_commit, seed_sha256)
+            except ValueError as error:
+                raise SignError(str(error)) from error
+            result["seedSha256"] = seed_sha256
     except BaseException:
         with contextlib.suppress(SignError):
             detach(tools, mount)
@@ -560,8 +571,12 @@ class Run:
         self.team = ""
         self.bootstrap = b""
         self.bootstrap_source: dict[str, Any] = {}
+        self.staged_seed_sha256 = ""
+        self.staged_inputs_sha256 = ""
+        self.final_seed_sha256 = ""
+        self.seed_wheel = ""
         self.created = False
-        self.evidence: dict[str, Any] = {"tool": "sign_bundle", "verdict": None, "steps": [], "problems": [], "notary": [], "archives": None, "manifest": None, "machoSigned": 0, "entitlements": [], "tools": "overridden" if self.tools.overridden else "system"}
+        self.evidence: dict[str, Any] = {"tool": "sign_bundle", "verdict": None, "steps": [], "problems": [], "notary": [], "archives": None, "manifest": None, "seed": None, "machoSigned": 0, "entitlements": [], "tools": "overridden" if self.tools.overridden else "system"}
 
     def step(self, name: str, action: Any) -> Any:
         """Run ``action`` as a named step with its duration in the evidence, saved after it."""
@@ -629,7 +644,35 @@ class Run:
             self.bootstrap, self.bootstrap_source = read_bootstrap_manifest(bootstrap_manifest_path(self.app))
         except ValueError as error:
             raise Refused(str(error)) from error
-        self.evidence["manifest"] = {"name": MANIFEST_NAME, "sha256": hashlib.sha256(self.bootstrap).hexdigest(), "sourceCommit": self.bootstrap_source["sourceCommit"], "track": "stable"}
+        try:
+            staged_seed = seed_module.verify_seed(
+                self.app,
+                self.bootstrap_source["sourceCommit"],
+                self.bootstrap_source["seedSha256"],
+            )
+        except ValueError as error:
+            raise Refused(str(error)) from error
+        self.staged_seed_sha256 = staged_seed["seedSha256"]
+        self.staged_inputs_sha256 = staged_seed["inputsSha256"]
+        self.seed_wheel = staged_seed["wheel"]
+        self.evidence["manifest"] = {
+            "name": MANIFEST_NAME,
+            "sha256": hashlib.sha256(self.bootstrap).hexdigest(),
+            "stagedSha256": hashlib.sha256(self.bootstrap).hexdigest(),
+            "sourceCommit": self.bootstrap_source["sourceCommit"],
+            "track": "stable",
+            "target": self.bootstrap_source["target"],
+            "seedSha256": self.staged_seed_sha256,
+            "stagedSeedSha256": self.staged_seed_sha256,
+        }
+        self.evidence["seed"] = {
+            "stagedSeedSha256": self.staged_seed_sha256,
+            "finalSeedSha256": None,
+            "inputsSha256": self.staged_inputs_sha256,
+            "target": TARGET,
+            "wheel": self.seed_wheel,
+            "signedMachos": 0,
+        }
         info = plistlib.loads((self.app / "Contents" / "Info.plist").read_bytes())
         self.version = str(info.get("CFBundleShortVersionString", ""))
         if not VERSION_PATTERN.match(self.version):
@@ -662,13 +705,36 @@ class Run:
             for path in order:
                 sign(tools, self.identity, path)
             self.evidence["machoSigned"] = len(order)
+            seed_prefix = f"Contents/Resources/{seed_module.SEED_DIR_NAME}/"
+            self.evidence["seed"]["signedMachos"] = sum(
+                1 for path in order if path.relative_to(app).as_posix().startswith(seed_prefix)
+            )
             say(f"signed {len(order)} inner items")
             return order
+
+        def seal_seed_step() -> None:
+            try:
+                sealed = seed_module.seal_seed(
+                    app,
+                    self.bootstrap_source["sourceCommit"],
+                    expected_inputs_sha256=self.staged_inputs_sha256,
+                )
+            except (OSError, ValueError) as error:
+                raise SignError(str(error)) from error
+            self.final_seed_sha256 = sealed["finalSeedSha256"]
+            self.bootstrap_source = {**self.bootstrap_source, "seedSha256": self.final_seed_sha256}
+            self.bootstrap = format_bootstrap_manifest(self.bootstrap_source)
+            self.evidence["seed"]["finalSeedSha256"] = self.final_seed_sha256
+            self.evidence["manifest"].update(
+                {"sha256": hashlib.sha256(self.bootstrap).hexdigest(), "seedSha256": self.final_seed_sha256}
+            )
+            say(f"re-sealed offline-seed: {self.final_seed_sha256}")
 
         self.step("copy", copy)
         self.step("archives", archives)
         self.step("test-signature", lambda: modes.probe_signature(self, sys.modules[__name__]))
         order = self.step("sign-inner", inner)
+        self.step("seal-seed", seal_seed_step)
         self.step("sign-app", lambda: sign(tools, self.identity, app))
 
         def verify() -> None:
@@ -677,6 +743,10 @@ class Run:
             for path in order:
                 audit(tools, path, path.relative_to(app).as_posix(), team=self.team, runtime=True)
             check_leaf(tools, app, self.identity, work)
+            try:
+                seed_module.verify_seed(app, self.bootstrap_source["sourceCommit"], self.final_seed_sha256)
+            except ValueError as error:
+                raise SignError(str(error)) from error
 
         self.step("verify-signatures", verify)
 
@@ -717,18 +787,36 @@ class Run:
                 "dmg": gatekeeper(tools, "--assess", "--type", "open", "--context", "context:primary-signature", "-vv", str(dmg)),
             }
             tools.must("codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app))
+            try:
+                seed_module.verify_seed(app, self.bootstrap_source["sourceCommit"], self.final_seed_sha256)
+            except ValueError as error:
+                raise SignError(str(error)) from error
 
         self.step("gatekeeper", assess)
-        self.evidence["dmgApp"] = self.step("verify-dmg-app", lambda: verify_mounted(tools, dmg, work / "mnt", app.name))
+        self.evidence["dmgApp"] = self.step(
+            "verify-dmg-app",
+            lambda: verify_mounted(
+                tools,
+                dmg,
+                work / "mnt",
+                app.name,
+                source_commit=self.bootstrap_source["sourceCommit"],
+                seed_sha256=self.final_seed_sha256,
+            ),
+        )
         self.step("collect", lambda: self.collect(work, dmg))
 
     def collect(self, work: Path, dmg: Path) -> None:
-        """Write the unchanged bootstrap manifest, SHA256SUMS and BUILD-INFO.txt, then move into place."""
+        """Write the updated bootstrap manifest, SHA256SUMS and BUILD-INFO.txt, then move into place."""
 
         shutil.rmtree(work)
         manifest = self.unfinished / MANIFEST_NAME
         manifest.write_bytes(self.bootstrap)
         manifest.chmod(0o644)
+        try:
+            read_bootstrap_manifest(manifest)
+        except ValueError as error:
+            raise SignError(str(error)) from error
         sums = "".join(f"{_sha256(path)}  {path.name}\n" for path in (dmg, manifest))
         (self.unfinished / "SHA256SUMS").write_text(sums, encoding="utf-8")
         source = self.bootstrap_source
@@ -744,9 +832,12 @@ class Run:
             f"inner items signed: {self.evidence['machoSigned']}\n"
             f"version: {self.version}\n"
             f"source commit: {source['sourceCommit']}\n"
+            f"target: {source['target']}\n"
             "bootstrap track: stable\n"
             f"installer sha256: {source['installerSha256']}\n"
-            "bootstrap manifest: unchanged staged bytes\n"
+            f"staged seed sha256: {self.staged_seed_sha256}\n"
+            f"seed sha256: {source['seedSha256']}\n"
+            "bootstrap manifest: updated seedSha256 after nested signing\n"
             "notary submissions:\n" + notary
             + "stapled: app, dmg\n"
             f"gatekeeper app: {' '.join(gate['app'])}\n"
