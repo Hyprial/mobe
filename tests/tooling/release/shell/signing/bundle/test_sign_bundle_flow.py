@@ -103,11 +103,15 @@ def test_signing_is_inside_out_hardened_timestamped_never_deep_and_without_entit
     assert any("--deep" in argv and "--strict" in argv for argv in verifies)
 
 
-def test_the_bootstrap_manifest_is_copied_unchanged_and_no_runtime_is_introduced(bench: Bench) -> None:
-    before = bench.bootstrap.read_bytes()
+def test_the_bootstrap_manifest_preserves_staged_fields_updates_seed_sha_and_introduces_no_runtime(bench: Bench) -> None:
+    before = json.loads(bench.bootstrap.read_text(encoding="utf-8"))
     assert _run(bench) == 0
-    final = (bench.out / "bootstrap-manifest.json").read_bytes()
-    assert final == before
+    final = json.loads((bench.out / "bootstrap-manifest.json").read_text(encoding="utf-8"))
+    signed_seed_sha = hashlib.sha256(
+        (bench.out / "app" / "mobe.app" / "Contents" / "Resources" / "offline-seed" / "SHA256SUMS").read_bytes()
+    ).hexdigest()
+    assert final == {**before, "seedSha256": signed_seed_sha}
+    assert final["seedSha256"] != before["seedSha256"]
     assert not (bench.out / "app" / "mobe.app" / "Contents" / "Resources" / "runtime").exists()
     assert (bench.out / "app" / "mobe.app" / "Contents" / "Resources" / "licenses" / "NOTICE.txt").read_bytes() == b"offline shell notices\n"
 
@@ -127,7 +131,14 @@ def test_direct_candidate_reads_the_canonical_work_bootstrap(bench: Bench, monke
 
     assert _run(bench) == 0, bench.evidence_json()
     assert not (app.parent / "bootstrap-manifest.json").exists()
-    assert (bench.out / "bootstrap-manifest.json").read_bytes() == canonical.read_bytes()
+    expected_before = json.loads(canonical.read_text(encoding="utf-8"))
+    signed_seed_sha = hashlib.sha256(
+        (bench.out / "app" / "mobe.app" / "Contents" / "Resources" / "offline-seed" / "SHA256SUMS").read_bytes()
+    ).hexdigest()
+    assert json.loads((bench.out / "bootstrap-manifest.json").read_text(encoding="utf-8")) == {
+        **expected_before,
+        "seedSha256": signed_seed_sha,
+    }
 
 
 def test_staged_app_missing_beside_bootstrap_is_refused(bench: Bench) -> None:

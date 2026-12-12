@@ -53,6 +53,8 @@ def _write_bootstrap(out_dir: Path) -> Path:
                 "sourceCommit": SOURCE_COMMIT,
                 "track": "stable",
                 "installerSha256": INSTALL_SHA256,
+                "target": "aarch64-apple-darwin",
+                "seedSha256": "a" * 64,
             },
             indent=2,
         )
@@ -115,6 +117,8 @@ def test_candidate_emits_bootstrap_instead_of_runtime_and_only_the_dmg(tmp_path:
     assert record["bytes"] == bootstrap.stat().st_size
     assert record["sha256"] == _sha256(bootstrap)
     assert record["track"] == "stable"
+    assert record["seedSha256"] == "a" * 64
+    assert record["target"] == "aarch64-apple-darwin"
     assert INSTALL_SHA256 in json.dumps(record, sort_keys=True)
     assert manifest["track"] == "internal"
     assert manifest["signing"] == {
@@ -142,7 +146,7 @@ def test_legacy_runtime_manifest_does_not_replace_required_bootstrap(tmp_path: P
     assert "bootstrap-manifest.json" in str(raised.value)
 
 
-@pytest.mark.parametrize("field,value", [("track", "internal"), ("installerSha256", "0" * 64)])
+@pytest.mark.parametrize("field,value", [("track", "internal"), ("installerSha256", "0" * 64), ("target", "x86_64-apple-darwin"), ("seedSha256", "x" * 64)])
 def test_bootstrap_must_pin_stable_track_and_actual_installer_bytes(
     tmp_path: Path, field: str, value: str
 ) -> None:

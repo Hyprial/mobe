@@ -5,6 +5,8 @@
 //! The advisory lock serializes shell invocations sharing a receipt.
 
 use super::receipt::{resolve_install, ResolveError};
+#[cfg(target_os = "macos")]
+use super::{codesign_invocation, resolve_offline_seed};
 use super::{init_service_ready, installer_invocation, BootstrapRepair};
 use crate::child::{spawn_captured, CaptureEvent, ChildProcess, StopBudget};
 use crate::command::{LaunchCommand, INSTALLED_PREFIX};
@@ -24,6 +26,8 @@ use std::time::{Duration, Instant};
 
 const OUTPUT_LIMIT: usize = 64 * 1024;
 const LOG_LIMIT: usize = 64 * 1024;
+#[cfg(target_os = "macos")]
+const CODESIGN_TIMEOUT: Duration = Duration::from_secs(60);
 static LOG_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug)]
@@ -192,6 +196,7 @@ pub struct BootstrapConfig {
     pub explicit_home: bool,
     pub log_dir: PathBuf,
     pub launcher_override: Option<OsString>,
+    pub resource_dir: Option<PathBuf>,
     pub uv_tool_dir: Option<PathBuf>,
     pub xdg_data_home: Option<PathBuf>,
     pub user_home: Option<PathBuf>,
@@ -285,14 +290,55 @@ fn installed_command(interpreter: &Path) -> LaunchCommand {
     LaunchCommand::new(interpreter).with_prefix(INSTALLED_PREFIX)
 }
 
+#[cfg(target_os = "macos")]
 fn install(
     config: &BootstrapConfig,
     runner: &dyn ProcessRunner,
 ) -> Result<PathBuf, BootstrapError> {
-    let invocation = installer_invocation();
+    let seed = resolve_offline_seed(config.resource_dir.as_deref()).map_err(|code| {
+        record_failure(config, "install", code, None);
+        BootstrapError::RetryInstall
+    })?;
+    let (codesign_command, codesign_args) = codesign_invocation(&seed.app_bundle);
+    let codesign_request = ProcessRequest {
+        command: codesign_command,
+        args: codesign_args,
+        stdin: Vec::new(),
+        timeout: config.install_timeout.min(CODESIGN_TIMEOUT),
+        stop_budget: StopBudget::BOOTSTRAP,
+        output_limit: OUTPUT_LIMIT,
+    };
+    match runner.run(&codesign_request) {
+        Ok(output) if output.status == Some(0) => {}
+        Ok(output) => {
+            record_failure(config, "install", "SIGNATURE_INVALID", output.status);
+            return Err(BootstrapError::RetryInstall);
+        }
+        Err(error) => {
+            record_failure(config, "install", process_error_code(&error), None);
+            return Err(BootstrapError::RetryInstall);
+        }
+    }
+    let invocation = installer_invocation(&seed.seed_dir);
+    run_installer(config, runner, invocation)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn install(
+    config: &BootstrapConfig,
+    runner: &dyn ProcessRunner,
+) -> Result<PathBuf, BootstrapError> {
+    run_installer(config, runner, installer_invocation())
+}
+
+fn run_installer(
+    config: &BootstrapConfig,
+    runner: &dyn ProcessRunner,
+    invocation: super::InstallerInvocation,
+) -> Result<PathBuf, BootstrapError> {
     let request = ProcessRequest {
         command: with_home(config, invocation.command),
-        args: Vec::new(),
+        args: invocation.args,
         stdin: invocation.script.as_bytes().to_vec(),
         timeout: config.install_timeout,
         stop_budget: StopBudget::BOOTSTRAP,

@@ -2,19 +2,26 @@
 # Signed and staged collection for scripts/build/package-macos-shell.sh.
 #
 # Decision record (file header; no other comments by repository rule):
-# - Owner 2026-12-11: the macOS package is a thin native shell. Every staged,
-#   signed and collected manifest is bootstrap-manifest.json, pinned to the
-#   actual root install.sh bytes and the fixed stable first-install track.
+# - Owner 2026-12-11 / KP-433 (2026-12-12): the macOS arm64 package carries
+#   Contents/Resources/offline-seed/ alongside bootstrap-manifest.json
+#   (sourceCommit, track=stable, installerSha256, seedSha256,
+#   target=aarch64-apple-darwin). Staged and signed bootstrap manifests must
+#   agree on sourceCommit, track, installerSha256 and target and keep
+#   offline-seed/inputs.json identical; only seedSha256 may change after nested
+#   Mach-O signing and repository re-sealing.
 # - The three-stage formal flow keeps the keychain unlocked only for
 #   sign_preflight, sign and the explicitly unverified handoff. Post-lock
 #   verify_signed, both smokes and collect fail closed and collect no DMG or
 #   checksums after any failure.
-# - A signed collect accepts only the DMG, bootstrap manifest and SHA256SUMS
-#   whose hashes verify_signed recorded. BUILD-INFO.txt is assembled before
-#   append; any failure removes collected files and preserves NOT-SIGNED.txt.
+# - A signed collect accepts only the DMG, bootstrap manifest, SHA256SUMS and
+#   offline-seed SHA256SUMS digest whose hashes verify_signed recorded on both
+#   the signed output and the extracted DMG copy. BUILD-INFO.txt is assembled
+#   before append; any failure removes collected files and preserves
+#   NOT-SIGNED.txt.
 # - This file is sourced by package-macos-shell.sh and uses its path,
 #   bootstrap-validation and status functions. It is never run on its own.
 
+SIGNED_SEED_TARGET="aarch64-apple-darwin"
 SMOKE_SIGNED_STAGED_DIR=""
 SMOKE_SIGNED_SIGNED_DIR=""
 
@@ -57,16 +64,62 @@ matches_verified() {
     return 1
 }
 
+signed_is_sha256() {
+    case "$1" in
+        *[!0-9a-f]*|"") return 1 ;;
+    esac
+    [ "${#1}" -eq 64 ]
+}
+
+signed_verify_seed_and_manifest() {
+    local app_dir="$1" manifest="$2" expected_commit="${3:-}" seed_dir="" req="" seed_sha="" actual_seed_sha=""
+    [ ! -e "${app_dir}/Contents/Resources/runtime" ] || { echo "app contains legacy runtime: ${app_dir}"; return 1; }
+    seed_dir="${app_dir}/Contents/Resources/offline-seed"
+    [ -d "${seed_dir}" ] && [ ! -L "${seed_dir}" ] || { echo "missing regular offline-seed directory: ${seed_dir}"; return 1; }
+    [ -z "$(find "${seed_dir}" ! -type d ! -type f -print -quit)" ] || { echo "offline-seed contains non-regular or symlink entry: ${seed_dir}"; return 1; }
+    for req in python wheels; do
+        [ -d "${seed_dir}/${req}" ] && [ ! -L "${seed_dir}/${req}" ] || { echo "offline-seed missing directory ${req}: ${seed_dir}"; return 1; }
+    done
+    for req in uv python/bin/python3.12 inputs.json wheels.py inventory.py manifest.json SHA256SUMS; do
+        [ -f "${seed_dir}/${req}" ] && [ ! -L "${seed_dir}/${req}" ] || { echo "offline-seed missing regular file ${req}: ${seed_dir}"; return 1; }
+    done
+    verify_bootstrap_manifest "${manifest}" "${expected_commit}" || return 1
+    [ "$(bootstrap_value "${manifest}" target)" = "${SIGNED_SEED_TARGET}" ] || { echo "bootstrap manifest target must be ${SIGNED_SEED_TARGET}: ${manifest}"; return 1; }
+    seed_sha="$(bootstrap_value "${manifest}" seedSha256)"
+    signed_is_sha256 "${seed_sha}" || { echo "bootstrap manifest seedSha256 is invalid: ${manifest}"; return 1; }
+    actual_seed_sha="$(file_sha256 "${seed_dir}/SHA256SUMS")"
+    [ "${seed_sha}" = "${actual_seed_sha}" ] || { echo "bootstrap manifest seedSha256 does not match offline-seed/SHA256SUMS: ${manifest}"; return 1; }
+}
+
+signed_verify_staged_signed_binding() {
+    local staged_app="$1" staged_manifest="$2" signed_app="$3" signed_manifest="$4" field=""
+    for field in sourceCommit track installerSha256 target; do
+        if [ "$(bootstrap_value "${staged_manifest}" "${field}")" != "$(bootstrap_value "${signed_manifest}" "${field}")" ]; then
+            echo "signed bootstrap manifest ${field} diverges from staged bootstrap manifest"
+            return 1
+        fi
+    done
+    if [ "$(file_sha256 "${staged_app}/Contents/Resources/offline-seed/inputs.json")" != "$(file_sha256 "${signed_app}/Contents/Resources/offline-seed/inputs.json")" ]; then
+        echo "signed offline-seed/inputs.json diverges from staged offline-seed/inputs.json"
+        return 1
+    fi
+}
+
 collect_verified() {
-    local name="${1##*/}"
+    local name="${1##*/}" seed_sums="${SIGNED}/app/mobe.app/Contents/Resources/offline-seed/SHA256SUMS"
     cp "$1" "${OUT}/" || return 1
     cp "${SIGNED}/bootstrap-manifest.json" "${OUT}/" || return 1
-    verify_bootstrap_manifest "${OUT}/bootstrap-manifest.json" "${SOURCE_SHA}" || return 1
+    signed_verify_seed_and_manifest "${SIGNED}/app/mobe.app" "${OUT}/bootstrap-manifest.json" "${SOURCE_SHA}" || return 1
+    if [ -n "${SMOKE_SIGNED_STAGED_DIR}" ]; then
+        signed_verify_staged_signed_binding "${SMOKE_SIGNED_STAGED_DIR}/mobe.app" "${SMOKE_SIGNED_STAGED_DIR}/bootstrap-manifest.json" "${SIGNED}/app/mobe.app" "${OUT}/bootstrap-manifest.json" || return 1
+    fi
     (cd "${OUT}" && shasum -a 256 "${name}" bootstrap-manifest.json) > "${OUT}/SHA256SUMS" || return 1
     matches_verified verifiedSha256 "${name}" "${OUT}/${name}" || return 1
     matches_verified finalCopy dmgSha256 "${OUT}/${name}" || return 1
     matches_verified verifiedSha256 bootstrap-manifest.json "${OUT}/bootstrap-manifest.json" || return 1
     matches_verified verifiedSha256 SHA256SUMS "${OUT}/SHA256SUMS" || return 1
+    matches_verified verified seedSha256 "${seed_sums}" || return 1
+    matches_verified finalCopy seedSha256 "${seed_sums}" || return 1
 }
 
 write_not_signed() {
@@ -118,25 +171,29 @@ collect_build_only() {
         echo "missing built app under ${APP}"
         exit 1
     fi
-    verify_bootstrap_manifest "${BOOTSTRAP}" "$(current_source_commit)"
+    signed_verify_seed_and_manifest "${APP}" "${BOOTSTRAP}" "$(current_source_commit)"
     rm -rf "${OUT}/mobe.app"
     cp -RPp "${APP}" "${OUT}/mobe.app"
     cp "${BOOTSTRAP}" "${OUT}/bootstrap-manifest.json"
     cp "${WORK}/source-info.txt" "${OUT}/source-info.txt"
     cp "${WORK}/tool-versions.txt" "${OUT}/tool-versions.txt"
+    signed_verify_seed_and_manifest "${OUT}/mobe.app" "${OUT}/bootstrap-manifest.json" "$(current_source_commit)"
     commit="$(sed -n 's/^commit=//p' "${WORK}/source-info.txt")"
     {
         echo "mode=build-only"
         echo "source_sha=${commit}"
         echo "app=mobe.app"
+        echo "target=${SIGNED_SEED_TARGET}"
         echo "bootstrap_manifest_sha256=$(file_sha256 "${OUT}/bootstrap-manifest.json")"
+        echo "seed_sha256=$(file_sha256 "${OUT}/mobe.app/Contents/Resources/offline-seed/SHA256SUMS")"
+        echo "seed_inputs_sha256=$(file_sha256 "${OUT}/mobe.app/Contents/Resources/offline-seed/inputs.json")"
     } > "${OUT}/stage-manifest.txt"
     ls -l "${OUT}"
 }
 
 validate_sign_only_dir() {
     [ -n "${SIGN_ONLY_DIR}" ] || return 0
-    local manifest="" mode="" staged_sha="" app_name="" expected_bootstrap_sha="" req=""
+    local manifest="" mode="" staged_sha="" app_name="" target="" expected_bootstrap_sha="" expected_seed_sha="" expected_inputs_sha="" req=""
     SIGN_ONLY_DIR="$(absolute "${SIGN_ONLY_DIR}")"
     [ -d "${SIGN_ONLY_DIR}" ] || refuse "--from-staged directory does not exist: ${SIGN_ONLY_DIR}"
     [ ! -e "${SIGN_ONLY_DIR}/NOT-BUILT.txt" ] || refuse "--from-staged directory contains NOT-BUILT.txt: ${SIGN_ONLY_DIR}"
@@ -148,11 +205,17 @@ validate_sign_only_dir() {
     [ "${staged_sha}" = "${SOURCE_SHA}" ] || refuse "--from-staged source_sha ${staged_sha:-missing} does not match --source-sha ${SOURCE_SHA}"
     app_name="$(stage_manifest_value "${manifest}" app)"
     [ "${app_name}" = "mobe.app" ] || refuse "--from-staged manifest app entry must be mobe.app, got ${app_name:-missing}"
+    target="$(stage_manifest_value "${manifest}" target)"
+    [ "${target}" = "${SIGNED_SEED_TARGET}" ] || refuse "--from-staged manifest target must be ${SIGNED_SEED_TARGET}, got ${target:-missing}"
     [ -d "${SIGN_ONLY_DIR}/mobe.app" ] || refuse "--from-staged directory is missing mobe.app: ${SIGN_ONLY_DIR}"
     [ ! -e "${SIGN_ONLY_DIR}/mobe.app/Contents/Resources/runtime" ] || refuse "--from-staged mobe.app contains a runtime"
-    verify_bootstrap_manifest "${SIGN_ONLY_DIR}/bootstrap-manifest.json" "${SOURCE_SHA}" || refuse "--from-staged bootstrap manifest is invalid"
+    signed_verify_seed_and_manifest "${SIGN_ONLY_DIR}/mobe.app" "${SIGN_ONLY_DIR}/bootstrap-manifest.json" "${SOURCE_SHA}" || refuse "--from-staged bootstrap manifest or offline-seed is invalid"
     expected_bootstrap_sha="$(stage_manifest_value "${manifest}" bootstrap_manifest_sha256)"
     [ -n "${expected_bootstrap_sha}" ] && [ "${expected_bootstrap_sha}" = "$(file_sha256 "${SIGN_ONLY_DIR}/bootstrap-manifest.json")" ] || refuse "--from-staged bootstrap-manifest.json sha256 mismatch"
+    expected_seed_sha="$(stage_manifest_value "${manifest}" seed_sha256)"
+    [ -n "${expected_seed_sha}" ] && [ "${expected_seed_sha}" = "$(file_sha256 "${SIGN_ONLY_DIR}/mobe.app/Contents/Resources/offline-seed/SHA256SUMS")" ] || refuse "--from-staged offline-seed SHA256SUMS sha256 mismatch"
+    expected_inputs_sha="$(stage_manifest_value "${manifest}" seed_inputs_sha256)"
+    [ -n "${expected_inputs_sha}" ] && [ "${expected_inputs_sha}" = "$(file_sha256 "${SIGN_ONLY_DIR}/mobe.app/Contents/Resources/offline-seed/inputs.json")" ] || refuse "--from-staged offline-seed inputs.json sha256 mismatch"
     for req in source-info.txt tool-versions.txt verify-staged.json verify-bundle.json; do
         [ -f "${SIGN_ONLY_DIR}/${req}" ] || refuse "--from-staged directory is missing required build artifact ${req}"
     done
@@ -180,7 +243,9 @@ collect_signed_handoff() {
         elif [ ! -d "${SIGNED}/app/mobe.app" ] || [ ! -f "${SIGNED}/bootstrap-manifest.json" ] || [ ! -f "${SIGNED}/SHA256SUMS" ] || [ ! -f "${SIGNED}/BUILD-INFO.txt" ] || [ ! -f "${OUT}/sign-bundle.json" ] || [ ! -f "${OUT}/sign-preflight.json" ]; then
             echo "signed handoff is incomplete under ${SIGNED} or ${OUT}"
             dmg=""
-        elif ! verify_bootstrap_manifest "${SIGNED}/bootstrap-manifest.json" "${SOURCE_SHA}"; then
+        elif ! signed_verify_seed_and_manifest "${SIGNED}/app/mobe.app" "${SIGNED}/bootstrap-manifest.json" "${SOURCE_SHA}"; then
+            dmg=""
+        elif ! signed_verify_staged_signed_binding "${SIGN_ONLY_DIR}/mobe.app" "${SIGN_ONLY_DIR}/bootstrap-manifest.json" "${SIGNED}/app/mobe.app" "${SIGNED}/bootstrap-manifest.json"; then
             dmg=""
         fi
     fi
@@ -191,11 +256,16 @@ collect_signed_handoff() {
             echo "mode=signed-unverified-handoff"
             echo "verified=no"
             echo "source_sha=${SOURCE_SHA}"
+            echo "target=${SIGNED_SEED_TARGET}"
             echo "staged_dir=${SIGN_ONLY_DIR}"
             echo "signed_dir=${SIGNED}"
             echo "dmg=${dmg##*/}"
             echo "dmg_sha256=$(file_sha256 "${dmg}")"
             echo "bootstrap_manifest_sha256=$(file_sha256 "${SIGNED}/bootstrap-manifest.json")"
+            echo "staged_seed_sha256=$(file_sha256 "${SIGN_ONLY_DIR}/mobe.app/Contents/Resources/offline-seed/SHA256SUMS")"
+            echo "seed_sha256=$(file_sha256 "${SIGNED}/app/mobe.app/Contents/Resources/offline-seed/SHA256SUMS")"
+            echo "seed_inputs_sha256=$(file_sha256 "${SIGNED}/app/mobe.app/Contents/Resources/offline-seed/inputs.json")"
+            echo "sha256sums_sha256=$(file_sha256 "${SIGNED}/SHA256SUMS")"
             echo "build_info_sha256=$(file_sha256 "${SIGNED}/BUILD-INFO.txt")"
             echo "sign_bundle_sha256=$(file_sha256 "${OUT}/sign-bundle.json")"
         } > "${OUT}/signed-handoff.txt"
@@ -232,8 +302,9 @@ collect_signed_handoff() {
 
 validate_smoke_signed_dir() {
     [ -n "${SMOKE_SIGNED_DIR}" ] || return 0
-    local manifest="" mode="" verified="" staged_sha="" staged_dir="" signed_dir=""
-    local dmg_name="" expected_dmg_sha="" expected_bootstrap_sha="" expected_bi_sha="" expected_sb_sha="" req=""
+    local manifest="" mode="" verified="" staged_sha="" target="" staged_dir="" signed_dir=""
+    local dmg_name="" expected_dmg_sha="" expected_bootstrap_sha="" expected_bi_sha="" expected_sb_sha=""
+    local expected_staged_seed_sha="" expected_seed_sha="" expected_inputs_sha="" expected_sums_sha="" req=""
     SMOKE_SIGNED_DIR="$(absolute "${SMOKE_SIGNED_DIR}")"
     [ -d "${SMOKE_SIGNED_DIR}" ] || refuse "--smoke-signed directory does not exist: ${SMOKE_SIGNED_DIR}"
     manifest="${SMOKE_SIGNED_DIR}/signed-handoff.txt"
@@ -244,14 +315,18 @@ validate_smoke_signed_dir() {
     [ "${verified}" = "no" ] || refuse "--smoke-signed manifest verified flag must be no, got ${verified:-missing}"
     staged_sha="$(stage_manifest_value "${manifest}" source_sha)"
     [ "${staged_sha}" = "${SOURCE_SHA}" ] || refuse "--smoke-signed source_sha ${staged_sha:-missing} does not match --source-sha ${SOURCE_SHA}"
+    target="$(stage_manifest_value "${manifest}" target)"
+    [ "${target}" = "${SIGNED_SEED_TARGET}" ] || refuse "--smoke-signed target must be ${SIGNED_SEED_TARGET}, got ${target:-missing}"
     staged_dir="$(stage_manifest_value "${manifest}" staged_dir)"
     signed_dir="$(stage_manifest_value "${manifest}" signed_dir)"
     [ -n "${staged_dir}" ] && [ -d "${staged_dir}" ] || refuse "--smoke-signed staged_dir is missing: ${staged_dir:-missing}"
     [ -n "${signed_dir}" ] && [ -d "${signed_dir}" ] || refuse "--smoke-signed signed_dir is missing: ${signed_dir:-missing}"
+    [ -d "${staged_dir}/mobe.app" ] || refuse "--smoke-signed staged app is missing: ${staged_dir}/mobe.app"
     [ -d "${signed_dir}/app/mobe.app" ] || refuse "--smoke-signed signed app is missing: ${signed_dir}/app/mobe.app"
     [ ! -e "${signed_dir}/app/mobe.app/Contents/Resources/runtime" ] || refuse "--smoke-signed signed app contains a runtime"
-    verify_bootstrap_manifest "${staged_dir}/bootstrap-manifest.json" "${SOURCE_SHA}" || refuse "--smoke-signed staged bootstrap manifest is invalid"
-    verify_bootstrap_manifest "${signed_dir}/bootstrap-manifest.json" "${SOURCE_SHA}" || refuse "--smoke-signed signed bootstrap manifest is invalid"
+    signed_verify_seed_and_manifest "${staged_dir}/mobe.app" "${staged_dir}/bootstrap-manifest.json" "${SOURCE_SHA}" || refuse "--smoke-signed staged bootstrap manifest or offline-seed is invalid"
+    signed_verify_seed_and_manifest "${signed_dir}/app/mobe.app" "${signed_dir}/bootstrap-manifest.json" "${SOURCE_SHA}" || refuse "--smoke-signed signed bootstrap manifest or offline-seed is invalid"
+    signed_verify_staged_signed_binding "${staged_dir}/mobe.app" "${staged_dir}/bootstrap-manifest.json" "${signed_dir}/app/mobe.app" "${signed_dir}/bootstrap-manifest.json" || refuse "--smoke-signed staged and signed bootstrap or seed inputs diverge"
     dmg_name="$(stage_manifest_value "${manifest}" dmg)"
     case "${dmg_name}" in
         ""|*/*|..|.) refuse "--smoke-signed manifest dmg entry is invalid: ${dmg_name:-missing}" ;;
@@ -265,6 +340,14 @@ validate_smoke_signed_dir() {
     [ -n "${expected_dmg_sha}" ] && [ "${expected_dmg_sha}" = "$(file_sha256 "${signed_dir}/${dmg_name}")" ] || refuse "--smoke-signed signed dmg sha256 mismatch"
     expected_bootstrap_sha="$(stage_manifest_value "${manifest}" bootstrap_manifest_sha256)"
     [ -n "${expected_bootstrap_sha}" ] && [ "${expected_bootstrap_sha}" = "$(file_sha256 "${signed_dir}/bootstrap-manifest.json")" ] || refuse "--smoke-signed bootstrap-manifest.json sha256 mismatch"
+    expected_staged_seed_sha="$(stage_manifest_value "${manifest}" staged_seed_sha256)"
+    [ -n "${expected_staged_seed_sha}" ] && [ "${expected_staged_seed_sha}" = "$(file_sha256 "${staged_dir}/mobe.app/Contents/Resources/offline-seed/SHA256SUMS")" ] || refuse "--smoke-signed staged offline-seed SHA256SUMS sha256 mismatch"
+    expected_seed_sha="$(stage_manifest_value "${manifest}" seed_sha256)"
+    [ -n "${expected_seed_sha}" ] && [ "${expected_seed_sha}" = "$(file_sha256 "${signed_dir}/app/mobe.app/Contents/Resources/offline-seed/SHA256SUMS")" ] || refuse "--smoke-signed signed offline-seed SHA256SUMS sha256 mismatch"
+    expected_inputs_sha="$(stage_manifest_value "${manifest}" seed_inputs_sha256)"
+    [ -n "${expected_inputs_sha}" ] && [ "${expected_inputs_sha}" = "$(file_sha256 "${signed_dir}/app/mobe.app/Contents/Resources/offline-seed/inputs.json")" ] || refuse "--smoke-signed offline-seed inputs.json sha256 mismatch"
+    expected_sums_sha="$(stage_manifest_value "${manifest}" sha256sums_sha256)"
+    [ -n "${expected_sums_sha}" ] && [ "${expected_sums_sha}" = "$(file_sha256 "${signed_dir}/SHA256SUMS")" ] || refuse "--smoke-signed SHA256SUMS sha256 mismatch"
     expected_bi_sha="$(stage_manifest_value "${manifest}" build_info_sha256)"
     [ -n "${expected_bi_sha}" ] && [ "${expected_bi_sha}" = "$(file_sha256 "${signed_dir}/BUILD-INFO.txt")" ] || refuse "--smoke-signed BUILD-INFO.txt sha256 mismatch"
     for req in source-info.txt tool-versions.txt verify-staged.json verify-bundle.json sign-preflight.json sign-bundle.json; do

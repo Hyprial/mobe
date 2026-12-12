@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "target": "aarch64-apple-darwin",
+  "python": {
+    "version": "3.12.16",
+    "pbsTag": "20261110",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16%2B20261110-aarch64-apple-darwin-install_only_stripped.tar.gz",
+    "sha256": "2f11b8aa3726bdbd87dd9eb76568412faddf4f47e26913fa45d6a2e424972acd",
+    "size": 25237581,
+    "wheelPlatform": "macosx_13_0_arm64",
+    "pythonPlatform": "aarch64-apple-darwin"
+  },
+  "uv": {
+    "version": "0.11.7",
+    "url": "https://github.com/astral-sh/uv/releases/download/0.11.7/uv-aarch64-apple-darwin.tar.gz",
+    "sha256": "66e37d91f839e12481d7b932a1eccbfe732560f42c1cfb89faddfa2454534ba8",
+    "size": 20839135,
+    "archiveMember": "uv-aarch64-apple-darwin/uv"
+  }
+}

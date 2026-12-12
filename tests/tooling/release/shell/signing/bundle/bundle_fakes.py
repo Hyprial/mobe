@@ -55,10 +55,13 @@ listed in ``FAKE_FAIL``.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import os
 import plistlib
 import shutil
+import stat
 import struct
 import sys
 import zipfile
@@ -70,6 +73,9 @@ TEAM = "ABCDE12345"
 PROFILE = "mobe-notary-test"
 COMMIT = "a" * 40
 VERSION = "0.2.0"
+TARGET = "aarch64-apple-darwin"
+SEED_WHEEL = f"mobe-{VERSION}-cp312-cp312-macosx_13_0_arm64.whl"
+DEP_WHEEL = "dep_pkg-1.0.0-py3-none-any.whl"
 LEAF = "fake leaf certificate one"
 SHA1 = hashlib.sha1(LEAF.encode()).hexdigest().upper()
 OTHER_LEAF = "fake leaf certificate two"
@@ -77,14 +83,28 @@ OTHER_SHA1 = hashlib.sha1(OTHER_LEAF.encode()).hexdigest().upper()
 DEVID = f"Developer ID Application: Example Developer ({TEAM})"
 APPLE_DEV = "Apple Development: Example Developer (ZZZZZ99999)"
 MACHO = struct.pack("<I", 0xFEEDFACF) + b"\x0c\x00\x00\x01"
+MACHO_X86_64 = struct.pack("<II", 0xFEEDFACF, 0x01000007)
 FAT = struct.pack(">II", 0xCAFEBABE, 2)
 FAT64 = struct.pack(">II", 0xCAFEBABF, 1)
+FAT_ARM64_X86_64 = (
+    struct.pack(">II", 0xCAFEBABE, 2)
+    + struct.pack(">IIIII", 0x01000007, 3, 0, 0, 12)
+    + struct.pack(">IIIII", 0x0100000C, 0, 0, 0, 12)
+)
+FAT_X86_64_ONLY = struct.pack(">II", 0xCAFEBABE, 1) + struct.pack(">IIIII", 0x01000007, 3, 0, 0, 12)
 JAVA_CLASS = struct.pack(">IHH", 0xCAFEBABE, 0, 52)
+SEED_MACHOS = {
+    "Contents/Resources/offline-seed/uv",
+    "Contents/Resources/offline-seed/python/bin/python3.12",
+    "Contents/Resources/offline-seed/python/lib/libpython3.12.dylib",
+    f"Contents/Resources/offline-seed/wheels/{SEED_WHEEL}/mobe/_native.cpython-312-darwin.so",
+}
 INNER_MACHOS = {
     "Contents/Frameworks/libmobe_helper.dylib",
     "Contents/Library/HelperTools/mobe-helper",
     "Contents/Resources/deep/deeper/_x.so",
     "Contents/Resources/noext_binary",
+    *SEED_MACHOS,
 }
 FAKE_NAMES = ("codesign", "security", "xcrun", "hdiutil", "ditto", "spctl", "xattr", "uname")
 ROOT_CERT = b"fake apple root certificate"
@@ -138,6 +158,16 @@ def tamper(app, how):
     if how.endswith("content"):
         with open(Path(app) / "Contents" / "Resources" / "icon.icns", "ab") as stream:
             stream.write(b"tampered")
+    elif how.endswith("seed-sealed"):
+        uv_path = Path(app) / "Contents" / "Resources" / "offline-seed" / "uv"
+        if uv_path.is_file():
+            with uv_path.open("ab") as stream:
+                stream.write(b"tampered-seed")
+        seal = Path(app) / "Contents" / "_CodeSignature" / "CodeResources"
+        if seal.is_file():
+            parts = seal.read_text().split()
+            prefix = " ".join(parts[:-1]) if len(parts) > 1 else "sealed by FAKE"
+            seal.write_text(prefix + " " + sealed_hash(app))
 
 
 def option(name, default=None):
@@ -325,6 +355,8 @@ def hdiutil():
         return 0
     if ARGS[0] == "attach":
         shutil.copytree(STATE / "images" / Path(ARGS[-1]).name, option("-mountpoint"), symlinks=True, dirs_exist_ok=True)
+        if knob("FAKE_TAMPER") == "image-seed-sealed":
+            tamper(Path(option("-mountpoint")) / "mobe.app", "image-seed-sealed")
         return 0
     if ARGS[0] == "detach":
         shutil.rmtree(ARGS[-1])
@@ -344,6 +376,8 @@ def ditto():
                     archive.write(item, item.relative_to(source.parent).as_posix())
         return 0
     shutil.copytree(ARGS[-2], ARGS[-1], symlinks=True)
+    if knob("FAKE_TAMPER") == "copy-seed-sealed" and Path(ARGS[-1]).name == "mobe.app" and "/mnt/" in ARGS[-2]:
+        tamper(Path(ARGS[-1]), "copy-seed-sealed")
     return 0
 
 
@@ -375,6 +409,210 @@ sys.exit({"codesign": codesign, "security": security, "xcrun": xcrun, "hdiutil":
 '''
 
 
+FAKE_INVENTORY_SOURCE = r'''
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import stat
+from pathlib import Path
+
+LOG_PATH = Path("__INVENTORY_LOG__")
+TARGET = "aarch64-apple-darwin"
+
+
+def _log(entry: dict) -> None:
+    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with LOG_PATH.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({**entry, "module": str(Path(__file__).resolve())}) + "\n")
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_file(path: Path) -> str:
+    return _sha256_bytes(path.read_bytes())
+
+
+def _walk_regular_files(root: Path) -> list[tuple[str, Path]]:
+    entries: list[tuple[str, Path]] = []
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        base = Path(directory)
+        for name in dirs:
+            path = base / name
+            mode = path.lstat().st_mode
+            if not stat.S_ISDIR(mode):
+                raise ValueError(f"non-directory entry in offline-seed: {path}")
+        for name in files:
+            path = base / name
+            mode = path.lstat().st_mode
+            if not stat.S_ISREG(mode):
+                raise ValueError(f"non-regular file in offline-seed: {path}")
+            rel = path.relative_to(root).as_posix()
+            if "\\" in rel or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in rel):
+                raise ValueError(f"forbidden path characters in offline-seed: {rel!r}")
+            entries.append((rel, path))
+    entries.sort(key=lambda item: item[0].encode("utf-8"))
+    return entries
+
+
+def _wheel_digests(root: Path) -> dict[str, str]:
+    wheels_dir = root / "wheels"
+    if not wheels_dir.is_dir() or wheels_dir.is_symlink():
+        raise ValueError("missing wheels directory in offline-seed")
+    digests: dict[str, str] = {}
+    for entry in sorted(wheels_dir.iterdir(), key=lambda p: p.name.encode("utf-8")):
+        if entry.is_symlink() or not entry.is_dir() or not entry.name.endswith(".whl"):
+            raise ValueError(f"invalid wheel entry in offline-seed: {entry.name}")
+        hasher = hashlib.sha256()
+        for rel, path in _walk_regular_files(entry):
+            if rel.endswith(".dist-info/RECORD"):
+                continue
+            hasher.update(rel.encode("utf-8") + b"\0" + path.read_bytes() + b"\0")
+        digests[entry.name] = hasher.hexdigest()
+    if not digests:
+        raise ValueError("offline-seed wheels directory is empty")
+    return digests
+
+
+def _render_sha256sums(root: Path) -> bytes:
+    lines = [
+        f"{_sha256_file(path)}  {rel}\n"
+        for rel, path in _walk_regular_files(root)
+        if rel != "SHA256SUMS"
+    ]
+    return "".join(lines).encode("utf-8")
+
+
+def seal(root: Path, source_commit: str) -> str:
+    root = Path(root)
+    _log({"op": "seal", "root": str(root), "source_commit": source_commit})
+    inputs_path = root / "inputs.json"
+    if inputs_path.is_symlink() or not inputs_path.is_file():
+        raise ValueError("missing inputs.json")
+    inputs = json.loads(inputs_path.read_text(encoding="utf-8"))
+    if inputs.get("sourceCommit") != source_commit:
+        raise ValueError("inputs.json sourceCommit mismatch")
+    if inputs.get("target") != TARGET:
+        raise ValueError("inputs.json target mismatch")
+    wheel = inputs.get("wheel")
+    wheels = _wheel_digests(root)
+    if not isinstance(wheel, str) or wheel not in wheels:
+        raise ValueError("inputs.json wheel missing from wheels/")
+    manifest = {
+        "sourceCommit": source_commit,
+        "target": TARGET,
+        "wheel": wheel,
+        "wheels": wheels,
+    }
+    (root / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    sums = _render_sha256sums(root)
+    (root / "SHA256SUMS").write_bytes(sums)
+    return _sha256_bytes(sums)
+
+
+def verify(root: Path, source_commit: str, digest: str) -> None:
+    root = Path(root)
+    _log({"op": "verify", "root": str(root), "source_commit": source_commit, "digest": digest})
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("offline-seed root is missing or not a directory")
+    inputs_path = root / "inputs.json"
+    manifest_path = root / "manifest.json"
+    sums_path = root / "SHA256SUMS"
+    for required in (inputs_path, manifest_path, sums_path):
+        if required.is_symlink() or not required.is_file():
+            raise ValueError(f"missing regular file in offline-seed: {required.name}")
+    inputs = json.loads(inputs_path.read_text(encoding="utf-8"))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if inputs.get("sourceCommit") != source_commit or manifest.get("sourceCommit") != source_commit:
+        raise ValueError("offline-seed sourceCommit mismatch")
+    if inputs.get("target") != TARGET or manifest.get("target") != TARGET:
+        raise ValueError("offline-seed target mismatch")
+    wheels = _wheel_digests(root)
+    if manifest.get("wheel") != inputs.get("wheel") or manifest.get("wheel") not in wheels:
+        raise ValueError("offline-seed wheel metadata mismatch")
+    if manifest.get("wheels") != wheels:
+        raise ValueError("offline-seed manifest.json wheels digest mismatch")
+    actual_sums = sums_path.read_bytes()
+    expected_sums = _render_sha256sums(root)
+    if actual_sums != expected_sums:
+        raise ValueError("offline-seed SHA256SUMS mismatch")
+    if _sha256_bytes(actual_sums) != digest:
+        raise ValueError("offline-seed SHA256SUMS digest mismatch")
+'''
+
+
+def _record_entry(rel: str, data: bytes) -> str:
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
+    return f"{rel},sha256={digest},{len(data)}\n"
+
+
+def _write_expanded_wheel(wheel_dir: Path, dist: str, version: str, tag: str, files: dict[str, bytes]) -> None:
+    dist_info = f"{dist}-{version}.dist-info"
+    metadata = f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version}\n".encode("utf-8")
+    wheel_meta = f"Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: {'true' if tag.endswith('-any') else 'false'}\nTag: {tag}\n".encode("utf-8")
+    payload = {
+        **files,
+        f"{dist_info}/METADATA": metadata,
+        f"{dist_info}/WHEEL": wheel_meta,
+    }
+    record_lines = [_record_entry(rel, data) for rel, data in sorted(payload.items())]
+    record_lines.append(f"{dist_info}/RECORD,,\n")
+    for rel, data in payload.items():
+        mode = 0o755 if rel.endswith((".so", ".dylib")) else 0o644
+        write(wheel_dir / rel, data, mode)
+    write(wheel_dir / f"{dist_info}/RECORD", "".join(record_lines).encode("utf-8"))
+
+
+def seal_seed_dir(seed_root: Path, source_commit: str) -> str:
+    """Seal a synthetic offline-seed tree with manifest.json and SHA256SUMS, returning the SHA256SUMS digest."""
+
+    inputs = json.loads((seed_root / "inputs.json").read_text(encoding="utf-8"))
+    wheels_dir = seed_root / "wheels"
+    wheels: dict[str, str] = {}
+    for entry in sorted(wheels_dir.iterdir(), key=lambda p: p.name.encode("utf-8")):
+        if entry.is_dir() and not entry.is_symlink() and entry.name.endswith(".whl"):
+            hasher = hashlib.sha256()
+            wheel_files: list[tuple[str, Path]] = []
+            for directory, _dirs, names in os.walk(entry, followlinks=False):
+                base = Path(directory)
+                for name in names:
+                    path = base / name
+                    if stat.S_ISREG(path.lstat().st_mode):
+                        wheel_files.append((path.relative_to(entry).as_posix(), path))
+            wheel_files.sort(key=lambda item: item[0].encode("utf-8"))
+            for rel, path in wheel_files:
+                if rel.endswith(".dist-info/RECORD"):
+                    continue
+                hasher.update(rel.encode("utf-8") + b"\0" + path.read_bytes() + b"\0")
+            wheels[entry.name] = hasher.hexdigest()
+    manifest = {
+        "sourceCommit": source_commit,
+        "target": inputs["target"],
+        "wheel": inputs["wheel"],
+        "wheels": wheels,
+    }
+    write(seed_root / "manifest.json", (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+    seed_files: list[tuple[str, Path]] = []
+    for directory, _dirs, names in os.walk(seed_root, followlinks=False):
+        base = Path(directory)
+        for name in names:
+            path = base / name
+            if stat.S_ISREG(path.lstat().st_mode):
+                rel = path.relative_to(seed_root).as_posix()
+                if rel != "SHA256SUMS":
+                    seed_files.append((rel, path))
+    seed_files.sort(key=lambda item: item[0].encode("utf-8"))
+    sums = "".join(
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {rel}\n"
+        for rel, path in seed_files
+    ).encode("utf-8")
+    write(seed_root / "SHA256SUMS", sums)
+    return hashlib.sha256(sums).hexdigest()
+
+
 def write(path: Path, data: bytes, mode: int = 0o644) -> None:
     """Write ``data`` to ``path`` with ``mode``, creating parents."""
 
@@ -383,15 +621,62 @@ def write(path: Path, data: bytes, mode: int = 0o644) -> None:
     path.chmod(mode)
 
 
-def write_bootstrap_manifest(root: Path) -> None:
-    """Write the thin-shell provenance for the repository's actual installer bytes."""
+def write_bootstrap_manifest(root: Path, seed_sha256: str, *, target: str = TARGET) -> None:
+    """Write the offline-seed bootstrap provenance for the repository's actual installer bytes."""
 
     manifest = {
-        "sourceCommit": COMMIT,
-        "track": "stable",
         "installerSha256": hashlib.sha256((ROOT / "install.sh").read_bytes()).hexdigest(),
+        "seedSha256": seed_sha256,
+        "sourceCommit": COMMIT,
+        "target": target,
+        "track": "stable",
     }
-    write(root / "bootstrap-manifest.json", (json.dumps(manifest, indent=2) + "\n").encode())
+    write(root / "bootstrap-manifest.json", (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode())
+
+
+def make_seed(app: Path) -> str:
+    """Create a synthetic Contents/Resources/offline-seed tree and return its SHA256SUMS digest."""
+
+    seed = app / "Contents" / "Resources" / "offline-seed"
+    write(seed / "uv", MACHO + b"uv-binary", 0o755)
+    write(seed / "python" / "bin" / "python3.12", MACHO + b"python3.12", 0o755)
+    write(seed / "python" / "lib" / "libpython3.12.dylib", MACHO + b"libpython", 0o755)
+    write(seed / "python" / "lib" / "python3.12" / "os.py", b"name = 'posix'\n")
+    write(seed / "uv-licenses" / "LICENSE-APACHE", b"Apache License 2.0\n")
+    write(seed / "uv-licenses" / "LICENSE-MIT", b"MIT License\n")
+    _write_expanded_wheel(
+        seed / "wheels" / SEED_WHEEL,
+        "mobe",
+        VERSION,
+        "cp312-cp312-macosx_13_0_arm64",
+        {
+            "mobe/__init__.py": b"__version__ = '0.2.0'\n",
+            "mobe/_native.cpython-312-darwin.so": MACHO + b"native-ext",
+        },
+    )
+    _write_expanded_wheel(
+        seed / "wheels" / DEP_WHEEL,
+        "dep_pkg",
+        "1.0.0",
+        "py3-none-any",
+        {"dep_pkg/__init__.py": b"OK = True\n"},
+    )
+    inputs = {
+        "sourceCommit": COMMIT,
+        "target": TARGET,
+        "pythonVersion": "3.12.13",
+        "uvVersion": "0.11.7",
+        "wheel": SEED_WHEEL,
+        "inputs": [],
+        "pruned": [
+            {"path": "python/lib/libpython3.12.a", "sha256": hashlib.sha256(b"pruned-static-lib").hexdigest()},
+            {"path": "python/lib/tcl8.6/init.tcl", "sha256": hashlib.sha256(b"pruned-tcltk").hexdigest()},
+        ],
+    }
+    write(seed / "inputs.json", (json.dumps(inputs, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+    write(seed / "wheels.py", b'raise RuntimeError("bundled wheels.py must not be imported during signing")\n')
+    write(seed / "inventory.py", b'raise RuntimeError("bundled inventory.py must not be imported during signing")\n')
+    return seal_seed_dir(seed, COMMIT)
 
 
 def make_app(root: Path) -> Path:
@@ -412,7 +697,8 @@ def make_app(root: Path) -> Path:
     write(assets / "fake.so", b"a text file named like a library\n")
     write(assets / "Thing.class", JAVA_CLASS + b"java")
     write_zip(assets / "data.zip", {"readme.txt": b"plain text"})
-    write_bootstrap_manifest(root)
+    seed_sha = make_seed(app)
+    write_bootstrap_manifest(root, seed_sha)
     return app
 
 
@@ -458,12 +744,18 @@ class Bench:
             launcher.write_text(f'#!/bin/sh\nFAKE_TOOL_NAME={name} FAKE_STATE="{self.state}" exec "{sys.executable}" -I "{fake}" "$@"\n', encoding="utf-8")
             launcher.chmod(0o755)
         self.app = make_app(tmp_path / "source")
+        self.seed_dir = self.app / "Contents" / "Resources" / "offline-seed"
         self.bootstrap = self.app.parent / "bootstrap-manifest.json"
+        self.repo_inventory = tmp_path / "fake_repo_offline_seed" / "inventory.py"
+        write(
+            self.repo_inventory,
+            FAKE_INVENTORY_SOURCE.replace("__INVENTORY_LOG__", str(self.state / "inventory-calls.jsonl")).encode("utf-8"),
+        )
         self.out = tmp_path / "release" / "signed"
         self.out.parent.mkdir()
         self.unfinished = self.out.with_name(self.out.name + ".unfinished")
         self.evidence = tmp_path / "evidence" / "sign.json"
-        self.env = {"MOBE_SIGN_BUNDLE_TOOL_PATH": str(self.bin)}
+        self.env = {"MOBE_SIGN_BUNDLE_TOOL_PATH": str(self.bin), "FAKE_REPO_INVENTORY": str(self.repo_inventory)}
         self.knob(FAKE_IDENTITIES=json.dumps([[SHA1, DEVID, LEAF]]), FAKE_TEAM=TEAM)
 
     def knob(self, **values: str) -> None:
@@ -494,6 +786,9 @@ class Bench:
         """The names of the recorded calls, in order."""
 
         return [call["name"] for call in self.calls()]
+
+    def notary_calls(self) -> list[str]:
+        return [name for name in self.names() if name.startswith("notarytool")]
 
     def of(self, name: str) -> list[dict]:
         """The recorded calls named ``name``."""
@@ -528,17 +823,27 @@ class Bench:
 
         for path in (self.out, self.unfinished, self.state / "images"):
             shutil.rmtree(path, ignore_errors=True)
-        for name in ("calls.jsonl", "signed.json", "notary-count", "submitted.txt"):
+        for name in ("calls.jsonl", "signed.json", "notary-count", "submitted.txt", "inventory-calls.jsonl"):
             (self.state / name).unlink(missing_ok=True)
         self.evidence.unlink(missing_ok=True)
 
+    def inventory_calls(self) -> list[dict]:
+        """Every recorded repository inventory.py seal/verify call, in order."""
+
+        log = self.state / "inventory-calls.jsonl"
+        if not log.exists():
+            return []
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
     def install(self, monkeypatch, module) -> Bench:
-        """Point ``module`` (sign_bundle) at this bench: tool PATH, HOME and root pin."""
+        """Point ``module`` (sign_bundle) at this bench: tool PATH, HOME, root pin and fake repo inventory."""
 
         for key, value in self.env.items():
             monkeypatch.setenv(key, value)
         monkeypatch.setenv("HOME", str(self.tmp))
         monkeypatch.setattr(module, "APPLE_ROOT_SHA256", hashlib.sha256(ROOT_CERT).hexdigest())
+        if hasattr(module, "seed_module"):
+            monkeypatch.setattr(module.seed_module, "REPO_INVENTORY_PATH", self.repo_inventory)
         return self
 
     def logged(self, name: str) -> Path:
