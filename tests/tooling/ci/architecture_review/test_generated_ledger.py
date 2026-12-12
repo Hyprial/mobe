@@ -47,6 +47,8 @@ OLD_GROUPS = {
     'openapi': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/dump_daemon_openapi.py', '--write'),
     'declarations': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/dump_daemon_request_declarations.py',
                      '--write'),
+    'tailcat-invalid-commands': ('uv', 'run', '--locked', '--no-sync', 'python', '-I',
+                                 'scripts/verify/generate_tailcat_invalid_commands.py', '--write'),
     'gui': ('node', 'gui/scripts/generate-reference-client.mjs'),
     'cli': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/check_cli_help_inventory.py', '--write'),
 }
@@ -75,6 +77,28 @@ def changed_files(*paths):
             return (review.ROOT / command[3].removeprefix('HEAD:')).read_bytes()
         return ''.join(f'{path}\0' for path in paths).encode()
     return git_output
+
+
+def test_tailcat_command_generation_is_limited_to_one_corpus():
+    assert REGISTRY['tailcat-invalid-commands'] == {
+        'outputs': ['contract/sidecar-tailcat/golden/invalid-commands.jsonl'],
+        'sources': ['scripts/verify/generate_tailcat_invalid_commands.py'],
+    }
+
+
+def test_tailcat_generator_rebuilds_the_missing_corpus(tmp_path):
+    spec = REGISTRY['tailcat-invalid-commands']
+    source, = spec['sources']
+    output, = spec['outputs']
+    script = tmp_path / source
+    script.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / source, script)
+    command = [sys.executable, '-I', str(script)]
+    subprocess.run([*command, '--write'], cwd=tmp_path, check=True)
+    assert (tmp_path / output).read_bytes() == (ROOT / output).read_bytes()
+    subprocess.run(command, cwd=tmp_path, check=True)
+    (tmp_path / output).write_bytes(b'{}\n')
+    assert subprocess.run(command, cwd=tmp_path).returncode == 1
 
 
 def test_registry_declares_the_ledger_and_the_gate_that_generates_it():
