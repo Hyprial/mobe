@@ -96,6 +96,13 @@ for arg in "$@"; do
   prev="${arg}"
 done
 case "${script}" in
+  candidate.py)
+    case " $* " in
+      *" stage "*) mkdir -p clients/native/src-tauri/offline-seed; echo fixture > clients/native/src-tauri/offline-seed/SHA256SUMS ;;
+      *" mount "*) fail seed_mount ;;
+      *" verify "*) fail seed_verify ;;
+    esac
+    ;;
   smoke_bundle.py)
     if [ -n "${FAKE_HANG_SMOKE:-}" ]; then
       interrupt_smoke() {
@@ -181,7 +188,7 @@ case "$1" in
     esac
     bundle=target/release/bundle
     mkdir -p "${bundle}/macos/mobe.app/Contents/Resources" "${bundle}/dmg"
-    cp -R licenses "${bundle}/macos/mobe.app/Contents/Resources/"
+    cp -R licenses offline-seed "${bundle}/macos/mobe.app/Contents/Resources/"
     if [ -z "${FAKE_NO_DMG:-}" ]; then printf 'dmg bytes' > "${bundle}/dmg/mobe_0.0.0_aarch64.dmg"; fi
     ;;
 esac
@@ -270,7 +277,7 @@ def make_repo(root: Path) -> tuple[Path, str]:
     legal.mkdir(parents=True)
     (legal / "THIRD_PARTY_NOTICES.html").write_text("<p>fake offline notices</p>\n", encoding="utf-8")
     (legal / "mobe-native.txt").write_text("fake native notice\n", encoding="utf-8")
-    (repo / ".gitignore").write_text("dist/\nclients/native/src-tauri/target/\nclients/native/src-tauri/licenses/\n", encoding="utf-8")
+    (repo / ".gitignore").write_text("dist/\nclients/native/src-tauri/target/\nclients/native/src-tauri/licenses/\nclients/native/src-tauri/offline-seed/\n", encoding="utf-8")
     env = {**os.environ, **GIT_ENV}
     for command in (["init", "-q", "."], ["add", "."], ["commit", "-q", "-m", "init"]):
         subprocess.run(["git", *command], cwd=repo, env=env, check=True, capture_output=True)

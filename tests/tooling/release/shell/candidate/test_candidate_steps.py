@@ -141,7 +141,7 @@ def _bootstrap(workspace: Path) -> None:
     work.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256(installer).hexdigest()
     (work / "bootstrap-manifest.json").write_text(
-        f'{{\n  "sourceCommit": "unknown",\n  "track": "stable",\n  "installerSha256": "{digest}"\n}}\n',
+        f'{{\n  "sourceCommit": "unknown",\n  "track": "stable",\n  "installerSha256": "{digest}",\n  "target": "aarch64-apple-darwin",\n  "seedSha256": "{digest}"\n}}\n',
         encoding="utf-8",
     )
 

@@ -1,12 +1,4 @@
-"""Verify thin-shell staging and collection without building or signing.
-
-Decision record (2026-12-11): package-macos-shell.sh remains the single entry
-for candidate, build-only, from-staged signing, and post-lock signed smokes.
-Its macOS staging path no longer builds or stages a wheel/PBS runtime. The
-stage verifies install.sh and fixed stable bootstrap identity, and collection
-emits the DMG plus bootstrap manifest only. The main script stays within the
-repository's 1000-line structural limit.
-"""
+"""Verify offline seed staging and manifest collection without a real signing identity."""
 
 from __future__ import annotations
 
@@ -37,7 +29,7 @@ def _checksums(path: Path) -> dict[str, str]:
     return records
 
 
-def test_macos_stages_remove_wheel_and_runtime_but_preserve_signing_and_smoke_modes() -> None:
+def test_macos_stages_require_seed_and_exclude_runtime_but_preserve_signing_and_smoke_modes() -> None:
     script = _code(SCRIPT)
     signed = _code(SIGNED_COLLECT)
     combined = script + "\n" + signed
@@ -53,6 +45,7 @@ def test_macos_stages_remove_wheel_and_runtime_but_preserve_signing_and_smoke_mo
     ):
         assert forbidden not in combined, forbidden
     for required in (
+        "seed_tool stage", "seed_tool verify", "seed_tool mount",
         "--build-only",
         "--from-staged",
         "--smoke-signed",
@@ -84,6 +77,7 @@ def test_collect_emits_dmg_and_bootstrap_manifest_with_installer_digest_and_stab
 
     result = run_packaging_stage(
         repo,
+        'seed_tool() { mkdir -p "$SEED" && echo example > "$SEED/SHA256SUMS"; }\n'
         "stage_stage\nset_status stage success\nset_status build_app success\nstage_collect",
     )
 
@@ -94,6 +88,8 @@ def test_collect_emits_dmg_and_bootstrap_manifest_with_installer_digest_and_stab
     assert not (out / "runtime-manifest.json").exists()
     payload = json.loads(bootstrap.read_text(encoding="utf-8"))
     assert payload["track"] == "stable"
+    assert payload["target"] == "aarch64-apple-darwin"
+    assert len(payload["seedSha256"]) == 64
     assert INSTALL_SHA256 in json.dumps(payload, sort_keys=True)
     sums = _checksums(out / "SHA256SUMS")
     assert set(sums) == {dmg.name, bootstrap.name}

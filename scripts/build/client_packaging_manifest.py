@@ -230,6 +230,8 @@ def cmd_emit_macos(args: argparse.Namespace) -> int:
         sys.exit(f"invalid bootstrap manifest {bootstrap_manifest}: expected a JSON object")
     if bootstrap.get("sourceCommit") != os.environ["SOURCE_SHA"]:
         sys.exit("bootstrap manifest sourceCommit mismatch")
+    if bootstrap.get("target") != "aarch64-apple-darwin" or not re.fullmatch(r"[0-9a-f]{64}", str(bootstrap.get("seedSha256"))):
+        sys.exit("bootstrap manifest target or seed digest is invalid")
     if bootstrap.get("track") != "stable":
         sys.exit(f"bootstrap manifest track must be stable, got {bootstrap.get('track')!r}")
     installer_sha256 = _sha256_file(Path(__file__).resolve().parents[2] / "install.sh")
@@ -333,6 +335,8 @@ def cmd_emit_macos(args: argparse.Namespace) -> int:
             "sourceCommit": bootstrap["sourceCommit"],
             "track": bootstrap["track"],
             "installerSha256": bootstrap["installerSha256"],
+            "target": bootstrap["target"],
+            "seedSha256": bootstrap["seedSha256"],
         },
         "evidenceFiles": evidence_files,
         **extra_fields,

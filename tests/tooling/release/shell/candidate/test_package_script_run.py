@@ -251,3 +251,12 @@ def test_every_required_stage_failure_exits_non_zero(tmp_path: Path, key: str) -
     assert result.returncode == 1, result.stdout + result.stderr
     assert _summary(result.stdout)[key] == "FAILED"
     assert "result: FAILED" in result.stdout
+
+
+@pytest.mark.parametrize("failure,stage", [("seed_verify", "verify_staged"), ("seed_mount", "verify_bundle")])
+def test_seed_verification_failure_blocks_smoke(tmp_path: Path, failure: str, stage: str) -> None:
+    repo, _, path = _setup(tmp_path)
+    result = run_script(repo, [], path, {"FAKE_FAIL": failure})
+    assert result.returncode != 0
+    assert _summary(result.stdout)[stage] == "FAILED"
+    assert not any("smoke_bundle.py" in line for line in fake_log(repo))
