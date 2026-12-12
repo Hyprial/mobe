@@ -266,6 +266,7 @@
 | KP-372 | 退出最后一个组织并重启后，本机 Go roster 仍在、`memberReady=true`，原已登记对端仍获准入，远端设备仍为 `active` | 已修复（#631：退组断开本机网络，authority 按 leave 记录撤销设备；staging 运行 `48870691560` 在 dev `d7bfdfb4c5` 上的 E2E-034 N1b、N2 PASS） |
 | KP-373 | 退组时没有在线对端，leave 记录发不出，远端设备仍为 `active` | 不修，按设计接受；规避：authority 执行 `org.remove` |
 | KP-374 | 本人退组的撤销遇 revision 冲突后，离开者在下一轮 sweep 之前新登记的设备不在原目标内，sweep 完成后仍为 `active` | 不修，按设计接受；规避：owner 对该成员执行 `org.remove` |
+| KP-375 | OrgFS 汇总日志测试过早恢复广播，显式拉取导入数偶发为零 | #717 已在 `intg/org-cell-next` 修复测试夹具，待合入 dev |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 已修复（#618，2026-12-11 合入）：host 命中 bad port 时保留该监听并重新绑定 0，上限 8 次，超限报 `GUI_BIND_FAILED`；bad-port 表与 Contract Mock 同源，测试钉住 |
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | a、b 已随 #518 合入 dev；c 已定位到 `keep` 保留的终端，修复覆盖新启动的 Codex 成员 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
@@ -3540,6 +3541,16 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：不修，按设计接受（2026-12-11 评审裁定）。扩大撤销范围需要新的证明或防御代码，与“不新增持久队列、重试或防御代码”的规则冲突。
 - 依据：`tests/daemon/org/network/records/test_leave_request_sweep.py::test_self_leave_revision_conflict_advances_on_next_sweep` 钉住这一结果：第二轮 sweep 只撤销原设备，新登记的设备保持 `active` 并出现在 `unselectedDeviceIds`。契约 `contract/org-network/README.md` 的 `org.remove` 一段写明 self-leave 只撤销仍为 active 的原目标。
 - 负责人：org-cell 维护线（2026-12-11）。
+
+## KP-375 OrgFS 汇总日志测试过早恢复广播，显式拉取导入数偶发为零
+
+- 现象：#657 的 gate `48964797212`，分片 3 作业 `150602018101` 在 `tests/daemon/orgfs/presence/test_orgfs_rebuild_catchup.py::test_successful_sync_logs_one_summary_line` 原第 881 行得到 `assert 0 > 0`。失败发生在检查第二次汇总日志之前。
+- 影响：该测试可能误报，随后分片内的 actor turn guard 被跳过，架构评审也随之失败。未观察到产品丢日志。测试直接构造两个 `OrgFsRuntime`，使用内存总线及固定设备归属映射。两版的测试文件、复制存储和传输适配器完全相同。
+- 原因：`replicated_spaces/document/coordinator/commit.py:345–393` 将写入后的广播排队，工作线程稍后才调用 `sync.publish`。原测试在 `write_text` 返回后立即关闭 `drop_updates`。若广播随后到达并先被读端处理，显式拉取就没有待导入的更新。`replicated_spaces/sync/pull.py:134–148` 用同一计数决定日志级别和返回值。
+- 依据（2026-12-12）：对 #657 `5e34e50d82` 和其 dev 基线 `6108446fac` 交替串行运行上述 pytest 节点，每次使用独立进程、临时目录和 home，启用 `MOBE_TURN_GUARD=observe`。自然运行两版各 25 次均通过，合计失败 **0/50**，无跳过，逐份核对 JUnit。另做调度对照，未改两版源码。让工作线程在丢包开关关闭后再发送，并给读端时间处理，**两版各失败 1/1**，均丢弃 0 条，显式拉取记录 1 条 `debug`、`importedCount=0`。在开关关闭前完成发送，两版各通过 1/1，均丢弃 2 条，显式拉取记录 1 条 `info`、`importedCount=1`。受控结果不计入自然失败率，CI 当次线程顺序未采集。
+- 规避与修复：先用 `flush_broadcasts` 等待此前的广播完成。开启丢包后执行写入，再用同一接口等待该空间已排队的广播完成，核对确实发生丢包后再恢复投递。保留显式拉取导入数、汇总条数、级别和字段的全部断言。
+- 决定（2026-12-12）：仅修复测试夹具。#717 已合入 `intg/org-cell-next`，待合入 dev。控制工作线程在写入返回后延迟发送，修复前在集成基线 `1e99f32ccc` 失败 1/1，修复后通过 3/3，每次均丢弃 2 条、导入 1 项并记录 1 条 `info` 汇总。整个测试文件 21 项通过，无跳过。
+- 负责人：org-cell 维护线（2026-12-12）。
 
 ## KP-400 Codex 载体在途投递测试未在 2 秒内开始回合
 
