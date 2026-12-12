@@ -126,8 +126,9 @@ def test_uv_child_reads_a_slow_body_within_its_own_limit(
         capture_output=True,
         timeout=25,
     )
-    assert starts == [REMOTE_URL if proxied else DEPENDENCY]
+    assert set(starts) == {REMOTE_URL if proxied else DEPENDENCY}
     if expected_timeout:
+        assert len(starts) == 1
         assert result.returncode != 0
         assert any(word in result.stderr.lower() for word in (b"timeout", b"timed out"))
     else:

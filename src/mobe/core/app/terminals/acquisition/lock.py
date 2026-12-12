@@ -15,6 +15,10 @@ from mobe.kernel import host_hc_release_target
 class HcAcquisitionError(RuntimeError):
     """Raised when a pinned hc release cannot be used safely."""
 
+    def __init__(self, *args: object, category: str | None = None) -> None:
+        self.category = category
+        super().__init__(*args)
+
 
 @dataclass(frozen=True)
 class HcTargetSpec:

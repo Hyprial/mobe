@@ -220,6 +220,21 @@ def test_cached_and_injected_opener_paths_skip_daemon_proxy(
     )
 
 
+def test_helper_http_refusal_does_not_retain_the_proxy_response(tmp_path, monkeypatch):
+    _patch_dns(monkeypatch)
+    home = secure_private_directory(tmp_path / "home", create=True)
+    spec = _spec("http://remote.example/missing", b"missing")
+    with _http_server({}) as ((host, port), recorded):
+        DaemonProxy.for_home(home, environ={}).set(
+            mode="custom", expected_revision=0, endpoint=f"http://{host}:{port}", no_proxy=[]
+        )
+        with pytest.raises(HcAcquisitionError, match="HTTP 404") as caught:
+            download_hc_archive(spec, home / "missing", home=home, environ={})
+        assert recorded == [("GET", spec.url)]
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+    assert "missing-secret-banner" not in str(caught.value)
+
+
 def test_managed_download_no_direct_fallback_and_redacted_failures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

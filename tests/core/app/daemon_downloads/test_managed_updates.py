@@ -250,6 +250,22 @@ def test_managed_channel_uses_proxy_redirects_sha_and_no_direct_retry(
     assert proxy_srv.url not in str(down_exc.value)
 
 
+@pytest.mark.parametrize("asset", ["manifest", "wheel"])
+def test_channel_http_failure_does_not_keep_the_proxy_response(tmp_path, asset):
+    path = "/wheel/stable/" + ("SHA256SUMS" if asset == "manifest" else WHEEL_NAME)
+    with _LoopbackHttpServer({path: (502, {"_reason": "private-banner"}, b"")}) as server:
+        env = {AUTOUPDATE_CHILD_ENV: "1", "MOBE_PROXY": "direct", "MOBE_DL_BASE": server.url}
+        with pytest.raises(channel.UpdateProbeError, match="HTTP 502") as caught:
+            if asset == "manifest":
+                channel.fetch_manifest("stable", environ=env)
+            else:
+                wheel = channel.ChannelWheel("stable", server.url + path, WHEEL_NAME, WHEEL_SHA, "0.9.1")
+                channel.download_wheel(wheel, tmp_path, environ=env)
+        assert len(server.requests) == 1
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+    assert "private-banner" not in str(caught.value)
+
+
 def test_managed_channel_off_loopback_fail_closed_and_unmarked_cli(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
