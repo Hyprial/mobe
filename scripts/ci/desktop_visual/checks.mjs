@@ -2,6 +2,11 @@ function inside([x, y, w, h], width, height) {
   return x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= width + 1 && y + h <= height + 1;
 }
 
+export function hasEntryViews(samples) {
+  return samples.some(s => s.name === 'entry' && s.scan) &&
+    samples.some(s => s.name === 'entry-1024x653' && s.scan?.viewport[0] === 1024 && s.scan.viewport[1] === 653);
+}
+
 export function checkGeometry(kind, scan) {
   const failures = [];
   const [width, height] = scan.viewport;

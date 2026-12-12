@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PNG } from 'pngjs';
-import { checkGeometry, checkPixels } from './checks.mjs';
+import { checkGeometry, checkPixels, hasEntryViews } from './checks.mjs';
 
 const header = {
   viewport: [1200, 800], theme: 'dark', avatar: 28, gap: 8, offset: 0,
@@ -80,4 +80,16 @@ test('signed-out title clears the sidebar and the native title region, and the l
   assert.deepEqual(checkGeometry('entry', red), ['title-inset', 'title-bar-overlap', 'login-gap']);
   assert.deepEqual(checkGeometry('entry', {...red, titleInset: 16, titleTopInWindow: 44, loginGap: 8}), []);
   assert.ok(checkGeometry('entry', {...red, visible: false}).includes('missing-page'));
+});
+
+test('the native window alone misses the 1024px sidebar regression', () => {
+  const common = { visible: true, overflow: 0, insetToken: 16, gapToken: 8, loginGap: 12, titleTopInWindow: 28 };
+  const first = { name: 'entry', scan: { ...common, viewport: [1180, 792], titleInset: 80 } };
+  const small = { name: 'entry-1024x653', scan: { ...common, viewport: [1024, 653], titleInset: 2 } };
+  assert.deepEqual(checkGeometry('entry', first.scan), ['title-bar-overlap']);
+  assert.deepEqual(checkGeometry('entry', small.scan), ['title-inset', 'title-bar-overlap']);
+  assert.equal(hasEntryViews([first]), false);
+  assert.equal(hasEntryViews([small]), false);
+  assert.equal(hasEntryViews([first, { ...small, scan: first.scan }]), false);
+  assert.equal(hasEntryViews([first, small]), true);
 });

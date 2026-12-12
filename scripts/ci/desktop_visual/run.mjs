@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { checkGeometry, checkPixels } from './checks.mjs';
+import { checkGeometry, checkPixels, hasEntryViews } from './checks.mjs';
 
 const [app, output, current, previous] = process.argv.slice(2);
 const results = { source: process.env.GITHUB_SHA, capture: 'WKWebView', samples: [], failures: [] };
@@ -134,6 +134,8 @@ async function exercise(browser, kind, tag, baseline) {
     if (!existsSync(join(process.env.XDG_CONFIG_HOME, 'mobe/install.json'))) throw new Error('missing-receipt');
     await waitFor(browser, '.first-use-welcome__cue, .page[data-page="chat"] .ui-state');
     await record(browser, kind, tag, false);
+    await resize(browser, 1024, 653);
+    await record(browser, kind, 'entry-1024x653', false);
   } else if (kind === 'header') {
     const conversation = '.recents [data-conversation-id="c.defaultconversationaaaaaaa"] button';
     await waitFor(browser, conversation);
@@ -216,7 +218,9 @@ if (process.env.PROBE_ENVIRONMENT !== 'github-hosted' || process.platform !== 'd
 }
 for (const kind of ['entry', 'header', 'phone']) await runCase(kind, current, false);
 for (const kind of controls) await runCase(kind, previous, true);
-if (results.samples.length !== (previous ? 25 : 13)) fail('coverage', 'missing-samples');
+if (results.samples.length !== (previous ? 26 : 14) || !hasEntryViews(results.samples)) {
+  fail('coverage', 'missing-samples');
+}
 save();
 if (results.failures.length) {
   console.error(JSON.stringify(results.failures));
