@@ -1,8 +1,8 @@
 # GUI 原型差异与首次协作交接 · 2026-12-12
 
-本表给出开发落点和验收条件。基线为 dev `ec8b8d913978675535626f7f0380c4c719c48e62`，对照 [#569](https://github.com/Hyprial/mobe/pull/569) 合并点 `4b66b90d70`。
-沿用 [#617 的逐角色观察和 68 个事件编号](https://github.com/Hyprial/mobe/pull/617)（`e7fdd7eefb`），这里只补入口、拒绝时的行为和两条新旅程，不复制其测量记录。
-[原型](https://github.com/Hyprial/mobe/blob/c0cac268e88e8848f2f6e7f5d15f19b2afeab723/docs/design/user-journey/prototype/current.html) SHA-256 为 `3484b56d58e5faaecff0b1322d04da12fc899964a97fe66abac395d1f017c9e7`。范围按 [逐屏计划](https://github.com/Hyprial/mobe/blob/c0cac268e88e8848f2f6e7f5d15f19b2afeab723/docs/design/gui-v4-handoff-2026-12-05/rework-plan.md) 的裁定排除退役页面、演示身份切换、演示登录文件、重置和定时回复。
+本表给出开发落点和验收条件。基线为 dev `ec8b8d913978675535626f7f0380c4c719c48e62`，对照 #569 合并点 `4b66b90d70`。
+沿用 #617 的逐角色观察和 68 个事件编号（`e7fdd7eefb`），这里只补入口、拒绝时的行为和两条新旅程，不复制其测量记录。
+原型（提交 `c0cac268e8` 的 `docs/design/user-journey/prototype/current.html`） SHA-256 为 `3484b56d58e5faaecff0b1322d04da12fc899964a97fe66abac395d1f017c9e7`。范围按 逐屏计划（提交 `c0cac268e8` 的 `docs/design/gui-v4-handoff-2026-12-05/rework-plan.md`） 的裁定排除退役页面、演示身份切换、演示登录文件、重置和定时回复。
 
 下文“可”指有操作和请求路径。“部分”或“否”均不能完成整步。真实跨账号、安装包及模型回复均 UNKNOWN。
 路径相对 [gui/src](../../gui/src)。在同一视图中保留可操作的前端。需要未开放能力时用 `useNotifyUnavailable`，不发已知被拒请求，不编造空列表、未读数、成员或结果。没有对象时不画对象卡片。
@@ -34,7 +34,7 @@
 
 ## #617 事件的实现归属
 
-下表按 [互动审计](https://github.com/Hyprial/mobe/blob/e7fdd7eefba8d28d407c8b736d7635002ad8a94f/docs/design/gui-demo-audit-2026-12-11/interaction.md) 编号分组。此处 B、F 与下一节独立编号。
+下表按 互动审计（提交 `e7fdd7eefb` 的 `docs/design/gui-demo-audit-2026-12-11/interaction.md`） 编号分组。此处 B、F 与下一节独立编号。
 
 |事件|前端与缺口|交付动作|
 |---|---|---|
@@ -47,7 +47,7 @@
 |F01–F08、F11–F13|当前控制器有忙碌、失败、未知状态，缺跨端并发、权限变化和完整恢复回执|02/03，保留输入及原请求核查，不盲重发|
 |F09–F10|续写草稿在控制器内，刷新及双设备冲突未覆盖|02，隔离本机草稿，跨设备同步需后端支持|
 
-## [#522 首次使用](https://github.com/Hyprial/mobe/blob/ebb1ad5c5cdf162384245b9ff7ede2a55a8197f4/docs/design/user-journey/first-conversation/journey.yaml)
+## #522 首次使用（提交 `ebb1ad5c5c` 的 `docs/design/user-journey/first-conversation/journey.yaml`）
 
 按该提交的 YAML 与 preview.html（SHA-256 `274855366268d16439c7174c507902703304fd6f753595642b10439b8014a861`）核对。安装由原生壳负责，GUI 无法安装自身。进入产品后走真实授权，不实现演示账号。
 
@@ -78,7 +78,7 @@
 |B09 角色隔离|部分，有邀请拒绝与读回|不在浏览器扮演另一用户，跨身份隔离待双端验证|
 |B10 旧记录|部分，有历史|首个匹配的真实回复提示与已跳过状态，不能补造旧回复|
 
-## [#455 跨成员接力](https://github.com/Hyprial/mobe/blob/d1874f5815cfbc76795b150b78ac091b84de11c5/docs/design/user-journey/member-agent-handoff.yaml)
+## #455 跨成员接力（提交 `d1874f5815` 的 `docs/design/user-journey/member-agent-handoff.yaml`）
 
 [群成员解析](../../src/mobe/core/app/application/messaging/inbox_surface/groups/members.py) 拒绝其他所有者的用户和 Agent。[管理请求](../../src/mobe/core/app/application/messaging/inbox_surface/groups/requests.py) 另查管理权。Q1 入群前历史、Q2 群外读写、Q3 申请审批均待定，演示中的同意流程不能授权真实写入。
 
