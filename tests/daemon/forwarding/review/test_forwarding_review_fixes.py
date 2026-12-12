@@ -507,6 +507,12 @@ class _InboxStub:
 class _WiringStub:
     """Satisfies only ``handle``'s wiring asserts and permissive reads."""
 
+    def orphan_collection_status(self) -> None:
+        return None
+
+    def orphan_persistence_stats(self) -> dict[str, int]:
+        return {}
+
     def __getattr__(self, name: str) -> Any:
         return lambda *args, **kwargs: ()
 

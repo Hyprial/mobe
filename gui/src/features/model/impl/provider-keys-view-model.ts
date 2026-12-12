@@ -1,7 +1,10 @@
 /**
- * Decision record (GUI rework P4 layer A, 2026-12-09; P1 provider intent & login fix, 2026-12-12):
+ * Decision record (GUI rework P4 layer A, 2026-12-09; P1 provider intent & login fix, 2026-12-12; P4 catalog & switch, 2026-12-12):
  * - The gateway state keeps a failed read apart from an empty list: only `running` may draw the empty state.
  * - Rows sort by provider id; credentials list accounts before keys, each in daemon order.
+ * - `catalog` distinguishes legacy/no-read (`undefined`), pending/unavailable (`null`) and verified catalog data;
+ *   `switchBusy` guards duplicate switch activations until verified read-back and directory refresh settle.
+ * - Target gating uses exact capability booleans from `catalog.capabilities` without inferring ownership.
  * - Dialog models carry no secret. The key and the callback address live only in uncontrolled inputs that the
  *   controller reads and clears; nothing here can hold them.
  * - A verification address is offered as a link only when it is a credential-free https URL; anything else is
@@ -12,6 +15,7 @@
  *   not manage providers all draw the add entries disabled (provider-settings.md §3.1; critic-509 M2,
  *   2026-12-09).
  */
+import type { UserProviderCatalogResult } from '../../../client/generated/types';
 import type { LoginState, ProviderCredential, ProviderEntry } from './provider-accounts-api';
 
 export type GatewayState = 'loading' | 'running' | 'service-error' | 'forbidden' | 'read-failed';
@@ -79,6 +83,8 @@ export interface ProviderKeysViewModel {
   readonly refreshing: boolean;
   readonly outcomeUnknown: boolean;
   readonly providers: readonly ProviderRowModel[];
+  readonly catalog?: UserProviderCatalogResult | null;
+  readonly switchBusy?: boolean;
   readonly dialog: ProviderDialogModel | null;
   readonly canAdd: boolean;
   readonly canImportKey: boolean;
@@ -92,6 +98,13 @@ const CALLBACK_LIMIT = 16384;
 
 export function validProviderName(name: string): boolean {
   return PROVIDER_NAME.test(name);
+}
+
+export function providerCapability(
+  catalog: UserProviderCatalogResult | null | undefined,
+  provider: string,
+): UserProviderCatalogResult['capabilities'][number] | undefined {
+  return catalog?.capabilities.find((item) => item.provider === provider);
 }
 
 function httpUrl(value: string): boolean {

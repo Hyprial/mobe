@@ -240,12 +240,14 @@ MIGRATED_METHODS = frozenset(
         'user.device.status',
         'user.profile.get',
         'user.profile.set',
+        'user.provider.catalog',
         'user.provider.list',
         'user.provider.login',
         'user.provider.logout',
         'user.provider.login.status',
         'user.provider.login.callback',
         'user.provider.login.cancel',
+        'user.provider.setEnabled',
         'userKey.renew',
         'userKey.revoke',
         'userKey.rotate',
@@ -274,23 +276,21 @@ MIGRATED_METHODS = frozenset(
         'workflow.history.status',
         'workflow.node.inspect',
         'workflow.status',
+        'autoupdate.trigger',
+        'down',
+        'ps',
+        'ping',
+        'shutdown',
     }
 )
 
 #: Families whose *every* member has migrated.  Only a family with no legacy
 #: member left may enter here: once it does, even an undeclared name in that
 #: family is refused rather than handled by the legacy chain.
-MIGRATED_FAMILIES = frozenset({"daemon", "dispatch", "identity", "orgfs", "pac", "routine", "user", "userKey", "workflow"})
+MIGRATED_FAMILIES = frozenset({"autoupdate", "daemon", "dispatch", "identity", "orgfs", "pac", "routine", "user", "userKey", "workflow"})
 
 
-ROUTER_ONLY_METHODS = frozenset(
-    {
-        'autoupdate.trigger',
-        'down',
-        'ps',
-        'worker.channel.request',
-    }
-)
+ROUTER_ONLY_METHODS = frozenset({'worker.channel.request'})
 
 
 def validate_migration_coverage(
