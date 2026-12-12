@@ -126,7 +126,7 @@ def test_ping_carries_what_the_launch_result_and_status_readers_need(open_wire):
         assert key in ping
 
 
-def test_catalog_shares_the_ping_epoch_and_lists_the_eight_callable_methods(open_wire):
+def test_catalog_shares_the_ping_epoch_and_lists_admitted_bootstrap_methods(open_wire):
     running = open_wire()
     catalog = _ask(running, "daemon.catalog")
     assert catalog["epoch"] == _ask(running, "ping")["epoch"]
@@ -134,6 +134,8 @@ def test_catalog_shares_the_ping_epoch_and_lists_the_eight_callable_methods(open
         entry["name"] for entry in catalog["methods"] if entry["callable"]
     }
     assert callable_names == {
+        "daemon.proxy.get",
+        "daemon.proxy.set",
         "onboarding.status",
         "auth.login.begin",
         "auth.operation.get",
