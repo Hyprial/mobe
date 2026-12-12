@@ -250,7 +250,10 @@ def test_every_declared_name_is_served_before_any_legacy_fallback() -> None:
     """
 
     families = {name.split(".", 1)[0] for name in METHOD_REGISTRY.names}
-    assert MIGRATED_FAMILIES == {"daemon", "dispatch", "identity", "orgfs", "pac", "routine", "user", "userKey", "workflow"}
+    assert MIGRATED_FAMILIES == {
+        "autoupdate", "daemon", "dispatch", "identity", "orgfs", "pac",
+        "routine", "user", "userKey", "workflow",
+    }
     assert families == {
         'adapter',
         'agent',
