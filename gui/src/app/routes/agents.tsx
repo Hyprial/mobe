@@ -37,6 +37,7 @@
  *   inside the page; a failed second step lands on the edit page per decision #9.
  */
 import { useMemo, useRef, useState } from 'react';
+import { useNotifyUnavailable } from '../../components/notifications';
 import {
   AgentEditView,
   AgentPanelView,
@@ -235,9 +236,14 @@ function avatarPageKey(subject: AvatarPageSubject): string {
 function AvatarPage({ ctx, subject }: { readonly ctx: Ctx; readonly subject: AvatarPageSubject }) {
   const ref = useRef(ctx.shell);
   ref.current = ctx.shell;
+  const notifyUnavailable = useNotifyUnavailable();
   const session = useAccountSettings(ctx.capabilities.account);
   const account = session.snapshot.account;
-  const owner = account.status === 'authenticated' ? account.owner ?? account.username ?? null : null;
+  const owner = account.status === 'authenticated'
+    ? account.owner ?? account.username ?? null
+    : ctx.authenticated && ctx.state.sessionIdentity
+      ? ctx.state.sessionIdentity
+      : null;
   const drafts = useMemo(() => ({
     get: (key: string) => ref.current.avatarDraft.get(key),
     set: (key: string, draft: Parameters<ShellApi['avatarDraft']['set']>[1]) => ref.current.avatarDraft.set(key, draft),
@@ -249,6 +255,7 @@ function AvatarPage({ ctx, subject }: { readonly ctx: Ctx; readonly subject: Ava
     ports: ctx.ports?.avatar,
     drafts,
     notify: (input) => ref.current.notify(input),
+    notifyUnavailable,
     onBack: () => {
       const back = avatarPageBack(subject);
       if (back.route) ref.current.navigate(back.route);
@@ -274,6 +281,6 @@ export const agentsModule = defineRouteModule<AgentsModulePorts>({
   available: {
     'agent-create': (ctx) => ctx.ports !== undefined && ctx.canCall('agent.create'),
     'agent-edit': (ctx) => ctx.ports !== undefined && ctx.canCall('agent.cell.get'),
-    avatar: (ctx) => ctx.ports !== undefined && ctx.canCall('avatar.list') && ctx.canCall('avatar.set'),
+    avatar: (ctx) => ctx.authenticated && ctx.ports !== undefined,
   },
 });
