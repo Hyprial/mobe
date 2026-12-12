@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 483,
+  "primedModuleCount": 487,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -337,6 +337,10 @@
     "mobe.core.app.bootstrap.daemon_spawn",
     "mobe.core.app.bootstrap.user_bus",
     "mobe.core.app.configuration",
+    "mobe.core.app.configuration.daemon_proxy",
+    "mobe.core.app.configuration.daemon_proxy.policy",
+    "mobe.core.app.configuration.daemon_proxy.store",
+    "mobe.core.app.configuration.daemon_proxy.transport",
     "mobe.core.app.configuration.identity",
     "mobe.core.app.configuration.impl",
     "mobe.core.app.configuration.impl.forwarding_config",

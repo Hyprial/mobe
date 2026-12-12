@@ -94,7 +94,7 @@ Decision: n2-bootstrap-proxy-admission-20261212.  ``_WireApplication`` binds the
 admitted home as ``mobe_home``, exposes the serving ``_is_local_operator`` check
 unchanged with ``terminals.private_core_hosts_peer``, and holds a thread-local
 ``_ipc_peer``; ``BootstrapWireHost`` forwards the admitted peer pid and ``"ipc"``
-origin only for ``daemon.proxy.get`` and ``daemon.proxy.set``.
+origin only for ``daemon.proxy.get``, ``daemon.proxy.set`` and ``daemon.proxy.test``.
 """
 
 from __future__ import annotations
@@ -188,6 +188,12 @@ class _WireApplication(_OnboardingAssemblyMixin):
         self._ipc_peer = threading.local()
         self.daemon_proxy = DaemonProxyRequests(DaemonProxy.for_home(self.mobe_home))
         self._logger: Logger | None = None
+
+    @property
+    def network_isolated(self) -> bool:
+        from mobe.core.app.application.netendpoints.endpoints import network_isolated_from_environment
+
+        return network_isolated_from_environment()
 
     def _is_local_operator(
         self, params: Mapping[str, Any], origin: str | None
@@ -582,6 +588,13 @@ class BootstrapWireHost:
                 result = self._shutdown(params)
                 frame = self._encode({"version": 1, "id": request_id, "result": result})
                 return _Reply(frame, self.request_stop)
+            if method in LOCAL_OPERATOR_IPC_METHODS:
+                result = self._dispatcher.call(
+                    method, params,
+                    trusted_message_origin="ipc" if peer is not None else None,
+                    peer_pid=peer.pid if peer is not None else None,
+                )
+                return _Reply(self._encode({"version": 1, "id": request_id, "result": result}))
             seconds = self._dispatcher.wait_seconds(method, params)
             if seconds > 0:
                 with self._parking() as parked:
@@ -599,15 +612,7 @@ class BootstrapWireHost:
                         "the bootstrap daemon is stopping; initialize was not accepted"
                     )
                 try:
-                    if peer is not None and method in LOCAL_OPERATOR_IPC_METHODS:
-                        result = self._dispatcher.call(
-                            method,
-                            params,
-                            trusted_message_origin="ipc",
-                            peer_pid=peer.pid,
-                        )
-                    else:
-                        result = self._dispatcher.call(method, params)
+                    result = self._dispatcher.call(method, params)
                 finally:
                     armed = self._dispatcher.take_post_reply()
             frame = self._encode({"version": 1, "id": request_id, "result": result})

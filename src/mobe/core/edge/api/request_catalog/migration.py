@@ -137,6 +137,7 @@ MIGRATED_METHODS = frozenset(
         'daemon.catalog',
         'daemon.proxy.get',
         'daemon.proxy.set',
+        'daemon.proxy.test',
         'daemon.restart',
         'daemon.status',
         'hosts',

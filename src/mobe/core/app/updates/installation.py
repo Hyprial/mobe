@@ -320,15 +320,30 @@ def uv_tool_dir_guard(
 
 APPLY_LOG_FILENAME = "autoupdate-apply.log"
 
+_JOB_ONLY_PROXY_KEYS = frozenset({"no_proxy", "http_proxy", "https_proxy", "all_proxy"})
+
+
+def clear_update_environment(environment: dict[str, str]) -> None:
+    """Strip one-shot job inputs from a prepared restart environment."""
+    from ..autoupdate import AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV
+
+    from_managed_job = environment.get(AUTOUPDATE_CHILD_ENV) == "1"
+    for name in (AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV):
+        environment.pop(name, None)
+    for key in list(environment):
+        lowered = key.lower()
+        if lowered == "mobe_proxy" or (
+            from_managed_job and lowered in _JOB_ONLY_PROXY_KEYS
+        ):
+            environment.pop(key, None)
+
 
 def spawn_pending_restart(state_dir: Path) -> int:
     """Launch the installed CLI to apply a scheduler restart outside its parent session."""
-    from ..autoupdate import AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV
     from mobe.kernel import harden_private_path, spawn_detached_daemon
 
     environment = dict(os.environ)
-    for name in (AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV):
-        environment.pop(name, None)
+    clear_update_environment(environment)
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     log_path = state_dir / APPLY_LOG_FILENAME
     with log_path.open("a", encoding="utf-8") as stream:

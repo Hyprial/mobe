@@ -193,6 +193,7 @@ def test_callable_set_includes_onboarding_and_local_proxy_settings():
     assert BOOTSTRAP_CALLABLE_METHODS == {
         "daemon.proxy.get",
         "daemon.proxy.set",
+        "daemon.proxy.test",
         "onboarding.status",
         "auth.login.begin",
         "auth.operation.get",
