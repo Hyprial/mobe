@@ -5,7 +5,9 @@
 #   device key reading, and prepared-input startup receipt planning/replay).
 # - Never imports or calls OrgFS or app._start_forwarding_supervisor directly
 #   for startup planning; callers pass prepared immutable space snapshots down.
-"""Single per-home daemon tailnet lifecycle service (slice 1)."""
+# Decision record (tailnet-module-unification slice 2, 2026-12-12):
+# - Issues invitations through the per-home service without upward callbacks.
+"""Single per-home daemon tailnet lifecycle service."""
 
 from __future__ import annotations
 
@@ -20,6 +22,8 @@ from mobe.core.runtime.ports import (
     Binding,
     CreateReceipt,
     DeviceKeyMaterial,
+    InviteGrant,
+    InviteReceipt,
     MembershipSnapshot,
     Op,
     PreparedSpaceImport,
@@ -34,6 +38,7 @@ from ..receipts import plan_startup_imports, replay_startup_receipts
 from ..sidecar import DeviceKeyReader, SidecarRpc
 from .bind import bind as bind_scope_impl
 from .create import create_tailnet
+from .invite import invite_tailnet
 from .projection import (
     candidates as project_candidates,
     owner_for_key as project_owner_for_key,
@@ -43,7 +48,7 @@ from .projection import (
 
 
 class TailnetService:
-    """Per-home tailnet service backing bind, read-only status/projections, and create."""
+    """Per-home tailnet service backing bind, status/projections, create, and invite."""
 
     def __init__(
         self,
@@ -120,6 +125,19 @@ class TailnetService:
             keys=self._keys,
             rpc=self._rpc,
             status_reader=self.status,
+        )
+
+    def invite(
+        self,
+        target: Binding,
+        grant: InviteGrant,
+        op: Op,
+    ) -> InviteReceipt:
+        return invite_tailnet(
+            target=target,
+            grant=grant,
+            op=op,
+            rpc=self._rpc,
         )
 
     def candidates(
