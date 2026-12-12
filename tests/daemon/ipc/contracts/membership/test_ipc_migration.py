@@ -73,16 +73,16 @@ def test_new_methods_can_be_declared_without_migrating_their_whole_family() -> N
         "agent.migrate.rollback",
     } <= MIGRATED_METHODS
     assert "agent" not in MIGRATED_FAMILIES
-    assert MIGRATED_FAMILIES == {"daemon", "identity", "orgfs", "user", "userKey"}
+    assert MIGRATED_FAMILIES == {"daemon", "identity", "orgfs", "routine", "user", "userKey"}
 
 
-def test_b3_ledger_accounting_and_prefix_retirement() -> None:
+def test_b4_ledger_accounting_and_prefix_retirement() -> None:
     root = Path(__file__).resolve().parents[5]
     baseline = json.loads(
         (root / "scripts/ci/legacy-method-baseline.json").read_text(encoding="utf-8")
     )
-    assert len(baseline["methods"]) == 27
-    assert set(baseline["prefixes"]) == {"routine.", "workflow.history."}
+    assert len(baseline["methods"]) == 24
+    assert baseline["prefixes"] == ["workflow.history."]
     assert {
         "agent.config.rebind",
         "agent.migrate.preflight",
@@ -95,6 +95,9 @@ def test_b3_ledger_accounting_and_prefix_retirement() -> None:
         "message.ack",
         "message.reply",
         "outbox.prune",
+        "routine.add",
+        "routine.remove",
+        "routine.set",
     }.isdisjoint(baseline["methods"])
 
 
@@ -149,7 +152,6 @@ def test_every_declared_name_belongs_to_an_explicit_migrated_family() -> None:
         "outbox",
         "pac",
         "progress",
-        "routine",
         "service",
         "targets",
         "teleport",

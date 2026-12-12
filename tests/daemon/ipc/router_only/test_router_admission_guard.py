@@ -117,13 +117,11 @@ def test_an_unknown_name_gets_the_answer_it_got_without_the_guard(
         ("workflow.bogus", ("refused", ipc_errors.METHOD_NOT_FOUND)),
     ],
 )
-def test_an_unknown_name_answers_as_the_serving_daemon_always_did(method, expected) -> None:
+def test_an_unknown_name_returns_the_expected_error(method, expected) -> None:
     assert _outcome(method)[:2] == expected
 
 
-@pytest.mark.parametrize(
-    "method", [n for n in UNKNOWN_NAMES if not n.startswith("routine.")]
-)
+@pytest.mark.parametrize("method", UNKNOWN_NAMES)
 def test_an_unknown_name_is_refused_before_any_branch_runs(method) -> None:
     router = _Router()
     with pytest.raises(DaemonRequestError) as unknown:
