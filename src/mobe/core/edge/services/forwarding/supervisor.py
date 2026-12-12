@@ -487,7 +487,7 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin, ForwardingMailboxMixi
             self.last_membership_observation = {'code': error.code, 'observedAtMs': int(time.time() * 1000)}
             raise
         if op == 'membership-status' and not params.get('tailnetId'):
-            from .membership.projection import public_observation
+            from mobe.core.edge.services.tailnet import public_observation
             self.last_membership_observation = public_observation(result) | {
                 'observedAtMs': int(time.time() * 1000), 'observedMonotonic': time.monotonic(),
                 'sidecarPid': self.current_pid}

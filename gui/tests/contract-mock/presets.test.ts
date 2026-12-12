@@ -38,6 +38,18 @@ function login(params: Record<string, unknown>) {
   });
 }
 
+it('offers a matching sign-in example for every subscription shown by the provider catalog', () => {
+  const mock = createContractMock(real, { scenario: 'success' });
+  const catalog = mock.selectedCase('user.provider.catalog')?.result as {
+    choices: Array<{ provider: string; kind: string }>;
+  };
+  const subscriptions = catalog.choices.filter((choice) => choice.kind === 'subscription');
+  expect(subscriptions.length).toBeGreaterThan(0);
+  for (const { provider, kind } of subscriptions) {
+    expect(mock.handle('user.provider.login', { provider, kind }).status).toBe(200);
+  }
+});
+
 describe('login guard', () => {
   it.each([
     { setupToken: 'ordinary-secret' },

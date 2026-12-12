@@ -36,7 +36,7 @@ from mobe.core.domain.cells.kinds.org.org_directory import (
     protected_directory_doc_id,
 )
 
-from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
+from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service, key, member
 
 OWNER = "owner@example"
 INVITEE_OWNER = "bob@example"
@@ -337,6 +337,12 @@ def _service(
         "now": lambda: TEST_NOW,
     }
     defaults.update(overrides)
+    if "tailnet" not in defaults and defaults.get("membership_request") is not None:
+        defaults["tailnet"] = make_tailnet_service(
+            home,
+            rpc=defaults["membership_request"],
+            own_address=defaults.get("read_own_address"),
+        )
     return OrgNetworkService(
         fs=fs,
         home=home,
