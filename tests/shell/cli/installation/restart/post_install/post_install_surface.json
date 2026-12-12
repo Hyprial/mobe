@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 481,
+  "primedModuleCount": 482,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -632,6 +632,7 @@
     "mobe.kernel.impl.manysys.signals",
     "mobe.kernel.impl.manysys.signals.stdin_stop",
     "mobe.kernel.impl.manysys.signals.termination",
+    "mobe.kernel.impl.manysys.system_proxy",
     "mobe.kernel.impl.observation",
     "mobe.kernel.impl.observation.contracts",
     "mobe.kernel.impl.primitives",
