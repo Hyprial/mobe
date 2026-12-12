@@ -350,7 +350,7 @@
 .chat-composer-float__row {
   position: relative;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--ui-space-2);
   padding: var(--ui-space-2) var(--ui-space-3);
   border: 1px solid var(--ui-border);
@@ -434,6 +434,17 @@
   font-size: var(--ui-text-xs);
 }
 
+.chat-composer-float__row .ui-icon-button {
+  flex: none;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-ground-2);
+}
+
+.chat-composer-float__row .chat-composer-float__send {
+  color: var(--ui-on-accent);
+  background: var(--ui-accent);
+}
+
 .chat-composer-float__input {
   flex: 1;
   min-width: 0;
@@ -446,6 +457,11 @@
   font: inherit;
   line-height: var(--ui-leading-normal);
   padding: var(--ui-space-2) 0;
+}
+
+.chat-composer-float__input::placeholder {
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .chat-composer-float__input:focus {
