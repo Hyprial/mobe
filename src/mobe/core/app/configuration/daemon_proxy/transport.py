@@ -1,12 +1,9 @@
-"""Stdlib urllib HTTP proxy handler for the daemon proxy snapshot.
+"""Route HTTP and HTTPS requests with one immutable daemon proxy snapshot.
 
-The handler subclasses ``urllib.request.ProxyHandler`` without invoking
-``getproxies()`` so ``urllib.request.build_opener`` replaces the default
-ambient-environment handler in every mode, including direct/Off. Every
-request and every allowed redirect URL is classified afresh before choosing
-a transport, mandatory loopback destinations always bypass the proxy, and
-transport errors are redacted to fixed categories without raw proxy, host,
-or library exception text.
+The handler replaces urllib's ambient proxy and both default protocol handlers.
+It selects the connection class itself on each request, including redirects.
+Pass a custom TLS context directly to this handler. The opener still owns
+request preparation, HTTP status processing and redirect policy.
 """
 
 from __future__ import annotations
@@ -162,7 +159,9 @@ def _pinned_https_connection(server_hostname: str) -> type[http.client.HTTPSConn
     return _PinnedHTTPSConnection
 
 
-class DaemonProxyHandler(urllib.request.ProxyHandler):
+class DaemonProxyHandler(
+    urllib.request.ProxyHandler, urllib.request.HTTPHandler, urllib.request.HTTPSHandler
+):
     """Per-request routing handler driven by a daemon proxy snapshot."""
 
     handler_order = 100
@@ -172,7 +171,9 @@ class DaemonProxyHandler(urllib.request.ProxyHandler):
         snapshot: ProxySnapshotLike,
         *,
         resolver: HostResolver | None = None,
+        context: ssl.SSLContext | None = None,
     ) -> None:
+        urllib.request.HTTPSHandler.__init__(self, context=context)
         self.proxies: dict[str, str] = {}
         self._snapshot = snapshot
         self._resolver = resolver
@@ -219,50 +220,29 @@ class DaemonProxyHandler(urllib.request.ProxyHandler):
                 "destination_invalid", "destination host is not allowed"
             ) from None
 
-    def _downstream_handlers(self, protocol: str) -> list[Any]:
-        if self.parent is None:
-            return []
-        chain = self.parent.handle_open.get(protocol, ())
-        for idx, handler in enumerate(chain):
-            if handler is self:
-                return list(chain[idx + 1 :])
-        return []
-
-    def _invoke_downstream(
+    def _send(
         self,
         req: urllib.request.Request,
-        protocol: str,
         *,
         proxied: bool,
         pinned_sni: str | None = None,
     ) -> Any:
-        handlers = self._downstream_handlers(protocol)
-        if not handlers:
-            return None
-        meth_name = f"{protocol}_open"
         try:
-            for handler in handlers:
-                if (
-                    pinned_sni is not None
-                    and protocol == "https"
-                    and type(handler) is urllib.request.HTTPSHandler
-                ):
-                    result = handler.do_open(
-                        _pinned_https_connection(pinned_sni),
-                        req,
-                        context=handler._context,
-                    )
-                else:
-                    result = getattr(handler, meth_name)(req)
-                if result is not None:
-                    return result
-        except urllib.error.HTTPError:
-            raise
-        except DaemonProxyTransportError:
-            raise
-        except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
-            raise _redact_transport_error(exc, proxied=proxied) from None
-        return None
+            if req.type == "https":
+                connection = (
+                    _pinned_https_connection(pinned_sni)
+                    if pinned_sni is not None
+                    else http.client.HTTPSConnection
+                )
+                response = self.do_open(connection, req, context=self._context)
+            else:
+                response = self.do_open(http.client.HTTPConnection, req)
+            if response is None:
+                raise http.client.RemoteDisconnected()
+            return response
+        except (http.client.HTTPException, OSError) as exc:
+            failure = _redact_transport_error(exc, proxied=proxied)
+        raise failure
 
     def _open_with_policy(self, req: urllib.request.Request, protocol: str) -> Any:
         if self._mode == "unavailable":
@@ -295,37 +275,36 @@ class DaemonProxyHandler(urllib.request.ProxyHandler):
                 )
                 req.host = _format_hostport(str(connect_ip), dest.port)
                 try:
-                    return self._invoke_downstream(
+                    return self._send(
                         req,
-                        protocol,
                         proxied=False,
                         pinned_sni=dest.host if protocol == "https" else None,
                     )
                 except DaemonProxyTransportError as err:
                     last_error = err
-            if last_error is not None:
-                raise last_error
-            return None
+            assert last_error is not None
+            raise last_error
 
         if is_loopback:
             if dest.is_local_name:
                 if not req.has_header("Host"):
                     req.add_unredirected_header("Host", _format_hostport(dest.host, dest.port))
                 req.host = _format_hostport(dest.host, dest.port)
-            return self._invoke_downstream(req, protocol, proxied=False)
+            return self._send(req, proxied=False)
 
         if self._mode == "direct" or self._should_bypass_remote(dest.host):
-            return self._invoke_downstream(req, protocol, proxied=False)
+            return self._send(req, proxied=False)
 
         assert self._proxy_hostport is not None
         req.set_proxy(self._proxy_hostport, "http")
-        return self._invoke_downstream(req, protocol, proxied=True)
+        return self._send(req, proxied=True)
 
 
 def proxy_handler(
     snapshot: ProxySnapshotLike,
     *,
     resolver: HostResolver | None = None,
+    context: ssl.SSLContext | None = None,
 ) -> DaemonProxyHandler:
     """Create a stdlib urllib handler enforcing ``snapshot`` without ambient env lookup."""
-    return DaemonProxyHandler(snapshot, resolver=resolver)
+    return DaemonProxyHandler(snapshot, resolver=resolver, context=context)
