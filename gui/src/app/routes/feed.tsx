@@ -3,9 +3,8 @@
  * - This module owns the feed and notifications pages, the `notifications` popover and the two sidebar values.
  *   Its ports are the feed and notifications adapters and the shared avatar loader, built once per connection from
  *   the same client the capabilities use, so the Contract Mock preview and the formal entry share one path.
- * - A page is offered only while its ports exist and its list method is served; otherwise there is no entry and a
- *   route to it lands on the first shown page. The bell follows the notifications page (F §9.16): no served list,
- *   no bell. The sidebar values read nothing while their list is not served.
+ * - Authenticated readers can open connected views even when lists are refused. Badges stay silent.
+ *   A declined read never produces a count, an empty list, or a seen acknowledgement.
  * - A continuation goes through the composed `capabilities.groupPost`; the feed never imports chat-channels.
  * - The viewed organisation is read in `viewedOrg` alone. Until P3's `resolveViewedOrgId` reaches intg it is
  *   `shell.currentOrgId`; null means no organisation is named to the daemon.
@@ -55,8 +54,10 @@ function servedNotifications(ctx: Pick<FeedContext, 'ports' | 'canCall'>): Notif
 
 function FeedPage({ ctx, route }: { readonly ctx: FeedContext; readonly route: FeedPageRoute }) {
   const notifyUnavailable = useNotifyUnavailable();
+  const feed = servedFeed(ctx);
   const { model, actions } = useFeedController({
-    feed: servedFeed(ctx),
+    feed,
+    draftOwner: ctx.state.sessionIdentity,
     avatar: ctx.ports?.avatar,
     reply: ctx.capabilities.groupPost,
     route,
@@ -66,19 +67,32 @@ function FeedPage({ ctx, route }: { readonly ctx: FeedContext; readonly route: F
     toast: ctx.shell.toast,
     notifyUnavailable,
   });
-  return <FeedView model={model} actions={actions} />;
+  const declined = () => notifyUnavailable('动态');
+  return <FeedView model={model} actions={feed ? actions : {
+    onSelectList: declined,
+    onClearFilter: () => ctx.shell.navigate({ page: 'feed' }),
+    onRetry: declined,
+  }} />;
 }
 
 function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode: 'popover' | 'page' }) {
   const notifyUnavailable = useNotifyUnavailable();
-  const { model, actions } = useNotificationsController({
-    port: servedNotifications(ctx),
+  const port = servedNotifications(ctx);
+  const { model, actions: connected } = useNotificationsController({
+    port,
     mode,
     navigate: ctx.shell.navigate,
     closePopover: ctx.shell.closePopover,
     notifyUnavailable,
     toast: ctx.shell.toast,
   });
+  const actions = port ? connected : {
+    onRetry: () => notifyUnavailable('通知'),
+    onShowAll: () => {
+      ctx.shell.closePopover();
+      ctx.shell.navigate({ page: 'notifications' });
+    },
+  };
   return mode === 'popover'
     ? <NotificationsPopoverView model={model} actions={actions} />
     : <NotificationsPageView model={model} actions={actions} />;
@@ -92,12 +106,12 @@ export const feedModule = defineRouteModule<FeedPorts>({
     avatar: createAvatarPorts(input),
   }),
   pages: {
-    feed: (ctx) => <FeedPage ctx={ctx} route={ctx.route} />,
+    feed: (ctx) => <FeedPage key={JSON.stringify([ctx.state.sessionIdentity, viewedOrg(ctx)])} ctx={ctx} route={ctx.route} />,
     notifications: (ctx) => <Notifications ctx={ctx} mode="page" />,
   },
   available: {
-    feed: (ctx) => servedFeed(ctx) !== undefined,
-    notifications: (ctx) => servedNotifications(ctx) !== undefined,
+    feed: (ctx) => ctx.authenticated && !!ctx.ports?.feed,
+    notifications: (ctx) => ctx.authenticated && !!ctx.ports?.notifications,
   },
   popovers: {
     notifications: (ctx) => <Notifications ctx={ctx} mode="popover" />,

@@ -23,6 +23,15 @@
   gap: var(--ui-space-1);
 }
 
+.recents .ui-list-row {
+  appearance: none;
+  padding: var(--ui-space-2) var(--ui-space-3);
+}
+
+.recents .ui-list-row.is-selected:hover {
+  background: var(--ui-surface-selected);
+}
+
 .recents__heading {
   margin: 0;
   padding: var(--ui-space-1) var(--ui-space-2);

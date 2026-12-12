@@ -148,7 +148,14 @@ export function FeedView({ model, actions }: FeedViewProps) {
         ) : null}
         {model.status === 'unavailable' ? (
           <div className="feed-notice" role="status">
-            {model.errorText ? <p className="feed-notice__text">{model.errorText}</p> : null}
+            {model.errorText ? <p className="feed-notice__text">{model.errorText}</p> : actions.onRetry ? (
+              <div className="feed-intro">
+                <Icon name="sparkle" size="lg" />
+                <h2>从对话到动态</h2>
+                <p>把群聊小结分享到这里，按标签查找进展，或回到原群继续讨论。</p>
+                <Button onClick={actions.onRetry}>查看动态</Button>
+              </div>
+            ) : null}
           </div>
         ) : null}
         {model.status === 'empty' ? (
