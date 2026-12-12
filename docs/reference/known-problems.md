@@ -238,6 +238,7 @@
 | KP-430 | 残留门与 `rename.py` 的豁免规则不同步，allowlist 无法用工具重新生成 | 已登记（2026-12-11；Gap 3 手工纯缩减 7 个条目，工具保护规则待与门同步） |
 | KP-431 | E2E-004 运维文档把实测 Linux ARM64 runner 写成 macOS；E2E-011 registry 的真实环境标记易被误读为 CI 前缀也需要生产环境 | 文档已更正（2026-12-12，Gap 2）；E2E-011 保留整场景标记，CI 只跑 loopback/pty 前缀，不含真人扫码 |
 | KP-432 | macOS 薄壳被 SIGKILL 时，正在运行的独立 bootstrap 进程组会继续成为 orphan；SIGTERM/SIGINT 已走受管退出并整组回收 | 已知限制（2026-12-12 真机实测；SIGKILL 不可捕获，macOS 无 pdeathsig 保证，不硬绕；只能按已核实的测试进程身份清理） |
+| KP-433 | 慢网络下 uv 读取依赖响应体超时，macOS DMG 首开和 CLI 安装可能失败 | 待修（2026-12-12；进程级 `UV_HTTP_TIMEOUT` 临时规避；DMG 改离线种子，CLI 在线安装另行处理超时和镜像） |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -3825,3 +3826,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：登记为已知限制（2026-12-12）。SIGKILL 本身无法由进程处理，macOS 没有可与 Linux pdeathsig 等同的父子退出保证；本片不承诺该时机的零残留。
 - 依据：旧基线最终候选的自然、未冻结外部信号验收及独立进程组记录；SIGTERM/SIGINT 的真实进程回归测试；同一候选 SIGKILL 的 survivor 记录与选择性清理结果。锁与重开行为的推断来自 `clients/native/launcher/src/bootstrap/` 的加锁与回执分支，以及 `clients/native/launcher/src/platform/unix.rs` 的子进程描述符继承设置。
 - 负责人：原生壳线。
+
+## KP-433 慢网络下 uv 读取依赖响应体超时，首次安装可能失败
+
+- 现象：2026-12-12 在 macOS ARM64 上用原版 `install.sh` 复现。stable wheel 的 SHA-256 校验和受管 Python 3.12 下载均通过，随后 uv 读取依赖包的 HTTP 响应体时超时，报告 `Request failed after 3 retries`，`install.sh` 退出 1，未写 `install.json`。同一候选 DMG 的首开也到达内嵌安装器，原生壳记录 `stage=install error=NONZERO status=1`。该日志不含子进程输出，不能确认两次失败对应同一个依赖请求。
+- 影响：macOS DMG 首开与 CLI 命令行安装都执行该脚本。若 uv 下载依赖失败，安装会在写回执前停止；原生壳不会进入服务初始化或 GUI 就绪流程。
+- 规避：仅在重试进程上放宽 uv 的 HTTP 读取时限，例如在命令前设置 `UV_HTTP_TIMEOUT=90`。对于 DMG，通过能传入该进程环境的启动方式设置；已有安装器总时限仍适用。该设置不会绕过依赖下载或校验，不保证在持续断网时成功。参见 [uv 环境变量说明](https://docs.astral.sh/uv/reference/environment/#uv_http_timeout)。
+- 决定：DMG 改离线种子，随包携带 uv、受管 Python 3.12、mobe 和依赖 wheel，不含 harness SDK。首次打开从本地安装，沿用 CLI 的安装回执、所选 home、服务初始化和后续联网升级路径。CLI 在线安装的超时与镜像另行处理；本次只登记问题，不实现改动。
+- 依据：实际 macOS 安装器退出码和脱敏诊断；原生壳首开日志与候选产物内嵌脚本一致性验证。
+- 负责人：原生壳与安装发布线。
