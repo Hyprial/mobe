@@ -16,6 +16,7 @@ from mobe.core.domain.messaging.dispatch.remote.expansion import (
 from mobe.core.domain.pac.graphs.authority import PacGraphAuthority
 from mobe.core.domain.pac.graphs.reactor import NullSender
 from mobe.core.domain.pac.storage.store import PacGraphStore
+from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.identity import PAC_EXPANSION_INVALID, PacError
 from mobe.kernel import DaemonRequestError
 
@@ -108,7 +109,7 @@ def test_only_definitive_invalid_result_allows_corrected_attempt():
 
 
 @pytest.mark.parametrize("use_authority", [False, True])
-@pytest.mark.parametrize("method", ["expansion_preview", "outcome"])
+@pytest.mark.parametrize("method", ["expansion_preview", "outcome", "flag-set", "flag-set-artifact-producer", "flag-set-artifact-registry"])
 @pytest.mark.parametrize("selection", [{"tier": "fast"}, {
     "harness": "codex", "provider": "openai", "model": "gpt-5.6-luna",
 }], ids=["tier", "explicit"])
@@ -195,6 +196,30 @@ def test_two_daemon_remote_expansion_is_preflighted_on_origin(
             "requestId": request_id,
             "reasonRef": "evidence:remote-expansion",
         }
+        if method.startswith("flag-set"):
+            executor._pac_bound_caller = lambda _params: caller
+            executor._handle_pac_write = MethodType(_WorkflowSurfaceMixin._handle_pac_write, executor)
+            executor._ipc_pac_write = MethodType(_WorkflowSurfaceMixin._ipc_pac_write, executor)
+
+        def complete(expansion):
+            if method.startswith("flag-set"):
+                params = {**completion, "expectedRequest": request_id, "expansion": expansion}
+                if method == "flag-set-artifact-producer":
+                    return _WorkflowSurfaceMixin._ipc_pac_write(executor, "pac.flag.set", params)
+                return METHOD_REGISTRY.invoke(executor, "pac.flag.set", params)
+            return _WorkflowSurfaceMixin._ipc_workflow_complete_or_fail(
+                executor, "workflow.complete", {**completion, "expansion": expansion}
+            )
+
+        if method in ("flag-set-artifact-producer", "flag-set-artifact-registry"):
+            specification = next((origin.remote.database.parent / "workflow-artifacts").glob("*/specification.json"))
+            specification.unlink()
+            with pytest.raises(DaemonRequestError) as missing:
+                complete(child_document(1, launch=selection))
+            assert (missing.value.code, missing.value.data) == ("WORKFLOW_ARTIFACT_UNAVAILABLE", None)
+            assert_expansion_unpublished(origin.remote.database, graph_id, request_id)
+            return
+
         invalid = child_document(1, launch={
             "harness": "codex", "provider": "other", "model": "gpt-5.6-luna",
         })
@@ -206,15 +231,13 @@ def test_two_daemon_remote_expansion_is_preflighted_on_origin(
             assert error.value.data == {"field": "nodes[0].launch", "reason": "syntax"}
         else:
             with pytest.raises(DaemonRequestError) as error:
-                _WorkflowSurfaceMixin._ipc_workflow_complete_or_fail(
-                    executor, "workflow.complete", {**completion, "expansion": invalid}
-                )
+                complete(invalid)
             assert error.value.data is None
         assert error.value.code == PAC_EXPANSION_INVALID
         assert str(error.value) == "nodes[0].launch: codex supports model providers 'openai' and 'deepseek'"
         assert_expansion_unpublished(origin.remote.database, graph_id, request_id)
         assert origin.remote.current(grant)["current"]
-        if method == "outcome":
+        if method in ("outcome", "flag-set"):
             read = PacGraphStore(executor.remote.database, read_only=True)
             try:
                 row = read._db.execute(
@@ -229,9 +252,7 @@ def test_two_daemon_remote_expansion_is_preflighted_on_origin(
             finally:
                 read.close()
         valid = child_document(1, launch=selection)
-        result = _WorkflowSurfaceMixin._ipc_workflow_complete_or_fail(
-            executor, "workflow.complete", {**completion, "expansion": valid}
-        )
+        result = complete(valid)
         assert result["returnState"] == "accepted"
         parent = origin._workflow_service.status(run_id=graph_id)
         placeholder = next(node for node in parent["nodes"] if node["nodeId"] == "slot")

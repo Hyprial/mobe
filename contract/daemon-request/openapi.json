@@ -170296,6 +170296,1500 @@
     },
     {
       "audience": [
+        "local-operator",
+        "bound-agent"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "enum": [
+                  "INVALID_ARGUMENT",
+                  "STALE_SESSION",
+                  "SESSION_SUPERSEDED"
+                ]
+              }
+            },
+            "required": [
+              "cause"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_OVERLOADED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_PENDING",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "correlationId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "correlationId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_NOT_OWNER",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_NODE_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "pac.actor.stop"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "pac.actor.stop",
+      "owner": "daemon.pac",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "actorName": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "graphId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "actor",
+          "sessionRef",
+          "graphId",
+          "actorName"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "actorName": {
+            "type": "string"
+          },
+          "desired": {
+            "const": "down"
+          },
+          "graphId": {
+            "type": "string"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok",
+          "graphId",
+          "actorName",
+          "desired"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "enum": [
+                  "INVALID_ARGUMENT",
+                  "STALE_SESSION",
+                  "SESSION_SUPERSEDED"
+                ]
+              }
+            },
+            "required": [
+              "cause"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_OVERLOADED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_PENDING",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "correlationId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "correlationId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_CLOSED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_NOT_ACTIVE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_FLAG_NOT_OWNER",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "actor": {
+                "type": "string"
+              },
+              "nodeId": {
+                "type": "string"
+              },
+              "owner": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "nodeId",
+              "owner",
+              "actor"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "PAC_FLAG_NOT_SET",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_EXPANSION_SYSTEM_NODE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_EXPANSION_ALREADY_BOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REQUEST_STALE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_OUTCOME_CONFLICT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "pac.flag.reset"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "pac.flag.reset",
+      "owner": "daemon.pac",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "graphId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "nodeId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "reasonRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "actor",
+          "sessionRef",
+          "graphId",
+          "nodeId"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "delivered": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "deliveryError": {
+                "type": "string"
+              },
+              "event": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "const": "reset"
+                  },
+                  "actor": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "integer"
+                  },
+                  "eventId": {
+                    "type": "string"
+                  },
+                  "graphId": {
+                    "type": "string"
+                  },
+                  "nodeId": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "eventId",
+                  "graphId",
+                  "nodeId",
+                  "action",
+                  "actor",
+                  "at",
+                  "version"
+                ],
+                "type": "object"
+              },
+              "notifications": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "edge": {
+                      "type": "string"
+                    },
+                    "eventId": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "turn",
+                        "withdraw",
+                        "overdue",
+                        "launch_failed",
+                        "actor_alert"
+                      ]
+                    },
+                    "node": {
+                      "type": "string"
+                    },
+                    "plan": {
+                      "additionalProperties": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null",
+                          "array",
+                          "object"
+                        ]
+                      },
+                      "properties": {},
+                      "type": "object"
+                    },
+                    "recipient": {
+                      "type": "string"
+                    },
+                    "round": {
+                      "type": "integer"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "eventId",
+                    "edge",
+                    "kind",
+                    "recipient",
+                    "node",
+                    "text"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "ok": {
+                "const": true
+              },
+              "undelivered": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ok",
+              "event",
+              "notifications",
+              "delivered",
+              "undelivered"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "delivered": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "deliveryPending": {
+                "type": "boolean"
+              },
+              "event": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "const": "reset"
+                  },
+                  "actor": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "integer"
+                  },
+                  "eventId": {
+                    "type": "string"
+                  },
+                  "graphId": {
+                    "type": "string"
+                  },
+                  "nodeId": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "eventId",
+                  "graphId",
+                  "nodeId",
+                  "action",
+                  "actor",
+                  "at",
+                  "version"
+                ],
+                "type": "object"
+              },
+              "notifications": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "edge": {
+                      "type": "string"
+                    },
+                    "eventId": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "turn",
+                        "withdraw",
+                        "overdue",
+                        "launch_failed",
+                        "actor_alert"
+                      ]
+                    },
+                    "node": {
+                      "type": "string"
+                    },
+                    "plan": {
+                      "additionalProperties": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null",
+                          "array",
+                          "object"
+                        ]
+                      },
+                      "properties": {},
+                      "type": "object"
+                    },
+                    "recipient": {
+                      "type": "string"
+                    },
+                    "round": {
+                      "type": "integer"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "eventId",
+                    "edge",
+                    "kind",
+                    "recipient",
+                    "node",
+                    "text"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "ok": {
+                "const": true
+              },
+              "undelivered": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ok",
+              "event",
+              "notifications",
+              "delivered",
+              "undelivered",
+              "deliveryPending"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "event": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "const": "reset"
+                  },
+                  "actor": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "integer"
+                  },
+                  "eventId": {
+                    "type": "string"
+                  },
+                  "graphId": {
+                    "type": "string"
+                  },
+                  "nodeId": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "eventId",
+                  "graphId",
+                  "nodeId",
+                  "action",
+                  "actor",
+                  "at",
+                  "version"
+                ],
+                "type": "object"
+              },
+              "eventId": {
+                "type": "string"
+              },
+              "ok": {
+                "const": true
+              },
+              "requestId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ok",
+              "eventId",
+              "requestId",
+              "event"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {},
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "enum": [
+                  "INVALID_ARGUMENT",
+                  "STALE_SESSION",
+                  "SESSION_SUPERSEDED"
+                ]
+              }
+            },
+            "required": [
+              "cause"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_OVERLOADED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_PENDING",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "correlationId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "correlationId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_CLOSED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_NOT_ACTIVE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_FLAG_NOT_OWNER",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "actor": {
+                "type": "string"
+              },
+              "nodeId": {
+                "type": "string"
+              },
+              "owner": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "nodeId",
+              "owner",
+              "actor"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "PAC_FLAG_ALREADY_SET",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_EXPANSION_SYSTEM_NODE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_EXPANSION_INVALID",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "field",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "PAC_EXPANSION_ALREADY_BOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_EXPANSION_POLICY_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_WORKTREE_PREPARE_FAILED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_WORKTREE_IDENTITY_MISMATCH",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_ARTIFACT_CHANGED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_ARTIFACT_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_NOT_OWNER",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REQUEST_STALE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_DEADLINE_EXPIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_OUTPUT_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_OUTCOME_CONFLICT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_OWNER_UNSUPPORTED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_ACTOR_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DISPATCH_ROLE_MISMATCH",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "USER_AGENT_IMMUTABLE",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "pac.flag.set"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "pac.flag.set",
+      "owner": "daemon.pac",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "expansion": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "expectedRequest": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "graphId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "nodeId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "outputText": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "reasonRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "actor",
+          "sessionRef",
+          "graphId",
+          "nodeId"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "delivered": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "deliveryError": {
+                "type": "string"
+              },
+              "event": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "const": "set"
+                  },
+                  "actor": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "integer"
+                  },
+                  "eventId": {
+                    "type": "string"
+                  },
+                  "graphId": {
+                    "type": "string"
+                  },
+                  "nodeId": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "eventId",
+                  "graphId",
+                  "nodeId",
+                  "action",
+                  "actor",
+                  "at",
+                  "version"
+                ],
+                "type": "object"
+              },
+              "notifications": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "edge": {
+                      "type": "string"
+                    },
+                    "eventId": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "turn",
+                        "withdraw",
+                        "overdue",
+                        "launch_failed",
+                        "actor_alert"
+                      ]
+                    },
+                    "node": {
+                      "type": "string"
+                    },
+                    "plan": {
+                      "additionalProperties": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null",
+                          "array",
+                          "object"
+                        ]
+                      },
+                      "properties": {},
+                      "type": "object"
+                    },
+                    "recipient": {
+                      "type": "string"
+                    },
+                    "round": {
+                      "type": "integer"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "eventId",
+                    "edge",
+                    "kind",
+                    "recipient",
+                    "node",
+                    "text"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "ok": {
+                "const": true
+              },
+              "undelivered": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ok",
+              "event",
+              "notifications",
+              "delivered",
+              "undelivered"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "delivered": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "deliveryPending": {
+                "type": "boolean"
+              },
+              "event": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "const": "set"
+                  },
+                  "actor": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "integer"
+                  },
+                  "eventId": {
+                    "type": "string"
+                  },
+                  "graphId": {
+                    "type": "string"
+                  },
+                  "nodeId": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "eventId",
+                  "graphId",
+                  "nodeId",
+                  "action",
+                  "actor",
+                  "at",
+                  "version"
+                ],
+                "type": "object"
+              },
+              "notifications": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "edge": {
+                      "type": "string"
+                    },
+                    "eventId": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "turn",
+                        "withdraw",
+                        "overdue",
+                        "launch_failed",
+                        "actor_alert"
+                      ]
+                    },
+                    "node": {
+                      "type": "string"
+                    },
+                    "plan": {
+                      "additionalProperties": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null",
+                          "array",
+                          "object"
+                        ]
+                      },
+                      "properties": {},
+                      "type": "object"
+                    },
+                    "recipient": {
+                      "type": "string"
+                    },
+                    "round": {
+                      "type": "integer"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "eventId",
+                    "edge",
+                    "kind",
+                    "recipient",
+                    "node",
+                    "text"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "ok": {
+                "const": true
+              },
+              "undelivered": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ok",
+              "event",
+              "notifications",
+              "delivered",
+              "undelivered",
+              "deliveryPending"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "event": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "const": "set"
+                  },
+                  "actor": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "integer"
+                  },
+                  "eventId": {
+                    "type": "string"
+                  },
+                  "graphId": {
+                    "type": "string"
+                  },
+                  "nodeId": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "eventId",
+                  "graphId",
+                  "nodeId",
+                  "action",
+                  "actor",
+                  "at",
+                  "version"
+                ],
+                "type": "object"
+              },
+              "eventId": {
+                "type": "string"
+              },
+              "ok": {
+                "const": true
+              },
+              "requestId": {
+                "type": "string"
+              },
+              "returnState": {
+                "const": "accepted"
+              }
+            },
+            "required": [
+              "ok",
+              "eventId",
+              "requestId",
+              "event",
+              "returnState"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "childGraphId": {
+                "type": "string"
+              },
+              "event": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "const": "set"
+                  },
+                  "actor": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "integer"
+                  },
+                  "eventId": {
+                    "type": "string"
+                  },
+                  "graphId": {
+                    "type": "string"
+                  },
+                  "nodeId": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "eventId",
+                  "graphId",
+                  "nodeId",
+                  "action",
+                  "actor",
+                  "at",
+                  "version"
+                ],
+                "type": "object"
+              },
+              "eventId": {
+                "type": "string"
+              },
+              "expansionDigest": {
+                "type": "string"
+              },
+              "ok": {
+                "const": true
+              },
+              "requestId": {
+                "type": "string"
+              },
+              "returnState": {
+                "const": "accepted"
+              }
+            },
+            "required": [
+              "ok",
+              "eventId",
+              "requestId",
+              "event",
+              "childGraphId",
+              "expansionDigest",
+              "returnState"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "requestId": {
+                "type": "string"
+              },
+              "returnState": {
+                "const": "pending"
+              }
+            },
+            "required": [
+              "ok",
+              "requestId",
+              "returnState"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {},
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
         "local-operator"
       ],
       "confirmation": "none",
@@ -170489,6 +171983,619 @@
           "params": {}
         }
       ]
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "enum": [
+                  "INVALID_ARGUMENT",
+                  "STALE_SESSION",
+                  "SESSION_SUPERSEDED"
+                ]
+              }
+            },
+            "required": [
+              "cause"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_OVERLOADED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_PENDING",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "correlationId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "correlationId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_NOT_OWNER",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_CLOSED",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "pac.graph.activate"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "pac.graph.activate",
+      "owner": "daemon.pac",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "graphId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "actor",
+          "sessionRef",
+          "graphId"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "integer"
+              },
+              "by": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "type": "object"
+          },
+          "closed": {
+            "type": "null"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "edges": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "forward",
+                    "back"
+                  ]
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "graphId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "actorName": {
+                  "type": "string"
+                },
+                "briefRef": {
+                  "type": "string"
+                },
+                "deadlineMs": {
+                  "type": "integer"
+                },
+                "flag": {
+                  "type": "boolean"
+                },
+                "flagReasonRef": {
+                  "type": "string"
+                },
+                "flagSetAt": {
+                  "type": "integer"
+                },
+                "flagSetBy": {
+                  "type": "string"
+                },
+                "guardedByNodeId": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "task",
+                    "clock",
+                    "actor",
+                    "end"
+                  ]
+                },
+                "launchRef": {
+                  "type": "string"
+                },
+                "nodeId": {
+                  "type": "string"
+                },
+                "owner": {
+                  "type": "string"
+                },
+                "requires": {
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null",
+                      "array",
+                      "object"
+                    ]
+                  },
+                  "properties": {},
+                  "type": "object"
+                }
+              },
+              "required": [
+                "nodeId",
+                "owner",
+                "briefRef",
+                "kind",
+                "flag"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "const": true
+          },
+          "operationKey": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "graphId",
+          "name",
+          "version",
+          "createdBy",
+          "active",
+          "closed",
+          "nodes",
+          "edges"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "enum": [
+                  "INVALID_ARGUMENT",
+                  "STALE_SESSION",
+                  "SESSION_SUPERSEDED"
+                ]
+              }
+            },
+            "required": [
+              "cause"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_OVERLOADED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_PENDING",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "correlationId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "correlationId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_NOT_OWNER",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "pac.graph.close"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "pac.graph.close",
+      "owner": "daemon.pac",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "graphId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "actor",
+          "sessionRef",
+          "graphId"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "type": "integer"
+                  },
+                  "by": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at",
+                  "by"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "closed": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "integer"
+              },
+              "by": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "type": "object"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "edges": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "forward",
+                    "back"
+                  ]
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "graphId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "actorName": {
+                  "type": "string"
+                },
+                "briefRef": {
+                  "type": "string"
+                },
+                "deadlineMs": {
+                  "type": "integer"
+                },
+                "flag": {
+                  "type": "boolean"
+                },
+                "flagReasonRef": {
+                  "type": "string"
+                },
+                "flagSetAt": {
+                  "type": "integer"
+                },
+                "flagSetBy": {
+                  "type": "string"
+                },
+                "guardedByNodeId": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "task",
+                    "clock",
+                    "actor",
+                    "end"
+                  ]
+                },
+                "launchRef": {
+                  "type": "string"
+                },
+                "nodeId": {
+                  "type": "string"
+                },
+                "owner": {
+                  "type": "string"
+                },
+                "requires": {
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null",
+                      "array",
+                      "object"
+                    ]
+                  },
+                  "properties": {},
+                  "type": "object"
+                }
+              },
+              "required": [
+                "nodeId",
+                "owner",
+                "briefRef",
+                "kind",
+                "flag"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "const": true
+          },
+          "operationKey": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "graphId",
+          "name",
+          "version",
+          "createdBy",
+          "active",
+          "closed",
+          "nodes",
+          "edges"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
     },
     {
       "audience": [
@@ -183409,6 +185516,266 @@
       "confirmation": "none",
       "errors": [
         {
+          "code": "PAC_PRINCIPAL_UNVERIFIED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cause"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_NOT_OWNER",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_OVERLOADED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_PENDING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_WORKER_RECEIPT_MISMATCH",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "workflow.cancel"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "workflow.cancel",
+      "owner": "daemon.workflow",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "runId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "runId"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "backend": {
+            "const": "pac"
+          },
+          "closedAtMs": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "createdAtMs": {
+            "type": "integer"
+          },
+          "edges": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "graphId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "onFailure": {
+            "type": "string"
+          },
+          "parentGraphId": {
+            "type": "string"
+          },
+          "parentNodeId": {
+            "type": "string"
+          },
+          "reasonRef": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "roster": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "properties": {},
+            "type": "object"
+          },
+          "rosterDigest": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "sender": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "workerCleanup": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "runId",
+          "graphId",
+          "backend",
+          "name",
+          "state",
+          "onFailure",
+          "sender",
+          "createdAtMs",
+          "closedAtMs",
+          "nodes",
+          "edges",
+          "reasonRef"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": {
             "additionalProperties": false,
@@ -185758,6 +188125,247 @@
       "confirmation": "none",
       "errors": [
         {
+          "code": "PAC_PRINCIPAL_UNVERIFIED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cause"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "workflow.history.status"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": false,
+      "name": "workflow.history.status",
+      "owner": "daemon.workflow",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "runId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "runId"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "null"
+          ]
+        },
+        "properties": {
+          "backend": {
+            "const": "legacy-archive"
+          },
+          "createdAtMs": {
+            "type": [
+              "string",
+              "number",
+              "null"
+            ]
+          },
+          "cutoverReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deliveries": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "type": [
+                    "string",
+                    "number",
+                    "null"
+                  ]
+                },
+                "deliveryId": {
+                  "type": [
+                    "string",
+                    "number",
+                    "null"
+                  ]
+                },
+                "targetRef": {
+                  "type": [
+                    "string",
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "deliveryId",
+                "actor",
+                "targetRef"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "priorState": {
+            "type": [
+              "string",
+              "number",
+              "null"
+            ]
+          },
+          "readOnly": {
+            "const": true
+          },
+          "runId": {
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "null"
+                ]
+              },
+              "properties": {
+                "conversationId": {
+                  "type": [
+                    "string",
+                    "number",
+                    "null"
+                  ]
+                },
+                "deadlineMs": {
+                  "type": [
+                    "string",
+                    "number",
+                    "null"
+                  ]
+                },
+                "extendCount": {
+                  "type": [
+                    "string",
+                    "number",
+                    "null"
+                  ]
+                },
+                "replyExcerpt": {
+                  "type": [
+                    "string",
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "conversationId",
+                "replyExcerpt",
+                "deadlineMs",
+                "extendCount"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "createdAtMs",
+          "deliveries",
+          "runId",
+          "backend",
+          "readOnly",
+          "targets",
+          "priorState",
+          "cutoverReason"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
           "description": "all must be a boolean, or the agent selector is not a bare agent name or canonical local URI; no data payload."
@@ -186835,6 +189443,521 @@
       "confirmation": "none",
       "errors": [
         {
+          "code": "PAC_PRINCIPAL_UNVERIFIED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cause"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_NODE_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_WORKER_RECEIPT_MISMATCH",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "workflow.node.inspect"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": false,
+      "name": "workflow.node.inspect",
+      "owner": "daemon.workflow",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "graphId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "nodeId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "requestId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "runId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "target": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "runId",
+          "target"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "backend": {
+                "const": "pac"
+              },
+              "conversationId": {
+                "type": "string"
+              },
+              "daemonEpoch": {
+                "type": "string"
+              },
+              "deliveries": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "actor": {
+                      "type": "string"
+                    },
+                    "deliveryId": {
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "deliveryId",
+                    "requestId",
+                    "actor"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "flag": {
+                "type": "boolean"
+              },
+              "graphId": {
+                "type": "string"
+              },
+              "identityAvailable": {
+                "type": "boolean"
+              },
+              "node": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": "object"
+              },
+              "observedAt": {
+                "type": "integer"
+              },
+              "owner": {
+                "type": "string"
+              },
+              "progress": {
+                "additionalProperties": false,
+                "properties": {
+                  "events": {
+                    "items": {
+                      "additionalProperties": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null",
+                          "array",
+                          "object"
+                        ]
+                      },
+                      "properties": {},
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "gaps": {
+                    "type": "boolean"
+                  },
+                  "truncated": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "events",
+                  "gaps",
+                  "truncated"
+                ],
+                "type": "object"
+              },
+              "reasonRef": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "requestId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "results": {
+                "additionalProperties": false,
+                "properties": {
+                  "evidenceRef": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "outputText": {
+                    "type": "string"
+                  },
+                  "replies": {
+                    "items": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null",
+                        "array",
+                        "object"
+                      ]
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "replies",
+                  "evidenceRef"
+                ],
+                "type": "object"
+              },
+              "roster": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": "object"
+              },
+              "rosterDigest": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "schemaVersion": {
+                "const": 2
+              },
+              "sender": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "tracking": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": "object"
+              },
+              "workerCleanup": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "backend",
+              "graphId",
+              "runId",
+              "target",
+              "node",
+              "sender",
+              "owner",
+              "tracking",
+              "conversationId",
+              "observedAt",
+              "daemonEpoch",
+              "requestId",
+              "flag",
+              "reasonRef",
+              "deliveries",
+              "identityAvailable",
+              "progress",
+              "results"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
+                "type": "boolean"
+              },
+              "graphId": {
+                "type": "string"
+              },
+              "node": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": "object"
+              },
+              "ok": {
+                "const": true
+              },
+              "requestId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "return": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": "object"
+              },
+              "sender": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ok",
+              "graphId",
+              "node",
+              "requestId",
+              "state",
+              "sender",
+              "current",
+              "return"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "authorityAvailable": {
+                "const": false
+              },
+              "current": {
+                "type": "null"
+              },
+              "graphId": {
+                "type": "string"
+              },
+              "ok": {
+                "const": true
+              },
+              "requestId": {
+                "type": "string"
+              },
+              "return": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": "object"
+              }
+            },
+            "required": [
+              "ok",
+              "graphId",
+              "requestId",
+              "current",
+              "authorityAvailable",
+              "return"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {},
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
           "code": "INVALID_ARGUMENT",
           "dataSchema": {
             "additionalProperties": false,
@@ -187734,6 +190857,256 @@
         "type": "object"
       },
       "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator",
+        "bound-agent"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "PAC_PRINCIPAL_UNVERIFIED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cause"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_WORKER_RECEIPT_MISMATCH",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "workflow.status"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": false,
+      "name": "workflow.status",
+      "owner": "daemon.workflow",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "runId": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "runId"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "backend": {
+            "const": "pac"
+          },
+          "closedAtMs": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "createdAtMs": {
+            "type": "integer"
+          },
+          "edges": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "graphId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "onFailure": {
+            "type": "string"
+          },
+          "parentGraphId": {
+            "type": "string"
+          },
+          "parentNodeId": {
+            "type": "string"
+          },
+          "reasonRef": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "roster": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "properties": {},
+            "type": "object"
+          },
+          "rosterDigest": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "sender": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "workerCleanup": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "runId",
+          "graphId",
+          "backend",
+          "name",
+          "state",
+          "onFailure",
+          "sender",
+          "createdAtMs",
+          "closedAtMs",
+          "nodes",
+          "edges",
+          "reasonRef"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
     },
     {
       "audience": [

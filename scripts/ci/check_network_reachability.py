@@ -10,7 +10,7 @@ Relative imports in a package ``__init__`` resolve against the package itself,
 so re-exported annotations reach the defining module. OrgNetworkService receives
 an OrgFs protocol in its constructor. Its storage calls also reach matching
 replicated-space implementations when the method name is common elsewhere.
-The workflow control group adds its registered callbacks at the exact
+Migrated workflow and PAC callbacks are resolved at the exact
 ``MethodRegistry.invoke`` call to ``binding.handler``.
 Existing root/caller/boundary paths live in a reviewed baseline; only a newly
 reachable path fails CI. Runtime owner tracing covers dynamic protocol dispatch
@@ -38,18 +38,27 @@ REGISTRY_INVOKE = f"{METHOD_REGISTRY_TYPE}.invoke"
 IMPORTED_RECEIVER_TYPES = {
     "mobe.core.edge.api.request_catalog.METHOD_REGISTRY": METHOD_REGISTRY_TYPE,
 }
-WORKFLOW_CONTROL_HANDLERS = frozenset(
-    f"mobe.core.edge.api.request_catalog.workflow.control.{name}"
-    for name in (
-        "_handle_dispatch_matrix_resolve",
-        "_handle_workflow_remote_current",
-        "_handle_workflow_worker_stop",
-        "_handle_workflow_worker_restart",
-        "_handle_workflow_start",
-        "_handle_workflow_plan",
-        "_handle_workflow_expansion_plan",
-        "_handle_workflow_complete",
-        "_handle_workflow_fail",
+REGISTRY_HANDLERS = frozenset(
+    f"mobe.core.edge.api.request_catalog.{path}"
+    for path in (
+        "workflow.control._handle_dispatch_matrix_resolve",
+        "workflow.control._handle_workflow_remote_current",
+        "workflow.control._handle_workflow_worker_stop",
+        "workflow.control._handle_workflow_worker_restart",
+        "workflow.control._handle_workflow_start",
+        "workflow.control._handle_workflow_plan",
+        "workflow.control._handle_workflow_expansion_plan",
+        "workflow.control._handle_workflow_complete",
+        "workflow.control._handle_workflow_fail",
+        "workflow.state._handle_workflow_status",
+        "workflow.state._handle_workflow_node_inspect",
+        "workflow.state._handle_workflow_cancel",
+        "workflow.state._handle_workflow_history_status",
+        "pac_control._handle_pac_flag_set",
+        "pac_control._handle_pac_flag_reset",
+        "pac_control._handle_pac_graph_activate",
+        "pac_control._handle_pac_graph_close",
+        "pac_control._handle_pac_actor_stop",
     )
 )
 ORG_NETWORK_SERVICE = "mobe.core.domain.cells.kinds.org.network.service.OrgNetworkService"
@@ -426,7 +435,7 @@ def _resolve_calls(
         if parts is None:
             continue
         if function.name == REGISTRY_INVOKE and parts == ("binding", "handler"):
-            edges.update(WORKFLOW_CONTROL_HANDLERS)
+            edges.update(REGISTRY_HANDLERS)
         imported = aliases.get(parts[0])
         if imported is not None:
             receiver = IMPORTED_RECEIVER_TYPES.get(imported)
