@@ -59,12 +59,6 @@ def _standalone_registry() -> MethodRegistry:
     return registry
 
 
-def _bind_ping_producer(app: Any) -> Any:
-    if not hasattr(app, "_ipc_ping"):
-        app._ipc_ping = lambda: app.handle("ping", {})
-    return app
-
-
 def test_standalone_registry_metaschema_catalog_and_openapi_exports() -> None:
     validate_method_specs(RESTORE_LIGHT_SPECS, metaschema=True)
     registry = _standalone_registry()
@@ -188,7 +182,6 @@ def test_standalone_ping_validates_isolated_app_and_minimal_router_phases(
 ) -> None:
     registry = _standalone_registry()
     with isolated_app_context(poison_heavy_state=True) as app:
-        _bind_ping_producer(app)
         if restoring:
             app._restore_done.clear()
         else:
@@ -210,7 +203,6 @@ def test_standalone_ping_validates_isolated_app_and_minimal_router_phases(
         )
 
     minimal = MinimalRestoreRouter(restoring=restoring, epoch="epoch-draft")
-    _bind_ping_producer(minimal)
     if reconciled:
         minimal._readiness_first_round.set()
     minimal_result = registry.invoke(minimal, "ping", {})
@@ -230,7 +222,6 @@ def test_standalone_ping_validates_live_serving_daemon_and_populated_identity() 
     validator = Draft202012Validator(PING_SPEC.result_schema)
 
     with running_serving_daemon(release_restore=False) as daemon:
-        _bind_ping_producer(daemon.app)
         restoring_ping = registry.invoke(daemon.app, "ping", LEGACY_EXTENSION_PARAMS)
         assert restoring_ping["phase"] == "restoring"
         assert restoring_ping["storageHealth"]["schemaVersion"] == 1
@@ -258,7 +249,6 @@ def test_standalone_ping_validates_live_serving_daemon_and_populated_identity() 
         },
         poison_heavy_state=True,
     ) as app:
-        _bind_ping_producer(app)
         result = registry.invoke(app, "ping", {})
         assert result["identityMode"] == "oidc"
         assert result["identityIssuer"] == "https://issuer.example.test"
@@ -267,7 +257,6 @@ def test_standalone_ping_validates_live_serving_daemon_and_populated_identity() 
 def test_standalone_ping_validates_real_diagnostic_subprojection_variants() -> None:
     registry = _standalone_registry()
     with isolated_app_context() as app:
-        _bind_ping_producer(app)
         for db_name in ("agents.sqlite3", "inbox.sqlite3", "pac-graph.sqlite3"):
             connection = sqlite3.connect(app.state_dir / db_name)
             connection.execute("CREATE TABLE IF NOT EXISTS probe (id INTEGER)")
@@ -534,7 +523,6 @@ def test_standalone_registry_refuses_non_object_params(
 ) -> None:
     registry = _standalone_registry()
     with isolated_app_context() as app:
-        _bind_ping_producer(app)
         with pytest.raises(DaemonRequestError) as caught:
             registry.invoke(app, method, bad_params)
         assert caught.value.code == ipc_errors.INVALID_ARGUMENT

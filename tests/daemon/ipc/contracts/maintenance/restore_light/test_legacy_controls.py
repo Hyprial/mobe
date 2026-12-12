@@ -57,6 +57,18 @@ def test_minimal_router_serves_ping_during_restore_without_business_objects() ->
     )
 
 
+def test_minimal_router_serves_shutdown_during_restore_without_business_objects() -> None:
+    router = MinimalRestoreRouter(restoring=True)
+    result = router.handle("shutdown", {"expectedEpoch": router.epoch, **LEGACY_EXTENSION_PARAMS})
+
+    assert_shutdown_shape(
+        result,
+        expected_epoch=router.epoch,
+        expected_state_dir=router.state_dir,
+    )
+    assert router.stops == ["ipc-shutdown"]
+
+
 @pytest.mark.parametrize("method", UNRELATED_RESTORE_BLOCKED_METHODS)
 def test_minimal_router_refuses_unrelated_methods_during_restore(method: str) -> None:
     router = MinimalRestoreRouter(restoring=True)
