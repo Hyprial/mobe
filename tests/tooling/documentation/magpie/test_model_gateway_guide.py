@@ -35,11 +35,12 @@ def _contract_states() -> dict[str, str]:
 def _adapter_states() -> set[str]:
     tree = ast.parse(ADAPTER.read_text(encoding="utf-8"))
     [gateways] = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "MagpieGrantGateways"]
-    docstring = ast.get_docstring(gateways)
     return {
         node.value
-        for node in ast.walk(gateways)
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value != docstring
+        for method in gateways.body
+        if isinstance(method, ast.FunctionDef) and method.name != "__init__"
+        for node in ast.walk(method)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
     }
 
 

@@ -25,6 +25,53 @@ _EXAMPLES = {
             ]
         },
     ),
+    "catalog": (
+        {},
+        {
+            "choices": [
+                {
+                    "provider": "example",
+                    "label": "Example API",
+                    "kind": "api-key",
+                },
+                {
+                    "provider": "example-sub",
+                    "label": "Example Subscription",
+                    "kind": "subscription",
+                },
+            ],
+            "capabilities": [
+                {
+                    "provider": "example",
+                    "canImportKey": True,
+                    "canAddAccount": False,
+                    "canSetEnabled": False,
+                    "keys": [
+                        {
+                            "keyId": "sample-key-id",
+                            "canRemove": True,
+                            "canSetEnabled": False,
+                        }
+                    ],
+                    "accounts": [],
+                },
+                {
+                    "provider": "example-managed",
+                    "canImportKey": False,
+                    "canAddAccount": False,
+                    "canSetEnabled": False,
+                    "keys": [
+                        {
+                            "keyId": "managed-key-id",
+                            "canRemove": False,
+                            "canSetEnabled": False,
+                        }
+                    ],
+                    "accounts": [],
+                },
+            ],
+        },
+    ),
     "login": ({"provider": "example", "kind": "subscription"}, _WAITING),
     "logout": (_REF, {**_REF, "state": "removed"}),
     "login.status": (_OP, _WAITING),
@@ -71,6 +118,33 @@ def examples(action, params, result):
             ),
         )
     )
+    if action in ("catalog", "login", "logout"):
+        cases.append(
+            MethodExample(
+                "ledger-unavailable",
+                "domain-error",
+                "Local grant ownership cannot be determined.",
+                params,
+                error=MethodExampleError(
+                    ipc_errors.PROVIDER_STORE_UNAVAILABLE,
+                    "The local grant ledger could not be read.",
+                    {"reason": "grant-ledger-unreadable"},
+                ),
+            )
+        )
+    if action in ("login", "logout"):
+        cases.append(
+            MethodExample(
+                "managed",
+                "domain-error",
+                "Managed or ambiguous grant entries cannot be changed directly.",
+                params,
+                error=MethodExampleError(
+                    ipc_errors.MODEL_CONFIGURATION_CONFLICT,
+                    "This entry is managed by a service grant and cannot be changed directly.",
+                ),
+            )
+        )
     if action == "list":
         cases.append(
             MethodExample(
@@ -82,11 +156,22 @@ def examples(action, params, result):
                 reason="The catalog can be empty.",
             )
         )
+    elif action == "catalog":
+        cases.append(
+            MethodExample(
+                "empty",
+                "empty",
+                "No choices or configured entries.",
+                {},
+                result={"choices": [], "capabilities": []},
+                reason="The gateway can report no choices or configured entries.",
+            )
+        )
     return MethodExampleSet(
         "user.provider." + action,
         cases=tuple(cases),
         empty_not_applicable=None
-        if action == "list"
+        if action in ("list", "catalog")
         else "A successful operation has a receipt.",
     )
 

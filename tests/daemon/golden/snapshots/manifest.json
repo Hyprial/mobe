@@ -1196,6 +1196,10 @@
    "covered": false,
    "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
   },
+  "user.provider.catalog": {
+   "covered": false,
+   "reason": "The golden harness has no Magpie installation. The account request and adapter suites cover the directory projection and refusal paths."
+  },
   "user.provider.list": {
    "covered": false,
    "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
