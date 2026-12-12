@@ -148,6 +148,7 @@ class _OrgApp(_App):
     def __init__(self, home, actor_host: Any) -> None:
         super().__init__(actor_host)
         self.mobe_home = home
+        self._tailnet_service = self._require_tailnet_service()
         self.node_id = "node-a"
         self.owner = "owner@example"
 

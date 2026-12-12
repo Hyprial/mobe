@@ -98,7 +98,7 @@ def _binding(service: Any, org: str, space: Any) -> tuple[dict[str, Any], dict[s
     ]
     other_tailnets = _other_tailnet_ids(service, exclude_org=org)
     tailnet_unchanged = (
-        not target.network_owned
+        not (target.kind == "root" and target.owns_network)
         or tailnet_id is None
         or tailnet_id in other_tailnets
     )

@@ -127,6 +127,7 @@ from mobe.core.domain.cells.kinds.org.network.binding import resolve_org_directo
 from mobe.core.domain.cells.kinds.org.network.create.sub_org import effective_tailnet_id
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.state import read_left_orgs
+from mobe.core.runtime.ports import AllLocal, TailnetStatusPort
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs
 from mobe.core.domain.cells.service_grants import (
     ServiceGrantService,
@@ -233,6 +234,7 @@ class ServiceAdmissionEnforcer:
         supervisor: Any,
         exposure_store: ExposureStore,
         grants_service: Callable[[], ServiceGrantService],
+        tailnet: TailnetStatusPort | None = None,
         inputs: Callable[[], EnforcementInputs] | None = None,
         store: OrgFsDirectoryStore | None = None,
         fs: OrgFs | None = None,
@@ -258,6 +260,7 @@ class ServiceAdmissionEnforcer:
                 return fixed
 
         self._supervisor = supervisor
+        self._tailnet = tailnet
         self._exposure_store = exposure_store
         self._inputs = inputs
         self._grants_service = grants_service
@@ -670,9 +673,10 @@ class ServiceAdmissionEnforcer:
         try:
             if self._roster_reader is not None:
                 return self._roster_reader()
-            return self._supervisor.membership_request(
-                "membership-status", {}, timeout=self._membership_timeout
-            )
+            if self._tailnet is None:
+                return None
+            snapshot = self._tailnet.status(AllLocal(), deadline=self._membership_timeout)
+            return None if snapshot.source == "unavailable" else snapshot.to_dict()
         except Exception as error:  # noqa: BLE001
             self._log("warn", ROSTER_UNREADABLE, code=_error_code(error))
             return None

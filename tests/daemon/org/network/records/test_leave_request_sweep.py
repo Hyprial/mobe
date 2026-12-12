@@ -32,7 +32,12 @@ from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.services.forwarding.membership.removal import RemovalJournal
 
-from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
+from tests.support.tailnet_membership import (
+    FakeMembershipSidecar,
+    key,
+    make_tailnet_service,
+    member,
+)
 
 OWNER = "owner@example"
 BOB = "bob@example"
@@ -77,6 +82,11 @@ def _service(
         node_id="node-a",
         owner=OWNER,
         membership_request=sidecar.membership_request,
+        tailnet=make_tailnet_service(
+            home,
+            rpc=sidecar.membership_request,
+            own_address=lambda: sidecar.local["address"],
+        ),
         invalid_devices=InvalidDeviceDiagnostics(),
         read_own_address=lambda: "tcp://10.0.0.2:7447#own-psk",
         now=lambda: datetime(2026, 10, 3, 12, 0, 0, tzinfo=UTC),

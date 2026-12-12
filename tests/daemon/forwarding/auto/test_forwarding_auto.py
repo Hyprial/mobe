@@ -521,7 +521,7 @@ def test_a_re_picked_port_rebuilds_the_sidecar_target_from_the_listener(
     from types import SimpleNamespace
 
     import mobe.core.app.application.wiring.transport as transport_module
-    import mobe.core.edge.services.forwarding.membership.migration as migration_module
+    import mobe.core.app.composition.tailnet as migration_module
     import mobe.core.edge.services.forwarding.membership.settings as settings_module
 
     plan = _RebindingPlan()

@@ -11,7 +11,11 @@ from mobe.core.domain.cells.kinds.org.network.state import clear_left_org, read_
 from mobe.core.edge.adapters.storage.replicated_spaces.composition import directory as directory_composition
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample
-from tests.support.tailnet_membership import FakeMembershipSidecar, member
+from tests.support.tailnet_membership import (
+    FakeMembershipSidecar,
+    make_tailnet_service,
+    member,
+)
 
 
 _INTERVAL = 60.0
@@ -223,6 +227,7 @@ def _leave_org(home, monkeypatch) -> None:
             owner="user:reader@example",
             store=leave_store,
             membership_request=sidecar.membership_request,
+            tailnet=make_tailnet_service(home, rpc=sidecar.membership_request),
             discard_member_replicas=lambda *args, **kwargs: discarded.append((args, kwargs)),
         )
         monkeypatch.setattr(service, "_require_allows", lambda **_kwargs: None)

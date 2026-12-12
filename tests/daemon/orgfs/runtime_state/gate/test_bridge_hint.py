@@ -107,6 +107,10 @@ class _App(orgfs_bridge._OrgFsBridgeMixin):  # noqa: SLF001 - the bridge mixin u
         self.mobe_home = tmp_path / "home"
         self.node_id = "node-owner"
         self.owner = "owner@example"
+        from mobe.core.app.composition.tailnet import build_tailnet_service
+
+        self._forwarding_supervisor = None
+        self._tailnet_service = build_tailnet_service(self)
         self._orgfs_runtime = None
         self._actor_hosts = SimpleNamespace(host_for=lambda _name: None)
 

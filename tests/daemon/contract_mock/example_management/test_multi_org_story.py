@@ -28,6 +28,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
+
+from tests.support.tailnet_membership import make_tailnet_service
 from typing import Any
 
 import pytest
@@ -180,7 +182,7 @@ def test_the_parented_create_and_the_listed_rows_are_real_producer_output(tmp_pa
     assert actual_rows == expected_rows
 
 
-def test_the_sub_org_network_example_is_the_real_projection() -> None:
+def test_the_sub_org_network_example_is_the_real_projection(tmp_path) -> None:
     from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
 
     case = _story("org.network")
@@ -204,6 +206,7 @@ def test_the_sub_org_network_example_is_the_real_projection() -> None:
     app = SimpleNamespace(
         _forwarding_policy=SimpleNamespace(to_json=lambda: {"mode": "auto", "source": "default"}),
         _forwarding_supervisor=None,
+        _require_tailnet_service=lambda: make_tailnet_service(tmp_path),
         _forwarding_discovery=backend,
         _forwarding_effective=tuple(peers.values()),
         _forwarding_dialed=(),

@@ -10,8 +10,11 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from mobe.core.edge.services.tailnet import EXPIRED_REDEMPTION_TEXT
+from mobe.core.app.composition.tailnet.startup import build_tailnet_service, migrate_for_app
 import pytest
 
+from mobe.core.edge.services.tailnet import degraded_redemption_path
 from mobe.core.edge.services.forwarding.membership import migration
 from mobe.core.edge.services.forwarding.membership.settings import durable_json_write
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
@@ -46,7 +49,7 @@ class Authority:
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    monkeypatch.setattr(migration, 'read_device_record', lambda home: object())
+    monkeypatch.setattr('mobe.core.edge.services.tailnet.DeviceKeyReader.read_device_identity', lambda self: object())
     return tmp_path
 
 
@@ -60,14 +63,15 @@ def ordered_receipts(monkeypatch, order):
 
 
 def app_for(home, authority):
-    return SimpleNamespace(mobe_home=home,
-                           _forwarding_supervisor=SimpleNamespace(membership_request=authority))
+    app = SimpleNamespace(mobe_home=home, _forwarding_supervisor=SimpleNamespace(membership_request=authority))
+    app._tailnet_service = build_tailnet_service(app)
+    return app
 
 
 def due(home):
     record = migration.read_degraded_redemption(home)
     record['nextAttemptAtMs'] = 0
-    migration.atomic_json_write(migration.degraded_redemption_path(home), record)
+    migration.atomic_json_write(degraded_redemption_path(home), record)
 
 
 @pytest.mark.parametrize('order', [('stale', 'live'), ('live', 'stale')])
@@ -76,12 +80,12 @@ def test_stale_record_never_clobbers_a_retryable_one(home, monkeypatch, order):
     authority = Authority()
     app = app_for(home, authority)
     seed(home, 'stale', stale_code='INVITE_EXPIRED')
-    migration.migrate_for_app(app, plans=[])
+    migrate_for_app(app, plans=[])
     stale_record = migration.read_degraded_redemption(home)
     assert (stale_record['tailnetId'], stale_record['retryable']) == ('stale', False)
     seed(home, 'live')
     for attempt in (1, 2, 3):
-        migration.migrate_for_app(app, plans=[])
+        migrate_for_app(app, plans=[])
         record = migration.read_degraded_redemption(home)
         assert (record['tailnetId'], record['code'], record['retryable']) == ('live', 'AUTHORITY_UNREACHABLE', True)
         assert record['attempts'] == attempt
@@ -102,11 +106,11 @@ def test_restarts_converge_on_one_stale_record_whatever_the_glob_order(home, mon
     seed(home, 'a', stale_code='INVITE_EXPIRED')
     seed(home, 'b', stale_code='INVITE_CONSUMED')
     app = app_for(home, authority)
-    migration.migrate_for_app(app, plans=[])
+    migrate_for_app(app, plans=[])
     first = migration.read_degraded_redemption(home)
     assert (first['tailnetId'], first['attempts']) == ('a', 1)
     for _ in range(3):
-        migration.migrate_for_app(app, plans=[])
+        migrate_for_app(app, plans=[])
         assert migration.read_degraded_redemption(home) == first
     assert authority.calls == []
 
@@ -115,10 +119,10 @@ def test_startup_completion_clears_its_tailnets_record(home):
     authority = Authority()
     app = app_for(home, authority)
     seed(home, 'space')
-    migration.migrate_for_app(app, plans=[])
+    migrate_for_app(app, plans=[])
     assert migration.read_degraded_redemption(home)['tailnetId'] == 'space'
     authority.reachable.add('space')
-    migration.migrate_for_app(app, plans=[])
+    migrate_for_app(app, plans=[])
     assert migration.read_degraded_redemption(home) is None
     assert migration.read_receipts(home)['space']['state'] == 'complete'
 
@@ -126,7 +130,7 @@ def test_startup_completion_clears_its_tailnets_record(home):
 def test_stale_record_costs_the_tick_no_disk_read(home, monkeypatch):
     seed(home, 'space', stale_code='INVITE_EXPIRED')
     app = app_for(home, Authority())
-    migration.migrate_for_app(app, plans=[])
+    migrate_for_app(app, plans=[])
     assert migration.read_degraded_redemption(home)['retryable'] is False
     reads = []
     monkeypatch.setattr(migration, 'read_receipts', lambda home: reads.append(home) or {})
@@ -138,9 +142,9 @@ def test_stale_record_costs_the_tick_no_disk_read(home, monkeypatch):
 @pytest.mark.parametrize('code', ['INVITE_EXPIRED', 'INVITE_CONSUMED'])
 def test_upgraded_stale_receipt_keeps_the_stage_tagged_reason(home, code):
     seed(home, 'space', stale_code=code)
-    migration.migrate_for_app(app_for(home, Authority()), plans=[])
+    migrate_for_app(app_for(home, Authority()), plans=[])
     record = migration.read_degraded_redemption(home)
     assert record['code'] == code and 'stage=invite-redemption' in record['error']
-    assert code in record['error'] or record['error'] == migration.EXPIRED_REDEMPTION_TEXT
+    assert code in record['error'] or record['error'] == EXPIRED_REDEMPTION_TEXT
     if code == 'INVITE_EXPIRED':
-        assert record['error'] == migration.EXPIRED_REDEMPTION_TEXT
+        assert record['error'] == EXPIRED_REDEMPTION_TEXT

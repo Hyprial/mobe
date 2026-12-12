@@ -800,29 +800,20 @@ def _is_local_authority_space(app: Any, fs: Any, home: Path, space: Any) -> bool
 
 
 def _is_live_tailnet_authority(app: Any, tailnet_id: str) -> bool:
-    supervisor = getattr(app, "_forwarding_supervisor", None)
-    requester = getattr(supervisor, "membership_request", None) if supervisor is not None else None
-    if not callable(requester):
-        return False
+    from mobe.core.runtime.ports import RootSpace
+
+    tailnet = getattr(app, "_tailnet_service", None)
     node_id = getattr(app, "node_id", None)
-    if not isinstance(node_id, str) or not node_id:
+    if tailnet is None or not isinstance(node_id, str) or not node_id:
         return False
     try:
-        status = requester("membership-status", {"tailnetId": tailnet_id}, timeout=2.0)
+        snapshot = tailnet.status(tailnet.bind(RootSpace(tailnet_id)), deadline=2.0)
     except Exception:  # noqa: BLE001
         return False
-    rows = status.get("tailnets") if isinstance(status, Mapping) else None
-    if not isinstance(rows, list):
-        return False
-    table = next(
-        (r for r in rows if isinstance(r, Mapping) and r.get("tailnetId") == tailnet_id),
-        None,
-    )
+    table = snapshot.tailnet(tailnet_id)
     return (
-        table is not None
-        and table.get("closed") is not True
-        and table.get("role") == "authority"
-        and table.get("authorityDeviceId") == node_id
+        table is not None and not table.closed
+        and table.role == "authority" and table.authority_device_id == node_id
     )
 
 

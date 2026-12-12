@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+from mobe.core.edge.services.tailnet import degraded_redemption_path
 from mobe.core.edge.services.forwarding.membership import migration
 
 
@@ -39,7 +40,7 @@ def test_a_retryable_record_over_a_stale_receipt_turns_stale_after_one_tick(tmp_
     record = migration.read_degraded_redemption(tmp_path)
     assert record['retryable'] is True
     record['nextAttemptAtMs'] = 0
-    migration.degraded_redemption_path(tmp_path).write_text(json.dumps(record))
+    degraded_redemption_path(tmp_path).write_text(json.dumps(record))
     _receipt(tmp_path, 'space', 'old', 'INVITE_EXPIRED')
     calls: list[str] = []
     app = _app(tmp_path, calls)
@@ -62,14 +63,14 @@ def test_a_start_rewrites_a_retryable_record_whose_receipt_is_stale(tmp_path):
                                          code='AUTHORITY_UNREACHABLE', error='unreachable')
     _receipt(tmp_path, 'space', 'old', 'INVITE_EXPIRED')
     calls: list[str] = []
-    migration.hold_stale_redemptions(_app(tmp_path, calls), migration.read_receipts(tmp_path))
+    migration.hold_stale_redemptions(tmp_path, migration.read_receipts(tmp_path), None)
     record = migration.read_degraded_redemption(tmp_path)
     assert record['retryable'] is False and record['code'] == 'INVITE_EXPIRED'
     assert calls == []
 
 
 def test_a_record_written_before_retryable_existed_is_read_by_its_code(tmp_path, monkeypatch):
-    path = migration.degraded_redemption_path(tmp_path)
+    path = degraded_redemption_path(tmp_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({'tailnetId': 'space', 'inviteId': 'old', 'code': 'INVITE_EXPIRED',
                                 'error': 'expired', 'attempts': 3, 'nextAttemptAtMs': 0}))
