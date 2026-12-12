@@ -2,6 +2,9 @@
 # - Declares narrow runtime Protocols for bind, read-only status/projection,
 #   create, and typed device-key reading so the composition layer can inject
 #   one per-home edge instance with least-privilege capability views.
+# Decision record (tailnet-module-unification slice 2, 2026-12-12):
+# - Adds narrow TailnetInvitePort and TailnetJoinPort Protocols and composes
+#   them into TailnetPort with immutable typed inputs and receipts.
 """Runtime Protocols for the unified daemon tailnet lifecycle module."""
 
 from __future__ import annotations
@@ -13,6 +16,10 @@ from .types import (
     Binding,
     CreateReceipt,
     DeviceKeyMaterial,
+    InviteGrant,
+    InviteReceipt,
+    JoinEntry,
+    JoinReceipt,
     MembershipSnapshot,
     Op,
     Scope,
@@ -78,14 +85,45 @@ class TailnetCreatePort(Protocol):
     ) -> CreateReceipt: ...
 
 
-class TailnetPort(TailnetBindPort, TailnetStatusPort, TailnetCreatePort, Protocol):
-    """Combined slice 1 tailnet capability surface injected into org/app callers."""
+class TailnetInvitePort(Protocol):
+    """Authority-side invitation issuance over root or inherited bindings."""
+
+    def invite(
+        self,
+        target: Binding,
+        grant: InviteGrant,
+        op: Op,
+    ) -> InviteReceipt: ...
+
+
+class TailnetJoinPort(Protocol):
+    """Recipient-side invitation redemption and persisted receipt recovery."""
+
+    def join(
+        self,
+        target: Binding,
+        entry: JoinEntry,
+        op: Op,
+    ) -> JoinReceipt: ...
+
+
+class TailnetPort(
+    TailnetBindPort,
+    TailnetStatusPort,
+    TailnetCreatePort,
+    TailnetInvitePort,
+    TailnetJoinPort,
+    Protocol,
+):
+    """Combined tailnet capability surface injected into org/app callers."""
 
 
 __all__ = [
     "TailnetBindPort",
     "TailnetCreatePort",
     "TailnetDeviceKeyPort",
+    "TailnetInvitePort",
+    "TailnetJoinPort",
     "TailnetPort",
     "TailnetStatusPort",
 ]
