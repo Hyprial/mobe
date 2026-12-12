@@ -99,6 +99,13 @@ function pageButtonNames(): string[] {
 }
 
 describe('AgentEditView', () => {
+  it('opens the trial shortcut only on demand', () => {
+    const onTryChat = vi.fn();
+    inShell(<AgentEditView model={model()} actions={actions({ onTryChat })} />);
+    expect(onTryChat).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '试聊' }));
+    expect(onTryChat).toHaveBeenCalledOnce();
+  });
   beforeAll(() => {
     window.HTMLElement.prototype.scrollIntoView ??= () => {};
   });
