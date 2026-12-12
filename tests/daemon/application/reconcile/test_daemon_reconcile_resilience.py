@@ -40,10 +40,12 @@ from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
 from tests.support.actor_hosts import new_actor_host
 from tests.support.pac import load_authored_routine
 
+EVENT_WAIT_SECONDS = 30.0
+
 #: How long `routine.remove` may take while the source query is blocked.  It
 #: bounds a hang, ⛔ not the machine: the assertion that follows it is about
 #: what remove waited FOR, never about how fast this runner is.
-REMOVE_WAIT_SECONDS = 30.0
+REMOVE_WAIT_SECONDS = EVENT_WAIT_SECONDS
 
 
 class _FakeHarnesses:
@@ -76,6 +78,9 @@ class _FakeAdapters:
 
     def read_adapters(self) -> tuple[()]:
         return ()
+
+    def timer(self, _observed_at_ms: int) -> Any:
+        return type("Outcome", (), {"changed": 0})()
 
 
 class _InboxEvents:
@@ -173,7 +178,7 @@ class _BlockingWorkflowService:
 
     def submit_timer(self, _observed_at_ms: int | None = None) -> None:
         self.started.set()
-        assert self.release.wait(2.0)
+        assert self.release.wait(EVENT_WAIT_SECONDS)
 
     def close(self) -> None:
         pass
@@ -191,7 +196,7 @@ class _ConvoyWorkflowService:
     def submit_timer(self, _observed_at_ms: int | None = None) -> None:
         with self._lock:
             self.tick_started.set()
-            assert self.release_tick.wait(2.0)
+            assert self.release_tick.wait(EVENT_WAIT_SECONDS)
 
     def status(self, *, run_id: str) -> dict[str, object]:
         self.status_started.set()
@@ -387,7 +392,7 @@ def test_slow_workflow_tick_does_not_block_daemon_ipc() -> None:
     )
     periodic.start()
     try:
-        assert workflow_service.started.wait(1.0), "workflow tick never started"
+        assert workflow_service.started.wait(EVENT_WAIT_SECONDS), "workflow tick never started"
         started_at = time.monotonic()
         response = _ipc_call(app.socket_path, "adapter.list", timeout=0.5)
         assert response["result"] == {"ok": True, "adapters": []}
@@ -438,9 +443,9 @@ def test_workflow_status_waiting_for_tick_does_not_convoy_adapter_ipc() -> None:
 
     status_thread = threading.Thread(target=request_status, daemon=True)
     try:
-        assert workflow_service.tick_started.wait(1.0), "workflow tick never started"
+        assert workflow_service.tick_started.wait(EVENT_WAIT_SECONDS), "workflow tick never started"
         status_thread.start()
-        assert workflow_service.status_started.wait(1.0), "workflow.status never entered"
+        assert workflow_service.status_started.wait(EVENT_WAIT_SECONDS), "workflow.status never entered"
         response = _ipc_call(app.socket_path, "adapter.list", timeout=0.5)
         assert response["result"] == {"ok": True, "adapters": []}
     finally:
@@ -471,7 +476,7 @@ def test_routine_remove_bypasses_external_io_and_cannot_be_resurrected() -> None
 
     def blocked_source(_filter: str) -> list[Any]:
         source_started.set()
-        assert release_source.wait(2.0)
+        assert release_source.wait(EVENT_WAIT_SECONDS)
         return []
 
     routine_service = RoutineService(
@@ -507,7 +512,7 @@ def test_routine_remove_bypasses_external_io_and_cannot_be_resurrected() -> None
 
     remove_thread = threading.Thread(target=remove_routine, daemon=True)
     try:
-        assert source_started.wait(1.0), "routine source query never started"
+        assert source_started.wait(EVENT_WAIT_SECONDS), "routine source query never started"
         remove_thread.start()
         # ⛔ NOT a 50ms sleep: that gave a full IPC round trip a budget measured
         # in machine speed, and a throttled 2-CPU runner blows it (task 16430).
@@ -557,9 +562,6 @@ class _RecordingAdapters(_FakeAdapters):
     def drain_health_events(self) -> tuple[()]:
         self.drained += 1
         return ()
-
-    def timer(self, _observed_at_ms: int) -> Any:
-        return type("Outcome", (), {"changed": 0})()
 
 
 def test_maintenance_ticks_orgfs_anti_entropy_each_pass(
