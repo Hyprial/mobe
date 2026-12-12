@@ -1,10 +1,14 @@
 /**
- * Decision record (GUI rework P4 layer A, 2026-12-09; provider-settings.md v4.1 §3–§5):
+ * Decision record (GUI rework P4 layer A, 2026-12-09; P1 provider intent & login fix, 2026-12-12):
  * - One table from (code, action) to the sentence the page shows and what the page does with it. The same code
  *   with two causes (MODEL_CONFIGURATION_CONFLICT, TARGET_NOT_FOUND) is told apart by the action, never by the
  *   message text the daemon sent.
  * - `unknown` means the write may or may not have happened: a dispatch of `unknown`, SUBMIT_OUTCOME_UNKNOWN, or a
  *   DAEMON_ERROR on a write. The page latches the add button until a list read succeeds.
+ * - MODEL_CONFIGURATION_CONFLICT on import-key only arises from create-only (`new: true`) when the provider ID
+ *   already exists; the advice drops the removed checkbox and directs the operator to refresh and append on the
+ *   existing provider row.
+ * - Local cancel acknowledgment is kept distinct from a daemon-confirmed `canceled` flow state.
  * - The wording passes the unavailable-copy gate: the spec's 「不可用」 for SERVICE_UNAVAILABLE is rewritten as
  *   「没有响应」.
  */
@@ -25,6 +29,12 @@ export const PAGE_COPY = {
   badProviderName: 'Provider 名只能用字母、数字、点、下划线和连字符，并以字母或数字开头。',
   badCallbackUrl: '回调地址要以 http:// 或 https:// 开头，且不超过 16384 字节。',
   badKey: '请粘贴一把完整的 Key（不含空格或换行）。',
+  providerNameHint: '填本机模型网关里的 provider 名，例如 openai。',
+  pinnedProviderHint: '正在为这个已有 provider 添加凭据。',
+  appendKeyHint: '原有 Key 会保留。若该 provider 在网关中已被移除，保存可能会按同名预设新建；重复 Key 不会新增条目。',
+  existingProviderKeyHint: '列表中已有这个 provider，保存会保留原有 Key 并追加这把新 Key；若该 provider 在网关中已被移除，可能会按同名预设新建；重复 Key 不会新增条目。',
+  createProviderKeyHint: '将新建这个 provider 并保存第一把 Key；若网关中已存在同名 provider，本次提交会被拒绝。',
+  subscriptionHint: '下一步会给出登录网址或验证码，按提示在浏览器里完成授权即可。',
 } as const;
 
 export const LOGIN_COPY = {
@@ -33,6 +43,7 @@ export const LOGIN_COPY = {
   waiting: '等待你在浏览器里完成授权…',
   failed: '登录没有完成。可以重新开始，或改用 API Key。',
   canceled: '已取消登录，没有添加账号。',
+  cancelRequested: '已停止等待，请刷新列表核对登录状态。',
   stalled: '状态暂时读不到',
   callbackHelp: '浏览器跳到 localhost 打不开？',
   done: (provider: string) => `已登录 ${provider}。新账号已加入列表。`,
@@ -72,7 +83,7 @@ export function failureCopy(failure: ProviderFailure): FailureCopy {
   if (code === 'MODEL_CONFIGURATION_CONFLICT') {
     return action === 'remove'
       ? { kind: 'inline', text: '这是正在使用的最后一把 Key。请先启用另一把，再删除它。' }
-      : { kind: 'inline', text: '这个 provider 已经有 Key。要保留旧 Key，请勾选「作为新的一把 Key 添加」。' };
+      : { kind: 'inline', text: '这个 provider 已存在，未重复新建。请刷新列表后，在已有 provider 下点击「再添加一把 Key」追加。' };
   }
   if (code === 'TARGET_NOT_FOUND') {
     return action === 'remove'
