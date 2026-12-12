@@ -95,6 +95,7 @@ def test_failed_verdict_exits_nonzero_with_ok_false_and_leg_statuses(daemon: Fak
 def test_distinct_human_text_across_verdicts_and_statuses(daemon: FakeDaemon) -> None:
     cases = [
         (_res("working", "proxy", 1, _leg("timeout", 5000), _leg(ms=140, proxy=True, ip=_PUB_V6, loc="DE")), 0, ("working", "direct control failed", "timed out", _PUB_V6)),
+        (_res("same_exit", "proxy", 1, _leg(loc="US"), _leg(proxy=True, loc="US")), 0, ("same_exit", "matches direct")),
         (_res("same_exit", "proxy", 1, _leg(ip=_PUB_A, loc="US"), _leg(proxy=True, ip=_PUB_A, loc="US")), 0, ("same_exit", "matches direct")),
         (_res("bypassed", "proxy", 1, _leg(ip=_PUB_A), _leg(proxy=False, ip=_PUB_A)), 0, ("bypassed", "did not use proxy")),
         (_res("failed", "direct", 1, _leg("timeout", 5000)), 1, ("direct route failed", "timed out")),

@@ -366,16 +366,18 @@ def _validate_link_leg(services: Any, raw: object, *, is_direct: bool) -> dict[s
     return leg
 
 
-def _expected_verdict(route: str, direct: Mapping[str, Any], through: Mapping[str, Any] | None) -> str:
-    if route == "direct":
-        return "direct" if direct["status"] == "ok" else "failed"
-    if through is None or through["status"] != "ok":
-        return "failed"
+def _matches_verdict(verdict: object, direct: Mapping[str, Any], through: Mapping[str, Any] | None) -> bool:
+    if through is None:
+        return verdict == ("direct" if direct["status"] == "ok" else "failed")
+    if through["status"] != "ok":
+        return verdict == "failed"
     if not through["usedProxy"]:
-        return "bypassed"
-    if direct["status"] == "ok" and "exitAddress" in direct and direct["exitAddress"] == through.get("exitAddress"):
-        return "same_exit"
-    return "working"
+        return verdict == "bypassed"
+    if direct["status"] != "ok":
+        return verdict == "working"
+    if "exitAddress" in direct and "exitAddress" in through:
+        return verdict == ("same_exit" if direct["exitAddress"] == through["exitAddress"] else "working")
+    return verdict in ("working", "same_exit")
 
 
 def _validate_link_result(services: Any, result: object, *, expected_revision: int) -> dict[str, Any]:
@@ -390,7 +392,7 @@ def _validate_link_result(services: Any, result: object, *, expected_revision: i
         raise invalid
     direct = _validate_link_leg(services, result["direct"], is_direct=True)
     through = _validate_link_leg(services, result["through"], is_direct=False) if route == "proxy" else None
-    if verdict != _expected_verdict(route, direct, through):
+    if not _matches_verdict(verdict, direct, through):
         raise invalid
     out: dict[str, Any] = {"revision": rev, "route": route, "verdict": verdict, "direct": direct}
     if through is not None:
