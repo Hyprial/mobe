@@ -96480,6 +96480,14 @@
                     "provider": "example"
                   }
                 },
+                "catalog-subscription": {
+                  "description": "Start sign-in for the subscription offered by the directory.",
+                  "summary": "catalog-subscription",
+                  "value": {
+                    "kind": "subscription",
+                    "provider": "example-sub"
+                  }
+                },
                 "denied": {
                   "description": "Only an admitted local operator may access accounts.",
                   "summary": "denied",
@@ -96527,6 +96535,10 @@
                   {
                     "kind": "subscription",
                     "provider": "example"
+                  },
+                  {
+                    "kind": "subscription",
+                    "provider": "example-sub"
                   },
                   {
                     "kind": "subscription",
@@ -96617,6 +96629,12 @@
                 "schema": {
                   "additionalProperties": false,
                   "examples": [
+                    {
+                      "operationId": "example-flow",
+                      "state": "waiting",
+                      "userCode": "AB-CD",
+                      "verificationUrl": "https://example.test/device"
+                    },
                     {
                       "operationId": "example-flow",
                       "state": "waiting",
@@ -96952,6 +96970,21 @@
             "params": {
               "kind": "subscription",
               "provider": "example"
+            }
+          },
+          {
+            "description": "Start sign-in for the subscription offered by the directory.",
+            "kind": "success",
+            "name": "catalog-subscription",
+            "params": {
+              "kind": "subscription",
+              "provider": "example-sub"
+            },
+            "result": {
+              "operationId": "example-flow",
+              "state": "waiting",
+              "userCode": "AB-CD",
+              "verificationUrl": "https://example.test/device"
             }
           },
           {
@@ -186060,6 +186093,21 @@
           "params": {
             "kind": "subscription",
             "provider": "example"
+          }
+        },
+        {
+          "description": "Start sign-in for the subscription offered by the directory.",
+          "kind": "success",
+          "name": "catalog-subscription",
+          "params": {
+            "kind": "subscription",
+            "provider": "example-sub"
+          },
+          "result": {
+            "operationId": "example-flow",
+            "state": "waiting",
+            "userCode": "AB-CD",
+            "verificationUrl": "https://example.test/device"
           }
         },
         {

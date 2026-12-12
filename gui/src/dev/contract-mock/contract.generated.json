@@ -18857,6 +18857,10 @@
           },
           {
             "kind": "subscription",
+            "provider": "example-sub"
+          },
+          {
+            "kind": "subscription",
             "provider": "example"
           },
           {
@@ -18993,6 +18997,21 @@
           "params": {
             "kind": "subscription",
             "provider": "example"
+          }
+        },
+        {
+          "description": "Start sign-in for the subscription offered by the directory.",
+          "kind": "success",
+          "name": "catalog-subscription",
+          "params": {
+            "kind": "subscription",
+            "provider": "example-sub"
+          },
+          "result": {
+            "operationId": "example-flow",
+            "state": "waiting",
+            "userCode": "AB-CD",
+            "verificationUrl": "https://example.test/device"
           }
         },
         {

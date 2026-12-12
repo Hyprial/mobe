@@ -6,6 +6,7 @@ from mobe.kernel import MethodExample, MethodExampleError, MethodExampleSet, ipc
 _REF = {"provider": "example", "keyId": "sample-key-id"}
 _TOGGLE_KEY = {**_REF, "scope": "key", "enabled": False}
 _TOGGLE_ENTRY = {"provider": "example", "scope": "provider", "enabled": False}
+_SUBSCRIPTION = {"provider": "example-sub", "kind": "subscription"}
 _OP = {"operationId": "example-flow"}
 _WAITING = {
     **_OP,
@@ -36,11 +37,7 @@ _EXAMPLES = {
                     "label": "Example API",
                     "kind": "api-key",
                 },
-                {
-                    "provider": "example-sub",
-                    "label": "Example Subscription",
-                    "kind": "subscription",
-                },
+                {**_SUBSCRIPTION, "label": "Example Subscription"},
             ],
             "capabilities": [
                 {
@@ -121,6 +118,14 @@ def examples(action, params, result):
             ),
         )
     )
+    if action == "login":
+        cases.append(
+            MethodExample(
+                "catalog-subscription", "success",
+                "Start sign-in for the subscription offered by the directory.",
+                _SUBSCRIPTION, _WAITING,
+            )
+        )
     if action in ("catalog", "login", "logout", "setEnabled"):
         cases.append(
             MethodExample(
