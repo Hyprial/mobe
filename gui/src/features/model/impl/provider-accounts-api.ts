@@ -1,10 +1,13 @@
 /**
- * Decision record (GUI rework P4 layer A, 2026-12-09; P4-plan §2.3, provider-settings.md v4.1):
+ * Decision record (GUI rework P4 layer A, 2026-12-09; P1 provider intent fix, 2026-12-12):
  * - This port is the only GUI caller of `user.provider.*`. `agent.provider.*` and `agent.secret.*` are retired
  *   (t1rd ruling 2026-12-09, owner 2026-12-08) and are never called, wrapped or relied on here.
  * - The port exists only when the catalog admits `user.provider.list`; each write is present only when its own
  *   method is admitted (§4.7: an absent port draws no control). A subscription login needs `login` and
  *   `login.status` together, because a login the page cannot follow is worse than none.
+ * - `importKey` maps `createOnly: true` to wire `new: true` (create-only preset creation; daemon rejects existing
+ *   IDs with MODEL_CONFIGURATION_CONFLICT) and omits `new` otherwise (appends to an existing provider or creates
+ *   from a preset if absent), matching contract/identity/provider-key-methods.md.
  * - Every failure becomes a ProviderRequestError carrying the action, so the copy table can tell the two causes
  *   of one code apart by what the user did. `method` is kept so `methodRefusal` names the refused method.
  * - Results are checked against the contract shape; a mismatch is RESULT_INVALID, dispatched for reads and
@@ -58,7 +61,7 @@ export class ProviderRequestError extends Error {
 export interface ImportKeyInput {
   readonly provider: string;
   readonly secret: string;
-  readonly keepExisting: boolean;
+  readonly createOnly?: boolean;
 }
 
 export interface ProviderAccountsApi {
@@ -111,10 +114,10 @@ function toFlow(value: unknown): LoginFlow | null {
   if (!isRecord(value) || typeof value.state !== 'string' || !LOGIN_STATES.has(value.state)) return null;
   if (!optionalString(value.operationId) || !optionalString(value.userCode) || !optionalString(value.verificationUrl)) return null;
   return {
-    operationId: value.operationId ?? null,
+    operationId: value.operationId || null,
     state: value.state as LoginState,
-    userCode: value.userCode ?? null,
-    verificationUrl: value.verificationUrl ?? null,
+    userCode: value.userCode || null,
+    verificationUrl: value.verificationUrl || null,
   };
 }
 
@@ -154,8 +157,8 @@ export function createProviderAccountsApi(input: ProviderAccountsInput): Provide
   };
 
   if (canLogin) {
-    api.importKey = ({ provider: name, secret, keepExisting }) => call('import-key', 'user.provider.login', async () => {
-      const result: unknown = await login({ provider: name, kind: 'api-key', secret, ...(keepExisting ? { new: true } : {}) });
+    api.importKey = ({ provider: name, secret, createOnly }) => call('import-key', 'user.provider.login', async () => {
+      const result: unknown = await login({ provider: name, kind: 'api-key', secret, ...(createOnly ? { new: true } : {}) });
       if (!isRecord(result) || typeof result.state !== 'string') throw invalid('import-key', 'user.provider.login', true);
     });
   }

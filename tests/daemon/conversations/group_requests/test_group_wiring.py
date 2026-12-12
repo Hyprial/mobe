@@ -29,6 +29,7 @@ from tests.daemon.conversations.group_requests.group_request_support import (
     group_daemon,
     member_ids,
 )
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
 from tests.support.golden.app import OWNER as OWNER_NAME, golden_daemon as golden_daemon
 
 UNKNOWN = "g.unknowngroupaaaaaaaaaaaaaa"
@@ -143,3 +144,25 @@ def test_a_group_is_read_over_the_http_catalog_route(golden_daemon, monkeypatch)
     assert got.status == 200, got.payload
     assert got.payload["result"] == _handle(booted, "conversations.get", conversationId=group)
     assert unknown.code == "CONVERSATION_NOT_FOUND", unknown.payload
+
+
+@pytest.mark.parametrize("operation", ["create", "get", "post"])
+def test_bound_home_keeps_the_group_owner_member(golden_daemon, monkeypatch, operation: str) -> None:
+    pc = group_daemon(golden_daemon, monkeypatch)
+    group = pc.create(["alpha"])["conversationId"]
+    pin_owner(pc.app, monkeypatch)
+    assert _handle(pc, "conversations.list", kinds=["group"])["conversations"][0]["conversationId"] == group
+    if operation == "create":
+        assert pc.create(["beta"], key="bound-create")["createdBy"] == OWNER
+    elif operation == "get":
+        for address in (OWNER, BOUND_TARGET):
+            detail = _handle(pc, "conversations.get", address, conversationId=group)
+            assert detail["self"] == OWNER
+        assert _refused(pc, "conversations.get", "user:u.ou_" + "d" * 32, conversationId=group) == "SENDER_NOT_AUTHENTICATED"
+        assert _refused(pc, "conversations.get", "beta", conversationId=group) == "CONVERSATION_NOT_MEMBER"
+    else:
+        sent = pc.call("conversations.post", conversationId=group, message="bound", summary="bound",
+                       idempotencyKey="p" * 43)
+        assert sent["actingPrincipal"] == BOUND_TARGET
+        rows = _handle(pc, "conversations.history", conversationId=group)["entries"]
+        assert [row["from"] for row in rows if row["messageId"] == sent["messageId"]] == [OWNER]
