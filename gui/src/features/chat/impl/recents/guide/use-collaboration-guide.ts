@@ -241,7 +241,7 @@ export function useCollaborationGuide(
         if (shell.route.page !== 'chat' || shell.route.conversationId !== targetGroupId) {
           shell.navigate({ page: 'chat', conversationId: targetGroupId });
         }
-        shell.openPanel({ kind: 'group', conversationId: targetGroupId });
+        shell.openPanel({ kind: 'group', conversationId: targetGroupId, addMembers: true });
         return;
       }
     }

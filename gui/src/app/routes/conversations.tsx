@@ -129,9 +129,9 @@ function Recents({ ctx }: { readonly ctx: Ctx }) {
   );
 }
 
-function GroupPanelRoute({ ctx, conversationId }: { readonly ctx: Ctx; readonly conversationId: string }) {
+function GroupPanelRoute({ ctx, conversationId, startAdding }: { ctx: Ctx; conversationId: string; startAdding?: boolean }) {
   const avatarShown = usePageAvailable('avatar');
-  const view = useGroupPanel({ conversationId, capabilities: ctx.capabilities, ports: ctx.ports, canCall: ctx.canCall,
+  const view = useGroupPanel({ conversationId, startAdding, capabilities: ctx.capabilities, ports: ctx.ports, canCall: ctx.canCall,
     canChangeAvatar: avatarShown, navigate: ctx.shell.navigate, openPanel: ctx.shell.openPanel, notify: ctx.shell.notify });
   return <GroupPanel {...view} />;
 }
@@ -166,7 +166,8 @@ export const conversationsModule = defineRouteModule<ConversationPorts>({
 
   panels: {
     group: (ctx) => ctx.subject.kind === 'group'
-      ? <GroupPanelRoute key={ctx.subject.conversationId} ctx={ctx} conversationId={ctx.subject.conversationId} /> : null,
+      ? <GroupPanelRoute key={`${ctx.subject.conversationId}:${!!ctx.subject.addMembers}`} ctx={ctx}
+          conversationId={ctx.subject.conversationId} startAdding={ctx.subject.addMembers} /> : null,
     person: (ctx) => ctx.subject.kind === 'person'
       ? <PersonPanelRoute key={ctx.subject.userId} ctx={ctx} userId={ctx.subject.userId} /> : null,
   },

@@ -20,8 +20,8 @@ import { COMPACT_QUERY } from '../../../src/app/shell/use-compact-layout';
 import type { MethodAccess } from '../../../src/client';
 import {
   ConnectedCollaborationGuide,
-  type CollaborationGuideShell,
 } from '../../../src/features/chat';
+import type { CollaborationGuideShell } from '../../../src/features/chat/impl/recents/guide/use-collaboration-guide';
 import type { GroupAdminApi, GroupDetail, MessageReadApi } from '../../../src/features/chat-channels';
 import {
   createUnwiredGateway,
@@ -278,9 +278,10 @@ describe('ConnectedCollaborationGuide in AppShell', () => {
       const route = JSON.parse(container.querySelector('[data-route]')?.getAttribute('data-route') ?? 'null') as GuiRoute;
       const panel = JSON.parse(container.querySelector('[data-panel]')?.getAttribute('data-panel') ?? 'null') as ObjectPanelSubject | null;
       expect(route).toEqual({ page: 'chat', conversationId: GROUP_ID });
-      expect(panel).toEqual({ kind: 'group', conversationId: GROUP_ID });
+      expect(panel).toEqual({ kind: 'group', conversationId: GROUP_ID, addMembers: true });
     });
-    expect(await screen.findByRole('button', { name: '＋ 添加成员' })).toBeInTheDocument();
+    expect(await screen.findByRole('searchbox', { name: '搜索成员' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '已选成员' })).toHaveTextContent('已选 0 位');
   });
 
   it('hides collaboration guide when desktop sidebar is collapsed', async () => {

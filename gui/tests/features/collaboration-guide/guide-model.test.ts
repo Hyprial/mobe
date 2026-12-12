@@ -15,7 +15,7 @@ import {
   stepGuideIndex,
   writeGuideDismissed,
   type CollaborationGuideFacts,
-} from '../../../src/features/chat';
+} from '../../../src/features/chat/impl/recents/guide/guide-model';
 
 function baseFacts(overrides: Partial<CollaborationGuideFacts> = {}): CollaborationGuideFacts {
   return {

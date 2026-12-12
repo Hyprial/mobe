@@ -10,9 +10,9 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   COLLABORATION_GUIDE_HISTORY_KEY,
-  CollaborationGuide,
   type CollaborationGuideCard,
-} from '../../../src/features/chat';
+} from '../../../src/features/chat/impl/recents/guide/guide-model';
+import { CollaborationGuide } from '../../../src/features/chat/impl/recents/CollaborationGuide';
 
 const TWO_CARDS: readonly CollaborationGuideCard[] = [
   {

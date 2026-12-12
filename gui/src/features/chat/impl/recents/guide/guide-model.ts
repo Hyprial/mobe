@@ -10,6 +10,7 @@
  *   with no URL change) under a dedicated namespace key, avoiding browser storage accesses and never
  *   overwriting unrelated history state.
  */
+import { readNavigationValue, writeNavigationValue } from '../../../../../lib/navigation-state';
 import type { AgentDirectoryRow } from '../../../../agents';
 import { buildGroupMemberCandidates, type GroupHead } from '../../../../chat-channels';
 import type { SessionTarget } from '../../../../../state/gui-view-model';
@@ -205,43 +206,15 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function readGuideDismissed(scope?: string | null): boolean {
-  try {
-    if (typeof window === 'undefined' || !window.history) return false;
-    const state = window.history.state;
-    if (!isPlainRecord(state)) return false;
-    const bucket = state[COLLABORATION_GUIDE_HISTORY_KEY];
-    if (!isPlainRecord(bucket)) return false;
-    return bucket[historyScopeKey(scope)] === true;
-  } catch {
-    return false;
-  }
+  const bucket = readNavigationValue(COLLABORATION_GUIDE_HISTORY_KEY);
+  return isPlainRecord(bucket) && bucket[historyScopeKey(scope)] === true;
 }
 
 export function writeGuideDismissed(dismissed: boolean, scope?: string | null): void {
-  try {
-    if (typeof window === 'undefined' || !window.history || typeof window.history.replaceState !== 'function') {
-      return;
-    }
-    const existingState = window.history.state;
-    if (existingState !== null && existingState !== undefined && !isPlainRecord(existingState)) {
-      return;
-    }
-    const baseState: Record<string, unknown> = isPlainRecord(existingState) ? { ...existingState } : {};
-    const existingBucket = baseState[COLLABORATION_GUIDE_HISTORY_KEY];
-    const nextBucket: Record<string, unknown> = isPlainRecord(existingBucket) ? { ...existingBucket } : {};
-    const key = historyScopeKey(scope);
-    if (dismissed) {
-      nextBucket[key] = true;
-    } else {
-      delete nextBucket[key];
-    }
-    if (Object.keys(nextBucket).length > 0) {
-      baseState[COLLABORATION_GUIDE_HISTORY_KEY] = nextBucket;
-    } else {
-      delete baseState[COLLABORATION_GUIDE_HISTORY_KEY];
-    }
-    window.history.replaceState(baseState, '');
-  } catch {
-    return;
-  }
+  const current = readNavigationValue(COLLABORATION_GUIDE_HISTORY_KEY);
+  const bucket = isPlainRecord(current) ? { ...current } : {};
+  const key = historyScopeKey(scope);
+  if (dismissed) bucket[key] = true;
+  else delete bucket[key];
+  writeNavigationValue(COLLABORATION_GUIDE_HISTORY_KEY, Object.keys(bucket).length ? bucket : undefined);
 }
