@@ -1462,24 +1462,6 @@
     },
     {
       "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/routine/commands.py",
-      "subject": "routine_add.operation:routine.add",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/routine/commands.py",
-      "subject": "routine_remove.operation:routine.remove",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/routine/commands.py",
-      "subject": "routine_set.operation:routine.set",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
       "path": "src/mobe/cli/commands/upgrade/autoupdate.py",
       "subject": "autoupdate_run.operation:autoupdate.trigger",
       "count": 1

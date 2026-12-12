@@ -14,9 +14,8 @@ their existing behavior and static network-call visibility.
 the registry and migrated-name refusals, a name that is neither ``shutdown`` nor
 in ``ROUTER_ONLY_METHODS`` is refused ``METHOD_NOT_FOUND`` before any inline
 branch runs.  The table is the admission list the bootstrap host also reads; a
-test keeps it equal to the branches below.  ``routine.<unknown>`` runs an
-ownership check before its refusal, so it bypasses the guard and keeps answering
-exactly as it did.
+test keeps it equal to the branches below.  B4 retires the routine prefix
+pre-guard, so unknown routine names use the same ``METHOD_NOT_FOUND`` admission.
 """
 from __future__ import annotations
 import hashlib
@@ -25,10 +24,7 @@ from typing import Any
 from mobe import __version__
 from mobe.core.app.autoupdate import SCHEDULE
 from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, MODEL_GATEWAY_KIND, ipc_errors, process_parent_pid
-from mobe.kernel import (
-    canonical_user_uri,
-    DEFAULT_PEER_PORT,
-)
+from mobe.kernel import DEFAULT_PEER_PORT
 from mobe.core.edge.services.forwarding  import (
     ADMISSION_KEYS,
     ForwardingSidecarError,
@@ -49,7 +45,7 @@ from mobe.kernel.interface import (
     IPC_MESSAGE_READ_BODY,
     IPC_MESSAGE_SETTLE_HINT,
 )
-_NAMES_CHECKED_BEFORE_REFUSAL = ("routine.",)
+_NAMES_CHECKED_BEFORE_REFUSAL = ()
 _RESTORE_GATE_LIGHT_METHODS = frozenset({"ping", "shutdown", "daemon.catalog"})
 _IPC_STATS_METHODS = frozenset(
     {
@@ -407,22 +403,6 @@ class _IpcDispatchMixin:
             return self._ipc_autoupdate_trigger()
         if method == "ps":
             return self._ipc_ps(params)
-        if method.startswith("routine.") and method not in METHOD_REGISTRY:
-            routine_caller = self._workflow_caller(params)
-            if (
-                method in {"routine.remove", "routine.set"}
-                and self._routine_service is not None
-                and routine_caller != canonical_user_uri(self.owner)
-            ):
-                current = self._routine_service.status(name=_required_string(params.get("name"), "name"))
-                if not self._routine_caller_is(routine_caller, current["owner"], current.get("actor")):
-                    raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "caller does not own this routine")
-        if method == "routine.add":
-            return self._ipc_routine_add(params)
-        if method == "routine.remove":
-            return self._ipc_routine_remove(params)
-        if method == "routine.set":
-            return self._ipc_routine_set(params)
         if method == "dispatch.matrix.resolve":
             return self._ipc_dispatch_matrix_resolve(params)
         if method == "workflow.remote.current":

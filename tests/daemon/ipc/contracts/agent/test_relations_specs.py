@@ -219,7 +219,7 @@ def test_the_four_reads_are_declared_bound_and_read_only() -> None:
         assert spec.idempotency.mode == "safe"
         assert spec.params_schema["type"] == "object"
         assert spec.result_schema["type"] == "object"
-    assert "routine" not in MIGRATED_FAMILIES
+    assert "routine" in MIGRATED_FAMILIES
     assert "workflow" not in MIGRATED_FAMILIES
     assert "agent" not in MIGRATED_FAMILIES
     assert agent_catalog.PARTIAL_MIGRATED_METHODS == frozenset(

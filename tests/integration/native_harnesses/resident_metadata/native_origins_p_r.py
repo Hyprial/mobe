@@ -254,6 +254,8 @@ NATIVE_ORIGINS_PART = {
     'daemon/impl/request_catalog/routine/__init__.py': ('resident', ('new-module: routine control request implementation',)),
     'daemon/impl/request_catalog/routine/examples.py': ('resident', ('new-module: routine control request examples',)),
     'daemon/impl/request_catalog/routine/schemas.py': ('resident', ('new-module: routine control request schemas',)),
+    'daemon/impl/request_catalog/routine/control.py': ('resident', ('new-module: B4 routine add/remove/set request declarations',)),
+    'daemon/impl/request_catalog/routine/control_schemas.py': ('resident', ('new-module: B4 routine add/remove/set request schemas',)),
     'daemon/impl/request_catalog/adapter/routes/compat.py': ('resident', ('new-module: adapter route configuration IPC implementation',)),
     'daemon/impl/request_catalog/adapter/routes/compat_examples.py': ('resident', ('new-module: adapter route configuration IPC examples',)),
     'daemon/impl/request_catalog/identity/audit/__init__.py': ('resident', ('new-module: identity binding audit request implementation',)),

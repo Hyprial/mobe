@@ -230,7 +230,7 @@ def test_open_agent_and_migration_prefix_dispatch_are_retired() -> None:
     assert 'method.startswith("agent.")' not in router_source
     assert 'method.startswith("agent.migrate.")' not in registry_source
     assert 'method.startswith("agent.migrate.")' not in migration_source
-    assert ipc_router._NAMES_CHECKED_BEFORE_REFUSAL == ("routine.",)
+    assert ipc_router._NAMES_CHECKED_BEFORE_REFUSAL == ()
     for name in MIGRATION_METHODS:
         assert name in METHOD_REGISTRY
 

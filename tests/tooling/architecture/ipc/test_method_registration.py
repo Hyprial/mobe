@@ -309,21 +309,9 @@ class MethodRegistrationTests(unittest.TestCase):
             handle(app, "orgfs.unregistered", {})
         self.assertEqual(unknown.exception.code, ipc_errors.METHOD_NOT_FOUND)
 
-        app.owner = "owner"
-        app._workflow_caller = lambda params: "user:intruder"
-        app._routine_service = SimpleNamespace(
-            status=lambda **kwargs: {"owner": "user:owner", "actor": "actor"}
-        )
-        app._routine_caller_is = lambda *args: False
-        calls = []
-        app._ipc_routine_set = lambda params: calls.append(params) or "updated"
-        with self.assertRaises(DaemonRequestError) as denied:
-            handle(app, "routine.set", {"name": "routine"})
-        self.assertEqual(denied.exception.code, ipc_errors.CALLER_NOT_AUTHORIZED)
-        self.assertEqual(calls, [])
-        app._workflow_caller = lambda params: "user:owner"
-        self.assertEqual(handle(app, "routine.set", {"name": "routine"}), "updated")
-        self.assertEqual(calls, [{"name": "routine"}])
+        with self.assertRaises(DaemonRequestError) as unknown_routine:
+            handle(app, "routine.bogus", {})
+        self.assertEqual(unknown_routine.exception.code, ipc_errors.METHOD_NOT_FOUND)
 
     def test_a_registered_router_branch_is_rejected_as_a_shadow(self):
         self.router.write_text("def handle(method):\n    return None\n")

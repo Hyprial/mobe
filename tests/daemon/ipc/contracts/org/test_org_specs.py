@@ -419,7 +419,7 @@ def test_the_legacy_router_does_not_shadow_the_declared_org_methods() -> None:
         Path(__file__).resolve().parents[5]
         / "src/mobe/core/edge/api/ipc/router.py"
     ).read_text(encoding="utf-8")
-    assert 'if method == "routine.add":' in router
+    assert 'if method == "down":' in router
     assert '"org.list": "ipc_org_list"' not in router
     assert 'if method == "org.fetch"' not in router
     for name in ("org.create", "org.invite", "org.join"):
