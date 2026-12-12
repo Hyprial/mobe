@@ -41892,7 +41892,7 @@
       ]
      },
      "provider": {
-      "description": "Optional harness or adapter provider filter.",
+      "description": "Optional harness or adapter kind filter.",
       "type": [
        "string",
        "number",
@@ -41903,7 +41903,7 @@
       ]
      },
      "target": {
-      "description": "Required non-empty string when all is not True: agent name, URI, id, provider:name, or adapter selector.",
+      "description": "Required non-empty string when all is not True: agent name, URI, id, qualified name, or adapter selector.",
       "type": [
        "string",
        "number",
@@ -41923,7 +41923,7 @@
       "const": true
      },
      "removed": {
-      "description": "The deactivated harness:name rows.",
+      "description": "The deactivated harness or adapter rows.",
       "items": {
        "minLength": 1,
        "type": "string"

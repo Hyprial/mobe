@@ -118,18 +118,19 @@ _DOWN_PARAMS: dict[str, Any] = {
             **_LEGACY_PARAM_VALUE,
             "description": (
                 "Required non-empty string when all is not True: agent name, "
-                "URI, id, provider:name, or adapter selector."
+                "URI, id, qualified name, or adapter selector."
             ),
         },
         "provider": {
             **_LEGACY_PARAM_VALUE,
-            "description": "Optional harness or adapter provider filter.",
+            "description": "Optional harness or adapter kind filter.",
         },
     },
     "additionalProperties": deepcopy(_JSON_VALUE),
 }
 
 _DOWN_RESULT: dict[str, Any] = deepcopy(_STOP_RESULT)
+_DOWN_RESULT["properties"]["removed"]["description"] = "The deactivated harness or adapter rows."
 
 _DOWN_EXCLUDED_STOP_CODES = frozenset(
     {
