@@ -402,4 +402,4 @@ def test_explicit_download_override_applies_to_only_one_job(tmp_path):
             "schedule", proxy_override="http://bad@invalid.example"
         )
     assert scheduler._child_environment("schedule")["MOBE_PROXY"] == endpoint
-    assert proxy.get()["revision"] == 1
+    assert proxy.read_settings()["revision"] == 1
