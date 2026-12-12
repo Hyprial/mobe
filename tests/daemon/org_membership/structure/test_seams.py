@@ -36,7 +36,7 @@ class _RestoredDispatchHost:
         self.calls.append(params)
         return {"ok": True}
 
-    def _ipc_outbox_prune(self, params):
+    def _ipc_down(self, params):
         self.calls.append(params)
         return {"ok": True}
 
@@ -58,9 +58,9 @@ def test_a_method_outside_the_migration_tables_still_uses_its_legacy_branch(
 ) -> None:
     host = _RestoredDispatchHost()
     monkeypatch.setattr(router_module, "MIGRATED_METHODS", frozenset())
-    assert "outbox.prune" not in router_module.METHOD_REGISTRY
-    assert "outbox" not in router_module.MIGRATED_FAMILIES
-    result = _IpcDispatchMixin.handle(host, "outbox.prune", {"target": "group-x"})
+    assert "down" not in router_module.METHOD_REGISTRY
+    assert "down" not in router_module.MIGRATED_FAMILIES
+    result = _IpcDispatchMixin.handle(host, "down", {"target": "group-x"})
     assert result == {"ok": True}
     assert host.calls == [{"target": "group-x"}]
 

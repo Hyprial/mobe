@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.kernel import ipc_errors
+
 ANY_JSON = {"type": ["string", "number", "boolean", "null", "array", "object"]}
 STRING = {"type": "string"}
 INTEGER = {"type": "integer"}
@@ -148,7 +150,9 @@ ACK_RESULT = object_schema(
         "ok": {"type": "boolean"},
         "messageId": STRING,
         "acknowledged": {"type": "boolean"},
-        "code": {"enum": ["MESSAGE_ACK_UNAVAILABLE", "MESSAGE_ALREADY_SETTLED"]},
+        "code": {
+            "enum": [ipc_errors.MESSAGE_ACK_UNAVAILABLE, "MESSAGE_ALREADY_SETTLED"]
+        },
     },
     ("ok", "messageId", "acknowledged"),
 )
@@ -167,8 +171,8 @@ REPLY_RESULT = object_schema(
                 "REPLY_DELIVERY_PENDING",
                 "DELIVERY_RETRY_EXHAUSTED",
                 "TTL_EXPIRED",
-                "TARGET_UNRESOLVED",
-                "MESSAGE_ACK_UNAVAILABLE",
+                ipc_errors.TARGET_UNRESOLVED,
+                ipc_errors.MESSAGE_ACK_UNAVAILABLE,
                 "MESSAGE_ALREADY_SETTLED",
             ]
         },
