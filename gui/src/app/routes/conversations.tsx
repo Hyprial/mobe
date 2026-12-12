@@ -40,7 +40,7 @@ import {
   type ConversationPorts,
 } from '../../features/chat';
 import { SearchView, useSearchController } from '../../features/chat-search';
-import { orgDisplayName, useOrgDomain } from '../../features/org';
+import { orgDisplayName, useJoinOrCreate, useOrgDomain } from '../../features/org';
 import type { ChatRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
 import { defineRouteModule, type AvailabilityContext, type RouteContext } from './types';
@@ -74,7 +74,8 @@ function ChatNewRoute({ ctx }: { readonly ctx: Ctx }) {
 }
 
 function GroupNewRoute({ ctx }: { readonly ctx: Ctx }) {
-  const view = useGroupNewController({ capabilities: ctx.capabilities, navigate: ctx.shell.navigate,
+  const onCreateOrg = useJoinOrCreate(ctx.shell);
+  const view = useGroupNewController({ capabilities: ctx.capabilities, navigate: ctx.shell.navigate, onCreateOrg,
     backToChat: ctx.shell.backToChat, notify: ctx.shell.notify, avatar: ctx.ports?.avatar, people: ctx.ports?.people });
   return <GroupNewView {...view} />;
 }

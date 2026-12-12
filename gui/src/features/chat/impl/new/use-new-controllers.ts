@@ -188,6 +188,7 @@ export function useChatNewController({
 }
 
 export interface GroupNewControllerInput {
+  readonly onCreateOrg?: () => void;
   readonly capabilities: GuiCapabilities;
   readonly navigate: (route: GuiRoute) => void;
   readonly notify: Notify;
@@ -208,6 +209,7 @@ export function useGroupNewController({
   backToChat,
   avatar,
   people,
+  onCreateOrg,
 }: GroupNewControllerInput): GroupNewController {
   const notifyUnavailable = useNotifyUnavailable();
   const reporterRef = useRef(notifyUnavailable);
@@ -276,7 +278,8 @@ export function useGroupNewController({
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [capabilities.groupAdmin, draftScope, isBusy, isUnknown, name, selectedIds]);
 
-  const orgSetupLabel = org.provided && org.snapshot.status === 'ready' && (org.snapshot.orgs?.length ?? 0) === 0
+  const needsOrg = org.provided && org.snapshot.status === 'ready' && org.snapshot.orgs?.length === 0;
+  const orgSetupLabel = needsOrg
     ? '先创建组织'
     : '前往组织设置';
 
@@ -342,7 +345,8 @@ export function useGroupNewController({
       if (isUnknown || isBusy) return;
       persistHistory.current = true;
       saveGroupDraft(capabilities.groupAdmin, draftScope, { title: name, memberIds: selectedIds }, true);
-      navigate({ page: 'org' });
+      if (needsOrg && onCreateOrg) onCreateOrg();
+      else navigate({ page: 'org' });
     },
     onRetryCreate: groupAdmin && groupAdminState.create.status === 'unknown'
       ? () => settle(groupAdmin.retryCreateGroup()) : undefined,

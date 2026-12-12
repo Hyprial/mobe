@@ -97,8 +97,11 @@ async function checkChat(page, { groupId, messageId, firstId, name }) {
   const panel = page.getByRole('complementary', { name: 'ACC-6 测试群' });
   await panel.getByRole('list', { name: '群聊成员' }).waitFor();
   assert.ok(await panel.getByText('群聊名称', { exact: true }).isVisible());
-  assert.equal(await panel.getByRole('button', { name: '编辑', exact: true }).count(), 0);
-  assert.equal(await panel.getByRole('textbox', { name: '群聊名称' }).count(), 0);
+  await panel.getByRole('button', { name: '编辑', exact: true }).click();
+  await panel.getByRole('textbox', { name: '群聊名称' }).fill('编辑中的名称');
+  await panel.getByRole('button', { name: '保存', exact: true }).click();
+  await page.getByText('修改群聊名称暂不可用。', { exact: true }).waitFor();
+  assert.equal(await panel.getByRole('textbox', { name: '群聊名称' }).inputValue(), '编辑中的名称');
 }
 
 test('ACC-6 remaining 20 methods are unavailable on the real GUI surfaces', {

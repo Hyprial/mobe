@@ -188,14 +188,16 @@ function GroupNewHarness({
   toast = vi.fn(),
   backToChat,
   people = STATIC_PEOPLE,
+  onCreateOrg,
 }: {
   readonly capabilities: GuiCapabilities;
   readonly navigate?: (route: GuiRoute) => void;
   readonly toast?: Parameters<typeof useGroupNewController>[0]['notify'];
   readonly backToChat?: () => void;
   readonly people?: Parameters<typeof useGroupNewController>[0]['people'];
+  readonly onCreateOrg?: () => void;
 }) {
-  const view = useGroupNewController({ capabilities, navigate, notify: toast, backToChat, people });
+  const view = useGroupNewController({ capabilities, navigate, notify: toast, backToChat, people, onCreateOrg });
   return <GroupNewView {...view} />;
 }
 
@@ -279,6 +281,7 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
     const backToChat = vi.fn();
     const createGroup = vi.fn<GroupAdminApi['createGroup']>(async ({ title }) => makeGroupDetail({ title }));
     const initialUrl = window.location.href;
+    const onCreateOrg = vi.fn();
     window.history.replaceState({ existingRouteKey: 'keep-me' }, '');
 
     const first = renderWithNotifications(
@@ -286,6 +289,7 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
         <GroupNewHarness
           capabilities={makeNewCapabilities({ actor: ALICE, generation: 'g-b07', includeRemoved: true, createGroup })}
           navigate={navigate}
+          onCreateOrg={onCreateOrg}
           backToChat={backToChat}
         />
       </OrgDomainProvider>,
@@ -296,7 +300,8 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
     fireEvent.click(screen.getByRole('switch', { name: '周末小帮手 · Agent' }));
     fireEvent.click(screen.getByRole('switch', { name: '待删助手 · Agent' }));
     fireEvent.click(screen.getByRole('button', { name: '先创建组织' }));
-    expect(navigate).toHaveBeenCalledWith({ page: 'org' });
+    expect(onCreateOrg).toHaveBeenCalledOnce();
+    expect(navigate).not.toHaveBeenCalled();
     expect(window.location.href).toBe(initialUrl);
     expect((window.history.state as Record<string, unknown>)?.existingRouteKey).toBe('keep-me');
     expect(window.localStorage.length).toBe(0);
