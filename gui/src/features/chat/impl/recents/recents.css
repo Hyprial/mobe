@@ -10,23 +10,17 @@
   padding: var(--ui-space-2) 0 0;
 }
 
-button.mobe-card {
+.mobe-card.ui-button {
   appearance: none;
-  border: 0;
-  font: inherit;
-  background: transparent;
-  cursor: pointer;
-  color: inherit;
   border-radius: var(--ui-radius-md);
   padding: var(--ui-space-2) var(--ui-space-4);
 }
 
-button.mobe-card:hover {
-  background: var(--ui-surface-hover);
-}
-
-button.mobe-card:focus-visible {
-  outline: 2px solid var(--ui-focus);
+.mobe-card .ui-button__label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-space-2);
 }
 
 .assistant-intro {
