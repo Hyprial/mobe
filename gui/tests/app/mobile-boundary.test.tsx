@@ -22,6 +22,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createContractMock, projectContract, withDigest } from '../../contract-mock/index.ts';
 import { App } from '../../src/App';
 import {
   MobileShellRoot,
@@ -62,7 +63,7 @@ afterEach(() => {
 });
 
 describe('mobile GUI runtime boundary guard', () => {
-  it('emits only MOBILE_WHITELIST methods, hides PC-only flows, and fails closed on PC RPCs', async () => {
+  function mountPhone(verified?: readonly string[], unavailable?: string) {
     const { methods, verifiedWrites } = loadAdmissionWhitelist();
     const whitelist = new Set(methods);
     const verifiedSet = new Set(verifiedWrites);
@@ -75,15 +76,15 @@ describe('mobile GUI runtime boundary guard', () => {
       phase: 'ready',
       generation: '1:1',
       catalogDigest: `sha256:${'b'.repeat(64)}`,
-      ownerScope: 'u:mobile-guard-owner',
+      ownerScope: 'u.00000000-0000-4000-8000-000000000001',
       daemonVersion: '0.5.5.5',
       methods: methods.map(name => ({
         name,
-        callable: true,
-        state: 'available',
+        callable: name !== unavailable,
+        state: name === unavailable ? 'not-ready' : 'available',
         mutates: verifiedSet.has(name),
       })),
-      verifiedWrites,
+      verifiedWrites: verified ?? verifiedWrites,
     };
 
     const initialState: MobileShellState = {
@@ -96,39 +97,14 @@ describe('mobile GUI runtime boundary guard', () => {
     const invokedMethods: string[] = [];
     let capturedConnection: ManagedBackendConnection | null = null;
 
-    const invokeSpy = vi.fn(async (_targetHost: string, _gen: string, method: string) => {
+    const contract = (file: string) => JSON.parse(readFileSync(resolve(REPO_ROOT, 'contract/daemon-request', file), 'utf8'));
+    const table = withDigest(projectContract(contract('openapi.json'), contract('http-envelope.schema.json')));
+    const mock = createContractMock(table, { scenario: 'success' });
+    const invokeSpy = vi.fn(async (_host: string, _generation: string, method: string, params: object) => {
       invokedMethods.push(method);
-      if (method === 'conversations.list') {
-        return {
-          ok: true,
-          participant: 'u:mobile-guard-owner',
-          conversations: [
-            {
-              conversationId: 'c.doc-1',
-              legacyConversationId: 'conv-1',
-              peer: 'a.assistant',
-              lastMessageAtMs: 1794412800000,
-            },
-          ],
-          nextCursor: null,
-        };
-      }
-      if (method === 'conversations.history') {
-        return {
-          ok: true,
-          conversationId: 'c.doc-1',
-          entries: [],
-          nextCursor: null,
-        };
-      }
-      if (method === 'daemon.status') {
-        return {
-          running: true,
-          phase: 'serving',
-          version: '0.5.5.5',
-        };
-      }
-      return { ok: true };
+      const { payload } = mock.handle(method, params);
+      if (!payload.ok) throw new Error(String(payload.code));
+      return payload.result;
     });
 
     const bridge: MobileShellBridge = {
@@ -161,8 +137,13 @@ describe('mobile GUI runtime boundary guard', () => {
       />,
     );
 
+    return { host, descriptor, whitelist, invokedMethods, invokeSpy, connection: () => capturedConnection! };
+  }
+
+  it('emits only MOBILE_WHITELIST methods, hides PC-only flows, and fails closed on PC RPCs', async () => {
+    const { whitelist, invokedMethods, invokeSpy, connection } = mountPhone();
     await waitFor(() => {
-      expect(capturedConnection).not.toBeNull();
+      expect(connection()).not.toBeNull();
       expect(invokedMethods).toContain('conversations.list');
     });
 
@@ -174,7 +155,7 @@ describe('mobile GUI runtime boundary guard', () => {
     expect(screen.queryByRole('heading', { name: /首次设置|创建 Agent/ })).toBeNull();
 
     const recents = within(sidebar).getByRole('navigation', { name: '最近对话' });
-    fireEvent.click(within(recents).getByRole('button', { name: /a\.assistant/ }));
+    fireEvent.click((await within(recents).findAllByRole('button', { name: /worker/ }))[0]);
     await waitFor(() => expect(invokedMethods).toContain('conversations.history'));
 
     for (const button of navButtons) {
@@ -190,6 +171,8 @@ describe('mobile GUI runtime boundary guard', () => {
     }
 
     const forbiddenPcMethods = [
+      'targets', 'message.query', 'conversations.create', 'conversations.members.add',
+      'conversations.members.remove', 'conversations.title.set',
       'agent.start',
       'agent.create',
       'agent.list',
@@ -200,10 +183,74 @@ describe('mobile GUI runtime boundary guard', () => {
     ];
     const countBeforeNegative = invokeSpy.mock.calls.length;
     for (const pcMethod of forbiddenPcMethods) {
-      expect(capturedConnection!.methodAccess(pcMethod).available).toBe(false);
+      expect(connection().methodAccess(pcMethod).available).toBe(false);
     }
-    await expect(capturedConnection!.client.agent.list({})).rejects.toThrow(/METHOD_NOT_FOUND|不可用|没有声明/);
-    await expect(capturedConnection!.client.onboarding.status({})).rejects.toThrow(/METHOD_NOT_FOUND|不可用|没有声明/);
+    await expect(connection().client.agent.list({})).rejects.toThrow(/METHOD_NOT_FOUND|不可用|没有声明/);
+    await expect(connection().client.onboarding.status({})).rejects.toThrow(/METHOD_NOT_FOUND|不可用|没有声明/);
     expect(invokeSpy.mock.calls.length).toBe(countBeforeNegative);
+  });
+
+  const direct = 'c.conversationoneaaaaaaaaaaa';
+  const group = 'g.5nwm5tv7i6fkxiryphjufinzvu';
+
+  async function openRecent(id: string) {
+    const row = await waitFor(() => {
+      const button = document.querySelector(`[data-conversation-id="${id}"] button`);
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    fireEvent.click(row);
+    const history = await screen.findByRole('list', { name: '消息' });
+    await within(history).findByText(id === group ? 'tag is pushed' : '演示消息，请确认收到。');
+    const own = id === group ? '9d8a1d0a-a425-54aa-aa4e-cf4181c07c44' : 'message-1';
+    expect(history.querySelector(`[data-message-id="${own}"]`)).toHaveAttribute('data-author', 'me');
+  }
+
+  it.each([
+    [direct, 'message.send', { conversationId: 'conversation-1', to: ['agent:alice:node:worker'] }],
+    [group, 'conversations.post', { conversationId: group }],
+  ] as const)('sends once via %s using the advertised catalog', async (id, method, destination) => {
+    const { host, descriptor, whitelist, invokeSpy } = mountPhone();
+    await openRecent(id);
+    const request = (name: string, params: object) => [host, descriptor.generation, name, params];
+    expect(invokeSpy.mock.calls).toContainEqual(request('conversations.list', { kinds: ['direct', 'group'] }));
+    expect(invokeSpy.mock.calls).toContainEqual(request('conversations.history', { conversationId: id, mode: 'tail' }));
+    if (id === group) {
+      fireEvent.click(screen.getByRole('button', { name: '打开对象面板' }));
+      const members = await screen.findByRole('list', { name: '群聊成员' });
+      await within(members).findByText('worker');
+      expect(invokeSpy.mock.calls).toContainEqual(request('conversations.get', { conversationId: group }));
+      expect(screen.queryByRole('button', { name: /添加成员/ })).toBeNull();
+    }
+    const composer = screen.getByRole('textbox', { name: '发消息' });
+    fireEvent.change(composer, { target: { value: 'hello' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(composer).toHaveValue(''));
+    expect(invokeSpy.mock.calls.filter(call => call[2] === method)).toEqual([request(method, {
+      ...destination, message: 'hello', summary: 'hello', idempotencyKey: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+    })]);
+    for (const call of invokeSpy.mock.calls) expect(whitelist.has(call[2])).toBe(true);
+  });
+
+  it.each([direct, group])('keeps %s readable when writes are unverified', async id => {
+    const { invokedMethods } = mountPhone([]);
+    await openRecent(id);
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(invokedMethods).not.toContain('message.send');
+    expect(invokedMethods).not.toContain('conversations.post');
+  });
+
+  it.each(['message.send', 'message.send.key_lookup'])('keeps the direct composer read-only without %s', async name => {
+    mountPhone(undefined, name);
+    await openRecent(direct);
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+  });
+
+  it('keeps existing direct chats writable when group reads are unavailable', async () => {
+    const { invokedMethods } = mountPhone(undefined, 'conversations.get');
+    await openRecent(direct);
+    expect(screen.getByRole('textbox', { name: '发消息' })).toBeEnabled();
+    expect(invokedMethods).not.toContain('conversations.get');
+    expect(document.querySelector(`[data-conversation-id="${group}"]`)).toBeNull();
   });
 });
