@@ -23,6 +23,32 @@ export {
 } from './impl/recents/recents-view-model';
 export { RecentsView, ConnectedRecents } from './impl/recents/RecentsView';
 export { MobeCard } from './impl/recents/MobeCard';
+export {
+  CollaborationGuide,
+  ConnectedCollaborationGuide,
+  type CollaborationGuideProps,
+} from './impl/recents/CollaborationGuide';
+export {
+  COLLABORATION_GUIDE_HISTORY_KEY,
+  extractOwnAgentIds,
+  mergeGuideGroups,
+  readGuideDismissed,
+  resolveTargetGroupId,
+  selectCollaborationGuideCards,
+  stepGuideIndex,
+  writeGuideDismissed,
+  type CollaborationGuideCard,
+  type CollaborationGuideCardId,
+  type CollaborationGuideFacts,
+  type OwnAgentIdsInput,
+} from './impl/recents/guide/guide-model';
+export {
+  useCollaborationGuide,
+  type CollaborationGuideAccess,
+  type CollaborationGuideShell,
+  type ConnectedCollaborationGuideInput,
+  type ConnectedCollaborationGuideResult,
+} from './impl/recents/guide/use-collaboration-guide';
 export { ChatNewView } from './impl/new/ChatNewView';
 export { GroupNewView } from './impl/new/GroupNewView';
 export { useChatNewController, useGroupNewController } from './impl/new/use-new-controllers';

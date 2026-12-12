@@ -26,6 +26,7 @@
 import {
   ChatNewView,
   ChatView,
+  ConnectedCollaborationGuide,
   ConnectedRecents,
   GroupNewView,
   GroupPanel,
@@ -86,17 +87,32 @@ function SearchRoute({ ctx }: { readonly ctx: Ctx }) {
 }
 
 function Recents({ ctx }: { readonly ctx: Ctx }) {
-  const { shell, capabilities, ports } = ctx;
+  const { shell, capabilities, ports, canCall, authenticated, state } = ctx;
   const newShown = usePageAvailable('chat-new');
+  const orgShown = usePageAvailable('org');
+  const groupNewShown = usePageAvailable('group-new');
   const selectedId = shell.route.page === 'chat' ? shell.route.conversationId ?? null : null;
   return (
-    <ConnectedRecents
-      capabilities={capabilities}
-      ports={ports}
-      selectedId={selectedId}
-      onOpen={conversationId => shell.navigate({ page: 'chat', conversationId })}
-      onNew={newShown ? () => shell.navigate({ page: 'chat-new' }) : undefined}
-    />
+    <div className="collab-guide-stack">
+      <div className="collab-guide-stack__recents">
+        <ConnectedRecents
+          capabilities={capabilities}
+          ports={ports}
+          selectedId={selectedId}
+          onOpen={conversationId => shell.navigate({ page: 'chat', conversationId })}
+          onNew={newShown ? () => shell.navigate({ page: 'chat-new' }) : undefined}
+        />
+      </div>
+      <ConnectedCollaborationGuide
+        shell={shell}
+        capabilities={capabilities}
+        canCall={canCall}
+        authenticated={authenticated}
+        selectedId={selectedId}
+        sessionIdentity={state.sessionIdentity ?? null}
+        access={{ org: orgShown, groupNew: groupNewShown }}
+      />
+    </div>
   );
 }
 
