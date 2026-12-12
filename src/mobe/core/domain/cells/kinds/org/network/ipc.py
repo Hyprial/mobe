@@ -425,7 +425,15 @@ def ipc_org_join(app: Any, params: JsonObject) -> dict:
     link = _required_string(params.get("link"), "link")
     try:
         return _join_and_settle(app, link)
-    except (OrgFsError, ForwardingSidecarError) as error:
+    except OrgFsError as error:
+        if error.code in {"not-a-member", "no-holder-online"}:
+            fields = {"spaceId", "reason", "status", "missingStep", "inviteId"}
+            if error.code == "no-holder-online":
+                fields.update({"pages", "requestBytes", "responseBytes", "elapsedMs"})
+            data = {key: value for key, value in error.details.items() if key in fields}
+            raise DaemonRequestError(error.code, str(error), data) from error
+        raise _translate(error) from error
+    except ForwardingSidecarError as error:
         raise _translate(error) from error
     except (InviteError, OrgNetworkError, ValueError) as error:
         raise _translate(error) from error

@@ -139,12 +139,8 @@ def _seed_member(app: _App, created: dict[str, Any], user: str) -> None:
 @contextmanager
 def _redemption_pair(tmp_path: Path):
     """Authority and joiner nodes wired with real v3 admission and replicated OrgFS."""
-    owner_rt = OrgFsRuntime(
-        tmp_path / "owner-state", node_id="node-a", author=f"user:{OWNER}"
-    )
-    bob_rt = OrgFsRuntime(
-        tmp_path / "bob-state", node_id="node-b", author=f"user:{BOB}"
-    )
+    owner_rt = OrgFsRuntime(tmp_path / "owner-state", node_id="node-a", author=f"user:{OWNER}")
+    bob_rt = OrgFsRuntime(tmp_path / "bob-state", node_id="node-b", author=f"user:{BOB}")
     owner = _OrgApp(
         tmp_path,
         owner=OWNER,
@@ -213,10 +209,17 @@ def test_org_invite_refuses_success_when_the_acl_write_fails(tmp_path: Path, mon
         with pytest.raises(DaemonRequestError) as failed:
             ipc_org_join(bob, {"link": invite["link"]})
 
-        assert failed.value.code == "AUTHORITY_UNREACHABLE"
+        assert failed.value.code == "not-a-member"
+        assert failed.value.data["spaceId"] == created["aclSpaceId"]
         assert writes == [created["spaceId"], created["aclSpaceId"]]
         assert member not in _member_modes(owner, "group-acme-acl")
-        assert "node-b" not in owner._forwarding_supervisor.tailnets[created["spaceId"]]["members"]
+        assert "node-b" in owner._forwarding_supervisor.tailnets[created["spaceId"]]["members"]
+        assert created["aclSpaceId"] not in {space.space_id for space in bob._runtime.facade.spaces()}
+
+        monkeypatch.setattr(fs, "invite_if_member_row", real_invite)
+        assert ipc_org_join(bob, {"link": invite["link"]})["spaceId"] == created["spaceId"]
+        assert _member_modes(bob, "group-acme-acl")[member] == "ro"
+        assert [op for op, _ in bob._forwarding_supervisor.calls].count("invite-redeem") == 1
 
 
 def test_permission_decision_comes_from_acl_document_and_fails_closed(apps) -> None:

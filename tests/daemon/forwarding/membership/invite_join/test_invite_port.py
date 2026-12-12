@@ -181,6 +181,7 @@ def test_invite_inherited_sub_binding_selects_root_tailnet_and_local_scope(
 
     receipt = service.invite(sub_target, grant, Op(operation_id="invite-op-sub-1"))
 
+    assert sidecar.timeouts[-1] == ("invite-create", 10.0)
     assert receipt.target == sub_target
     assert receipt.space_id == "space-team"
     assert receipt.invite["tailnetId"] == "space-root"
