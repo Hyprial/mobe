@@ -53,24 +53,3 @@ driving a login keeps its opener through polling. Mailbox and JWKS reads
 resolve again on new network work. Explicit CA bundles, refusal of
 redirects and the existing refresh replay rules remain in effect.
 A caller that explicitly supplies its own transport retains that transport.
-
-## Managed downloads
-
-The daemon resolves `MOBE_PROXY` once when it starts a scheduled or requested
-update. Its private job keeps that route for the channel manifest, wheel
-and dependency installation. The installer child receives the HTTP and
-HTTPS scheme variables for a selected HTTP proxy and both bypass spellings.
-Direct mode removes inherited proxy aliases. The installer gets a 90 second
-default read timeout. An explicit positive integer in `UV_HTTP_TIMEOUT`
-is capped below the 300 second installation limit. Failure reports omit raw
-installer output. A slow or refused proxy never triggers a direct retry.
-
-A managed terminal helper download resolves the same home setting once per
-acquisition. Retries reuse the selected route and the pinned size and digest.
-The helper process itself receives no download settings.
-
-An internal job may explicitly select `direct` or supply a validated HTTP
-proxy for that job alone. Saved exclusions and mandatory loopback bypasses
-still apply. Invalid overrides stop the job. Overrides never change the saved
-revision or the next job. Restart strips job-specific routing variables.
-A separately invoked CLI upgrade keeps the caller's proxy environment.
