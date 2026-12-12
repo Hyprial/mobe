@@ -16,7 +16,7 @@
 # reports ``restoring: true`` without the ``zenoh`` block until that settles,
 # so the loopback check waits (bounded, 60 s) for restoring to end before it
 # reads the endpoints; a registered fixture actor was never restored.
-"""E2E-021: OrgFS stays live across a v7 leased-roster Unix-slot redial."""
+"""E2E-021: OrgFS stays live across a v8 leased-roster Unix-slot redial."""
 
 from __future__ import annotations
 
@@ -112,7 +112,7 @@ _DUMMY_CLIENT_PUBLIC = "nodekey:" + "02" * 32
 
 
 def _sidecar(receipt: Path, pid_path: Path, *, member_factory: Callable[..., dict] | None = None) -> int:
-    """Protocol-v7 leased-roster fixture; Unix proxies, no Tailcat/DERP.
+    """Protocol-v8 leased-roster fixture; Unix proxies, no Tailcat/DERP.
 
     The explicit source models authority exchanges independently of directory
     publications. Business mappings require an active row and a fresh lease.
@@ -134,7 +134,7 @@ def _sidecar(receipt: Path, pid_path: Path, *, member_factory: Callable[..., dic
             "map-peer",
             "unmap-peer",
             "tailnet-membership-v1",
-            "tailnet-control-v1",
+            "tailnet-control-v2",
             "unix-inbound-v1",
             "forwarding-request-id-v1",
             "peer-slots-v1",

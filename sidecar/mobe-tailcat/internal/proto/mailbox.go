@@ -1,4 +1,4 @@
-// Closed protocol-v7 parsing and validation for P2 mailbox-seal and mailbox-open.
+// Closed protocol-v8 parsing and validation for P2 mailbox-seal and mailbox-open.
 package proto
 
 import (

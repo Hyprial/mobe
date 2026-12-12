@@ -1,6 +1,6 @@
-// Package proto implements the mobe-tailcat stdio protocol v7:
+// Package proto implements the mobe-tailcat stdio protocol v8:
 // newline-delimited JSON commands and events. It is a closed wire
-// contract: unknown ops, unknown fields, and any version other than 7
+// contract: unknown ops, unknown fields, and any version other than 8
 // are rejected. See docs/design/tailnet-cutover-architecture-2026-10-03.md
 // §3.3 (v3 baseline),
 // docs/design/design-orgfs-requester-authentication-2026-10-08.md §3.3
@@ -19,6 +19,9 @@
 //     nodekeys ("nodekey:" + 64 lowercase hex).
 //   - The "exposed" event echoes admission and, in "keys" mode only, echoes
 //     keyCount (never the full key set).
+//   - v8 removes the org admission callback and adds local decision and
+//     withdrawal commands. Address fields carry private transport material
+//     and must never be logged or echoed back.
 package proto
 
 import (
@@ -41,12 +44,8 @@ import (
 // Version is the only accepted stdio protocol version.
 const Version = membership.ProtocolVersion
 
-// MaxRequestIDLength bounds correlation data accepted or echoed by v7.
 const MaxRequestIDLength = 128
 
-// Admission policy values for expose commands. Protocol v7 requires an
-// explicit admission value on every expose command ("allow" or "keys");
-// public "any" admission is rejected on stdio.
 const (
 	AdmissionAny   = "any"
 	AdmissionAllow = "allow"
@@ -98,9 +97,6 @@ type UpRequest struct {
 	SlotHoldMs      int
 }
 
-// Command is a parsed protocol-v7 command. Which fields are populated
-// depends on Op. Address is secret (it embeds the peer pre-shared key)
-// and must never be logged or echoed back.
 type Command struct {
 	Op               string
 	Membership       *membership.Request
@@ -177,39 +173,39 @@ type ConnectionTelemetry struct {
 // Event is the common response envelope. Peers is a pointer so the key
 // is always serialized on state events, even when empty.
 type Event struct {
-	V                   int                   `json:"v"`
-	Event               string                `json:"event"`
-	Sidecar             string                `json:"sidecar,omitempty"`
-	Tailcat             string                `json:"tailcat,omitempty"`
-	Capabilities        []string              `json:"capabilities,omitempty"`
-	State               string                `json:"state,omitempty"`
-	ServerPublic        string                `json:"serverPublic,omitempty"`
-	ClientPublic        string                `json:"clientPublic,omitempty"`
-	Peers               *[]PeerMapping        `json:"peers,omitempty"`
-	Slots               []string              `json:"slots,omitempty"`
-	ConnectionTelemetry *ConnectionTelemetry  `json:"connectionTelemetry,omitempty"`
-	DERPMapURL          string                `json:"derpMapURL,omitempty"`
-	DERPMapSource       string                `json:"derpMapSource,omitempty"`
-	Code                string                `json:"code,omitempty"`
-	Message             string                `json:"message,omitempty"`
-	Peer                string                `json:"peer,omitempty"`
-	Slot                string                `json:"slot,omitempty"`
-	Port                int                   `json:"port,omitempty"`
-	Target              string                `json:"target,omitempty"`
-	ProxyProtocol       *string               `json:"proxyProtocol,omitempty"`
-	Admission           *string               `json:"admission,omitempty"`
-	KeyCount            *int                  `json:"keyCount,omitempty"`
-	Addr                string                `json:"addr,omitempty"`
-	Found               *bool                 `json:"found,omitempty"`
-	Key                 *string               `json:"key,omitempty"`
-	RequestID           string                `json:"requestId,omitempty"`
-	Service             *ServiceMapping       `json:"service,omitempty"`
-	Services            *[]ServiceMapping     `json:"services,omitempty"`
-	Name                any                   `json:"name,omitempty"`
-	Removed             *bool                 `json:"removed,omitempty"`
-	Op                  string                `json:"op,omitempty"`
-	Data                json.RawMessage       `json:"data,omitempty"`
-	Readiness           *membership.Readiness `json:"readiness,omitempty"`
+	V                     int                   `json:"v"`
+	Event                 string                `json:"event"`
+	Sidecar               string                `json:"sidecar,omitempty"`
+	Tailcat               string                `json:"tailcat,omitempty"`
+	Capabilities          []string              `json:"capabilities,omitempty"`
+	State                 string                `json:"state,omitempty"`
+	ServerPublic          string                `json:"serverPublic,omitempty"`
+	ClientPublic          string                `json:"clientPublic,omitempty"`
+	Peers                 *[]PeerMapping        `json:"peers,omitempty"`
+	Slots                 []string              `json:"slots,omitempty"`
+	ConnectionTelemetry   *ConnectionTelemetry  `json:"connectionTelemetry,omitempty"`
+	DERPMapURL            string                `json:"derpMapURL,omitempty"`
+	DERPMapSource         string                `json:"derpMapSource,omitempty"`
+	Code                  string                `json:"code,omitempty"`
+	Message               string                `json:"message,omitempty"`
+	Peer                  string                `json:"peer,omitempty"`
+	Slot                  string                `json:"slot,omitempty"`
+	Port                  int                   `json:"port,omitempty"`
+	Target                string                `json:"target,omitempty"`
+	ProxyProtocol         *string               `json:"proxyProtocol,omitempty"`
+	Admission             *string               `json:"admission,omitempty"`
+	KeyCount              *int                  `json:"keyCount,omitempty"`
+	Addr                  string                `json:"addr,omitempty"`
+	Found                 *bool                 `json:"found,omitempty"`
+	Key                   *string               `json:"key,omitempty"`
+	RequestID             string                `json:"requestId,omitempty"`
+	Service               *ServiceMapping       `json:"service,omitempty"`
+	Services              *[]ServiceMapping     `json:"services,omitempty"`
+	Name                  any                   `json:"name,omitempty"`
+	Removed               *bool                 `json:"removed,omitempty"`
+	Op                    string                `json:"op,omitempty"`
+	Data                  json.RawMessage       `json:"data,omitempty"`
+	Readiness             *membership.Readiness `json:"readiness,omitempty"`
 	TailnetID             string                `json:"tailnetId,omitempty"`
 	Revision              *uint64               `json:"revision,omitempty"`
 	AuthorityServerPublic string                `json:"authorityServerPublic,omitempty"`
@@ -221,7 +217,7 @@ type Event struct {
 // Capabilities is the fixed capability list announced on hello.
 var Capabilities = []string{
 	"map-peer", "unmap-peer", "expose", "unexpose", "peer-key",
-	"tailnet-membership-v1", "tailnet-control-v1", "unix-inbound-v1",
+	"tailnet-membership-v1", "tailnet-control-v2", "unix-inbound-v1",
 	"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
 	"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
 	"mobile-expose-v1",
@@ -255,8 +251,6 @@ func RunningState(serverPublic, clientPublic string, peers []PeerMapping, slots 
 	}
 }
 
-// SlotMapped is the peer-mapped event: a slot binding reporting the
-// resolved slot wire id (there is no localPort shape in v7).
 func SlotMapped(peer, slot string) Event {
 	return Event{V: Version, Event: "peer-mapped", Peer: peer, Slot: slot}
 }
@@ -327,8 +321,6 @@ var errProtocol = errors.New("protocol error")
 func ProtocolError(message string) error { return fmt.Errorf("%w: %s", errProtocol, message) }
 func IsProtocolError(err error) bool     { return errors.Is(err, errProtocol) }
 
-// ParseCommand rejects malformed, version-mismatched, unknown-op,
-// missing, and extra fields, keeping v7 a closed wire contract.
 func ParseCommand(line []byte) (Command, error) {
 	var raw map[string]json.RawMessage
 	if err := decodeExact(line, &raw); err != nil {
@@ -791,17 +783,13 @@ var eventFields = map[string][]string{
 	"error":              {"code", "message", "requestId", "op", "data"},
 	"membership-result":  {"requestId", "op", "data"},
 	"membership-changed": {"tailnetId", "revision", "code"},
-	"org-member-admit":   {"requestId", "data"},
-	"mailbox-sealed":     {"requestId", "authorityServerPublic", "ciphertext"},
-	"mailbox-opened":     {"requestId", "expiresAtMs", "payload"},
-	"readiness":          {"readiness"},
-	"exited":             {},
+
+	"mailbox-sealed": {"requestId", "authorityServerPublic", "ciphertext"},
+	"mailbox-opened": {"requestId", "expiresAtMs", "payload"},
+	"readiness":      {"readiness"},
+	"exited":         {},
 }
 
-// ParseEvent validates one protocol-v7 event line: version 7, a known
-// event name, and only the fields defined for that event. Tests and
-// contract golden checkers use it to exercise the same closed contract
-// on the event side.
 func ParseEvent(line []byte) (Event, error) {
 	var raw map[string]json.RawMessage
 	if err := decodeExact(line, &raw); err != nil {
@@ -845,12 +833,6 @@ func ParseEvent(line []byte) (Event, error) {
 	if name == "membership-result" {
 		if event.RequestID == "" || membership.ValidateResult(event.Op, event.Data) != nil {
 			return Event{}, ProtocolError("invalid membership result")
-		}
-	}
-	if name == "org-member-admit" {
-		var admit membership.MemberAdmitParams
-		if event.RequestID == "" || membership.DecodeFields(event.Data, &admit) != nil || !admit.Valid() {
-			return Event{}, ProtocolError("invalid org-member-admit event")
 		}
 	}
 	if name == "readiness" || (name == "state" && event.Readiness != nil) {

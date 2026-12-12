@@ -95,6 +95,10 @@ class TailnetInvitePort(Protocol):
         op: Op,
     ) -> InviteReceipt: ...
 
+    def child_admission(self, target: Binding, owner: str) -> tuple[str, str] | None: ...
+
+    def withdraw_invitation(self, tailnet_id: str, invite_id: str, generation: str) -> None: ...
+
 
 class TailnetJoinPort(Protocol):
     """Recipient-side invitation redemption and persisted receipt recovery."""

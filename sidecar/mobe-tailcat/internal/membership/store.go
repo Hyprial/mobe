@@ -27,7 +27,7 @@ func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) 
 	if err != nil {
 		return nil, fail("MEMBERSHIP_STORE_INVALID")
 	}
-	m := &Manager{path: path, unlock: unlock, self: self, derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, claiming: map[string]chan struct{}{}, suspended: map[string]bool{}, timers: map[string]*time.Timer{}, store: Store{SchemaVersion: 1, Tailnets: map[string]*Tailnet{}, Operations: map[string]Receipt{}}}
+	m := &Manager{path: path, unlock: unlock, self: self, derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, suspended: map[string]bool{}, timers: map[string]*time.Timer{}, store: Store{SchemaVersion: 1, Tailnets: map[string]*Tailnet{}, Operations: map[string]Receipt{}}}
 	if _, err := os.Lstat(path); err == nil {
 		if privatefs.File(path) != nil {
 			unlock()
@@ -209,6 +209,59 @@ func (m *Manager) statusLocked(id string) (Status, error) {
 	}
 	sort.Slice(out.Tailnets, func(i, j int) bool { return out.Tailnets[i].TailnetID < out.Tailnets[j].TailnetID })
 	return out, nil
+}
+func decisionFromInvite(tailnetID string, inv Invite) InviteDecision {
+	return InviteDecision{
+		BoundSubject: inv.BoundSubject,
+		InviteID:     inv.InviteID,
+		Generation:   inv.Generation,
+		TailnetID:    tailnetID,
+		SpaceID:      inv.SpaceID,
+		State:        inv.State,
+		Owner:        inv.Owner,
+		DeviceID:     inv.DeviceID,
+		Peer:         inv.Peer,
+		MasterPublic: inv.MasterPublic,
+		ServerPublic: inv.ServerPublic,
+	}
+}
+func decisionsPage(tn *Tailnet, after string) (json.RawMessage, error) {
+	ids := make([]string, 0, len(tn.Invites))
+	for inviteID := range tn.Invites {
+		if inviteID > after {
+			ids = append(ids, inviteID)
+		}
+	}
+	sort.Strings(ids)
+	page := InviteDecisionsResult{Decisions: []InviteDecision{}, Next: ""}
+	const envelopeOverhead = 32
+	budget := MaxFrame - 1024
+	used := envelopeOverhead
+	for idx, inviteID := range ids {
+		if len(page.Decisions) >= MaxDecisionsPage {
+			page.Next = page.Decisions[len(page.Decisions)-1].InviteID
+			break
+		}
+		row := decisionFromInvite(tn.TailnetID, tn.Invites[inviteID])
+		rowBytes := len(marshal(row))
+		if len(page.Decisions) > 0 {
+			rowBytes++
+		}
+		cursorReserve := 0
+		if idx+1 < len(ids) {
+			cursorReserve = len(marshal(inviteID))
+		}
+		if used+rowBytes+cursorReserve > budget {
+			if len(page.Decisions) == 0 {
+				return nil, fail("MEMBERSHIP_LIMIT_EXCEEDED")
+			}
+			page.Next = page.Decisions[len(page.Decisions)-1].InviteID
+			break
+		}
+		page.Decisions = append(page.Decisions, row)
+		used += rowBytes
+	}
+	return bounded(page)
 }
 
 // ApplyRoster installs one complete authority snapshot. The lease uses the

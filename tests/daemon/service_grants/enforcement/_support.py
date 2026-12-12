@@ -246,7 +246,7 @@ class DirectSidecar:
     def request(self, payload: dict[str, Any], event: str) -> dict[str, Any]:
         self.request_id += 1
         answer = self._exchange(
-            {"v": 7, "requestId": f"r{self.request_id}", **payload}, event
+            {"v": 8, "requestId": f"r{self.request_id}", **payload}, event
         )
         assert answer["event"] != "error", (payload.get("op"), answer)
         return answer
@@ -302,7 +302,7 @@ def roster_document(members: tuple, *, without_server_key: tuple = ()) -> dict[s
 
 def _up(root: Path) -> dict[str, Any]:
     return {
-        "v": 7,
+        "v": 8,
         "requestId": "up-fixture",
         "op": "up",
         "keyFile": str(root / "device-key.json"),

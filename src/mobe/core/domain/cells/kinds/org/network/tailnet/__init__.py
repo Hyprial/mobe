@@ -402,7 +402,17 @@ class TailnetLifecycle:
         )
 
         def upper():
-            self._remove_orgfs_member(org, space.space_id, user)
+            from ..service import OrgNetworkError
+
+            try:
+                admission = None
+                if target.kind == "sub" and target.local_scope_id != tailnet_id:
+                    admission = self._tailnet_port().child_admission(target, user.removeprefix("user:"))
+                self._remove_orgfs_member(org, space.space_id, user)
+                if admission is not None:
+                    self._tailnet_port().withdraw_invitation(tailnet_id, *admission)
+            except TailnetError as error:
+                raise OrgNetworkError(error.code, str(error), error.details) from error
 
         def member_seat():
             principal = directory_owner_principal(user)

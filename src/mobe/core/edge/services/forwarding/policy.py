@@ -54,7 +54,7 @@ def _child_environment(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 def _normalize_exposure(exposure: Mapping[str, object]) -> dict[str, object]:
-    """Validate an exposure record; protocol v7 writes canonical ``"none"`` as ``""`` on the wire."""
+    """Validate an exposure record; protocol v8 writes canonical ``"none"`` as ``""`` on the wire."""
     port = exposure.get("port")
     target = exposure.get("target")
     proxy_protocol = exposure.get("proxyProtocol")

@@ -770,7 +770,8 @@ class OrgNetworkService(TailnetLifecycle):
             except OrgFsError as error:
                 retryable = error.code == "no-holder-online" or (
                     error.code == "not-a-member"
-                    and error.details.get("reason") == "supplier-not-online"
+                    and (error.details.get("reason") == "supplier-not-online"
+                         or (self._join_budget is not None and error.details.get("reason") is None))
                 )
                 if self._join_budget is not None:
                     self._join_budget.remaining(leg)

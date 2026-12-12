@@ -61,7 +61,7 @@ class FacadeSpaceState:
         if name == "invite":
             return _InviteMember(values["space_id"], values["user"], values["mode"])
         if name == "remove_member":
-            return _RemoveMember(values["space_id"], values["user"])
+            return _RemoveMember(values["space_id"], values["user"], values["expected"])
         if name == "write_text":
             return _WriteText(
                 values["space_id"], values["node"], values["content"],
@@ -170,7 +170,9 @@ class FacadeSpaceState:
         if isinstance(operation, _InviteMember):
             return type(self).invite.__wrapped__(self, operation.space_id, operation.user, operation.mode)
         if isinstance(operation, _RemoveMember):
-            return type(self).remove_member.__wrapped__(self, operation.space_id, operation.user)
+            return type(self).remove_member.__wrapped__(
+                self, operation.space_id, operation.user, expected=operation.expected
+            )
         if isinstance(operation, _WriteText):
             return type(self).write_text.__wrapped__(
                 self, operation.space_id, operation.node, operation.content,

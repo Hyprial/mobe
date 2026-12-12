@@ -217,3 +217,23 @@ def test_join_cli_budget_and_stage_plan_use_stderr(capsys, json_output):
         assert json.loads(captured.err) == {"event": "org-join", "detail": message}
     else:
         assert captured.err == message + "\n"
+
+
+def test_committed_join_waits_for_directory_reconciliation_without_redeeming_again():
+    from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+    from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
+
+    attempts = []
+
+    def join(space, *, timeout):
+        attempts.append(timeout)
+        if len(attempts) == 1:
+            raise OrgFsError("not-a-member", {"spaceId": space})
+
+    service = object.__new__(OrgNetworkService)
+    service._join_budget = JoinBudget(clock=lambda: 0.0)
+    service._join_timeout_seconds = 30
+    service._fs = SimpleNamespace(join=join)
+    service._sleep = lambda seconds: None
+    service._join_with_retry("directory")
+    assert len(attempts) == 2 and attempts[1] <= attempts[0]

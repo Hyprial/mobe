@@ -1,4 +1,10 @@
 // Package membership owns durable tailnet membership. It never reads OrgFS.
+// Slice 2 admission decisions: Invite.Generation records invite-create's stable
+// operationId; device-bound invites require boundOwner, boundSubject, and
+// boundClientPublic strictly all-or-none (no approval-time master pin);
+// PeerVersion=2 governs remote control frames and ProtocolVersion=8
+// governs local stdio; invite states are strictly issued, redeemed, or
+// withdrawn with no claimed state or legacy v2 support.
 package membership
 
 import (
@@ -14,7 +20,14 @@ import (
 
 // ProtocolVersion is the sidecar stdio JSON-lines protocol version shared
 // by local membership requests and package proto.
-const ProtocolVersion = 7
+const ProtocolVersion = 8
+const PeerVersion = 2
+
+const InviteStateIssued = "issued"
+const InviteStateRedeemed = "redeemed"
+const InviteStateWithdrawn = "withdrawn"
+
+const MaxDecisionsPage = 64
 
 const MaxFrame = 1 << 20
 const MaxNumber = 1<<53 - 1
@@ -68,17 +81,6 @@ type AdmissionFetchResult struct {
 
 type AdmissionDescriptionProvider func(context.Context, AdmissionFetchParams, Sender) (json.RawMessage, error)
 
-type MemberAdmitParams struct {
-	TailnetID string `json:"tailnetId"`
-	SpaceID   string `json:"spaceId"`
-	InviteID  string `json:"inviteId"`
-	Owner     string `json:"owner"`
-	DeviceID  string `json:"deviceId"`
-	Peer      string `json:"peer"`
-}
-
-type MemberAdmitProvider func(context.Context, MemberAdmitParams) error
-
 type Sender struct {
 	Owner        string `json:"owner"`
 	DeviceID     string `json:"deviceId"`
@@ -111,8 +113,9 @@ type Migration struct {
 }
 type Invite struct {
 	InviteID          string `json:"inviteId"`
+	Generation        string `json:"generation"`
 	Token             string `json:"token"`
-	SpaceID           string `json:"spaceId,omitempty"`
+	SpaceID           string `json:"spaceId"`
 	Owner             string `json:"owner,omitempty"`
 	BoundOwner        string `json:"boundOwner,omitempty"`
 	BoundSubject      string `json:"boundSubject,omitempty"`
@@ -203,6 +206,47 @@ type CreateParams struct {
 	BoundSubject      string `json:"boundSubject,omitempty"`
 	BoundClientPublic string `json:"boundClientPublic,omitempty"`
 }
+type WithdrawParams struct {
+	OperationID string `json:"operationId"`
+	TailnetID   string `json:"tailnetId"`
+	InviteID    string `json:"inviteId"`
+	Generation  string `json:"generation"`
+}
+type WithdrawResult struct {
+	TailnetID    string `json:"tailnetId"`
+	SpaceID      string `json:"spaceId"`
+	InviteID     string `json:"inviteId"`
+	Generation   string `json:"generation"`
+	State        string `json:"state"`
+	Withdrawn    bool   `json:"withdrawn"`
+	Consumed     bool   `json:"consumed"`
+	Owner        string `json:"owner"`
+	DeviceID     string `json:"deviceId"`
+	Peer         string `json:"peer"`
+	MasterPublic string `json:"masterPublic"`
+	ServerPublic string `json:"serverPublic"`
+}
+type DecisionsParams struct {
+	TailnetID string `json:"tailnetId"`
+	After     string `json:"after,omitempty"`
+}
+type InviteDecision struct {
+	BoundSubject string `json:"boundSubject,omitempty"`
+	InviteID     string `json:"inviteId"`
+	Generation   string `json:"generation"`
+	TailnetID    string `json:"tailnetId"`
+	SpaceID      string `json:"spaceId"`
+	State        string `json:"state"`
+	Owner        string `json:"owner"`
+	DeviceID     string `json:"deviceId"`
+	Peer         string `json:"peer"`
+	MasterPublic string `json:"masterPublic"`
+	ServerPublic string `json:"serverPublic"`
+}
+type InviteDecisionsResult struct {
+	Decisions []InviteDecision `json:"decisions"`
+	Next      string           `json:"next"`
+}
 type RedeemParams struct {
 	OperationID          string            `json:"operationId"`
 	Invite               InviteV3          `json:"invite"`
@@ -289,8 +333,7 @@ type Manager struct {
 	expanded             map[string]AnnounceParams
 	quiescent            func() bool
 	admissionDescription AdmissionDescriptionProvider
-	memberAdmit          MemberAdmitProvider
-	claiming             map[string]chan struct{}
+	proofKeys            redemptionKeys
 	closed               bool
 	poisoned             bool
 	suspended            map[string]bool
@@ -309,12 +352,6 @@ func (m *Manager) SetAdmissionDescriptionProvider(provider AdmissionDescriptionP
 	defer m.mu.Unlock()
 	m.admissionDescription = provider
 }
-func (m *Manager) SetMemberAdmitProvider(provider MemberAdmitProvider) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.memberAdmit = provider
-}
-
 func (m *Manager) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -113,7 +113,7 @@ def test_controller_round_trips_expose_unexpose_and_peer_key(
     controller = ForwardingSidecarController(
         [sys.executable, str(FIXTURE)],
         {
-            "v": 7,
+            "v": 8,
             "op": "up",
             "keyFile": str(tmp_path / "device-key.json"),
             "membershipStore": str(tmp_path / 'membership.json'),
@@ -431,8 +431,8 @@ def test_network_exposures_text_lists_entries_that_are_not_served(
     ]
 
 
-def test_fake_sidecar_validates_v7_expose_admission_and_key_count(tmp_path: Path) -> None:
-    """Fake sidecar pins protocol-v7 expose admission, canonical keys, and keyCount."""
+def test_fake_sidecar_validates_v8_expose_admission_and_key_count(tmp_path: Path) -> None:
+    """Fake sidecar pins protocol-v8 expose admission, canonical keys, and keyCount."""
 
     import subprocess
 
@@ -440,7 +440,7 @@ def test_fake_sidecar_validates_v7_expose_admission_and_key_count(tmp_path: Path
     key_a = "nodekey:" + "0" * 63 + "1"
     commands = [
         {
-            "v": 7,
+            "v": 8,
             "op": "expose",
             "requestId": "missing-admission",
             "port": 8443,
@@ -448,7 +448,7 @@ def test_fake_sidecar_validates_v7_expose_admission_and_key_count(tmp_path: Path
             "proxyProtocol": "",
         },
         {
-            "v": 7,
+            "v": 8,
             "op": "expose",
             "requestId": "allow-ok",
             "port": 8443,
@@ -457,7 +457,7 @@ def test_fake_sidecar_validates_v7_expose_admission_and_key_count(tmp_path: Path
             "admission": "allow",
         },
         {
-            "v": 7,
+            "v": 8,
             "op": "expose",
             "requestId": "keys-ok",
             "port": 8444,
@@ -467,7 +467,7 @@ def test_fake_sidecar_validates_v7_expose_admission_and_key_count(tmp_path: Path
             "keys": [key_a],
         },
         {
-            "v": 7,
+            "v": 8,
             "op": "expose",
             "requestId": "keys-dup",
             "port": 8444,
@@ -477,7 +477,7 @@ def test_fake_sidecar_validates_v7_expose_admission_and_key_count(tmp_path: Path
             "keys": [key_a, key_a],
         },
         {
-            "v": 7,
+            "v": 8,
             "op": "expose",
             "requestId": "keys-upper",
             "port": 8444,
@@ -486,7 +486,7 @@ def test_fake_sidecar_validates_v7_expose_admission_and_key_count(tmp_path: Path
             "admission": "keys",
             "keys": ["nodekey:" + "A" * 64],
         },
-        {"v": 7, "op": "down"},
+        {"v": 8, "op": "down"},
     ]
     payload = "\n".join(json.dumps(item) for item in commands) + "\n"
     completed = subprocess.run(
@@ -530,7 +530,7 @@ def test_fake_sidecar_validates_v7_expose_admission_and_key_count(tmp_path: Path
 def test_controller_expose_sends_the_callers_admission(
     admission: str, keys: tuple, wire: dict[str, Any]
 ) -> None:
-    """Protocol v7 requires an explicit admission on every expose; there is no default.
+    """Protocol v8 requires an explicit admission on every expose; there is no default.
 
     Service grant exposing side: the controller used to send "allow" when the caller
     said nothing. It now refuses a call without a mode, and puts exactly the
@@ -568,7 +568,7 @@ def test_controller_expose_sends_the_callers_admission(
     )
     assert sent == [
         {
-            "v": 7,
+            "v": 8,
             "op": "expose",
             "port": 8443,
             "target": "tcp:127.0.0.1:9443",
@@ -584,7 +584,7 @@ def test_controller_expose_sends_the_callers_admission(
 
 
 def test_controller_expose_without_a_mode_is_refused_before_the_wire() -> None:
-    """An expose that says whom to admit nowhere is the one thing v7 does not accept."""
+    """An expose that says whom to admit nowhere is the one thing v8 does not accept."""
 
     controller = object.__new__(ForwardingSidecarController)
     controller._expose_capable = True

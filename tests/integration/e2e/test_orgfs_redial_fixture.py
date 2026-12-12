@@ -140,8 +140,8 @@ def _hello_capabilities(path: Path) -> set[str]:
     raise AssertionError(f"no literal hello capabilities in {path}")
 
 
-def test_all_python_forwarding_stdio_stubs_pin_real_v7_capabilities():
-    """Every active Python stdio double mirrors the v7 features it implements."""
+def test_all_python_forwarding_stdio_stubs_pin_real_v8_capabilities():
+    """Every active Python stdio double mirrors the v8 features it implements."""
 
     root = Path(__file__).resolve().parents[3]
     golden_hello = json.loads(
@@ -162,7 +162,7 @@ def test_all_python_forwarding_stdio_stubs_pin_real_v7_capabilities():
             "map-peer",
             "unmap-peer",
             "tailnet-membership-v1",
-            "tailnet-control-v1",
+            "tailnet-control-v2",
             "unix-inbound-v1",
             "forwarding-request-id-v1",
             "peer-slots-v1",
@@ -186,7 +186,7 @@ def test_all_python_forwarding_stdio_stubs_pin_real_v7_capabilities():
     ("run-peer-restart-relearn.py", "restart-b", "ff" * 32),
     ("run-peer-restart-relearn.py", "orgfs-redial-a-case", "02" * 32),
 ])
-def test_stdio_v7_private_unix_readiness_and_retired_allow_rejection(tmp_path, entrypoint, device_id, client):
+def test_stdio_v8_private_unix_readiness_and_retired_allow_rejection(tmp_path, entrypoint, device_id, client):
     import os
     import subprocess
     import sys

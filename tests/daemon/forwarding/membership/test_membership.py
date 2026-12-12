@@ -7,8 +7,16 @@ from mobe.core.edge.services.forwarding.controller import ForwardingSidecarContr
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 
 
-def test_protocol_is_v7():
-    assert FORWARD_PROTOCOL_VERSION == 7
+def test_protocol_is_v8():
+    from mobe.core.edge.services.forwarding.membership.wire import CAPABILITIES, OPERATIONS
+    from mobe.kernel import MEMBERSHIP_BUDGETS
+
+    assert FORWARD_PROTOCOL_VERSION == 8
+    assert "tailnet-control-v2" in CAPABILITIES
+    assert "tailnet-control-v1" not in CAPABILITIES
+    for operation in ("invite-decisions", "invite-withdraw"):
+        assert operation in OPERATIONS and operation in MEMBERSHIP_BUDGETS
+    assert not hasattr(ForwardingSidecarController, "_reply_to_org_member_admit")
 
 
 def test_membership_rpc_is_correlated_and_preserves_error_code():
@@ -18,10 +26,10 @@ def test_membership_rpc_is_correlated_and_preserves_error_code():
     controller._send = sent.append
     def reply(match, *, deadline):
         request = sent[-1]
-        assert request['v'] == 7
+        assert request['v'] == 8
         assert set(request) == {'v', 'op', 'requestId', 'params'}
         assert not match({'requestId': 'other'})
-        response = {'v': 7, 'event': 'error', 'requestId': request['requestId'],
+        response = {'v': 8, 'event': 'error', 'requestId': request['requestId'],
                     'op': request['op'], 'code': 'AUTHORITY_UNREACHABLE',
                     'message': 'Authority is unreachable.'}
         assert match(response)
@@ -43,7 +51,7 @@ def test_membership_transport_diagnostics_are_allowlisted(valid):
     if not valid:
         detail['cause'] = 'http://fake-user:fake-proxy-secret@proxy.invalid'
     controller._await_response = lambda *args, **kwargs: {
-        'v': 7, 'event': 'error', 'requestId': sent[-1]['requestId'],
+        'v': 8, 'event': 'error', 'requestId': sent[-1]['requestId'],
         'op': sent[-1]['op'], 'code': 'AUTHORITY_UNREACHABLE',
         'message': 'fake-proxy-secret', 'data': detail,
     }

@@ -636,6 +636,11 @@
         "teardown stops only the owned daemons, sidecars, and labrelay; missing MOBE_TAILCAT_BINARY/LABRELAY is BLOCKED, not a skip"
       ],
       "covers": [
+        "sidecar/mobe-tailcat/internal/redeemproof/**",
+        "sidecar/mobe-tailcat/internal/membershiptest/**",
+        "src/mobe/core/runtime/ports/tailnet/**",
+        "src/mobe/core/edge/services/tailnet/**",
+        "src/mobe/core/app/application/netendpoints/reconciliation/**",
         "src/mobe/core/domain/cells/kinds/org/**",
         "src/mobe/core/domain/cells/kinds/org/org_membership/**",
         "src/mobe/core/edge/adapters/storage/replicated_spaces/**",
@@ -657,7 +662,7 @@
       "real_environment_required": false,
       "assertions": [
         "both nodes use E2E-021's narrow private-Unix forwarding isolation and validate owned effective endpoints at every start and restart",
-        "the protocol-v7 leased-roster fixture binds one peer inside the fixed pool without redial, then a second leased peer exhausts the pool and forces a real in-process rebuild",
+        "the protocol-v8 leased-roster fixture binds one peer inside the fixed pool without redial, then a second leased peer exhausts the pool and forces a real in-process rebuild",
         "B genuinely restarts immediately before A's slot-pool-growth rebuild",
         "swallow-close, blackhole, and 2 s / 10 s delayed resplice modes retain the 38 s relearn verdict, 114 s observation window and 300 s whole-scenario deadline with at most two independent case workers",
         "the forwarding fixture swallows A's final bytes, preserves B's client Unix stream, and blackholes A's reverse leg without a direct-path escape",
@@ -706,7 +711,7 @@
     },
     {
       "id": "E2E-029",
-      "title": "v7 control invite refusal and inbound business-stream revocation",
+      "title": "v8 control invite refusal and inbound business-stream revocation",
       "document": "29-tailcat-org-admission-deny.md",
       "runner": "run-tailcat-org-admission-deny.py",
       "executable": true,
@@ -720,6 +725,8 @@
         "the exact named test executes without skips and owned engines, clients, sockets and relay close"
       ],
       "covers": [
+        "sidecar/mobe-tailcat/internal/redeemproof/**",
+        "sidecar/mobe-tailcat/internal/membershiptest/**",
         "sidecar/mobe-tailcat/internal/membership/**",
         "sidecar/mobe-tailcat/internal/engine/**",
         "sidecar/mobe-tailcat/internal/proto/**",
@@ -730,7 +737,7 @@
     },
     {
       "id": "E2E-030",
-      "title": "v7 running joiner and durable recovery after a lost redemption reply",
+      "title": "v8 running joiner and durable recovery after a lost redemption reply",
       "document": "30-tailcat-org-join-resume.md",
       "runner": "run-tailcat-org-join-resume.py",
       "executable": true,
@@ -744,6 +751,8 @@
         "the exact test passes without skips; CLI workflow continuation and OrgFS publication remain outside this transport scenario"
       ],
       "covers": [
+        "sidecar/mobe-tailcat/internal/redeemproof/**",
+        "sidecar/mobe-tailcat/internal/membershiptest/**",
         "sidecar/mobe-tailcat/internal/membership/**",
         "sidecar/mobe-tailcat/internal/engine/**",
         "sidecar/mobe-tailcat/internal/proto/**",
@@ -876,6 +885,11 @@
         "stdout, stderr, and the filtered evidence JSON emit exactly one RESULT line per segment (N1a, N1b, N2) and never contain usernames, emails, local parts, passwords, codes, invite links, tokens, private keys, or unfiltered logs"
       ],
       "covers": [
+        "sidecar/mobe-tailcat/internal/redeemproof/**",
+        "sidecar/mobe-tailcat/internal/membershiptest/**",
+        "src/mobe/core/runtime/ports/tailnet/**",
+        "src/mobe/core/edge/services/tailnet/**",
+        "src/mobe/core/app/application/netendpoints/reconciliation/**",
         "src/mobe/core/domain/cells/kinds/org/network/lifecycle/**",
         "src/mobe/core/domain/cells/kinds/org/network/request/**",
         "src/mobe/core/edge/services/forwarding/membership/**",

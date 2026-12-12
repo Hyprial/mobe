@@ -1,4 +1,4 @@
-"""In-memory v7 membership peer for daemon tests (contract §2–§4).
+"""In-memory v8 membership peer for daemon tests (contract §2–§4).
 
 This fake returns unwrapped data, not stdio frames. It does not model transport,
 cryptography, disk durability or timers. Tests must explicitly seed rosters;
@@ -81,18 +81,21 @@ class FakeMembershipSidecar:
         "membership-status": set(),
         "invite-create": {"operationId", "tailnetId", "spaceId", "expiresAtMs"},
         "invite-redeem": {"operationId", "invite"},
+        "invite-decisions": {"tailnetId"},
+        "invite-withdraw": {"operationId", "tailnetId", "inviteId", "generation"},
         "authority-repin": {"operationId", "tailnetId", "authority", "expectedRevision", "confirmed"},
         "tailnet-shutdown": {"operationId", "tailnetId", "expectedRevision", "confirmed", "reason"},
         "tailnet-forget": {"operationId", "tailnetId"},
     }
     optional_fields = {
         "membership-status": {"tailnetId"},
+        "invite-decisions": {"after"},
         "tailnet-forget": {"orgDeleted", "left"},
     }
 
     def __init__(self, *, owner="owner@example", device_id="node-a", local=None,
                  now_ms=1791028800000):
-        self._admitters = {}
+        self._fixture_grants = {}
         self.local = deepcopy(local or member(owner, device_id))
         self.now_ms = now_ms
         self.tailnets: dict[str, dict] = {}
@@ -111,14 +114,11 @@ class FakeMembershipSidecar:
     def for_device(self, owner: str, device_id: str) -> FakeMembershipSidecar:
         self._shared_peers = True
         peer = FakeMembershipSidecar(owner=owner, device_id=device_id, now_ms=self.now_ms)
-        peer._admitters = self._admitters
+        peer._fixture_grants = self._fixture_grants
         peer.tailnets = self.tailnets
         peer.receipts = self.receipts
         peer._shared_peers = True
         return peer
-
-    def set_member_admission_source(self, callback):
-        self._admitters[self.local["serverPublic"]] = callback
 
     def grant_spaces_on_redeem(self, fs):
         """Supply two real space grants in join tests without a daemon authority actor."""
@@ -130,7 +130,7 @@ class FakeMembershipSidecar:
             fs.invite(acl, user, "ro")
             return ""
 
-        self.set_member_admission_source(grant)
+        self._fixture_grants[self.local["serverPublic"]] = grant
 
     def seed(self, tailnet_id: str, *, authority=None, members=None) -> None:
         rows = deepcopy(members if members is not None else [self.local])
@@ -197,6 +197,8 @@ class FakeMembershipSidecar:
             invite = params["invite"]
             table = self.tailnets.get(invite.get("tailnetId"), {})
             stored = table.get("invites", {}).get(invite.get("inviteId"), {})
+            if stored.get("withdrawn"):
+                self._error("INVITE_INVALID")
             if stored.get("peer"):
                 peer = key(self.local["masterPublic"] + table["authority"]["serverPublic"])
                 if peer != stored["peer"]:
@@ -331,7 +333,9 @@ class FakeMembershipSidecar:
         invite = {"version": 3, "tailnetId": params["tailnetId"], "authority": table["authority"],
                   "inviteId": secrets.token_hex(16), "token": secrets.token_urlsafe(32),
                   "expiresAtMs": params["expiresAtMs"]}
-        table["invites"][invite["inviteId"]] = {"invite": invite, "deviceId": "", "spaceId": params["spaceId"]}
+        table["invites"][invite["inviteId"]] = {
+            "invite": invite, "deviceId": "", "spaceId": params["spaceId"], "generation": params["operationId"],
+        }
         return {"invite": invite}
 
     def _invite_redeem(self, params):
@@ -367,35 +371,64 @@ class FakeMembershipSidecar:
                 self._error("MEMBER_REVOKED")
             elif prior["owner"] != self.local["owner"] or prior["clientPublicByServer"].get(server) != peer:
                 self._error("MEMBER_CONFLICT")
-            admit = self._admitters.get(server)
-            if admit is not None:
-                code = admit({
-                    "tailnetId": invite["tailnetId"], "spaceId": stored["spaceId"],
-                    "inviteId": invite["inviteId"], "owner": self.local["owner"],
-                    "deviceId": self.local["deviceId"], "peer": peer,
-                })
-                if code:
-                    public_codes = {f"NO_WRITE_{name}": name for name in (
-                        "MEMBER_CONFLICT", "ORG_ACTION_NOT_AUTHORIZED", "INVITE_INVALID", "AUTHORITY_REQUIRED",
-                    )}
-                    self._error(public_codes.get(code, code))
+            elif any(
+                decision.get("state") == "redeemed"
+                and decision["spaceId"] == stored["spaceId"]
+                and (decision["owner"] == self.local["owner"] or decision["deviceId"] == self.local["deviceId"])
+                for item in table["invites"].values()
+                if (decision := item.get("decision"))
+            ):
+                self._error("MEMBER_CONFLICT")
             stored["peer"] = peer
             stored["deviceId"] = self.local["deviceId"]
-            table["revision"] += 1
-            row = deepcopy(self.local)
-            server = table["authority"]["serverPublic"]
-            row.update(revision=table["revision"], clientPublicByServer={
-                server: key(row["masterPublic"] + server)})
-            table["members"][row["deviceId"]] = row
-            authority = table['members'][table['authority']['deviceId']]
-            authority['clientPublicByServer'][row['serverPublic']] = key(
-                authority['masterPublic'] + row['serverPublic'])
-            authority['revision'] = table['revision']
+            stored["decision"] = {
+                "tailnetId": invite["tailnetId"], "spaceId": stored["spaceId"], "state": "redeemed",
+                "inviteId": invite["inviteId"], "generation": stored["generation"], "peer": peer,
+                **{k: self.local[k] for k in ("deviceId", "masterPublic", "serverPublic", "owner")},
+            }
+            if stored["spaceId"] == invite["tailnetId"]:
+                table["revision"] += 1
+                row = deepcopy(self.local)
+                server = table["authority"]["serverPublic"]
+                row.update(revision=table["revision"], clientPublicByServer={
+                    server: key(row["masterPublic"] + server)})
+                table["members"][row["deviceId"]] = row
+                authority = table['members'][table['authority']['deviceId']]
+                authority['clientPublicByServer'][row['serverPublic']] = key(
+                    authority['masterPublic'] + row['serverPublic'])
+                authority['revision'] = table['revision']
         self._forgotten.discard(invite["tailnetId"])
         self.leases[invite["tailnetId"]] = 300
         if "result" not in stored:
             stored["result"] = deepcopy(self._roster(table) | {"deviceId": self.local["deviceId"]})
+            grant = self._fixture_grants.get(server)
+            if grant is not None:
+                grant(stored["decision"])
         return stored["result"]
+
+    def _invite_withdraw(self, params):
+        table = self._table(params["tailnetId"])
+        if not self._authority(table):
+            self._error("AUTHORITY_REQUIRED")
+        item = table["invites"].get(params["inviteId"])
+        if not item:
+            self._error("INVITE_INVALID")
+        if item["generation"] != params["generation"]:
+            self._error("INVITE_GENERATION_MISMATCH")
+        item["withdrawn"] = True
+        if "decision" in item:
+            item["decision"]["state"] = "withdrawn"
+        return {**item.get("decision", {}), "tailnetId": params["tailnetId"], "spaceId": item["spaceId"],
+                "inviteId": params["inviteId"], "generation": item["generation"], "state": "withdrawn",
+                "withdrawn": True, "consumed": bool(item["deviceId"])}
+
+    def _invite_decisions(self, params):
+        table = self._table(params["tailnetId"])
+        if not self._authority(table):
+            self._error("AUTHORITY_REQUIRED")
+        rows = [item["decision"] for ident, item in sorted(table["invites"].items())
+                if ident > params.get("after", "") and "decision" in item]
+        return {"decisions": rows[:64], "next": rows[63]["inviteId"] if len(rows) > 64 else ""}
 
     def _authority_repin(self, params):
         table = self._table(params["tailnetId"])

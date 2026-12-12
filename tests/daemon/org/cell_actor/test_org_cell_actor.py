@@ -106,8 +106,6 @@ class _OrgApp:
             logger=self._log,
         )
         self._forwarding_supervisor.endpoints = lambda: None
-        if isinstance(self._forwarding_supervisor, FakeMembershipSidecar):
-            self._forwarding_supervisor.set_member_admission_source(self._admit_member_request)
         self._actor_hosts = ActorHostRegistry()
         self.agents = SimpleNamespace(list=lambda: ())
         self.events: list[tuple[str, str, dict[str, Any]]] = []
@@ -127,12 +125,6 @@ class _OrgApp:
             encoding="utf-8",
         )
 
-    def _admit_member_request(self, request: dict[str, Any]) -> str:
-        return _ForwardingOpsMixin._admit_org_member(
-            self, request["tailnetId"], request["spaceId"], request["inviteId"],
-            request["owner"], request["deviceId"], request["peer"],
-        )
-
     def _require_orgfs_runtime(self) -> Any:
         return self._runtime
 
@@ -140,7 +132,10 @@ class _OrgApp:
         pass
 
     def _await_forwarding_reconcile(self, _reason: str, **_kwargs: Any) -> None:
-        pass
+        from mobe.core.app.application.netendpoints.reconciliation import reconcile_invitations
+
+        if hasattr(self, "authority_app"):
+            reconcile_invitations(self.authority_app)
 
     def _request_forwarding_reconcile(self, _reason: str, **_fields: Any) -> bool:
         return True

@@ -26,11 +26,11 @@ from mobe.kernel import (
     hidden_subprocess_kwargs,
 )
 
-SIDECAR_PROTOCOL_VERSION = 7
+SIDECAR_PROTOCOL_VERSION = 8
 """The closed stdio/CLI JSON protocol version spoken by ``mobe-tailcat``."""
 
 TAILCAT_COMMIT = "b4dc28e8aa8936f0a90a41ad8293a64e3d6b645f"
-"""The Tailcat engine commit this daemon's protocol v7 client is built for."""
+"""The Tailcat engine commit this daemon's protocol v8 client is built for."""
 
 SIDECAR_BINARY_NAME = "mobe-tailcat"
 """Platform-neutral basename; use :func:`sidecar_binary_name` for a path."""
@@ -143,7 +143,7 @@ def verify_tailcat_sidecar(
 ) -> dict[str, object]:
     """Run ``<sidecar> version`` and pin the engine commit; return the record.
 
-    The sidecar prints one JSON line ``{"v":7,"sidecar":...,"tailcat":...}``;
+    The sidecar prints one JSON line ``{"v":8,"sidecar":...,"tailcat":...}``;
     anything else -- unparseable output, a protocol version other than
     :data:`SIDECAR_PROTOCOL_VERSION`, a tailcat commit other than
     :data:`TAILCAT_COMMIT` -- is ``SIDECAR_INVALID``.

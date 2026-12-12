@@ -12,9 +12,9 @@ import (
 )
 
 func upFixture() map[string]any {
-	return map[string]any{"v": 7, "op": "up", "requestId": "up", "keyFile": "/a/dev.key", "addressFile": "/a/dev.addr", "membershipStore": "/a/membership.json", "owner": "alice", "deviceId": "laptop", "inboundTarget": "unix:/a/zenoh.sock"}
+	return map[string]any{"v": 8, "op": "up", "requestId": "up", "keyFile": "/a/dev.key", "addressFile": "/a/dev.addr", "membershipStore": "/a/membership.json", "owner": "alice", "deviceId": "laptop", "inboundTarget": "unix:/a/zenoh.sock"}
 }
-func TestParseUpV7(t *testing.T) {
+func TestParseUpV8(t *testing.T) {
 	cases := []map[string]any{{}, {"inboundTarget": "tcp:127.0.0.1:7443"}, {"slots": []string{"/a/s0", "/a/s1"}, "slotHoldMs": 10000}, {"slots": []string{"tcp:127.0.0.1:0", "tcp:127.0.0.1:0"}}, {"derp": map[string]any{"host": "127.0.0.1", "derpPort": 3340, "stunPort": 3341, "insecureForTests": true}}, {"derpMapURL": "https://derpmap.hyprial.ai/map.json", "derpMapCacheDir": "/a/cache"}}
 	for _, extra := range cases {
 		p := upFixture()
@@ -60,15 +60,15 @@ func TestParseCommandPositive(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := []string{
-		`{"v":7,"op":"map-peer","peer":"a","address":"tcPlaceholder","slot":"/a/slot-00"}`,
-		`{"v":7,"op":"map-peer","peer":"a","address":"tcPlaceholder","slot":"tcp:127.0.0.1:0","port":8447}`,
-		`{"v":7,"op":"unmap-peer","peer":"a","requestId":"r"}`,
-		`{"v":7,"op":"expose","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"allow"}`,
-		`{"v":7,"op":"expose","port":8447,"target":` + string(target) + `,"proxyProtocol":"v2","admission":"allow"}`,
-		`{"v":7,"op":"unexpose","port":8447}`,
-		`{"v":7,"op":"peer-key","addr":"[fd7a::1]:8447"}`,
-		`{"v":7,"op":"derive-client-key","requestId":"r","serverPublic":"nodekey:abc"}`,
-		`{"v":7,"op":"status"}`, `{"v":7,"op":"down"}`,
+		`{"v":8,"op":"map-peer","peer":"a","address":"tcPlaceholder","slot":"/a/slot-00"}`,
+		`{"v":8,"op":"map-peer","peer":"a","address":"tcPlaceholder","slot":"tcp:127.0.0.1:0","port":8447}`,
+		`{"v":8,"op":"unmap-peer","peer":"a","requestId":"r"}`,
+		`{"v":8,"op":"expose","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"allow"}`,
+		`{"v":8,"op":"expose","port":8447,"target":` + string(target) + `,"proxyProtocol":"v2","admission":"allow"}`,
+		`{"v":8,"op":"unexpose","port":8447}`,
+		`{"v":8,"op":"peer-key","addr":"[fd7a::1]:8447"}`,
+		`{"v":8,"op":"derive-client-key","requestId":"r","serverPublic":"nodekey:abc"}`,
+		`{"v":8,"op":"status"}`, `{"v":8,"op":"down"}`,
 	}
 	for _, line := range lines {
 		c, err := ParseCommand([]byte(line))
@@ -84,7 +84,7 @@ func TestParseCommandPositive(t *testing.T) {
 	}
 }
 func TestParseCommandNegative(t *testing.T) {
-	lines := []string{`no json`, `{"op":"status"}`, `{"v":2,"op":"status"}`, `{"v":3,"op":"status"}`, `{"v":4,"op":"status"}`, `{"v":5,"op":"status"}`, `{"v":6,"op":"status"}`, `{"v":"7","op":"status"}`, `{"v":7}`, `{"v":7,"op":"unknown"}`, `{"v":7,"op":"status","extra":1}`, `{"v":7,"op":"status","peer":"a"}`, `{"v":7,"op":"map-peer","peer":"a"}`, `{"v":7,"op":"map-peer","peer":"a","address":"tcPlaceholder"}`, `{"v":7,"op":"map-peer","peer":"a","address":"tcPlaceholder","slot":"relative"}`, `{"v":7,"op":"map-peer","peer":"a","address":"tcPlaceholder","slot":"tcp:10.0.0.9:443"}`, `{"v":7,"op":"map-peer","peer":"","address":"tcPlaceholder","slot":"/a/s0"}`, `{"v":7,"op":"map-peer","peer":"a","address":"http://bad","slot":"/a/s0"}`, `{"v":7,"op":"unmap-peer","peer":"a","port":1}`, `{"v":7,"op":"allow","keys":[],"allowAny":false}`, `{"v":7,"op":"expose","port":1,"target":"tcp:127.0.0.1:80","proxyProtocol":"v1"}`, `{"v":7,"op":"expose","port":1,"target":"tcp:127.0.0.1:80","proxyProtocol":"","admission":"any"}`, `{"v":7,"op":"expose","port":1,"target":"tcp:192.168.1.1:80","proxyProtocol":""}`, `{"v":7,"op":"expose","port":1,"target":"unix:relative","proxyProtocol":""}`, `{"v":7,"op":"expose","port":1,"proxyProtocol":""}`, `{"v":7,"op":"unexpose","port":0}`, `{"v":7,"op":"peer-key","addr":"bad"}`, `{"v":7,"op":"status"} {"v":7}`}
+	lines := []string{`no json`, `{"op":"status"}`, `{"v":2,"op":"status"}`, `{"v":3,"op":"status"}`, `{"v":4,"op":"status"}`, `{"v":5,"op":"status"}`, `{"v":6,"op":"status"}`, `{"v":"7","op":"status"}`, `{"v":8}`, `{"v":8,"op":"unknown"}`, `{"v":8,"op":"status","extra":1}`, `{"v":8,"op":"status","peer":"a"}`, `{"v":8,"op":"map-peer","peer":"a"}`, `{"v":8,"op":"map-peer","peer":"a","address":"tcPlaceholder"}`, `{"v":8,"op":"map-peer","peer":"a","address":"tcPlaceholder","slot":"relative"}`, `{"v":8,"op":"map-peer","peer":"a","address":"tcPlaceholder","slot":"tcp:10.0.0.9:443"}`, `{"v":8,"op":"map-peer","peer":"","address":"tcPlaceholder","slot":"/a/s0"}`, `{"v":8,"op":"map-peer","peer":"a","address":"http://bad","slot":"/a/s0"}`, `{"v":8,"op":"unmap-peer","peer":"a","port":1}`, `{"v":8,"op":"allow","keys":[],"allowAny":false}`, `{"v":8,"op":"expose","port":1,"target":"tcp:127.0.0.1:80","proxyProtocol":"v1"}`, `{"v":8,"op":"expose","port":1,"target":"tcp:127.0.0.1:80","proxyProtocol":"","admission":"any"}`, `{"v":8,"op":"expose","port":1,"target":"tcp:192.168.1.1:80","proxyProtocol":""}`, `{"v":8,"op":"expose","port":1,"target":"unix:relative","proxyProtocol":""}`, `{"v":8,"op":"expose","port":1,"proxyProtocol":""}`, `{"v":8,"op":"unexpose","port":0}`, `{"v":8,"op":"peer-key","addr":"bad"}`, `{"v":8,"op":"status"} {"v":8}`}
 	for _, line := range lines {
 		if _, err := ParseCommand([]byte(line)); err == nil {
 			t.Fatalf("accepted %s", line)
@@ -104,7 +104,7 @@ func TestParseExposeKeys(t *testing.T) {
 	}
 	for name, tc := range positive {
 		body, err := json.Marshal(map[string]any{
-			"v": 7, "op": "expose", "requestId": "r", "port": 8447,
+			"v": 8, "op": "expose", "requestId": "r", "port": 8447,
 			"target": "tcp:127.0.0.1:8080", "proxyProtocol": "",
 			"admission": "keys", "keys": tc.keys,
 		})
@@ -125,27 +125,27 @@ func TestParseExposeKeys(t *testing.T) {
 		}
 	}
 	negative := map[string]string{
-		"absent admission":       `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":""}`,
-		"empty admission":        `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":""}`,
-		"keys mode without keys": `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys"}`,
-		"keys mode with null":    `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":null}`,
-		"keys on allow":          `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"allow","keys":[]}`,
-		"keys on any":            `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"any","keys":[]}`,
-		"keys without admission": `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","keys":[]}`,
-		"keys not an array":      `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":"nodekey:abcd"}`,
-		"key not a string":       `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":[1]}`,
-		"null key in array":      `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":[null]}`,
-		"key not a nodekey":      `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["not-a-key"]}`,
-		"key too short":          `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["nodekey:abcd"]}`,
-		"key not hex":            `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["nodekey:zz0000000000000000000000000000000000000000000000000000000000000000"]}`,
-		"zero key":               `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["nodekey:0000000000000000000000000000000000000000000000000000000000000000"]}`,
-		"one bad key":            `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["` + keyA + `","nodekey:abcd"]}`,
-		"duplicate key":          `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["` + keyA + `","` + keyA + `"]}`,
-		"upper hex":              `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["nodekey:` + strings.Repeat("A", 64) + `"]}`,
-		"missing prefix":         `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["` + strings.Repeat("a", 64) + `"]}`,
-		"upper prefix":           `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["NODEKEY:` + strings.Repeat("0", 63) + `1"]}`,
-		"duplicate keys field":   `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["` + keyA + `"],"keys":[]}`,
-		"capitalised Keys field": `{"v":7,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","Keys":[]}`,
+		"absent admission":       `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":""}`,
+		"empty admission":        `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":""}`,
+		"keys mode without keys": `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys"}`,
+		"keys mode with null":    `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":null}`,
+		"keys on allow":          `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"allow","keys":[]}`,
+		"keys on any":            `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"any","keys":[]}`,
+		"keys without admission": `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","keys":[]}`,
+		"keys not an array":      `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":"nodekey:abcd"}`,
+		"key not a string":       `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":[1]}`,
+		"null key in array":      `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":[null]}`,
+		"key not a nodekey":      `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["not-a-key"]}`,
+		"key too short":          `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["nodekey:abcd"]}`,
+		"key not hex":            `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["nodekey:zz0000000000000000000000000000000000000000000000000000000000000000"]}`,
+		"zero key":               `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["nodekey:0000000000000000000000000000000000000000000000000000000000000000"]}`,
+		"one bad key":            `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["` + keyA + `","nodekey:abcd"]}`,
+		"duplicate key":          `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["` + keyA + `","` + keyA + `"]}`,
+		"upper hex":              `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["nodekey:` + strings.Repeat("A", 64) + `"]}`,
+		"missing prefix":         `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["` + strings.Repeat("a", 64) + `"]}`,
+		"upper prefix":           `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["NODEKEY:` + strings.Repeat("0", 63) + `1"]}`,
+		"duplicate keys field":   `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":["` + keyA + `"],"keys":[]}`,
+		"capitalised Keys field": `{"v":8,"op":"expose","requestId":"r","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","Keys":[]}`,
 	}
 	for name, line := range negative {
 		if _, err := ParseCommand([]byte(line)); err == nil {
@@ -158,7 +158,7 @@ func TestParseExposeKeys(t *testing.T) {
 		atCap[i] = fmt.Sprintf("nodekey:%064x", i+1)
 	}
 	bodyAtCap, err := json.Marshal(map[string]any{
-		"v": 7, "op": "expose", "requestId": "cap-ok", "port": 8447,
+		"v": 8, "op": "expose", "requestId": "cap-ok", "port": 8447,
 		"target": "tcp:127.0.0.1:8080", "proxyProtocol": "",
 		"admission": "keys", "keys": atCap,
 	})
@@ -170,7 +170,7 @@ func TestParseExposeKeys(t *testing.T) {
 	}
 	overCap := append(atCap, fmt.Sprintf("nodekey:%064x", exposuregate.MaxKeys+1))
 	bodyOverCap, err := json.Marshal(map[string]any{
-		"v": 7, "op": "expose", "requestId": "cap-over", "port": 8447,
+		"v": 8, "op": "expose", "requestId": "cap-over", "port": 8447,
 		"target": "tcp:127.0.0.1:8080", "proxyProtocol": "",
 		"admission": "keys", "keys": overCap,
 	})
@@ -206,7 +206,7 @@ func TestEventsRoundTrip(t *testing.T) {
 	}
 }
 func TestParseStateConnectionTelemetry(t *testing.T) {
-	line := []byte(`{"v":7,"event":"state","state":"Running","peers":[],"connectionTelemetry":{"ringCapacity":16,"slots":[{"peer":"a","slot":"tcp:127.0.0.1:41001","mapPort":41001,"dialFailureCount":2,"lastDialError":"refused","closedCount":1,"errorCounts":{"eof":1},"recent":[{"peer":"a","slot":"tcp:127.0.0.1:41001","mapPort":41001,"bytesIn":17,"bytesOut":19,"durationMs":23,"closeSide":"peer","errors":{"in":"reset","out":"eof"}}]}]}}`)
+	line := []byte(`{"v":8,"event":"state","state":"Running","peers":[],"connectionTelemetry":{"ringCapacity":16,"slots":[{"peer":"a","slot":"tcp:127.0.0.1:41001","mapPort":41001,"dialFailureCount":2,"lastDialError":"refused","closedCount":1,"errorCounts":{"eof":1},"recent":[{"peer":"a","slot":"tcp:127.0.0.1:41001","mapPort":41001,"bytesIn":17,"bytesOut":19,"durationMs":23,"closeSide":"peer","errors":{"in":"reset","out":"eof"}}]}]}}`)
 	event, err := ParseEvent(line)
 	if err != nil {
 		t.Fatal(err)
@@ -220,15 +220,15 @@ func TestParseEventNegative(t *testing.T) {
 	for _, line := range []string{
 		`{"v":5,"event":"state","state":"Down","peers":[]}`,
 		`{"v":6,"event":"state","state":"Down","peers":[]}`,
-		`{"v":7,"event":"unknown"}`,
-		`{"v":7,"event":"exited","extra":1}`,
-		`{"v":7,"event":"exposed","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":[]}`,
-		`{"v":7,"event":"exposed","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys"}`,
-		`{"v":7,"event":"exposed","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keyCount":null}`,
-		`{"v":7,"event":"exposed","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keyCount":-1}`,
-		`{"v":7,"event":"exposed","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keyCount":4097}`,
-		`{"v":7,"event":"exposed","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"allow","keyCount":0}`,
-		`{"v":7,"event":"client-key-derived","serverPublic":"nodekey:a","clientPublic":"nodekey:b"}`,
+		`{"v":8,"event":"unknown"}`,
+		`{"v":8,"event":"exited","extra":1}`,
+		`{"v":8,"event":"exposed","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keys":[]}`,
+		`{"v":8,"event":"exposed","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys"}`,
+		`{"v":8,"event":"exposed","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keyCount":null}`,
+		`{"v":8,"event":"exposed","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keyCount":-1}`,
+		`{"v":8,"event":"exposed","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"keys","keyCount":4097}`,
+		`{"v":8,"event":"exposed","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":"","admission":"allow","keyCount":0}`,
+		`{"v":8,"event":"client-key-derived","serverPublic":"nodekey:a","clientPublic":"nodekey:b"}`,
 	} {
 		if _, err := ParseEvent([]byte(line)); err == nil {
 			t.Fatalf("invalid event accepted: %s", line)

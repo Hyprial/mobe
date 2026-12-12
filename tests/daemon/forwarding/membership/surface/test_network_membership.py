@@ -666,7 +666,7 @@ def test_org_request_approved_join_routes_through_attach_surface(
     future_iso = datetime.fromtimestamp(future_ms / 1000, UTC).isoformat().replace("+00:00", "Z")
     future_tailnet = dict(base_parsed.tailnet, expiresAtMs=future_ms)
     fs.membership_sidecar.tailnets[base_parsed.space_id]["invites"][future_tailnet["inviteId"]] = {
-        "invite": future_tailnet,
+        "invite": future_tailnet, "generation": "fixture-issue",
         "deviceId": "",
         "spaceId": base_parsed.space_id,
     }
