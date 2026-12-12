@@ -372,6 +372,15 @@ describe('ChatView renders its model', () => {
     return render(<ChatView model={model} actions={actions} />);
   }
 
+  it('keeps the subject avatar separate from the label and repeats it in an empty conversation', () => {
+    const { container } = show(chatViewModel({
+      subject: SUBJECT, now: NOW, composer: 'ready', history: { status: 'new', messages: [] },
+    }), { ...NOOP, onOpenPanel: vi.fn() });
+    const button = screen.getByRole('button', { name: '打开对象面板' });
+    expect(button.querySelector('.ui-button__icon .ui-avatar')).toHaveStyle({ width: '28px' });
+    expect(container.querySelector('.chat-starters .ui-avatar')).toHaveStyle({ width: '72px' });
+  });
+
   it('keeps the page root and names each state', () => {
     const { container, rerender } = show(chatViewModel({ subject: null, now: NOW }));
     expect(container.querySelector('[data-page="chat"]')).toHaveAttribute('data-chat-status', 'landing');
