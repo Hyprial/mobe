@@ -309,6 +309,28 @@ def test_macos_quit_uses_the_supervised_bootstrap_runner() -> None:
     assert "shell.bootstrap.stop()" in stop_child
 
 
+def test_macos_external_signals_enter_the_shared_stop_before_tauri_threads() -> None:
+    main = (SRC_TAURI / "src/main.rs").read_text()
+    termination = (LAUNCHER / "src/platform/termination.rs").read_text()
+    block = main.index("let termination = match TerminationSignals::block()")
+    builder = main.index("tauri::Builder::default()")
+    stop_and_exit = main.split("fn stop_and_exit(", 1)[1].split("\n}", 1)[0]
+    stop_child = main.split("fn stop_child(shell: &Shell) {", 1)[1].split("\n}", 1)[0]
+
+    assert block < builder
+    for signal in ("SIGTERM", "SIGINT"):
+        assert f"libc::sigaddset(&mut set, libc::{signal})" in termination
+    assert "libc::pthread_sigmask(libc::SIG_BLOCK" in termination
+    assert "libc::sigwait(&self.set" in termination
+    assert "sigaction" not in termination
+    assert "stop_and_exit(&signal_app, &signal_shell)" in main
+    assert "stop_and_exit(&app, &shell)" in main
+    assert stop_and_exit.index("shell.stopping.swap") < stop_and_exit.index("stop_child(shell)")
+    assert stop_and_exit.index("stop_child(shell)") < stop_and_exit.index("app.exit(0)")
+    assert stop_child.index("lock(&shell.stop_lock)") < stop_child.index("shell.stopped.load")
+    assert stop_child.index("shell.stopped.load") < stop_child.index("shell.bootstrap.stop()")
+
+
 def test_non_macos_launcher_restores_the_bundled_runtime_overlay() -> None:
     command = (LAUNCHER / "src/command.rs").read_text().partition("#[cfg(test)]")[0]
     main = (SRC_TAURI / "src/main.rs").read_text()

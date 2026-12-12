@@ -46,6 +46,8 @@ pub use home::{
 pub use origin::{
     allowed_main_frame, external_target, is_status_page, same_origin, status_page_url,
 };
+#[cfg(target_os = "macos")]
+pub use platform::TerminationSignals;
 pub use record::{parse_line, FailureRecord, LaunchLine, RecordError, StartupRecord};
 
 use std::sync::{Arc, Mutex, MutexGuard};

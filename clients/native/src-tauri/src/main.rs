@@ -29,8 +29,11 @@
 //!   macOS bootstrap child and the GUI child on a separate thread, then the app
 //!   exits. `RunEvent::Exit` without that stop (an exit path that skipped
 //!   `ExitRequested`) runs the same stop synchronously.
-//! - SIGTERM or SIGKILL of the shell itself is not handled: the child sees EOF
-//!   on its stdin pipe and stops by `--stdin-stop`.
+//! - On macOS, SIGTERM and SIGINT are blocked before Tauri creates threads and
+//!   consumed by `sigwait` on a dedicated thread. Either signal runs the same
+//!   planned bootstrap+GUI stop and then exits through Tauri; stdin EOF is not
+//!   relied on. SIGKILL cannot be handled, and macOS has no parent-death signal
+//!   for bootstrap descendants, so forced-kill residue needs separate acceptance.
 //! - Windows WebView2 serves Tauri bundled assets on `http://tauri.localhost/`
 //!   rather than `tauri://localhost/`, so `STATUS_PAGE` uses the platform's
 //!   scheme/host so status and error navigation are allowed by `on_navigation`.
@@ -43,6 +46,7 @@ use mobe_shell_launcher::{
 #[cfg(all(not(mobile), target_os = "macos"))]
 use mobe_shell_launcher::{
     prepare_gui, BootstrapChildSlot, BootstrapConfig, BootstrapError, SupervisedChildProcessRunner,
+    TerminationSignals,
 };
 #[cfg(all(not(mobile), not(target_os = "macos")))]
 use mobe_shell_launcher::{resolve_bundled_command, LauncherError};
@@ -71,6 +75,7 @@ struct Shell {
     #[cfg(target_os = "macos")]
     bootstrap: BootstrapChildSlot,
     origin: Mutex<Option<Url>>,
+    stop_lock: Mutex<()>,
     stopping: AtomicBool,
     stopped: AtomicBool,
 }
@@ -256,6 +261,10 @@ fn bootstrap_error_code(error: &BootstrapError) -> &'static str {
 #[cfg(not(mobile))]
 fn stop_child(shell: &Shell) {
     shell.stopping.store(true, Ordering::SeqCst);
+    let _stop_guard = lock(&shell.stop_lock);
+    if shell.stopped.load(Ordering::SeqCst) {
+        return;
+    }
     #[cfg(target_os = "macos")]
     shell.bootstrap.stop();
     let process = lock(&shell.child).clone();
@@ -266,6 +275,15 @@ fn stop_child(shell: &Shell) {
 }
 
 #[cfg(not(mobile))]
+fn stop_and_exit(app: &AppHandle, shell: &Arc<Shell>) {
+    if shell.stopping.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    stop_child(shell);
+    app.exit(0);
+}
+
+#[cfg(not(mobile))]
 fn on_event(app: &AppHandle, event: RunEvent, shell: &Arc<Shell>) {
     match event {
         RunEvent::ExitRequested { api, .. } => {
@@ -273,14 +291,9 @@ fn on_event(app: &AppHandle, event: RunEvent, shell: &Arc<Shell>) {
                 return;
             }
             api.prevent_exit();
-            if !shell.stopping.swap(true, Ordering::SeqCst) {
-                let app = app.clone();
-                let shell = Arc::clone(shell);
-                thread::spawn(move || {
-                    stop_child(&shell);
-                    app.exit(0);
-                });
-            }
+            let app = app.clone();
+            let shell = Arc::clone(shell);
+            thread::spawn(move || stop_and_exit(&app, &shell));
         }
         RunEvent::Exit if !shell.stopped.load(Ordering::SeqCst) => stop_child(shell),
         _ => {}
@@ -289,6 +302,14 @@ fn on_event(app: &AppHandle, event: RunEvent, shell: &Arc<Shell>) {
 
 #[cfg(not(mobile))]
 fn main() {
+    #[cfg(target_os = "macos")]
+    let termination = match TerminationSignals::block() {
+        Ok(termination) => termination,
+        Err(error) => {
+            eprintln!("mobe could not prepare external termination: {error}");
+            return;
+        }
+    };
     let shell = Arc::new(Shell::default());
     let setup_shell = Arc::clone(&shell);
     let built = tauri::Builder::default()
@@ -325,7 +346,20 @@ fn main() {
         })
         .build(tauri::generate_context!());
     match built {
-        Ok(app) => app.run(move |handle, event| on_event(handle, event, &shell)),
+        Ok(app) => {
+            #[cfg(target_os = "macos")]
+            {
+                let signal_app = app.handle().clone();
+                let signal_shell = Arc::clone(&shell);
+                thread::spawn(move || {
+                    if let Err(error) = termination.wait() {
+                        eprintln!("mobe external termination wait failed: {error}");
+                    }
+                    stop_and_exit(&signal_app, &signal_shell);
+                });
+            }
+            app.run(move |handle, event| on_event(handle, event, &shell));
+        }
         Err(error) => eprintln!("mobe failed to start: {error}"),
     }
 }
