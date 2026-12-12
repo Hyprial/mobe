@@ -135,7 +135,7 @@ export function CollaborationGuide({
             {cards.map((card, index) => {
               const active = index === activeIndex;
               return (
-                <button
+                <Button variant="ghost" size="compact"
                   key={card.id}
                   type="button"
                   className={cx('collab-guide__dot', 'first-guide-dot', active && 'is-active')}
@@ -143,7 +143,7 @@ export function CollaborationGuide({
                   aria-pressed={active}
                   data-active={active ? 'true' : 'false'}
                   onClick={() => selectCardAt(index)}
-                />
+                ><span className="ui-visually-hidden">{card.actionLabel}</span></Button>
               );
             })}
           </div>

@@ -86,7 +86,7 @@
   margin-left: auto;
 }
 
-.collab-guide__dot {
+.collab-guide .ui-button.collab-guide__dot {
   position: relative;
   display: inline-flex;
   align-items: center;
