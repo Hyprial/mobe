@@ -57,7 +57,7 @@ def snapshot(case, cmd, ctl):
 def cli(case, cmd, args):
     start = time.monotonic()
     try:
-        result = cmd([*case.prefix, case.python, "-I", "-m", "mobe.cli", *args, "--json"],
+        result = cmd([case.python, "-I", "-m", "mobe.cli", *args, "--json"],
                      env=case.env, timeout=100, check=False)
         data = json.loads(result.stdout)
     except (ValueError, subprocess.TimeoutExpired) as error:

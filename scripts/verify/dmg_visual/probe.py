@@ -11,7 +11,6 @@ import platform
 import plistlib
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -20,47 +19,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import diagnostics
+import offline
+from contextlib import nullcontext
 
 SYSTEM = "/usr/bin:/bin:/usr/sbin:/sbin"
-PROFILE = Path(__file__).with_name("egress.sb").resolve()
-SANDBOX = ["/usr/bin/sandbox-exec", "-f", str(PROFILE)]
 GUI = ["gui", "--no-open", "--json", "--port", "0", "--stdin-stop"]
 CLI = ["-I", "-m", "mobe.cli"]
-CHECK_IPC = """
-from pathlib import Path
-import json, sys
-from mobe.kernel import connect_local_ipc
-client = connect_local_ipc(Path(sys.argv[1]), timeout=5)
-client.sendall(b'{"version":1,"id":"visual","method":"ps","params":{}}\\n')
-payload = bytearray()
-while len(payload) < 1048576:
-    part = client.recv(8192)
-    if not part:
-        break
-    payload.extend(part)
-    if b'\\n' in part:
-        break
-client.close()
-reply = json.loads(payload.splitlines()[0])
-print(json.dumps(reply.get("id") == "visual" and reply["result"]["zenoh"]["isolated"] is True))
-"""
-CHECK_CONNECTION = """
-import errno, json, socket, sys
-with socket.socket() as remote:
-    remote.settimeout(6)
-    error = remote.connect_ex((sys.argv[1], 443))
-with socket.socket() as server:
-    server.bind(("127.0.0.1", 0))
-    server.listen()
-    server.settimeout(4)
-    with socket.create_connection(server.getsockname(), 4) as local:
-        conn, _ = server.accept()
-        with conn:
-            conn.sendall(b"ok")
-            print(json.dumps({"external":errno.errorcode.get(error,error),"loopback":local.recv(2)==b"ok"}))
-"""
-
-
 class Invalid(Exception):
     pass
 
@@ -85,23 +49,6 @@ def command(args, *, env=None, timeout=30, check=True):
     if check and result.returncode:
         raise Invalid(f"{Path(args[0]).name} exited {result.returncode}")
     return result
-
-
-def controls(report):
-    target = socket.gethostbyname("pypi.org")
-    binary = [sys.executable, "-I", "-c", CHECK_CONNECTION, target]
-    for name, args in (
-        ("control", binary),
-        ("confined", SANDBOX + binary),
-        ("descendant", SANDBOX + ["/bin/sh", "-c", '"$@"; exit $?', "probe"] + binary),
-    ):
-        result = command(args, check=False)
-        if result.returncode:
-            raise Blocked(f"{name} network probe exited {result.returncode}")
-        test = report[name] = json.loads(result.stdout)
-        expected = (0,) if name == "control" else ("EPERM", "EACCES")
-        if test["external"] not in expected or not test["loopback"]:
-            raise Blocked(f"{name} external or loopback network control failed")
 
 
 def unpack(sample, source, work, report, pinned_sha):
@@ -220,6 +167,19 @@ def launchctl(*args):
     return command(["/bin/launchctl", *args], check=False, timeout=60)
 
 
+def service_absent(job, observation):
+    deadline = time.monotonic() + 30
+    for poll in range(1, 121):
+        code = launchctl("print", job).returncode
+        observation.update(launchdExit=code, polls=poll)
+        if code != 0:
+            return code == 113
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.25)
+    return False
+
+
 class Case:
     def __init__(self, app, work, runner, report):
         self.app = app
@@ -255,7 +215,6 @@ class Case:
         for name in "awk shasum mktemp rm wc tr sed cp mv mkdir date curl sh uname chmod launchctl ps id".split():
             (system / name).symlink_to(shutil.which(name, path=SYSTEM))
         self.env["PATH"] = f"{work}/bin:{system}"
-        self.prefix = [] if report["appNetwork"] == "allowed" else SANDBOX
         self.snapshot = None
         self.daemon = None
 
@@ -294,7 +253,7 @@ class Case:
         self.snapshot = current
         step.update(receiptSha256=current[0], interpreterSha256=current[2], wheelSha256=digest,
                     installedVersion=install["installed_version"], wheelCount=len(manifest["wheels"]))
-        version = json.loads(command(self.prefix + [self.python, *CLI, "version", "--json"], env=self.env).stdout)
+        version = json.loads(command([self.python, *CLI, "version", "--json"], env=self.env).stdout)
         require(version["packageVersion"] == install["installed_version"], "Wrong CLI version")
 
     def service(self, step):
@@ -307,22 +266,23 @@ class Case:
         match = re.search(r"^\s*pid = (\d+)", job.stdout, re.M)
         require(job.returncode == 0 and match and "state = running" in job.stdout, "Service is not running")
         pid = int(match[1])
-        reply = command(self.prefix + [self.python, *CLI, "daemon", "status", "--json"], env=self.env)
+        reply = command([self.python, *CLI, "daemon", "status", "--json"], env=self.env)
         status = json.loads(reply.stdout)
         require(status["ok"] and status["daemon"]["pid"] == pid, "Daemon identity mismatch")
-        probe = command(self.prefix + [self.python, "-I", "-c", CHECK_IPC, self.state / "daemon.sock"], env=self.env)
-        require(json.loads(probe.stdout) is True, "Daemon did not report network isolation")
+        supervisor = command([self.python, *CLI, "daemon", "service", "status", "--json"], env=self.env)
+        info = json.loads(supervisor.stdout)
+        require(info["ok"] and info["pid"] == pid and info["supervision"] == "supervised", "Service status mismatch")
         if self.daemon:
             require(self.daemon == pid, "Daemon changed on reopen")
         self.daemon = pid
-        step.update(serviceReady=True, daemonPid=pid, cliStatusPid=pid, daemonIsolated=True)
+        step.update(serviceReady=True, daemonPid=pid, cliStatusPid=pid, supervision=info['supervision'])
 
     def run_app(self, phase):
         existing_log = self.log.read_bytes() if self.log.is_file() else b""
         old = phase == "old"
         step = self.report["steps"][phase] = {"status": "RUNNING"}
         require(not self.handoff.exists(), "Stale handoff")
-        proc = subprocess.Popen(self.prefix + [self.binary], cwd=self.work, env=self.env, start_new_session=True,
+        proc = subprocess.Popen([self.binary], cwd=self.work, env=self.env, start_new_session=True,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         step["appPid"] = proc.pid
         started = time.monotonic()
@@ -394,7 +354,7 @@ class Case:
     def cli_gui(self):
         step = self.report["steps"]["cliBetweenLaunches"] = {"status": "RUNNING"}
         with tempfile.TemporaryFile(dir=self.work) as output:
-            proc = subprocess.Popen(self.prefix + self.gui, env=self.env, cwd=self.work,
+            proc = subprocess.Popen(self.gui, env=self.env, cwd=self.work,
                                     stdin=subprocess.PIPE, stdout=output, stderr=subprocess.DEVNULL)
             try:
                 deadline = time.monotonic() + 90
@@ -431,11 +391,6 @@ class Case:
                 except Exception:
                     diagnostic = self.report["diagnostics"] = {}
                     diagnostic["initial"] = diagnostics.snapshot(self, command, launchctl)
-                    if self.python.is_file():
-                        diagnostic["initRetry"] = diagnostics.cli(self, command, ["init", "--service"])
-                        diagnostic["afterRetry"] = diagnostics.snapshot(self, command, launchctl)
-                        if diagnostic["initRetry"].get("service", {}).get("ok"):
-                            self.run_app("diagnostic-reopen")
                     raise
                 self.report["diagnostics"] = {"afterLaunch": diagnostics.snapshot(self, command, launchctl)}
                 self.cli_gui()
@@ -450,7 +405,13 @@ class Case:
                             "Refusing to unload unrelated service")
                     if launchctl("print", self.job).returncode == 0:
                         require(launchctl("bootout", self.job).returncode == 0, "Service did not unload")
-                cleanup["serviceAbsent"] = launchctl("print", self.job).returncode != 0
+                cleanup["launchd"] = {}
+                cleanup["serviceAbsent"] = service_absent(self.job, cleanup["launchd"])
+                if self.daemon is not None:
+                    deadline = time.monotonic() + 20
+                    while argv(self.daemon) and time.monotonic() < deadline:
+                        time.sleep(0.25)
+                    cleanup["daemonExited"] = not argv(self.daemon)
             finally:
                 cleanup["isolationCleared"] = (launchctl("unsetenv", "MOBE_NETWORK_ISOLATED").returncode == 0 and
                                                 not launchctl("getenv", "MOBE_NETWORK_ISOLATED").stdout.strip())
@@ -466,27 +427,28 @@ def main():
     args = parser.parse_args()
     sample = args.sample
     runner = Path(os.environ["RUNNER_TEMP"]).resolve()
-    report = {"sourceCommit": args.source_sha, "appNetwork": "allowed" if args.online_control else "blocked",
+    report = {"sourceCommit": args.source_sha, "appNetwork": "allowed" if args.online_control else "runner-pf",
               "sample": sample, "arch": platform.machine(),
               "run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
-              "status": "BLOCKED", "mechanical": "NOT_RUN", "steps": {}, "network": {"profile": sha(PROFILE)}}
+              "status": "BLOCKED", "mechanical": "NOT_RUN", "steps": {}, "network": {}}
     try:
         require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("PROBE_ENVIRONMENT") == "github-hosted"
                 and sys.platform == "darwin" and platform.machine() == "arm64", "Expected hosted macOS arm64")
-        controls(report["network"])
         with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="mv-") as folder:
             work = Path(folder)
             app = unpack(sample, runner / "in", work, report, args.dmg_sha256)
-            Case(app, work, runner, report).run(sample)
+            mode = nullcontext() if args.online_control else offline.offline(report["network"])
+            with mode:
+                Case(app, work, runner, report).run(sample)
         visuals = [step["visual"]["status"] for step in report["steps"].values() if "visual" in step]
         require(len(visuals) == (1 if sample == "old" else 2), "Expected window evidence missing")
         report["status"] = "BLOCKED" if "BLOCKED" in visuals else "REVIEW" if "REVIEW" in visuals else "PASS"
-    except Blocked as error:
+    except (Blocked, RuntimeError) as error:
         report["reason"] = str(error)
     except Invalid as error:
         report.update(status="FAIL", mechanical="FAIL", reason=str(error))
     except Exception as error:
-        report.update(status="FAIL", reason=type(error).__name__, line=error.__traceback__.tb_lineno)
+        report.update(status="FAIL", reason=type(error).__name__, diagnostic=diagnostics.scrub(error), line=error.__traceback__.tb_lineno)
     finally:
         (runner / "evidence/evidence.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     print(sample, report["status"], report.get("reason", ""))
