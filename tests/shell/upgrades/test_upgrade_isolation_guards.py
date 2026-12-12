@@ -403,11 +403,10 @@ def test_upgrade_refuses_when_prefix_outside_uv_tool_dir(
     assert not _fake_tool_install_dir(fake_home).exists()
 
 
-@pytest.mark.posix_only("uses a shell shim and a symlink to the uv tool directory")
 def test_upgrade_proceeds_from_default_home_script_install_and_tool_dir_prefix(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A symlinked uv tool directory passes the guard and keeps its spelling in the receipt."""
+    """Use the guarded uv tool root, not the parent of a nested runtime prefix."""
 
     fake_home = _front_fake_uv(monkeypatch, tmp_path)
     default_home = fake_home / ".mobe"
@@ -416,9 +415,7 @@ def test_upgrade_proceeds_from_default_home_script_install_and_tool_dir_prefix(
     monkeypatch.delenv("MOBE_HOME", raising=False)
     tool_dir = _fake_tool_install_dir(fake_home).parent
     fake_uv_tool_install(monkeypatch, tool_dir)
-    tool_dir_link = tmp_path / "uv-tools-link"
-    tool_dir_link.symlink_to(tool_dir, target_is_directory=True)
-    monkeypatch.setenv("UV_TOOL_DIR", str(tool_dir_link))
+    monkeypatch.setattr(sys, "prefix", str(tool_dir / "nested" / "runtime"))
     channel = fake_script_channel(monkeypatch, before="0.4.0.dev1", after="0.4.0.dev2")
     monkeypatch.setattr(_cli_support, "_daemon_request", _no_daemon)
 
@@ -434,7 +431,7 @@ def test_upgrade_proceeds_from_default_home_script_install_and_tool_dir_prefix(
     )
     assert argv[0].endswith("/" + wheel_name("0.4.0.dev2"))
     assert [receipt["installed_version"] for receipt in channel.receipts_written] == ["0.4.0.dev2"]
-    assert channel.receipts_written[0]["tool_dir"] == str(tool_dir_link)
+    assert channel.receipts_written[0]["tool_dir"] == str(tool_dir)
     install_marker = _fake_tool_install_dir(fake_home) / "INSTALLED"
     assert install_marker.exists(), "positive control never reached uv"
     assert not (fake_home / ".local" / "share" / "uv" / "tools" / "unrelated").exists()

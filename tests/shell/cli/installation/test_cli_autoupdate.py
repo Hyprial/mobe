@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import typer
@@ -14,7 +15,7 @@ from typer.testing import CliRunner
 from mobe.kernel import ipc_errors
 
 import mobe.core.app.updates as updates
-from mobe.cli.commands.common import support as _cli_support
+from mobe.cli.commands.common import pending_restart, support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.commands.upgrade.autoupdate as _cli_owner_1
@@ -183,24 +184,28 @@ def test_perform_upgrade_installs_the_verified_wheel_with_this_interpreter(
     ]
 
 
-@pytest.mark.parametrize(
-    "interpreter_state",
-    [
-        "missing",
-        "directory",
-        pytest.param("non-executable", marks=pytest.mark.posix_only("requires executable mode bits")),
-    ],
-)
+@pytest.mark.parametrize("interpreter_state", ["missing", "directory", "non-executable"])
 def test_perform_upgrade_preserves_receipt_when_installed_interpreter_is_unusable(
     monkeypatch: pytest.MonkeyPatch,
     channel: FakeChannel,
     tool_interpreter: Path,
     interpreter_state: str,
 ) -> None:
+    if interpreter_state == "non-executable":
+        posix_interpreter = tool_interpreter.parents[1] / "bin" / "python"
+        posix_interpreter.parent.mkdir(exist_ok=True)
+        posix_interpreter.touch()
+        tool_interpreter = posix_interpreter
+
+        def deny_execute(path: Path, mode: int) -> bool:
+            assert (path, mode) == (posix_interpreter, 1)
+            return False
+
+        monkeypatch.setattr(pending_restart, "file_modes_are_significant", lambda: True)
+        monkeypatch.setattr(pending_restart, "os", SimpleNamespace(access=deny_execute, X_OK=1))
+
     def fake_run(argv, **_kwargs):
-        if interpreter_state == "non-executable":
-            tool_interpreter.chmod(0o644)
-        else:
+        if interpreter_state != "non-executable":
             tool_interpreter.unlink()
             if interpreter_state == "directory":
                 tool_interpreter.mkdir()
