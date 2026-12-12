@@ -14,6 +14,13 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+@media (min-width: 821px) {
+  .first-use-page[data-page="chat"] {
+    width: calc(100% - 2 * var(--ui-space-4));
+    padding-block-start: var(--ui-space-6);
+  }
+}
+
 .first-use-welcome {
   display: grid;
   gap: var(--ui-space-4);
