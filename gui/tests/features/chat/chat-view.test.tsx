@@ -12,6 +12,7 @@
  *   object panel; nothing is inferred from the address or the display name.
  * - jsdom evidence only; it proves neither the Contract Mock world, a real daemon nor a browser.
  */
+import { renderWithNotifications, expectUnavailableToast } from '../../support/notify-harness';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import { DomainError } from '../../../src/client';
@@ -227,13 +228,25 @@ describe('Recap in the connected chat', () => {
     author: { id: WORKER_ID, displayName: 'Worker', kind: 'agent' as const }, summary: '会议要点', tags: ['会议'],
     createdAtMs: NOW, state: 'draft' as const, publishedBy: null, publishedPostId: null, supersededBy: null, revision: 1 };
 
+  it.each(['总结新消息', '添加附件', '语音输入', '语音模式'])('reports %s without creating a message', async label => {
+    const { capabilities, calls } = world();
+    renderWithNotifications(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()} recap={{}} />);
+    await screen.findByText('群里好');
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expectUnavailableToast(label + '暂不可用。');
+    expect(calls.posts).toHaveLength(0);
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('');
+  });
+
   it('renders a recap in place of the anchor body, not beside a duplicate message', async () => {
     const { capabilities } = world();
     const list = vi.fn(async () => ({ recaps: [draft], nextCursor: null }));
-    render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()} recap={{ list }} />);
+    renderWithNotifications(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()} recap={{ list }} />);
     expect(await screen.findByText('会议要点')).toBeInTheDocument();
     expect(screen.queryByText('群里好')).toBeNull();
-    expect(screen.queryByRole('button', { name: '分享到动态' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '分享到动态' }));
+    expectUnavailableToast('分享到动态暂不可用。');
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(list).toHaveBeenCalledWith({ conversationId: GROUP });
   });
 
@@ -358,6 +371,32 @@ describe('ChatView renders its model', () => {
   function show(model: ReturnType<typeof chatViewModel>, actions: ChatActions = NOOP) {
     return render(<ChatView model={model} actions={actions} />);
   }
+
+  it('keeps the subject avatar separate from the label and repeats it in an empty conversation', () => {
+    const { container } = show(chatViewModel({
+      subject: SUBJECT, now: NOW, composer: 'ready', history: { status: 'new', messages: [] },
+    }), { ...NOOP, onOpenPanel: vi.fn() });
+    const button = screen.getByRole('button', { name: '打开对象面板' });
+    expect(button.querySelector('.ui-button__icon .ui-avatar')).toHaveStyle({ width: '28px' });
+    expect(container.querySelector('.chat-starters .ui-avatar')).toHaveStyle({ width: '72px' });
+  });
+
+  it('offers one task-specific draft after a reply and lets the user skip it', () => {
+    const onCreateAssistant = vi.fn();
+    const model = chatViewModel({
+      subject: SUBJECT, now: NOW, composer: 'ready', history: { status: 'ready', messages: [
+        { id: 'ask', author: 'user', targetId: WORKER, text: '请整理待办' },
+        { id: 'reply', author: 'assistant', targetId: WORKER, text: '先去还书' },
+        { id: 'later', author: 'assistant', targetId: WORKER, text: '再买菜' },
+      ] },
+    });
+    show(model, { ...NOOP, onCreateAssistant, assistantOwner: OWNER });
+    expect(screen.getAllByText('创建待办助手')).toHaveLength(1);
+    fireEvent.click(screen.getByText('创建待办助手'));
+    expect(onCreateAssistant).toHaveBeenCalledWith('todo');
+    fireEvent.click(screen.getByText('以后再说'));
+    expect(screen.queryByText('创建待办助手')).toBeNull();
+  });
 
   it('keeps the page root and names each state', () => {
     const { container, rerender } = show(chatViewModel({ subject: null, now: NOW }));

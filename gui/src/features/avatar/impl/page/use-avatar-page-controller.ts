@@ -11,11 +11,16 @@
  *   its progress and can be cancelled; a cancelled upload says so, a failed one keeps its outcome line (unknown or
  *   failed) and notifies with the reason. The image just uploaded previews from the local file's `blob:` URL, released
  *   when replaced or when the page goes away. Only a confirmed save receives a success badge.
+ * Decision record (DEV-UI-05, 2026-12-12):
+ * - With connected ports and a valid target, shape and colour stay operable for local preview even when `avatar.set`
+ *   or `avatar.image.upload.*` is refused by the catalog; absent ports or invalid/unowned targets stay preview-only.
+ * - Clicking upload without an upload port, or 完成 without a set port, reports via `notifyUnavailable` (or
+ *   `unavailableNotice`) without opening a file chooser, writing drafts, inventing records, or faking save.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MobeHue, MobeLook, MobeShape } from '../../../../components/avatar';
-import type { NotifyInput } from '../../../../components/notifications';
-import { DomainError } from '../../../../client';
+import { unavailableNotice, type NotifyInput, type UnavailableDetail } from '../../../../components/notifications';
+import { DomainError, methodRefusal } from '../../../../client';
 import type { AvatarPageSubject } from '../../../../state/routes';
 import { avatarFailureMessage } from '../data/avatar-errors';
 import { daemonSubjectOf } from '../data/avatar-keys';
@@ -44,6 +49,7 @@ export interface AvatarPageControllerInput {
   readonly ports: AvatarPorts | undefined;
   readonly drafts: AvatarDraftAccess;
   readonly notify: (input: NotifyInput) => void;
+  readonly notifyUnavailable?: (subject: string, detail?: UnavailableDetail) => void;
   readonly onBack: () => void;
 }
 
@@ -108,9 +114,17 @@ export function useAvatarPageController(input: AvatarPageControllerInput): Avata
     };
   }, []);
 
-  const editable = ports?.set !== undefined && target.kind !== 'none' && (!saved || daemonSubjectOf(saved.key) !== null);
+  const editable = ports !== undefined && target.kind !== 'none' && (!saved || daemonSubjectOf(saved.key) !== null);
   const set = ports?.set;
   const send = ports?.upload;
+  const setRefusal = ports?.refusals?.set;
+  const uploadRefusal = ports?.refusals?.upload;
+
+  const reportUnavailable = useCallback((label: string, detail?: UnavailableDetail) => {
+    const current = inputRef.current;
+    if (current.notifyUnavailable) current.notifyUnavailable(label, detail);
+    else current.notify(unavailableNotice(label, detail));
+  }, []);
 
   const change = useCallback((next: Partial<AvatarChoice>) => {
     setEdit((prev) => ({ ...(prev ?? baseRef.current), ...next }));
@@ -150,16 +164,26 @@ export function useAvatarPageController(input: AvatarPageControllerInput): Avata
         inputRef.current.notify({ tone: 'warning', text: AVATAR_IMAGE_RULE });
         return;
       }
+      const refusal = methodRefusal(error);
+      if (refusal) {
+        setUpload(null);
+        reportUnavailable('上传图片', refusal);
+        return;
+      }
       const message = avatarFailureMessage(error);
       setUpload({ sentBytes: 0, totalBytes: file.size, state: message.dispatch === 'unknown' ? 'unknown' : 'failed' });
       inputRef.current.notify({ tone: message.dispatch === 'unknown' ? 'warning' : 'error', text: message.text });
     } finally {
       if (abortRef.current === abort) abortRef.current = null;
     }
-  }, [send, change]);
+  }, [send, change, reportUnavailable]);
 
   const onDone = useCallback(async () => {
     if (!active.current || finishing.current || abortRef.current !== null) return;
+    if (!set) {
+      reportUnavailable('保存头像', setRefusal ?? { source: 'avatar.set' });
+      return;
+    }
     const { drafts, notify, onBack } = inputRef.current;
     if (edit === null) {
       finishing.current = true;
@@ -172,7 +196,7 @@ export function useAvatarPageController(input: AvatarPageControllerInput): Avata
       onBack();
       return;
     }
-    if (!saved || !set) return;
+    if (!saved) return;
     finishing.current = true;
     setSaving(true);
     try {
@@ -190,14 +214,17 @@ export function useAvatarPageController(input: AvatarPageControllerInput): Avata
       if (!active.current) return;
       finishing.current = false;
       setSaving(false);
-      if (revisionConflict(error)) {
+      const refusal = methodRefusal(error);
+      if (refusal) {
+        reportUnavailable('保存头像', refusal);
+      } else if (revisionConflict(error)) {
         notify({ tone: 'warning', text: AVATAR_REFRESHED_TEXT });
       } else {
         const failure = avatarFailureMessage(error);
         notify({ tone: failure.dispatch === 'unknown' ? 'warning' : 'error', text: failure.text });
       }
     }
-  }, [edit, target.kind, target, saved, set, resolved.imageId, resolved.revision]);
+  }, [edit, target.kind, target, saved, set, setRefusal, resolved.imageId, resolved.revision, reportUnavailable]);
 
   const draftImageId = choice.imageId === uploaded?.imageId || choice.imageId === resolved.imageId ? null : choice.imageId;
   const draftImage = useAvatarImage(ports, draftImageId);
@@ -212,7 +239,13 @@ export function useAvatarPageController(input: AvatarPageControllerInput): Avata
       onHue: (hue: MobeHue) => change({ look: { ...choice.look, hue } }),
       onDone: () => { if (!busy) void onDone(); },
       ...(choice.imageId !== null ? { onRemoveImage: () => { if (!busy) change({ imageId: null }); } } : {}),
-      ...(send ? { onUpload: (file: File) => { if (!busy) void onUpload(file); } } : {}),
+      ...(send
+        ? { onUpload: (file: File) => { if (!busy) void onUpload(file); } }
+        : {
+            onUploadRefused: () => {
+              if (!busy) reportUnavailable('上传图片', uploadRefusal ?? { source: 'avatar.image.upload.begin' });
+            },
+          }),
       ...(upload?.state === 'running' ? { onCancelUpload: () => abortRef.current?.abort() } : {}),
     } : {}),
   };

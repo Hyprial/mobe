@@ -60,14 +60,14 @@ jobs:
       - name: Prepare run-scoped directories
         run: |
           set -euo pipefail
-          if [ -z "${RUNNER_TEMP:-}" ]; then
-            echo "::error::RUNNER_TEMP is required"
+          if [[ "${RUNNER_TEMP:-}" != /* ]]; then
+            echo "::error::RUNNER_TEMP must be an absolute path"
             exit 1
           fi
           base="${RUNNER_TEMP}/e2e-macos"
           rm -rf -- "${base}"
-          mkdir -p "${base}/home" "${base}/state" "${base}/root" "${base}/tmp"
-          chmod 700 "${base}" "${base}/home" "${base}/state" "${base}/root" "${base}/tmp"
+          mkdir -p "${base}"/{home,state,root,tmp,claude}
+          chmod 700 "${base}" "${base}"/{home,state,root,tmp,claude}
           {
             echo "E2E_BASE=${base}"
             echo "E2E_SOURCE=${base}/src"
@@ -111,15 +111,14 @@ jobs:
         id: gate
         env:
           MOBE_E2E_EXPECT_SHA: ${{ inputs.sha }}
-          MOBE_E2E_ROOT: ${E2E_BASE}/root
-          MOBE_HOME: ${E2E_BASE}/home
-          HARNESS_STATE_DIR: ${E2E_BASE}/state
           MOBE_INIT_READY_TIMEOUT: "45"
-          CLAUDE_CONFIG_DIR: ${E2E_BASE}/claude
-          TMPDIR: ${E2E_BASE}/tmp
         run: |
           set +e
           set -uo pipefail
+          export MOBE_E2E_ROOT="${E2E_BASE:?}/root"
+          export MOBE_HOME="${E2E_BASE}/home"
+          export HARNESS_STATE_DIR="${E2E_BASE}/state"
+          export CLAUDE_CONFIG_DIR="${E2E_BASE}/claude"
           cd "${E2E_SOURCE}" || exit 1
           uv run --locked --no-sync --python 3.12 python contract/e2e/run-isolated-gate.py E2E-007 E2E-011 2>&1 | tee "${E2E_BASE}/gate.log"
           rc=${PIPESTATUS[0]}
