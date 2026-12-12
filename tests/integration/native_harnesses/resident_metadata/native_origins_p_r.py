@@ -292,4 +292,6 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/request_catalog/message/consumer/schemas.py": ("resident", ("new-module: legacy message consumer MethodSpec bindings",)),
     "daemon/impl/request_catalog/message/consumer/specs.py": ("resident", ("new-module: legacy message consumer MethodSpec bindings",)),
     "daemon/impl/request_catalog/message/consumer/bindings.py": ("resident", ("new-module: legacy message consumer MethodSpec bindings",)),
+    "daemon/impl/request_catalog/workflow/control.py": ("resident", ("new-module: workflow control request MethodSpecs and producer bindings",)),
+    "daemon/impl/request_catalog/workflow/control_schemas.py": ("resident", ("new-module: workflow control producer result and error schemas",)),
 }
