@@ -130,10 +130,11 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
             Ok(changes) => changes,
             Err(_) => return show_error(&app, "NO_HOME"),
         };
-        let home = explicit_home
+        let selected_home = explicit_home
             .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| user_home.join(".mobe"));
+            .map(PathBuf::from);
+        let explicit_home = selected_home.is_some();
+        let home = selected_home.unwrap_or_else(|| user_home.join(".mobe"));
         let config_home = std::env::var_os("XDG_CONFIG_HOME")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
@@ -144,10 +145,6 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
         let uv_tool_dir = std::env::var_os("UV_TOOL_DIR")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
-        let tool_dir = uv_tool_dir
-            .clone()
-            .or_else(|| xdg_data_home.as_ref().map(|path| path.join("uv/tools")))
-            .unwrap_or_else(|| user_home.join(".local/share/uv/tools"));
         let log_dir = match app.path().app_log_dir().ok() {
             Some(path) => path,
             None => return show_error(&app, "LOG_PATH_UNAVAILABLE"),
@@ -155,10 +152,9 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
         let receipt_path = config_home.join("mobe/install.json");
         let config = BootstrapConfig {
             home,
-            state_path: config_home.join("mobe/shell-bootstrap.json"),
+            explicit_home,
             receipt_path: receipt_path.clone(),
             log_dir,
-            tool_dir,
             launcher_override,
             uv_tool_dir,
             xdg_data_home,
@@ -252,7 +248,6 @@ fn bootstrap_error_code(error: &BootstrapError) -> &'static str {
         BootstrapError::RetryInstall => "RETRY_INSTALL",
         BootstrapError::RetryInit => "RETRY_INIT",
         BootstrapError::Repair(_) => "BOOTSTRAP_REPAIR",
-        BootstrapError::State => "BOOTSTRAP_STATE",
         BootstrapError::Home => "APP_HOME_INVALID",
         BootstrapError::Lock => "BOOTSTRAP_LOCK",
     }

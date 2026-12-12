@@ -4,16 +4,21 @@
 > 2026-12-11).** This file remains the historical record of the 2026-11-15
 > planning and its then-current evidence; it is not the current packaging
 > contract. The signed native shell is now thin: it contains no PBS/Python
-> runtime, mobe wheel or uv executable, embeds the exact repository `install.sh`
-> bytes, and on a genuinely fresh first launch runs them through fixed
-> `/bin/sh -s` with stable track. App and CLI share the script installation and
-> default `~/.mobe`; explicit isolated `MOBE_HOME` remains. Launch resolves the
-> receipt's absolute `<tool_dir>/mobe/bin/python -I -m mobe.cli`, with only the
-> narrowly defined legacy uv locations and no PATH fallback. Installation and
-> `mobe init --service` are separate resumable states; init requires exit 0 and
-> JSON `service.ok=true`. The daemon's existing script-kind auto-upgrade
-> replaces the shared tool environment (and therefore the GUI/daemon used by
-> later launches), while the native executable is replaced only by a DMG.
+> runtime, mobe wheel or uv executable, and embeds the exact repository
+> `install.sh` bytes. The #652 follow-up makes the user-level `install.json` the
+> sole installation authority. A missing receipt triggers the unchanged script
+> via `/bin/sh -s` with stable track, even if tool files remain. An invalid
+> receipt or unusable interpreter requires repair. App and CLI share the script
+> installation and default `~/.mobe`. An explicit `MOBE_HOME` selects the home
+> to initialize and launch. The receipt resolves to
+> `<tool_dir>/mobe/bin/python -I -m mobe.cli`, with only the documented legacy
+> uv locations for receipts without `tool_dir`. Every app launch with a valid
+> receipt, including after a fresh install, runs idempotent
+> `mobe init --service --json` for the selected home before `mobe gui`. Init must
+> exit 0 with JSON `service.ok=true`. The shell saves no readiness state and
+> leaves any old `shell-bootstrap.json` untouched. The daemon's existing
+> script-kind auto-upgrade replaces the shared tool environment (and therefore
+> the GUI/daemon used by later launches). A DMG replaces the native executable.
 >
 > Consequently OD-1/P1, the bundled-runtime staging and launch steps, the old
 > separate-app-home decision, the F4 premise that app and CLI necessarily run

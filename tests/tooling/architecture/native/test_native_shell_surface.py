@@ -275,8 +275,9 @@ def test_launcher_embeds_exact_root_installer_with_fixed_stable_invocation() -> 
 
 
 def test_macos_launcher_has_no_bundled_runtime_or_path_python_fallback() -> None:
-    command = (LAUNCHER / "src/command.rs").read_text().partition("#[cfg(test)]")[0]
-    receipt_resolver = command.split("pub fn resolve_command(", 1)[1].split("\n}\n", 1)[0]
+    bootstrap = (LAUNCHER / "src/bootstrap/process.rs").read_text()
+    receipt_resolver = (LAUNCHER / "src/bootstrap/receipt.rs").read_text().partition("#[cfg(test)]")[0]
+    installed_command = bootstrap.split("fn installed_command(", 1)[1].split("\n}", 1)[0]
     main = (SRC_TAURI / "src/main.rs").read_text()
     macos_command = main.split('#[cfg(target_os = "macos")]\n    let command = {', 1)[1].split(
         '#[cfg(not(target_os = "macos"))]', 1
@@ -290,9 +291,12 @@ def test_macos_launcher_has_no_bundled_runtime_or_path_python_fallback() -> None
         '"python"',
         'LaunchCommand::new("mobe")',
     ):
-        assert forbidden not in receipt_resolver, forbidden
+        assert forbidden not in receipt_resolver + installed_command, forbidden
+    assert "resolve_install(" in bootstrap
+    assert "LaunchCommand::new(interpreter).with_prefix(INSTALLED_PREFIX)" in installed_command
     assert "resource_dir(" not in macos_command
     assert "prepare_gui" in macos_command
+    assert "shell-bootstrap.json" not in bootstrap + main
 
 
 def test_macos_quit_uses_the_supervised_bootstrap_runner() -> None:

@@ -7,6 +7,7 @@ those reads so CLI tests reach the install/restart logic without network or uv.
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ import pytest
 
 import mobe.core.app.updates as updates
 import mobe.core.app.updates.installation as installation_module
+from mobe.kernel import file_modes_are_significant
 
 WHEEL_PLATFORM = "cp312-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64"
 
@@ -54,6 +56,17 @@ def channel_wheel(version: str, *, track: str = "nightly") -> updates.ChannelWhe
         sha256=(version.encode().hex() * 64)[:64][::-1],
         version=version,
     )
+
+
+def fake_uv_tool_install(monkeypatch: pytest.MonkeyPatch, tool_dir: Path) -> Path:
+    """Place a test interpreter under uv's tool directory and align the process prefix."""
+    prefix = tool_dir / "mobe"
+    interpreter = prefix / ("bin/python" if file_modes_are_significant() else "Scripts/python.exe")
+    interpreter.parent.mkdir(parents=True)
+    interpreter.touch(mode=0o755)
+    monkeypatch.setenv("UV_TOOL_DIR", str(tool_dir))
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+    return interpreter
 
 
 def pin_install_kind(

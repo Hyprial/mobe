@@ -1,6 +1,6 @@
 //! Which `MOBE_HOME` the app's `mobe gui` child uses.
 //!
-//! Decisions (desktop shared-install plan sections 1, 4, and 7):
+//! Desktop home selection:
 //! - App and CLI share one installed mobe and one home. The default is exactly
 //!   the CLI's `<user home>/.mobe`; an explicit non-empty `MOBE_HOME` still wins.
 //!   A valid script install is never separated or replaced because shell and

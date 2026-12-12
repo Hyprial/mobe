@@ -1,6 +1,6 @@
 //! Bounded schema-1 wheel receipt parsing and installed interpreter resolution.
 //!
-//! Decisions (desktop shared-install plan section 5):
+//! Install receipt contract (`contract/cli/README.md`):
 //! - A present absolute `install.tool_dir` is authoritative and never falls back
 //!   after validation or interpreter checks fail. Normal uv interpreter symlinks
 //!   are followed, while parent and current-directory components are rejected.
@@ -17,14 +17,8 @@ use std::path::{Component, Path, PathBuf};
 const MAX_RECEIPT_BYTES: u64 = 64 * 1024;
 const MAX_FIELD_CHARS: usize = 1024;
 
-pub(crate) struct ResolvedInstall {
-    pub(crate) installed_version: String,
-    pub(crate) tool_dir: PathBuf,
-    pub(crate) interpreter: PathBuf,
-}
-
 #[derive(Debug)]
-pub enum ResolveError {
+pub(crate) enum ResolveError {
     Io(io::Error),
     ReceiptTooLarge,
     MalformedReceipt(&'static str),
@@ -80,9 +74,32 @@ pub(crate) fn resolve_install(
     uv_tool_dir: Option<&Path>,
     xdg_data_home: Option<&Path>,
     user_home: Option<&Path>,
-) -> Result<ResolvedInstall, ResolveError> {
-    let bytes = read_bounded(receipt_path)?;
-    let record: Value = serde_json::from_slice(&bytes)
+) -> Result<PathBuf, ResolveError> {
+    if let Some(tool_dir) = parse_tool_dir(&read_bounded(receipt_path)?)? {
+        let interpreter = tool_interpreter(&tool_dir);
+        if !executable_file(&interpreter) {
+            return Err(ResolveError::InvalidInterpreter(interpreter));
+        }
+        return Ok(interpreter);
+    }
+
+    let explicit = uv_tool_dir.map(Path::to_path_buf);
+    let xdg = xdg_data_home.map(|path| path.join("uv/tools"));
+    let conventional = user_home.map(|path| path.join(".local/share/uv/tools"));
+    for candidate in [explicit, xdg, conventional].into_iter().flatten() {
+        if validate_absolute_directory(&candidate).is_err() {
+            continue;
+        }
+        let interpreter = tool_interpreter(&candidate);
+        if executable_file(&interpreter) {
+            return Ok(interpreter);
+        }
+    }
+    Err(ResolveError::NoUsableInterpreter)
+}
+
+fn parse_tool_dir(bytes: &[u8]) -> Result<Option<PathBuf>, ResolveError> {
+    let record: Value = serde_json::from_slice(bytes)
         .map_err(|_| ResolveError::MalformedReceipt("JSON document"))?;
     let object = record
         .as_object()
@@ -103,7 +120,6 @@ pub(crate) fn resolve_install(
     ) {
         return Err(ResolveError::MalformedReceipt("track"));
     }
-    let installed_version = required_string(install, "installed_version")?.to_owned();
     for field in ["installed_version", "wheel_asset_name"] {
         let value = required_string(install, field)?;
         if value.chars().count() > MAX_FIELD_CHARS
@@ -123,55 +139,32 @@ pub(crate) fn resolve_install(
         let text = value
             .as_str()
             .ok_or(ResolveError::MalformedReceipt("tool_dir"))?;
-        if text.is_empty() || text.chars().count() > MAX_FIELD_CHARS {
+        if text.is_empty() || text.contains('\0') || text.chars().count() > MAX_FIELD_CHARS {
             return Err(ResolveError::MalformedReceipt("tool_dir"));
         }
         let tool_dir = PathBuf::from(text);
         validate_absolute_directory(&tool_dir)
             .map_err(|_| ResolveError::InvalidToolDirectory(tool_dir.clone()))?;
-        let interpreter = tool_interpreter(&tool_dir);
-        if !executable_file(&interpreter) {
-            return Err(ResolveError::InvalidInterpreter(interpreter));
-        }
-        return Ok(ResolvedInstall {
-            installed_version,
-            tool_dir,
-            interpreter,
-        });
+        return Ok(Some(tool_dir));
     }
-
-    let explicit = uv_tool_dir.map(Path::to_path_buf);
-    let xdg = xdg_data_home.map(|path| path.join("uv/tools"));
-    let conventional = user_home.map(|path| path.join(".local/share/uv/tools"));
-    for candidate in [explicit, xdg, conventional].into_iter().flatten() {
-        if validate_absolute_directory(&candidate).is_err() {
-            continue;
-        }
-        let interpreter = tool_interpreter(&candidate);
-        if executable_file(&interpreter) {
-            return Ok(ResolvedInstall {
-                installed_version,
-                tool_dir: candidate,
-                interpreter,
-            });
-        }
-    }
-    Err(ResolveError::NoUsableInterpreter)
-}
-
-pub(crate) fn resolve_interpreter(
-    receipt_path: &Path,
-    uv_tool_dir: Option<&Path>,
-    xdg_data_home: Option<&Path>,
-    user_home: Option<&Path>,
-) -> Result<PathBuf, ResolveError> {
-    resolve_install(receipt_path, uv_tool_dir, xdg_data_home, user_home)
-        .map(|install| install.interpreter)
+    Ok(None)
 }
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>, ResolveError> {
-    let file = fs::File::open(path)?;
-    if file.metadata()?.len() > MAX_RECEIPT_BYTES {
+    let file = match fs::File::open(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return match fs::symlink_metadata(path) {
+                Ok(_) => Err(ResolveError::MalformedReceipt("file")),
+                Err(error) => Err(ResolveError::Io(error)),
+            };
+        }
+        result => result?,
+    };
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(ResolveError::MalformedReceipt("file"));
+    }
+    if metadata.len() > MAX_RECEIPT_BYTES {
         return Err(ResolveError::ReceiptTooLarge);
     }
     let mut bytes = Vec::new();
@@ -230,4 +223,80 @@ fn executable_file(path: &Path) -> bool {
     fs::metadata(path)
         .map(|metadata| metadata.is_file())
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn receipt_contract_shared_with_python() {
+        let fixtures: Value = serde_json::from_str(include_str!(
+            "../../../../../contract/cli/install-receipt-fixtures.json"
+        ))
+        .unwrap();
+        let root = tempdir().unwrap();
+        let tools = root.path().join("tools");
+        for case in fixtures["cases"].as_array().unwrap() {
+            let mut record = fixtures["legacy"].clone();
+            if let Some(schema) = case.get("schema") {
+                record["schema"] = schema.clone();
+            }
+            if let Some(overrides) = case["install"].as_object() {
+                for (key, value) in overrides {
+                    record["install"][key] = value.clone();
+                }
+            }
+            if let Some(path) = record["install"]["tool_dir"].as_str() {
+                record["install"]["tool_dir"] =
+                    path.replace("$TOOL_DIR", &tools.to_string_lossy()).into();
+            }
+            let bytes = serde_json::to_vec(&record).unwrap();
+            assert_eq!(
+                Some(parse_tool_dir(&bytes).is_ok()),
+                case["valid"].as_bool(),
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn legacy_receipt_resolves_only_the_three_tool_locations_in_order() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempdir().unwrap();
+        let receipt = root.path().join("install.json");
+        let fixtures: Value = serde_json::from_str(include_str!(
+            "../../../../../contract/cli/install-receipt-fixtures.json"
+        ))
+        .unwrap();
+        fs::write(&receipt, serde_json::to_vec(&fixtures["legacy"]).unwrap()).unwrap();
+        let explicit = root.path().join("tools");
+        let xdg = root.path().join("data");
+        let home = root.path().join("home");
+        let interpreters = [
+            tool_interpreter(&explicit),
+            tool_interpreter(&xdg.join("uv/tools")),
+            tool_interpreter(&home.join(".local/share/uv/tools")),
+        ];
+        for path in &interpreters {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        for path in interpreters {
+            assert_eq!(
+                resolve_install(&receipt, Some(&explicit), Some(&xdg), Some(&home)).unwrap(),
+                path
+            );
+            fs::remove_file(path).unwrap();
+        }
+        assert!(matches!(
+            resolve_install(&receipt, Some(Path::new("tools")), Some(&xdg), Some(&home)),
+            Err(ResolveError::NoUsableInterpreter)
+        ));
+    }
 }

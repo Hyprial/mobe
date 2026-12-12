@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -111,6 +112,21 @@ def test_anything_but_a_schema_1_wheel_receipt_reads_as_none(tmp_path: Path, rec
     assert updates.read_install_receipt(_env(tmp_path)) is None
 
 
+def test_receipt_contract_shared_with_native_launcher(tmp_path: Path) -> None:
+    fixtures = json.loads((ROOT / "contract/cli/install-receipt-fixtures.json").read_text())
+    for case in fixtures["cases"]:
+        base = fixtures["legacy"]
+        record = {
+            "schema": case.get("schema", base["schema"]),
+            "install": {**base["install"], **case.get("install", {})},
+        }
+        locator = record["install"].get("tool_dir")
+        if isinstance(locator, str):
+            record["install"]["tool_dir"] = locator.replace("$TOOL_DIR", str(tmp_path / "tools"))
+        _write(tmp_path, record)
+        assert (updates.read_install_receipt(_env(tmp_path)) is not None) == case["valid"], case["name"]
+
+
 def test_a_missing_receipt_reads_as_none(tmp_path: Path) -> None:
     assert updates.read_install_receipt(_env(tmp_path)) is None
 
@@ -169,7 +185,11 @@ def test_successful_upgrade_rewrites_the_guarded_tool_root(
         version="0.5.5.7",
     )
     monkeypatch.setattr(pending_restart, "get_services", lambda: SimpleNamespace(CliError=RuntimeError))
-    monkeypatch.setattr(pending_restart.sys, "prefix", str(tool_dir / "mobe"))
+    interpreter = tool_dir / "mobe" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    interpreter.parent.mkdir(parents=True)
+    interpreter.touch()
+    interpreter.chmod(0o700)
+    monkeypatch.setattr(pending_restart.sys, "prefix", str(tmp_path / "unrelated-prefix"))
     monkeypatch.setenv("UV_TOOL_DIR", str(tmp_path / "unrelated-tools"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
 
@@ -187,7 +207,7 @@ def test_successful_upgrade_rewrites_the_guarded_tool_root(
     monkeypatch.setattr(updates, "read_installation", lambda: SimpleNamespace(version=wheel.version))
 
     completed, installed = pending_restart._install_channel_wheel(
-        uv="uv", wheel=wheel, resolved={"track": wheel.track}
+        uv="uv", wheel=wheel, resolved={"track": wheel.track}, tool_dir=str(tool_dir)
     )
 
     assert completed.returncode == 0

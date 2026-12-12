@@ -8,25 +8,41 @@
 #   it always describes the active install.  `mobe config set updateTrack`
 #   rewrites only the track.
 # - Schema 1 optionally records the absolute uv tool root for native launchers.
-#   Legacy receipts omit it; when present, null, non-string, empty and relative
-#   values are invalid. Track rewrites preserve the complete original receipt.
+#   Legacy receipts omit it. Both readers use the schema-1 format documented
+#   in contract/cli/README.md. Track rewrites preserve the complete original receipt.
 """The installer receipt: track and the wheel the active script install came from."""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 TRACKS = ("stable", "nightly", "internal")
 
 
 RECEIPT_FILENAME = "install.json"
+_MAX_RECEIPT_BYTES = 64 * 1024
+_MAX_FIELD_CHARS = 1024
+_WHEEL_FIELD = re.compile(r"[a-zA-Z0-9.!+_-]{1,1024}")
+_DIGEST = re.compile(r"[a-fA-F0-9]{64}")
+
+
+def _valid_tool_dir(value: object) -> TypeGuard[str]:
+    if not isinstance(value, str) or not 0 < len(value) <= _MAX_FIELD_CHARS or "\0" in value:
+        return False
+    path = Path(value)
+    return path.is_absolute() and ".." not in path.parts
+
+
+def _matches(value: object, pattern: re.Pattern[str]) -> TypeGuard[str]:
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,33 +73,38 @@ def read_install_receipt(
 
     path = receipt_path(environ)
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        with path.open("rb") as stream:
+            raw = stream.read(_MAX_RECEIPT_BYTES + 1)
+        if len(raw) > _MAX_RECEIPT_BYTES:
+            return None
+        record = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
         return None
-    if not isinstance(record, dict) or record.get("schema") != 1:
+    if not isinstance(record, dict) or type(record.get("schema")) is not int or record["schema"] != 1:
         return None
     install = record.get("install")
     if not isinstance(install, dict) or install.get("method") != "wheel":
         return None
-    fields = {
-        key: install.get(key)
-        for key in ("track", "wheel_asset_name", "wheel_sha256", "installed_version")
-    }
-    if not all(isinstance(value, str) and value for value in fields.values()):
-        return None
-    if fields["track"] not in TRACKS:
+    track = install.get("track")
+    name = install.get("wheel_asset_name")
+    digest = install.get("wheel_sha256")
+    version = install.get("installed_version")
+    if (
+        not isinstance(track, str) or track not in TRACKS
+        or not _matches(version, _WHEEL_FIELD)
+        or not _matches(name, _WHEEL_FIELD)
+        or not _matches(digest, _DIGEST)
+    ):
         return None
     tool_dir = install.get("tool_dir")
-    if "tool_dir" in install and (
-        not isinstance(tool_dir, str) or not tool_dir or not Path(tool_dir).is_absolute()
-    ):
+    if "tool_dir" in install and not _valid_tool_dir(tool_dir):
         return None
     return InstallReceipt(
         path=path,
-        track=fields["track"],
-        wheel_asset_name=fields["wheel_asset_name"],
-        wheel_sha256=fields["wheel_sha256"].lower(),
-        installed_version=fields["installed_version"],
+        track=track,
+        wheel_asset_name=name,
+        wheel_sha256=digest.lower(),
+        installed_version=version,
         record=record,
         tool_dir=tool_dir,
     )
@@ -118,10 +139,14 @@ def write_install_receipt(
 
     if track not in TRACKS:
         raise ValueError(f"track must be one of {', '.join(TRACKS)}; got {track!r}")
-    if tool_dir is not None and (
-        not isinstance(tool_dir, str) or not tool_dir or not Path(tool_dir).is_absolute()
+    if tool_dir is not None and not _valid_tool_dir(tool_dir):
+        raise ValueError("tool_dir must be a clean absolute path")
+    if (
+        not _matches(installed_version, _WHEEL_FIELD)
+        or not _matches(wheel_asset_name, _WHEEL_FIELD)
+        or not _matches(wheel_sha256, _DIGEST)
     ):
-        raise ValueError("tool_dir must be a nonempty absolute path")
+        raise ValueError("invalid wheel version, asset name or SHA-256 in install receipt")
     digest = wheel_sha256.lower()
     install = {
         "track": track,

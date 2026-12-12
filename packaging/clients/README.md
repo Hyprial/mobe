@@ -3,7 +3,7 @@
 The macOS arm64 `mobe.app` is a signed native window around `mobe gui`. It
 contains **no PBS/Python runtime, mobe wheel, uv executable or second mobe
 installation**. The executable embeds the exact bytes of the repository's
-`install.sh` at compile time. On a genuinely fresh first launch it writes those
+`install.sh` at compile time. When the install receipt is absent it writes those
 bytes to the fixed program `/bin/sh` with the fixed argument `-s` and
 `MOBE_TRACK=stable`; it does not contain another downloader, HTTP client or
 Tauri IPC interface.
@@ -31,7 +31,7 @@ acceptance. As of 2026-12-11:
 - real fresh-install/init/GUI/reopen, CLI coexistence, no-downgrade, failure
   recovery, auto-upgrade and cleanup acceptance on a real DMG are **UNMEASURED**;
 - real Developer ID signing/notarization/stapling end-to-end for the thin shell
-  is **BLOCKED** for t2bn Gap 4;
+  is **BLOCKED** under release-signing Gap 4;
 - legal PR #627 is merged into `dev`, including its generated
   `packaging/legal/dmg/` tree and offline verifier. Packaging does not generate
   legal notices and must not silently substitute another tree.
@@ -207,40 +207,46 @@ only the DMG.
 ## Launch, install and initialization contract
 
 `MOBE_SHELL_LAUNCHER` remains the highest-priority development/test override
-(OD-11). It bypasses bootstrap and does not rewrite the receipt. Otherwise the
-launcher uses these states and transitions:
+(OD-11) and bypasses bootstrap. Otherwise,
+`${XDG_CONFIG_HOME:-~/.config}/mobe/install.json` is the sole installation
+authority. The shell reads it. The shared installer and script-kind upgrader
+write it.
 
-1. **Adopt an existing installation.** Parse
-   `${XDG_CONFIG_HOME:-~/.config}/mobe/install.json`. A valid schema-1 wheel
-   receipt with an executable installed interpreter is used unchanged, even if
-   its version differs from the DMG.
-2. **Fresh install.** Only with no receipt, no bootstrap record and no
-   detectable existing tool environment, record `installing` and run the
-   embedded script as `/bin/sh -s` with stable track. Re-read and validate the
-   resulting receipt before recording `installed`.
-3. **Resume an app-owned incomplete install.** An `installing` record permits a
-   bounded retry after process or network failure. uv, a managed Python,
-   caches or partial tool files may already exist; failure UI must not claim
-   that nothing changed.
-4. **Initialize or retry initialization.** Installation and initialization are
-   separate resumable states. Run the installed interpreter with
-   `init --service --json`. Ready requires process exit 0 **and** a JSON response
-   whose `service.ok` is exactly `true`. Exit 0 with `service.ok=false`, malformed
-   JSON, nonzero exit and timeout all retry init without reinstalling.
-5. **Normal launch.** A valid `ready` record launches without rerunning install
-   or init. Reopening a valid ready install does not reinstall it.
-6. **Fail closed for repair.** An invalid/unreadable receipt, unreceipted
-   existing tool environment, missing interpreter or conflicting bootstrap
-   state produces a repair error. The app does not force-install over unknown
-   state and never deletes a mobe home to repair itself.
+1. **Valid receipt.** Use the interpreter from the schema-1 wheel receipt,
+   even if the installed version differs from the DMG.
+2. **Missing receipt.** Run the unchanged embedded `install.sh` as `/bin/sh -s`
+   with stable track, even if uv, managed Python, caches or leftover tool files
+   already exist. The app supplies no force option. The script itself uses
+   `uv tool install --force` for the verified wheel, as it does on the CLI.
+   After the installer exits successfully, re-read and validate the receipt.
+   A failed install or failed post-install validation produces `RETRY_INSTALL`.
+3. **Repair.** An invalid or unreadable receipt at launch, or a missing or
+   unusable interpreter, produces `BOOTSTRAP_REPAIR`. The shell leaves the
+   receipt and any existing mobe home in place for repair.
 
-Shell bookkeeping is
-`${XDG_CONFIG_HOME:-~/.config}/mobe/shell-bootstrap.json`; it is private,
-atomically replaced and is not a second install receipt or business-state
-store. Install and init have separate hard time bounds. The UI exposes fixed
-stage/error codes, not arbitrary installer output. `bootstrap.log` records
-bounded sanitized stage failures and `launcher.log` receives GUI stderr; both
-live under the app log directory with mode 0600 on Unix.
+With a valid receipt, including one just written by the installer, every
+launch runs idempotent `init --service --json` for the selected home before
+starting the GUI. The shell requires exit 0 and a JSON response with
+`service.ok` exactly `true`. If init fails or times out, the app reports
+`RETRY_INIT`. Reopen the app to retry init with the valid installation.
+The shell saves no readiness state. It ignores any old `shell-bootstrap.json`
+and leaves it on disk without migration.
+
+An empty, private `shell-bootstrap.lock` beside the receipt serializes first
+installation across apps sharing that user receipt. The app takes it only if
+the receipt is missing, rechecks the receipt under the lock, and releases it
+before init. The installer does not inherit the lock descriptor. The empty
+file holds no state and cannot veto a valid receipt. The app waits up to the
+install timeout for the lock and reports `BOOTSTRAP_LOCK` if the wait expires.
+Install and init have separate time bounds. When stopping a running bootstrap process,
+the app sends SIGTERM to the group immediately and keeps the remaining
+termination and reap budgets. See
+[KP-432](../../docs/reference/known-problems.md#kp-432-macos-薄壳被-sigkill-时-bootstrap-进程组仍会残留)
+for the SIGKILL limitation.
+
+The UI reports fixed stage and error codes. `bootstrap.log` records bounded,
+redacted stage failures in the app log directory, where `launcher.log`
+receives GUI stderr. Both files use mode 0600 on Unix.
 
 ### Interpreter resolution
 
@@ -266,9 +272,9 @@ to this order:
 
 There is no fallback to `python`, `python3`, `python3.12`, a `mobe` found on
 `PATH`, or a bundled interpreter. Normal uv interpreter symlinks are allowed.
-The installer writes `tool_dir` only after wheel/version verification and an
-interpreter check; daemon script-kind auto-upgrade preserves it when rewriting
-the receipt.
+The installer writes `tool_dir` after verifying the wheel, version and
+interpreter. Script-kind upgrades check the installed interpreter in the uv
+tool root before writing `tool_dir` to the updated receipt.
 
 The app passes the selected home to install, init and GUI. With no explicit
 `MOBE_HOME`, that home is the CLI default `<user-home>/.mobe`, and an inherited
@@ -279,15 +285,17 @@ is retained rather than replaced by the default home.
 
 First installation needs more than the mobe wheel host. It needs the stable
 download channel and wheel manifest, uv bootstrap when uv is absent, a managed
-CPython and transitive dependencies resolved from PyPI. The wheel is SHA-256
-verified before `uv tool install`; a checksum, manifest or version mismatch is
-a repair/security failure, never a reason to use an unverified wheel.
+CPython and transitive dependencies resolved from PyPI. The installer
+intentionally inherits `MOBE_DL_BASE` from the app environment, matching the
+CLI installer and supporting isolated tests. The configured download source
+supplies both `SHA256SUMS` and the wheel. The installer checks the wheel's
+SHA-256 against that manifest before invoking `uv tool install`, so checksum
+verification relies on trusting that source. A checksum, manifest or version
+mismatch fails installation.
 
-The native shell does not read macOS system-proxy settings and does not inject
-proxy or uv timeout/certificate/concurrency settings. Network configuration is
-environment-specific and must not be hardcoded into the package or these
-instructions. A valid existing installation does not enter first-install just
-because the network is unavailable.
+The shell adds no proxy support. It neither discovers macOS system proxies
+nor injects proxy or uv timeout/certificate/concurrency settings. A valid
+existing installation is reused when the download source is unavailable.
 
 The daemon's existing script-kind auto-upgrade replaces the uv tool environment
 and therefore upgrades the mobe GUI and daemon used by later app launches. It
@@ -330,9 +338,9 @@ SIGKILL cleanup, daemon survival/reattachment where applicable and absence of
 a bundled runtime. It stops the isolated home's daemon through the selected
 installed interpreter and confirms process exit.
 
-Fake-application tests cover preseeded-ready, legacy-receipt, init-retry and
-fresh-install-failure states without public tools. A real smoke with genuinely
-fresh isolated state exercises the real first-install path and therefore has
+Fake-application tests cover launches with a preseeded receipt, legacy
+receipts, init retry and fresh-install failure without public tools. A real
+smoke with fresh isolated state exercises the first-install path and has
 the same download/Python/PyPI requirements; it is not an offline installation
 test. `--skip-smoke`, a missing window server or an unrun real DMG is not a GUI
 acceptance pass.
@@ -432,8 +440,9 @@ signing/notarization acceptance is still BLOCKED as stated above.
 | `/Applications/mobe.app` or the copied test app | Native shell only | — |
 | `~/.mobe` | Shared app/CLI home, identity, messages and daemon state | yes |
 | `~/Library/Application Support/com.hyprial.mobe` | Daemon socket on macOS | yes |
-| `${XDG_CONFIG_HOME:-~/.config}/mobe/install.json` | Shared script-install receipt and tool locator | yes |
-| `${XDG_CONFIG_HOME:-~/.config}/mobe/shell-bootstrap.json` and its lock | App-owned resumable bootstrap bookkeeping | yes |
+| `${XDG_CONFIG_HOME:-~/.config}/mobe/install.json` | Sole shared script-install authority and tool locator | yes |
+| `${XDG_CONFIG_HOME:-~/.config}/mobe/shell-bootstrap.lock` | Empty private advisory lock held by the app during first installation only | yes |
+| `${XDG_CONFIG_HOME:-~/.config}/mobe/shell-bootstrap.json` (legacy) | Ignored by the app and left in place | yes |
 | uv tool directory and console entry point, normally `~/.local/share/uv/tools/mobe` and `~/.local/bin/mobe` | Shared installed mobe used by both app and CLI | yes, when their uv/HOME inputs are redirected |
 | `~/Library/Logs/com.hyprial.mobe/launcher.log`, `bootstrap.log` | Shell logs, 0600 on Unix | yes |
 | `~/Library/WebKit/com.hyprial.mobe`, `~/Library/Caches/com.hyprial.mobe`, `~/Library/HTTPStorages/com.hyprial.mobe.binarycookies` | WKWebView data (KP-096) | **no**: these use the real account's `~/Library` |

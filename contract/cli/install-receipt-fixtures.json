@@ -1,0 +1,31 @@
+{
+  "legacy": {
+    "schema": 1,
+    "install": {
+      "track": "stable",
+      "method": "wheel",
+      "installed_version": "0.5.6+g123abc",
+      "wheel_asset_name": "mobe-0.5.6+g123abc-cp312-abi3-macosx_13_0_arm64.whl",
+      "wheel_sha256": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+    }
+  },
+  "cases": [
+    {"name": "legacy stable", "valid": true},
+    {"name": "nightly", "valid": true, "install": {"track": "nightly"}},
+    {"name": "internal", "valid": true, "install": {"track": "internal"}},
+    {"name": "explicit root", "valid": true, "install": {"tool_dir": "$TOOL_DIR"}},
+    {"name": "unsupported schema", "valid": false, "schema": 2},
+    {"name": "boolean schema", "valid": false, "schema": true},
+    {"name": "fractional encoding of schema", "valid": false, "schema": 1.0},
+    {"name": "unknown track", "valid": false, "install": {"track": "latest"}},
+    {"name": "unsupported method", "valid": false, "install": {"method": "script"}},
+    {"name": "empty version", "valid": false, "install": {"installed_version": ""}},
+    {"name": "invalid version", "valid": false, "install": {"installed_version": "0.5 6"}},
+    {"name": "invalid wheel name", "valid": false, "install": {"wheel_asset_name": "../mobe.whl"}},
+    {"name": "invalid digest", "valid": false, "install": {"wheel_sha256": "not-a-digest"}},
+    {"name": "null root", "valid": false, "install": {"tool_dir": null}},
+    {"name": "relative root", "valid": false, "install": {"tool_dir": "relative/tools"}},
+    {"name": "traversing root", "valid": false, "install": {"tool_dir": "$TOOL_DIR/../tools"}},
+    {"name": "root with NUL", "valid": false, "install": {"tool_dir": "$TOOL_DIR\u0000"}}
+  ]
+}

@@ -19,7 +19,7 @@ import pytest
 from mobe.cli.commands.common import pending_restart
 from mobe.cli.commands.upgrade import commands as upgrade_commands
 
-from tests.support.upgrade_channel import fake_script_channel
+from tests.support.upgrade_channel import fake_script_channel, fake_uv_tool_install
 from mobe.core.app.autoupdate import alert
 from mobe.core.app.autoupdate.alert import run_self_check
 from mobe.kernel import DaemonLaunchResult
@@ -93,9 +93,7 @@ def test_the_reporter_prefers_unconfirmed_over_installed(
 
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
-    # Guard 3's positive shape: this process sits inside the tool directory
-    # uv would write, so the upgrade under test reaches its (faked) install.
-    monkeypatch.setenv("UV_TOOL_DIR", str(Path(sys.prefix).resolve().parent))
+    fake_uv_tool_install(monkeypatch, tmp_path / "tools")
     monkeypatch.delenv("MOBE_SOCKET_PATH", raising=False)
     monkeypatch.delenv("HARNESS_CONFIG", raising=False)
     _home(tmp_path)

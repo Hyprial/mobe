@@ -45,7 +45,7 @@ from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.commands.upgrade.autoupdate as _cli_owner_1
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
-from tests.support.upgrade_channel import fake_script_channel, wheel_name
+from tests.support.upgrade_channel import fake_script_channel, fake_uv_tool_install, wheel_name
 
 
 def _as_install_kind(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
@@ -403,19 +403,22 @@ def test_upgrade_refuses_when_prefix_outside_uv_tool_dir(
     assert not _fake_tool_install_dir(fake_home).exists()
 
 
+@pytest.mark.posix_only("uses a shell shim and a symlink to the uv tool directory")
 def test_upgrade_proceeds_from_default_home_script_install_and_tool_dir_prefix(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Positive control for the whole chain: default home + script install +
-    prefix inside the tool directory uv would write => uv installs the
-    downloaded wheel and the receipt is rewritten."""
+    """A symlinked uv tool directory passes the guard and keeps its spelling in the receipt."""
 
     fake_home = _front_fake_uv(monkeypatch, tmp_path)
     default_home = fake_home / ".mobe"
     default_home.mkdir(mode=0o700)
     monkeypatch.setenv("HOME", str(fake_home))
     monkeypatch.delenv("MOBE_HOME", raising=False)
-    monkeypatch.setenv("UV_TOOL_DIR", str(Path(sys.prefix).resolve().parent))
+    tool_dir = _fake_tool_install_dir(fake_home).parent
+    fake_uv_tool_install(monkeypatch, tool_dir)
+    tool_dir_link = tmp_path / "uv-tools-link"
+    tool_dir_link.symlink_to(tool_dir, target_is_directory=True)
+    monkeypatch.setenv("UV_TOOL_DIR", str(tool_dir_link))
     channel = fake_script_channel(monkeypatch, before="0.4.0.dev1", after="0.4.0.dev2")
     monkeypatch.setattr(_cli_support, "_daemon_request", _no_daemon)
 
@@ -431,6 +434,7 @@ def test_upgrade_proceeds_from_default_home_script_install_and_tool_dir_prefix(
     )
     assert argv[0].endswith("/" + wheel_name("0.4.0.dev2"))
     assert [receipt["installed_version"] for receipt in channel.receipts_written] == ["0.4.0.dev2"]
+    assert channel.receipts_written[0]["tool_dir"] == str(tool_dir_link)
     install_marker = _fake_tool_install_dir(fake_home) / "INSTALLED"
     assert install_marker.exists(), "positive control never reached uv"
     assert not (fake_home / ".local" / "share" / "uv" / "tools" / "unrelated").exists()
