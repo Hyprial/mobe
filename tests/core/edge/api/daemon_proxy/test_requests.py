@@ -24,6 +24,7 @@ from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, daemon_
 from mobe.error import codes as error_codes
 from mobe.gui.request.request_http.errors import RETRYABLE_CODES, STATUS_BY_CODE
 from mobe.kernel import (
+    WORKER_CHANNEL_METHODS,
     DaemonRequestError,
     HttpBinding,
     IdentityBinding,
@@ -72,6 +73,7 @@ def _wrapped_proxy(
 
 def test_specs_migration_error_codes_http_mappings_and_examples() -> None:
     assert {"daemon.proxy.get", "daemon.proxy.set"} <= MIGRATED_METHODS
+    assert {"daemon.proxy.get", "daemon.proxy.set"}.isdisjoint(WORKER_CHANNEL_METHODS)
     assert "daemon.proxy.test" not in METHOD_REGISTRY
     assert set(METHOD_REGISTRY.names) == MIGRATED_METHODS
 

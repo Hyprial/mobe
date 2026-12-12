@@ -102,7 +102,10 @@ def _device_ids(org: Org, user: str) -> list[str]:
 class _OwnerApp:
     def __init__(self, org: Org, home: Path) -> None:
         self._runtime = SimpleNamespace(facade=org.fs(OWNER), node_id="node-owner")
+        from mobe.core.app.composition.tailnet import build_tailnet_service
+
         self.mobe_home = home
+        self._tailnet_service = build_tailnet_service(self)
         self.node_id = "node-owner"
         self.owner = OWNER
         self._forwarding_supervisor = FakeMembershipSidecar(owner=OWNER, device_id=self.node_id)

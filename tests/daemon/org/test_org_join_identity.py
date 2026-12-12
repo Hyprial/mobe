@@ -35,7 +35,7 @@ from mobe.identity import DeviceRecord, HomeBinding, read_device_record, write_d
 from mobe.kernel import ActorCell, ActorState, AdmissionResult, DaemonRequestError, secure_private_directory
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
-from tests.support.tailnet_membership import FakeMembershipSidecar, key
+from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service, key
 from tests.support.tailnet_daemon import bind_runtime
 
 from ..orgfs.presence.test_orgfs_rebuild_catchup import _Bus
@@ -82,6 +82,11 @@ def _service(runtime: OrgFsRuntime, home: Path, owner: str, node_id: str,
         map_peer=lambda _peer, _address: 41000,
         read_own_address=lambda: membership.local["address"],
         membership_request=membership.membership_request,
+        tailnet=make_tailnet_service(
+            home,
+            rpc=membership.membership_request,
+            own_address=lambda: membership.local["address"],
+        ),
         join_timeout_seconds=0.0,
         sleep=lambda _seconds: None,
         now=lambda: NOW,
