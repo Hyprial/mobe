@@ -6,13 +6,17 @@ package contracttest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/proto"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/serve"
 )
 
 const goldenDir = "../../../../contract/sidecar-tailcat/golden"
@@ -130,5 +134,68 @@ func TestGoldenPinsMobileExposeCapabilityAndEvents(t *testing.T) {
 		!bytes.Contains(events, []byte(`"event":"mobile-exposed"`)) ||
 		!bytes.Contains(events, []byte(`"event":"mobile-unexposed"`)) {
 		t.Fatal("golden events do not pin mobile-expose-v1 capability and events")
+	}
+}
+
+func exposeKeysCommandLine(t *testing.T, requestID string, count int) []byte {
+	t.Helper()
+	keys := make([]string, count)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("nodekey:%064x", i+1)
+	}
+	rawKeys, err := json.Marshal(keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Appendf(nil, `{"v":%d,"op":"expose","requestId":%q,"port":8448,"target":"tcp:127.0.0.1:8081","proxyProtocol":"","admission":"keys","keys":%s}`, proto.Version, requestID, rawKeys)
+}
+
+func TestGoldenExposeKeysBound(t *testing.T) {
+	invalidCommands, err := os.ReadFile(filepath.Join(goldenDir, "invalid-commands.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(invalidCommands, []byte(`"r-over-cap"`)) {
+		t.Fatal("invalid-commands.jsonl still contains literal r-over-cap row")
+	}
+
+	atCap := exposeKeysCommandLine(t, "r-at-cap", 4096)
+	cmd, err := proto.ParseCommand(atCap)
+	if err != nil {
+		t.Fatalf("4096-key expose rejected: %v", err)
+	}
+	if cmd.Op != "expose" || cmd.Admission != proto.AdmissionKeys || len(cmd.Keys) != 4096 {
+		t.Fatalf("unexpected 4096-key command: op=%q admission=%q keys=%d", cmd.Op, cmd.Admission, len(cmd.Keys))
+	}
+
+	overCap := exposeKeysCommandLine(t, "r-over-cap", 4097)
+	const wantReason = "keys exceeds maximum of 4096 entries"
+	if _, err := proto.ParseCommand(overCap); err == nil {
+		t.Fatal("4097-key expose accepted")
+	} else if !proto.IsProtocolError(err) || !strings.Contains(err.Error(), wantReason) {
+		t.Fatalf("4097-key error = %v, want protocol error containing %q", err, wantReason)
+	}
+
+	var out bytes.Buffer
+	if err := serve.Run(context.Background(), bytes.NewReader(append(overCap, '\n')), &out, io.Discard); err != nil {
+		t.Fatalf("serve.Run: %v", err)
+	}
+	matched := false
+	for _, rawLine := range bytes.Split(out.Bytes(), []byte("\n")) {
+		rawLine = bytes.TrimSpace(rawLine)
+		if len(rawLine) == 0 {
+			continue
+		}
+		ev, err := proto.ParseEvent(rawLine)
+		if err != nil {
+			t.Fatalf("serve output failed ParseEvent: %v", err)
+		}
+		if ev.Event == "error" && ev.Code == proto.CodeBadRequest && ev.Op == "expose" && ev.RequestID == "r-over-cap" {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		t.Fatalf("serve did not emit BAD_REQUEST error for expose r-over-cap:\n%s", out.String())
 	}
 }
