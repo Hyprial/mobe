@@ -16,7 +16,7 @@ The registry runs preauthorization before parameter validation. Worker, relay, m
 
 ## Fields
 
-Requests and results are closed objects. Both results require `revision`, `mode`, `source` and `noProxy`. Only Custom includes `endpoint`.
+Requests and results are closed objects. The settings results from `get` and `set` require `revision`, `mode`, `source` and `noProxy`. Only Custom includes `endpoint`.
 
 | Field | Meaning |
 | --- | --- |

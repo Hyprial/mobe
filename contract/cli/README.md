@@ -379,6 +379,7 @@ unsupervised restart is attempted.
 ## Daemon proxy
 
 The local operator can configure the selected home before login. The
+[operator guide](../../docs/guides/daemon-proxy.md) covers setup and troubleshooting. The
 [daemon proxy contract](../daemon-request/daemon-proxy.md) defines selection,
 saved exclusions, and revision handling. These commands use the same request
 path as the settings editor.
