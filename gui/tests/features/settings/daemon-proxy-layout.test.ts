@@ -76,4 +76,21 @@ describe('daemon proxy layout regression guard', () => {
     expect(proxyCss).toMatch(/\.daemon-proxy-feedback__row\b[\s\S]*?flex-wrap\s*:\s*wrap;/);
     expect(proxyCss).toMatch(/\.daemon-proxy-feedback__message\b[\s\S]*?overflow-wrap\s*:\s*anywhere;/);
   });
+
+  it('styles link test result legs with wrapping, mono addresses, and distinct light/dark status contrast', () => {
+    expect(proxyCss).toMatch(/\.daemon-proxy-test-result\b[\s\S]*?min-width\s*:\s*0;/);
+    expect(proxyCss).toMatch(/\.daemon-proxy-legs\b[\s\S]*?min-width\s*:\s*0;/);
+    expect(proxyCss).toMatch(/\.daemon-proxy-leg\b[\s\S]*?min-width\s*:\s*0;/);
+    expect(proxyCss).toMatch(/\.daemon-proxy-leg__mono\b[\s\S]*?font-family\s*:\s*var\(--ui-font-mono\)[\s\S]*?overflow-wrap\s*:\s*anywhere;/s);
+    expect(proxyCss).toContain('.daemon-proxy-leg__status--ok');
+    expect(proxyCss).toContain('.daemon-proxy-leg__status--warn');
+    expect(proxyCss).toContain('.daemon-proxy-leg__status--fail');
+    for (const selector of [':root', '.dark']) {
+      const palette = themePalette(selector);
+      expect(palette['--success-foreground'], `${selector} ok badge`).not.toBe(palette['--success-wash']);
+      expect(palette['--warning-foreground'], `${selector} warn badge`).not.toBe(palette['--warning-wash']);
+      expect(palette['--destructive-foreground'], `${selector} fail badge`).not.toBe(palette['--destructive-wash']);
+      expect(palette['--info-foreground'], `${selector} info badge`).not.toBe(palette['--info-wash']);
+    }
+  });
 });

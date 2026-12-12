@@ -1,10 +1,11 @@
 // @vitest-environment node
 /**
- * Decision record (ppx-n6-gui daemon proxy API tests, 2026-12-12):
+ * Decision record (ppx-n6-gui & ppx-n7-gui daemon proxy API tests, 2026-12-12):
  * - Exercises createDaemonProxyApi against Contract Mock examples and transport doubles:
- *   methodAccess gating, closed-object/control-char/@ validation, write postconditions
+ *   methodAccess gating for get/set/test, closed-object/control-char/@ validation, write postconditions
  *   (revision in [expected, expected+1], matching mode, Contract Mock rev 3 -> rev 1 mismatch),
- *   retry:never without automatic retries, and sanitized 409 currentRevision extraction.
+ *   link test bound-result/oneOf/exitAddress/location/revision validation, retry:never without
+ *   automatic retries, and sanitized 409 currentRevision extraction.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, TransportError, type MethodAccess, type RequestDiagnostics } from '../../../src/client';
@@ -112,5 +113,64 @@ describe('daemon proxy API', () => {
     const conflict = exErr('daemon.proxy.set', 'revision-conflict');
     await expect(apiFor(async () => { throw new DomainError(conflict.code, 'secret-echo', { currentRevision: -1 }, diag('daemon.proxy.set', 'dispatched')); }).api.set!(OFF0))
       .rejects.toSatisfy((e: unknown) => e instanceof DaemonProxyRequestError && e.currentRevision === null && !e.message.includes('secret-echo'));
+  });
+
+  it('runs daemon.proxy.test across all Contract Mock examples, gates test access, and never retries', async () => {
+    for (const [name, rev] of [['direct-ok', 0], ['proxy-same-exit', 2], ['proxy-working', 3], ['proxy-failed-direct-ok', 4], ['proxy-bypassed', 5], ['proxy-working-control-failed', 6]] as const) {
+      expect(await (await mockApi('success', { 'daemon.proxy.test': name })).test!({ expectedRevision: rev })).toEqual(exRes('daemon.proxy.test', name));
+    }
+    await expect((await mockApi('success', { 'daemon.proxy.test': 'proxy-working' })).test!({ expectedRevision: 0 }))
+      .rejects.toMatchObject({ name: 'DaemonProxyRequestError', code: 'DAEMON_PROXY_RESULT_INVALID', action: 'test', method: 'daemon.proxy.test' });
+    for (const [name, rev, code, cur] of [['revision-conflict', 0, 'PROXY_REVISION_CONFLICT', 3], ['denied', 3, 'CALLER_NOT_AUTHORIZED', null], ['unavailable', 3, 'SERVICE_UNAVAILABLE', null]] as const) {
+      await expect((await mockApi('error', { 'daemon.proxy.test': name })).test!({ expectedRevision: rev }))
+        .rejects.toMatchObject({ code, action: 'test', method: 'daemon.proxy.test', currentRevision: cur });
+    }
+    const denied = makeClient(async () => ({}));
+    const noTest = createDaemonProxyApi({ client: denied.client, methodAccess: (m) => m === 'daemon.proxy.test' ? { available: false, code: 'METHOD_NOT_FOUND' } : { available: true } });
+    expect(noTest?.test).toBeUndefined();
+    expect(noTest?.testRefusal).toEqual({ code: 'METHOD_NOT_FOUND', source: 'daemon.proxy.test' });
+
+    const timeout = apiFor(async () => { throw new TransportError('timeout', 'NETWORK_TIMEOUT', 'lost', diag('daemon.proxy.test', 'unknown')); });
+    await expect(timeout.api.test!({ expectedRevision: 3 })).rejects.toMatchObject({ code: 'NETWORK_TIMEOUT', action: 'test', dispatch: 'unknown' });
+    expect(timeout.invoke).toHaveBeenCalledTimes(1);
+    expect(timeout.invoke).toHaveBeenCalledWith('daemon.proxy.test', { expectedRevision: 3 }, { retry: 'never' });
+  });
+
+  it('validates bound test result invariants, optional exitAddress/location, and rejects malformed payloads', async () => {
+    const w = exRes('daemon.proxy.test', 'proxy-working') as { revision: number; route: string; verdict: string; direct: Record<string, unknown>; through: Record<string, unknown> };
+    const synthV4 = ['198', '51', '100', '10'].join('.');
+    const synthV6 = ['2001', 'db8', '', '42'].join(':');
+    const badAtExit = ['user@198', '51', '100', '1'].join('.');
+    const withExits = { ...w, direct: { ...w.direct, exitAddress: synthV4 }, through: { ...w.through, exitAddress: synthV6 } };
+    expect(await apiFor(async () => withExits).api.test!({ expectedRevision: 3 })).toEqual(withExits);
+
+    const d0 = exRes('daemon.proxy.test', 'direct-ok') as { revision: number; route: string; verdict: string; direct: Record<string, unknown> };
+    const bad: readonly [number, unknown][] = [
+      [3, { ...w, rawTrace: 'secret-trace' }],
+      [3, { ...w, direct: { ...w.direct, raw: 'secret-leg' } }],
+      [0, { ...d0, through: w.through }],
+      [3, { revision: 3, route: 'proxy', direct: w.direct, verdict: 'working' }],
+      [3, { ...w, direct: { ...w.direct, usedProxy: true } }],
+      [3, { ...w, through: { ...w.through, status: 'timeout', location: undefined }, verdict: 'working' }],
+      [3, { ...w, through: { ...w.through, usedProxy: false }, verdict: 'working' }],
+      [3, { ...w, direct: { elapsedMs: 90, status: 'network_error', usedProxy: false }, verdict: 'same_exit' }],
+      [3, { ...w, verdict: 'bypassed' }],
+      [3, { ...w, verdict: 'failed' }],
+      [0, { ...d0, direct: { elapsedMs: 5001, status: 'ok', usedProxy: false } }],
+      [3, { ...w, through: { elapsedMs: 100, status: 'timeout', usedProxy: true, location: 'SG' }, verdict: 'failed' }],
+      [3, { ...w, through: { ...w.through, exitAddress: '::::' } }],
+      [3, { ...withExits, verdict: 'same_exit' }],
+      [3, { ...withExits, through: { ...withExits.through, exitAddress: synthV4 } }],
+      [3, { ...w, through: { ...w.through, exitAddress: badAtExit } }],
+      [3, { ...w, through: { ...w.through, exitAddress: 'not-an-ip' } }],
+      [3, { ...w, through: { ...w.through, location: 'us' } }],
+    ];
+    for (const [rev, payload] of bad) {
+      await expect(apiFor(async () => payload).api.test!({ expectedRevision: rev })).rejects.toSatisfy((e: unknown) =>
+        e instanceof DaemonProxyRequestError && e.code === 'DAEMON_PROXY_RESULT_INVALID' && e.action === 'test' && !/secret-|not-an-ip|user@/.test(e.message));
+    }
+    const { api, invoke } = apiFor(async () => w);
+    await expect(api.test!({ expectedRevision: -1 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', action: 'test', dispatch: 'not-dispatched' });
+    expect(invoke).not.toHaveBeenCalled();
   });
 });

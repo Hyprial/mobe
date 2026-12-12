@@ -16,8 +16,9 @@ import { AppShell } from '../../../src/app/shell/Shell';
 import { type MethodAccess } from '../../../src/client';
 import { createGeneratedClient } from '../../../src/client/generated';
 import { unavailableNotice } from '../../../src/components/notifications';
-import { contractExamples } from '../../../src/dev/contract-mock';
+import { connectContractMock, contractExamples } from '../../../src/dev/contract-mock';
 import {
+  createDaemonProxyApi,
   DaemonProxyRequestError,
   DevicePageView,
   type DaemonProxyApi,
@@ -120,7 +121,7 @@ describe('daemon proxy shared dialog', () => {
     const dialog = await screen.findByRole('dialog', { name: '网络代理' });
 
     expect(within(dialog).getByText('尚未读取')).toBeInTheDocument();
-    expect(within(dialog).getByText(/固定公开目标.*对比直连与代理路径.*不自动重试/)).toBeInTheDocument();
+    expect(within(dialog).getByText('测试说明：按已保存设置单次探测公开 Cloudflare trace 目标，启用代理时也会发直连对照，不保存草稿，不自动重试。')).toBeInTheDocument();
     expect(dialog.querySelector('input[type="password"]')).toBeNull();
     expect(dialog.textContent).not.toMatch(/重启|覆盖范围|生效模块|消费方|SOCKS/);
 
@@ -453,5 +454,150 @@ describe('daemon proxy N6 wired controller and dialog behavior', () => {
     expect(noopSet).toHaveBeenCalledTimes(1);
     pendingNoop.resolve(CUSTOM_3());
     await expectToast('已保存代理设置。');
+  });
+
+  type TestRes = Awaited<ReturnType<NonNullable<DaemonProxyApi['test']>>>;
+  const exTest = (name: string) =>
+    structuredClone(contractExamples('daemon.proxy.test').find((e) => e.name === name)!.result) as unknown as TestRes;
+
+  it('tests only on explicit click against saved revision via Contract Mock without auto-dispatch, draft save, retry, toasts, logs or storage', async () => {
+    const user = userEvent.setup();
+    const spies: readonly unknown[] = [
+      ...['log', 'info', 'warn', 'error'].map((k) => vi.spyOn(console, k as 'log').mockImplementation(() => {})),
+      vi.spyOn(Storage.prototype, 'setItem'),
+      vi.spyOn(globalThis, 'fetch'),
+    ];
+    const mock = await connectContractMock({ scenario: 'success', cases: { 'daemon.proxy.get': 'custom-configured', 'daemon.proxy.test': 'proxy-working' } });
+    const base = createDaemonProxyApi({ client: mock.connection.client, methodAccess: mock.connection.methodAccess })!;
+    const pendingTest = deferred<TestRes>();
+    const setSpy = vi.fn(base.set!);
+    const testSpy = vi.fn(() => pendingTest.promise);
+    device({ get: base.get, set: setSpy, test: testSpy });
+
+    const dlg = await openDlg(user, /网络代理/);
+    await waitFor(() => expect(within(dlg).getByText('自定义 · 修订 #3')).toBeInTheDocument());
+    expect(testSpy).not.toHaveBeenCalled();
+    expect(within(dlg).getByText('测试说明：按已保存设置单次探测公开 Cloudflare trace 目标，启用代理时也会发直连对照，不保存草稿，不自动重试。')).toBeInTheDocument();
+
+    await user.clear(field(dlg, /排除地址/));
+    await user.type(field(dlg, /排除地址/), 'draft-only.invalid');
+    fireEvent.click(btn(dlg, '测试连接'));
+    fireEvent.click(btn(dlg, '测试连接'));
+    expect(testSpy).toHaveBeenCalledTimes(1);
+    expect(testSpy).toHaveBeenCalledWith({ expectedRevision: 3 });
+    expect(setSpy).not.toHaveBeenCalled();
+    expect(within(dlg).getByText(/正在测试已保存设置（修订 #3）/)).toBeInTheDocument();
+    for (const label of ['保存', '重置', '测试连接']) expect(btn(dlg, label)).toBeDisabled();
+
+    pendingTest.resolve(await base.test!({ expectedRevision: 3 }));
+    const region = await within(dlg).findByRole('region', { name: '连接测试结果' });
+    for (const text of ['代理链路正常', '代理路径', '直连对照', '145 ms', '90 ms', 'SG', 'US']) expect(region.textContent).toContain(text);
+    expect(field(dlg, /排除地址/)).toHaveValue('draft-only.invalid');
+    expect(toastTexts()).toEqual([]);
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes all five verdicts, control failure, timeout, TLS error, and optional validated exitAddress without false success', async () => {
+    const user = userEvent.setup();
+    const working = exTest('proxy-working');
+    const failed = exTest('proxy-failed-direct-ok');
+    const synthV4 = ['198', '51', '100', '10'].join('.');
+    const synthV6 = ['2001', 'db8', '', '42'].join(':');
+    const rows: readonly [DaemonProxySettings, TestRes, string, string, readonly string[], string?][] = [
+      [DEFAULT_0(), exTest('direct-ok'), '直连探测成功', 'positive', ['直连探测', '成功', '85 ms', 'US'], '代理路径'],
+      [CUSTOM_3(), { ...working, direct: { ...working.direct, exitAddress: synthV4 }, through: { ...working.through!, exitAddress: synthV6 } },
+        '代理链路正常', 'positive', ['代理路径', '已走代理', '145 ms', synthV6, 'SG', '直连对照', '90 ms', synthV4, 'US']],
+      [{ ...CUSTOM_3(), revision: 6 }, exTest('proxy-working-control-failed'), '代理链路正常（直连对照失败）', 'positive',
+        ['代理路径', '成功', '160 ms', 'SG', '直连对照', '网络错误', '120 ms']],
+      [{ ...CUSTOM_3(), revision: 2 }, exTest('proxy-same-exit'), '代理已生效（与直连同出口）', 'info', ['代理路径', '已走代理', '132 ms', '直连对照', '88 ms']],
+      [{ ...CUSTOM_3(), revision: 5 }, exTest('proxy-bypassed'), '代理被绕过', 'warning', ['代理路径', '未走代理', '84 ms', '直连对照', '80 ms'], '代理链路正常'],
+      [{ ...CUSTOM_3(), revision: 4 }, failed, '代理探测失败', 'danger', ['代理路径', '超时', '5000 ms', '直连对照', '成功', '82 ms'], '代理链路正常'],
+      [{ ...CUSTOM_3(), revision: 4 }, { ...failed, through: { elapsedMs: 410, status: 'tls_error', usedProxy: true } },
+        '代理探测失败', 'danger', ['代理路径', 'TLS 错误', '410 ms', '直连对照', '成功', '82 ms'], '代理链路正常'],
+    ];
+    for (const [saved, result, verdictText, tone, checks, forbidden] of rows) {
+      const r = prelogin({ get: vi.fn(async () => saved), test: vi.fn(async () => result) });
+      const dlg = await openDlg(user);
+      await waitFor(() => expect(within(dlg).getByText(new RegExp(`修订 #${saved.revision}`))).toBeInTheDocument());
+      await user.click(btn(dlg, '测试连接'));
+      const region = await within(dlg).findByRole('region', { name: '连接测试结果' });
+      expect(within(region).getByText(verdictText)).toBeInTheDocument();
+      expect(region.querySelector(`.ui-notice--${tone}`)).not.toBeNull();
+      for (const text of checks) expect(region.textContent).toContain(text);
+      if (forbidden) expect(region.textContent).not.toContain(forbidden);
+      expect(toastTexts()).toEqual([]);
+      r.unmount();
+    }
+  });
+
+  it('clears stale results on edits, revision change, failure, close and rebind, and rejects mismatched revision', async () => {
+    const user = userEvent.setup();
+    const working3 = exTest('proxy-working');
+    const custom3 = CUSTOM_3();
+    const get = vi.fn(async () => custom3);
+    const set = vi.fn(async () => ({ revision: 4, mode: 'off' as const, source: 'direct' as const, noProxy: custom3.noProxy }));
+    const test = vi.fn()
+      .mockResolvedValueOnce(working3)
+      .mockResolvedValueOnce(working3)
+      .mockResolvedValueOnce(working3)
+      .mockResolvedValueOnce({ ...working3, revision: 99 })
+      .mockResolvedValueOnce(working3)
+      .mockRejectedValueOnce(new DaemonProxyRequestError('PROXY_REVISION_CONFLICT', 'test', 'dispatched', 'daemon.proxy.test', 7));
+
+    const r1 = prelogin({ get, set, test });
+    const dlg = await openDlg(user);
+    await waitFor(() => expect(within(dlg).getByText('自定义 · 修订 #3')).toBeInTheDocument());
+    const runAndExpect = async (d: HTMLElement) => {
+      await user.click(btn(d, '测试连接'));
+      expect(await within(d).findByRole('region', { name: '连接测试结果' })).toBeInTheDocument();
+    };
+    const expectCleared = (d: HTMLElement) => expect(within(d).queryByRole('region', { name: '连接测试结果' })).toBeNull();
+
+    await runAndExpect(dlg);
+    await user.type(field(dlg, /排除地址/), ', extra.invalid');
+    expectCleared(dlg);
+    await runAndExpect(dlg);
+    await user.click(radio(dlg, '关闭'));
+    expectCleared(dlg);
+    await runAndExpect(dlg);
+    await user.click(btn(dlg, '保存'));
+    await waitFor(() => expect(within(dlg).getByText('关闭 · 修订 #4')).toBeInTheDocument());
+    expectCleared(dlg);
+    r1.unmount();
+
+    const r2 = prelogin({ get, set, test });
+    const d2 = await openDlg(user);
+    await waitFor(() => expect(within(d2).getByText('自定义 · 修订 #3')).toBeInTheDocument());
+    await user.click(btn(d2, '测试连接'));
+    await waitFor(() => expect(within(d2).getByRole('alert')).toHaveTextContent(/返回结果异常|修订不一致/));
+    expectCleared(d2);
+    await runAndExpect(d2);
+    await user.click(btn(d2, '测试连接'));
+    await waitFor(() => expect(within(d2).getByText(/当前修订 #7/)).toBeInTheDocument());
+    expectCleared(d2);
+    expect(btn(d2, '测试连接')).toBeDisabled();
+    expect(btn(d2, '重新读取')).toBeInTheDocument();
+    r2.unmount();
+
+    const pendingLate = deferred<TestRes>();
+    const apis: Record<'a' | 'b', DaemonProxyApi> = {
+      a: { get: vi.fn(async () => custom3), test: vi.fn(() => pendingLate.promise) },
+      b: { get: vi.fn(async () => DEFAULT_0()), test: vi.fn(async () => exTest('direct-ok')) },
+    };
+    function RebindTestHost() {
+      const [which, setWhich] = useState<'a' | 'b'>('a');
+      return <><button type="button" onClick={() => setWhich('b')}>switch</button><LoginRequiredPage page="chat" confirmed onLogin={vi.fn()} onRefresh={vi.fn()} daemonProxy={apis[which]} /></>;
+    }
+    renderWithNotifications(<RebindTestHost />);
+    const d3 = await openDlg(user);
+    await waitFor(() => expect(within(d3).getByText('自定义 · 修订 #3')).toBeInTheDocument());
+    await user.click(btn(d3, '测试连接'));
+    await waitFor(() => expect(apis.a.test).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: 'switch' }));
+    await waitFor(() => expect(within(d3).getByText('自动 · 修订 #0')).toBeInTheDocument());
+    pendingLate.resolve(working3);
+    await Promise.resolve();
+    expectCleared(d3);
+    await closeDlg(user, d3);
   });
 });
