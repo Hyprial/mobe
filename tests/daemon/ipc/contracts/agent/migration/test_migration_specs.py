@@ -239,7 +239,6 @@ def test_surviving_legacy_router_branches_are_not_removed_with_agent() -> None:
     source = inspect.getsource(ipc_router._IpcDispatchMixin.handle)
     for line in (
         'if method == "worker.channel.request":',
-        'if method == "ps":',
         'if method == "shutdown":',
     ):
         assert line in source

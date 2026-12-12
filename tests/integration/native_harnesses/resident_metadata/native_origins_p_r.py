@@ -298,4 +298,5 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/request_catalog/workflow/state.py": ("resident", ("new-module: workflow state request MethodSpecs and producer bindings",)),
     "daemon/impl/request_catalog/workflow/state_schemas.py": ("resident", ("new-module: workflow state producer result and error schemas",)),
     "daemon/impl/request_catalog/maintenance/controls.py": ("resident", ("new-module: maintenance control request MethodSpecs and producer bindings",)),
+    "daemon/impl/request_catalog/maintenance/process_status/__init__.py": ("resident", ("new-module: process status request MethodSpec and producer binding",)),
 }

@@ -74355,6 +74355,1695 @@
   },
   {
    "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": "IPC envelope or registry rejected non-object params."
+    },
+    {
+     "code": "DAEMON_RESTORING",
+     "dataSchema": null,
+     "description": "The IPC restore gate refused dispatch before restore completed."
+    },
+    {
+     "code": "DAEMON_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "IPC request admission refused dispatch while closing or overloaded."
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": "Unexpected internal failure or contract result validation refusal."
+    }
+   ],
+   "httpBinding": null,
+   "httpExposed": false,
+   "ipcParamValidation": "handler",
+   "mode": "unary",
+   "mutates": false,
+   "name": "ps",
+   "owner": "daemon.status",
+   "paramsSchema": {
+    "additionalProperties": {
+     "type": [
+      "string",
+      "number",
+      "boolean",
+      "null",
+      "array",
+      "object"
+     ]
+    },
+    "description": "Handler-owned open parameter mapping for daemon ps; selector precedence and non-strict value checks remain in app._ipc_ps.",
+    "properties": {
+     "refresh": {
+      "description": "When boolean true, enqueue a coalesced daemon-status refresh and emit the top-level refresh admission block; takes precedence over refreshTailnetStatus.",
+      "type": "boolean"
+     },
+     "refreshOperationId": {
+      "description": "Optional status-refresh operation id queried against zenoh.session settlement state; non-string values fall back to the latest observation.",
+      "type": "string"
+     },
+     "refreshTailnetStatus": {
+      "description": "Checked only when refresh is not boolean true; when boolean true, emits the refresh block with TAILNET_STATUS_PRODUCER_UNAVAILABLE.",
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": {
+     "type": [
+      "string",
+      "number",
+      "boolean",
+      "null",
+      "array",
+      "object"
+     ]
+    },
+    "description": "Open composite daemon status projection; documents stable CLI, Lark, and blackbox fields while admitting additive top-level and nested keys.",
+    "properties": {
+     "adapters": {
+      "items": {
+       "additionalProperties": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
+       },
+       "description": "Platform adapter projection row.",
+       "properties": {
+        "configured": {
+         "type": "boolean"
+        },
+        "desired": {
+         "type": "boolean"
+        },
+        "error": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "description": "Adapter instance name (CLI doctor, blackbox).",
+         "type": "string"
+        },
+        "online": {
+         "type": "boolean"
+        },
+        "pid": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "processRunning": {
+         "type": "boolean"
+        },
+        "provider": {
+         "type": "string"
+        },
+        "status": {
+         "description": "Adapter runtime status string (CLI doctor, blackbox).",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "agents": {
+      "items": {
+       "additionalProperties": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
+       },
+       "description": "Listed agent status projection (excludes mobe-user and strips entityToken).",
+       "properties": {
+        "actor": {
+         "description": "Local agent actor name (CLI restart, Lark agent directory).",
+         "type": "string"
+        },
+        "agentId": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "blockReason": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "blockedAgeMs": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "blockedAtMs": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "capabilities": {
+         "additionalProperties": {
+          "type": [
+           "string",
+           "number",
+           "boolean",
+           "null",
+           "array",
+           "object"
+          ]
+         },
+         "properties": {},
+         "type": "object"
+        },
+        "config": {
+         "additionalProperties": {
+          "type": [
+           "string",
+           "number",
+           "boolean",
+           "null",
+           "array",
+           "object"
+          ]
+         },
+         "properties": {},
+         "type": [
+          "object",
+          "null"
+         ]
+        },
+        "createdAtMs": {
+         "type": "integer"
+        },
+        "cwd": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "displayName": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "harnessArgs": {
+         "additionalProperties": {
+          "type": [
+           "string",
+           "number",
+           "boolean",
+           "null",
+           "array",
+           "object"
+          ]
+         },
+         "properties": {},
+         "type": "object"
+        },
+        "hosted": {
+         "type": "boolean"
+        },
+        "hostedBy": {
+         "description": "Explicit hosting authority or null for local agents (blackbox).",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "lastHarness": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "lastSessionId": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "machine": {
+         "type": "string"
+        },
+        "model": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "owner": {
+         "type": "string"
+        },
+        "preferredHarness": {
+         "description": "Configured default harness for the agent (Lark agent directory).",
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "provider": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "restoreStatus": {
+         "type": "string"
+        },
+        "sharedCredentials": {
+         "items": {
+          "additionalProperties": {
+           "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+           ]
+          },
+          "properties": {},
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "status": {
+         "description": "Single liveness/restore status verdict (Lark agent directory, blackbox).",
+         "type": "string"
+        },
+        "uri": {
+         "description": "Canonical agent URI (Lark agent directory, blackbox).",
+         "type": "string"
+        },
+        "workerState": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "uri",
+        "actor",
+        "status"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "connectors": {
+      "items": {
+       "additionalProperties": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
+       },
+       "description": "Managed harness connector row with optional queueDepth and restore projection fields.",
+       "properties": {
+        "blockReason": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "blockedAgeMs": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "blockedAtMs": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "id": {
+         "type": "string"
+        },
+        "inFlight": {
+         "description": "Active in-flight turn count when reported by runtime (CLI restart).",
+         "type": "integer"
+        },
+        "name": {
+         "description": "Connector actor name (CLI restart).",
+         "type": "string"
+        },
+        "pid": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "queueDepth": {
+         "type": "integer"
+        },
+        "restoreStatus": {
+         "type": "string"
+        },
+        "running": {
+         "description": "Whether the managed connector process is running (CLI upgrade).",
+         "type": "boolean"
+        },
+        "runtime": {
+         "description": "Connector harness runtime name (CLI restart/doctor).",
+         "type": "string"
+        },
+        "workerState": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "custodyCount": {
+      "description": "Transferred custody row count (blackbox).",
+      "type": "integer"
+     },
+     "daemon": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "description": "Daemon process identity, runtime subsystems, and IPC cost counters.",
+      "properties": {
+       "degradedRedemption": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": [
+         "object",
+         "null"
+        ]
+       },
+       "dispatchCadence": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": [
+         "object",
+         "null"
+        ]
+       },
+       "dispatchConversationCount": {
+        "type": "integer"
+       },
+       "dispatchOffers": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": [
+         "object",
+         "null"
+        ]
+       },
+       "dispatchState": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": [
+         "object",
+         "null"
+        ]
+       },
+       "dispatchWithoutPacCount": {
+        "type": "integer"
+       },
+       "epoch": {
+        "description": "Current daemon boot epoch identifier (CLI status/restart, blackbox).",
+        "type": "string"
+       },
+       "fetchReceiptHints": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": [
+         "object",
+         "null"
+        ]
+       },
+       "holdRefresh": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": [
+         "object",
+         "null"
+        ]
+       },
+       "hooks": {
+        "items": {
+         "additionalProperties": {
+          "type": [
+           "string",
+           "number",
+           "boolean",
+           "null",
+           "array",
+           "object"
+          ]
+         },
+         "description": "Per-lane daemon hook counters.",
+         "properties": {
+          "accepted": {
+           "type": "integer"
+          },
+          "closed": {
+           "type": "integer"
+          },
+          "delivered": {
+           "type": "integer"
+          },
+          "events": {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "failed": {
+           "type": "integer"
+          },
+          "name": {
+           "type": "string"
+          },
+          "overloaded": {
+           "type": "integer"
+          },
+          "shut": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "name",
+          "events",
+          "accepted",
+          "overloaded",
+          "closed",
+          "delivered",
+          "failed",
+          "shut"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "ipcClients": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "description": "Active IPC client connection gauge and cap.",
+        "properties": {
+         "active": {
+          "type": "integer"
+         },
+         "highWater": {
+          "type": "integer"
+         },
+         "limit": {
+          "type": "integer"
+         },
+         "saturated": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "active",
+         "highWater",
+         "limit",
+         "saturated"
+        ],
+        "type": "object"
+       },
+       "ipcRequests": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": [
+         "object",
+         "null"
+        ]
+       },
+       "ipcStats": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "description": "Per-method IPC cost counters and CPU reconciliation snapshot.",
+        "properties": {
+         "agentActor": {
+          "additionalProperties": {
+           "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+           ]
+          },
+          "properties": {},
+          "type": "object"
+         },
+         "coverageCpuMs": {
+          "type": "number"
+         },
+         "effectAdmission": {
+          "additionalProperties": {
+           "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+           ]
+          },
+          "properties": {},
+          "type": "object"
+         },
+         "instrumentedCpuMs": {
+          "type": "number"
+         },
+         "ipcPathCpuMs": {
+          "type": "number"
+         },
+         "methods": {
+          "additionalProperties": {
+           "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+           ]
+          },
+          "properties": {},
+          "type": "object"
+         },
+         "processCpuSeconds": {
+          "type": "number"
+         },
+         "runtime": {
+          "additionalProperties": {
+           "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+           ]
+          },
+          "properties": {},
+          "type": "object"
+         },
+         "runtimeOverflowFolds": {
+          "type": "integer"
+         },
+         "sessionActor": {
+          "additionalProperties": {
+           "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+           ]
+          },
+          "properties": {},
+          "type": "object"
+         },
+         "sessionPersistenceIo": {
+          "additionalProperties": {
+           "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+           ]
+          },
+          "properties": {},
+          "type": "object"
+         },
+         "sinceMs": {
+          "type": "integer"
+         },
+         "statePersistence": {
+          "additionalProperties": {
+           "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+           ]
+          },
+          "properties": {},
+          "type": "object"
+         }
+        },
+        "required": [
+         "sinceMs",
+         "processCpuSeconds",
+         "coverageCpuMs",
+         "methods",
+         "sessionActor",
+         "agentActor",
+         "effectAdmission",
+         "sessionPersistenceIo",
+         "statePersistence",
+         "runtime",
+         "runtimeOverflowFolds",
+         "instrumentedCpuMs",
+         "ipcPathCpuMs"
+        ],
+        "type": "object"
+       },
+       "lifecycle": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "description": "Lifecycle consumer thread status from _lifecycle_status().",
+        "properties": {
+         "crashed": {
+          "type": "boolean"
+         },
+         "lastError": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "running": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "running",
+         "crashed",
+         "lastError"
+        ],
+        "type": "object"
+       },
+       "logWriter": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": [
+         "object",
+         "null"
+        ]
+       },
+       "nodeId": {
+        "description": "Local daemon node identifier (CLI status/workflow overview, blackbox).",
+        "type": "string"
+       },
+       "orphanCollection": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": [
+         "object",
+         "null"
+        ]
+       },
+       "owner": {
+        "description": "Home-bound daemon owner identifier (blackbox).",
+        "type": "string"
+       },
+       "pid": {
+        "description": "Current daemon process id (CLI status/restart).",
+        "type": "integer"
+       },
+       "progressPublish": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": [
+         "object",
+         "null"
+        ]
+       },
+       "routineCoordinator": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": [
+         "object",
+         "null"
+        ]
+       },
+       "running": {
+        "description": "True when the serving daemon answered ps (CLI probe/status/doctor/blackbox).",
+        "type": "boolean"
+       },
+       "socket": {
+        "type": "string"
+       },
+       "statePersistenceLatency": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": "object"
+       },
+       "systemNotices": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": [
+         "object",
+         "null"
+        ]
+       },
+       "version": {
+        "description": "Daemon package version string (CLI restart).",
+        "type": "string"
+       }
+      },
+      "required": [
+       "running",
+       "pid",
+       "epoch",
+       "version",
+       "nodeId",
+       "owner",
+       "socket",
+       "lifecycle",
+       "systemNotices",
+       "hooks",
+       "dispatchWithoutPacCount",
+       "dispatchConversationCount",
+       "fetchReceiptHints",
+       "dispatchCadence",
+       "dispatchState",
+       "dispatchOffers",
+       "holdRefresh",
+       "progressPublish",
+       "orphanCollection",
+       "ipcRequests",
+       "ipcClients",
+       "routineCoordinator",
+       "logWriter",
+       "ipcStats",
+       "degradedRedemption",
+       "statePersistenceLatency"
+      ],
+      "type": "object"
+     },
+     "duplicateInstance": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "description": "Duplicate-instance detection state from mesh liveliness and startup guard (CLI doctor).",
+      "properties": {
+       "active": {
+        "type": "boolean"
+       },
+       "meshDetectionCoverage": {
+        "type": "string"
+       },
+       "meshPeerGenerations": {
+        "items": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "type": "array"
+       },
+       "startupRecord": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": [
+         "object",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "active",
+       "meshPeerGenerations",
+       "startupRecord",
+       "meshDetectionCoverage"
+      ],
+      "type": "object"
+     },
+     "executionRuntimes": {
+      "items": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "type": "array"
+     },
+     "forwarding": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "description": "Forwarding sidecar supervisor and dial parity projection (blackbox).",
+      "properties": {
+       "failures": {
+        "type": "integer"
+       },
+       "pid": {
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "state": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "state",
+       "failures",
+       "pid"
+      ],
+      "type": "object"
+     },
+     "historicalInboxRecipients": {
+      "items": {
+       "additionalProperties": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
+       },
+       "description": "Stranded historical node-id inbox recipient diagnostic row (CLI doctor).",
+       "properties": {
+        "currentRecipient": {
+         "type": "string"
+        },
+        "pending": {
+         "type": "integer"
+        },
+        "recipient": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "recipient",
+        "currentRecipient",
+        "pending"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "interactiveSessions": {
+      "items": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "type": "array"
+     },
+     "mailboxes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "maintenance": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "description": "Maintenance loop watchdog status (CLI doctor).",
+      "properties": {
+       "phase": {
+        "type": "string"
+       },
+       "stalled": {
+        "type": "boolean"
+       },
+       "stalledSeconds": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "stalled"
+      ],
+      "type": "object"
+     },
+     "meshNodes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "orphanPersistence": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "properties": {},
+      "type": "object"
+     },
+     "orphanProcesses": {
+      "items": {
+       "additionalProperties": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
+       },
+       "properties": {},
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "outboxCount": {
+      "description": "Pending durable outbox row count (blackbox).",
+      "type": "integer"
+     },
+     "pacGc": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "properties": {},
+      "type": "object"
+     },
+     "pendingMessages": {
+      "items": {
+       "additionalProperties": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
+       },
+       "description": "Node-wide pending inbox message summary.",
+       "properties": {
+        "conversationId": {
+         "type": "string"
+        },
+        "deliveryId": {
+         "description": "Epoch-scoped delivery projection identifier (blackbox).",
+         "type": "string"
+        },
+        "from": {
+         "type": "string"
+        },
+        "messageId": {
+         "description": "Durable inbox message identifier (blackbox).",
+         "type": "string"
+        },
+        "recipient": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "messageId",
+        "deliveryId",
+        "conversationId",
+        "from",
+        "recipient"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "refresh": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "description": "Conditional refresh admission block emitted when refresh or refreshTailnetStatus is true.",
+      "properties": {
+       "accepted": {
+        "type": "boolean"
+       },
+       "coalesced": {
+        "type": "boolean"
+       },
+       "operationId": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "queued": {
+        "type": "boolean"
+       },
+       "reason": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "accepted",
+       "queued",
+       "operationId",
+       "coalesced"
+      ],
+      "type": "object"
+     },
+     "restore": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "description": "Connector restore suppression and block summary (CLI doctor).",
+      "properties": {
+       "blockedCount": {
+        "type": "integer"
+       },
+       "degraded": {
+        "type": "boolean"
+       },
+       "degradedReason": {
+        "type": "string"
+       },
+       "oldestBlockedAgeMs": {
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "oldestIdleAgeMs": {
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "restoreThresholdMs": {
+        "type": "integer"
+       },
+       "suppressedCount": {
+        "type": "integer"
+       },
+       "unknownActivityCount": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "restoreThresholdMs",
+       "suppressedCount",
+       "oldestIdleAgeMs",
+       "unknownActivityCount",
+       "blockedCount",
+       "oldestBlockedAgeMs",
+       "degraded"
+      ],
+      "type": "object"
+     },
+     "storageHealth": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "description": "Database heartbeat health snapshot.",
+      "properties": {
+       "ageMs": {
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "checkedAtMs": {
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "healthy": {
+        "type": [
+         "boolean",
+         "null"
+        ]
+       },
+       "lastError": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "observedAtMs": {
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "stale": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "healthy",
+       "checkedAtMs",
+       "observedAtMs",
+       "ageMs",
+       "stale",
+       "lastError"
+      ],
+      "type": "object"
+     },
+     "tailnet": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "description": "Tailnet status availability block.",
+      "properties": {
+       "ageMs": {
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "lastError": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "observedAtMs": {
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "peers": {
+        "items": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "type": "array"
+       },
+       "reason": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "self": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": "object"
+       },
+       "stale": {
+        "type": "boolean"
+       },
+       "supported": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "supported",
+       "reason",
+       "self",
+       "peers",
+       "observedAtMs",
+       "ageMs",
+       "stale",
+       "lastError"
+      ],
+      "type": "object"
+     },
+     "workflowWorkerCleanup": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "description": "Durable terminal-cleanup debt items surfaced to CLI doctor.",
+      "properties": {
+       "attention": {
+        "items": {
+         "additionalProperties": {
+          "type": [
+           "string",
+           "number",
+           "boolean",
+           "null",
+           "array",
+           "object"
+          ]
+         },
+         "properties": {},
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "attention"
+      ],
+      "type": "object"
+     },
+     "zenoh": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "description": "Zenoh mesh endpoints, session health, and network isolation state.",
+      "properties": {
+       "connect": {
+        "description": "Configured Zenoh connect endpoints (CLI doctor, blackbox).",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "isolated": {
+        "type": "boolean"
+       },
+       "isolation": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "description": "Effective network isolation verdict and supporting checks.",
+        "properties": {
+         "checks": {
+          "additionalProperties": {
+           "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+           ]
+          },
+          "properties": {},
+          "type": "object"
+         },
+         "effective": {
+          "type": "boolean"
+         },
+         "requested": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "effective"
+        ],
+        "type": "object"
+       },
+       "listen": {
+        "description": "Configured Zenoh listen endpoints (CLI doctor, blackbox).",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "session": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "description": "Cached Zenoh transport health and coalesced refresh status (CLI doctor).",
+        "properties": {
+         "ageMs": {
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "expired": {
+          "type": "boolean"
+         },
+         "lastError": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "observedAtMs": {
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "refreshOperationId": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "refreshQueued": {
+          "type": "boolean"
+         },
+         "refreshState": {
+          "description": "Refresh settlement state (idle, queued, settled, failed, unknown-expired).",
+          "type": "string"
+         },
+         "stale": {
+          "type": "boolean"
+         },
+         "state": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "observedAtMs",
+         "ageMs",
+         "stale",
+         "expired",
+         "lastError",
+         "refreshQueued",
+         "refreshOperationId",
+         "refreshState"
+        ],
+        "type": "object"
+       }
+      },
+      "required": [
+       "listen",
+       "connect",
+       "session",
+       "isolated",
+       "isolation"
+      ],
+      "type": "object"
+     }
+    },
+    "required": [
+     "daemon",
+     "zenoh",
+     "duplicateInstance",
+     "maintenance",
+     "storageHealth",
+     "orphanPersistence",
+     "forwarding",
+     "tailnet",
+     "workflowWorkerCleanup",
+     "connectors",
+     "restore",
+     "executionRuntimes",
+     "orphanProcesses",
+     "adapters",
+     "agents",
+     "interactiveSessions",
+     "pendingMessages",
+     "historicalInboxRecipients",
+     "outboxCount",
+     "custodyCount",
+     "meshNodes",
+     "mailboxes"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
+  },
+  {
+   "audience": [
     "local-operator",
     "bound-agent"
    ],

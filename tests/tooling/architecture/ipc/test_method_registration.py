@@ -297,11 +297,11 @@ class MethodRegistrationTests(unittest.TestCase):
         from mobe.kernel import DaemonRequestError, ipc_errors
 
         handle, app = self.compiled_handle()
-        app._ipc_ps = lambda _params: "legacy-ps"
+        app._ipc_worker_channel_request = lambda _params: "legacy-worker-relay"
         with self.assertRaises(DaemonRequestError) as retired:
             handle(app, "work.unregistered", {})
         self.assertEqual(retired.exception.code, ipc_errors.METHOD_NOT_FOUND)
-        self.assertEqual(handle(app, "ps", {}), "legacy-ps")
+        self.assertEqual(handle(app, "worker.channel.request", {}), "legacy-worker-relay")
         with self.assertRaises(DaemonRequestError) as unlisted:
             handle(app, "agent.unregistered", {})
         self.assertEqual(unlisted.exception.code, ipc_errors.METHOD_NOT_FOUND)
