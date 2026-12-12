@@ -49,7 +49,7 @@ E2E-034 已在 staging 上执行（2026-12-11）：工作流 `Staging Org Networ
 
 | 编号 | 状态（2026-12-11） | 说明 |
 | --- | --- | --- |
-| KP-372 | 已修复 | 实现已在 dev（#631），关闭条件见设计第 5 节。第 1–4 条已由 Go membershiptest 与 daemon 焦点测试覆盖；staging 运行 `48870691560`（dev `d7bfdfb4c5`）的 N1b、N2 均为 PASS。分支 `backup/org-d3-kp260` 的去留由 owner 决定，不移植其中的代码 |
+| KP-372 | 已修复 | 实现已在 dev（#631），关闭条件见设计第 5 节。第 1–4 条已由 Go membershiptest 与 daemon 焦点测试覆盖；staging 运行 `48870691560`（dev `d7bfdfb4c5`）的 N1b、N2 均为 PASS。分支 `backup/org-d3-kp260` 已于 2026-12-12 删除；KP-372 由 #631 与 E2E-034 关闭，其中的代码未移植 |
 | KP-373 | 不修，按设计接受 | 退组时没有任何对端在线，leave 记录发不出，authority 端设备仍为 `active`。规避：authority 执行 `org.remove` |
 | KP-374 | 不修，按设计接受 | 本人退组的撤销遇 revision 冲突后，离开者在下一轮 sweep 之前新登记的设备保持 `active`。规避：owner 对该成员执行 `org.remove` |
 | KP-365 | 未修 | 现有成员的第二台设备加入组织时收到 `MEMBER_CONFLICT`。由个人 Tailnet 的 P6 关闭，关闭条件见设计 8.7 |

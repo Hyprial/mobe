@@ -3502,19 +3502,19 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象：按 `contract/org-network/README.md`，`org.leave` 不改 Tailnet（预览带 `tailnetUnchanged: true`），只丢弃本机目录与 ACL 副本并记入 `leftOrgs`。本机退出最后一个引用某 Tailnet 的组织，再重启 daemon 后：Go sidecar 的 roster 仍在，`memberReady=true`，此前已登记的对端仍获准入。authority 侧该设备仍为 `active`，目录 `rw`、ACL `ro` 席位保留。
 - 影响：设备已退出组织，传输层准入却没有收回；在远端撤销之前，它仍接受原组织对端的 Tailcat 连接。
 - 规避：由该 Tailnet 的 authority 远端撤销此设备。撤销后准入被拒，设备记为 `tombstone`。
-- 依据：隔离 home 中的实测，顺序为：加入根组织及其子组织，先退根组织，此时重启仍正确保留子组织的准入；再退出最后一个本机子组织并重启，出现上述现象。另有一版本机清退实现（持久清退意图、启动时消费、权威指纹与代次栅栏），在同一入口复跑时得到 `rosterPresent=false`、`memberReady=false`、`registeredPeerAdmitted=false`。它与 2026-12-06 退组裁定（本机立即完成、单次 best-effort 通知、无重试或队列）冲突，重加路径也早于 2026-12-09 的 `org.request` 裁定，因此不重做；提交保留在分支 `backup/org-d3-kp260`。dev 上没有依赖它的调用方。
-- 决定：不修，状态待 owner 定：是否收回这一安全面，由 owner 决定。`backup/org-d3-kp260` 保留到 owner 决定之后。
+- 依据：隔离 home 中的实测，顺序为：加入根组织及其子组织，先退根组织，此时重启仍正确保留子组织的准入；再退出最后一个本机子组织并重启，出现上述现象。另有一版本机清退实现（持久清退意图、启动时消费、权威指纹与代次栅栏），在同一入口复跑时得到 `rosterPresent=false`、`memberReady=false`、`registeredPeerAdmitted=false`。它与 2026-12-06 退组裁定（本机立即完成、单次 best-effort 通知、无重试或队列）冲突，重加路径也早于 2026-12-09 的 `org.request` 裁定，因此不重做；提交原保留在分支 `backup/org-d3-kp260`（该分支已于 2026-12-12 删除）。dev 上没有依赖它的调用方。
+- 决定：不修，状态待 owner 定：是否收回这一安全面，由 owner 决定。`backup/org-d3-kp260` 已于 2026-12-12 删除；KP-372 由 #631 与 E2E-034 关闭。
 - 更新（2026-12-11，修复中，#631）：owner 同日裁定退出顺序为 orgfs → zenoh → tailnet，网络准入以 OrgFS 文档为准，不新增持久队列、重试或防御代码。按 `docs/design/org-network-membership-2026-12-11.md` 实现，不移植 `backup/org-d3-kp260` 的代码：
   - 本机：`org.leave` 确认后写 OrgFS leave 记录并 publish 一次，丢弃本机副本，以去掉该 Tailnet 候选的连接集合重建 Zenoh 会话，再发 `tailnet-forget` 的 `left: true` 忘记本机 Tailnet。之后本机 roster 不存在，`memberReady=false`，原已登记的对端不再获准入。子组织、或该 Tailnet 仍被本机其他组织使用时网络不变（`tailnetUnchanged: true`）。
   - authority：sweep 读到根组织已准入的 leave 记录后，以 `reason='self-leave'` 直接完成移除并撤销该设备；authority 离线时记录留在当时在线的其他成员的 OrgFS 副本中，authority 上线并同步到它之后的 sweep 补做。
   - 依据：Go `sidecar/mobe-tailcat/internal/membership/runtime_test.go` 的 `TestTailnetForgetLeft*`；daemon `tests/daemon/org/network/lifecycle/departure/test_leave_orchestration.py`、`tests/daemon/forwarding/redial/test_detach_zenoh.py`、`tests/daemon/org/network/records/test_leave_request_sweep.py`，先失败后通过。
   - 未测：真实环境双设备验收 N1/N2（退组后对端不可达、authority 端 revoked、authority 离线且另有成员在线时的补做）在 staging 执行，UNKNOWN，结果出来前本条不改为已修。关闭条件见该设计第 5 节。
-  - 不属于本条关闭范围的两种残余情形另登为 KP-373、KP-374。`backup/org-d3-kp260` 仍保留到 owner 决定之后。
+  - 不属于本条关闭范围的两种残余情形另登为 KP-373、KP-374。`backup/org-d3-kp260` 已于 2026-12-12 删除；KP-372 由 #631 与 E2E-034 关闭。
 - 更新（2026-12-11，已修复）：staging 验收 E2E-034 在 dev `d7bfdfb4c5` 上执行，工作流 `Staging Org Network E2E` 的运行 `48870691560` 结论为 success。上一条更新里"未测"的部分由这次执行给出结果，设计第 5 节的关闭条件满足，本条改为已修复：
   - N1b `PASS`（`elapsed=113.02s bidirectional=ok`）：两个账号的设备加入前互不可达，加入后双向可达。
   - N2 `PASS`（`elapsed=136.96s offline-leg=ok online-leg=ok`）。authority 离线、另有成员在线时退组：退出者重启后 `rosterPresent=false`、`memberReady=false`、`registeredPeerAdmitted=false`，authority 上线后在 sweep 窗口内把该设备从 `active` 改为 `revoked` 并删除 leave 记录。authority 在线时退组：已建立的连接关闭，双向探测失败，退出者重启后同样三项为 false，authority 在 sweep 窗口内撤销该设备。
   - N1a `FAIL(KP-365)`（`code=MEMBER_CONFLICT`，`exit-code=unaffected revisit=P6`）：KP-365 的已知结果，不属于本条，随 P6 复查。
-  - KP-373、KP-374 保持原状。分支 `backup/org-d3-kp260` 的去留仍由 owner 决定。
+  - KP-373、KP-374 保持原状。分支 `backup/org-d3-kp260` 已于 2026-12-12 删除；KP-372 由 #631 与 E2E-034 关闭。
 - 负责人：org-cell 维护线（2026-12-11）。
 
 ## KP-373 退组时没有在线对端，leave 记录发不出，远端设备仍为 active
