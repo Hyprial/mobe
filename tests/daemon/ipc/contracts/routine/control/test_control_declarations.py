@@ -38,7 +38,7 @@ def test_exact_b4_registry_router_family_and_ledger_accounting() -> None:
     assert expected <= set(METHOD_REGISTRY.names)
     assert expected <= MIGRATED_METHODS
     assert expected.isdisjoint(ROUTER_ONLY_METHODS)
-    assert len(ROUTER_ONLY_METHODS) == 2
+    assert len(ROUTER_ONLY_METHODS) == 1
     assert MIGRATED_FAMILIES == {
         "autoupdate",
         "daemon",
