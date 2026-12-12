@@ -41,7 +41,8 @@ Allen 于 2026-11-08 确认改为 dev-first：所有完成的修改先经 PR 进
 5. 运行 `gh workflow run release-tag.yml --ref dev -f tag="$TAG" -f sha="$SHA" -f staged_run_id="$WHEEL_RUN_ID" -f staged_run_attempt="$WHEEL_RUN_ATTEMPT" -f staged_manifest_sha256="$WHEEL_MANIFEST_SHA256" -f dry_run=false`。写 tag 前检查指定 run 属于 dev 上成功的 stable wheel 演练、源码与 attempt 匹配，以及固定 artifact 未过期且清单和五个 wheel 的字节吻合。通过后用 release App 在一个带 lease 的 Git push 中创建版本 tag、推进 stable 并为 nightly 保底。已领先的 nightly 保留。版本 Release 提供发布说明，五个 wheel 与清单位于 stable Release。
 6. 从正式入口的摘要记录验证过的绑定和显式派发的 wheel publish run ID。发布任务按同一 artifact ID 下载，在 R2 写入和 GitHub 附件写入前各自复核清单摘要与五个 wheel 的内容。等待该 run 成功，再开始 PyPI 演练。
 7. 运行 `gh workflow run pypi-publish.yml --ref dev -f target=release -f tag="$TAG" -f dry_run=true`。它从 stable Release 下载产物、对照 R2，并在五个宿主隔离安装。通过后以 `dry_run=false` 派发，负责人在 `pypi` environment 审批。上传步骤会核对该环境已配置 Required reviewers，且本次 run 的批准记录指向同一个环境 ID。两项都通过后使用 OIDC 上传这五个 wheel。批准后继续跟踪公网摘要和安装两个 job。
-8. 任一服务部分写入时记录 FAIL 和已成功的对象。清单提升作业失败后停止自动续跑。人工确认版本 tag、stable 和发生失败的目标轨道仍指向原候选（以适用的 ref 为准），核对待提升清单引用的对象齐全且逐个摘要相符，并确认原绑定产物仍可取得，再批准续跑。tag 创建后，在原 run 上使用 **Re-run failed jobs**（`gh run rerun <RUN_ID> --failed`），保留原候选和产物绑定。禁止重跑整个流程、重建 wheel 或删除重建版本 tag。PyPI 已发布文件不能替换，修订字节需要新版本。
+8. 先运行 `gh workflow run release-desktop.yml --ref dev -f tag="$TAG" -f dry_run=true`，核对版本 tag 与 stable 指向同一 dev 提交、正式版本 Release 已存在、同版本五个 stable wheel 的字节与五项清单逐一吻合，且公网清单与 Release 清单完全相同。正式附加另经批准后以 `dry_run=false` 派发；它固定 dispatch `package-clients.yml` 的 stable/formal/macos 组合，等待 `release-signing` 审批与签名、公证、冒烟完成，核对预发布 Release 中的签名清单和四个字节对象与该 run/attempt 的未过期 bundle artifact 逐字节相同，再把 DMG、`SHA256SUMS`、`clients-manifest.json`、`manifest-macos-arm64.json` 附到 `v<VERSION>`。已有同名资产只在字节完全相同时跳过，不覆盖。已有成功 packaging run 的恢复或续跑显式传 `-f clients_run_id=<RUN_ID>`，避免再次消耗公证提交；其 bundle artifact 必须仍在保留期内，过期则拒绝附加并重新请示后续动作。
+9. 任一服务部分写入时记录 FAIL 和已成功的对象。清单提升作业失败后停止自动续跑。人工确认版本 tag、stable 和发生失败的目标轨道仍指向原候选（以适用的 ref 为准），核对待提升清单引用的对象齐全且逐个摘要相符，并确认原绑定产物仍可取得，再批准续跑。tag 创建后，在原 run 上使用 **Re-run failed jobs**（`gh run rerun <RUN_ID> --failed`），保留原候选和产物绑定。禁止重跑整个流程、重建 wheel 或删除重建版本 tag。PyPI 已发布文件不能替换，修订字节需要新版本。
 
 `internal` 由 `internal-track.yml` 经 `scripts/ci/internal_track.py` 在 dev push gate 全绿后自动快进，只前进不回拨；internal 的 wheel 由 `internal-publish.yml` 每日一次（UTC 15:50）派发 wheel-release 发布，取当时的 internal SHA，已发布则不派发；`nightly` 由 `release-nightly-promote.yml` 推进：维护者在 dev 上手动 dispatch 并给出候选完整 SHA，四项证据——候选上成功的 nightly-full（schedule 或 dispatch）、最近完成的 dev push gate 为绿且候选是其 head 的祖先、同一 SHA 上成功的 E2E-004 与 macOS isolated E2E——全部 PASS 才移动 tag；`dry_run` 默认 true，只核实 dev 历史并读证据。证据不全时报 NOT-READY，nightly 停在原地（历史与方案见 [KP-256](../reference/known-problems.md#kp-256-track-推进缺自动化internal-与-nightly-只能手工推进)）。手动构建这两个轨道使用 `+g<sha7>`，发布时使用各自 stage 摘要中的 run、attempt 和清单摘要。首发的 nightly 保底只说明 Git 指针状态。
 
@@ -81,6 +82,7 @@ PyPI 索引安装时，如未自动执行 Lark 用户授权检查，手动运行
 - Actions token 推 tag 不触发下一条 workflow，因此显式 dispatch 及启动回读必须保留。
   HTTP 204 不代表任务启动，任务启动不代表完成。
 - stable 使用无本地版本段的五个 `cp312-abi3` wheel；GitHub Release、R2 与 PyPI 逐文件计算的 SHA-256 必须相同。wheel 内 `release.json` 中的 `sourceCommit` 与不可变版本 tag 指向同一提交，`sourceRemote` 为公开仓库。
+- 正式 macOS DMG 只在同版本 stable wheel 字节与五项清单及公网清单吻合后，经 `release-desktop.yml` 核对其 formal packaging run/attempt 的未过期 bundle artifact 与预发布四对象逐字节相同，并核对 Developer ID/Team ID、公证与 staple 记录后附到 `v<VERSION>`。版本 Release 上的同名资产只可跳过相同字节，绝不覆盖不同字节。
 - 临时轨道的 `+g<sha7>` 标识来源。提交的新旧使用 Git 祖先关系判断。
 
 ## 4. 0.5.5.4 发布前的边界
@@ -103,7 +105,8 @@ UUID P4 寻址和 PAC schema 迁移为单向升级。`daemon upgrade`/自动升�
 1. 执行 `uv run --no-project --python 3.12 python scripts/ci/check-release-tracks.py <VERSION>`，核对 stable 等于版本 tag，nightly 等于它或领先。
 2. 记录 GitHub 与 R2 两份相同的 SHA256SUMS，并确认文件的 SHA-256 等于候选演练绑定中的摘要。用 PyPI 版本 JSON 获取文件下载地址，匿名下载三处共 15 份文件，逐文件名计算并比对五个摘要。把候选与 stage 绑定、各 workflow SHA、run ID/attempt、五行清单及验证结果写入本页发布记录。
 3. 分别记录五台原生宿主的 R2 和 PyPI 公网安装结果，核对 `mobe version --json` 的 `packageVersion`。R2 入口应写安装回执。PyPI 入口的 `mobe daemon upgrade` 应提示 `uv tool upgrade mobe`。已精确锁定的工具按上节显式改约束。
-4. 验收结束后再次核对指针。候选变化或公网文件缺失时重新采样，如实记 FAIL/BLOCKED。
+4. 记录 `release-desktop.yml` 的 admit 与 publish run、formal `package-clients.yml` run/attempt、bundle artifact ID、`release-signing` 审批和预发布 Release；逐项核对版本 Release 上 DMG、两个清单与 `SHA256SUMS` 的名字、大小和摘要。另在真机记录 DMG 的 Gatekeeper、staple、安装与首次启动验收；编排成功不代替这些真机结果。
+5. 验收结束后再次核对指针。候选变化或公网文件缺失时重新采样，如实记 FAIL/BLOCKED。
 
 ## 0.5.5.5 发布记录
 

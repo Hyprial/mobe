@@ -272,6 +272,22 @@ quarantine attribute and shows no prompt.
 
 ### Developer ID signing
 
+Current CI path (S4a/S5, 2026-12-12): `.github/workflows/package-clients.yml` is the only packaging and signing entry. Its `workflow_dispatch`-only `signing=formal`, `platforms=macos` path selects the dedicated `desktop-macos-signed` job on `[macos-signing]`; the job is guarded by protected `dev` and the owner-approved `release-signing` environment. The signing account and its dedicated keychain are separate from pull-request CI. Repository policy tests prevent accidental expansion of that surface; they do not replace the external runner and approval controls.
+
+The job has three packaging invocations:
+
+1. `--build-only` builds and verifies the unsigned staged app while the signing keychain remains locked.
+2. `--from-staged` with the explicit Developer ID switch signs, notarizes, and staples that staged app. Only this phase has the dedicated keychain unlocked and added to the user search list; an `if: always()` step locks it and restores the original list.
+3. `--smoke-signed` re-verifies the signed result, runs both launch smokes, and collects the release bundle with the keychain locked again.
+
+The formal manifest records the Developer ID method, expected Team ID, accepted app and DMG notary submissions, staple status, and `distributable: yes`. The combined prerelease contains exactly the signed DMG, `manifest-macos-arm64.json`, `clients-manifest.json`, and `SHA256SUMS`; raw signing evidence remains in Actions artifacts rather than becoming Release assets.
+
+`.github/workflows/release-desktop.yml` connects that output to a formal version Release. It does not package, sign, unlock a keychain, or hold signing credentials. After the same-version stable wheels are publicly visible and hashed against their five-entry checksum manifest, it verifies the successful formal run and requires its unexpired run-attempt bundle artifact to equal all four prerelease objects byte-for-byte. This binding prevents a later same-commit run that clobbers the prerelease from supplying bytes for the earlier run. The workflow then attaches the verified bytes to `v<VERSION>` without overwriting a different same-name asset. `clients_run_id` resumes an existing run without spending another notary submission, provided its bundle artifact remains within the retention period.
+
+The workflow and orchestration are implemented, but a real signing-runner run, owner approval, Apple notarization, and formal attachment are not thereby claimed as tested. Those remain separate acceptance runs. The historical notes below document the manual scripts and low-level signing behavior; their Forgejo, login-keychain, and manual-release control points are not the current CI release path.
+
+#### Historical manual signing details
+
 History: deferred on 2026-11-17 (owner direction on PR #2899: no workflow
 signs). Reversed on 2026-11-19 (KP-100): the machine owner chose to sign on
 the packaging Mac, which is also the `release-macos-arm64` runner, through a
@@ -414,6 +430,10 @@ smoke_sigterm smoke_kill9 collect`.
 
 ### Installing the signing identity
 
+Current CI bootstrap is an owner operation, not a workflow step. The owner provisions the Developer ID Application identity and notarytool profile into the dedicated keychain of the dedicated signing account, installs the Xcode Command Line Tools and rustup prerequisites, and keeps a graphical login session available for the two signed launch smokes. No packaging or release workflow invokes the import/setup scripts. The orchestration workflow never reads this keychain or its credentials.
+
+The helper commands below are owner-only manual bootstrap documentation. Their references to a login keychain and an SSH session describe manual or historical setup; they are not instructions to substitute that keychain for the dedicated CI keychain. Real first-run readiness is established only by the separately approved signing acceptance run.
+
 The machine owner installs the Developer ID Application identity and a
 notarytool profile on the packaging Mac by hand, over SSH, without Xcode
 (Command Line Tools are enough). It only prepares the identity; nothing is
@@ -493,10 +513,18 @@ bash scripts/build/setup-macos-signing-identity.sh check --profile <PROFILE>
 Owner decision 2026-12-09 brings candidate (ad-hoc) packaging back into CI via
 `.github/workflows/package-clients.yml` (replacing the 2026-11-20 ban on CI
 packaging; the former `shell-macos-candidate.yml` and `shell-macos-signed.yml`
-stay deleted). Developer ID signing and notarization remain manual on the
-packaging Mac until S4 (KP-100); an operator runs
-`scripts/build/package-macos-shell.sh` with the commands below (`--help` lists
-every option).
+stay deleted). Since S4a, formal Developer ID signing and notarization also use
+that workflow's dedicated, approval-gated `desktop-macos-signed` job. S5 adds
+`release-desktop.yml` for verified attachment of the resulting signed bundle to
+the formal version Release.
+
+The commands below remain a manual diagnostic and recovery path for an operator
+who already owns the signing environment. They are not the formal publication
+path: `release-desktop.yml` accepts only the verified prerelease output of its
+exact successful `package-clients.yml` run, not a local DMG. A manual signed
+build must not be uploaded to `v<VERSION>` as a substitute for that evidence.
+The formal CI path still requires its own real runner and owner-approved
+acceptance run before it can be called measured.
 
 Prerequisites (both forms):
 
