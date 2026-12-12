@@ -295,10 +295,14 @@ export function useRecapController(input: RecapInput): Snapshot & { readonly act
     void session.readRecaps();
     void session.readStatus();
   }, [session, messages]);
+  const declined = session && conversationId?.startsWith('g.') && messages && (!ports?.request || !ports.status);
   return {
     ...snapshot,
+    summarize: declined ? { enabled: true, pending: false, unknown: false, notice: null } : snapshot.summarize,
     actions: session ? {
-      onSummarize: ports?.request ? () => { void session.summarize(false, report); } : undefined,
+      onSummarize: declined ? () => report('总结新消息', {})
+        : ports?.request ? () => { void session.summarize(false, report); } : undefined,
+      onDeclined: subject => report(subject, {}),
       onConfirmSummarize: ports?.request ? () => { void session.summarize(true, report); } : undefined,
       onAddTag: ports?.addTags ? (id, tag) => session.addTag(id, tag, report) : undefined,
       onShare: ports?.publish ? (id, org) => session.share(id, org, false, input) : undefined,

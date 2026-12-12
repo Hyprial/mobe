@@ -61,6 +61,7 @@ export interface FeedClipboard {
 }
 
 export interface FeedControllerInput {
+  readonly draftOwner?: string | null;
   readonly feed: FeedApi | undefined;
   readonly avatar?: AvatarPorts;
   readonly reply?: FeedReplyPort;
@@ -416,6 +417,7 @@ export function useFeedController(input: FeedControllerInput): { readonly model:
   const reply = useFeedReply({
     feed,
     post: input.reply,
+    draftScope: input.draftOwner ? JSON.stringify([input.draftOwner, viewedOrg]) : undefined,
     toast,
     notifyUnavailable,
     onSent: (postId) => { void reread(postId); },

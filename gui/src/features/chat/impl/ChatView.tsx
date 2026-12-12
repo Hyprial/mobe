@@ -28,13 +28,11 @@ const MEMBERSHIP_COPY = {
 function SubjectPill({ model, onOpenPanel }: { readonly model: ChatViewModel; readonly onOpenPanel?: () => void }) {
   const subject = model.subject;
   if (!subject) return null;
-  const body = <>
-    <Avatar subject={subject.avatar} size={24} decorative />
-    <span className="chat-view__subject-name">{subject.title}</span>
-  </>;
+  const avatar = <Avatar subject={subject.avatar} size={28} decorative />;
+  const name = <span className="chat-view__subject-name">{subject.title}</span>;
   return onOpenPanel && subject.panel
-    ? <Button variant="ghost" className="chat-view__subject" aria-label="打开对象面板" onClick={onOpenPanel}>{body}</Button>
-    : <div className="chat-view__subject">{body}</div>;
+    ? <Button variant="ghost" className="chat-view__subject" aria-label="打开对象面板" leadingIcon={avatar} onClick={onOpenPanel}>{name}</Button>
+    : <div className="chat-view__subject">{avatar}{name}</div>;
 }
 
 function Outgoing({ model, actions, onAbandon }: ChatViewProps & { readonly onAbandon: () => void }) {
@@ -74,6 +72,7 @@ function Body({ model, actions }: { readonly model: ChatViewModel; readonly acti
       if (model.suggestions.length && model.subject) {
         return (
           <div className="chat-starters">
+            <Avatar subject={model.subject.avatar} size={72} decorative />
             <EmptyState title={`今天想和 ${model.subject.title} 做点什么？`} />
             <div aria-label="建议" className="chat-starters__options">
               {model.suggestions.map(text => <Chip key={text} label={text} onClick={() => actions.onDraftChange(text)} />)}
@@ -87,6 +86,8 @@ function Body({ model, actions }: { readonly model: ChatViewModel; readonly acti
         <MessageList
           key={model.subject?.id ?? 'none'}
           items={model.items}
+          assistantOwner={model.subject?.kind === 'direct' ? actions.assistantOwner : undefined}
+          onCreateAssistant={actions.onCreateAssistant}
           canLoadOlder={model.history.canLoadOlder}
           loadingOlder={model.history.loadingOlder}
           historyNotice={model.history.notice}
