@@ -14,10 +14,15 @@
  * - Delete: the shared `DeleteAgentDialog`; after a deletion the panel closes, toasts 「已删除 <名>」 and calls the
  *   composition's `onDeleted` (which leaves the agent's edit page when it is open).
  * - The library's first page loads with the panel when the port exists; its failure stays inside the 资料库 tab.
+ * Decision record (DEV-UI-05, 2026-12-12):
+ * - When `ports.library` carries a catalog refusal (or rejects with a pre-dispatch refusal), zero declined calls are
+ *   issued, the 资料库 tab stays visible, activating it notifies via `notifyUnavailable` (or `unavailableNotice`),
+ *   and the panel never synthesizes an empty library list.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { methodRefusal } from '../../../../client';
 import type { MobeLook } from '../../../../components/avatar';
-import { unavailableNotice, type NotifyInput } from '../../../../components/notifications';
+import { unavailableNotice, type NotifyInput, type UnavailableDetail } from '../../../../components/notifications';
 import type {
   AgentCellGetResult,
   AgentDestroyPreviewResult,
@@ -55,6 +60,7 @@ export interface AgentPanelPorts {
 export interface AgentPanelShell {
   readonly toast: (message: string) => void;
   readonly notify: (input: NotifyInput) => void;
+  readonly notifyUnavailable?: (subject: string, detail?: UnavailableDetail) => void;
   readonly close: () => void;
 }
 
@@ -93,12 +99,18 @@ function matches(row: AgentDirectoryRow, agentId: string): boolean {
   return row.agentId === agentId || row.actor === agentId;
 }
 
+function initialLibraryState(port: LibraryPort | undefined): LibraryState | null {
+  if (!port) return null;
+  if (port.refusal) return { status: 'refused', items: [], message: null, refusal: port.refusal };
+  return { status: 'loading', items: [], message: null };
+}
+
 export function useAgentPanelController(input: AgentPanelControllerInput): AgentPanelController {
   const { agentId, ports, shell } = input;
   const now = input.now ?? Date.now;
   const [loaded, setLoaded] = useState<Loaded>(ports?.list ? LOADING : { ...LOADING, status: 'unavailable' });
   const [tab, setTab] = useState<AgentPanelTab>('settings');
-  const [library, setLibrary] = useState<LibraryState | null>(ports?.library ? { status: 'loading', items: [], message: null } : null);
+  const [library, setLibrary] = useState<LibraryState | null>(() => initialLibraryState(ports?.library));
   const [toggling, setToggling] = useState<boolean | null>(null);
   const [rename, setRename] = useState<{ value: string; busy: boolean } | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -108,6 +120,14 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   const renamePending = useRef(false);
   const shellRef = useRef(shell);
   shellRef.current = shell;
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+
+  const reportUnavailable = useCallback((subject: string, detail?: UnavailableDetail) => {
+    const current = shellRef.current;
+    if (current.notifyUnavailable) current.notifyUnavailable(subject, detail);
+    else current.notify(unavailableNotice(subject, detail));
+  }, []);
 
   const read = useCallback(async (): Promise<Loaded> => {
     if (!ports?.list) return { ...LOADING, status: 'unavailable' };
@@ -147,18 +167,36 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
 
   useEffect(() => {
     const port = ports?.library;
-    if (!port) return undefined;
+    if (!port) {
+      setLibrary(null);
+      setTab((current) => (current === 'library' ? 'settings' : current));
+      return undefined;
+    }
+    if (port.refusal) {
+      setLibrary({ status: 'refused', items: [], message: null, refusal: port.refusal });
+      setTab((current) => (current === 'library' ? 'settings' : current));
+      return undefined;
+    }
+    setLibrary({ status: 'loading', items: [], message: null });
     let active = true;
     void port(agentId).then(
       (page) => { if (active) setLibrary({ status: 'ready', items: page.items, message: null }); },
       (error) => {
-        if (active) {
-          setLibrary({ status: 'error', items: [], message: methodFailureMessage(LIBRARY_DECLARED_ERROR_TEXT, toAgentRequestError(error)).text });
+        if (!active) return;
+        const refusal = methodRefusal(error);
+        if (refusal) {
+          setLibrary({ status: 'refused', items: [], message: null, refusal });
+          if (tabRef.current === 'library') {
+            setTab('settings');
+            reportUnavailable('资料库', refusal);
+          }
+          return;
         }
+        setLibrary({ status: 'error', items: [], message: methodFailureMessage(LIBRARY_DECLARED_ERROR_TEXT, toAgentRequestError(error)).text });
       },
     );
     return () => { active = false; };
-  }, [ports, agentId]);
+  }, [ports, agentId, reportUnavailable]);
 
   useEffect(() => {
     if (loaded.status !== 'gone') return;
@@ -252,9 +290,17 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     onCancel: () => setDeleting(false),
   } : null;
 
+  const selectTab = useCallback((next: AgentPanelTab) => {
+    if (next === 'library' && library?.status === 'refused') {
+      reportUnavailable('资料库', library.refusal ?? { source: 'agent.library.list' });
+      return;
+    }
+    setTab(next);
+  }, [library, reportUnavailable]);
+
   const ready = loaded.status === 'ready';
   const actions: AgentPanelActions = {
-    onTab: setTab,
+    onTab: selectTab,
     ...(input.onEdit ? { onEdit: input.onEdit } : {}),
     ...(runtime && ready ? { onToggle: (on: boolean) => { if (toggling === null) void toggle(on); } } : {}),
     ...(input.onOpenMembers && loaded.cell ? { onOpenMembers: input.onOpenMembers } : {}),

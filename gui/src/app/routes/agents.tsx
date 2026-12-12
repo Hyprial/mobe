@@ -35,6 +35,11 @@
  * - `agent-create` opens: it is available when connected and the catalog serves `agent.create`, so the shell's ＋ menu
  *   lists 创建 Agent. The later steps (`agent.cell.get` / `agent.cell.update`, start, avatar) follow their own ports
  *   inside the page; a failed second step lands on the edit page per decision #9.
+ * Decision record (DEV-UI-05, 2026-12-12):
+ * - `avatar` route is available for an authenticated principal with connected ports even when `avatar.*` methods are
+ *   declined, so the shared avatar editor opens for local shape/colour preview and reports missing upload/save via
+ *   `useNotifyUnavailable` without fake save; unauthenticated principals and absent ports stay hidden.
+ * - `AgentPanel` and `AvatarPage` wire `useNotifyUnavailable()` into their controllers.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNotifyUnavailable } from '../../components/notifications';
@@ -175,9 +180,13 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
 function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: string }) {
   const ref = useRef(ctx.shell);
   ref.current = ctx.shell;
+  const notifyUnavailable = useNotifyUnavailable();
+  const notifyUnavailableRef = useRef(notifyUnavailable);
+  notifyUnavailableRef.current = notifyUnavailable;
   const shell = useMemo<AgentPanelShell>(() => ({
     toast: (message) => ref.current.toast(message),
     notify: (input) => ref.current.notify(input),
+    notifyUnavailable: (subject, detail) => notifyUnavailableRef.current(subject, detail),
     close: () => ref.current.openPanel(null),
   }), []);
   const avatar = useAvatar(ctx.ports?.avatar, avatarKey({ kind: 'agent', agentId }));
