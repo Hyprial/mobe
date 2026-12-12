@@ -41,7 +41,6 @@ import http.client
 import json
 import math
 import re
-import ssl
 import threading
 import time
 from typing import Any
@@ -213,15 +212,11 @@ def _build_jwks_requester(
         raise TypeError("transport must be an HttpTransport")
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
         raise ValueError("timeout must be a positive number")
-    handlers: list[urllib.request.BaseHandler] = [_RefuseRedirect()]
-    if transport.proxy:
-        handlers.append(
-            urllib.request.ProxyHandler({"http": transport.proxy, "https": transport.proxy})
-        )
-    if transport.ca_bundle:
-        context = ssl.create_default_context(cafile=transport.ca_bundle)
-        handlers.append(urllib.request.HTTPSHandler(context=context))
-    opener = urllib.request.build_opener(*handlers)
+    static_opener = (
+        None
+        if transport.proxy_handler_factory is not None
+        else transport.build_opener(_RefuseRedirect())
+    )
     socket_timeout = float(timeout)
 
     def request_json(url: str) -> Any:
@@ -234,6 +229,11 @@ def _build_jwks_requester(
             method="GET",
         )
         try:
+            opener = (
+                static_opener
+                if static_opener is not None
+                else transport.build_opener(_RefuseRedirect())
+            )
             with opener.open(req, timeout=socket_timeout) as response:
                 if int(response.status) != 200:
                     raise JwksUnavailable("issuer-http-error")

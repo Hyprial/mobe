@@ -94,3 +94,47 @@ def test_modified_by_survives_reopen(orgfs_impl, tmp_path) -> None:
 
 def _assert_modified_by(fs, space_id: str, node_id: str, expected: str) -> None:
     assert fs.stat(space_id, f"id:{node_id}").modified_by == expected
+
+
+def test_write_text_freezes_defaults_and_reopen_only_loads_content(orgfs_impl, tmp_path, monkeypatch):
+    from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _WriteText
+    from mobe.core.edge.adapters.storage.replicated_spaces.document.space_state import FacadeSpaceState
+
+    built = []
+    executed = []
+    make = FacadeSpaceState._make_space_operation
+    execute = FacadeSpaceState._execute_space_operation
+
+    def capture_make(self, method, args, kwargs):
+        command = make(self, method, args, kwargs)
+        if isinstance(command, _WriteText):
+            built.append(("blocks" in kwargs, command.blocks))
+        return command
+
+    def capture_execute(self, operation):
+        if isinstance(operation, _WriteText):
+            executed.append(operation.blocks)
+        return execute(self, operation)
+
+    monkeypatch.setattr(FacadeSpaceState, "_make_space_operation", capture_make)
+    monkeypatch.setattr(FacadeSpaceState, "_execute_space_operation", capture_execute)
+    node = orgfs_impl.make_runtime(tmp_path / "node", "node-a", "user:owner")
+    space = node.facade.create_space("team").space_id
+    node.facade.write_text(space, "plain", "old call")
+    node.facade.write_text(space, "blocks", '{"b":"one"}', blocks=True)
+    assert built == [(False, False), (True, True)]
+    assert executed == [False, True]
+
+    built.clear()
+    executed.clear()
+    reopened = node.reopen()
+    content, version = reopened.read_text(space, "plain")
+    assert content == "old call"
+    assert reopened.read_text(space, "blocks")[0] == '{"b":"one"}'
+    assert not built and not executed
+
+    reopened.write_text(space, "plain", "new call", expect_version=version)
+    assert built == [(False, False)]
+    assert executed == [False]
+    assert node.reopen().read_text(space, "plain")[0] == "new call"
+    assert executed == [False]
