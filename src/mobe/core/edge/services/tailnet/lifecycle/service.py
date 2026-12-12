@@ -54,6 +54,60 @@ from .projection import (
 )
 
 
+_FIELDS = {
+    "tailnetId",
+    "spaceId",
+    "inviteId",
+    "generation",
+    "state",
+    "owner",
+    "deviceId",
+    "peer",
+    "masterPublic",
+    "serverPublic",
+}
+
+
+def _page(raw: dict, tailnet_id: str, after: str) -> tuple[list[dict], str]:
+    decisions, cursor = raw.get("decisions"), raw.get("next")
+    if (
+        set(raw) != {"decisions", "next"}
+        or not isinstance(decisions, list)
+        or len(decisions) > 64
+    ):
+        raise ValueError("invalid decision page")
+    for row in decisions:
+        if (
+            not isinstance(row, dict)
+            or set(row) not in (_FIELDS, _FIELDS | {"boundSubject"})
+            or any(not isinstance(value, str) for value in row.values())
+            or row["tailnetId"] != tailnet_id
+            or not row["spaceId"]
+            or not row["generation"]
+            or row["inviteId"] <= after
+            or row["state"] not in ("issued", "redeemed", "withdrawn")
+            or (
+                "boundSubject" in row
+                and (not row["boundSubject"] or row["boundSubject"].startswith("user:"))
+            )
+        ):
+            raise ValueError("invalid decision")
+        identity = [
+            row[key]
+            for key in ("owner", "deviceId", "peer", "masterPublic", "serverPublic")
+        ]
+        if (
+            any(identity) != all(identity)
+            or (row["state"] == "issued" and any(identity))
+            or (row["state"] == "redeemed" and not all(identity))
+        ):
+            raise ValueError("invalid decision consumer")
+        after = row["inviteId"]
+    if cursor != "" and (not decisions or cursor != after):
+        raise ValueError("invalid decision cursor")
+    return decisions, cursor
+
+
 class TailnetService:
     """Per-home tailnet service backing bind, status/projections, create, invite, and join."""
 
