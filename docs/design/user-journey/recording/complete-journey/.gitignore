@@ -1,0 +1,8 @@
+out/
+raw/
+node_modules/
+capture/*/capture/
+capture/*/trial*/
+capture/*/*.html
+capture/*/*.json
+capture/*/*.mp4

@@ -1,0 +1,7 @@
+{
+  "name": "mobe-complete-journey",
+  "private": true,
+  "scripts": {
+    "render": "npm --prefix ../withdraw-post run render -- ../complete-journey CompleteJourney complete-journey.webm complete-journey.mp4 ../complete-journey/remotion.ts"
+  }
+}

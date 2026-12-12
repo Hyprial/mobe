@@ -1,0 +1,13 @@
+{
+  "name": "mobe-reply-recovery-film",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "render": "npm --prefix ../withdraw-post run render -- ../reply-recovery ReplyRecovery reply-recovery.webm reply-recovery.mp4 ../reply-recovery/remotion.ts",
+    "studio": "npm --prefix ../withdraw-post run studio:film -- ../reply-recovery/remotion.ts --props=../reply-recovery/timeline.json --public-dir=../reply-recovery/public",
+    "rehearse": "node record.cjs --trial",
+    "record": "node record.cjs --record",
+    "test:recovery": "node recovery.test.cjs",
+    "build:prototype": "node build.cjs"
+  }
+}
