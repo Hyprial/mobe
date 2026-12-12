@@ -95597,11 +95597,11 @@
                           "accounts": [],
                           "canAddAccount": false,
                           "canImportKey": true,
-                          "canSetEnabled": false,
+                          "canSetEnabled": true,
                           "keys": [
                             {
                               "canRemove": true,
-                              "canSetEnabled": false,
+                              "canSetEnabled": true,
                               "keyId": "sample-key-id"
                             }
                           ],
@@ -95966,11 +95966,11 @@
                   "accounts": [],
                   "canAddAccount": false,
                   "canImportKey": true,
-                  "canSetEnabled": false,
+                  "canSetEnabled": true,
                   "keys": [
                     {
                       "canRemove": true,
-                      "canSetEnabled": false,
+                      "canSetEnabled": true,
                       "keyId": "sample-key-id"
                     }
                   ],
@@ -98442,6 +98442,689 @@
             "params": {
               "keyId": "sample-key-id",
               "provider": "example"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/user.provider.setEnabled": {
+      "post": {
+        "operationId": "user.provider.setEnabled",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "accepted": {
+                  "description": "Local operator request.",
+                  "summary": "accepted",
+                  "value": {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                },
+                "denied": {
+                  "description": "Only an admitted local operator may access accounts.",
+                  "summary": "denied",
+                  "value": {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                },
+                "key-disabled": {
+                  "description": "Disable a single API key.",
+                  "summary": "key-disabled",
+                  "value": {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  }
+                },
+                "last-key": {
+                  "description": "Cannot disable the last active key in use.",
+                  "summary": "last-key",
+                  "value": {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  }
+                },
+                "ledger-unavailable": {
+                  "description": "Local grant ownership cannot be determined.",
+                  "summary": "ledger-unavailable",
+                  "value": {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                },
+                "managed": {
+                  "description": "Managed or ambiguous grant entries cannot be changed directly.",
+                  "summary": "managed",
+                  "value": {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                },
+                "missing": {
+                  "description": "Target entry or key does not exist.",
+                  "summary": "missing",
+                  "value": {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  }
+                },
+                "unavailable": {
+                  "description": "Account service unavailable.",
+                  "summary": "unavailable",
+                  "value": {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                },
+                "unknown-outcome": {
+                  "description": "Switch outcome could not be confirmed on re-read.",
+                  "summary": "unknown-outcome",
+                  "value": {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  }
+                },
+                "unsupported": {
+                  "description": "Gateway version does not support enabled-state switches.",
+                  "summary": "unsupported",
+                  "value": {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  },
+                  {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  },
+                  {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  },
+                  {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  }
+                ],
+                "oneOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "keyId"
+                      ],
+                      "type": "object"
+                    },
+                    "properties": {
+                      "scope": {
+                        "const": "provider"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "scope": {
+                        "const": "key"
+                      }
+                    },
+                    "required": [
+                      "keyId"
+                    ],
+                    "type": "object"
+                  }
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "keyId": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "provider": {
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+                    "type": "string"
+                  },
+                  "scope": {
+                    "enum": [
+                      "provider",
+                      "key"
+                    ]
+                  }
+                },
+                "required": [
+                  "provider",
+                  "scope",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "enabled": false,
+                      "provider": "example",
+                      "scope": "provider"
+                    },
+                    {
+                      "enabled": false,
+                      "keyId": "sample-key-id",
+                      "provider": "example",
+                      "scope": "key"
+                    }
+                  ],
+                  "oneOf": [
+                    {
+                      "not": {
+                        "required": [
+                          "keyId"
+                        ],
+                        "type": "object"
+                      },
+                      "properties": {
+                        "scope": {
+                          "const": "provider"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "scope": {
+                          "const": "key"
+                        }
+                      },
+                      "required": [
+                        "keyId"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "keyId": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "provider": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+                      "type": "string"
+                    },
+                    "scope": {
+                      "enum": [
+                        "provider",
+                        "key"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "scope",
+                    "enabled"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "user.provider.setEnabled result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MODEL_AUTH_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MODEL_CONFIGURATION_CONFLICT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MODEL_UPSTREAM_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_NOT_FOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "UNSUPPORTED_CAPABILITY"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PROVIDER_STORE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "const": "grant-ledger-unreadable",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.provider-accounts: user.provider.setEnabled",
+        "tags": [
+          "daemon.provider-accounts"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "A successful operation has a receipt."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "Local operator request.",
+            "kind": "success",
+            "name": "accepted",
+            "params": {
+              "enabled": false,
+              "provider": "example",
+              "scope": "provider"
+            },
+            "result": {
+              "enabled": false,
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Unexpected parameter.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "Unexpected parameter."
+            },
+            "kind": "invalid-params",
+            "name": "invalid",
+            "params": {
+              "extra": true
+            }
+          },
+          {
+            "description": "Account service unavailable.",
+            "error": {
+              "code": "SERVICE_UNAVAILABLE",
+              "message": "Model account service unavailable."
+            },
+            "kind": "domain-error",
+            "name": "unavailable",
+            "params": {
+              "enabled": false,
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Only an admitted local operator may access accounts.",
+            "error": {
+              "code": "CALLER_NOT_AUTHORIZED",
+              "message": "Operator required."
+            },
+            "kind": "domain-error",
+            "name": "denied",
+            "params": {
+              "enabled": false,
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Local grant ownership cannot be determined.",
+            "error": {
+              "code": "PROVIDER_STORE_UNAVAILABLE",
+              "data": {
+                "reason": "grant-ledger-unreadable"
+              },
+              "message": "The local grant ledger could not be read."
+            },
+            "kind": "domain-error",
+            "name": "ledger-unavailable",
+            "params": {
+              "enabled": false,
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Managed or ambiguous grant entries cannot be changed directly.",
+            "error": {
+              "code": "MODEL_CONFIGURATION_CONFLICT",
+              "message": "This entry is managed by a service grant and cannot be changed directly."
+            },
+            "kind": "domain-error",
+            "name": "managed",
+            "params": {
+              "enabled": false,
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Disable a single API key.",
+            "kind": "success",
+            "name": "key-disabled",
+            "params": {
+              "enabled": false,
+              "keyId": "sample-key-id",
+              "provider": "example",
+              "scope": "key"
+            },
+            "result": {
+              "enabled": false,
+              "keyId": "sample-key-id",
+              "provider": "example",
+              "scope": "key"
+            }
+          },
+          {
+            "description": "Cannot disable the last active key in use.",
+            "error": {
+              "code": "MODEL_CONFIGURATION_CONFLICT",
+              "message": "Enable another key before disabling or removing the last key in use."
+            },
+            "kind": "domain-error",
+            "name": "last-key",
+            "params": {
+              "enabled": false,
+              "keyId": "sample-key-id",
+              "provider": "example",
+              "scope": "key"
+            }
+          },
+          {
+            "description": "Gateway version does not support enabled-state switches.",
+            "error": {
+              "code": "UNSUPPORTED_CAPABILITY",
+              "message": "This model gateway version does not support changing enabled state."
+            },
+            "kind": "domain-error",
+            "name": "unsupported",
+            "params": {
+              "enabled": false,
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Target entry or key does not exist.",
+            "error": {
+              "code": "TARGET_NOT_FOUND",
+              "message": "The requested entry, account, key or login does not exist."
+            },
+            "kind": "domain-error",
+            "name": "missing",
+            "params": {
+              "enabled": false,
+              "keyId": "sample-key-id",
+              "provider": "example",
+              "scope": "key"
+            }
+          },
+          {
+            "description": "Switch outcome could not be confirmed on re-read.",
+            "error": {
+              "code": "SUBMIT_OUTCOME_UNKNOWN",
+              "message": "The operation outcome could not be confirmed."
+            },
+            "kind": "domain-error",
+            "name": "unknown-outcome",
+            "params": {
+              "enabled": false,
+              "keyId": "sample-key-id",
+              "provider": "example",
+              "scope": "key"
             }
           }
         ],
@@ -184779,11 +185462,11 @@
                 "accounts": [],
                 "canAddAccount": false,
                 "canImportKey": true,
-                "canSetEnabled": false,
+                "canSetEnabled": true,
                 "keys": [
                   {
                     "canRemove": true,
-                    "canSetEnabled": false,
+                    "canSetEnabled": true,
                     "keyId": "sample-key-id"
                   }
                 ],
@@ -186151,6 +186834,373 @@
           "params": {
             "keyId": "sample-key-id",
             "provider": "example"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "MODEL_AUTH_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "MODEL_CONFIGURATION_CONFLICT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "MODEL_UPSTREAM_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "UNSUPPORTED_CAPABILITY",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PROVIDER_STORE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "grant-ledger-unreadable",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The local grant ledger could not be read."
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.provider.setEnabled",
+      "owner": "daemon.provider-accounts",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "keyId"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "scope": {
+                "const": "provider"
+              }
+            },
+            "type": "object"
+          },
+          {
+            "properties": {
+              "scope": {
+                "const": "key"
+              }
+            },
+            "required": [
+              "keyId"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "keyId": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "provider": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "provider",
+              "key"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "scope",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "keyId"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "scope": {
+                "const": "provider"
+              }
+            },
+            "type": "object"
+          },
+          {
+            "properties": {
+              "scope": {
+                "const": "key"
+              }
+            },
+            "required": [
+              "keyId"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "keyId": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "provider": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "provider",
+              "key"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "scope",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "A successful operation has a receipt."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "Local operator request.",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          "result": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Unexpected parameter.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Account service unavailable.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Only an admitted local operator may access accounts.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Operator required."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Local grant ownership cannot be determined.",
+          "error": {
+            "code": "PROVIDER_STORE_UNAVAILABLE",
+            "data": {
+              "reason": "grant-ledger-unreadable"
+            },
+            "message": "The local grant ledger could not be read."
+          },
+          "kind": "domain-error",
+          "name": "ledger-unavailable",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Managed or ambiguous grant entries cannot be changed directly.",
+          "error": {
+            "code": "MODEL_CONFIGURATION_CONFLICT",
+            "message": "This entry is managed by a service grant and cannot be changed directly."
+          },
+          "kind": "domain-error",
+          "name": "managed",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Disable a single API key.",
+          "kind": "success",
+          "name": "key-disabled",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          },
+          "result": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        },
+        {
+          "description": "Cannot disable the last active key in use.",
+          "error": {
+            "code": "MODEL_CONFIGURATION_CONFLICT",
+            "message": "Enable another key before disabling or removing the last key in use."
+          },
+          "kind": "domain-error",
+          "name": "last-key",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        },
+        {
+          "description": "Gateway version does not support enabled-state switches.",
+          "error": {
+            "code": "UNSUPPORTED_CAPABILITY",
+            "message": "This model gateway version does not support changing enabled state."
+          },
+          "kind": "domain-error",
+          "name": "unsupported",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Target entry or key does not exist.",
+          "error": {
+            "code": "TARGET_NOT_FOUND",
+            "message": "The requested entry, account, key or login does not exist."
+          },
+          "kind": "domain-error",
+          "name": "missing",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        },
+        {
+          "description": "Switch outcome could not be confirmed on re-read.",
+          "error": {
+            "code": "SUBMIT_OUTCOME_UNKNOWN",
+            "message": "The operation outcome could not be confirmed."
+          },
+          "kind": "domain-error",
+          "name": "unknown-outcome",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
           }
         }
       ]
