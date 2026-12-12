@@ -183489,6 +183489,16 @@
           "description": ""
         },
         {
+          "code": "WORKFLOW_ARTIFACT_CHANGED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_ARTIFACT_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "WORKFLOW_WORKER_RECEIPT_MISMATCH",
           "dataSchema": null,
           "description": ""
@@ -183640,6 +183650,22 @@
         },
         {
           "code": "PAC_WORKTREE_PREPARE_FAILED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "stage": {
+                "const": "base-resolution"
+              }
+            },
+            "required": [
+              "stage"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "PAC_WORKTREE_IDENTITY_MISMATCH",
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
@@ -184513,6 +184539,16 @@
         },
         {
           "code": "WORKFLOW_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_ARTIFACT_CHANGED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_ARTIFACT_UNAVAILABLE",
           "dataSchema": null,
           "description": ""
         },
@@ -187580,6 +187616,11 @@
         },
         {
           "code": "WORKFLOW_REMOTE_OWNER_UNSUPPORTED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_NOT_OWNER",
           "dataSchema": null,
           "description": ""
         },

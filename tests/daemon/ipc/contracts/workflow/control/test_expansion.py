@@ -7,6 +7,7 @@ import pytest
 from mobe.identity import PacError
 from tests.support.golden.app import golden_daemon as golden_daemon
 
+import mobe.core.domain.pac.graphs.authority.expansion as expansion_authority
 from mobe.core.domain.pac.graphs.authority import PacGraphAuthority
 from mobe.core.domain.pac.graphs.reactor import NullSender
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
@@ -38,23 +39,71 @@ def local_expansion(tmp_path):
 
 
 @pytest.mark.parametrize("registered", [False, True], ids=["producer", "registry"])
-@pytest.mark.parametrize("failure", ["policy", "base-resolution"])
-def test_complete_preserves_preflight_error_data(local_expansion, registered, failure):
+@pytest.mark.parametrize("failure", ["policy", "base-resolution", "worktree-identity"])
+def test_complete_preserves_preflight_error_data(local_expansion, monkeypatch, registered, failure):
     app, _database, params = local_expansion
     if failure == "policy":
         policy = app.mobe_home / "pac-expansion.json"
         policy.rename(policy.with_suffix(".disabled"))
         expected = ("PAC_EXPANSION_POLICY_UNAVAILABLE", {"field": str(policy), "reason": "unavailable"})
-    else:
+    elif failure == "base-resolution":
         git_dir = app.mobe_home.parent / "repo" / ".git"
         git_dir.rename(git_dir.with_name(".git-disabled"))
         expected = ("PAC_WORKTREE_PREPARE_FAILED", {"stage": "base-resolution"})
+    else:
+        real_resolve_base = expansion_authority.resolve_base
+
+        def swap_to_symlink_before_resolve(repo, base_ref, *, timeout_s):
+            target = repo.with_name("repo-real")
+            if not repo.is_symlink():
+                repo.rename(target)
+                repo.symlink_to(target)
+            return real_resolve_base(repo, base_ref, timeout_s=timeout_s)
+
+        monkeypatch.setattr(expansion_authority, "resolve_base", swap_to_symlink_before_resolve)
+        expected = ("PAC_WORKTREE_IDENTITY_MISMATCH", {"stage": "base-resolution"})
     with pytest.raises(DaemonRequestError) as caught:
         if registered:
             METHOD_REGISTRY.invoke(app, "workflow.complete", params)
         else:
             app._ipc_workflow_complete_or_fail("workflow.complete", params)
     assert (caught.value.code, caught.value.data) == expected
+
+
+@pytest.mark.parametrize("registered", [False, True], ids=["producer", "registry"])
+@pytest.mark.parametrize("method", ["workflow.expansion.plan", "workflow.complete"])
+@pytest.mark.parametrize(
+    ("corruption", "expected_code"),
+    [
+        ("missing", "WORKFLOW_ARTIFACT_UNAVAILABLE"),
+        ("changed", "WORKFLOW_ARTIFACT_CHANGED"),
+    ],
+)
+def test_expansion_methods_preserve_spec_artifact_errors(
+    local_expansion, registered, method, corruption, expected_code
+):
+    app, database, complete_params = local_expansion
+    spec_path = next((database.parent / "workflow-artifacts").glob("*/specification.json"))
+    if corruption == "missing":
+        spec_path.unlink()
+    else:
+        spec_path.write_text("{}", encoding="utf-8")
+    if method == "workflow.expansion.plan":
+        params = {
+            "graphId": complete_params["graphId"],
+            "nodeId": "slot",
+            "yaml": complete_params["expansion"],
+        }
+    else:
+        params = complete_params
+    with pytest.raises(DaemonRequestError) as caught:
+        if registered:
+            METHOD_REGISTRY.invoke(app, method, params)
+        elif method == "workflow.expansion.plan":
+            app._ipc_workflow_expansion_plan(params)
+        else:
+            app._ipc_workflow_complete_or_fail("workflow.complete", params)
+    assert (caught.value.code, caught.value.data) == (expected_code, None)
 
 
 def test_complete_replays_durable_expansion_after_writer_closes(local_expansion, monkeypatch):

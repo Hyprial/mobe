@@ -3,6 +3,7 @@
 import json
 
 import pytest
+import yaml
 
 from mobe.core.domain.pac.contracts import bindings
 from mobe.kernel.impl.manysys.ipc import local_ipc_backend
@@ -22,6 +23,55 @@ from tests.daemon.pac.workflows.delivery.test_pac_remote_workflow import (
 class RemoteApplication(_WorkflowSurfaceMixin):
     def __init__(self, remote):
         self._remote_workflow = remote
+
+
+class RemoteStartApplication(_WorkflowSurfaceMixin):
+    def __init__(self, origin):
+        self.owner = origin.owner
+        self.node_id = origin.node_id
+        self.agents = origin.agents
+        self._log = origin._log
+        self._workflow_service = origin._workflow_service
+        self._remote_workflow = origin.remote
+
+    def _workflow_caller(self, _params):
+        return "user:test"
+
+    def _workflow_creator(self, source, graph_id=None):
+        del graph_id
+        return source
+
+    def _validate_input_alias(self, target, **_kwargs):
+        return target
+
+
+@pytest.mark.parametrize("registered", [False, True], ids=["producer", "registry"])
+def test_workflow_start_preserves_remote_peer_not_owner(pair, registered, monkeypatch):
+    origin, executor, _mesh = pair
+    app = RemoteStartApplication(origin)
+    monkeypatch.setattr(origin._workflow_service, "admit", app._workflow_admit)
+    monkeypatch.setattr(executor, "node_id", "other-node")
+    raw = yaml.safe_dump(
+        {
+            "version": 2,
+            "name": "remote-not-owner",
+            "nodes": [
+                {
+                    "id": "work",
+                    "owner": "agent:test:executor:borrowed",
+                    "task": "work",
+                    "timeout": "5m",
+                }
+            ],
+        }
+    )
+    params = {"yaml": raw}
+    with pytest.raises(DaemonRequestError) as caught:
+        if registered:
+            METHOD_REGISTRY.invoke(app, "workflow.start", params)
+        else:
+            app._ipc_workflow_start(params)
+    assert (caught.value.code, caught.value.data) == ("WORKFLOW_NOT_OWNER", None)
 
 
 @pytest.mark.parametrize("registered", [False, True], ids=["producer", "registry"])
