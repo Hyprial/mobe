@@ -11,6 +11,7 @@ inventory: existing rows byte-identical and in order, no row removed or moved be
 key in two parts.
 """
 NATIVE_ORIGINS_PART = {
+    "core/edge/adapters/storage/replicated_spaces/document/blocks.py": ("resident", ("new-module: CRDT file block storage",)),
     'daemon/impl/composition/agent_pins/__init__.py': ('resident', ('src/mobe/daemon/composition.py',)),
     'daemon/impl/composition/agent_pins/facade.py': ('resident', ('src/mobe/daemon/composition.py',)),
     "core/domain/cells/kinds/user/impl/journal.py": ("resident", ("new-module: User Cell admission, fencing and receipts",)),
@@ -524,6 +525,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/services/tailnet/lifecycle/bind.py": ("resident", ("new-module: pure scope-to-binding resolution for root/sub/personal scopes (slice 1)",)),
     "core/edge/services/tailnet/lifecycle/create.py": ("resident", ("new-module: owned tailnet creation and stable receipt replay (slice 1)",)),
     "core/edge/services/tailnet/lifecycle/invite.py": ("resident", ("new-module: invitation issuance with optional verified device binding",)),
+    "core/edge/services/tailnet/lifecycle/join.py": ("resident", ("new-module: invitation redemption and durable receipt recovery",)),
     "core/edge/services/tailnet/lifecycle/projection.py": ("resident", ("new-module: read-only membership snapshot decoding and projections (slice 1)",)),
     "core/edge/services/tailnet/lifecycle/service.py": ("resident", ("new-module: single per-home daemon TailnetService implementation (slice 1)",)),
     "core/edge/services/tailnet/receipts/__init__.py": ("binding", ("new-module: tailnet existing-receipt package entry (slice 1)",)),
