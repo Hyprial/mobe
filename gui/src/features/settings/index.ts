@@ -1,4 +1,6 @@
 import './impl/styles/device.css';
+import './impl/daemon-proxy/daemon-proxy.css';
+export { DaemonProxyDialog, type DaemonProxyDialogProps } from './impl/daemon-proxy/DaemonProxyDialog';
 export { createDeviceApis, type DeviceApis, type DeviceApisInput } from './impl/api/device-apis';
 export type {
   DeviceAgent,

@@ -10,6 +10,54 @@
   padding: var(--ui-space-2) 0 0;
 }
 
+button.mobe-card {
+  appearance: none;
+  border: 0;
+  font: inherit;
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+  border-radius: var(--ui-radius-md);
+  padding: var(--ui-space-2) var(--ui-space-4);
+}
+
+button.mobe-card:hover {
+  background: var(--ui-surface-hover);
+}
+
+button.mobe-card:focus-visible {
+  outline: 2px solid var(--ui-focus);
+}
+
+.assistant-intro {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: var(--ui-space-2);
+  padding-bottom: var(--ui-space-5);
+}
+
+.assistant-intro h3, .task-hint p {
+  margin: 0 0 var(--ui-space-2);
+}
+
+.assistant-dialog .chat-composer-float {
+  width: 100%;
+  margin: 0;
+}
+
+.assistant-dialog .chat-composer-float__input {
+  field-sizing: content;
+  min-height: var(--ui-control-height-lg);
+}
+
+.task-hint {
+  background: var(--ui-ground-2);
+  border-radius: var(--ui-radius-md);
+  padding: var(--ui-space-3);
+  font-size: var(--ui-text-sm);
+}
+
 .mobe-card__name {
   color: var(--ui-ink-1);
   font-size: var(--ui-text-md);

@@ -6,7 +6,7 @@
  * - The draft is the controller's; the composer only reports changes. A send in flight disables sending, so one
  *   intent is one request. (layer G) While the model is `blocked` the send button carries `disabled`, and
  *   Enter does not send either.
- * - Attachments and voice are not drawn (P1-plan §1.4).
+ * - Voice and attachment controls report missing capabilities without opening pickers or capturing media.
  * - (layer B) With mention candidates (a group the reader can post to) an `@` where a word starts opens the
  *   提及成员 list; while it is open ↑↓ move, Enter chooses instead of sending and Esc closes it until the next `@`.
  *   Each opening asks for the members once (the controller reads them only the first time). Choosing reports the
@@ -15,6 +15,7 @@
  *   to the input.
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useNotifyUnavailable } from '../../../../components/notifications';
 import { IconButton } from '../../../../components/primitives';
 import type { ChatComposerModel } from '../chat-view-model';
 import { MentionPopover } from './MentionPopover';
@@ -31,6 +32,7 @@ export interface ComposerProps {
 }
 
 export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMention, onCancelQuote, inputRef }: ComposerProps) {
+  const unavailable = useNotifyUnavailable();
   const composing = useRef(false);
   const localInput = useRef<HTMLTextAreaElement>(null);
   const input = inputRef ?? localInput;
@@ -117,6 +119,7 @@ export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMen
         />
       )}
       <div className="chat-composer-float__row">
+        {onSend && <IconButton icon="plus" label="添加附件" onClick={() => unavailable('添加附件')} />}
         <textarea
           ref={input}
           className="chat-composer-float__input"
@@ -162,6 +165,10 @@ export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMen
             send();
           }}
         />
+        {onSend && <IconButton icon="microphone" label="语音输入" onClick={() => unavailable('语音输入')} />}
+        {onSend && !model.draft.trim() && (
+          <IconButton icon="waveform" label="语音模式" className="chat-composer-float__send" onClick={() => unavailable('语音模式')} />
+        )}
         {model.draft.trim().length > 0 && onSend && (
           <IconButton icon="paper-plane-tilt" label={model.sending ? '发送中' : '发送'} className="chat-composer-float__send"
             disabled={model.blocked} onClick={send} />
