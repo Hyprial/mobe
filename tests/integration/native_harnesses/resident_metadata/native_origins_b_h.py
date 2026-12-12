@@ -525,6 +525,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/services/tailnet/lifecycle/bind.py": ("resident", ("new-module: pure scope-to-binding resolution for root/sub/personal scopes (slice 1)",)),
     "core/edge/services/tailnet/lifecycle/create.py": ("resident", ("new-module: owned tailnet creation and stable receipt replay (slice 1)",)),
     "core/edge/services/tailnet/lifecycle/invite.py": ("resident", ("new-module: invitation issuance with optional verified device binding",)),
+    "core/edge/services/tailnet/lifecycle/join.py": ("resident", ("new-module: invitation redemption and durable receipt recovery",)),
     "core/edge/services/tailnet/lifecycle/projection.py": ("resident", ("new-module: read-only membership snapshot decoding and projections (slice 1)",)),
     "core/edge/services/tailnet/lifecycle/service.py": ("resident", ("new-module: single per-home daemon TailnetService implementation (slice 1)",)),
     "core/edge/services/tailnet/receipts/__init__.py": ("binding", ("new-module: tailnet existing-receipt package entry (slice 1)",)),

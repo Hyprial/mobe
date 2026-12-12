@@ -6,7 +6,8 @@
 # - Never imports or calls OrgFS or app._start_forwarding_supervisor directly
 #   for startup planning; callers pass prepared immutable space snapshots down.
 # Decision record (tailnet-module-unification slice 2, 2026-12-12):
-# - Issues invitations through the per-home service without upward callbacks.
+# - Exposes immutable typed invite, join, and bounded-backoff degraded
+#   redemption retry on TailnetService with zero upward calls or callbacks.
 """Single per-home daemon tailnet lifecycle service."""
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ from mobe.core.runtime.ports import (
     DeviceKeyMaterial,
     InviteGrant,
     InviteReceipt,
+    JoinEntry,
+    JoinReceipt,
     MembershipSnapshot,
     Op,
     PreparedSpaceImport,
@@ -39,6 +42,10 @@ from ..sidecar import DeviceKeyReader, SidecarRpc
 from .bind import bind as bind_scope_impl
 from .create import create_tailnet
 from .invite import invite_tailnet
+from .join import (
+    join_tailnet,
+    retry_degraded_redemption as retry_degraded_redemption_impl,
+)
 from .projection import (
     candidates as project_candidates,
     owner_for_key as project_owner_for_key,
@@ -48,7 +55,7 @@ from .projection import (
 
 
 class TailnetService:
-    """Per-home tailnet service backing bind, status/projections, create, and invite."""
+    """Per-home tailnet service backing bind, status/projections, create, invite, and join."""
 
     def __init__(
         self,
@@ -59,6 +66,7 @@ class TailnetService:
         keys: TailnetDeviceKeyPort | None = None,
         own_address: Callable[[], str | None] | None = None,
         logger: Callable[..., None] | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self._home = Path(home)
         self._keys: TailnetDeviceKeyPort = (
@@ -71,6 +79,7 @@ class TailnetService:
             rpc=rpc,
         )
         self._log = logger
+        self._clock = clock
 
     @property
     def home(self) -> Path:
@@ -138,6 +147,38 @@ class TailnetService:
             grant=grant,
             op=op,
             rpc=self._rpc,
+        )
+
+    def join(
+        self,
+        target: Binding,
+        entry: JoinEntry,
+        op: Op,
+    ) -> JoinReceipt:
+        return join_tailnet(
+            home=self._home,
+            target=target,
+            entry=entry,
+            op=op,
+            keys=self._keys,
+            rpc=self._rpc,
+            status_reader=self.status,
+            clock=self._clock,
+        )
+
+    def retry_degraded_redemption(
+        self,
+        *,
+        deadline: float | None = None,
+        now_ms: int | None = None,
+        log: Callable[..., None] | None = None,
+    ) -> bool:
+        return retry_degraded_redemption_impl(
+            home=self._home,
+            rpc=self._rpc,
+            deadline=deadline,
+            now_ms=now_ms,
+            log=log if log is not None else self._log,
         )
 
     def candidates(
