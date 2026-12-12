@@ -22,6 +22,7 @@ from pathlib import Path
 
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
+from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.core.edge.services.forwarding.slots import slot_endpoints
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 
@@ -39,7 +40,7 @@ def _slot_set(tmp_path: Path) -> tuple[str, ...]:
 
 def _up(tmp_path: Path) -> dict[str, object]:
     return {
-        "v": 7, "requestId": "up-fixture",
+        "v": FORWARD_PROTOCOL_VERSION, "requestId": "up-fixture",
         "op": "up",
         "keyFile": str(tmp_path / "device-key.json"),
         "membershipStore": str(tmp_path / 'membership.json'),
