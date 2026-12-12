@@ -149,6 +149,7 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
             Some(path) => path,
             None => return show_error(&app, "LOG_PATH_UNAVAILABLE"),
         };
+        let resource_dir = app.path().resource_dir().ok();
         let receipt_path = config_home.join("mobe/install.json");
         let config = BootstrapConfig {
             home,
@@ -156,6 +157,7 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
             receipt_path: receipt_path.clone(),
             log_dir,
             launcher_override,
+            resource_dir,
             uv_tool_dir,
             xdg_data_home,
             user_home: Some(user_home),
