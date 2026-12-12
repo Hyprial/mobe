@@ -65,8 +65,8 @@ after(async () => {
   await servers?.production?.close();
 });
 
-async function openBothEntries({ width, scenario = DEFAULT_FIXTURE_SCENARIO }) {
-  const viewport = { width, height: 900 };
+async function openBothEntries({ width, height = 900, scenario = DEFAULT_FIXTURE_SCENARIO }) {
+  const viewport = { width, height };
   const dev = await openParityPage(browser, {
     url: parityUrl(servers.dev.url, { scenario }),
     viewport,
@@ -127,6 +127,30 @@ async function openAccountMenu(page) {
   const menu = page.getByRole('menu', { name: '账号' });
   await menu.waitFor({ timeout: 5_000 });
   return menu;
+}
+
+for (const viewport of [{ width: 1024, height: 653 }, { width: 1180, height: 792 }]) {
+  test(`signed-out chat title clears the sidebar and title bar at ${viewport.width}×${viewport.height}`, async t => {
+    const entries = await openBothEntries(viewport);
+    for (const [name, entry] of Object.entries(entries)) {
+      t.after(() => closeEntry(entry));
+      await t.test(name, async child => {
+        const { page } = entry;
+        const menu = await openAccountMenu(page);
+        await menu.getByRole('menuitem', { name: '退出本机登录' }).click();
+        await page.getByRole('dialog').getByRole('button', { name: '退出登录' }).click();
+        await page.getByRole('button', { name: '去登录' }).waitFor();
+        const title = page.getByRole('heading', { level: 1, name: '聊天', exact: true });
+        await page.evaluate(() => document.fonts.ready);
+        const bounds = await title.boundingBox();
+        const sidebar = await page.locator('.app-sidebar').boundingBox();
+        const inset = bounds.x - sidebar.x - sidebar.width;
+        child.diagnostic(`sidebar inset ${inset}px, content top ${bounds.y}px`);
+        assert.ok(inset >= 16, 'title needs at least 16px of sidebar clearance');
+        assert.ok(bounds.y + 28 >= 44, 'title must clear the 44px title zone including 28px of native chrome');
+      });
+    }
+  });
 }
 
 async function chatEntrySequence(page) {
