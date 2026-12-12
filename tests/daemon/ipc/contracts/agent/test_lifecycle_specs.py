@@ -908,6 +908,8 @@ def test_http_exposure_is_explicit() -> None:
         "orgfs.write",
         "top.snapshot",
         "upgrade.steps.status",
+        "daemon.proxy.get",
+        "daemon.proxy.set",
         "user.provider.setEnabled",
         "user.provider.catalog",
         "user.provider.list",
