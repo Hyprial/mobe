@@ -1,0 +1,251 @@
+"""Host semantics: bindings, dedup, coalescing, retries, stale drop, isolation, shutdown."""
+
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+
+from mobe.core.app.hooks import DaemonHookService
+from mobe.core.app.session_plugins import (
+    RecapDraft,
+    RecapGenerationRequest,
+    RecapPlugin,
+    SessionBlockPermissionError,
+    SessionContext,
+    SessionPluginHost,
+    SessionPluginTransientError,
+    TurnCompletion,
+    wire_session_plugins,
+)
+from mobe.core.domain.messaging.inbox.batch.service import capture_batch
+from mobe.core.domain.messaging.inbox.contracts.api import DeliveryLifecycle, InboxMessage
+from mobe.kernel import HookBus, HookEvent, turn_event_payload
+from tests.daemon.harnesses.interactive.member_channel.inbox_support import open_member_inbox
+
+from .support import InMemoryBlockStore
+
+AGENT = "agent:owner:node:research"
+SENDER = "user:owner"
+CONV_A = "g.conv-a"
+CONV_B = "g.conv-b"
+
+
+def _wait_until(predicate, timeout: float = 2.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.005)
+    raise AssertionError("condition was not satisfied before timeout")
+
+
+def _turn_event(
+    *, actor: str = AGENT, conversation: str = CONV_A, delivery_id: str = "d-1",
+    turn_id: str | None = "turn-1", source: str = "daemon.turns", seq: int = 1,
+) -> HookEvent:
+    payload = dict(turn_event_payload(
+        delivery_id=delivery_id, sender=SENDER, conversation=conversation,
+        started_at_ms=100, ended_at_ms=200, status="completed", tool_names=(),
+        output="done", prompt="summarize", tool_calls=(), fidelity="observed",
+    ))
+    if turn_id is not None:
+        payload["turnId"] = turn_id
+    return HookEvent("turn.completed", "observe", 200, seq, source, actor=actor, payload=payload)
+
+
+def test_host_dedups_replayed_turn_and_edits_existing_block_on_next_turn() -> None:
+    store = InMemoryBlockStore()
+    store.allow_member(CONV_A, AGENT)
+    store.append_message(CONV_A, block_id="m1", author=SENDER, body="First topic", created_at_ms=10)
+    generated: list[RecapGenerationRequest] = []
+
+    def gen(req: RecapGenerationRequest) -> RecapDraft:
+        generated.append(req)
+        return RecapDraft(body=f"prior={req.previous_body or 'none'}|new={','.join(m.body for m in req.new_messages)}", tags=("recap",))
+
+    host = SessionPluginHost(plugins=(RecapPlugin(generator=gen),), conversation_port=store.as_port())
+    try:
+        host.observe(_turn_event(delivery_id="d-1", turn_id="t-1", seq=1))
+        _wait_until(lambda: len(store.calls) == 1)
+        assert host.wait_idle(2.0) and len(generated) == 1 and store.calls[0].op == "write"
+        first = store.block_for(CONV_A, AGENT)
+        assert first is not None and first.body == "prior=none|new=First topic"
+
+        host.observe(_turn_event(delivery_id="d-1", turn_id="t-1", seq=2))
+        assert host.wait_idle(2.0) and len(generated) == 1 and len(store.calls) == 1
+
+        store.append_message(CONV_A, block_id="m2", author=SENDER, body="Second update", created_at_ms=20)
+        host.observe(_turn_event(delivery_id="d-2", turn_id="t-2", seq=3))
+        _wait_until(lambda: len(store.calls) == 2)
+        assert host.wait_idle(2.0)
+        updated = store.block_for(CONV_A, AGENT)
+        assert updated is not None and updated.block_id == first.block_id
+        assert store.calls[1].op == "edit" and updated.body == "prior=prior=none|new=First topic|new=Second update"
+    finally:
+        assert host.close(2.0)
+
+
+def test_interactive_member_turn_recovers_conversation_and_skips_unbound(
+    actor_host, tmp_path: Path,
+) -> None:
+    store = InMemoryBlockStore()
+    for cid, mid, text in ((CONV_A, "m-a", "Alpha"), (CONV_B, "m-b", "Beta")):
+        store.allow_member(cid, AGENT)
+        store.append_message(cid, block_id=mid, author=SENDER, body=text, created_at_ms=10)
+    generated: list[str] = []
+
+    with open_member_inbox(tmp_path / "state") as inbox:
+        for mid, cid in (("m-a", CONV_A), ("m-b", CONV_B)):
+            inbox.receive(InboxMessage(mid, cid, SENDER, AGENT, b'{"message":"hi"}', "request", DeliveryLifecycle.DURABLE_SERVICE, 10, summary="hi"))
+        batch = capture_batch(inbox, AGENT, keys=(AGENT,))
+        assert tuple(item.message_id for item in batch.items) == ("m-a", "m-b")
+        assert inbox.reserve_member_delivery(AGENT, "author", "launch-1", "m-a", ("m-a", "m-b"), batch_cursor=batch.cursor)["reserved"] is True
+        assert inbox.confirm_member_delivery(AGENT, "author", "launch-1", "m-a", 1, "member-turn-1")
+        inbox.complete_member_turns(AGENT, "author", "launch-1", ["rep-bound"], status="completed", at_ms=200, starts={"rep-bound": 100}, delivery_id="m-a")
+        inbox.complete_member_turns(AGENT, "author", "launch-1", ["rep-unbound"], status="completed", at_ms=250, starts={"rep-unbound": 210}, delivery_id="")
+        bus = HookBus(actor_host=actor_host)
+        hooks = DaemonHookService(
+            bus=bus, config_path_for_agent=lambda _a: tmp_path / "missing.json",
+            consumers={}, handler_notifier=lambda *_a, **_kw: None, member_turn_inbox=inbox,
+        )
+        host = wire_session_plugins(
+            daemon_hooks=hooks, inbox=inbox, mobe_home=tmp_path, conversation_port=store.as_port(),
+            recap_generator=lambda req: (generated.append(req.conversation_id), RecapDraft(body=f"recap:{req.conversation_id}"))[1],
+        )
+        try:
+            hooks.observe_carrier_turn(actor=AGENT, phase="completed", at_ms=190, started_at_ms=100, delivery_id="m-a", member="author", launch_id="launch-1", report_id="rep-carrier")
+            time.sleep(0.05)
+            assert host.wait_idle(2.0) and generated == []
+            hooks.drain_member_turns()
+            assert host.wait_idle(2.0) and sorted(generated) == [CONV_A, CONV_B]
+        finally:
+            assert bus.close(2.0) and host.close(2.0)
+
+
+def test_coalescing_stale_drop_retries_and_permission_preservation() -> None:
+    store = InMemoryBlockStore()
+    store.allow_member(CONV_A, AGENT)
+    store.append_message(CONV_A, block_id="m1", author=SENDER, body="T1", created_at_ms=10)
+    entered, release, calls = threading.Event(), threading.Event(), []
+
+    def slow_gen(req: RecapGenerationRequest) -> RecapDraft:
+        bodies = [m.body for m in req.new_messages]
+        calls.append(bodies)
+        if len(calls) == 1:
+            entered.set()
+            assert release.wait(5.0)
+            return RecapDraft(body="stale-t1")
+        return RecapDraft(body=f"fresh:{','.join(bodies)}")
+
+    host = SessionPluginHost(plugins=(RecapPlugin(generator=slow_gen),), conversation_port=store.as_port())
+    try:
+        host.observe(_turn_event(delivery_id="d1", turn_id="t1", seq=1))
+        assert entered.wait(2.0)
+        store.append_message(CONV_A, block_id="m2", author=SENDER, body="T2", created_at_ms=20)
+        store.append_message(CONV_A, block_id="m3", author=SENDER, body="T3", created_at_ms=30)
+        host.observe(_turn_event(delivery_id="d2", turn_id="t2", seq=2))
+        host.observe(_turn_event(delivery_id="d3", turn_id="t3", seq=3))
+        release.set()
+        assert host.wait_idle(3.0)
+        block = store.block_for(CONV_A, AGENT)
+        assert block is not None and block.body == "fresh:T1,T2,T3" and len(store.calls) == 1 and len(calls) == 2
+    finally:
+        assert host.close(2.0)
+
+    attempts, write_attempts = 0, 0
+
+    def flaky(req: RecapGenerationRequest) -> RecapDraft:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise SessionPluginTransientError("busy")
+        return RecapDraft(body=f"ok:{len(req.new_messages)}")
+
+    store2 = InMemoryBlockStore()
+    store2.allow_member(CONV_A, AGENT)
+    store2.append_message(CONV_A, block_id="m1", author=SENDER, body="Hi", created_at_ms=10)
+    base_port = store2.as_port()
+
+    def deny_edit(**_kw):
+        nonlocal write_attempts
+        write_attempts += 1
+        raise SessionBlockPermissionError("lost speech right")
+
+    host2 = SessionPluginHost(plugins=(RecapPlugin(generator=flaky),), conversation_port=base_port, max_retries=2, retry_backoff_seconds=0.01)
+    try:
+        host2.observe(_turn_event(delivery_id="d1", turn_id="t1", seq=1))
+        assert host2.wait_idle(2.0) and attempts == 3
+        assert store2.block_for(CONV_A, AGENT).body == "ok:1"
+        store2.append_message(CONV_A, block_id="m2", author=SENDER, body="More", created_at_ms=20)
+        host2.bind_conversation_port(type(base_port)(
+            base_port.read_visible_messages, base_port.read_own_block, base_port.write_block, deny_edit,
+            is_private_conversation=base_port.is_private_conversation,
+        ))
+        host2.observe(_turn_event(delivery_id="d2", turn_id="t2", seq=2))
+        assert host2.wait_idle(2.0) and write_attempts == 1
+        assert store2.block_for(CONV_A, AGENT).body == "ok:1"
+        host2.bind_conversation_port(base_port)
+        host2.observe(_turn_event(delivery_id="d3", turn_id="t3", seq=3))
+        assert host2.wait_idle(2.0) and store2.block_for(CONV_A, AGENT).body == "ok:1"
+    finally:
+        assert host2.close(2.0)
+
+
+def test_isolation_off_actor_thread_untrusted_actor_direct_mapping_and_shutdown() -> None:
+    store = InMemoryBlockStore()
+    canonical_direct = "c.direct-123"
+    for cid in (CONV_A, CONV_B, canonical_direct):
+        store.allow_member(cid, AGENT)
+        store.append_message(cid, block_id="m1", author=SENDER, body=cid, created_at_ms=10)
+    store.mark_private(CONV_B)
+    caller_tid = threading.get_ident()
+    seen_threads, seen_turns, resolved_inputs, logs = [], [], [], []
+
+    def resolve_conv(*, agent_id: str, sender: str, legacy_conversation_id: str) -> str | None:
+        resolved_inputs.append((agent_id, sender, legacy_conversation_id))
+        if legacy_conversation_id == "dc.legacy-dm":
+            return canonical_direct
+        return legacy_conversation_id if legacy_conversation_id.startswith("g.") else None
+
+    class _Broken:
+        name = "broken"
+        def on_turn_completed(self, turn: TurnCompletion, ctx: SessionContext) -> None:
+            del turn, ctx
+            raise ValueError("bug")
+
+    class _Healthy:
+        name = "healthy"
+        def on_turn_completed(self, turn: TurnCompletion, ctx: SessionContext) -> None:
+            seen_threads.append(threading.get_ident())
+            seen_turns.append(turn)
+            assert len(ctx.new_visible_messages()) == 1
+
+    host = SessionPluginHost(
+        plugins=(_Broken(), _Healthy()),
+        conversation_port=store.as_port(resolve_conversation_id=resolve_conv),
+        logger=lambda _l, _c, ev, **_f: logs.append(ev),
+    )
+    try:
+        host.observe(_turn_event(actor="research", conversation=CONV_A, delivery_id="d0", turn_id="t0", seq=1))
+        host.observe(_turn_event(actor="user:owner", conversation=CONV_A, delivery_id="d1", turn_id="t1", seq=2))
+        host.observe(_turn_event(conversation=CONV_B, delivery_id="d2", turn_id="t2", seq=3))
+        host.observe(_turn_event(conversation="unmappable", delivery_id="d3", turn_id="t3", seq=4))
+        host.observe(_turn_event(conversation="dc.legacy-dm", delivery_id="d4", turn_id="t4", seq=5))
+        assert host.wait_idle(2.0)
+        assert [t.conversation_id for t in seen_turns] == [canonical_direct]
+        assert seen_turns[0].sender == SENDER and seen_turns[0].legacy_conversation_id == "dc.legacy-dm"
+        assert resolved_inputs == [(AGENT, SENDER, "unmappable"), (AGENT, SENDER, "dc.legacy-dm")]
+        assert seen_threads[0] != caller_tid and "session_plugins.plugin_failed" in logs
+    finally:
+        assert host.close(2.0)
+
+    attempted = threading.Event()
+    host_sd = SessionPluginHost(
+        plugins=(RecapPlugin(generator=lambda _r: (attempted.set(), (_ for _ in ()).throw(SessionPluginTransientError("tmp")))[1]),),
+        conversation_port=store.as_port(), max_retries=5, retry_backoff_seconds=30.0,
+    )
+    host_sd.observe(_turn_event(conversation=CONV_A, delivery_id="d5", turn_id="t5", seq=6))
+    assert attempted.wait(2.0)
+    t0 = time.monotonic()
+    assert host_sd.close(2.0) and time.monotonic() - t0 < 1.5
