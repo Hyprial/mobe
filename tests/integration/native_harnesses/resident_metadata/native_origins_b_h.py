@@ -519,6 +519,7 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/adapter_contracts/management.py": ("resident", ("new-module: management authorization reference owned by runtime ports, moved from domain/cells",)),
     "core/app/configuration/daemon_proxy/__init__.py": ("resident", ("new-module: per-home proxy settings facade",)),
     "core/app/configuration/daemon_proxy/policy.py": ("resident", ("new-module: outbound proxy resolution and local bypass policy",)),
+    "core/app/configuration/daemon_proxy/probe.py": ("resident", ("new-module: bounded operator proxy diagnostic",)),
     "core/app/configuration/daemon_proxy/store.py": ("resident", ("new-module: private versioned proxy preference storage",)),
     "core/app/configuration/daemon_proxy/transport.py": ("resident", ("new-module: explicit proxy and direct HTTP routing",)),
     "core/app/configuration/daemon_proxy/requests.py": ("resident", ("new-module: operator proxy request results and error mapping",)),

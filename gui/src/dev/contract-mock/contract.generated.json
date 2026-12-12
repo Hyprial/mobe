@@ -9674,6 +9674,254 @@
         }
       ]
     },
+    "daemon.proxy.test": {
+      "path": "/daemon/request/daemon.proxy.test",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "expectedRevision": 3
+          },
+          {
+            "expectedRevision": 0
+          },
+          {
+            "expectedRevision": 2
+          },
+          {
+            "expectedRevision": 4
+          },
+          {
+            "expectedRevision": 5
+          },
+          {
+            "expectedRevision": 6
+          },
+          {
+            "expectedRevision": 0
+          },
+          {
+            "expectedRevision": 3
+          },
+          {
+            "expectedRevision": 3
+          }
+        ],
+        "properties": {
+          "expectedRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expectedRevision"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A completed link test always returns a route, direct leg, and verdict."
+      },
+      "examples": [
+        {
+          "description": "Verify a custom proxy at revision 3 with verified tunnel transport and no IP literals.",
+          "kind": "success",
+          "name": "proxy-working",
+          "params": {
+            "expectedRevision": 3
+          },
+          "result": {
+            "direct": {
+              "elapsedMs": 90,
+              "location": "US",
+              "status": "ok",
+              "usedProxy": false
+            },
+            "revision": 3,
+            "route": "proxy",
+            "through": {
+              "elapsedMs": 145,
+              "location": "SG",
+              "status": "ok",
+              "usedProxy": true
+            },
+            "verdict": "working"
+          }
+        },
+        {
+          "description": "Run a link test when the saved revision resolves to direct transport.",
+          "kind": "success",
+          "name": "direct-ok",
+          "params": {
+            "expectedRevision": 0
+          },
+          "result": {
+            "direct": {
+              "elapsedMs": 85,
+              "location": "US",
+              "status": "ok",
+              "usedProxy": false
+            },
+            "revision": 0,
+            "route": "direct",
+            "verdict": "direct"
+          }
+        },
+        {
+          "description": "Report same_exit for matching exits over a verified proxy; exitAddress is optional.",
+          "kind": "success",
+          "name": "proxy-same-exit",
+          "params": {
+            "expectedRevision": 2
+          },
+          "result": {
+            "direct": {
+              "elapsedMs": 88,
+              "location": "US",
+              "status": "ok",
+              "usedProxy": false
+            },
+            "revision": 2,
+            "route": "proxy",
+            "through": {
+              "elapsedMs": 132,
+              "location": "US",
+              "status": "ok",
+              "usedProxy": true
+            },
+            "verdict": "same_exit"
+          }
+        },
+        {
+          "description": "Report verdict failed when the proxied leg fails even if the direct control succeeds.",
+          "kind": "success",
+          "name": "proxy-failed-direct-ok",
+          "params": {
+            "expectedRevision": 4
+          },
+          "result": {
+            "direct": {
+              "elapsedMs": 82,
+              "location": "US",
+              "status": "ok",
+              "usedProxy": false
+            },
+            "revision": 4,
+            "route": "proxy",
+            "through": {
+              "elapsedMs": 5000,
+              "status": "timeout",
+              "usedProxy": true
+            },
+            "verdict": "failed"
+          }
+        },
+        {
+          "description": "Report bypassed when the proxied leg succeeds without an observed proxy tunnel.",
+          "kind": "success",
+          "name": "proxy-bypassed",
+          "params": {
+            "expectedRevision": 5
+          },
+          "result": {
+            "direct": {
+              "elapsedMs": 80,
+              "location": "US",
+              "status": "ok",
+              "usedProxy": false
+            },
+            "revision": 5,
+            "route": "proxy",
+            "through": {
+              "elapsedMs": 84,
+              "location": "US",
+              "status": "ok",
+              "usedProxy": false
+            },
+            "verdict": "bypassed"
+          }
+        },
+        {
+          "description": "Keep a direct control failure visible while reporting working for a verified proxy leg.",
+          "kind": "success",
+          "name": "proxy-working-control-failed",
+          "params": {
+            "expectedRevision": 6
+          },
+          "result": {
+            "direct": {
+              "elapsedMs": 120,
+              "status": "network_error",
+              "usedProxy": false
+            },
+            "revision": 6,
+            "route": "proxy",
+            "through": {
+              "elapsedMs": 160,
+              "location": "SG",
+              "status": "ok",
+              "usedProxy": true
+            },
+            "verdict": "working"
+          }
+        },
+        {
+          "description": "Reject caller-supplied destinations on daemon.proxy.test.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "daemon.proxy.test params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "caller-url-rejected",
+          "params": {
+            "expectedRevision": 3,
+            "url": "https://example.test"
+          }
+        },
+        {
+          "description": "Reject a link test for a stale expectedRevision and return currentRevision only.",
+          "error": {
+            "code": "PROXY_REVISION_CONFLICT",
+            "data": {
+              "currentRevision": 3
+            },
+            "message": "Daemon proxy settings changed. Reload and try again."
+          },
+          "kind": "domain-error",
+          "name": "revision-conflict",
+          "params": {
+            "expectedRevision": 0
+          }
+        },
+        {
+          "description": "Reject callers other than an admitted local operator.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Daemon proxy methods require an admitted local operator."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "expectedRevision": 3
+          }
+        },
+        {
+          "description": "Report an unavailable policy, unreadable store, or concurrent test on the same home.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Daemon proxy test is unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "expectedRevision": 3
+          }
+        }
+      ]
+    },
     "daemon.restart": {
       "path": "/daemon/request/daemon.restart",
       "paramsSchema": {

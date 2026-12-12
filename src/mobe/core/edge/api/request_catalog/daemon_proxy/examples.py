@@ -1,4 +1,4 @@
-"""Synthetic contract examples for daemon.proxy.get and daemon.proxy.set."""
+"""Synthetic contract examples for daemon.proxy.get, daemon.proxy.set, and daemon.proxy.test."""
 
 from __future__ import annotations
 
@@ -208,6 +208,136 @@ _SET_EXAMPLES = MethodExampleSet(
     empty_not_applicable="A successful replacement always returns the committed daemon proxy state.",
 )
 
-EXAMPLES = (_GET_EXAMPLES, _SET_EXAMPLES)
+def _leg(
+    status: str, elapsed_ms: int, *, used_proxy: bool = False, location: str | None = None
+) -> dict[str, object]:
+    leg: dict[str, object] = {"status": status, "elapsedMs": elapsed_ms, "usedProxy": used_proxy}
+    if location is not None:
+        leg["location"] = location
+    return leg
+
+
+def _test_case(
+    name: str,
+    description: str,
+    revision: int,
+    route: str,
+    verdict: str,
+    direct: dict[str, object],
+    through: dict[str, object] | None = None,
+) -> MethodExample:
+    result: dict[str, object] = {
+        "revision": revision,
+        "route": route,
+        "direct": direct,
+        "verdict": verdict,
+    }
+    if through is not None:
+        result["through"] = through
+    return MethodExample(name, "success", description, {"expectedRevision": revision}, result=result)
+
+
+_TEST_EXAMPLES = MethodExampleSet(
+    "daemon.proxy.test",
+    cases=(
+        _test_case(
+            "proxy-working",
+            "Verify a custom proxy at revision 3 with verified tunnel transport and no IP literals.",
+            3,
+            "proxy",
+            "working",
+            _leg("ok", 90, location="US"),
+            _leg("ok", 145, used_proxy=True, location="SG"),
+        ),
+        _test_case(
+            "direct-ok",
+            "Run a link test when the saved revision resolves to direct transport.",
+            0,
+            "direct",
+            "direct",
+            _leg("ok", 85, location="US"),
+        ),
+        _test_case(
+            "proxy-same-exit",
+            "Report same_exit for matching exits over a verified proxy; exitAddress is optional.",
+            2,
+            "proxy",
+            "same_exit",
+            _leg("ok", 88, location="US"),
+            _leg("ok", 132, used_proxy=True, location="US"),
+        ),
+        _test_case(
+            "proxy-failed-direct-ok",
+            "Report verdict failed when the proxied leg fails even if the direct control succeeds.",
+            4,
+            "proxy",
+            "failed",
+            _leg("ok", 82, location="US"),
+            _leg("timeout", 5000, used_proxy=True),
+        ),
+        _test_case(
+            "proxy-bypassed",
+            "Report bypassed when the proxied leg succeeds without an observed proxy tunnel.",
+            5,
+            "proxy",
+            "bypassed",
+            _leg("ok", 80, location="US"),
+            _leg("ok", 84, used_proxy=False, location="US"),
+        ),
+        _test_case(
+            "proxy-working-control-failed",
+            "Keep a direct control failure visible while reporting working for a verified proxy leg.",
+            6,
+            "proxy",
+            "working",
+            _leg("network_error", 120),
+            _leg("ok", 160, used_proxy=True, location="SG"),
+        ),
+        MethodExample(
+            "caller-url-rejected",
+            "invalid-params",
+            "Reject caller-supplied destinations on daemon.proxy.test.",
+            {"expectedRevision": 3, "url": "https://example.test"},
+            error=MethodExampleError(
+                ipc_errors.INVALID_ARGUMENT,
+                "daemon.proxy.test params do not match the declared schema at <root>",
+            ),
+        ),
+        MethodExample(
+            "revision-conflict",
+            "domain-error",
+            "Reject a link test for a stale expectedRevision and return currentRevision only.",
+            {"expectedRevision": 0},
+            error=MethodExampleError(
+                ipc_errors.PROXY_REVISION_CONFLICT,
+                "Daemon proxy settings changed. Reload and try again.",
+                data={"currentRevision": 3},
+            ),
+        ),
+        MethodExample(
+            "denied",
+            "domain-error",
+            "Reject callers other than an admitted local operator.",
+            {"expectedRevision": 3},
+            error=MethodExampleError(
+                ipc_errors.CALLER_NOT_AUTHORIZED,
+                "Daemon proxy methods require an admitted local operator.",
+            ),
+        ),
+        MethodExample(
+            "unavailable",
+            "domain-error",
+            "Report an unavailable policy, unreadable store, or concurrent test on the same home.",
+            {"expectedRevision": 3},
+            error=MethodExampleError(
+                ipc_errors.SERVICE_UNAVAILABLE,
+                "Daemon proxy test is unavailable.",
+            ),
+        ),
+    ),
+    empty_not_applicable="A completed link test always returns a route, direct leg, and verdict.",
+)
+
+EXAMPLES = (_GET_EXAMPLES, _SET_EXAMPLES, _TEST_EXAMPLES)
 
 __all__ = ["EXAMPLES"]
