@@ -403,20 +403,6 @@ class _IpcDispatchMixin:
             return self._ipc_autoupdate_trigger()
         if method == "ps":
             return self._ipc_ps(params)
-        if method == "dispatch.matrix.resolve":
-            return self._ipc_dispatch_matrix_resolve(params)
-        if method == "workflow.remote.current":
-            return self._ipc_workflow_remote_current(params)
-        if method in ("workflow.worker.stop", "workflow.worker.restart"):
-            return self._ipc_workflow_worker_control(method, params)
-        if method == "workflow.start":
-            return self._ipc_workflow_start(params)
-        if method == "workflow.plan":
-            return self._ipc_workflow_plan(params)
-        if method == "workflow.expansion.plan":
-            return self._ipc_workflow_expansion_plan(params)
-        if method in ("workflow.complete", "workflow.fail"):
-            return self._ipc_workflow_complete_or_fail(method, params)
         if method in (
             "pac.flag.set",
             "pac.flag.reset",
