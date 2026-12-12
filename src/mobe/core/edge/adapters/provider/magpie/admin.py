@@ -3,6 +3,7 @@
 import json
 import re
 import secrets
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from mobe.core.runtime.ports import ModelProviderError
@@ -12,18 +13,33 @@ from .gateway import Gateway, discover
 from .service import MagpieProvider, command, locked
 
 
-def _verified_gateway(gateway: Gateway) -> Gateway:
+def _verified_gateway(
+    gateway: Gateway,
+    *,
+    expected_version: str | None = None,
+    require_version: bool = False,
+) -> tuple[Gateway, str | None]:
     receipt = discover(require_receipt=True)
-    if receipt.url != gateway.url:
+    expected_pid = getattr(gateway, "pid", None)
+    actual_pid = getattr(receipt, "pid", None)
+    if receipt.url != gateway.url or (
+        expected_pid is not None and actual_pid != expected_pid
+    ):
         raise ModelProviderError("gateway_identity")
-    receipt.verify()
-    return receipt
+    version = receipt.verify()
+    if not isinstance(version, str) or not version:
+        version = None
+    if require_version and version != expected_version:
+        raise ModelProviderError("gateway_identity")
+    return receipt, version
 
 
-def _verify_admin(gateway: Gateway, secret: str) -> None:
-    state = _verified_gateway(gateway).get("/v1/magpie/admin/providers", token=secret)
+def _verify_admin(gateway: Gateway, secret: str) -> tuple[Gateway, str | None]:
+    verified, version = _verified_gateway(gateway)
+    state = verified.get("/v1/magpie/admin/providers", token=secret)
     if not isinstance(state.get("gateway"), dict):
         raise ModelProviderError("gateway_response")
+    return verified, version
 
 
 def _new(path: Path) -> dict[str, str]:
@@ -75,6 +91,28 @@ def _key_id(record: dict[str, str]) -> str | None:
     return ids[0] if ids else None
 
 
+@dataclass(frozen=True, slots=True)
+class ManagementSession:
+    gateway: Gateway
+    secret: str = field(repr=False)
+    version: str | None = None
+
+    def request(self, path: str, body: dict | None = None) -> dict:
+        verified, _ = _verified_gateway(
+            self.gateway,
+            expected_version=self.version,
+            require_version=True,
+        )
+        try:
+            return verified.request(
+                "/v1/magpie/admin/" + path, token=self.secret, payload=body
+            )
+        except ModelProviderError as error:
+            if body is not None and error.reason == "gateway_response":
+                raise ModelProviderError("outcome_unknown") from None
+            raise
+
+
 class MagpieManagement:
     def __init__(self, provider: MagpieProvider) -> None:
         self._provider = provider
@@ -82,26 +120,24 @@ class MagpieManagement:
     def ensure_admin(self) -> None:
         self._session()
 
-    def request(self, path: str, body: dict | None = None) -> dict:
-        gateway, secret = self._session()
-        try:
-            return _verified_gateway(gateway).request('/v1/magpie/admin/' + path, token=secret, payload=body)
-        except ModelProviderError as error:
-            if body is not None and error.reason == 'gateway_response':
-                raise ModelProviderError('outcome_unknown') from None
-            raise
+    def open_session(self) -> ManagementSession:
+        gateway, secret, version = self._session()
+        return ManagementSession(gateway, secret, version)
 
-    def _session(self) -> tuple[Gateway, str]:
+    def request(self, path: str, body: dict | None = None) -> dict:
+        return self.open_session().request(path, body)
+
+    def _session(self) -> tuple[Gateway, str, str | None]:
         gateway, _ = self._provider.ready()
         directory = self._provider.directory
         with locked(directory, "admin.lock"):
-            _verified_gateway(gateway)
+            pinned, _ = _verified_gateway(gateway)
             path = directory / "admin.json"
             record = _load(path)
             if record["phase"] == "active":
                 try:
-                    _verify_admin(gateway, record["secret"])
-                    return gateway, record['secret']
+                    verified, version = _verify_admin(pinned, record["secret"])
+                    return verified, record["secret"], version
                 except ModelProviderError as error:
                     if (
                         error.reason != "authorization_rejected"
@@ -124,7 +160,7 @@ class MagpieManagement:
             if key_id is None:
                 raise ModelProviderError("management_unavailable")
             command("gateway-key", "admin", key_id, "local")
-            _verify_admin(gateway, record["secret"])
+            verified, version = _verify_admin(pinned, record["secret"])
             record["phase"] = "active"
             write_private_file_atomic(path, json.dumps(record).encode())
-            return gateway, record['secret']
+            return verified, record["secret"], version

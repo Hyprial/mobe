@@ -18650,11 +18650,11 @@
                 "accounts": [],
                 "canAddAccount": false,
                 "canImportKey": true,
-                "canSetEnabled": false,
+                "canSetEnabled": true,
                 "keys": [
                   {
                     "canRemove": true,
-                    "canSetEnabled": false,
+                    "canSetEnabled": true,
                     "keyId": "sample-key-id"
                   }
                 ],
@@ -18857,6 +18857,10 @@
           },
           {
             "kind": "subscription",
+            "provider": "example-sub"
+          },
+          {
+            "kind": "subscription",
             "provider": "example"
           },
           {
@@ -18993,6 +18997,21 @@
           "params": {
             "kind": "subscription",
             "provider": "example"
+          }
+        },
+        {
+          "description": "Start sign-in for the subscription offered by the directory.",
+          "kind": "success",
+          "name": "catalog-subscription",
+          "params": {
+            "kind": "subscription",
+            "provider": "example-sub"
+          },
+          "result": {
+            "operationId": "example-flow",
+            "state": "waiting",
+            "userCode": "AB-CD",
+            "verificationUrl": "https://example.test/device"
           }
         },
         {
@@ -19451,6 +19470,296 @@
           "params": {
             "keyId": "sample-key-id",
             "provider": "example"
+          }
+        }
+      ]
+    },
+    "user.provider.setEnabled": {
+      "path": "/daemon/request/user.provider.setEnabled",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          },
+          {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          },
+          {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          },
+          {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        ],
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "keyId"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "scope": {
+                "const": "provider"
+              }
+            },
+            "type": "object"
+          },
+          {
+            "properties": {
+              "scope": {
+                "const": "key"
+              }
+            },
+            "required": [
+              "keyId"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "keyId": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "provider": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "provider",
+              "key"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "scope",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "enabled",
+        "keyId",
+        "provider",
+        "scope"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A successful operation has a receipt."
+      },
+      "examples": [
+        {
+          "description": "Local operator request.",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          "result": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Unexpected parameter.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Account service unavailable.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Only an admitted local operator may access accounts.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Operator required."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Local grant ownership cannot be determined.",
+          "error": {
+            "code": "PROVIDER_STORE_UNAVAILABLE",
+            "data": {
+              "reason": "grant-ledger-unreadable"
+            },
+            "message": "The local grant ledger could not be read."
+          },
+          "kind": "domain-error",
+          "name": "ledger-unavailable",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Managed or ambiguous grant entries cannot be changed directly.",
+          "error": {
+            "code": "MODEL_CONFIGURATION_CONFLICT",
+            "message": "This entry is managed by a service grant and cannot be changed directly."
+          },
+          "kind": "domain-error",
+          "name": "managed",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Disable a single API key.",
+          "kind": "success",
+          "name": "key-disabled",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          },
+          "result": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        },
+        {
+          "description": "Cannot disable the last active key in use.",
+          "error": {
+            "code": "MODEL_CONFIGURATION_CONFLICT",
+            "message": "Enable another key before disabling or removing the last key in use."
+          },
+          "kind": "domain-error",
+          "name": "last-key",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        },
+        {
+          "description": "Gateway version does not support enabled-state switches.",
+          "error": {
+            "code": "UNSUPPORTED_CAPABILITY",
+            "message": "This model gateway version does not support changing enabled state."
+          },
+          "kind": "domain-error",
+          "name": "unsupported",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Target entry or key does not exist.",
+          "error": {
+            "code": "TARGET_NOT_FOUND",
+            "message": "The requested entry, account, key or login does not exist."
+          },
+          "kind": "domain-error",
+          "name": "missing",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        },
+        {
+          "description": "Switch outcome could not be confirmed on re-read.",
+          "error": {
+            "code": "SUBMIT_OUTCOME_UNKNOWN",
+            "message": "The operation outcome could not be confirmed."
+          },
+          "kind": "domain-error",
+          "name": "unknown-outcome",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
           }
         }
       ]
