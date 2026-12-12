@@ -104,6 +104,48 @@ func TestControlResponseRequiresCompleteFrame(t *testing.T) {
 	}
 }
 
+func TestInvitationDecisionConsumerStates(t *testing.T) {
+	issued := InviteDecision{
+		TailnetID: "root", SpaceID: "child", InviteID: "i", Generation: "g",
+		State: InviteStateIssued, BoundSubject: "uid",
+	}
+	consumer := identity("member")
+	redeemed := issued
+	redeemed.State = InviteStateRedeemed
+	redeemed.Owner, redeemed.DeviceID = consumer.Owner, consumer.DeviceID
+	redeemed.MasterPublic, redeemed.ServerPublic = consumer.MasterPublic, consumer.ServerPublic
+	redeemed.Peer = key.NewNode().Public().String()
+	for _, decision := range []InviteDecision{issued, redeemed} {
+		if !validInviteDecision(decision) {
+			t.Fatalf("rejected complete %s decision", decision.State)
+		}
+		decision.State = InviteStateWithdrawn
+		if !validInviteDecision(decision) {
+			t.Fatal("withdrawal lost the original consumption state")
+		}
+		decision.Peer = decision.MasterPublic
+		decision.DeviceID = "incomplete"
+		if validInviteDecision(decision) {
+			t.Fatal("withdrawal accepted an incomplete or aliased consumer")
+		}
+	}
+	for name, change := range map[string]func(*InviteDecision){
+		"missing generation": func(d *InviteDecision) { d.Generation = "" },
+		"missing scope":      func(d *InviteDecision) { d.SpaceID = "" },
+		"prefixed subject":   func(d *InviteDecision) { d.BoundSubject = "user:uid" },
+		"issued with owner":  func(d *InviteDecision) { d.State = InviteStateIssued },
+		"partial consumer":   func(d *InviteDecision) { d.Peer = "" },
+		"reused server key":  func(d *InviteDecision) { d.Peer = d.ServerPublic },
+		"retired state":      func(d *InviteDecision) { d.State = "claimed" },
+	} {
+		decision := redeemed
+		change(&decision)
+		if validInviteDecision(decision) {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
 func TestRejectIdentityReplacementAndMissingTombstone(t *testing.T) {
 	a, b := identity("a"), identity("b")
 	m := openTest(t, b)
