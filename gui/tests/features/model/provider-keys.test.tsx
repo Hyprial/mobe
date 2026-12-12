@@ -235,7 +235,8 @@ describe('removing a credential', () => {
     const api = fakeApi();
     renderWithNotifications(<Page api={api} />);
     fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
-    fireEvent.click(screen.getByRole('button', { name: '删除 Key key-1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Key key-1 操作菜单' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Key key-1 操作菜单' })).getByRole('menuitem', { name: '删除 Key' }));
     const dialog = await screen.findByRole('dialog', { name: '删除 Key' });
     expect(dialog).toHaveTextContent('使用 openai 的 Agent 会改用其余 1 个已启用的账号或 Key。');
     fireEvent.click(within(dialog).getByRole('button', { name: '删除 Key' }));
@@ -252,7 +253,8 @@ describe('removing a credential', () => {
     });
     renderWithNotifications(<Page api={api} />);
     fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
-    fireEvent.click(screen.getByRole('button', { name: '退出账号 acct-1' }));
+    fireEvent.click(screen.getByRole('button', { name: '订阅账号 acct-1 操作菜单' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: '订阅账号 acct-1 操作菜单' })).getByRole('menuitem', { name: '退出账号' }));
     const dialog = await screen.findByRole('dialog', { name: '退出账号' });
     fireEvent.click(within(dialog).getByRole('button', { name: '退出账号' }));
     expect(await within(dialog).findByText('这是正在使用的最后一把 Key。请先启用另一把，再删除它。')).toBeInTheDocument();
@@ -281,7 +283,8 @@ describe('writes that answer after the page went away', () => {
     const api = fakeApi([openai], { removeCredential: vi.fn(() => new Promise<undefined>((resolve) => { answer = () => resolve(undefined); })) });
     const { unmount } = renderWithNotifications(<Page api={api} />);
     fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
-    fireEvent.click(screen.getByRole('button', { name: '删除 Key key-1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Key key-1 操作菜单' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Key key-1 操作菜单' })).getByRole('menuitem', { name: '删除 Key' }));
     fireEvent.click(within(await screen.findByRole('dialog', { name: '删除 Key' })).getByRole('button', { name: '删除 Key' }));
     await waitFor(() => expect(api.removeCredential).toHaveBeenCalledTimes(1));
     unmount();
@@ -344,9 +347,11 @@ describe('a gateway that is not running', () => {
 });
 
 describe('a provider row', () => {
-  it('says whether the provider is enabled', async () => {
+  it('says whether the provider is enabled and folds disabled providers until expanded', async () => {
     renderWithNotifications(<Page api={fakeApi([openai, { ...openai, provider: 'zeta', enabled: false }])} />);
     expect(await screen.findByRole('button', { name: /openai/ })).toHaveTextContent('已启用');
+    expect(screen.queryByRole('button', { name: /zeta/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /已停用（1）/ }));
     expect(screen.getByRole('button', { name: /zeta/ })).toHaveTextContent('已停用');
   });
 
@@ -379,22 +384,30 @@ describe('a provider row', () => {
     expect(within(dialog).getByRole('tab', { name: '订阅账号' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('draws only the entries whose ports exist', async () => {
+  it('keeps row add entries reachable and notifies unavailable when a write port is absent', async () => {
     const { beginLogin: _b, ...rest } = fakeApi();
     renderWithNotifications(<Page api={rest} />);
     fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
     expect(screen.getByRole('button', { name: '再添加一把 Key' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '再登录一个账号' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '再登录一个账号' }));
+    expectUnavailableToast('订阅账号登录暂不可用。');
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 
 describe('ports the catalog does not admit', () => {
-  it('draws no add or remove control when those ports are absent', async () => {
+  it('keeps add and remove controls reachable and notifies unavailable without opening dialogs when those ports are absent', async () => {
     const { importKey: _i, beginLogin: _b, removeCredential: _r, ...rest } = fakeApi();
     renderWithNotifications(<Page api={rest} />);
     fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
-    expect(screen.queryByRole('button', { name: '添加' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /删除 Key|退出账号/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    expectUnavailableToast('添加模型服务商暂不可用。');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    for (const close of screen.queryAllByRole('button', { name: '关闭提示' })) fireEvent.click(close);
+    fireEvent.click(screen.getByRole('button', { name: 'Key key-1 操作菜单' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Key key-1 操作菜单' })).getByRole('menuitem', { name: '删除 Key' }));
+    expectUnavailableToast('删除账号或 Key暂不可用。');
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('keeps the control and notifies on use when the call is refused at runtime', async () => {
