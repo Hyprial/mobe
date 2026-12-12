@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 import os
 from pathlib import Path
 import socket
+import ssl
 from typing import Any
 
 from mobe.kernel import manysys
@@ -53,10 +54,14 @@ class DaemonProxy:
             system=manysys.system_proxy_settings,
         )
 
-    def handler(self, *, expected_revision: int | None = None) -> DaemonProxyHandler:
-        """Pin one effective route for the lifetime of an HTTP opener."""
+    def handler(
+        self, *, expected_revision: int | None = None, context: ssl.SSLContext | None = None
+    ) -> DaemonProxyHandler:
+        """Bind the selected route and the caller's optional TLS context to one opener."""
         return proxy_handler(
-            self.snapshot(expected_revision=expected_revision), resolver=_local_addresses
+            self.snapshot(expected_revision=expected_revision),
+            resolver=_local_addresses,
+            context=context,
         )
 
     def _resolve(self, record: dict[str, Any]) -> ProxySnapshot:
