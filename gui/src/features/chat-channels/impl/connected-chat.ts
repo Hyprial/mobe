@@ -13,8 +13,8 @@
   (or onto the conversation the daemon names) and otherwise only at page level, so
   switching targets while a lookup is in flight cannot attribute A's result to B.
 - The same ChatView renders every composition. Without a target directory,
-  participant-scoped conversation heads provide read-only selection by document.
-  Only declared targets are eligible for sending or opening a new conversation.
+  a listed direct conversation can send to its canonical agent peer using the
+  listed send id. Only the target directory enables starting a conversation.
 - Method wiring, in the order the page needs it:
   `targets` (authoritative chat-object directory; membership, kind and
   deliverable flag; the label is the row's displayName, otherwise the full
@@ -127,8 +127,7 @@
   conversation is shown without a conversation claim. A refused or failed
   target read is a visible load failure with a retry, never an empty list; the
   composition hands the target port down only when its method is callable. The
-  target directory and message read ports are required here: the page does not
-  mount the controller without them.
+  shared controller requires the message read port.
 - `message.query` port (#569 mobile guard, 2026-12-09): the port is optional. A
   composition whose catalog does not admit `message.query` (the mobile
   whitelist) hands none, and start-up then reads the conversation directory
@@ -136,8 +135,7 @@
   leaves, without asking a method the catalog refuses.
  */
 
-import { useMemo } from 'react';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { ClientError, methodRefusal } from '../../../client';
 import type { UnavailableDetail } from '../../../components/notifications';
 import type { ConversationMessage, SessionTarget } from '../../../state/gui-view-model';
@@ -206,6 +204,7 @@ export interface ConnectedChatEntry extends HistoryProgress {
 }
 
 export interface ConnectedChatSnapshot {
+  readonly participant?: string;
   readonly status: 'loading' | 'ready' | 'error';
   readonly error?: string;
   /** Page-level notice outside the selected object (directory/recovery). */
@@ -313,6 +312,8 @@ function mergeMessages(
   for (const item of entries) messages.set(item.messageId, messageOf(item, targetId, identity));
   return [...messages.values()].sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? '') || a.id.localeCompare(b.id));
 }
+
+type Directory = Pick<ConnectedChatSnapshot, 'participant' | 'sessions' | 'groups' | 'groupsUnknown'>;
 
 /** Owns chat read/send projection; components stay controlled and stateless. */
 export class ConnectedChatController {
@@ -436,28 +437,30 @@ export class ConnectedChatController {
     }
   }
 
-  private applyDirectory(dir: { readonly sessions: ConversationHead[]; readonly groups: GroupHead[]; readonly groupsUnknown: boolean }, withTargets = false): void {
+  private applyDirectory(dir: Directory, withTargets = false): void {
     const selected = new Set<string>();
     for (const session of dir.sessions) {
       if (!selected.has(session.peer)) this.conversations.set(session.peer, session.conversationId);
       selected.add(session.peer);
     }
-    this.update({ sessions: dir.sessions, groups: dir.groups, groupsUnknown: dir.groupsUnknown,
+    this.update({ ...dir,
       ...(withTargets ? { conversationTargetIds: [...this.conversations.keys()] } : {}) });
   }
 
   /** Reads every `conversations.list` page; null when `fresh` turned false meanwhile. */
-  private async readDirectory(fresh: () => boolean): Promise<{ readonly sessions: ConversationHead[]; readonly groups: GroupHead[]; readonly groupsUnknown: boolean } | null> {
+  private async readDirectory(fresh: () => boolean): Promise<Directory | null> {
     const list = this.port.conversations;
     if (!list) return { sessions: [], groups: [], groupsUnknown: false };
     const entries: ConversationPage['entries'][number][] = [];
     const groupEntries: GroupHead[] = [];
     let recordUnavailable = false;
+    let participant: string | undefined;
     const cursors = new Set<string>();
     let cursor: string | undefined;
     do {
       const page = this.port.includeGroups ? await list(cursor, ['direct', 'group']) : await list(cursor);
       if (!fresh()) return null;
+      if (this.port.identity?.startsWith('u.')) participant ??= page.participant;
       entries.push(...page.entries);
       if (page.groups) groupEntries.push(...page.groups);
       if (page.recordAvailable === false) recordUnavailable = true;
@@ -469,6 +472,7 @@ export class ConnectedChatController {
     for (const [key, head] of newest) this.documents.set(key, head.documentId);
     const groupMap = newestByKey(groupEntries, group => group.conversationId, group => group.lastMessageAtMs);
     return {
+      participant,
       sessions: [...newest.values()]
         .filter(row => !this.port.targets || this.eligible.some(target => target.targetUri === row.peer))
         .sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs),
@@ -499,9 +503,19 @@ export class ConnectedChatController {
     return found ? { status: 'found', documentId: found } : { status: 'absent' };
   }
 
-  /** A recovery result may only be projected onto a target the directory still declares. */
   private knownTarget(targetId: string): boolean {
     return this.snapshot.targets.some(target => target.id === targetId);
+  }
+
+  private hasListedSession(targetId: string, conversationId?: string): boolean {
+    return this.snapshot.sessions.some(row =>
+      row.peer === targetId && (conversationId === undefined || row.conversationId === conversationId));
+  }
+
+  private canAddress(targetId: string, conversationId?: string | null): boolean {
+    if (this.port.targets) return this.knownTarget(targetId);
+    return conversationId !== null && conversationId !== '' && isCanonicalAgentUri(targetId)
+      && this.hasListedSession(targetId, conversationId);
   }
 
   /** Re-reads only the stored operation key; it never dispatches a send. */
@@ -535,12 +549,14 @@ export class ConnectedChatController {
         .filter(row => row.conversationId === result.conversationId).map(row => row.peer);
       const unstarted = owner !== null && (this.snapshot.entries[owner]?.conversationId ?? null) === null
         ? [owner] : [];
-      const candidates = [...holders, ...listed, ...unstarted].filter(id => this.knownTarget(id));
+      const candidates = [...holders, ...listed, ...unstarted]
+        .filter(id => this.canAddress(id, result.conversationId));
       const target = candidates.find(id => id === owner) ?? candidates[0];
       if (target) {
         this.conversations.set(target, result.conversationId);
         this.attaching.set(documentKey(target, result.conversationId), { reads: 0, dueAtMs: 0 });
-        this.select(target);
+        if (this.knownTarget(target)) this.select(target);
+        else this.selectConversation(target, result.conversationId);
         this.entry(target, {
           operation: {
             targetId: target, requestId: result.operationKey,
@@ -550,14 +566,15 @@ export class ConnectedChatController {
         });
         return;
       }
-      if (owner && this.knownTarget(owner)) this.entry(owner, { notice: result.notice });
-      else this.update({ notice: result.notice });
+      if (owner && this.canAddress(owner)) {
+        this.entry(owner, { notice: result.notice });
+      } else this.update({ notice: result.notice });
       return;
     }
     if (result.status === 'unknown') {
       this.recoveryOwnsNotice = true;
       this.update({ recoveryPending: true, notice: result.notice });
-      if (this.pendingOwner && this.knownTarget(this.pendingOwner)) {
+      if (this.pendingOwner && this.canAddress(this.pendingOwner)) {
         this.entry(this.pendingOwner, { notice: result.notice });
       }
     }
@@ -619,7 +636,7 @@ export class ConnectedChatController {
   }
 
   select(targetId: string, mode?: 'new'): void {
-    if (!this.snapshot.targets.some(target => target.id === targetId)) return;
+    if (!this.knownTarget(targetId)) return;
     this.update({ activeTargetId: targetId });
     const conversationId = mode === 'new' ? null : this.conversations.get(targetId) ?? null;
     if (conversationId) {
@@ -636,7 +653,7 @@ export class ConnectedChatController {
   }
 
   selectConversation(targetId: string, conversationId: string): void {
-    if (!this.snapshot.sessions.some(row => row.peer === targetId && row.conversationId === conversationId)) return;
+    if (!this.hasListedSession(targetId, conversationId)) return;
     if (this.port.targets && !this.knownTarget(targetId)) return;
     this.conversations.set(targetId, conversationId);
     this.update({ activeTargetId: targetId });
@@ -650,11 +667,12 @@ export class ConnectedChatController {
   async send(targetId: string, text: string): Promise<void> {
     const send = this.port.send;
     const entry = this.snapshot.entries[targetId] ?? EMPTY_ENTRY;
+    const conversationId = entry.conversationId;
     if (!send || !this.port.identity || this.port.isCurrentSession?.() === false) return;
-    if (!this.snapshot.targets.some(target => target.id === targetId)) return;
+    if (!this.port.targets && this.snapshot.activeTargetId !== targetId) return;
+    if (!this.canAddress(targetId, conversationId)) return;
     if (entry.operation?.status === 'in-flight') return;
     if (text.trim().length === 0) return;
-    const conversationId = entry.conversationId;
     const previousStatus = entry.operation?.status;
     this.entry(targetId, {
       operation: { targetId, requestId: '', status: 'in-flight', canRetry: false },
@@ -664,7 +682,7 @@ export class ConnectedChatController {
       to: [targetId], message: text, ...(conversationId === null ? {} : { conversationId }),
     });
     if (this.port.isCurrentSession?.() === false) return;
-    if (!this.snapshot.targets.some(target => target.id === targetId)) return;
+    if (this.port.targets && !this.knownTarget(targetId)) return;
     if ((this.snapshot.entries[targetId]?.conversationId ?? null) !== conversationId) return;
     if (outcome.status === 'accepted') {
       const adopted = outcome.conversationId;
@@ -807,7 +825,7 @@ export class ConnectedChatController {
       this.entry(targetId, {
         ...applyHistoryPage(EMPTY_HISTORY_PROGRESS, TAIL_HISTORY_QUERY, page),
         conversationId, historyStatus: 'ready',
-        messages: mergeMessages(sentRows(), page.entries, targetId, this.port.identity),
+        messages: mergeMessages(sentRows(), page.entries, targetId, this.snapshot.participant ?? this.port.identity),
       });
     } catch (error) {
       if (epoch !== this.historyEpoch) return;
@@ -853,7 +871,7 @@ export class ConnectedChatController {
       if (current?.conversationId !== conversationId || current.historyStatus !== 'ready') return;
       this.entry(targetId, {
         ...applyHistoryPage(current, query, page),
-        messages: mergeMessages(current.messages, page.entries, targetId, this.port.identity),
+        messages: mergeMessages(current.messages, page.entries, targetId, this.snapshot.participant ?? this.port.identity),
         historyError: undefined,
       });
     } catch (error) {
@@ -905,7 +923,7 @@ export class ConnectedChatController {
         this.entry(targetId, {
           ...applyHistoryPage(EMPTY_HISTORY_PROGRESS, TAIL_HISTORY_QUERY, page),
           documentId: lookup.documentId, historyStatus: 'ready', historyError: undefined,
-          messages: mergeMessages(this.snapshot.entries[targetId].messages, page.entries, targetId, this.port.identity),
+          messages: mergeMessages(this.snapshot.entries[targetId].messages, page.entries, targetId, this.snapshot.participant ?? this.port.identity),
         });
         return;
       } catch (error) {
@@ -939,7 +957,7 @@ export class ConnectedChatController {
       this.entry(targetId, {
         ...applyHistoryPage(current, query, page, true),
         loadingMore: false,
-        messages: mergeMessages(current.messages, page.entries, targetId, this.port.identity),
+        messages: mergeMessages(current.messages, page.entries, targetId, this.snapshot.participant ?? this.port.identity),
       });
     } catch (error) {
       if (epoch !== this.historyEpoch || this.snapshot.entries[targetId].historyStatus !== 'ready') return;
