@@ -52,6 +52,12 @@ ADMISSION_CODES: dict[str, frozenset[str]] = {
     "message.send.lookup": frozenset({RETIRED, SUPERSEDED}),
     "message.status": frozenset({RETIRED, SUPERSEDED}),
     "message.pending.batch": frozenset({RETIRED, SUPERSEDED}),
+    "message.ack": frozenset({RETIRED, SUPERSEDED}),
+    "message.pending.list": frozenset({RETIRED, SUPERSEDED}),
+    "message.pending.wait": frozenset({RETIRED, SUPERSEDED}),
+    "message.read_body": frozenset({RETIRED, SUPERSEDED}),
+    "message.reply": frozenset({RETIRED, SUPERSEDED}),
+    "message.settle_hint": frozenset({RETIRED, SUPERSEDED}),
     "progress.list": frozenset({RETIRED, SUPERSEDED}),
     # The local-file path policy authenticates ``from``.
     "orgfs.export": frozenset({RETIRED, SUPERSEDED}),

@@ -1462,30 +1462,6 @@
     },
     {
       "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/message/ack.py",
-      "subject": "ack.<lambda>:message.ack",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/message/observe/outbox.py",
-      "subject": "message_outbox_prune.<lambda>:outbox.prune",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/message/outbox.py",
-      "subject": "outbox_prune.<lambda>:outbox.prune",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/message/reply.py",
-      "subject": "reply.operation:message.reply",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
       "path": "src/mobe/cli/commands/routine/commands.py",
       "subject": "routine_add.operation:routine.add",
       "count": 1
