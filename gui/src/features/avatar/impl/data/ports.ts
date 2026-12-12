@@ -8,8 +8,12 @@
  *   one store. A different client disposes the previous store (reconnect).
  * - `set` writes the returned avatar into the store at once; `AVATAR_REVISION_CONFLICT` invalidates the key so
  *   the next read fetches the current revision. The error is still thrown to the avatar page.
+ * Decision record (DEV-UI-05, 2026-12-12):
+ * - When `client.avatar` handlers exist but `methodAccess` declines them, the callable port methods remain
+ *   undefined (never fabricating records or dispatching declined requests) while `refusals` records the catalog
+ *   refusals so the avatar editor can report them via `useNotifyUnavailable` on user action.
  */
-import { accessRefusal, DomainError, type MethodAccess } from '../../../../client';
+import { accessRefusal, DomainError, type MethodAccess, type MethodRefusal } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
 import type { MobeLook } from '../../../../components/avatar';
 import { daemonSubjectOf, resolveRecord, type AvatarKey, type ResolvedAvatar } from './avatar-keys';
@@ -22,6 +26,13 @@ export interface AvatarChange {
   readonly expectedRevision: number;
 }
 
+export interface AvatarPortRefusals {
+  readonly list?: MethodRefusal;
+  readonly readImage?: MethodRefusal;
+  readonly set?: MethodRefusal;
+  readonly upload?: MethodRefusal;
+}
+
 export interface AvatarPorts {
   readonly list?: (keys: readonly AvatarKey[]) => Promise<readonly ResolvedAvatar[]>;
   readonly readImage?: (imageId: string) => Promise<string>;
@@ -31,6 +42,7 @@ export interface AvatarPorts {
     signal?: AbortSignal,
     onProgress?: (sent: number, total: number) => void,
   ) => Promise<{ readonly imageId: string }>;
+  readonly refusals?: AvatarPortRefusals;
 }
 
 export interface AvatarPortInput {
@@ -79,58 +91,87 @@ function revisionConflict(error: unknown): boolean {
 
 function buildPorts(client: GeneratedClient, access: MethodAccess, store: AvatarStore): AvatarPorts {
   const avatar = client.avatar;
-  const can = (method: string, handler: unknown) => typeof handler === 'function' && accessRefusal(access, method) === null;
   const ports: {
     list?: AvatarPorts['list'];
     readImage?: AvatarPorts['readImage'];
     set?: AvatarPorts['set'];
     upload?: AvatarPorts['upload'];
+    refusals?: AvatarPortRefusals;
   } = {};
-  if (can('avatar.list', avatar?.list)) {
-    ports.list = async (keys) => {
-      const subjects = new Map<string, AvatarKey>();
-      for (const key of keys) {
+  const refusals: {
+    list?: MethodRefusal;
+    readImage?: MethodRefusal;
+    set?: MethodRefusal;
+    upload?: MethodRefusal;
+  } = {};
+  if (typeof avatar?.list === 'function') {
+    const refusal = accessRefusal(access, 'avatar.list');
+    if (refusal === null) {
+      ports.list = async (keys) => {
+        const subjects = new Map<string, AvatarKey>();
+        for (const key of keys) {
+          const subject = daemonSubjectOf(key);
+          if (subject) subjects.set(subject, key);
+        }
+        if (subjects.size === 0) return [];
+        const result = await avatar.list({ subjects: [...subjects.keys()] });
+        return result.avatars.flatMap((record) => {
+          const key = subjects.get(record.subject);
+          return key ? [resolveRecord(key, record)] : [];
+        });
+      };
+    } else {
+      refusals.list = refusal;
+    }
+  }
+  if (typeof avatar?.image?.read === 'function') {
+    const refusal = accessRefusal(access, 'avatar.image.read');
+    if (refusal === null) {
+      ports.readImage = (imageId) => readImageUrl((params) => avatar.image.read(params), imageId);
+    } else {
+      refusals.readImage = refusal;
+    }
+  }
+  if (typeof avatar?.set === 'function') {
+    const refusal = accessRefusal(access, 'avatar.set');
+    if (refusal === null) {
+      ports.set = async (key, change) => {
         const subject = daemonSubjectOf(key);
-        if (subject) subjects.set(subject, key);
-      }
-      if (subjects.size === 0) return [];
-      const result = await avatar.list({ subjects: [...subjects.keys()] });
-      return result.avatars.flatMap((record) => {
-        const key = subjects.get(record.subject);
-        return key ? [resolveRecord(key, record)] : [];
-      });
-    };
-  }
-  if (can('avatar.image.read', avatar?.image?.read)) {
-    ports.readImage = (imageId) => readImageUrl((params) => avatar.image.read(params), imageId);
-  }
-  if (can('avatar.set', avatar?.set)) {
-    ports.set = async (key, change) => {
-      const subject = daemonSubjectOf(key);
-      if (!subject) throw new TypeError(`${key} has no daemon avatar`);
-      try {
-        const { avatar: record } = await avatar.set({ subject, ...change });
-        const resolved = resolveRecord(key, record);
-        store.put(resolved, sourceOf(ports));
-        return store.get(key);
-      } catch (error) {
-        if (revisionConflict(error)) store.invalidate(key, sourceOf(ports));
-        throw error;
-      }
-    };
+        if (!subject) throw new TypeError(`${key} has no daemon avatar`);
+        try {
+          const { avatar: record } = await avatar.set({ subject, ...change });
+          const resolved = resolveRecord(key, record);
+          store.put(resolved, sourceOf(ports));
+          return store.get(key);
+        } catch (error) {
+          if (revisionConflict(error)) store.invalidate(key, sourceOf(ports));
+          throw error;
+        }
+      };
+    } else {
+      refusals.set = refusal;
+    }
   }
   const upload = avatar?.image?.upload;
   if (
-    can('avatar.image.upload.begin', upload?.begin)
-    && can('avatar.image.upload.append', upload?.append)
-    && can('avatar.image.upload.commit', upload?.commit)
+    typeof upload?.begin === 'function'
+    && typeof upload?.append === 'function'
+    && typeof upload?.commit === 'function'
   ) {
-    ports.upload = (file, signal, onProgress) => uploadImage({
-      begin: (params) => upload.begin(params),
-      append: (params) => upload.append(params),
-      commit: (params) => upload.commit(params),
-    }, file, signal, onProgress);
+    const refusal = accessRefusal(access, 'avatar.image.upload.begin')
+      ?? accessRefusal(access, 'avatar.image.upload.append')
+      ?? accessRefusal(access, 'avatar.image.upload.commit');
+    if (refusal === null) {
+      ports.upload = (file, signal, onProgress) => uploadImage({
+        begin: (params) => upload.begin(params),
+        append: (params) => upload.append(params),
+        commit: (params) => upload.commit(params),
+      }, file, signal, onProgress);
+    } else {
+      refusals.upload = refusal;
+    }
   }
+  if (Object.keys(refusals).length > 0) ports.refusals = refusals;
   return ports;
 }
 
