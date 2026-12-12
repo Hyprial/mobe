@@ -286,6 +286,9 @@ def test_failed_build_only_leaves_no_manifest_and_sign_only_refuses_it(tmp_path:
         "tamper_bootstrap_manifest",
         "missing_bootstrap_manifest",
         "missing_verify_bundle",
+        "tamper_seed_inputs",
+        "tamper_seed_sha",
+        "missing_seed_uv",
     ],
 )
 def test_sign_only_fails_closed_on_missing_or_tampered_staged_artifacts(tmp_path: Path, tamper: str) -> None:
@@ -314,6 +317,12 @@ def test_sign_only_fails_closed_on_missing_or_tampered_staged_artifacts(tmp_path
         (staged / "bootstrap-manifest.json").write_text('{"tampered": true}\n', encoding="utf-8")
     elif tamper == "missing_bootstrap_manifest":
         (staged / "bootstrap-manifest.json").unlink()
+    elif tamper == "tamper_seed_inputs":
+        (staged / "mobe.app/Contents/Resources/offline-seed/inputs.json").write_text("different")
+    elif tamper == "tamper_seed_sha":
+        (staged / "mobe.app/Contents/Resources/offline-seed/SHA256SUMS").write_text("different")
+    elif tamper == "missing_seed_uv":
+        (staged / "mobe.app/Contents/Resources/offline-seed/uv").unlink()
     elif tamper == "missing_verify_bundle":
         (staged / "verify-bundle.json").unlink()
 

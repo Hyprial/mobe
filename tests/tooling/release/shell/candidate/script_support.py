@@ -98,7 +98,13 @@ done
 case "${script}" in
   candidate.py)
     case " $* " in
-      *" stage "*) mkdir -p clients/native/src-tauri/offline-seed; echo fixture > clients/native/src-tauri/offline-seed/SHA256SUMS ;;
+      *" stage "*)
+        seed=clients/native/src-tauri/offline-seed
+        mkdir -p "${seed}/python/bin" "${seed}/wheels"
+        for item in uv python/bin/python3.12 inputs.json wheels.py inventory.py manifest.json SHA256SUMS; do
+          echo fixture > "${seed}/${item}"
+        done
+        ;;
       *" mount "*) fail seed_mount ;;
       *" verify "*) fail seed_verify ;;
     esac
@@ -128,29 +134,41 @@ case "${script}" in
     echo '{}' > "${evidence}"
     ;;
   sign_bundle.py)
+    sum() { shasum -a 256 "$1" | sed 's/ .*//'; }
+    seed="${out}/app/mobe.app/Contents/Resources/offline-seed"
     case "${mode}" in
       check) fail sign_preflight; echo '{}' > "${evidence}" ;;
       verify)
         fail verify_signed
         dmg="$(cd "${out}" && ls *-signed.dmg)"
-        sum() { shasum -a 256 "$1" | sed 's/ .*//'; }
         dmg_sum="$(sum "${out}/${dmg}")"
+        seed_sum="$(sum "${seed}/SHA256SUMS")"
+        final_seed="${seed_sum}"
+        case " ${FAKE_FAIL:-} " in
+          *" verified_seed_mismatch "*) seed_sum="$(sum "${out}/${dmg}")" ;;
+          *" seed_verified_mismatch "*) final_seed="$(sum "${out}/${dmg}")" ;;
+        esac
         case " ${FAKE_FAIL:-} " in *" verified_mismatch "*) dmg_sum="$(printf 'x' | shasum -a 256 | sed 's/ .*//')" ;; esac
-        printf '{\n  "finalCopy": {\n    "app": "%s",\n    "dmgSha256": "%s"\n  },\n  "verifiedSha256": {\n    "%s": "%s",\n    "SHA256SUMS": "%s",\n    "bootstrap-manifest.json": "%s"\n  }\n}\n' \
-          "${extract}/app/mobe.app" "${dmg_sum}" "${dmg}" "$(sum "${out}/${dmg}")" "$(sum "${out}/SHA256SUMS")" "$(sum "${out}/bootstrap-manifest.json")" > "${evidence}"
+        printf '{\n  "finalCopy": {\n    "app": "%s",\n    "dmgSha256": "%s",\n    "seedSha256": "%s"\n  },\n  "verified": {\n    "seedSha256": "%s"\n  },\n  "verifiedSha256": {\n    "%s": "%s",\n    "SHA256SUMS": "%s",\n    "bootstrap-manifest.json": "%s"\n  }\n}\n' \
+          "${extract}/app/mobe.app" "${dmg_sum}" "${final_seed}" "${seed_sum}" "${dmg}" "$(sum "${out}/${dmg}")" "$(sum "${out}/SHA256SUMS")" "$(sum "${out}/bootstrap-manifest.json")" > "${evidence}"
         case " ${FAKE_FAIL:-} " in *" build_info_readonly "*) rm -f dist/shell-macos/BUILD-INFO.txt; mkdir dist/shell-macos/BUILD-INFO.txt ;; esac
         if [ -n "${mark}" ]; then mkdir -p "${extract}"; echo "NOT a release: unfinished (fake)" > "${extract}/UNFINISHED.txt"; fi
-        mkdir -p "${extract}/app/mobe.app/Contents"
+        mkdir -p "${extract}/app"
+        cp -R "${out}/app/mobe.app" "${extract}/app/"
         ;;
       sign)
         printf '{\n  "notary": [\n    {\n      "id": "11111111-2222-3333-4444-555555555555",\n      "label": "app"\n    },\n    {\n      "id": "66666666-7777-8888-9999-000000000000",\n      "label": "dmg"\n    }\n  ]\n}\n' > "${evidence}"
         fail sign
         mkdir -p "${out}/app/mobe.app/Contents/Resources"
         cp -R "${app%/*}/mobe.app/Contents/Resources/licenses" "${out}/app/mobe.app/Contents/Resources/"
+        cp -R "${app}/Contents/Resources/offline-seed" "${seed}"
+        echo signed > "${seed}/uv"
+        echo "$(sum "${seed}/uv")  uv" > "${seed}/SHA256SUMS"
         printf 'signed dmg' > "${out}/mobe_0.0.0_aarch64-signed.dmg"
         bootstrap="${app%/*}/bootstrap-manifest.json"
         if [ ! -f "${bootstrap}" ]; then bootstrap=dist/shell-macos-work/bootstrap-manifest.json; fi
-        cp "${bootstrap}" "${out}/bootstrap-manifest.json"
+        signed_seed="$(sum "${seed}/SHA256SUMS")"
+        sed 's/"seedSha256": "[0-9a-f]*"/"seedSha256": "'"${signed_seed}"'"/' "${bootstrap}" > "${out}/bootstrap-manifest.json"
         case " ${FAKE_FAIL:-} " in *" signed_build_info "*) ;; *) printf 'mobe desktop bundle, Developer ID signed (not ad hoc), notarized and stapled\nteam id: ABCDE12345\n' > "${out}/BUILD-INFO.txt" ;; esac
         (cd "${out}" && shasum -a 256 mobe_0.0.0_aarch64-signed.dmg bootstrap-manifest.json > SHA256SUMS)
         if [ -n "${mark}" ]; then echo "NOT a release: unfinished (fake)" > "${out}/UNFINISHED.txt"; fi
