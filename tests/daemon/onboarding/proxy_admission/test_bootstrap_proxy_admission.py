@@ -255,11 +255,11 @@ def _operator_peer(pid: int | None = OPERATOR_PID) -> LocalIpcPeer:
     return LocalIpcPeer(pid=pid, uid=own_uid(), same_user_enforced=False)
 
 
-def test_public_allowed_methods_remain_unchanged() -> None:
-    assert "daemon.proxy.get" not in BOOTSTRAP_CALLABLE_METHODS
-    assert "daemon.proxy.set" not in BOOTSTRAP_CALLABLE_METHODS
-    assert "daemon.proxy.get" not in request_catalog.METHOD_REGISTRY
-    assert "daemon.proxy.set" not in request_catalog.METHOD_REGISTRY
+def test_proxy_methods_require_admission_in_both_phases() -> None:
+    assert dispatcher_module.LOCAL_OPERATOR_IPC_METHODS == {"daemon.proxy.get", "daemon.proxy.set"}
+    for name in dispatcher_module.LOCAL_OPERATOR_IPC_METHODS:
+        assert name in BOOTSTRAP_CALLABLE_METHODS
+        assert request_catalog.METHOD_REGISTRY.get(name).preauthorize is not None
 
 
 def test_wire_application_binds_admitted_home_and_serving_operator_check(

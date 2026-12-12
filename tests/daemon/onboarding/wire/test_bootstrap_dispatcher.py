@@ -189,8 +189,10 @@ def test_initialize_is_refused_until_a_foreground_owner_enables_promotion(dispat
         dispatcher.enable_promotion(wake.set)
 
 
-def test_callable_set_is_the_seven_onboarding_methods():
+def test_callable_set_includes_onboarding_and_local_proxy_settings():
     assert BOOTSTRAP_CALLABLE_METHODS == {
+        "daemon.proxy.get",
+        "daemon.proxy.set",
         "onboarding.status",
         "auth.login.begin",
         "auth.operation.get",

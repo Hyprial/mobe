@@ -111,6 +111,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from mobe.core.app.configuration.daemon_proxy import DaemonProxy
+from mobe.core.app.configuration.daemon_proxy.requests import DaemonProxyRequests
 from mobe.core.app.terminals import private_core_hosts_peer
 from mobe.kernel import (
     DaemonRequestError,
@@ -184,6 +186,7 @@ class _WireApplication(_OnboardingAssemblyMixin):
             )
         )
         self._ipc_peer = threading.local()
+        self.daemon_proxy = DaemonProxyRequests(DaemonProxy.for_home(self.mobe_home))
         self._logger: Logger | None = None
 
     def _is_local_operator(

@@ -26,6 +26,7 @@
       "CATALOG_MISMATCH": 409,
       "CATALOG_STALE": 503,
       "VERSION_MISMATCH": 409,
+      "PROXY_REVISION_CONFLICT": 409,
       "DAEMON_UNAVAILABLE": 503,
       "DAEMON_RESTORING": 503,
       "DAEMON_NOT_READY": 503,
@@ -9324,6 +9325,351 @@
           "name": "ids-not-a-list",
           "params": {
             "conversationIds": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
+        }
+      ]
+    },
+    "daemon.proxy.get": {
+      "path": "/daemon/request/daemon.proxy.get",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {},
+          {},
+          {},
+          {}
+        ],
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "Read a saved custom daemon proxy configuration.",
+          "kind": "success",
+          "name": "custom-configured",
+          "params": {},
+          "result": {
+            "endpoint": "http://proxy.example.test:8080",
+            "mode": "custom",
+            "noProxy": [
+              ".example.test"
+            ],
+            "revision": 3,
+            "source": "custom"
+          }
+        },
+        {
+          "description": "Read auto mode resolving through an environment proxy without exposing its address.",
+          "kind": "success",
+          "name": "auto-environment",
+          "params": {},
+          "result": {
+            "mode": "auto",
+            "noProxy": [],
+            "revision": 1,
+            "source": "environment"
+          }
+        },
+        {
+          "description": "No saved daemon proxy file defaults to revision 0 in auto mode.",
+          "kind": "unconfigured",
+          "name": "default-unconfigured",
+          "params": {},
+          "reason": "Absence of daemon-proxy.json defaults to revision 0 in auto mode with direct resolution.",
+          "result": {
+            "mode": "auto",
+            "noProxy": [],
+            "revision": 0,
+            "source": "direct"
+          }
+        },
+        {
+          "description": "Reject unexpected parameters on daemon.proxy.get.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "daemon.proxy.get params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-param",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Reject callers other than an admitted local operator.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Daemon proxy methods require an admitted local operator."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {}
+        },
+        {
+          "description": "Report an unreadable or unsafe daemon proxy store.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Daemon proxy settings are unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
+        }
+      ]
+    },
+    "daemon.proxy.set": {
+      "path": "/daemon/request/daemon.proxy.set",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "endpoint": "http://proxy.example.test:8080",
+            "expectedRevision": 0,
+            "mode": "custom",
+            "noProxy": [
+              ".example.test"
+            ]
+          },
+          {
+            "expectedRevision": 1,
+            "mode": "auto",
+            "noProxy": []
+          },
+          {
+            "endpoint": "socks5://proxy.example.test:1080",
+            "expectedRevision": 0,
+            "mode": "custom",
+            "noProxy": []
+          },
+          {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          },
+          {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          },
+          {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          },
+          {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "mode": {
+                "const": "custom"
+              }
+            },
+            "required": [
+              "endpoint"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "endpoint"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "mode": {
+                "enum": [
+                  "auto",
+                  "off"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "endpoint": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "expectedRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "auto",
+              "off",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "noProxy": {
+            "items": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 128,
+            "type": "array"
+          }
+        },
+        "required": [
+          "expectedRevision",
+          "mode",
+          "noProxy"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "endpoint",
+        "mode",
+        "noProxy"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A successful replacement always returns the committed daemon proxy state."
+      },
+      "examples": [
+        {
+          "description": "Save a custom HTTP proxy with an exclusion suffix.",
+          "kind": "success",
+          "name": "set-custom",
+          "params": {
+            "endpoint": "http://proxy.example.test:8080",
+            "expectedRevision": 0,
+            "mode": "custom",
+            "noProxy": [
+              ".example.test"
+            ]
+          },
+          "result": {
+            "endpoint": "http://proxy.example.test:8080",
+            "mode": "custom",
+            "noProxy": [
+              ".example.test"
+            ],
+            "revision": 1,
+            "source": "custom"
+          }
+        },
+        {
+          "description": "Reset to auto mode with an empty exclusion list at a new revision.",
+          "kind": "success",
+          "name": "reset-auto",
+          "params": {
+            "expectedRevision": 1,
+            "mode": "auto",
+            "noProxy": []
+          },
+          "result": {
+            "mode": "auto",
+            "noProxy": [],
+            "revision": 2,
+            "source": "direct"
+          }
+        },
+        {
+          "description": "Reject an endpoint outside custom mode.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "daemon.proxy.set params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "endpoint-in-off-mode",
+          "params": {
+            "endpoint": "http://proxy.example.test:8080",
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Reject a custom endpoint with an unsupported proxy scheme.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Invalid daemon proxy settings."
+          },
+          "kind": "semantic-param-error",
+          "name": "unsupported-endpoint-scheme",
+          "params": {
+            "endpoint": "socks5://proxy.example.test:1080",
+            "expectedRevision": 0,
+            "mode": "custom",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Reject a write with a stale expectedRevision and return currentRevision only.",
+          "error": {
+            "code": "PROXY_REVISION_CONFLICT",
+            "data": {
+              "currentRevision": 2
+            },
+            "message": "Daemon proxy settings changed. Reload and try again."
+          },
+          "kind": "domain-error",
+          "name": "revision-conflict",
+          "params": {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Reject callers other than an admitted local operator.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Daemon proxy methods require an admitted local operator."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Report an unreadable or unsafe daemon proxy store.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Daemon proxy settings are unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Report an uncertain atomic commit that requires a fresh read.",
+          "error": {
+            "code": "SUBMIT_OUTCOME_UNKNOWN",
+            "message": "The daemon could not confirm the change. Reload settings before retrying."
+          },
+          "kind": "domain-error",
+          "name": "outcome-unknown",
+          "params": {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
           }
         }
       ]
