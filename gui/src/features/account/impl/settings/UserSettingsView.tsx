@@ -1,11 +1,15 @@
 /**
- * Decision record (GUI rework P4 layer D, 2026-12-09; P4-plan §1.2, §2.1a):
+ * Decision record (GUI rework P4 layer D, 2026-12-09; P4-plan §1.2, §2.1a; first-use onboarding 2026-12-12):
  * - Content only: the route wraps it in ShellPage with `model.title` and, on a sub-page, a back control to the
  *   list. The view never builds a back button of its own.
  * - The list is grouped rows that open a section; a row's current value sits at its end. Sub-pages render one
  *   thing each: the name form, the appearance choice, or the account facts with 退出本机登录.
  * - The sign-in block heads the list when the model carries one; while a login runs only its progress shows.
+ * - Optional `onboarding` slot lets the route compose first-use progress and engine guidance inside the list
+ *   without coupling the account feature to `app/`. Each region links its landmark to a visible heading via
+ *   `aria-labelledby` for desktop and phone screen-reader navigation.
  */
+import { useId, type ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
 import { Button, ErrorState, Field, Icon, ListRow, LoadingState, Notice } from '../../../../components/primitives';
 import { AccountProgressPanel } from '../AccountProgressPanel';
@@ -21,28 +25,33 @@ import type {
 export interface UserSettingsViewProps {
   readonly model: UserSettingsViewModel;
   readonly actions: UserSettingsActions;
+  readonly onboarding?: ReactNode;
 }
 
 function Groups({ groups, actions }: { readonly groups: readonly SettingsGroupModel[]; readonly actions: UserSettingsActions }) {
+  const baseId = useId();
   return (
     <>
-      {groups.map((group) => (
-        <section key={group.title} className="user-settings__group" aria-label={group.title}>
-          <h2>{group.title}</h2>
-          <ul className="user-settings__rows">
-            {group.rows.map((row) => (
-              <li key={row.id}>
-                <ListRow
-                  title={row.label}
-                  leading={row.avatar ? <Avatar subject={row.avatar} size={32} decorative /> : undefined}
-                  trailing={row.value ? <span className="user-settings__value">{row.value}</span> : undefined}
-                  onClick={row.id === 'avatar' ? actions.onOpenAvatar : () => actions.onOpenSection(row.id as Exclude<typeof row.id, 'avatar'>)}
-                />
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+      {groups.map((group, index) => {
+        const headingId = `${baseId}-group-${index}`;
+        return (
+          <section key={group.title} className="user-settings__group" aria-labelledby={headingId}>
+            <h2 id={headingId} className="user-settings__heading">{group.title}</h2>
+            <ul className="user-settings__rows">
+              {group.rows.map((row) => (
+                <li key={row.id}>
+                  <ListRow
+                    title={row.label}
+                    leading={row.avatar ? <Avatar subject={row.avatar} size={32} decorative /> : undefined}
+                    trailing={row.value ? <span className="user-settings__value">{row.value}</span> : undefined}
+                    onClick={row.id === 'avatar' ? actions.onOpenAvatar : () => actions.onOpenSection(row.id as Exclude<typeof row.id, 'avatar'>)}
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
     </>
   );
 }
@@ -133,8 +142,10 @@ function Account({ account, actions }: { readonly account: AccountModel; readonl
 }
 
 function SignIn({ signIn, actions }: { readonly signIn: SignInModel; readonly actions: UserSettingsActions }) {
+  const headingId = useId();
   return (
-    <section className="user-settings__group user-settings__sign-in" aria-label="账号登录">
+    <section className="user-settings__group user-settings__sign-in" aria-labelledby={headingId}>
+      <h2 id={headingId} className="user-settings__heading">账号登录</h2>
       {signIn.signingIn ? null : (
         <>
           {signIn.loading ? <LoadingState title="正在读取账号状态" /> : null}
@@ -163,9 +174,10 @@ function SignIn({ signIn, actions }: { readonly signIn: SignInModel; readonly ac
   );
 }
 
-export function UserSettingsView({ model, actions }: UserSettingsViewProps) {
+export function UserSettingsView({ model, actions, onboarding }: UserSettingsViewProps) {
   return (
     <div className="user-settings">
+      {model.section === 'list' && onboarding ? onboarding : null}
       {model.signIn ? <SignIn signIn={model.signIn} actions={actions} /> : null}
       {model.section === 'list' || model.section === 'profile' ? <Groups groups={model.groups} actions={actions} /> : null}
       {model.section === 'display-name' && model.displayName ? <DisplayNameForm form={model.displayName} actions={actions} /> : null}

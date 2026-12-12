@@ -787,3 +787,93 @@ it('settles a late accepted lookup on its own target and drops the recovery noti
   expect(snapshot.entries[TARGET]?.operation?.status).toBe('success');
   expect(snapshot.notice).toBeUndefined();
 });
+
+it('sends to an existing listed canonical agent recent without targets and refuses new or non-canonical sends', async () => {
+  const sent: ChatSendParams[] = [];
+  const { storage } = memoryStorage();
+  const send = createChatSendApi({
+    async send(params) {
+      sent.push(params);
+      return {
+        ok: true,
+        operationId: params.idempotencyKey,
+        conversationId: params.conversationId,
+        messageId: 'sent-1',
+        deliveries: [{ target: params.to[0], messageId: 'sent-1' }],
+      };
+    },
+    async keyLookup() { return { status: 'unknown', reason: 'not-found' }; },
+  }, { storage });
+  const controller = new ConnectedChatController({
+    conversations: listing([CONVERSATION, TARGET, 20], ['conv-person', 'user:friend', 10]),
+    history: async () => ({ entries: [ENTRY], nextCursor: null }),
+    send,
+    identity: 'user:owner',
+  });
+  await controller.start();
+
+  controller.selectConversation(TARGET, CONVERSATION);
+  await Promise.resolve();
+  controller.setDraft(TARGET, 'hello mobile');
+  await controller.send(TARGET, 'hello mobile');
+
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ to: [TARGET], conversationId: CONVERSATION, message: 'hello mobile' });
+  expect(controller.getSnapshot().drafts[TARGET]).toBe('');
+  expect(controller.getSnapshot().entries[TARGET]?.messages.map(message => message.id)).toContain('sent-1');
+
+  await controller.send(OTHER, 'must not start new chat');
+  controller.deselect();
+  await controller.send(TARGET, 'must not send when deselected');
+  controller.selectConversation('user:friend', 'conv-person');
+  await Promise.resolve();
+  await controller.send('user:friend', 'must not send to person');
+  expect(sent).toHaveLength(1);
+});
+
+it('recovers an unknown send on a listed recent via key_lookup without targets', async () => {
+  const { storage, values } = memoryStorage();
+  let lastKey = '';
+  let acceptLookup = false;
+  const history = vi.fn(async () => ({ entries: [ENTRY], nextCursor: null }));
+  const send = createChatSendApi({
+    async send(params) {
+      lastKey = params.idempotencyKey;
+      throw new HttpError('TIMEOUT', 'lost response', 504, {
+        method: 'message.send', requestId: 'r-1', status: 504, dispatch: 'unknown',
+        catalogDigest: 'sha256:test', attempts: 1, startedAt: 1, durationMs: 1,
+      });
+    },
+    async keyLookup({ operationKey }) {
+      if (!acceptLookup) return { status: 'unknown', reason: 'not-found' };
+      return { status: 'accepted', commandId: operationKey, conversationId: CONVERSATION, messageId: 'recovered-1' };
+    },
+  }, { storage });
+  const controller = new ConnectedChatController({
+    conversations: listing([CONVERSATION, TARGET, 20]),
+    history,
+    send,
+    identity: 'user:owner',
+  });
+  await controller.start();
+  controller.selectConversation(TARGET, CONVERSATION);
+  await Promise.resolve();
+
+  await controller.send(TARGET, 'pending mobile');
+  expect(values.size).toBe(1);
+  expect(controller.getSnapshot().recoveryPending).toBe(true);
+  expect(controller.getSnapshot().entries[TARGET]?.operation?.status).toBe('unknown');
+
+  await controller.recover();
+  expect(controller.getSnapshot().recoveryPending).toBe(true);
+  expect(controller.getSnapshot().entries[TARGET]?.notice).toBe('无法确认该操作是否已持久接受；不会自动重发。');
+
+  acceptLookup = true;
+  await controller.recover();
+  const snapshot = controller.getSnapshot();
+  expect(values.size).toBe(0);
+  expect(snapshot.recoveryPending).toBe(false);
+  expect(snapshot.activeTargetId).toBe(TARGET);
+  expect(snapshot.entries[TARGET]?.operation).toMatchObject({ requestId: lastKey, status: 'success' });
+  expect(history).toHaveBeenCalledTimes(2);
+});

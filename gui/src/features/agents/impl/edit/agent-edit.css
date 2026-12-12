@@ -150,6 +150,7 @@
   }
 
   .agent-edit__footer > * {
-    flex: 1;
+    flex: 1 1 auto;
+    padding-inline: var(--ui-space-3);
   }
 }

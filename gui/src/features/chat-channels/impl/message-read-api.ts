@@ -52,6 +52,7 @@ export interface GroupHead {
   readonly lastMessageAtMs: number;
 }
 export type ConversationPage = {
+  readonly participant?: string;
   readonly entries: readonly ConversationHead[];
   readonly groups?: readonly GroupHead[];
   readonly nextCursor: string | null;
@@ -228,6 +229,7 @@ export function createMessageReadApiFromClient(
       }
       const includeGroups = Boolean(kinds?.includes('group')) || groups.length > 0;
       return {
+        participant: result.participant,
         entries,
         ...(includeGroups ? { groups } : {}),
         nextCursor: result.nextCursor as string | null,

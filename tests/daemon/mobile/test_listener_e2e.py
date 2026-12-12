@@ -10,12 +10,23 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from mobe.core.app.application import DaemonApplication
+from mobe.core.app.application.messaging.inbox_surface.groups.requests import group_log
+from mobe.core.app.composition.conversations.placement import OwnerHomePlacement
 from mobe.core.app.daemon_wiring import daemon_dependencies
+from mobe.core.domain.messaging.conversations.groups import (
+    CLASS_SYSTEM,
+    EVENT_CREATED,
+    GroupEntry,
+    GroupMember,
+    SystemEvent,
+)
+from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.api.request_catalog.mobile.codec import derive_target_host, parse_pairing_code
 from mobe.core.edge.api.request_catalog.mobile.listener import (
     MobileAdmissionServer,
@@ -129,7 +140,25 @@ class _RpcCapableFakeApp(FakeDaemonApp):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._inbox = object()
+        self.node_id = "node-mobile-e2e"
+        self.agents = None
         self.invocations: list[tuple[str, dict[str, Any]]] = []
+        owner_uri = canonical_user_uri(self.owner or "")
+        self._conversation_placement = OwnerHomePlacement(self, fs=LocalOrgFs(author=owner_uri))
+        owner_member = GroupMember(owner_uri, "user", self.owner or "", True, 1_700_000_000_000, owner_uri)
+        group_log(self).append(
+            GROUP_ID,
+            [
+                GroupEntry(
+                    "e-e2e-create", GROUP_ID, CLASS_SYSTEM, owner_uri, 1_700_000_000_000, 1_700_000_000_000,
+                    self.node_id, system=SystemEvent(EVENT_CREATED, owner_uri, owner_member, "E2E Group"),
+                )
+            ],
+        )
+
+    def _history_caller(self, method: str, params: dict[str, Any], _trusted_origin: str | None) -> Any:
+        self.invocations.append((method, dict(params)))
+        return SimpleNamespace(subject=params["from"])
 
     def handle(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         self.invocations.append((method, dict(params)))
@@ -253,7 +282,7 @@ def test_pairing_stream_e2e_lifecycle_hijack_and_rate_limit(short_tmp: Path) -> 
         server.close()
 
 
-def test_authenticated_rpc_stream_all_six_methods_security_and_live_revoke(short_tmp: Path) -> None:
+def test_authenticated_rpc_stream_all_methods_security_and_live_revoke(short_tmp: Path) -> None:
     app, server, sock_path, target_host = _ready_server(short_tmp)
     try:
         bearer = _pair_over_wire(app, sock_path, target_host, tag_base=1)
@@ -261,12 +290,14 @@ def test_authenticated_rpc_stream_all_six_methods_security_and_live_revoke(short
             write_frame(s, _hello_msg(1, target_host, bearer))
             hello_ok = read_frame(s)
             assert hello_ok is not None and hello_ok["ok"] is True and hello_ok["type"] == "hello-ok"
+            assert hello_ok["verifiedWrites"] == ["conversations.post", "message.send"]
             revs = {entry["name"]: entry["revision"] for entry in hello_ok["methods"]}
-            assert len(revs) == 6
+            assert len(revs) == 7
 
             rpc_calls = [
                 ("daemon.status", {}, None, None),
                 ("conversations.list", {"limit": 10}, None, None),
+                ("conversations.get", {"conversationId": GROUP_ID}, None, None),
                 ("conversations.history", {"conversationId": DIRECT_ID}, None, None),
                 (
                     "message.send",
@@ -280,18 +311,34 @@ def test_authenticated_rpc_stream_all_six_methods_security_and_live_revoke(short
                 ),
                 ("message.send.key_lookup", {"operationKey": OP_KEY_SEND}, None, None),
             ]
+            replies: dict[str, dict[str, Any]] = {}
             for idx, (method, params, rev, op_key) in enumerate(rpc_calls, start=1):
                 write_frame(s, _rpc_msg(idx, method, params, rev=rev, op_key=op_key))
                 reply = read_frame(s)
                 assert reply is not None and reply["ok"] is True and reply["dispatch"] == "dispatched"
+                replies[method] = reply
 
             expected_uri = canonical_user_uri(TEST_OWNER)
+            assert replies["conversations.get"]["result"]["conversationId"] == GROUP_ID
+            assert replies["conversations.get"]["result"]["self"] == expected_uri
             by_method = {m: p for m, p in app.invocations}
+            assert by_method["conversations.get"]["from"] == expected_uri
             assert by_method["conversations.list"]["from"] == expected_uri
             assert by_method["conversations.history"]["from"] == expected_uri
             assert by_method["message.send.key_lookup"]["actor"] == expected_uri
 
-            for forbidden in ("agent.list", "auth.logout", "mobile.pair.create"):
+            for forbidden in (
+                "targets",
+                "message.query",
+                "conversations.create",
+                "conversations.members.add",
+                "conversations.members.remove",
+                "agent.list",
+                "auth.logout",
+                "mobile.pair.create",
+                "message.read_body",
+                "attachments.get",
+            ):
                 write_frame(s, _rpc_msg(30, forbidden, {}))
                 denied = read_frame(s)
                 assert denied["code"] == ipc_errors.METHOD_NOT_FOUND and denied["data"] is None
