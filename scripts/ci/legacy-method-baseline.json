@@ -1,7 +1,6 @@
 {
   "methods": [
     "ping",
-    "ps",
     "shutdown",
     "worker.channel.request"
   ],
