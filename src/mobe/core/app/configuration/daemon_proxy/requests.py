@@ -25,7 +25,7 @@ class DaemonProxyRequests:
     def get(self) -> dict[str, Any]:
         """Read saved proxy settings and resolved source."""
         try:
-            return self._proxy.get()
+            return self._proxy.read_settings()
         except StoreUnavailable:
             code, message = (
                 ipc_errors.SERVICE_UNAVAILABLE,

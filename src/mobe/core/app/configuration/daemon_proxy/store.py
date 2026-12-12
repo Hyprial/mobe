@@ -126,7 +126,7 @@ class ProxyStore:
         self._normalize = normalize
         self._lock_timeout = float(lock_timeout)
 
-    def get(self) -> dict[str, Any]:
+    def read(self) -> dict[str, Any]:
         """Return the current persisted daemon proxy record or the revision-0 Auto default."""
         home = self._validate_home()
         record, _ = self._read_state(home)

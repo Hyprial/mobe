@@ -62,7 +62,7 @@ def test_missing_defaults_and_home_isolation(tmp_path: Path) -> None:
     home_a, home_b = _home(tmp_path, "home-a"), _home(tmp_path, "home-b")
     store_a, store_b = ProxyStore(home_a, normalize=_normalize), ProxyStore(home_b, normalize=_normalize)
 
-    assert store_a.get() == {"version": 1, "revision": 0, "mode": "auto", "noProxy": []}
+    assert store_a.read() == {"version": 1, "revision": 0, "mode": "auto", "noProxy": []}
     assert not (home_a / "daemon-proxy.json").exists() and not (home_a / ".daemon-proxy.lock").exists()
 
     saved = store_a.set(
@@ -79,8 +79,8 @@ def test_missing_defaults_and_home_isolation(tmp_path: Path) -> None:
         "noProxy": ["localhost", ".example.test"],
     }
     assert (home_a / "daemon-proxy.json").stat().st_mode & 0o777 == 0o600
-    assert store_a.get() == saved
-    assert store_b.get()["revision"] == 0 and not (home_b / "daemon-proxy.json").exists()
+    assert store_a.read() == saved
+    assert store_b.read()["revision"] == 0 and not (home_b / "daemon-proxy.json").exists()
 
 
 def test_noop_reset_and_revision_conflict(tmp_path: Path) -> None:
@@ -109,7 +109,7 @@ def test_noop_reset_and_revision_conflict(tmp_path: Path) -> None:
     with pytest.raises(RevisionConflict) as conflict:
         store.set(expected_revision=1, mode="off", no_proxy=[])
     assert conflict.value.current_revision == 2
-    assert store.get() == rev2
+    assert store.read() == rev2
 
 
 @pytest.mark.parametrize(
@@ -156,11 +156,11 @@ def test_reject_corrupt_duplicate_newer_and_noncanonical(tmp_path: Path, raw_pay
     path = _write_raw(home, raw_payload)
     store = ProxyStore(home, normalize=_normalize)
 
-    with pytest.raises(StoreUnavailable) as get_err:
-        store.get()
+    with pytest.raises(StoreUnavailable) as read_err:
+        store.read()
     with pytest.raises(StoreUnavailable) as set_err:
         store.set(expected_revision=0, mode="off", no_proxy=[])
-    assert "secret-sentinel" not in str(get_err.value)
+    assert "secret-sentinel" not in str(read_err.value)
     assert "secret-sentinel" not in str(set_err.value)
     assert path.read_bytes() == raw_payload
 
@@ -190,7 +190,7 @@ def test_reject_insecure_links_and_permissions(tmp_path: Path) -> None:
 
     for bad_home in (sym_file, broken_file, hard_file, loose_file, sym_home, sym_parent / "nested-home", loose_home, tmp_path / "missing"):
         with pytest.raises(StoreUnavailable):
-            ProxyStore(bad_home, normalize=_normalize).get()
+            ProxyStore(bad_home, normalize=_normalize).read()
 
     lock_sym, lock_perm = _home(tmp_path, "h5"), _home(tmp_path, "h6")
     (lock_sym / ".daemon-proxy.lock").symlink_to(target)
@@ -225,13 +225,13 @@ def test_concurrent_writers_and_busy_lock(tmp_path: Path) -> None:
         thread.join(timeout=5.0)
 
     assert len(results) == 1 and results[0]["revision"] == 1 and conflicts == [1]
-    assert ProxyStore(home, normalize=_normalize).get() == results[0]
-
+    client = ProxyStore(home, normalize=_normalize, lock_timeout=0.05)
     lock = ProcessFileLock(home / ".daemon-proxy.lock")
     lock.acquire(timeout=1.0)
     try:
+        assert client.read() == results[0]
         with pytest.raises(StoreUnavailable):
-            ProxyStore(home, normalize=_normalize, lock_timeout=0.05).set(expected_revision=1, mode="auto", no_proxy=[])
+            client.set(expected_revision=1, mode="auto", no_proxy=[])
     finally:
         lock.release()
 
@@ -250,4 +250,4 @@ def test_outcome_unknown_on_uncertain_commit(tmp_path: Path, monkeypatch: pytest
     with pytest.raises(OutcomeUnknown) as err:
         store.set(expected_revision=0, mode="off", no_proxy=[])
     assert "secret-sentinel" not in str(err.value)
-    assert store.get() == {"version": 1, "revision": 1, "mode": "off", "noProxy": []}
+    assert store.read() == {"version": 1, "revision": 1, "mode": "off", "noProxy": []}

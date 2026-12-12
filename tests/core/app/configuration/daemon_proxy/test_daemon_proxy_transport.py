@@ -280,7 +280,7 @@ def test_home_policy_binds_system_source_and_keeps_local_alias_direct(servers, t
 
     monkeypatch.setattr(socket, "getaddrinfo", resolver)
     settings = DaemonProxy.for_home(home, environ={})
-    assert settings.get()["source"] == "system"
+    assert settings.read_settings()["source"] == "system"
     with urllib.request.build_opener(settings.handler()).open(
         f"http://alias.example:{direct_port}/origin", timeout=2
     ) as result:

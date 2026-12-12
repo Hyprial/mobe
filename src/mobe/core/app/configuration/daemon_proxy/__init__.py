@@ -79,9 +79,9 @@ class DaemonProxy:
             result["endpoint"] = record["endpoint"]
         return result
 
-    def get(self) -> dict[str, Any]:
+    def read_settings(self) -> dict[str, Any]:
         """Read saved settings with only the selected source of the effective proxy."""
-        return self._project(self._store.get())
+        return self._project(self._store.read())
 
     def set(
         self, *, expected_revision: int, mode: str, no_proxy: list[str], endpoint: str | None = None
@@ -94,7 +94,7 @@ class DaemonProxy:
 
     def snapshot(self, *, expected_revision: int | None = None) -> ProxySnapshot:
         """Resolve the saved policy once for a new operation or child launch."""
-        settings = self._store.get()
+        settings = self._store.read()
         if expected_revision is not None and settings["revision"] != expected_revision:
             raise RevisionConflict(settings["revision"])
         return self._resolve(settings)

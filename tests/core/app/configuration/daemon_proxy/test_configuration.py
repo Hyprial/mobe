@@ -20,7 +20,7 @@ def test_deeply_nested_state_is_an_unavailable_store(tmp_path):
     path.write_text("[" * 2000 + "]" * 2000)
     path.chmod(0o600)
     with pytest.raises(store.StoreUnavailable):
-        store.ProxyStore(home, normalize=policy.normalize).get()
+        store.ProxyStore(home, normalize=policy.normalize).read()
 
 
 def test_one_home_multiple_clients_and_operator_projection(tmp_path):
@@ -30,8 +30,8 @@ def test_one_home_multiple_clients_and_operator_projection(tmp_path):
     environ = {"HTTPS_PROXY": "http://ambient.example:3210", "NO_PROXY": "ambient.example"}
     first = DaemonProxy(home, environ=environ, system=lambda: {})
     second = DaemonProxy(home, environ={}, system=lambda: {"http": "http://system.example:80"})
-    assert first.get() == {"revision": 0, "source": "environment", "mode": "auto", "noProxy": []}
-    assert second.get()["source"] == "system"
+    assert first.read_settings() == {"revision": 0, "source": "environment", "mode": "auto", "noProxy": []}
+    assert second.read_settings()["source"] == "system"
     saved = first.set(
         expected_revision=0, mode="custom", endpoint="http://LOCALHOST:3128/",
         no_proxy=[".Example.org", ".example.org"],
@@ -40,7 +40,7 @@ def test_one_home_multiple_clients_and_operator_projection(tmp_path):
         "revision": 1, "mode": "custom", "source": "custom",
         "endpoint": "http://localhost:3128", "noProxy": [".example.org"],
     }
-    assert second.get() == saved
+    assert second.read_settings() == saved
     original = second.snapshot()
     assert original.bypasses("service.example.org")
     assert not original.bypasses("unrelated.example")
@@ -54,8 +54,8 @@ def test_one_home_multiple_clients_and_operator_projection(tmp_path):
     assert "localhost:3128" not in repr(original)
     reset = second.set(expected_revision=2, mode="auto", no_proxy=[])
     assert reset["revision"] == 3
-    assert first.get()["source"] == "environment"
-    assert "ambient" not in json.dumps(first.get())
+    assert first.read_settings()["source"] == "environment"
+    assert "ambient" not in json.dumps(first.read_settings())
     assert "example" not in (home / "daemon-proxy.json").read_text()
 
 
@@ -64,6 +64,6 @@ def test_bad_inherited_configuration_reports_unavailable_but_can_be_replaced(tmp
 
     home = secure_private_directory(tmp_path / "private", create=True)
     proxy = DaemonProxy(home, environ={"HTTPS_PROXY": "invalid"}, system=lambda: {})
-    assert proxy.get()["source"] == "unavailable"
+    assert proxy.read_settings()["source"] == "unavailable"
     assert proxy.snapshot().value is None
     assert proxy.set(expected_revision=0, mode="off", no_proxy=[])["source"] == "direct"
