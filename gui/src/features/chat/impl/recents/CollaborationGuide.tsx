@@ -97,17 +97,7 @@ export function CollaborationGuide({
       aria-roledescription={hasMultiple ? '轮播' : undefined}
       data-collaboration-guide="open"
       data-card-id={activeCard.id}
-      onWheel={gestures.onWheel}
-      onPointerDown={gestures.onPointerDown}
-      onPointerMove={gestures.onPointerMove}
-      onPointerUp={gestures.onPointerUp}
-      onPointerCancel={gestures.onPointerCancel}
-      onTouchStart={gestures.onTouchStart}
-      onTouchMove={gestures.onTouchMove}
-      onTouchEnd={gestures.onTouchEnd}
-      onTouchCancel={gestures.onTouchCancel}
-      onClickCapture={gestures.onClickCapture}
-      onKeyDown={gestures.onKeyDown}
+      {...gestures}
     >
       <div className="collab-guide__header">
         <p className="collab-guide__body">{activeCard.body}</p>
@@ -123,10 +113,7 @@ export function CollaborationGuide({
           variant="secondary"
           size="sm"
           className="collab-guide__action"
-          onClick={() => {
-            if (gestures.consumeSuppressedClick()) return;
-            onAction(activeCard);
-          }}
+          onClick={() => onAction(activeCard)}
         >
           {activeCard.actionLabel}
         </Button>
