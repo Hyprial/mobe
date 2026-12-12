@@ -409,12 +409,14 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
     from mobe.core.edge.api.request_catalog.maintenance.process_status import PS_BINDING
     from mobe.core.edge.api.request_catalog.pac_control import BINDINGS as PAC_BINDINGS
     from mobe.core.edge.api.request_catalog.restore_light import RESTORE_LIGHT_BINDINGS
+    from mobe.core.edge.api.request_catalog.worker_relay import _handle_worker_channel_request
     from mobe.core.edge.api.request_catalog.workflow.control import BINDINGS as CONTROL_BINDINGS
     from mobe.core.edge.api.request_catalog.workflow.state import BINDINGS as STATE_BINDINGS
 
     bindings = (
         *CONTROL_BINDINGS, *STATE_BINDINGS, *PAC_BINDINGS, *MAINTENANCE_BINDINGS,
         PS_BINDING, *RESTORE_LIGHT_BINDINGS,
+        (METHOD_REGISTRY.get("worker.channel.request").spec, _handle_worker_channel_request),
     )
     producers = {
         "dispatch.matrix.resolve": "_ipc_dispatch_matrix_resolve",
@@ -442,6 +444,7 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
     producers["ps"] = "mobe.core.app.application.messaging.status.views._StatusViewsMixin._ipc_ps"
     producers["ping"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_ping"
     producers["shutdown"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_shutdown"
+    producers["worker.channel.request"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_worker_channel_request"
     assert {spec.name for spec, _ in bindings} == producers.keys()
     callbacks = {}
     for spec, handler in bindings:

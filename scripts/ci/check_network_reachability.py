@@ -64,6 +64,7 @@ REGISTRY_HANDLERS = frozenset(
         "maintenance.process_status._handle_ps",
         "restore_light._handle_ping",
         "restore_light._handle_shutdown",
+        "worker_relay._handle_worker_channel_request",
     )
 )
 ORG_NETWORK_SERVICE = "mobe.core.domain.cells.kinds.org.network.service.OrgNetworkService"

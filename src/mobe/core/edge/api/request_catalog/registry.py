@@ -369,6 +369,8 @@ def _error_order(error: Any) -> tuple[str, ...]:
 
 
 def _build_registry() -> MethodRegistry:
+    from mobe.kernel import WORKER_CHANNEL_METHODS
+
     from .adapter import ADAPTER_BINDINGS
     from .adapter.lifecycle import ADAPTER_LIFECYCLE_BINDINGS
     from .adapter.identities import ADAPTER_IDENTITY_BINDINGS
@@ -446,7 +448,9 @@ def _build_registry() -> MethodRegistry:
         BoundMethod(spec, handler, preauthorize=partial(pk_preauthorize, spec.name))
         for spec, handler in account_bindings
     )
-    registry = MethodRegistry.from_bindings((
+    from .worker_relay import build_worker_relay_binding
+
+    base_bindings = (
         *CATALOG_BINDINGS, *ADAPTER_BINDINGS, *ADAPTER_LIFECYCLE_BINDINGS,
         *ADAPTER_IDENTITY_BINDINGS, *ADAPTER_REGISTRATION_BINDINGS,
         *ADAPTER_AUTHORIZATION_BINDINGS,
@@ -478,7 +482,9 @@ def _build_registry() -> MethodRegistry:
         *(BoundMethod(spec, handler, preauthorize=owner_device.admit)
           for spec, handler in (*owner_device.PAIRING_BINDINGS, *owner_device.RECEIVER_BINDINGS)),
         *(BoundMethod(spec, handler, preauthorize=model_admit) for spec, handler in MODEL_BINDINGS),
-    ))
+    )
+    relay_binding = build_worker_relay_binding(base_bindings, WORKER_CHANNEL_METHODS)
+    registry = MethodRegistry.from_bindings((*base_bindings, relay_binding))
 
     validate_migration_coverage(registry.specs)
     return registry

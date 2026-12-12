@@ -20,7 +20,7 @@ from mobe.core.edge.api.request_catalog import (
     daemon_catalog,
     daemon_openapi,
 )
-from mobe.core.edge.api.request_catalog.migration import ROUTER_ONLY_METHODS
+from mobe.core.edge.api.request_catalog.migration import MIGRATED_METHODS, ROUTER_ONLY_METHODS
 from mobe.kernel import DaemonRequestError, HookBus, HookEvent, ipc_errors
 
 from .support import (
@@ -239,7 +239,7 @@ def test_ps_legacy_router_branch_retires_while_stats_and_survivors_remain(
 
     registry = ipc_router.METHOD_REGISTRY
     assert "ps" in registry
-    assert "ps" in ipc_router.MIGRATED_METHODS
+    assert "ps" in MIGRATED_METHODS
     monkeypatch.setattr(ipc_router, "METHOD_REGISTRY", _WithoutPs(registry))
     with pytest.raises(DaemonRequestError) as caught:
         _GuardHost().handle("ps", {}, _trusted_message_origin="ipc")

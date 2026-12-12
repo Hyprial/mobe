@@ -18,7 +18,7 @@ from mobe.core.edge.api.request_catalog import (
     METHOD_REGISTRY,
     MIGRATED_METHODS,
 )
-from mobe.core.edge.api.request_catalog.migration import ROUTER_ONLY_METHODS
+from mobe.core.edge.api.request_catalog.migration import MIGRATED_METHODS, ROUTER_ONLY_METHODS
 from mobe.kernel import (
     DaemonRequestError,
     WorkerBinding,
@@ -326,7 +326,6 @@ def test_legacy_router_branches_and_history_prefix_retire() -> None:
     for method in STATE_METHODS:
         assert method not in handle_strings
         assert method in ipc_router._IPC_STATS_METHODS
-    assert 'if method == "worker.channel.request":' in handle_source
 
     helper_source = inspect.getsource(
         DaemonApplication._ipc_workflow_status_group
@@ -340,7 +339,7 @@ def test_missing_binding_cannot_fall_back_to_legacy_router(
     method: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert method in ipc_router.METHOD_REGISTRY
-    assert method in ipc_router.MIGRATED_METHODS
+    assert method in MIGRATED_METHODS
     monkeypatch.setattr(
         ipc_router,
         "METHOD_REGISTRY",

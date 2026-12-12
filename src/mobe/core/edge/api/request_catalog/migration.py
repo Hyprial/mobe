@@ -281,6 +281,7 @@ MIGRATED_METHODS = frozenset(
         'ps',
         'ping',
         'shutdown',
+        'worker.channel.request',
     }
 )
 
@@ -290,7 +291,7 @@ MIGRATED_METHODS = frozenset(
 MIGRATED_FAMILIES = frozenset({"autoupdate", "daemon", "dispatch", "identity", "orgfs", "pac", "routine", "user", "userKey", "workflow"})
 
 
-ROUTER_ONLY_METHODS = frozenset({'worker.channel.request'})
+ROUTER_ONLY_METHODS: frozenset[str] = frozenset()
 
 
 def validate_migration_coverage(

@@ -87475,6 +87475,1614 @@
   },
   {
    "audience": [
+    "bound-agent",
+    "internal"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "AGENT_ADDRESS_RETIRED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "address": {
+        "type": "string"
+       },
+       "agentId": {
+        "type": "string"
+       },
+       "retired": {
+        "type": "boolean"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "agentId"
+      ],
+      "type": "object"
+     },
+     "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "AMBIGUOUS_TARGET",
+     "dataSchema": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "oneOf": [
+         {
+          "required": [
+           "target"
+          ],
+          "type": "object"
+         },
+         {
+          "required": [
+           "alias",
+           "kind"
+          ],
+          "type": "object"
+         }
+        ],
+        "properties": {
+         "alias": {
+          "type": "string"
+         },
+         "candidates": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "kind": {
+          "type": "string"
+         },
+         "target": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "candidates"
+        ],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "candidates": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "target": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "target",
+         "candidates"
+        ],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "candidates": {
+          "items": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "target": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "oneOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "candidates": {
+            "items": {
+             "type": "string"
+            },
+            "type": "array"
+           },
+           "target": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "target",
+           "candidates"
+          ],
+          "type": "object"
+         },
+         {
+          "additionalProperties": false,
+          "properties": {
+           "alias": {
+            "type": "string"
+           },
+           "candidates": {
+            "items": {
+             "type": "string"
+            },
+            "type": "array"
+           },
+           "kind": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "alias",
+           "kind",
+           "candidates"
+          ],
+          "type": "object"
+         }
+        ],
+        "properties": {},
+        "type": "object"
+       }
+      ],
+      "properties": {},
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "ATTACHMENT_PATH_REFUSED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "sender"
+      ],
+      "type": "object"
+     },
+     "description": "Inner actor or sessionRef did not match the bound worker channel."
+    },
+    {
+     "code": "CONVERSATION_NOT_FOUND",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "conversationId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "conversationId"
+      ],
+      "type": "object"
+     },
+     "description": "no readable chat space holds this group"
+    },
+    {
+     "code": "CONVERSATION_NOT_MEMBER",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "conversationId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "conversationId"
+      ],
+      "type": "object"
+     },
+     "description": "the sender is not a current member of this group"
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": "Unhandled daemon failure or contract validation fold."
+    },
+    {
+     "code": "DAEMON_RESTORING",
+     "dataSchema": null,
+     "description": "The IPC restore gate refused dispatch."
+    },
+    {
+     "code": "DAEMON_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DISPATCH_ROLE_MISMATCH",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "role": {
+        "type": "string"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "role"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "ENFORCEMENT_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "ENFORCEMENT_SCOPE_INVALID",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INBOX_BATCH_SPILL_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INVALID_AGENT_NAME",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "sender": {
+          "type": "string"
+         }
+        },
+        "required": [],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "messageId": {
+          "type": "string"
+         },
+         "sender": {
+          "type": "string"
+         },
+         "target": {
+          "type": "string"
+         }
+        },
+        "required": [],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "sender": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "sender": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "sender"
+        ],
+        "type": "object"
+       }
+      ],
+      "properties": {},
+      "type": "object"
+     },
+     "description": "Outer worker envelope, binding, or inner parameters were rejected."
+    },
+    {
+     "code": "INVALID_REQUEST",
+     "dataSchema": null,
+     "description": "Inner worker IPC frame or request id was rejected."
+    },
+    {
+     "code": "INVALID_RESOURCE_PATHS",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INVALID_RESPONSE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INVALID_SESSION_SOURCE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MESSAGE_BODY_UNAVAILABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "messageId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "messageId"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "MESSAGE_REPLY_RESOURCES_UNSUPPORTED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MESSAGE_REPLY_UNAVAILABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "METHOD_NOT_FOUND",
+     "dataSchema": null,
+     "description": "Requested inner method is unavailable on the worker channel."
+    },
+    {
+     "code": "PAC_EXPANSION_ALREADY_BOUND",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "PAC_EXPANSION_INVALID",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "field": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "field",
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "PAC_EXPANSION_POLICY_UNAVAILABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "field": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "field",
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "PAC_EXPANSION_SYSTEM_NODE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "PAC_FLAG_ALREADY_SET",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "PAC_FLAG_NOT_OWNER",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "actor": {
+        "type": "string"
+       },
+       "nodeId": {
+        "type": "string"
+       },
+       "owner": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "nodeId",
+       "owner",
+       "actor"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "PAC_GRAPH_CLOSED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "PAC_GRAPH_NOT_ACTIVE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "PAC_GRAPH_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "PAC_GRAPH_OVERLOADED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "PAC_GRAPH_PENDING",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "correlationId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "correlationId"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "PAC_NODE_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "PAC_PRINCIPAL_SHAPE_INVALID",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "principal": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "principal"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "PAC_PRINCIPAL_UNVERIFIED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "cause": {
+        "enum": [
+         "CALLER_NOT_AUTHORIZED",
+         "INVALID_ARGUMENT"
+        ]
+       }
+      },
+      "required": [
+       "cause"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "PAC_WORKTREE_IDENTITY_MISMATCH",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "stage": {
+        "const": "base-resolution"
+       }
+      },
+      "required": [
+       "stage"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "PAC_WORKTREE_PREPARE_FAILED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "stage": {
+        "const": "base-resolution"
+       }
+      },
+      "required": [
+       "stage"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_EMPTY",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_FILE_NAME_INVALID",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_IMAGE_TYPE_UNSUPPORTED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_KIND_UNSUPPORTED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_NOT_FILE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_NOT_FOUND",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_TOO_LARGE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_UNREADABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "ROUTINE_SCHEMA_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SENDER_NOT_AUTHENTICATED",
+     "dataSchema": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "claimedIdentity": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "claimedIdentity"
+        ],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "claimedIdentity": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      ],
+      "properties": {},
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "SENDER_UNRESOLVED",
+     "dataSchema": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "sender": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "sender"
+        ],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "sender": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      ],
+      "properties": {},
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": "Worker session ref was retired or its agent was destroyed."
+    },
+    {
+     "code": "STALE_SESSION",
+     "dataSchema": null,
+     "description": "Worker channel binding expired or actor moved."
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "messageId": {
+        "type": "string"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "messageId"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "SUMMARY_REQUIRED",
+     "dataSchema": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "oneOf": [
+         {
+          "required": [
+           "field",
+           "reason",
+           "maxBytes"
+          ],
+          "type": "object"
+         },
+         {
+          "required": [
+           "summaryBytes",
+           "maxBytes"
+          ],
+          "type": "object"
+         }
+        ],
+        "properties": {
+         "field": {
+          "const": "summary"
+         },
+         "maxBytes": {
+          "minimum": 0,
+          "type": "integer"
+         },
+         "reason": {
+          "type": "string"
+         },
+         "summaryBytes": {
+          "minimum": 0,
+          "type": "integer"
+         }
+        },
+        "required": [],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "field": {
+          "const": "summary"
+         },
+         "maxBytes": {
+          "type": "integer"
+         },
+         "reason": {
+          "type": "string"
+         },
+         "summaryBytes": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "maxBytes"
+        ],
+        "type": "object"
+       }
+      ],
+      "properties": {},
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "TARGET_IS_NODE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "TARGET_NOT_AUTHORIZED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "caller": {
+        "type": "string"
+       },
+       "capability": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "caller",
+       "target",
+       "capability",
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "TARGET_UNRESOLVED",
+     "dataSchema": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "array",
+        "object"
+       ]
+      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "target": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "target"
+        ],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "messageId": {
+          "type": "string"
+         },
+         "target": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "target"
+        ],
+        "type": "object"
+       },
+       {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "oneOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "target": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "target"
+          ],
+          "type": "object"
+         },
+         {
+          "additionalProperties": false,
+          "properties": {
+           "alias": {
+            "type": "string"
+           },
+           "kind": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "alias",
+           "kind"
+          ],
+          "type": "object"
+         }
+        ],
+        "properties": {},
+        "type": "object"
+       }
+      ],
+      "properties": {},
+      "type": "object"
+     },
+     "description": "With id-form minting on, a local id address with no live agent, or a local name nothing on this node claims, is refused (fatal)."
+    },
+    {
+     "code": "UNSUPPORTED_TARGET",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "USER_AGENT_IMMUTABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "USER_DELIVERY_FAILED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "messageId": {
+        "type": "string"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "messageId"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "USER_DELIVERY_OVERLOADED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "messageId": {
+        "type": "string"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "messageId"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "USER_DELIVERY_TIMEOUT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "messageId": {
+        "type": "string"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "messageId"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "USER_DELIVERY_UNAVAILABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "messageId": {
+        "type": "string"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "messageId"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "VISIBILITY_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "VISIBILITY_SCOPE_INVALID",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_ARTIFACT_CHANGED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_ARTIFACT_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_DEADLINE_EXPIRED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_NOT_OWNER",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_OPERATION_CONFLICT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_OUTCOME_CONFLICT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_OUTPUT_INVALID",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_REMOTE_ACTOR_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_REMOTE_INVALID",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "field": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "field",
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_REMOTE_OWNER_UNSUPPORTED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_REMOTE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_REQUEST_STALE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "WORKFLOW_WORKER_RECEIPT_MISMATCH",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": null,
+   "httpExposed": false,
+   "ipcParamValidation": "handler",
+   "mode": "unary",
+   "mutates": true,
+   "name": "worker.channel.request",
+   "owner": "daemon.sessions",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "actor": {
+      "maxLength": 512,
+      "minLength": 1,
+      "type": "string"
+     },
+     "daemonEpoch": {
+      "maxLength": 512,
+      "minLength": 1,
+      "type": "string"
+     },
+     "request": {
+      "additionalProperties": false,
+      "properties": {
+       "id": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "method": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "params": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "properties": {},
+        "type": "object"
+       },
+       "version": {
+        "const": 1
+       }
+      },
+      "required": [
+       "version",
+       "method"
+      ],
+      "type": "object"
+     },
+     "sessionRef": {
+      "maxLength": 512,
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "actor",
+     "sessionRef",
+     "daemonEpoch",
+     "request"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": {
+     "type": [
+      "string",
+      "number",
+      "boolean",
+      "null",
+      "array",
+      "object"
+     ]
+    },
+    "properties": {},
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
     "local-operator",
     "bound-agent"
    ],
