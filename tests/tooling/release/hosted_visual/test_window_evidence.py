@@ -126,3 +126,14 @@ def test_restore_on_launch_exception(probe, monkeypatch, tmp_path):
     assert not active and not (tmp_path / "pf-state.json").exists()
     assert ("-a", "com.apple/test", "-F", "rules") in calls
     assert all("-F" not in args or args[:2] == ("-a", "com.apple/test") for args in calls)
+
+
+@pytest.mark.parametrize("codes, expected", [([0, 0, 113], True), ([5], False), ([113], True)])
+def test_service_absence_needs_a_confirmed_unload(probe, monkeypatch, codes, expected):
+    responses = iter(codes)
+    monkeypatch.setattr(probe, "launchctl", lambda *args: SimpleNamespace(returncode=next(responses)))
+    monkeypatch.setattr(probe.time, "sleep", lambda delay: None)
+    observations = {}
+    assert probe.service_absent("test", observations) is expected
+    assert observations["launchdExit"] == codes[-1]
+    assert observations["polls"] == len(codes)

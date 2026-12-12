@@ -167,6 +167,19 @@ def launchctl(*args):
     return command(["/bin/launchctl", *args], check=False, timeout=60)
 
 
+def service_absent(job, observation):
+    deadline = time.monotonic() + 30
+    for poll in range(1, 121):
+        code = launchctl("print", job).returncode
+        observation.update(launchdExit=code, polls=poll)
+        if code != 0:
+            return code == 113
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.25)
+    return False
+
+
 class Case:
     def __init__(self, app, work, runner, report):
         self.app = app
@@ -392,7 +405,13 @@ class Case:
                             "Refusing to unload unrelated service")
                     if launchctl("print", self.job).returncode == 0:
                         require(launchctl("bootout", self.job).returncode == 0, "Service did not unload")
-                cleanup["serviceAbsent"] = launchctl("print", self.job).returncode != 0
+                cleanup["launchd"] = {}
+                cleanup["serviceAbsent"] = service_absent(self.job, cleanup["launchd"])
+                if self.daemon is not None:
+                    deadline = time.monotonic() + 20
+                    while argv(self.daemon) and time.monotonic() < deadline:
+                        time.sleep(0.25)
+                    cleanup["daemonExited"] = not argv(self.daemon)
             finally:
                 cleanup["isolationCleared"] = (launchctl("unsetenv", "MOBE_NETWORK_ISOLATED").returncode == 0 and
                                                 not launchctl("getenv", "MOBE_NETWORK_ISOLATED").stdout.strip())
