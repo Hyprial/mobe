@@ -27,9 +27,10 @@
 # Decisions (P2 grant boundary, 2026-12-12):
 # - Operator mutations and grant reconciliation share one per-home lock through
 #   MagpieMutationPolicy; unrelated homes never share a lock.
-# - protected() consults the existing ledger and fails closed for ledger-owned
-#   IDs, ambiguous reserved mobe-grant- names (even when no ledger exists) and
-#   unreadable ledgers. Reserved names alone never prove grant ownership for
+# - protected() consults the existing ledger, returning True for ledger-owned
+#   IDs and ambiguous reserved mobe-grant- names (even when no ledger exists),
+#   and raising ModelProviderError("grant_ledger_unreadable") when the ledger
+#   cannot be read. Reserved names alone never prove grant ownership for
 #   reconciliation or withdrawal.
 # - While the current thread holds guard(), protected() caches one lazy ledger
 #   snapshot (including None for unreadable) and clears it on outermost guard
@@ -144,15 +145,26 @@ def _key(origin: GrantOrigin) -> tuple[str, str, str]:
     return (origin.org, origin.grantor, origin.grant_id)
 
 
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(pairs) != len(fields):
+        raise ValueError("duplicate ledger field")
+    return fields
+
+
 def _read_ledger(path: Path) -> set[tuple[str, str, str]] | None:
     try:
         data, _ = read_private_file(path, max_bytes=LEDGER_MAX_BYTES)
-        record = json.loads(data)
+        record = json.loads(data, object_pairs_hook=_unique_fields)
     except FileNotFoundError:
         return set()
-    except (OSError, PrivateAccessUnsupported, ValueError):
+    except (OSError, PrivateAccessUnsupported, ValueError, RecursionError):
         return None
-    rows = record.get("owned") if isinstance(record, dict) and record.get("version") == LEDGER_VERSION else None
+    if not isinstance(record, dict) or set(record) != {"version", "owned"}:
+        return None
+    if type(record["version"]) is not int or record["version"] != LEDGER_VERSION:
+        return None
+    rows = record["owned"]
     if not isinstance(rows, list) or not all(
         isinstance(row, list) and len(row) == 3 and all(isinstance(part, str) for part in row) for row in rows
     ):
@@ -230,13 +242,14 @@ class MagpieMutationPolicy:
             self._snapshot = _owned_provider_ids(self._ledger)
         return self._snapshot
 
-    def protected(self, provider: str) -> bool:
+    def require_readable(self) -> frozenset[str]:
         owned = self._owned_snapshot()
         if owned is None:
-            return True
-        if provider in owned:
-            return True
-        return _is_reserved_grant_name(provider)
+            raise ModelProviderError("grant_ledger_unreadable")
+        return owned
+
+    def protected(self, provider: str) -> bool:
+        return provider in self.require_readable() or _is_reserved_grant_name(provider)
 
 
 def _invalidate_policy(policy: MutationPolicy) -> None:

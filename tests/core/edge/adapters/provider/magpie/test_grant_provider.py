@@ -352,7 +352,7 @@ def test_an_unknown_save_keeps_ownership_for_the_next_pass(tmp_path):
 
 
 class AccountsStub:
-    def __init__(self, management, *, policy=None):
+    def __init__(self, management, *, policy):
         self.management = management
         self.policy = policy
 
@@ -424,9 +424,12 @@ def test_policy_fails_closed_when_ledger_is_unreadable(tmp_path, setup):
         ledger.chmod(0o600)
 
     policy = magpie_interface.MagpieMutationPolicy(ledger)
-    assert policy.protected(PID) is True
-    assert policy.protected("mobe-grant-other") is True
-    assert policy.protected("vendor") is True
+    with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
+        policy.protected(PID)
+    with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
+        policy.protected("mobe-grant-other")
+    with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
+        policy.protected("vendor")
 
 
 def test_reconcile_mutations_run_inside_policy_guard_spy(tmp_path):
@@ -652,9 +655,12 @@ def test_policy_uses_one_lazy_snapshot_per_guard_and_refreshes_next_guard(tmp_pa
     ledger.write_text("{")
     with pytest.raises(RuntimeError, match="boom"):
         with policy.guard():
-            assert policy.protected("vendor") is True
-            assert policy.protected("another") is True
-            assert policy.protected(PID) is True
+            with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
+                policy.protected("vendor")
+            with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
+                policy.protected("another")
+            with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
+                policy.protected(PID)
             raise RuntimeError("boom")
     assert (read_calls, id_calls) == (2, 2)
 
@@ -687,5 +693,7 @@ def test_composition_policy_keeps_original_ledger_path_and_rejects_symlink_ledge
     assert accounts.policy is gateways._policy
     assert accounts.policy._ledger == ledger
     with accounts.policy.guard():
-        assert accounts.policy.protected("vendor") is True
-        assert accounts.policy.protected(PID) is True
+        with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
+            accounts.policy.protected("vendor")
+        with pytest.raises(ModelProviderError, match="^grant_ledger_unreadable$"):
+            accounts.policy.protected(PID)

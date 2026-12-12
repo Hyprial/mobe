@@ -11,13 +11,16 @@ resolves calls by name and takes any ``subscribe`` call for a transport one.
 
 import re
 import time
-from threading import Lock
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlsplit
 
 from mobe.core.runtime.ports import ModelProviderError
 from mobe.kernel import current_request_cancellation
 
 from .admin import MagpieManagement
+
+if TYPE_CHECKING:
+    from .grants import MagpieMutationPolicy
 
 
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -114,21 +117,19 @@ def _flow(row, expected=None):
 
 
 class MagpieAccounts:
-    def __init__(self, management: MagpieManagement, *, policy=None):
+    def __init__(
+        self,
+        management: MagpieManagement,
+        *,
+        policy: "MagpieMutationPolicy",
+    ):
+        if policy is None:
+            raise TypeError("policy is required")
         self._management = management
         self._policy = policy
-        self._import_lock = Lock()
-
-    def _guard(self):
-        return self._import_lock if self._policy is None else self._policy.guard()
-
-    def _is_managed(self, provider) -> bool:
-        if _is_reserved(provider):
-            return True
-        return self._policy is not None and bool(self._policy.protected(provider))
 
     def _require_ordinary(self, provider) -> None:
-        if self._is_managed(provider):
+        if self._policy.protected(provider):
             raise ModelProviderError("managed_provider")
 
     def _catalog(self, provider=None):
@@ -173,7 +174,8 @@ class MagpieAccounts:
         return providers, agents
 
     def catalog(self):
-        with self._guard():
+        with self._policy.guard():
+            self._policy.require_readable()
             state = self._management.request("providers")
             providers, agents, raw_rows = self._project_rows(state)
             presets = _rows(state, "presets", nullable=True)
@@ -189,7 +191,7 @@ class MagpieAccounts:
                 if (
                     not _valid_id(ident)
                     or ident in ambiguous
-                    or self._is_managed(ident)
+                    or self._policy.protected(ident)
                 ):
                     continue
                 key = (ident, "api-key")
@@ -199,14 +201,14 @@ class MagpieAccounts:
                 choices.append({"provider": ident, "label": ident, "kind": "api-key"})
             capabilities = []
             for name, entry in providers.items():
-                managed = name in ambiguous or self._is_managed(name)
+                managed = name in ambiguous or self._policy.protected(name)
                 agent = agents.get(name)
                 agent_usable = (
                     not managed
                     and agent is not None
                     and _valid_id(agent)
                     and agent not in ambiguous
-                    and not self._is_managed(agent)
+                    and not self._policy.protected(agent)
                 )
                 if agent_usable:
                     key = (agent, "subscription")
@@ -253,7 +255,7 @@ class MagpieAccounts:
             or len(secret.encode("utf-8", "replace")) > 16384
         ):
             raise ModelProviderError("invalid_key")
-        with self._guard():
+        with self._policy.guard():
             self._require_ordinary(provider)
             catalog = self._management.request("providers")
             existing, _, raw_rows = self._project_rows(catalog, provider)
@@ -297,7 +299,7 @@ class MagpieAccounts:
     def logout(self, provider, *, keyId=None, accountId=None):
         if (keyId is None) == (accountId is None):
             raise ModelProviderError("invalid_target")
-        with self._guard():
+        with self._policy.guard():
             self._require_ordinary(provider)
             providers, agents, raw_rows = self._project_rows(
                 self._management.request("providers")
@@ -324,9 +326,9 @@ class MagpieAccounts:
                 agent = agents[provider]
                 if not _valid_id(agent):
                     raise ModelProviderError("gateway_response")
+                self._require_ordinary(agent)
                 if agent in raw_rows and _is_reserved(raw_rows[agent].get("name")):
                     raise ModelProviderError("managed_provider")
-                self._require_ordinary(agent)
                 self._management.request(
                     "login/forget", {"agent": agent, "user": accountId}
                 )
@@ -339,7 +341,7 @@ class MagpieAccounts:
         return {"provider": provider, field: ident, "state": "removed"}
 
     def begin(self, provider):
-        with self._guard():
+        with self._policy.guard():
             self._require_ordinary(provider)
             _, agents, raw_rows = self._project_rows(
                 self._management.request("providers")
@@ -349,9 +351,9 @@ class MagpieAccounts:
             target = agents.get(provider, provider)
             if provider in agents and not _valid_id(target):
                 raise ModelProviderError("gateway_response")
+            self._require_ordinary(target)
             if target in raw_rows and _is_reserved(raw_rows[target].get("name")):
                 raise ModelProviderError("managed_provider")
-            self._require_ordinary(target)
             return _flow(self._management.request("signin", {"agent": target}))
 
     def status(self, operation_id, wait_seconds=0):

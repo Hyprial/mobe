@@ -18627,6 +18627,7 @@
           {},
           {},
           {},
+          {},
           {}
         ],
         "properties": {},
@@ -18718,6 +18719,19 @@
           },
           "kind": "domain-error",
           "name": "denied",
+          "params": {}
+        },
+        {
+          "description": "Local grant ownership cannot be determined.",
+          "error": {
+            "code": "PROVIDER_STORE_UNAVAILABLE",
+            "data": {
+              "reason": "grant-ledger-unreadable"
+            },
+            "message": "The local grant ledger could not be read."
+          },
+          "kind": "domain-error",
+          "name": "ledger-unavailable",
           "params": {}
         },
         {
@@ -18829,6 +18843,10 @@
       "paramsSchema": {
         "additionalProperties": false,
         "examples": [
+          {
+            "kind": "subscription",
+            "provider": "example"
+          },
           {
             "kind": "subscription",
             "provider": "example"
@@ -18972,6 +18990,22 @@
           },
           "kind": "domain-error",
           "name": "denied",
+          "params": {
+            "kind": "subscription",
+            "provider": "example"
+          }
+        },
+        {
+          "description": "Local grant ownership cannot be determined.",
+          "error": {
+            "code": "PROVIDER_STORE_UNAVAILABLE",
+            "data": {
+              "reason": "grant-ledger-unreadable"
+            },
+            "message": "The local grant ledger could not be read."
+          },
+          "kind": "domain-error",
+          "name": "ledger-unavailable",
           "params": {
             "kind": "subscription",
             "provider": "example"
@@ -19286,6 +19320,10 @@
           {
             "keyId": "sample-key-id",
             "provider": "example"
+          },
+          {
+            "keyId": "sample-key-id",
+            "provider": "example"
           }
         ],
         "oneOf": [
@@ -19381,6 +19419,22 @@
           },
           "kind": "domain-error",
           "name": "denied",
+          "params": {
+            "keyId": "sample-key-id",
+            "provider": "example"
+          }
+        },
+        {
+          "description": "Local grant ownership cannot be determined.",
+          "error": {
+            "code": "PROVIDER_STORE_UNAVAILABLE",
+            "data": {
+              "reason": "grant-ledger-unreadable"
+            },
+            "message": "The local grant ledger could not be read."
+          },
+          "kind": "domain-error",
+          "name": "ledger-unavailable",
           "params": {
             "keyId": "sample-key-id",
             "provider": "example"
