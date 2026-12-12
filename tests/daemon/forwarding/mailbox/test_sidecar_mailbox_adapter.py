@@ -1,7 +1,10 @@
 # Decision record:
 # - Covers P2 BetterAuth mailbox Python sidecar stdio injection adapter:
-#   derive_client_key, mailbox_seal, mailbox_open, create_bound_invite across
-#   controller, actor authority, supervisor, and SidecarMailboxAdapter.
+#   derive_client_key, mailbox_seal, and mailbox_open across controller,
+#   actor authority, supervisor, and SidecarMailboxAdapter.
+# - Tailnet slice 2 (2026-12-12): retired create_bound_invite wrappers from
+#   forwarding mailbox surfaces in favor of TailnetPort.invite; asserts those
+#   wrappers remain absent while preserving seal/open coverage.
 # - Exercises requestId correlation, monotonic timeouts, stale late-reply
 #   discard, cancellation, secret redaction, and real Go mobe-tailcat stdio
 #   interoperability.
@@ -165,41 +168,6 @@ for raw in sys.stdin:
             "expiresAtMs": 1793076000000,
             "payload": "opened-payload-" + binding["org"],
         })
-    elif op == "invite-create":
-        params = cmd["params"]
-        if params.get("boundOwner") == "conflict-sub":
-            emit({
-                "v": 8,
-                "event": "error",
-                "requestId": req_id,
-                "op": "invite-create",
-                "code": "OPERATION_CONFLICT",
-                "message": "conflict",
-            })
-            continue
-        emit({
-            "v": 8,
-            "event": "membership-result",
-            "requestId": req_id,
-            "op": "invite-create",
-            "data": {
-                "invite": {
-                    "version": 3,
-                    "tailnetId": params["tailnetId"],
-                    "authority": {
-                        "owner": "u.alice",
-                        "deviceId": "alice-dev",
-                        "masterPublic": "nodekey:" + "d4" * 32,
-                        "serverPublic": "nodekey:" + "a1" * 32,
-                        "address": "tcPlaceholderAddressNotASecret",
-                        "controlPort": 7448,
-                    },
-                    "inviteId": "inv-" + params["operationId"],
-                    "token": "tok-" + params["boundOwner"],
-                    "expiresAtMs": params["expiresAtMs"],
-                }
-            },
-        })
 """
     path.write_text(script.strip() + "\n", encoding="utf-8")
 
@@ -225,12 +193,14 @@ def _start_controller(tmp_path: Path, script: Path, *, timeout: float = 5.0) -> 
     )
 
 
-def test_mailbox_adapter_controller_roundtrip_and_bound_invite(tmp_path: Path) -> None:
+def test_mailbox_adapter_controller_roundtrip(tmp_path: Path) -> None:
     script = tmp_path / "fake_sidecar.py"
     _write_fake_mailbox_sidecar(script)
     controller = _start_controller(tmp_path, script)
     try:
         adapter = SidecarMailboxAdapter.from_controller(controller)
+        assert not hasattr(controller, "create_bound_invite")
+        assert not hasattr(adapter, "create_bound_invite")
         assert adapter.derive_client_key(AUTH_PUB) == DEV_PUB
 
         sealed = adapter.mailbox_seal(
@@ -261,18 +231,6 @@ def test_mailbox_adapter_controller_roundtrip_and_bound_invite(tmp_path: Path) -
             ciphertext=sealed["ciphertext"],
         )
         assert opened == {"expiresAtMs": 1793076000000, "payload": "opened-payload-acme"}
-
-        created = adapter.create_bound_invite(
-            operation_id="op-bind-1",
-            tailnet_id="tn-root",
-            space_id="sp-sub",
-            expires_at_ms=1793076000000,
-            bound_owner="bob",
-            bound_subject="sub-oidc-9876",
-            bound_client_public=DEV_PUB,
-        )
-        assert created["invite"]["version"] == 3
-        assert created["invite"]["inviteId"] == "inv-op-bind-1"
     finally:
         controller.close()
 
@@ -382,30 +340,6 @@ def test_mailbox_validation_redaction_and_error_codes(tmp_path: Path) -> None:
         assert exc.value.code == "BAD_REQUEST"
 
         with pytest.raises(ForwardingSidecarError) as exc:
-            adapter.create_bound_invite(
-                operation_id="op-bad",
-                tailnet_id="tn-root",
-                space_id="tn-root",
-                expires_at_ms=1793076000000,
-                bound_owner="bob",
-                bound_subject="user:sub-1",
-                bound_client_public=DEV_PUB,
-            )
-        assert exc.value.code == "BAD_REQUEST"
-
-        with pytest.raises(ForwardingSidecarError) as exc:
-            adapter.create_bound_invite(
-                operation_id="op-utf8-over",
-                tailnet_id="tn-root",
-                space_id="tn-root",
-                expires_at_ms=1793076000000,
-                bound_owner="张" * 342,
-                bound_subject="sub-1",
-                bound_client_public=DEV_PUB,
-            )
-        assert exc.value.code == "BAD_REQUEST"
-
-        with pytest.raises(ForwardingSidecarError) as exc:
             adapter.mailbox_seal(
                 binding={
                     "requestId": "req-sur",
@@ -419,18 +353,6 @@ def test_mailbox_validation_redaction_and_error_codes(tmp_path: Path) -> None:
                 payload=SECRET_PAYLOAD,
             )
         assert exc.value.code == "BAD_REQUEST"
-
-        with pytest.raises(ForwardingSidecarError) as exc:
-            adapter.create_bound_invite(
-                operation_id="op-cf",
-                tailnet_id="tn-root",
-                space_id="tn-root",
-                expires_at_ms=1793076000000,
-                bound_owner="conflict-sub",
-                bound_subject="sub-1",
-                bound_client_public=DEV_PUB,
-            )
-        assert exc.value.code == "OPERATION_CONFLICT"
     finally:
         controller.close()
 
@@ -456,19 +378,6 @@ def test_mailbox_timeout_cancellation_and_stale_discard(tmp_path: Path) -> None:
                     "expiresAtMs": 1793076000000,
                 },
                 payload=SECRET_PAYLOAD,
-                cancel=pre_cancel,
-            )
-        assert exc.value.code == MAILBOX_CANCELLED
-
-        with pytest.raises(ForwardingSidecarError) as exc:
-            adapter.create_bound_invite(
-                operation_id="op-cancel",
-                tailnet_id="tn-root",
-                space_id="tn-root",
-                expires_at_ms=1793076000000,
-                bound_owner="bob",
-                bound_subject="sub-1",
-                bound_client_public=DEV_PUB,
                 cancel=pre_cancel,
             )
         assert exc.value.code == MAILBOX_CANCELLED
@@ -561,16 +470,9 @@ def test_mailbox_adapter_through_actor_authority_and_supervisor(tmp_path: Path, 
                 ciphertext=sealed["ciphertext"],
             )
             assert opened["payload"] == "opened-payload-acme"
-            created = adapter.create_bound_invite(
-                operation_id="op-sup-1",
-                tailnet_id="tn-root",
-                space_id="tn-root",
-                expires_at_ms=1793076000000,
-                bound_owner="bob",
-                bound_subject="sub-1",
-                bound_client_public=DEV_PUB,
-            )
-            assert created["invite"]["inviteId"] == "inv-op-sup-1"
+            assert not hasattr(supervisor, "create_bound_invite")
+            assert not hasattr(supervisor.endpoints().controller, "create_bound_invite")
+            assert not hasattr(adapter, "create_bound_invite")
         finally:
             supervisor.close()
     finally:
@@ -732,62 +634,30 @@ def test_mailbox_adapter_real_go_sidecar_stdio_interop(tmp_path: Path) -> None:
             )
             verified_sub = "sub-oidc-9876"
             expiry = int(time.time() * 1000) + 1_200_000
-            created = auth_adapter.create_bound_invite(
-                operation_id="op-bound-real",
-                tailnet_id="tn-real",
-                space_id="tn-real",
-                expires_at_ms=expiry,
-                bound_owner="bob",
-                bound_subject=verified_sub,
-                bound_client_public=device_pub,
-            )
-            assert created["invite"]["version"] == 3
-
             utf8_sub = "sub-oidc-utf8-42"
-            utf8_created = auth_adapter.create_bound_invite(
-                operation_id="op-bound-utf8",
-                tailnet_id="tn-real",
-                space_id="tn-real",
-                expires_at_ms=expiry,
-                bound_owner=utf8_owner,
-                bound_subject=utf8_sub,
-                bound_client_public=utf8_device_pub,
-            )
-            assert utf8_created["invite"]["version"] == 3
-            utf8_replayed = auth_adapter.create_bound_invite(
-                operation_id="op-bound-utf8",
-                tailnet_id="tn-real",
-                space_id="tn-real",
-                expires_at_ms=expiry,
-                bound_owner=utf8_owner,
-                bound_subject=utf8_sub,
-                bound_client_public=utf8_device_pub,
-            )
-            assert utf8_replayed == utf8_created
-            for variant_owner in (utf8_owner_stripped, utf8_owner_nfd, utf8_owner_lower, utf8_owner_padded):
-                with pytest.raises(ForwardingSidecarError) as exc_utf8_cf:
-                    auth_adapter.create_bound_invite(
-                        operation_id="op-bound-utf8",
-                        tailnet_id="tn-real",
-                        space_id="tn-real",
-                        expires_at_ms=expiry,
-                        bound_owner=variant_owner,
-                        bound_subject=utf8_sub,
-                        bound_client_public=utf8_device_pub,
-                    )
-                assert exc_utf8_cf.value.code == "OPERATION_CONFLICT"
+            assert not hasattr(auth_adapter, "create_bound_invite")
+            from mobe.core.edge.services.tailnet import TailnetService
+            from mobe.core.runtime.ports import InviteGrant, Op, RootSpace
 
-            with pytest.raises(ForwardingSidecarError) as exc_sub_cf:
-                auth_adapter.create_bound_invite(
-                    operation_id="op-bound-real",
-                    tailnet_id="tn-real",
-                    space_id="tn-real",
-                    expires_at_ms=expiry,
-                    bound_owner="bob",
-                    bound_subject="sub-other-1111",
-                    bound_client_public=device_pub,
-                )
-            assert exc_sub_cf.value.code == "OPERATION_CONFLICT"
+            service = TailnetService(home=auth_dir, rpc=auth_ctrl.membership_request)
+            target = service.bind(RootSpace("tn-real"))
+
+            def issue(operation, owner, subject, peer):
+                grant = InviteGrant("tn-real", expiry, owner, subject, peer)
+                return service.invite(target, grant, Op(operation)).to_dict()
+
+            created = issue("op-bound-real", "bob", verified_sub, device_pub)
+            assert created["invite"]["version"] == 3
+            utf8_created = issue("op-bound-utf8", utf8_owner, utf8_sub, utf8_device_pub)
+            assert utf8_created["invite"]["version"] == 3
+            assert issue("op-bound-utf8", utf8_owner, utf8_sub, utf8_device_pub) == utf8_created
+            for variant_owner in (utf8_owner_stripped, utf8_owner_nfd, utf8_owner_lower, utf8_owner_padded):
+                with pytest.raises(ForwardingSidecarError) as conflict:
+                    issue("op-bound-utf8", variant_owner, utf8_sub, utf8_device_pub)
+                assert conflict.value.code == "OPERATION_CONFLICT"
+            with pytest.raises(ForwardingSidecarError) as conflict:
+                issue("op-bound-real", "bob", "sub-other-1111", device_pub)
+            assert conflict.value.code == "OPERATION_CONFLICT"
 
             real_secret = "mobe-invite:v3:REAL_INTEROP_SECRET_" + auth_addr
             sealed = auth_adapter.mailbox_seal(

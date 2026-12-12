@@ -3,16 +3,25 @@
 # - ``attach``, ``detach``, and ``revoke`` remain here for slices 2 and 3 and
 #   accept immutable ``Binding`` targets (treating non-root bindings as no-op
 #   until personal P1/P3 activates).
+# Decision record (tailnet-module-unification slice 2, 2026-12-12):
+# - Duplicate ``redeem_once`` logic is removed from ``attach``; optional join
+#   entries delegate to ``TailnetJoinPort.join`` while peer mapping and redial
+#   stay here for root and inherited sub-space bindings (personal stays no-op).
 """Transitional attach/detach/revoke helpers over immutable Binding targets."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-from mobe.core.runtime.ports import Binding
+from mobe.core.runtime.ports import (
+    Binding,
+    JoinEntry,
+    Op,
+    RedeemInvite,
+    TailnetJoinPort,
+)
 
 from ...policy import ForwardingSidecarError
 
@@ -58,51 +67,41 @@ def _is_active_root(target: Binding) -> bool:
     return target.kind == "root" and target.owns_network and bool(target.tailnet_id)
 
 
+def _is_attachable(target: Binding) -> bool:
+    return target.kind in ("root", "sub") and bool(target.tailnet_id)
+
+
 def attach(
     target: Binding,
     *,
-    invite: Mapping[str, Any] | None,
-    home: Path | None = None,
-    rpc: MembershipRpc | None = None,
-    resuming: bool = False,
+    tailnet: TailnetJoinPort | None = None,
+    entry: JoinEntry | None = None,
+    op: Op | None = None,
     on_redeemed: Callable[[], None] | None = None,
     announce: Callable[[str], Any] | None = None,
     peers: Callable[[str], Mapping[str, str]] | None = None,
     map_peer: Callable[[str, str], Any] | None = None,
     redial: Callable[[], None] | None = None,
-    redeem: Callable[[Mapping[str, Any] | None], Any] | None = None,
 ) -> AttachReceipt:
     """Attach this device to ``target`` in tailnet -> zenoh order."""
-    if not _is_active_root(target):
+    if not _is_attachable(target):
         return AttachReceipt(target=target, tailnet_changed=False)
     tailnet_id = target.tailnet_id
     redeemed = False
-    if not resuming and (invite is not None or redeem is not None):
-        if invite is not None:
-            invite_tailnet = invite.get("tailnetId")
-            if invite_tailnet is not None and invite_tailnet != tailnet_id:
-                raise ForwardingSidecarError(
-                    "Invite tailnetId does not match resolved target.",
-                    code="BAD_REQUEST",
-                )
-        if redeem is not None:
-            redeem(invite)
-        else:
-            if rpc is None:
-                raise ForwardingSidecarError(
-                    "Tailnet sidecar unavailable.",
-                    code="MEMBERSHIP_NOT_INITIALIZED",
-                )
-            if home is None:
-                raise ValueError("home is required to redeem an invite")
-            assert invite is not None
-            from ..migration import redeem_once
-
-            redeem_once(Path(home), dict(invite), rpc)
-        redeemed = True
-        if on_redeemed is not None:
-            on_redeemed()
     announced = False
+    if entry is not None:
+        if tailnet is None:
+            raise ForwardingSidecarError(
+                "Tailnet sidecar unavailable.",
+                code="MEMBERSHIP_NOT_INITIALIZED",
+            )
+        if op is None:
+            raise ValueError("op is required when entry is provided")
+        join_receipt = tailnet.join(target, entry, op)
+        redeemed = join_receipt.redeemed
+        announced = join_receipt.announced
+        if isinstance(entry, RedeemInvite) and on_redeemed is not None:
+            on_redeemed()
     if announce is not None:
         announce(tailnet_id)
         announced = True

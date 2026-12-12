@@ -136,7 +136,6 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/forwarding/membership/wire.py": ("resident", ("tailcat-cycle v6: closed correlated membership protocol",)),
     "daemon/impl/forwarding/membership/projection.py": ("resident", ("tailcat-cycle v6: leased roster projections",)),
     "daemon/impl/forwarding/membership/settings.py": ("resident", ("tailcat-cycle v6: durable pins and private transport",)),
-    "daemon/impl/forwarding/membership/migration.py": ("resident", ("tailcat-cycle v6: offline one-time import",)),
     "daemon/impl/forwarding/membership/maintenance.py": ("resident", ("tailcat-cycle v6: fenced offline re-pin",)),
     "daemon/impl/forwarding/membership/removal.py": ("resident", ("tailcat-cycle v6: confirmed removal journal",)),
     "daemon/impl/forwarding/policy.py": ("resident", ("src/mobe/daemon/forwarding.py",)),

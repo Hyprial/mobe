@@ -1,7 +1,9 @@
 # Decision record:
 # - Protocol-v7 local stdio wire operations for P2 BetterAuth mailbox delivery:
-#   mailbox-seal, mailbox-open, correlated derive-client-key with timeout/cancel,
-#   and bound invite-create over existing membership_request.
+#   mailbox-seal, mailbox-open, and correlated derive-client-key with
+#   timeout/cancel.
+# - Tailnet slice 2 (2026-12-12): retired unused create_bound_invite wrapper
+#   now that invitation issuance routes through TailnetPort.invite.
 # - All exceptions use static redacted messages and never echo payload,
 #   ciphertext, invite links, PSK, or private keys.
 """Protocol-v8 mailbox wire operations mixin for ForwardingSidecarController."""
@@ -150,40 +152,8 @@ def validate_open_binding(binding: object) -> dict[str, str]:
     }
 
 
-def validate_bound_invite_params(
-    *,
-    operation_id: object,
-    tailnet_id: object,
-    space_id: object,
-    expires_at_ms: object,
-    bound_owner: object,
-    bound_subject: object,
-    bound_client_public: object,
-) -> dict[str, Any]:
-    """Validate and construct closed invite-create params bound to owner + sub + derived key."""
-    if (
-        not _valid_id(operation_id, 128)
-        or not _valid_id(tailnet_id, 1024)
-        or not _valid_id(space_id, 1024)
-        or not _valid_positive_int(expires_at_ms)
-        or not _valid_opaque_owner(bound_owner)
-        or not _valid_bare_uid(bound_subject)
-        or not _valid_nodekey(bound_client_public)
-    ):
-        raise ForwardingSidecarError("Invalid bound invite parameters.", code="BAD_REQUEST")
-    return {
-        "operationId": str(operation_id),
-        "tailnetId": str(tailnet_id),
-        "spaceId": str(space_id),
-        "expiresAtMs": int(expires_at_ms),
-        "boundOwner": str(bound_owner),
-        "boundSubject": str(bound_subject),
-        "boundClientPublic": str(bound_client_public),
-    }
-
-
 class MailboxWireMixin:
-    """Correlated protocol-v8 mailbox-seal, mailbox-open, and bound invite-create."""
+    """Correlated protocol-v8 mailbox-seal, mailbox-open, and derive-client-key."""
 
     def _record_stale_request(self, request_id: str) -> None:
         self._ensure_response_state()
@@ -448,33 +418,3 @@ class MailboxWireMixin:
             "expiresAtMs": int(event["expiresAtMs"]),
             "payload": str(event["payload"]),
         }
-
-    def create_bound_invite(
-        self,
-        *,
-        operation_id: str,
-        tailnet_id: str,
-        space_id: str,
-        expires_at_ms: int,
-        bound_owner: str,
-        bound_subject: str,
-        bound_client_public: str,
-        timeout: float | None = None,
-        cancel: threading.Event | None = None,
-    ) -> dict[str, Any]:
-        """Issue an invite-create bound to verified preferred_username, sub, and derived key."""
-        if cancel is not None and cancel.is_set():
-            raise ForwardingSidecarError(
-                "Sidecar create-bound-invite operation cancelled.",
-                code=MAILBOX_CANCELLED,
-            )
-        params = validate_bound_invite_params(
-            operation_id=operation_id,
-            tailnet_id=tailnet_id,
-            space_id=space_id,
-            expires_at_ms=expires_at_ms,
-            bound_owner=bound_owner,
-            bound_subject=bound_subject,
-            bound_client_public=bound_client_public,
-        )
-        return self.membership_request("invite-create", params, timeout=timeout)

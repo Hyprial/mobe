@@ -10,7 +10,6 @@ from .wire import (
     MAILBOX_CANCELLED,
     MAILBOX_TIMEOUT,
     MailboxWireMixin,
-    validate_bound_invite_params,
     validate_open_binding,
     validate_seal_binding,
 )
@@ -23,7 +22,6 @@ __all__ = [
     "SidecarMailboxAdapter",
     "_MailboxOpenSidecar",
     "_MailboxSealSidecar",
-    "validate_bound_invite_params",
     "validate_open_binding",
     "validate_seal_binding",
 ]
