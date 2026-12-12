@@ -61,6 +61,11 @@
   color: var(--ui-ink-1);
 }
 
+.model-providers__search-input::-webkit-search-cancel-button,
+.model-choice__search::-webkit-search-cancel-button {
+  display: none;
+}
+
 .model-providers__search-clear {
   position: absolute;
   inset-inline-end: var(--ui-space-1);

@@ -341,6 +341,27 @@ describe('switches, capabilities and catalog states', () => {
 });
 
 describe('catalog layout regression guards', () => {
+  it('shows just the labeled clear action in the directory and chooser searches', async () => {
+    renderView(makeModel(), makeActions());
+    const directory = screen.getByRole('searchbox', { name: '搜索已配置的服务商' });
+    fireEvent.change(directory, { target: { value: 'example' } });
+    fireEvent.click(screen.getByRole('button', { name: '清空搜索' }));
+    expect(directory).toHaveValue('');
+
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    const chooser = within(await screen.findByRole('dialog', { name: '选择模型服务商' }));
+    const search = chooser.getByRole('searchbox', { name: '搜索服务商' });
+    fireEvent.change(search, { target: { value: 'Example API' } });
+    fireEvent.click(chooser.getByRole('button', { name: '清空服务商搜索' }));
+    expect(search).toHaveValue('');
+
+    const css = readFileSync(resolve(GUI_ROOT, 'src/features/model/impl/views/model-providers.css'), 'utf8');
+    for (const selector of ['.model-providers__search-input', '.model-choice__search']) {
+      const rule = css.split(selector + '::-webkit-search-cancel-button')[1]?.split('}')[0];
+      expect(rule ?? '', selector).toMatch(/display:\s*none;/);
+    }
+  });
+
   it('enforces scrollable sheet, responsive grid, wrapping and focus styles in model-providers.css', () => {
     const css = readFileSync(resolve(GUI_ROOT, 'src/features/model/impl/views/model-providers.css'), 'utf8');
     const scroll = css.match(/\.model-choice__scroll\s*\{([^}]*)\}/s)?.[1] ?? '';
