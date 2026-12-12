@@ -43,6 +43,7 @@ from mobe.kernel import (
     DaemonRequestError,
     canonical_user_uri,
     ipc_errors,
+    is_user_id_segment,
     parse_agent_uri,
     parse_user_uri,
 )
@@ -76,6 +77,9 @@ def caller_member_id(app: Any, method: str, params: dict[str, Any],
 def member_id_of(app: Any, address: str) -> str | None:
     """The member id of *address* on this machine, or None when it has none."""
 
+    subject = parse_user_uri(address)
+    if is_user_id_segment(subject or "") and subject == app.trusted_owner_uid():
+        return owner_member_id(app)
     try:
         return member_id_for(canonical_user_end(address, app.agents))[0]
     except ValueError:
