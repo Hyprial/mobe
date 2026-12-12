@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from mobe.kernel import EffectLane
 
 from pycrdt import Array, Doc, Map, Text
+from mobe.core.edge.adapters.storage.replicated_spaces.document import blocks as block_map
 from mobe.kernel import (
     ActorCell,
     AdmissionResult)
@@ -145,6 +146,7 @@ class _WriteText:
     base_version: str | None
     expect_version: str | None
     create_only: bool
+    blocks: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -564,10 +566,19 @@ class _ContentDocument:
             with self.doc.transaction():
                 self.text.insert(0, text)
 
+    @property
+    def is_block_map(self) -> bool:
+        return block_map.ROOT in self.doc.keys()
+
     def value(self) -> str:
+        if self.is_block_map:
+            return block_map.materialize(self.doc)
         return self.text.to_py() or ""
 
-    def set(self, value: str) -> None:
+    def set(self, value: str, *, blocks: bool = False) -> None:
+        if blocks:
+            block_map.replace_blocks(self.doc, value)
+            return
         current = self.value()
         if value == current:
             return

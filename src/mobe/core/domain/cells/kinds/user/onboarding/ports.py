@@ -22,7 +22,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+import ssl
 from typing import Any, Callable, Literal, Mapping, Protocol
+import urllib.request
 
 from mobe.error.codes import IDENTITY_SOURCE_UNAVAILABLE
 
@@ -227,6 +229,28 @@ class HttpTransport:
 
     proxy: str | None = None
     ca_bundle: str | None = None
+    proxy_handler_factory: Callable[[ssl.SSLContext | None], urllib.request.BaseHandler] | None = field(
+        default=None, repr=False
+    )
+
+    def build_opener(
+        self, *handlers: urllib.request.BaseHandler
+    ) -> urllib.request.OpenerDirector:
+        """Build a stdlib urllib opener from this transport's proxy and CA."""
+
+        context = ssl.create_default_context(cafile=self.ca_bundle) if self.ca_bundle else None
+        if self.proxy_handler_factory is not None:
+            return urllib.request.build_opener(self.proxy_handler_factory(context), *handlers)
+        opener_handlers = list(handlers)
+        if self.proxy:
+            opener_handlers.append(
+                urllib.request.ProxyHandler(
+                    {"http": self.proxy, "https": self.proxy}
+                )
+            )
+        if context is not None:
+            opener_handlers.append(urllib.request.HTTPSHandler(context=context))
+        return urllib.request.build_opener(*opener_handlers)
 
 
 @dataclass(frozen=True, slots=True)
