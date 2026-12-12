@@ -715,3 +715,10 @@ def test_mobile_bridge_check_rejects_desktop_leaks() -> None:
         assert changed != lib, label
         assert mobile_bridge_problems(changed), label
     assert mobile_bridge_problems(lib) == []
+
+
+def test_first_install_error_explains_the_offline_recovery_path() -> None:
+    page = (NATIVE / "src-tauri/ui/index.html").read_text(encoding="utf-8")
+    message = next(line for line in page.splitlines() if "RETRY_INSTALL:" in line)
+    assert "offline" in message and "DMG" in message
+    assert "PyPI" not in message and "download channel" not in message
