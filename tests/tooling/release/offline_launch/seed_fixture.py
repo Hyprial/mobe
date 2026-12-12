@@ -115,7 +115,7 @@ def _write_app_shell(app_bundle: Path) -> None:
         '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
         '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
         '<plist version="1.0"><dict>\n'
-        "<key>CFBundleIdentifier</key><string>com.hyprial.mobe.test</string>\n"
+        "<key>CFBundleIdentifier</key><string>org.example.mobe.test</string>\n"
         "<key>CFBundleName</key><string>mobe</string>\n"
         "<key>CFBundleExecutable</key><string>mobe</string>\n"
         "<key>CFBundlePackageType</key><string>APPL</string>\n"

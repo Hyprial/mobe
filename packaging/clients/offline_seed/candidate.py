@@ -31,8 +31,7 @@ def wheel_for(commit: str, scratch: Path) -> Path:
         folder = Path(directory)
     else:
         folder = scratch / "wheel"
-        env = {**os.environ, "MOBE_RELEASE_TRACK": "stable", "MOBE_TAILCAT_TARGET": "darwin/arm64",
-               "MOBE_BUILD_SOURCE_REMOTE": "https://github.com/Hyprial/mobe.git"}
+        env = {**os.environ, "MOBE_RELEASE_TRACK": "stable", "MOBE_TAILCAT_TARGET": "darwin/arm64"}
         run("bash", ROOT / "scripts/build/build-wheel.sh", folder, timeout=3600, cwd=ROOT, env=env)
     wheels = list(folder.glob("*.whl"))
     if len(wheels) != 1 or wheels[0].is_symlink() or not wheels[0].is_file():
