@@ -277,6 +277,8 @@ MIGRATED_METHODS = frozenset(
         'autoupdate.trigger',
         'down',
         'ps',
+        'ping',
+        'shutdown',
     }
 )
 
