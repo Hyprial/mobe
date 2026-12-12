@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Decisions (shell-6.md §E.2 M4, M5, M6; packaging/clients/README.md):
-# - Black-box smoke of a built `mobe.app` with its bundled runtime: the
-#   app binary `Contents/MacOS/mobe-desktop` is executed directly (never
+# - Black-box smoke of a built thin `mobe.app` with the shared installed
+#   runtime selected by its schema-1 install receipt: the app binary `Contents/MacOS/mobe-desktop` is executed directly (never
 #   through `open`, which would hand the start to LaunchServices and lose
 #   the environment) in its own session, with the isolation environment of
 #   verify_runtime.py under a fresh root. `--app-home` leaves MOBE_HOME
@@ -12,6 +12,13 @@
 #   `<HOME>/.mobe`, which is not the app's home. The top-level
 #   `fallbackKilled` is everything any fallback had to stop, the one inside
 #   the daemon-stop step included.
+# - Interpreter selection happens after the isolated environment exists. A new
+#   receipt's absolute `install.tool_dir` selects exactly its `mobe/bin/python`;
+#   a present but invalid value never falls back. A legacy receipt without that
+#   key tries only absolute UV_TOOL_DIR, XDG_DATA_HOME/uv/tools and
+#   HOME/.local/share/uv/tools, in that order. The selected path must be an
+#   executable file. Missing or invalid receipts leave the selector empty so a
+#   fresh app can expose its retry UX; there is no PATH or bundled-runtime fallback.
 # - Refusals before anything starts (BLOCKED): another `mobe-desktop`
 #   already runs (the single-instance plugin would hand our start to it),
 #   or the isolated socket path does not fit AF_UNIX.
@@ -44,15 +51,15 @@
 #   app is attached to that same daemon (same pid, still exactly one), then
 #   stops the restarted app with SIGTERM.
 # - daemon-stop: the expected daemon is stopped with `mobe daemon stop
-#   --json` for that home through the bundled runtime (verify_runtime.
-#   stop_daemon) and its exit confirmed; if the pid outlives the bound the
+#   --json` for that home through the selected installed interpreter
+#   (verify_runtime.stop_daemon) and its exit confirmed; if the pid outlives the bound the
 #   fallback kill_carriers acts and the step FAILs as a failed graceful stop.
 #   Afterwards no process may hold anything under the isolated root and no
-#   process may run the bundle's interpreter (verify_runtime.carriers): the
+#   process may run the selected installed interpreter (verify_runtime.carriers): the
 #   orphans check is exactly as strict as before for everything but that one
 #   daemon.
-# - integrity: `codesign --verify --deep --strict` of the app and the
-#   runtime manifest check of `Contents/Resources/runtime`, after the run.
+# - integrity: `codesign --verify --deep --strict` of the app and a thin-bundle
+#   check that no runtime directory exists under Contents/Resources, after the run.
 # - Cleanup always (decision smoke-interrupt-cleanup-20261120): the cleanup
 #   runs with SIGINT, SIGTERM and SIGHUP ignored (previous handlers restored
 #   after), so a second signal cannot abort it. `main` maps SIGTERM and SIGHUP
@@ -65,7 +72,7 @@
 #   fails (lsof missing, ...) the cleanup still stops what it can name
 #   without it: first the app processes it started (by handle, before any
 #   `ps`, so a failing `ps` cannot skip them), then the processes whose
-#   command contains THIS run's absolute bundled interpreter path; the failure
+#   command contains THIS run's absolute selected installed interpreter path; the failure
 #   is a `cleanup` BLOCKED step, so the run is never PASS. Every process
 #   carrying the root is stopped, the root is removed unless --keep. WebKit data the app writes under the real
 #   `~/Library/{WebKit,Caches,HTTPStorages}/com.hyprial.mobe` is not
@@ -93,7 +100,7 @@
 #   `finally` (a sigmask swap shrinks that window but cannot close it), and
 #   one arriving between `Popen` returning and `shells.append` leaves that
 #   app unnamed by handle; the interpreter selector still finds it.
-"""Launch smoke of a built mobe.app with its bundled runtime (macOS).
+"""Launch smoke of a built thin mobe.app using its shared installed runtime (macOS).
 
 Exit status 0 PASS, 1 FAIL, 2 BLOCKED; one verdict line on stdout. An interrupted
 run is never PASS and exits 128 + the signal: 130 SIGINT, 143 SIGTERM, 129 SIGHUP.
@@ -193,6 +200,45 @@ def _one_daemon(found: Any, expect: int | None = None) -> tuple[str | None, int 
     return problem, (found.expected[0] if len(found.expected) == 1 else None)
 
 
+def _tool_interpreter(tool_dir: Any) -> str:
+    """The executable installed under one absolute uv tool directory, or empty."""
+
+    if not isinstance(tool_dir, str) or not tool_dir or not Path(tool_dir).is_absolute():
+        return ""
+    interpreter = Path(tool_dir) / "mobe" / "bin" / "python"
+    try:
+        return str(interpreter) if interpreter.is_file() and os.access(interpreter, os.X_OK) else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def _installed_interpreter(env: dict[str, str]) -> str:
+    """Select only the interpreter named by the isolated install receipt and its legacy locations."""
+
+    receipt_path = Path(env["XDG_CONFIG_HOME"]) / "mobe" / "install.json"
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(receipt, dict) or receipt.get("schema") != 1 or isinstance(receipt.get("schema"), bool):
+        return ""
+    install = receipt.get("install")
+    if not isinstance(install, dict):
+        return ""
+    if "tool_dir" in install:
+        return _tool_interpreter(install["tool_dir"])
+    candidates = (
+        env.get("UV_TOOL_DIR", ""),
+        str(Path(env.get("XDG_DATA_HOME", "")) / "uv" / "tools"),
+        str(Path(env.get("HOME", "")) / ".local" / "share" / "uv" / "tools"),
+    )
+    for tool_dir in candidates:
+        interpreter = _tool_interpreter(tool_dir)
+        if interpreter:
+            return interpreter
+    return ""
+
+
 def _drive(app: Path, steps: list[Step], evidence: dict[str, Any], held: _Held, *, root_parent: Path, stop: str, app_home: bool, second_start: bool, startup_timeout: float, hold: float = 0.0, daemon_stop_timeout: float = 30.0) -> None:
     app = app.resolve()
     evidence.update({"app": str(app), "stop": stop, "appHome": app_home})
@@ -202,9 +248,10 @@ def _drive(app: Path, steps: list[Step], evidence: dict[str, Any], held: _Held, 
         steps.append(Step("preflight", "BLOCKED", f"mobe-desktop already running: {others}"))
         return
     root = Path(tempfile.mkdtemp(prefix="sm-", dir=root_parent))
-    interpreter = str(app / "Contents" / "Resources" / "runtime" / verify.INTERPRETER)
-    held.root, held.interpreter, shells = root, interpreter, held.shells
+    held.root, shells = root, held.shells
     env = verify.isolated_environment(root)
+    held.interpreter = _installed_interpreter(env)
+    interpreter = held.interpreter
     if app_home:
         env.pop("MOBE_HOME")
         env.pop("HARNESS_STATE_DIR")
@@ -237,6 +284,8 @@ def _drive(app: Path, steps: list[Step], evidence: dict[str, Any], held: _Held, 
     steps.append(Step("launch", "PASS" if home_ok else "FAIL", f"appeared after {appeared:.2f} s under <root>/{state.relative_to(root)} (home <root>/{expected_home.relative_to(root)}), consumed {consumed:.2f} s later; CLI children {len(cli)}; unused isolated dirs empty {unused_empty}"))
     if not home_ok:
         return
+    held.interpreter = _installed_interpreter(env)
+    interpreter = held.interpreter
     sockets = subprocess.run(["find", str(root), "-type", "s"], capture_output=True, text=True, check=False).stdout.split()
     evidence["sockets"] = [{"path": path.replace(str(root), "<root>"), "bytes": len(os.fsencode(path)), "bytesUnderRoot": len(os.fsencode(path)) - len(os.fsencode(str(root)))} for path in sockets]
     if second_start:
@@ -269,6 +318,8 @@ def _drive(app: Path, steps: list[Step], evidence: dict[str, Any], held: _Held, 
         if not problem and len(restart_cli) != 1:
             problem = f"the restarted app has {len(restart_cli)} CLI children, expected 1"
         if not problem:
+            held.interpreter = _installed_interpreter(env)
+            interpreter = held.interpreter
             problem, _ = _one_daemon(verify.home_daemons(root, state, interpreter), daemon_pid)
         steps.append(Step("restart", "FAIL" if problem else "PASS", problem or f"restarted app {restarted.pid} (launch.url appeared after {appeared:.2f} s, consumed {consumed:.2f} s later) is attached to the same daemon {daemon_pid}, still the only one"))
         if problem:
@@ -293,14 +344,16 @@ def _drive(app: Path, steps: list[Step], evidence: dict[str, Any], held: _Held, 
     left = verify.carriers(root, command=interpreter)
     steps.append(Step("orphans", "PASS" if not left else "FAIL", f"no process on the isolated root {left_after:.2f} s after the stops" if not left else f"left running: {left}"))
     signature = subprocess.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)], capture_output=True, text=True, check=False)
-    problems, _ = verify.check_manifest(app / "Contents" / "Resources" / "runtime")
-    intact = signature.returncode == 0 and not problems
-    steps.append(Step("integrity", "PASS" if intact else "FAIL", f"codesign {signature.returncode} {signature.stderr.strip()[-300:]}; runtime {'; '.join(problems[:5]) or 'unchanged'}"))
+    bundled_runtime = app / "Contents" / "Resources" / "runtime"
+    thin = not os.path.lexists(bundled_runtime)
+    intact = signature.returncode == 0 and thin
+    bundle = "no bundled runtime" if thin else "unexpected bundled runtime"
+    steps.append(Step("integrity", "PASS" if intact else "FAIL", f"codesign {signature.returncode} {signature.stderr.strip()[-300:]}; {bundle}"))
 
 
 @dataclass
 class _Held:
-    """What a run started and must stop: the root, the bundled interpreter and every app process it launched."""
+    """What a run started and must stop: the root, the selected installed interpreter and every app process it launched."""
 
     root: Path | None = None
     interpreter: str = ""
@@ -330,7 +383,7 @@ def _signals_ignored() -> Iterator[None]:
 
 
 def _identified(held: _Held) -> list[int]:
-    """Live pids this run can name without ``carriers``: the app processes it started and the processes whose command contains this run's bundled interpreter path; never pid 1, this process or its parent."""
+    """Live pids this run can name without ``carriers``: the app processes it started and the processes whose command contains this run's selected installed interpreter path; never pid 1, this process or its parent."""
 
     assert held.root is not None
     found = {shell.pid for shell in held.shells if shell.poll() is None}

@@ -1,11 +1,10 @@
 """sign_bundle.py end to end against fake macOS tools, on every platform.
 
 The whole flow runs in-process (``main``) with the fake tools of
-``bundle_fakes`` on the tool PATH; the launch check of the signed runtime
-(``runtime_check``, the real one runs verify_runtime.py) is replaced by a
-recorder. Pinned here: inside-out signing with hardened runtime and a
-secure timestamp, never ``--deep`` and never an entitlement or an ad-hoc
-identity; the manifest regenerated before the app signature; the order
+``bundle_fakes`` on the tool PATH. Pinned here: inside-out signing with
+hardened runtime and a secure timestamp, never ``--deep`` and never an
+entitlement or an ad-hoc identity; the bootstrap manifest copied unchanged;
+the order
 notarize app zip, staple app, build dmg, sign dmg, notarize dmg, staple dmg,
 Gatekeeper, then the app inside the mounted final dmg; the exact output
 naming and file set; fail-closed on every failure with no output directory
@@ -20,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import signal
 import threading
 import time
@@ -27,32 +27,17 @@ from pathlib import Path
 
 import pytest
 
-from tests.tooling.release.shell.signing.bundle.bundle_fakes import MACHO, PROFILE, RUNTIME_MACHOS, SHA1, TEAM, VERSION, Bench, tree, write_manifest, write_zip
+from tests.tooling.release.shell.signing.bundle.bundle_fakes import INNER_MACHOS, MACHO, PROFILE, SHA1, TEAM, VERSION, Bench, tree, write_zip
 from tests.tooling.release.shell.support import load
 
 sign_bundle = load("sign_bundle")
 DMG = f"mobe_{VERSION}_aarch64-signed.dmg"
 
 
-class RuntimeCheck:
-    """Stand-in for the launch check of the signed runtime."""
-
-    def __init__(self, bench: Bench, code: int = 0) -> None:
-        self.bench = bench
-        self.code = code
-        self.seen: list[dict] = []
-
-    def __call__(self, runtime: Path, root_parent: Path):
-        problems, _ = sign_bundle.verify_runtime.check_manifest(runtime)
-        self.seen.append({"runtime": runtime, "at": len(self.bench.calls()), "problems": problems})
-        line = "PASS" if self.code == 0 else "FAIL version"
-        return self.code, line, {"verdict": line}
-
-
 @pytest.fixture
 def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     bench = Bench(tmp_path)
-    return bench.install(monkeypatch, sign_bundle, RuntimeCheck(bench))
+    return bench.install(monkeypatch, sign_bundle)
 
 
 def _run(bench: Bench, *extra: str, **knobs: str) -> int:
@@ -67,11 +52,11 @@ def _signs(bench: Bench) -> list[list[str]]:
 def test_a_signed_bundle_comes_out_under_a_name_no_ad_hoc_build_uses(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     assert _run(bench) == 0, bench.evidence_json()
     assert not bench.unfinished.exists()
-    assert sorted(path.name for path in bench.out.iterdir()) == sorted(["app", "BUILD-INFO.txt", DMG, "runtime-manifest.json", "SHA256SUMS"])
+    assert sorted(path.name for path in bench.out.iterdir()) == sorted(["app", "BUILD-INFO.txt", DMG, "bootstrap-manifest.json", "SHA256SUMS"])
     assert [path.name for path in (bench.out / "app").iterdir()] == ["mobe.app"]
     assert (bench.out / "app" / "mobe.app" / "Contents" / "Info.plist").is_file()
     sums = (bench.out / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
-    assert sums == [f"{hashlib.sha256((bench.out / name).read_bytes()).hexdigest()}  {name}" for name in (DMG, "runtime-manifest.json")]
+    assert sums == [f"{hashlib.sha256((bench.out / name).read_bytes()).hexdigest()}  {name}" for name in (DMG, "bootstrap-manifest.json")]
     info = (bench.out / "BUILD-INFO.txt").read_text(encoding="utf-8")
     evidence = bench.evidence_json()
     assert evidence["verdict"] == "PASS"
@@ -99,10 +84,9 @@ def test_signing_is_inside_out_hardened_timestamped_never_deep_and_without_entit
     assert _run(bench) == 0
     signs = _signs(bench)
     app = bench.unfinished / "app" / "mobe.app"
-    runtime = app / "Contents" / "Resources" / "runtime"
     targets = [Path(argv[-1]) for argv in signs]
-    inner = targets[: len(RUNTIME_MACHOS)]
-    assert {target.relative_to(runtime).as_posix() for target in inner} == RUNTIME_MACHOS
+    inner = targets[: len(INNER_MACHOS)]
+    assert {target.relative_to(app).as_posix() for target in inner} == INNER_MACHOS
     assert [len(target.parts) for target in inner] == sorted((len(target.parts) for target in inner), reverse=True)
     assert targets[len(inner)] == app
     assert targets[len(inner) + 1].name == DMG
@@ -119,21 +103,58 @@ def test_signing_is_inside_out_hardened_timestamped_never_deep_and_without_entit
     assert any("--deep" in argv and "--strict" in argv for argv in verifies)
 
 
-def test_the_manifest_is_regenerated_after_inner_signing_and_before_the_app_signature(bench: Bench) -> None:
-    before = (bench.app / "Contents" / "Resources" / "runtime" / "runtime-manifest.json").read_bytes()
+def test_the_bootstrap_manifest_is_copied_unchanged_and_no_runtime_is_introduced(bench: Bench) -> None:
+    before = bench.bootstrap.read_bytes()
     assert _run(bench) == 0
-    app_sign = next(call for call in bench.of("codesign-sign") if call["argv"][-1].endswith("mobe.app"))
-    final = (bench.out / "runtime-manifest.json").read_bytes()
-    assert app_sign["manifest_sha256"] == hashlib.sha256(final).hexdigest()
-    assert final == (bench.out / "app" / "mobe.app" / "Contents" / "Resources" / "runtime" / "runtime-manifest.json").read_bytes()
-    assert final != before
-    manifest = bench.evidence_json()["manifest"]
-    assert manifest["beforeSha256"] == hashlib.sha256(before).hexdigest()
-    assert manifest["afterSha256"] == hashlib.sha256(final).hexdigest()
-    assert manifest["changedFiles"] == len(RUNTIME_MACHOS)
-    check = sign_bundle.runtime_check
-    assert len(check.seen) == 1 and check.seen[0]["problems"] == []
-    assert check.seen[0]["at"] < bench.names().index("notarytool-submit")
+    final = (bench.out / "bootstrap-manifest.json").read_bytes()
+    assert final == before
+    assert not (bench.out / "app" / "mobe.app" / "Contents" / "Resources" / "runtime").exists()
+    assert (bench.out / "app" / "mobe.app" / "Contents" / "Resources" / "licenses" / "NOTICE.txt").read_bytes() == b"offline shell notices\n"
+
+
+def test_direct_candidate_reads_the_canonical_work_bootstrap(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    installer = sign_bundle.INSTALLER.read_bytes()
+    repo = bench.tmp / "candidate-repo"
+    app = repo / "clients" / "native" / "src-tauri" / "target" / "release" / "bundle" / "macos" / "mobe.app"
+    app.parent.mkdir(parents=True)
+    shutil.copytree(bench.app, app)
+    canonical = repo / "dist" / "shell-macos-work" / "bootstrap-manifest.json"
+    canonical.parent.mkdir(parents=True)
+    canonical.write_bytes(bench.bootstrap.read_bytes())
+    (repo / "install.sh").write_bytes(installer)
+    monkeypatch.setattr(sign_bundle, "INSTALLER", repo / "install.sh")
+    bench.app = app
+
+    assert _run(bench) == 0, bench.evidence_json()
+    assert not (app.parent / "bootstrap-manifest.json").exists()
+    assert (bench.out / "bootstrap-manifest.json").read_bytes() == canonical.read_bytes()
+
+
+def test_staged_app_missing_beside_bootstrap_is_refused(bench: Bench) -> None:
+    bench.bootstrap.unlink()
+
+    assert _run(bench) == 2
+    assert not bench.signs()
+    assert not bench.out.exists() and not bench.unfinished.exists()
+    assert any("bootstrap" in problem for problem in bench.evidence_json()["problems"])
+
+
+def test_unrelated_app_cannot_borrow_the_candidate_work_bootstrap(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    installer = sign_bundle.INSTALLER.read_bytes()
+    manifest = bench.bootstrap.read_bytes()
+    bench.bootstrap.unlink()
+    repo = bench.tmp / "unrelated-repo"
+    canonical = repo / "dist" / "shell-macos-work" / "bootstrap-manifest.json"
+    canonical.parent.mkdir(parents=True)
+    canonical.write_bytes(manifest)
+    (repo / "install.sh").write_bytes(installer)
+    monkeypatch.setattr(sign_bundle, "INSTALLER", repo / "install.sh")
+
+    assert _run(bench) == 2
+    assert canonical.is_file()
+    assert not bench.signs()
+    assert not bench.out.exists() and not bench.unfinished.exists()
+    assert any("bootstrap" in problem for problem in bench.evidence_json()["problems"])
 
 
 def test_the_app_is_notarized_and_stapled_before_the_dmg_is_built_signed_notarized_and_stapled(bench: Bench) -> None:
@@ -240,21 +261,20 @@ def test_a_gatekeeper_verdict_from_another_source_fails(bench: Bench) -> None:
     assert any("Notarized Developer ID" in problem for problem in bench.evidence_json()["problems"])
 
 
-def test_a_failing_launch_of_the_signed_runtime_stops_before_any_submission(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sign_bundle, "runtime_check", RuntimeCheck(bench, code=1))
-    assert _run(bench) == 1
+def test_an_invalid_bootstrap_manifest_stops_before_any_submission(bench: Bench) -> None:
+    bench.bootstrap.write_text("{}\n", encoding="utf-8")
+    assert _run(bench) == 2
     assert "notarytool-submit" not in bench.names()
     assert not bench.out.exists() and not bench.unfinished.exists()
 
 
 def test_an_archive_holding_mach_o_stops_before_any_signature(bench: Bench) -> None:
-    runtime = bench.app / "Contents" / "Resources" / "runtime"
-    write_zip(runtime / "lib" / "bundled.whl", {"x/_c.so": MACHO + b"in wheel"})
-    write_manifest(runtime)
+    assets = bench.app / "Contents" / "Resources" / "pkg"
+    write_zip(assets / "bundled.whl", {"x/_c.so": MACHO + b"in wheel"})
     assert _run(bench) == 1
     assert "codesign-sign" not in bench.names()
     evidence = bench.evidence_json()
-    assert evidence["archives"]["withMacho"] == ["Contents/Resources/runtime/lib/bundled.whl"]
+    assert evidence["archives"]["withMacho"] == ["Contents/Resources/pkg/bundled.whl"]
     assert not bench.out.exists() and not bench.unfinished.exists()
 
 
@@ -332,14 +352,14 @@ def test_the_tool_source_never_signs_ad_hoc() -> None:
 
 
 def test_an_unexpected_error_still_fails_closed_with_evidence(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(runtime: Path, root_parent: Path):
-        raise RuntimeError("launcher exploded")
+    def broken(app: Path):
+        raise RuntimeError("archive scanner exploded")
 
-    monkeypatch.setattr(sign_bundle, "runtime_check", broken)
+    monkeypatch.setattr(sign_bundle, "scan_archives", broken)
     assert _run(bench) == 1
     evidence = bench.evidence_json()
     assert evidence["verdict"] == "FAIL"
-    assert any("RuntimeError" in problem and "launcher exploded" in problem for problem in evidence["problems"])
+    assert any("RuntimeError" in problem and "archive scanner exploded" in problem for problem in evidence["problems"])
     assert "notarytool-submit" not in bench.names()
     assert not bench.out.exists() and not bench.unfinished.exists()
 

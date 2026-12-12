@@ -95,7 +95,7 @@ def test_a_successful_signed_run_collects_exactly_the_verified_files(tmp_path: P
     assert SHA1 not in result.stdout and "identity <identity> (given, not printed)" in result.stdout
 
 
-@pytest.mark.parametrize("failing", ["sign_preflight", "wheel", "build_app", "verify_bundle", "sign", "verify_signed", "smoke_sigterm", "smoke_kill9", "verified_mismatch"])
+@pytest.mark.parametrize("failing", ["sign_preflight", "stage", "build_app", "verify_bundle", "sign", "verify_signed", "smoke_sigterm", "smoke_kill9", "verified_mismatch"])
 def test_a_failed_signed_run_leaves_only_text_and_evidence(tmp_path: Path, failing: str) -> None:
     repo, head, path = _setup(tmp_path)
     result = run_script(repo, _signed(head), path, {"FAKE_FAIL": failing})

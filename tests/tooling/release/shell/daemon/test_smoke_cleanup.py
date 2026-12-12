@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from tests.support.process_table import Ledger
-from tests.tooling.release.shell.daemon import fakes
+from tests.tooling.release.shell.daemon.test_smoke_daemon import _smoke as run_thin_smoke
 from tests.tooling.release.shell.support import load
 
 SLEEPER = "import time\nwhile True:\n    time.sleep(1)\n"
@@ -27,9 +27,8 @@ IGNORING = "import signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_I
 HANGING_PS = '#!/bin/sh\nif [ -e "{marker}" ]; then exec /bin/sleep 600; fi\nexec "{real}" "$@"\n'
 
 
-def _run(tmp_path: Path, parent: Path, mode: str) -> tuple[int, str, dict]:
-    smoke = load("smoke_bundle")
-    return smoke.run(fakes.app(tmp_path, mode), root_parent=parent, stop="sigterm", app_home=False, second_start=False, startup_timeout=30.0, keep=False, daemon_stop_timeout=10.0)
+def _run(tmp_path: Path, parent: Path, mode: str, monkeypatch: pytest.MonkeyPatch) -> tuple[int, str, dict]:
+    return run_thin_smoke(tmp_path, parent, mode, monkeypatch, stop="sigterm", app_home=False)
 
 
 def test_a_failing_carriers_does_not_skip_the_stop_of_what_the_run_started(tmp_path: Path, parent: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -44,7 +43,7 @@ def test_a_failing_carriers_does_not_skip_the_stop_of_what_the_run_started(tmp_p
 
     monkeypatch.setattr(smoke.verify, "carriers", broken)
     try:
-        code, line, evidence = _run(tmp_path, parent, "stubborn")
+        code, line, evidence = _run(tmp_path, parent, "stubborn", monkeypatch)
         assert len(ledger.births) >= 2, "the fake app and its daemon were not seen"
         assert ledger.live() == [], ledger.describe(ledger.live())
     finally:
@@ -60,7 +59,7 @@ def test_a_failing_carriers_does_not_skip_the_stop_of_what_the_run_started(tmp_p
 
 def test_a_carriers_that_fails_only_in_the_cleanup_makes_a_passing_run_blocked(tmp_path: Path, parent: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     smoke = load("smoke_bundle")
-    real_carriers, real_manifest = smoke.verify.carriers, smoke.verify.check_manifest
+    real_carriers, real_run = smoke.verify.carriers, smoke.subprocess.run
     state = {"broken": False}
 
     def carriers(root: Path, command: str | None = None) -> Any:
@@ -68,13 +67,15 @@ def test_a_carriers_that_fails_only_in_the_cleanup_makes_a_passing_run_blocked(t
             raise FileNotFoundError(2, "No such file or directory", "lsof")
         return real_carriers(root, command=command)
 
-    def manifest(path: Path) -> Any:
-        state["broken"] = True
-        return real_manifest(path)
+    def run(command: list[str], *args: Any, **options: Any) -> Any:
+        result = real_run(command, *args, **options)
+        if command and command[0] == "codesign":
+            state["broken"] = True
+        return result
 
     monkeypatch.setattr(smoke.verify, "carriers", carriers)
-    monkeypatch.setattr(smoke.verify, "check_manifest", manifest)
-    code, line, evidence = _run(tmp_path, parent, "daemon")
+    monkeypatch.setattr(smoke.subprocess, "run", run)
+    code, line, evidence = _run(tmp_path, parent, "daemon", monkeypatch)
     statuses = {item["name"]: item["status"] for item in evidence["steps"]}
     assert statuses.pop("cleanup") == "BLOCKED" and set(statuses.values()) == {"PASS"}, statuses
     assert code == 2 and line.startswith("BLOCKED cleanup carriers failed"), (code, line)
@@ -113,7 +114,7 @@ def _reap(ledger: Ledger, *processes: subprocess.Popen[bytes]) -> None:
 def test_the_fallback_never_signals_a_daemon_run_process_that_is_not_this_runs(tmp_path: Path, parent: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
     smoke = load("smoke_bundle")
     real_carriers, real_kill = smoke.verify.carriers, os.kill
-    other_interpreter = tmp_path / "other" / "mobe.app" / "Contents" / "Resources" / "runtime" / "bin" / "python3.12"
+    other_interpreter = tmp_path / "other" / "uv-tools" / "mobe" / "bin" / "python"
     arguments = {
         "stale-record": ["daemon", "run"],
         "other-home": ["--home", str(tmp_path / "other-home"), "daemon", "run"],
@@ -138,7 +139,7 @@ def test_the_fallback_never_signals_a_daemon_run_process_that_is_not_this_runs(t
         with monkeypatch.context() as patch:
             patch.setattr(smoke.verify, "carriers", broken)
             patch.setattr(os, "kill", spy)
-            _, _, evidence = _run(tmp_path, parent, "stubborn")
+            _, _, evidence = _run(tmp_path, parent, "stubborn", monkeypatch)
         ours = [pid for pid in ledger.births if pid != decoy.pid]
         assert len(ours) >= 2, "the fake app and its daemon were not seen"
         assert [pid for pid in ours if ledger.same(pid)] == [], ledger.describe(ours)
@@ -171,7 +172,7 @@ def test_a_pid_that_cannot_be_signalled_is_reported_left_and_the_others_are_stil
         with monkeypatch.context() as patch:
             patch.setattr(smoke.verify, "carriers", broken)
             patch.setattr(os, "kill", deny)
-            _, line, evidence = _run(tmp_path, parent, "second")
+            _, line, evidence = _run(tmp_path, parent, "second", monkeypatch)
         others = [pid for pid in ledger.births if pid != chosen[0]]
         assert len(others) >= 2, "the fake app and the second daemon were not seen"
         assert [pid for pid in others if ledger.same(pid)] == [], ledger.describe(others)
@@ -222,7 +223,7 @@ def test_a_ps_that_hangs_during_the_fallback_leaves_the_leftovers_unknown_not_no
 
     monkeypatch.setattr(smoke.verify, "carriers", broken)
     try:
-        code, line, evidence = _run(tmp_path, parent, "stubborn")
+        code, line, evidence = _run(tmp_path, parent, "stubborn", monkeypatch)
         assert code == 2 and line.startswith("BLOCKED runner"), (code, line)
         cleanup = next(item for item in evidence["steps"] if item["name"] == "cleanup")
         assert cleanup["status"] == "BLOCKED" and "naming the remaining processes failed" in cleanup["detail"], cleanup
@@ -238,7 +239,7 @@ def test_a_ps_that_hangs_on_the_first_call_is_a_blocked_runner_not_a_hang_or_tra
     marker.write_text("", encoding="utf-8")
     monkeypatch.setattr(smoke.verify, "PS_TIMEOUT", 0.3)
     try:
-        code, line, evidence = _run(tmp_path, parent, "daemon")
+        code, line, evidence = _run(tmp_path, parent, "daemon", monkeypatch)
     finally:
         marker.unlink(missing_ok=True)
     assert code == 2 and line.startswith("BLOCKED runner"), (code, line)

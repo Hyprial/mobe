@@ -32,6 +32,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import runpy
 import tomllib
 from pathlib import Path
 
@@ -39,6 +40,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 NATIVE = ROOT / "clients/native"
 SRC_TAURI = NATIVE / "src-tauri"
+LAUNCHER = NATIVE / "launcher"
+BOOTSTRAP = LAUNCHER / "src/bootstrap/mod.rs"
 
 DESKTOP_CFG = 'cfg(not(any(target_os = "android", target_os = "ios")))'
 MOBILE_CFG = 'cfg(any(target_os = "android", target_os = "ios"))'
@@ -245,6 +248,138 @@ def test_tauri_wiring_has_no_ipc_command_or_network_fetch() -> None:
     assert "devtools" not in main
     assert "fetch(" not in page
     assert "<script src=" not in page
+
+
+def test_launcher_embeds_exact_root_installer_with_fixed_stable_invocation() -> None:
+    source = BOOTSTRAP.read_text()
+    embedded = re.search(
+        r'EMBEDDED_INSTALL_SCRIPT[^;]*include_(?:str|bytes)!\("([^"]+)"\)',
+        source,
+    )
+    assert embedded, "bootstrap must expose the compile-time embedded installer"
+    embedded_path = (BOOTSTRAP.parent / embedded.group(1)).resolve()
+    assert embedded_path == ROOT / "install.sh"
+    assert embedded_path.read_bytes() == (ROOT / "install.sh").read_bytes()
+    for constant, expected in (
+        ("INSTALLER_PROGRAM", "/bin/sh"),
+        ("FIRST_INSTALL_TRACK", "stable"),
+    ):
+        value = re.search(rf'{constant}[^=]*=\s*"([^"]*)"\s*;', source)
+        assert value and value.group(1) == expected, constant
+        assert source.count(constant) >= 2, f"{constant} is declared but never used"
+    arguments = re.search(r"INSTALLER_ARGS[^=]*=\s*&\[([^]]*)\]\s*;", source)
+    assert arguments and re.findall(r'"([^"]*)"', arguments.group(1)) == ["-s"]
+    assert source.count("INSTALLER_ARGS") >= 2, "INSTALLER_ARGS is declared but never used"
+    assert source.count("EMBEDDED_INSTALL_SCRIPT") >= 2, "embedded installer is never used"
+    assert "MOBE_TRACK" in source
+
+
+def test_macos_launcher_has_no_bundled_runtime_or_path_python_fallback() -> None:
+    command = (LAUNCHER / "src/command.rs").read_text().partition("#[cfg(test)]")[0]
+    receipt_resolver = command.split("pub fn resolve_command(", 1)[1].split("\n}\n", 1)[0]
+    main = (SRC_TAURI / "src/main.rs").read_text()
+    macos_command = main.split('#[cfg(target_os = "macos")]\n    let command = {', 1)[1].split(
+        '#[cfg(not(target_os = "macos"))]', 1
+    )[0]
+    for forbidden in (
+        "RUNTIME_INTERPRETER",
+        "runtime/bin/python",
+        "runtime\\python",
+        '"python3.12"',
+        '"python3"',
+        '"python"',
+        'LaunchCommand::new("mobe")',
+    ):
+        assert forbidden not in receipt_resolver, forbidden
+    assert "resource_dir(" not in macos_command
+    assert "prepare_gui" in macos_command
+
+
+def test_macos_quit_uses_the_supervised_bootstrap_runner() -> None:
+    main = (SRC_TAURI / "src/main.rs").read_text()
+    macos_command = main.split('#[cfg(target_os = "macos")]\n    let command = {', 1)[1].split(
+        '#[cfg(not(target_os = "macos"))]', 1
+    )[0]
+    stop_child = main.split("fn stop_child(shell: &Shell) {", 1)[1].split("\n}", 1)[0]
+
+    assert "bootstrap: BootstrapChildSlot" in main
+    assert "SupervisedChildProcessRunner::new(shell.bootstrap.clone())" in macos_command
+    assert "prepare_gui(&config, &bootstrap_runner)" in macos_command
+    assert "prepare_gui(&config, &ChildProcessRunner)" not in macos_command
+    assert "shell.bootstrap.stop()" in stop_child
+
+
+def test_macos_external_signals_enter_the_shared_stop_before_tauri_threads() -> None:
+    main = (SRC_TAURI / "src/main.rs").read_text()
+    termination = (LAUNCHER / "src/platform/termination.rs").read_text()
+    block = main.index("let termination = match TerminationSignals::block()")
+    builder = main.index("tauri::Builder::default()")
+    stop_and_exit = main.split("fn stop_and_exit(", 1)[1].split("\n}", 1)[0]
+    stop_child = main.split("fn stop_child(shell: &Shell) {", 1)[1].split("\n}", 1)[0]
+
+    assert block < builder
+    for signal in ("SIGTERM", "SIGINT"):
+        assert f"libc::sigaddset(&mut set, libc::{signal})" in termination
+    assert "libc::pthread_sigmask(libc::SIG_BLOCK" in termination
+    assert "libc::sigwait(&self.set" in termination
+    assert "sigaction" not in termination
+    assert "stop_and_exit(&signal_app, &signal_shell)" in main
+    assert "stop_and_exit(&app, &shell)" in main
+    assert stop_and_exit.index("shell.stopping.swap") < stop_and_exit.index("stop_child(shell)")
+    assert stop_and_exit.index("stop_child(shell)") < stop_and_exit.index("app.exit(0)")
+    assert stop_child.index("lock(&shell.stop_lock)") < stop_child.index("shell.stopped.load")
+    assert stop_child.index("shell.stopped.load") < stop_child.index("shell.bootstrap.stop()")
+
+
+def test_non_macos_launcher_restores_the_bundled_runtime_overlay() -> None:
+    command = (LAUNCHER / "src/command.rs").read_text().partition("#[cfg(test)]")[0]
+    main = (SRC_TAURI / "src/main.rs").read_text()
+    non_macos_command = main.split('#[cfg(not(target_os = "macos"))]\n    let command = {', 1)[1].split(
+        "    if shell.stopping.load", 1
+    )[0]
+
+    assert '#[cfg(windows)]\npub const RUNTIME_INTERPRETER: &str = "runtime\\\\python.exe";' in command
+    assert '#[cfg(not(windows))]\npub const RUNTIME_INTERPRETER: &str = "runtime/bin/python3.12";' in command
+    assert "resource_dir(" in non_macos_command
+    assert "resolve_bundled_command(" in non_macos_command
+    assert "prepare_gui(" not in non_macos_command
+    assert "BootstrapConfig" not in non_macos_command
+
+
+def test_launcher_dependency_tables_add_no_http_or_tls_crate() -> None:
+    manifest = tomllib.loads((LAUNCHER / "Cargo.toml").read_text())
+    actual = {}
+    for section in DEPENDENCY_SECTIONS:
+        if section in manifest:
+            actual[(section,)] = set(manifest[section])
+    for target, table in manifest.get("target", {}).items():
+        for section in DEPENDENCY_SECTIONS:
+            if section in table:
+                actual[("target", target, section)] = set(table[section])
+    assert actual == {
+        ("dependencies",): {"serde", "serde_json", "url"},
+        ("dev-dependencies",): {"tempfile"},
+        ("target", "cfg(unix)", "dependencies"): {"libc"},
+        ("target", "cfg(windows)", "dependencies"): {"windows-sys"},
+    }
+
+
+def test_native_spawn_exceptions_stay_at_the_two_reviewed_platform_sites() -> None:
+    checker = runpy.run_path(str(ROOT / "scripts/ci/check_daemon_request_architecture.py"))
+    reviewed = checker["REVIEWED_NATIVE_EXCEPTIONS"]
+    actual = {(key[1], count) for key, count in reviewed.items()}
+    assert actual == {
+        ("clients/native/launcher/src/platform/unix.rs", 2),
+        ("clients/native/launcher/src/platform/windows.rs", 1),
+    }
+    pattern = re.compile(checker["NATIVE_PROCESS_PATTERN"])
+    allowed = {key[1] for key in reviewed}
+    for source in (LAUNCHER / "src").rglob("*.rs"):
+        relative = source.relative_to(ROOT).as_posix()
+        if relative in allowed:
+            continue
+        production = source.read_text().partition("#[cfg(test)]")[0]
+        assert not pattern.search(production), relative
 
 
 TAURI_FLOOR = (2, 11, 1)

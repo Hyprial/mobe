@@ -16,7 +16,7 @@ from pathlib import Path
 from tests.tooling.release.shell.candidate.script_support import SCRIPT, make_repo, run_script, tools
 
 TEXT = SCRIPT.read_text(encoding="utf-8")
-STAGES = ["source", "host", "node", "toolchain", "tauri_cli", "wheel", "stage", "verify_staged", "build_app", "verify_bundle", "smoke_sigterm", "smoke_kill9"]
+STAGES = ["source", "host", "node", "toolchain", "tauri_cli", "stage", "verify_staged", "build_app", "verify_bundle", "smoke_sigterm", "smoke_kill9"]
 
 
 def _code() -> str:
@@ -70,10 +70,12 @@ def test_tauri_cli_is_pinned_locked_and_not_installed_into_a_persistent_cache() 
     assert "trap cleanup EXIT" in code
 
 
-def test_stage_uses_the_persistent_cache_root_when_ci_provides_one() -> None:
+def test_stage_consumes_the_offline_legal_tree_and_writes_bootstrap_metadata() -> None:
     run = _function("stage_stage")
-    assert 'cache_root="${CI_CACHE_ROOT:-${WORK}}"' in run
-    assert '--cache-dir "${cache_root}/pbs-cache"' in run
+    assert 'legal="${ROOT}/packaging/legal/dmg"' in run
+    assert 'diff -r "${legal}" "${staged}"' in run
+    assert "write_bootstrap_manifest" in run
+    assert "stage_runtime" not in run and "build-wheel" not in run and "pbs-cache" not in run
 
 
 def test_the_stages_of_the_plan_run_in_order() -> None:
@@ -82,12 +84,8 @@ def test_the_stages_of_the_plan_run_in_order() -> None:
     assert sequence == STAGES
     code = _code()
     order = [
-        "scripts/build/build-wheel.sh",
-        "packaging/clients/stage_runtime.py",
-        'verify_runtime.py \\\n        --runtime clients/native/src-tauri/runtime',
-        "cargo tauri build --bundles app,dmg --config ../../../packaging/clients/tauri.bundle.json",
+        "cargo tauri build --bundles app,dmg --config ../../../packaging/clients/tauri.macos.bundle.json",
         "codesign --verify --deep --strict",
-        '--runtime "${APP}/Contents/Resources/runtime"',
         "--stop sigterm --second-start",
         "--stop kill9 --app-home",
         "SHA256SUMS",
@@ -98,7 +96,7 @@ def test_the_stages_of_the_plan_run_in_order() -> None:
 
 
 def test_the_build_path_names_the_stages_the_note_explains() -> None:
-    assert 'BUILD_PATH="source host node toolchain tauri_cli wheel stage verify_staged build_app"' in TEXT
+    assert 'BUILD_PATH="source host node toolchain tauri_cli stage verify_staged build_app"' in TEXT
     assert 'ALL_STAGES="' + " ".join(STAGES) + ' collect"' in TEXT
 
 
@@ -121,7 +119,7 @@ def test_node_24_comes_from_path_or_the_listed_host_location_only() -> None:
     assert "/usr/local/opt" not in _code()
 
 
-def test_the_node_and_npm_the_wheel_build_uses_are_checked_in_a_later_stage() -> None:
+def test_the_node_and_npm_the_shell_build_uses_are_checked_in_a_later_stage() -> None:
     run = _function("stage_toolchain")
     assert "for tool in git uv cargo node npm codesign hdiutil; do" in run
     assert 'case "$(node --version)" in' in run

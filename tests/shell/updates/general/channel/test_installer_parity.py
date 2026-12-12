@@ -124,3 +124,21 @@ def test_the_fixtures_exercise_both_accepting_and_rejecting_lines() -> None:
         "mobe-0.5.5.8-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
     ]
     assert len(_lines("x")) > len(selected)
+
+
+def test_posix_and_powershell_receipt_schemas_include_tool_dir() -> None:
+    """Compare source schemas only; this is not a Windows execution result."""
+
+    posix = re.search(r"printf '(\{\"schema\":1,.*?\})\\n'", _install_sh(), re.S)
+    assert posix is not None
+    posix_fields = set(re.findall(r'"([a-z0-9_]+)":', posix.group(1)))
+    posix_fields -= {"schema", "install"}
+    powershell = re.search(
+        r"\$receipt = @\{ schema = 1; install = @\{(.*?)\n    \} \}",
+        (ROOT / "install.ps1").read_text(encoding="utf-8"),
+        re.S,
+    )
+    assert powershell is not None
+    powershell_fields = set(re.findall(r"\b([a-z][a-z0-9_]*)\s*=", powershell.group(1)))
+    assert "tool_dir" in posix_fields
+    assert powershell_fields == posix_fields

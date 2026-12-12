@@ -3,18 +3,18 @@
 //! Decisions (shell-6.md §B.3 run-time sequence, §D.3 6b-5; review findings
 //! 3, 4, 5, 7, 8):
 //! - Single instance: a second start focuses the existing window and exits.
-//! - The window opens on the bundled status page. The launcher command comes
-//!   from `mobe_shell_launcher::resolve_command` (`MOBE_SHELL_LAUNCHER`,
-//!   else `<resources>/runtime/bin/python3.12 -I -m mobe.cli`); when neither
-//!   exists the status page says so. stderr goes to `<app log dir>/launcher.log`.
-//! - The child runs on the app's own mobe home: `app_environment` keeps an
-//!   explicit `MOBE_HOME` from the app's environment, otherwise sets
+//! - The window opens on the bundled status page. On macOS, `prepare_gui`
+//!   adopts or installs the shared script runtime and resumes service
+//!   initialization. Windows and Linux retain their packaged runtime selected
+//!   from `resource_dir`. `MOBE_SHELL_LAUNCHER` remains the highest-priority
+//!   development/test override on every platform; no path uses PATH Python.
+//!   stderr goes to `<app log dir>/launcher.log`.
+//! - App and CLI share one mobe home: `app_environment` keeps an explicit
+//!   `MOBE_HOME` from the app's environment, otherwise sets
 //!   `<user home>/.mobe` (created 0700 when missing) and drops
-//!   `HARNESS_STATE_DIR` (decision and
-//!   socket-length reasoning in `launcher/src/home.rs`). The user home comes
-//!   from Tauri's path resolver. The bundled runtime is
-//!   `Contents/Resources/runtime` (`bundle.resources` from
-//!   `packaging/clients/tauri.bundle.json`, given only at package time).
+//!   `HARNESS_STATE_DIR` (decision and socket-length reasoning in
+//!   `launcher/src/home.rs`). macOS receipt/state paths follow XDG config
+//!   settings; tool discovery follows the narrow UV/XDG/conventional order.
 //! - Spawning, the startup read and the session watch run on one background
 //!   thread. A failed start has already stopped the child (`start`); a failed
 //!   navigation stops it here. Any failure, and a child exit after startup,
@@ -25,20 +25,31 @@
 //!   other new windows are denied. No IPC command, no capability, no plugin
 //!   configuration; `withGlobalTauri` is false.
 //! - Quit or last window closed: exit is prevented once, the planned stop
-//!   (close stdin, 8 s, SIGTERM to the group, 7 s, SIGKILL) runs on a separate
-//!   thread, then the app exits. `RunEvent::Exit` without that stop (an exit
-//!   path that skipped `ExitRequested`) runs the same stop synchronously.
-//! - SIGTERM or SIGKILL of the shell itself is not handled: the child sees EOF
-//!   on its stdin pipe and stops by `--stdin-stop`.
+//!   (close stdin, 8 s, SIGTERM to the group, 7 s, SIGKILL) covers both an active
+//!   macOS bootstrap child and the GUI child on a separate thread, then the app
+//!   exits. `RunEvent::Exit` without that stop (an exit path that skipped
+//!   `ExitRequested`) runs the same stop synchronously.
+//! - On macOS, SIGTERM and SIGINT are blocked before Tauri creates threads and
+//!   consumed by `sigwait` on a dedicated thread. Either signal runs the same
+//!   planned bootstrap+GUI stop and then exits through Tauri; stdin EOF is not
+//!   relied on. SIGKILL cannot be handled, and macOS has no parent-death signal
+//!   for bootstrap descendants, so forced-kill residue needs separate acceptance.
 //! - Windows WebView2 serves Tauri bundled assets on `http://tauri.localhost/`
 //!   rather than `tauri://localhost/`, so `STATUS_PAGE` uses the platform's
 //!   scheme/host so status and error navigation are allowed by `on_navigation`.
 
 #[cfg(not(mobile))]
 use mobe_shell_launcher::{
-    allowed_main_frame, app_environment, ensure_app_home, external_target, resolve_command, spawn,
-    start, status_page_url, ChildProcess, LauncherError, StopBudget, STARTUP_TIMEOUT,
+    allowed_main_frame, app_environment, ensure_app_home, external_target, spawn, start,
+    status_page_url, ChildProcess, StopBudget, STARTUP_TIMEOUT,
 };
+#[cfg(all(not(mobile), target_os = "macos"))]
+use mobe_shell_launcher::{
+    prepare_gui, BootstrapChildSlot, BootstrapConfig, BootstrapError, SupervisedChildProcessRunner,
+    TerminationSignals,
+};
+#[cfg(all(not(mobile), not(target_os = "macos")))]
+use mobe_shell_launcher::{resolve_bundled_command, LauncherError};
 #[cfg(not(mobile))]
 use std::path::PathBuf;
 #[cfg(not(mobile))]
@@ -61,7 +72,10 @@ const WINDOW: &str = "main";
 #[derive(Default)]
 struct Shell {
     child: Mutex<Option<ChildProcess>>,
+    #[cfg(target_os = "macos")]
+    bootstrap: BootstrapChildSlot,
     origin: Mutex<Option<Url>>,
+    stop_lock: Mutex<()>,
     stopping: AtomicBool,
     stopped: AtomicBool,
 }
@@ -79,9 +93,18 @@ fn status_page() -> Url {
 }
 
 #[cfg(not(mobile))]
-fn show_error(app: &AppHandle, message: &str) {
+fn show_error(app: &AppHandle, code: &str) {
     if let Some(window) = app.get_webview_window(WINDOW) {
-        let _ = window.navigate(status_page_url(&status_page(), Some(message)));
+        let _ = window.navigate(status_page_url(&status_page(), Some(code)));
+    }
+}
+
+#[cfg(not(mobile))]
+fn show_stage(app: &AppHandle, stage: &str) {
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let mut url = status_page();
+        url.set_fragment(Some(stage));
+        let _ = window.navigate(url);
     }
 }
 
@@ -94,37 +117,111 @@ fn launcher_log(app: &AppHandle) -> Option<PathBuf> {
 
 #[cfg(not(mobile))]
 fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
-    let resources = app.path().resource_dir().ok();
     let launcher_override = std::env::var_os("MOBE_SHELL_LAUNCHER");
     let explicit_home = std::env::var_os("MOBE_HOME");
     let user_home = app.path().home_dir().ok();
+    #[cfg(target_os = "macos")]
+    let command = {
+        let user_home = match user_home {
+            Some(path) => path,
+            None => return show_error(&app, "NO_HOME"),
+        };
+        let changes = match app_environment(explicit_home.as_deref(), Some(&user_home)) {
+            Ok(changes) => changes,
+            Err(_) => return show_error(&app, "NO_HOME"),
+        };
+        let home = explicit_home
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home.join(".mobe"));
+        let config_home = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home.join(".config"));
+        let xdg_data_home = std::env::var_os("XDG_DATA_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let uv_tool_dir = std::env::var_os("UV_TOOL_DIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let tool_dir = uv_tool_dir
+            .clone()
+            .or_else(|| xdg_data_home.as_ref().map(|path| path.join("uv/tools")))
+            .unwrap_or_else(|| user_home.join(".local/share/uv/tools"));
+        let log_dir = match app.path().app_log_dir().ok() {
+            Some(path) => path,
+            None => return show_error(&app, "LOG_PATH_UNAVAILABLE"),
+        };
+        let receipt_path = config_home.join("mobe/install.json");
+        let config = BootstrapConfig {
+            home,
+            state_path: config_home.join("mobe/shell-bootstrap.json"),
+            receipt_path: receipt_path.clone(),
+            log_dir,
+            tool_dir,
+            launcher_override,
+            uv_tool_dir,
+            xdg_data_home,
+            user_home: Some(user_home),
+            install_timeout: std::time::Duration::from_secs(15 * 60),
+            init_timeout: STARTUP_TIMEOUT,
+        };
+        show_stage(
+            &app,
+            if receipt_path.exists() {
+                "initializing"
+            } else {
+                "installing"
+            },
+        );
+        let bootstrap_runner = SupervisedChildProcessRunner::new(shell.bootstrap.clone());
+        let command = match prepare_gui(&config, &bootstrap_runner) {
+            Ok(command) => command.with_environment(changes.clone()),
+            Err(error) => return show_error(&app, bootstrap_error_code(&error)),
+        };
+        if ensure_app_home(&changes).is_err() {
+            return show_error(&app, "APP_HOME_INVALID");
+        }
+        command
+    };
+    #[cfg(not(target_os = "macos"))]
+    let command = {
+        let resources = app.path().resource_dir().ok();
+        let command = resolve_bundled_command(launcher_override.as_deref(), resources.as_deref())
+            .map_err(LauncherError::from)
+            .and_then(|command| {
+                let changes = app_environment(explicit_home.as_deref(), user_home.as_deref())?;
+                ensure_app_home(&changes)?;
+                Ok(command.with_environment(changes))
+            });
+        match command {
+            Ok(command) => command,
+            Err(error) => return show_error(&app, &error.to_string()),
+        }
+    };
+    if shell.stopping.load(Ordering::SeqCst) {
+        return;
+    }
+    show_stage(&app, "starting");
     let log = launcher_log(&app);
     let process = {
         let mut slot = lock(&shell.child);
         if shell.stopping.load(Ordering::SeqCst) {
             return;
         }
-        let spawned = resolve_command(launcher_override.as_deref(), resources.as_deref())
-            .map_err(LauncherError::from)
-            .and_then(|command| {
-                let changes = app_environment(explicit_home.as_deref(), user_home.as_deref())?;
-                ensure_app_home(&changes)?;
-                Ok(command.with_environment(changes))
-            })
-            .and_then(|command| spawn(&command, log.as_deref()));
-        match spawned {
+        match spawn(&command, log.as_deref()) {
             Ok(process) => {
                 *slot = Some(process.clone());
                 process
             }
-            Err(error) => return show_error(&app, &error.to_string()),
+            Err(_) => return show_error(&app, "GUI_SPAWN_FAILED"),
         }
     };
     let session = match start(&process, STARTUP_TIMEOUT, StopBudget::PLANNED) {
         Ok(session) => session,
-        Err(error) => {
+        Err(_) => {
             if !shell.stopping.load(Ordering::SeqCst) {
-                show_error(&app, &error.to_string());
+                show_error(&app, "GUI_START_FAILED");
             }
             return;
         }
@@ -136,7 +233,7 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
         .is_some_and(|(window, url)| window.navigate(url).is_ok());
     if !navigated {
         let _ = process.stop();
-        return show_error(&app, "the GUI page could not be opened in the window");
+        return show_error(&app, "GUI_NAVIGATION_FAILED");
     }
     let end = process.wait_session_end();
     if shell.stopping.load(Ordering::SeqCst) {
@@ -144,19 +241,46 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
     }
     let _ = process.stop();
     match end {
-        Ok(end) => show_error(&app, &end.to_string()),
-        Err(error) => show_error(&app, &error.to_string()),
+        Ok(_) => show_error(&app, "GUI_SESSION_ENDED"),
+        Err(_) => show_error(&app, "GUI_SESSION_FAILED"),
+    }
+}
+
+#[cfg(all(not(mobile), target_os = "macos"))]
+fn bootstrap_error_code(error: &BootstrapError) -> &'static str {
+    match error {
+        BootstrapError::RetryInstall => "RETRY_INSTALL",
+        BootstrapError::RetryInit => "RETRY_INIT",
+        BootstrapError::Repair(_) => "BOOTSTRAP_REPAIR",
+        BootstrapError::State => "BOOTSTRAP_STATE",
+        BootstrapError::Home => "APP_HOME_INVALID",
+        BootstrapError::Lock => "BOOTSTRAP_LOCK",
     }
 }
 
 #[cfg(not(mobile))]
 fn stop_child(shell: &Shell) {
     shell.stopping.store(true, Ordering::SeqCst);
+    let _stop_guard = lock(&shell.stop_lock);
+    if shell.stopped.load(Ordering::SeqCst) {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    shell.bootstrap.stop();
     let process = lock(&shell.child).clone();
     if let Some(process) = process {
         let _ = process.stop();
     }
     shell.stopped.store(true, Ordering::SeqCst);
+}
+
+#[cfg(not(mobile))]
+fn stop_and_exit(app: &AppHandle, shell: &Arc<Shell>) {
+    if shell.stopping.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    stop_child(shell);
+    app.exit(0);
 }
 
 #[cfg(not(mobile))]
@@ -167,14 +291,9 @@ fn on_event(app: &AppHandle, event: RunEvent, shell: &Arc<Shell>) {
                 return;
             }
             api.prevent_exit();
-            if !shell.stopping.swap(true, Ordering::SeqCst) {
-                let app = app.clone();
-                let shell = Arc::clone(shell);
-                thread::spawn(move || {
-                    stop_child(&shell);
-                    app.exit(0);
-                });
-            }
+            let app = app.clone();
+            let shell = Arc::clone(shell);
+            thread::spawn(move || stop_and_exit(&app, &shell));
         }
         RunEvent::Exit if !shell.stopped.load(Ordering::SeqCst) => stop_child(shell),
         _ => {}
@@ -183,6 +302,14 @@ fn on_event(app: &AppHandle, event: RunEvent, shell: &Arc<Shell>) {
 
 #[cfg(not(mobile))]
 fn main() {
+    #[cfg(target_os = "macos")]
+    let termination = match TerminationSignals::block() {
+        Ok(termination) => termination,
+        Err(error) => {
+            eprintln!("mobe could not prepare external termination: {error}");
+            return;
+        }
+    };
     let shell = Arc::new(Shell::default());
     let setup_shell = Arc::clone(&shell);
     let built = tauri::Builder::default()
@@ -219,7 +346,20 @@ fn main() {
         })
         .build(tauri::generate_context!());
     match built {
-        Ok(app) => app.run(move |handle, event| on_event(handle, event, &shell)),
+        Ok(app) => {
+            #[cfg(target_os = "macos")]
+            {
+                let signal_app = app.handle().clone();
+                let signal_shell = Arc::clone(&shell);
+                thread::spawn(move || {
+                    if let Err(error) = termination.wait() {
+                        eprintln!("mobe external termination wait failed: {error}");
+                    }
+                    stop_and_exit(&signal_app, &signal_shell);
+                });
+            }
+            app.run(move |handle, event| on_event(handle, event, &shell));
+        }
         Err(error) => eprintln!("mobe failed to start: {error}"),
     }
 }

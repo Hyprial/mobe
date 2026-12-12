@@ -32,18 +32,22 @@
 //! - After the startup record, at most one more line may follow: a failure line
 //!   explaining why the session ended (contract/cli/gui-startup-record.v1.json).
 //!   `wait_session_end` returns it together with the exit status.
+//! - Captured bootstrap wait/stop errors always retry the planned cleanup and
+//!   escalate to a final group kill/reap if that cleanup fails. The test-only
+//!   wait/stop faults are thread-local and never exist in production builds.
 
 use crate::command::LaunchCommand;
 use crate::platform;
 use crate::record::{
     parse_line, FailureRecord, LaunchLine, RecordError, StartupRecord, MAX_LINE_BYTES,
 };
+use std::ffi::OsString;
 use std::fmt::{Display, Formatter};
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::ExitStatus;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -51,6 +55,21 @@ use std::time::{Duration, Instant};
 pub const CLI_ARGS: &[&str] = &["gui", "--no-open", "--json", "--port", "0", "--stdin-stop"];
 const POLL: Duration = Duration::from_millis(25);
 const EXIT_REPORT_GRACE: Duration = Duration::from_secs(2);
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn fail_next_stop_for_test() {
+    FAIL_NEXT_STOP.set(true);
+}
+
+#[cfg(test)]
+fn take_stop_fault() -> bool {
+    FAIL_NEXT_STOP.replace(false)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StopBudget {
@@ -172,6 +191,10 @@ impl ChildProcess {
         self.inner.process.id()
     }
 
+    pub(crate) fn take_stdin(&self) -> Option<File> {
+        lock(&self.inner.stdin).take()
+    }
+
     pub fn read_startup(&self, timeout: Duration) -> Result<StartupRecord, LauncherError> {
         let line = self.read_line(timeout)?;
         match parse_line(&line).map_err(LauncherError::InvalidRecord)? {
@@ -228,6 +251,10 @@ impl ChildProcess {
     }
 
     pub fn stop_with(&self, budget: StopBudget) -> Result<ExitStatus, LauncherError> {
+        #[cfg(test)]
+        if take_stop_fault() {
+            return Err(LauncherError::Io);
+        }
         lock(&self.inner.stdin).take();
         let status = match self.wait_for_exit(budget.stdin_grace)? {
             Some(status) => status,
@@ -244,6 +271,12 @@ impl ChildProcess {
         };
         self.reclaim_group(budget.term_grace);
         Ok(status)
+    }
+
+    pub(crate) fn kill_and_reap(&self) -> Result<ExitStatus, LauncherError> {
+        lock(&self.inner.stdin).take();
+        self.inner.process.kill_group();
+        self.wait_blocking()
     }
 
     fn reclaim_group(&self, grace: Duration) {
@@ -266,7 +299,10 @@ impl ChildProcess {
         reap(&self.inner.process, &self.inner.status).map_err(|_| LauncherError::Io)
     }
 
-    fn wait_for_exit(&self, timeout: Duration) -> Result<Option<ExitStatus>, LauncherError> {
+    pub(crate) fn wait_for_exit(
+        &self,
+        timeout: Duration,
+    ) -> Result<Option<ExitStatus>, LauncherError> {
         let deadline = Instant::now() + timeout;
         loop {
             if let Some(status) = self.try_wait()? {
@@ -295,7 +331,7 @@ pub fn spawn(command: &LaunchCommand, log: Option<&Path>) -> Result<ChildProcess
         None => None,
     };
     let spawned =
-        platform::spawn_child(command, CLI_ARGS, stderr).map_err(|_| LauncherError::Io)?;
+        platform::spawn_child(command, CLI_ARGS, stderr, false).map_err(|_| LauncherError::Io)?;
     let stdout = spawned.stdout;
     let process = spawned.process;
     let stdin = Some(spawned.stdin);
@@ -325,6 +361,86 @@ pub fn spawn(command: &LaunchCommand, log: Option<&Path>) -> Result<ChildProcess
             process,
         }),
     })
+}
+
+pub(crate) enum CaptureEvent {
+    Stdout(Vec<u8>),
+    Stderr(Vec<u8>),
+    StdoutClosed,
+    StderrClosed,
+    StdinClosed,
+    Failed,
+}
+
+pub(crate) struct CaptureEvents {
+    sender: SyncSender<CaptureEvent>,
+    receiver: Receiver<CaptureEvent>,
+}
+
+impl CaptureEvents {
+    pub(crate) fn sender(&self) -> SyncSender<CaptureEvent> {
+        self.sender.clone()
+    }
+
+    pub(crate) fn receiver(&self) -> &Receiver<CaptureEvent> {
+        &self.receiver
+    }
+}
+
+pub(crate) fn spawn_captured(
+    command: &LaunchCommand,
+    args: &[OsString],
+) -> Result<(ChildProcess, CaptureEvents), LauncherError> {
+    let spawned =
+        platform::spawn_child(command, args, None, true).map_err(|_| LauncherError::Io)?;
+    let (sender, receiver) = mpsc::sync_channel(4);
+    let stdout = spawned.stdout;
+    let stderr = spawned.stderr.ok_or(LauncherError::Io)?;
+    spawn_capture_reader(stdout, true, sender.clone());
+    spawn_capture_reader(stderr, false, sender.clone());
+    let (_line_sender, lines) = mpsc::channel();
+    let process = ChildProcess {
+        inner: Arc::new(Inner {
+            status: Mutex::new(None),
+            stdin: Mutex::new(Some(spawned.stdin)),
+            lines: Mutex::new(lines),
+            process: spawned.process,
+        }),
+    };
+    Ok((process, CaptureEvents { sender, receiver }))
+}
+
+fn spawn_capture_reader(mut file: File, stdout: bool, sender: SyncSender<CaptureEvent>) {
+    thread::spawn(move || loop {
+        let mut buffer = [0; 8192];
+        match file.read(&mut buffer) {
+            Ok(0) => {
+                let event = if stdout {
+                    CaptureEvent::StdoutClosed
+                } else {
+                    CaptureEvent::StderrClosed
+                };
+                let _ = sender.send(event);
+                break;
+            }
+            Ok(count) => {
+                let bytes = buffer[..count].to_vec();
+                let event = if stdout {
+                    CaptureEvent::Stdout(bytes)
+                } else {
+                    CaptureEvent::Stderr(bytes)
+                };
+                if sender.send(event).is_err() {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                let _ = sender.send(CaptureEvent::Failed);
+                break;
+            }
+        }
+    });
 }
 
 fn open_log(path: &Path) -> Result<File, LauncherError> {
@@ -409,6 +525,88 @@ mod tests {
             CLI_ARGS,
             ["gui", "--no-open", "--json", "--port", "0", "--stdin-stop"]
         );
+    }
+
+    #[cfg(unix)]
+    fn run_captured(
+        body: &str,
+    ) -> Result<crate::bootstrap::ProcessOutput, crate::bootstrap::ProcessError> {
+        let request = crate::bootstrap::ProcessRequest {
+            command: LaunchCommand::new("/bin/sh").with_prefix(["-c", body]),
+            args: Vec::new(),
+            stdin: Vec::new(),
+            timeout: Duration::from_secs(5),
+            stop_budget: StopBudget {
+                stdin_grace: Duration::from_millis(100),
+                term_grace: Duration::from_millis(100),
+            },
+            output_limit: 1024,
+        };
+        crate::bootstrap::ProcessRunner::run(&crate::bootstrap::ChildProcessRunner, &request)
+    }
+
+    #[cfg(unix)]
+    fn read_pid(path: &std::path::Path) -> i32 {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    fn assert_pid_gone(pid: i32) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let alive = || unsafe { libc::kill(pid, 0) == 0 };
+        while alive() && Instant::now() < deadline {
+            thread::sleep(POLL);
+        }
+        if alive() {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            panic!("process {pid} survived bootstrap cleanup");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn captured_wait_error_still_kills_and_reaps_term_ignoring_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let leader_file = dir.path().join("leader.pid");
+        let grandchild_file = dir.path().join("grandchild.pid");
+        let body = format!(
+            "trap '' TERM\necho $$ > '{}'\nsleep 300 </dev/null >&- 2>&- &\necho $! > '{}'\nexec 0</dev/null 1>&- 2>&-\nwhile :; do sleep 1; done\n",
+            leader_file.display(),
+            grandchild_file.display()
+        );
+        crate::platform::fail_next_wait_for_test();
+        let result = run_captured(&body);
+        let leader = read_pid(&leader_file);
+        let grandchild = read_pid(&grandchild_file);
+
+        assert_pid_gone(leader);
+        assert_pid_gone(grandchild);
+        assert!(matches!(result, Err(crate::bootstrap::ProcessError::Io)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn captured_final_stop_error_still_kills_term_ignoring_grandchild() {
+        let dir = tempfile::tempdir().unwrap();
+        let leader_file = dir.path().join("leader.pid");
+        let grandchild_file = dir.path().join("grandchild.pid");
+        let body = format!(
+            "( trap '' TERM; exec 0</dev/null 1>&- 2>&-; while :; do sleep 1; done ) &\necho $! > '{}'\necho $$ > '{}'\nexec 1>&- 2>&-\nexit 0\n",
+            grandchild_file.display(),
+            leader_file.display()
+        );
+        fail_next_stop_for_test();
+        let result = run_captured(&body);
+        let leader = read_pid(&leader_file);
+        let grandchild = read_pid(&grandchild_file);
+
+        assert_pid_gone(leader);
+        assert_pid_gone(grandchild);
+        assert!(matches!(result, Err(crate::bootstrap::ProcessError::Io)));
     }
 
     #[cfg(windows)]

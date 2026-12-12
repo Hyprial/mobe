@@ -2,6 +2,8 @@
 # Native wheels pin CPython 3.12 (`--python 3.12`).  A `cpython>=3.12` request
 # can resolve to a free-threaded 3.14t build, which rejects abi3 wheels; 3.12
 # has no free-threaded variant, so the module always gets a GIL interpreter.
+# The schema-1 receipt records the verified uv tool root and requires the
+# Windows tool-environment interpreter before the atomic receipt write.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $temp = $null
@@ -89,6 +91,17 @@ try {
     if ($installed -cne $version) {
         throw "Installed version mismatch: selected $version, installed $installed"
     }
+    $toolDirOutput = @(& uv tool dir)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot read uv tool dir' }
+    if ($toolDirOutput.Count -ne 1) { throw 'uv tool dir must return exactly one absolute path' }
+    $toolDir = [string]$toolDirOutput[0]
+    if ([string]::IsNullOrEmpty($toolDir) -or $toolDir -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') {
+        throw 'uv tool dir must return exactly one absolute path'
+    }
+    $toolPython = Join-Path $toolDir 'mobe/Scripts/python.exe'
+    if (-not (Test-Path -LiteralPath $toolPython -PathType Leaf)) {
+        throw "Missing tool interpreter: $toolPython"
+    }
     $config = $env:XDG_CONFIG_HOME
     if (-not $config) { $config = Join-Path $HOME '.config' }
     $receiptDir = Join-Path $config 'mobe'
@@ -98,7 +111,7 @@ try {
         selected_version = $version; installed_version = $installed; wheel_version = $installed
         wheel_asset_name = $wheel; wheel_sha256 = $actual.ToLowerInvariant()
         wheel_sha256_index = $candidates[0].Hash.ToLowerInvariant(); wheel_sha256_match = 'true'
-        digest_verification = 'pass'; degraded = 'false'
+        digest_verification = 'pass'; degraded = 'false'; tool_dir = $toolDir
     } } | ConvertTo-Json -Depth 3 -Compress
     $receiptPath = Join-Path $receiptDir 'install.json'
     $receiptTemp = Join-Path $receiptDir ('.install-' + [Guid]::NewGuid())

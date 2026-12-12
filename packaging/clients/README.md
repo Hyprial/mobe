@@ -1,556 +1,110 @@
-# mobe macOS package (native shell + bundled runtime)
+# mobe macOS package (thin native shell + shared script install)
 
-This directory turns the native shell in `clients/native/` into a macOS arm64
-`mobe.app` and `.dmg` that run without Python, uv, Node or Git on the
-user's machine. Plan: `docs/design/gui-single-launch-plans-2026-11-15/shell-6.md`
-§D.4 (6c), §E.2, §E.3, §F; hand-over: `macos-handoff.md` stage 3.
+The macOS arm64 `mobe.app` is a signed native window around `mobe gui`. It
+contains **no PBS/Python runtime, mobe wheel, uv executable or second mobe
+installation**. The executable embeds the exact bytes of the repository's
+`install.sh` at compile time. On a genuinely fresh first launch it writes those
+bytes to the fixed program `/bin/sh` with the fixed argument `-s` and
+`MOBE_TRACK=stable`; it does not contain another downloader, HTTP client or
+Tauri IPC interface.
 
-Currently macOS arm64, Linux x86-64 (AppImage + deb via
-`scripts/build/package-linux-shell.sh` and `packaging/clients/smoke_linux_bundle.py`),
-and Windows x86-64 (NSIS via `scripts/build/package-windows-shell.ps1` and
-`packaging/clients/smoke_windows_bundle.py`; the 2026-11-15 "no Windows target"
-ruling was lifted on 2026-11-21) are packaged locally and in CI via
-`.github/workflows/package-clients.yml` (owner decision 2026-12-09; design:
-`docs/design/five-platform-packaging-workflow-2026-12-09.md`).
-`runtime-lock.json` pins `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`,
-and `x86_64-pc-windows-msvc` for production staging and packaging.
+The app and CLI use the same installation and the same default `~/.mobe`. An
+explicit, non-empty `MOBE_HOME` still selects an isolated home. A valid
+script-installed mobe wins regardless of the DMG's own version: the app never
+compares those versions to trigger a reinstall, downgrade or upgrade.
 
-| File | Role |
+This thin-shell contract is currently macOS-specific. Linux and Windows keep
+their existing packaging entry points and runtime staging until their own
+shared-install follow-ups:
+
+- `scripts/build/package-linux-shell.sh` and `smoke_linux_bundle.py`;
+- `scripts/build/package-windows-shell.ps1` and `smoke_windows_bundle.py`;
+- `runtime-lock.json`, `stage_runtime.py` and the runtime-verification parts of
+  `verify_runtime.py` remain in use by those platforms. For the macOS smoke,
+  `verify_runtime.py` supplies only its shared isolation and process helpers.
+
+## Verification status
+
+The commands below are operator procedures, not claims of completed real-world
+acceptance. As of 2026-12-11:
+
+- real fresh-install/init/GUI/reopen, CLI coexistence, no-downgrade, failure
+  recovery, auto-upgrade and cleanup acceptance on a real DMG are **UNMEASURED**;
+- real Developer ID signing/notarization/stapling end-to-end for the thin shell
+  is **BLOCKED** for t2bn Gap 4;
+- legal PR #627 is merged into `dev`, including its generated
+  `packaging/legal/dmg/` tree and offline verifier. Packaging does not generate
+  legal notices and must not silently substitute another tree.
+
+Unit and fake-application smoke passes do not change those verdicts.
+
+## Packaging files
+
+| File | macOS role |
 | --- | --- |
-| `runtime-lock.json` | python-build-standalone (PBS) asset per target: URL, size, SHA-256; the mobe wheel tag and the uv target triple |
-| `stage_runtime.py` | builds `clients/native/src-tauri/runtime/` (git-ignored) from the locked PBS archive, the repository's locked dependencies and one mobe wheel |
-| `verify_runtime.py` | checks a staged runtime against its manifest and runs its interpreter in an isolated, ownerless home |
-| `smoke_bundle.py` | launch smoke of a built `mobe.app` (M4, M5 and the observable part of M6) |
-| `sign_bundle.py` | Developer ID signing, notarization and stapling of a built app into a `-signed.dmg`; `--check-only` and `--verify-only` for the packaging script ("Developer ID signing") |
-| `signing/modes.py` | `sign_bundle.py`'s `--check-only` and `--verify-only` (kept apart so `sign_bundle.py` stays under 1000 lines) |
-| `signing/notary.py` | `sign_bundle.py`'s notarization: submit, the id from `notarytool history` during the upload, wait, log |
-| `signing/failure.py` | `sign_bundle.py`'s cleanup and marking of a failed run's unfinished output (no Apple tool) |
-| `signing/archives.py` | archive and Mach-O scan, used by `sign_bundle.py` and, on its own, by the ad-hoc `verify_bundle` stage (no Apple tool) |
-| `tauri.bundle.json` | the only place the runtime enters the bundle: `bundle.resources` `runtime/` → `Contents/Resources/runtime/`, passed with `--config` at package time |
+| `scripts/build/package-macos-shell.sh` | Single candidate/local/formal packaging entry point; verifies the embedded installer source, stages legal resources, builds and smokes the thin app |
+| `scripts/build/macos-package/signed-collect.sh` | Fail-closed staged, signed-handoff and final collection helpers |
+| `scripts/build/client_packaging_manifest.py` | Emits normalized `manifest.json`; macOS requires `bootstrap-manifest.json` and keeps the established signing fields and DMG-only `artifacts` |
+| `packaging/clients/tauri.bundle.json` | Shared Linux/Windows overlay that adds only `runtime/`; the macOS script does not select it |
+| `packaging/clients/tauri.macos.bundle.json` | macOS-only overlay that adds only `licenses/` to `Contents/Resources/licenses/`; there is no runtime resource mapping |
+| `packaging/clients/smoke_bundle.py` | Black-box launch/stop smoke using an isolated shared script install selected by its receipt |
+| `packaging/clients/verify_runtime.py` | Isolation, daemon and process-cleanup helpers shared with the smoke; non-macOS runtime verification remains separate |
+| `packaging/clients/sign_bundle.py`, `packaging/clients/signing/` | Developer ID signing, notarization, stapling and final-artifact verification |
 
-Each script carries its decisions in its file header. Tests:
-`tests/tooling/release/shell/`. The single macOS packaging script is
-`scripts/build/package-macos-shell.sh`: it runs locally by hand and, for
-candidate ad-hoc builds only (never `--developer-id` or notarization, KP-100),
-from `.github/workflows/package-clients.yml` (owner decision 2026-12-09,
-superseding the 2026-11-20 ban on CI packaging; Developer ID signing and
-notarization still stay out of CI until S4).
-
-## Build locally on a Mac
-
-One script does the macOS packaging (owner decision 2026-11-17):
-`scripts/build/package-macos-shell.sh`. You can still run it on your Mac
-directly ("Package by hand" below has the manual release and Developer ID
-procedure); candidate builds also run in `.github/workflows/package-clients.yml`
-without signing secrets.
-
-```sh
-bash scripts/build/package-macos-shell.sh
-```
-
-Prerequisites: macOS 13 or newer on arm64 (the bundle declares
-`bundle.macOS.minimumSystemVersion` `13.0`, the wheel's `macosx_13_0_arm64`
-tag), Xcode command line tools, uv 0.11.7, Rust 1.93.1, Node 24 for the GUI
-build inside the wheel, and Python 3.12. The script pins Python 3.12 itself
-(`PYTHON_VERSION`, exported as `UV_PYTHON` before any uv call, so a uv whose
-default is a free-threaded 3.14 cannot build the cp312-abi3 extension wrongly);
-the `toolchain` stage prints the interpreter uv actually selects and refuses
-anything but a 3.12 with the GIL. A `UV_PYTHON` of your own is overridden. Node 24 is taken from `PATH` when the `node` there is
-v24; otherwise the script looks only in the keg-only Homebrew formula
-(`brew install node@24`, `/opt/homebrew/opt/node@24/bin`, or the directories in
-`NODE24_BIN_CANDIDATES`) and puts it in front of `PATH` for the run. It never
-downloads Node and never uses another major. Network access is needed for the
-runtime lock's PBS archive, the locked Python dependencies and `cargo install`.
-
-Options (`--help` lists them):
-
-| Option | Meaning |
-| --- | --- |
-| `--out <dir>` | Where the results go. Default `dist/shell-macos` (git-ignored, emptied each run); any other directory must not exist or be empty. |
-| `--tauri-cli-dir <dir>` | Install `tauri-cli` into `<dir>` and reuse an install of exactly the pinned version (developer convenience, saves a compile). Without it a fresh temporary directory is used and removed at exit, never a persistent tool cache (owner decision on PR #2889). |
-| `--skip-smoke` | Skip the two launch smokes, for a machine without a window server. The summary says SKIPPED; it is never a pass. |
-| `--source-sha <40-hex>` | Refuse (exit 2, before anything is built or deleted) unless `HEAD` is that commit and the tree is clean (untracked files count). Always pass it for a package meant for anyone else. |
-
-Exit status: `0` every required stage passed; `1` a build or verification
-stage failed (the summary names it); `2` a usage error or a refused input
-(unknown option, malformed or wrong or dirty `--source-sha`, non-empty
-`--out`). The script unsets every `APPLE_*` and `TAURI_SIGNING_PRIVATE_KEY*`
-variable at start (Tauri signs with a Developer ID and notarizes when the
-`APPLE_*` ones are set) and prints the names it cleared, never a value.
-
-What the stages do, in order (each prints `==> <stage>`; the first failure
-stops the build path, collect still runs, and the summary at the end lists
-every stage as PASSED, FAILED, SKIPPED or NOT RUN, and the stage line of a stage
-that did not run says `NOT RUN` too; a non-zero exit when a required stage
-failed):
-
-1. `source` records the commit and whether the tree is dirty. A dirty local
-   build is allowed without `--source-sha`, but the summary and
-   `BUILD-INFO.txt` say so.
-2. `host` asserts macOS arm64; `node` selects Node 24 as above; `toolchain`
-   checks uv, cargo, Node 24 and an `npm` that runs under Node 24 against the
-   pins (the version words are compared exactly: 0.11.70 is not 0.11.7).
-3. `tauri_cli` runs `cargo install tauri-cli --version 2.12.2 --locked`.
-4. `wheel` is `scripts/build/build-wheel.sh` into `dist/shell-macos-work/wheel`.
-5. `stage` is `stage_runtime.py` (runtime into
-   `clients/native/src-tauri/runtime/`, git-ignored); `verify_staged` is
-   `verify_runtime.py` on that tree (M2).
-6. `build_app` is `cargo tauri build --bundles app,dmg --config
-   packaging/clients/tauri.bundle.json -- --locked` with `CI=true` (M3); an
-   earlier `.app` and `.dmg` are removed first.
-7. `verify_bundle` is `codesign --verify --deep --strict` plus
-   `verify_runtime.py` on `Contents/Resources/runtime`, the interpreter inside
-   the bundle.
-8. `smoke_sigterm` and `smoke_kill9` run `smoke_bundle.py` (M4: SIGTERM with a
-   second start; M5: kill -9, then a restart with the app-chosen home). They
-   are independent launches: both run when the first fails, each reports its
-   own result, and they are NOT RUN only when an earlier build-path stage failed.
-9. `collect` puts the `.dmg`, `runtime-manifest.json`, the evidence JSON files,
-   `SHA256SUMS` and `BUILD-INFO.txt` (commit, dirty flag, tool versions, stage
-   summary) in the output directory. When the build did not succeed it writes
-   `NOT-BUILT.txt` naming the first stage that did not succeed instead of an
-   empty `SHA256SUMS`.
-
-Without `--developer-id` the script signs ad hoc only (Tauri does that), never
-signs with a Developer ID, never notarizes, never publishes or uploads and reads
-no secret; with it, see "Developer ID signing" below. It lists, and
-never deletes, the WebKit data the smoke leaves in the account's `~/Library`
-(KP-096).
-
-The isolated socket parent the verifier and smoke use is `/tmp/hsv.*` and
-`/tmp/hsm.*` (`SHORT_TMP` overrides `/tmp`); it must be short because the macOS
-AF_UNIX limit is 103 bytes. Every stage removes it when empty on every exit
-path, failure included.
-
-### Daemon of the isolated home
-
-Since the daemon-first change `mobe gui` ensures the daemon of the selected
-home in every state (an ownerless home included) and closing the GUI never stops
-it (owner's model, not a defect; pinned by
-`tests/integration/gui_daemon_first/test_gui_command_ownerless.py`). So after a
-run the home used by the verifier or the smoke has one daemon: a python process
-in its own session holding `<state>/daemon.lock` and publishing its pid in
-`<state>/daemon.json` (serving) or `<state>/bootstrap.json` (bootstrap).
-
-- The daemon is expected only when the pid named by the home's own record is
-  alive and holds the isolated root. `verify_runtime.py` (step `daemon`) and
-  `smoke_bundle.py` (steps `daemon`, `daemon-stop`) stop it with
-  `mobe daemon stop --json` for that home through the bundled runtime and
-  confirm the pid exited (`--daemon-stop-timeout`, default 30 s).
-- They FAIL when a record names a live pid that does not hold the home, when a
-  process running `daemon run` on the root is not the recorded one (a second
-  daemon), when more than one recorded daemon is live, when `daemon stop`
-  fails, and when the pid outlives the bound. In the last case
-  `kill_carriers` was the fallback; the step says so and the evidence lists
-  `fallbackKilled`. The leftover check (`children`, `orphans`) stays as strict
-  as before for every other process.
-- M5 (`--stop kill9 --app-home`): the daemon must survive the kill -9 with the
-  same pid and be the only one; the restarted app must attach to that same
-  daemon (same pid, still exactly one) before it is stopped.
-The overlay is not in `tauri.conf.json`, so `cargo check`/`cargo test` of the
-shell never need a staged runtime.
-
-Smoke by hand (needed when `--skip-smoke` was used or the machine has no window
-server; starts a real `mobe gui` with the bundled runtime on a throwaway
-home and refuses to run while another `mobe-desktop` is running):
-
-```sh
-uv run --no-project --python 3.12 python packaging/clients/smoke_bundle.py \
-  --app "$PWD/clients/native/src-tauri/target/release/bundle/macos/mobe.app" \
-  --root-parent "$(mktemp -d /tmp/hsm.XXXXXX)" --stop sigterm --second-start
-uv run --no-project --python 3.12 python packaging/clients/smoke_bundle.py \
-  --app … --root-parent … --stop kill9 --app-home
-```
-
-## The bundled runtime
-
-`Contents/Resources/runtime` holds a PBS CPython 3.12 (`install_only_stripped`),
-the repository's locked product dependencies (`uv export --locked --no-dev
---no-emit-project`, installed with `--require-hashes` for the lock's target
-triple) and the mobe wheel for the commit being packaged. The shell starts
-`runtime/bin/python3.12 -I -m mobe.cli gui --no-open --json --port 0
---stdin-stop`; `MOBE_SHELL_LAUNCHER` still overrides the program
-(development, tests). There is no first-run environment build and no uv in the
-package (plan OD-1, option P1).
-
-- No symlink anywhere: PBS links are aliases and are skipped.
-- Pruned: pip/idle scripts, headers, man pages, Tcl/Tk, the stdlib `test`,
-  `idlelib`, `tkinter`, `turtledemo`, `ensurepip`, the static
-  `config-3.12-*`, the bundled pip, upstream `__pycache__`.
-- Bytecode is compiled at staging time (`unchecked-hash`, fixed hash seed,
-  single-process `compileall -j 1`), so a launch never writes `__pycache__`
-  into the signed bundle; the smoke checks `codesign --verify` and the manifest
-  after every run. A module that fails to compile refuses the staging (on the
-  Linux lock entry all 15062 modules compile; there is no exclusion list).
-- `runtime/runtime-manifest.json` records the target, Python, PBS tag and
-  SHA-256, the wheel (file, version, SHA-256), the source commit and SHA-256 plus
-  mode of every file. Staging twice gives identical bytes: compilation is
-  single-process because with `-j 0` the marshal reference flags depend on
-  which worker compiled which file (three stagings of the real Linux tree
-  differed in three `.pyc` files before the fix). Checked on Linux for the
-  Linux lock entry; the macOS check is M1 on the Mac.
-
-Measured on macOS 26.5.2, M3 Ultra (PR 6c): runtime about 380 MB on disk,
-`mobe.app` about 340 MiB, `.dmg` about 114 MiB. The PR body carries the
-exact sizes and SHA-256 of the candidate.
-
-A wheel built outside a release records its source remote in
-`mobe/_gui/release.json` (the build prints a notice); a candidate `.dmg`
-built that way is for internal testers only and is not distributed.
-
-## App home
-
-The app runs `mobe gui` on its **own** mobe home, never the CLI's default
-`~/.mobe`: the daemon requires an exact package-version match with the
-`mobe` that runs `mobe gui`, and a home has one lock holder, while the
-app carries its own mobe version.
-
-- Default: `~/.mobe`, created with mode 0700 when missing (`mobe gui`
-  refuses a missing home with `GUI_HOME_NOT_INITIALIZED`). The state directory
-  is `~/.mobe/state`; an inherited `HARNESS_STATE_DIR` is removed so a
-  terminal's state directory can never be paired with the app home.
-- An explicit, non-empty `MOBE_HOME` in the app's environment wins and is
-  passed through unchanged together with its `HARNESS_STATE_DIR`. Tests and
-  smokes use this (or a redirected `HOME`) and never touch the real app home.
-- Socket lengths decide the location. Under a home the product binds
-  `<home>/state/daemon.sock` (home + 18 bytes) and, when a DSH TUI agent
-  runtime starts, `<home>/state/dsh-tui-<16 hex>/bridge.sock` (home + 43,
-  capped at 100 bytes by DSH itself); smolvm and tmux sockets live under
-  `/tmp`. The macOS limit measured here is 103 bytes. With `~/.mobe`
-  the daemon socket fits a user home of up to 74 bytes and the DSH socket one
-  of up to 46 bytes (a 39-character user name under the 7-byte macOS user-home prefix). Under
-  `~/Library/Application Support/com.hyprial.mobe` the daemon socket
-  would fit only up to a 35-byte user home and the DSH socket never.
-- Owner question: confirm `~/.mobe` (name and location).
-
-Decision record in code: `clients/native/launcher/src/home.rs`.
-
-## App data and uninstall
-
-| Location | Written by | Follows a redirected `HOME`? |
-| --- | --- | --- |
-| `/Applications/mobe.app` (or wherever the user copied it) | the user | — |
-| `~/.mobe` | `mobe gui` and the daemon of the app home | yes |
-| `~/Library/Logs/com.hyprial.mobe/launcher.log` (stderr of the CLI, 0600) | the shell | yes (measured) |
-| `~/Library/WebKit/com.hyprial.mobe`, `~/Library/Caches/com.hyprial.mobe`, `~/Library/HTTPStorages/com.hyprial.mobe.binarycookies` | WKWebView | **no**: always the real account's `~/Library` (measured) |
-
-The shell configures no webview data directory, so WKWebView uses its default
-per-bundle-id store. The GUI session lives in memory on the host side. The one
-value the GUI keeps in `localStorage` (the Squire identity store) is per origin,
-and the origin's port changes on every launch, so it is not kept between
-launches (KP-095).
-
-Uninstall:
-
-1. Quit mobe (the app stops its `mobe gui`).
-2. If a daemon runs for the app home (an initialised home), stop it with the
-   bundled CLI:
-   `MOBE_HOME=~/.mobe /Applications/mobe.app/Contents/Resources/runtime/bin/python3.12 -I -m mobe.cli daemon stop`
-3. Delete the app, `~/.mobe` (this deletes the app home's identity and
-   messages) and the four `~/Library` entries above.
-
-The default home `~/.mobe` and its OS service are not touched by any of this.
-
-## Signing
-
-### Now: ad-hoc
-
-`tauri.conf.json` sets `bundle.macOS.signingIdentity` to `"-"` and
-`hardenedRuntime` to `false`. Apple Silicon needs at least an ad-hoc signature
-to execute; Tauri applies it to the app. The Mach-O files in
-`Contents/Resources/runtime` keep the linker's ad-hoc signatures from PBS and
-the wheels and are sealed as resources of the app.
-
-What a tester sees after downloading the `.dmg`: the quarantine attribute makes
-Gatekeeper refuse the first open. Since macOS 15, Control-click → Open no longer
-bypasses it; open once, then System Settings → Privacy & Security → "Open
-Anyway". An internal tester may instead run
-`xattr -dr com.apple.quarantine /Applications/mobe.app`. Whether the bundled
-interpreter then runs without a further prompt is UNKNOWN until checked on a
-second Mac (M8). A build run in place on the machine that built it carries no
-quarantine attribute and shows no prompt.
-
-### Developer ID signing
-
-Current CI path (S4a/S5, 2026-12-12): `.github/workflows/package-clients.yml` is the only packaging and signing entry. Its `workflow_dispatch`-only `signing=formal`, `platforms=macos` path selects the dedicated `desktop-macos-signed` job on `[macos-signing]`; the job is guarded by protected `dev` and the owner-approved `release-signing` environment. The signing account and its dedicated keychain are separate from pull-request CI. Repository policy tests prevent accidental expansion of that surface; they do not replace the external runner and approval controls.
-
-The job has three packaging invocations:
-
-1. `--build-only` builds and verifies the unsigned staged app while the signing keychain remains locked.
-2. `--from-staged` with the explicit Developer ID switch signs, notarizes, and staples that staged app. Only this phase has the dedicated keychain unlocked and added to the user search list; an `if: always()` step locks it and restores the original list.
-3. `--smoke-signed` re-verifies the signed result, runs both launch smokes, and collects the release bundle with the keychain locked again.
-
-The formal manifest records the Developer ID method, expected Team ID, accepted app and DMG notary submissions, staple status, and `distributable: yes`. The combined prerelease contains exactly the signed DMG, `manifest-macos-arm64.json`, `clients-manifest.json`, and `SHA256SUMS`; raw signing evidence remains in Actions artifacts rather than becoming Release assets.
-
-`.github/workflows/release-desktop.yml` connects that output to a formal version Release. It does not package, sign, unlock a keychain, or hold signing credentials. After the same-version stable wheels are publicly visible and hashed against their five-entry checksum manifest, it verifies the successful formal run and requires its unexpired run-attempt bundle artifact to equal all four prerelease objects byte-for-byte. This binding prevents a later same-commit run that clobbers the prerelease from supplying bytes for the earlier run. The workflow then attaches the verified bytes to `v<VERSION>` without overwriting a different same-name asset. `clients_run_id` resumes an existing run without spending another notary submission, provided its bundle artifact remains within the retention period.
-
-The workflow and orchestration are implemented, but a real signing-runner run, owner approval, Apple notarization, and formal attachment are not thereby claimed as tested. Those remain separate acceptance runs. The historical notes below document the manual scripts and low-level signing behavior; their Forgejo, login-keychain, and manual-release control points are not the current CI release path.
-
-#### Historical manual signing details
-
-History: deferred on 2026-11-17 (owner direction on PR #2899: no workflow
-signs). Reversed on 2026-11-19 (KP-100): the machine owner chose to sign on
-the packaging Mac, which is also the `release-macos-arm64` runner, through a
-manual workflow. Changed again on 2026-11-20: packaging leaves CI entirely,
-that workflow is deleted and signing is done only by running the script by
-hand ("Package by hand"). The
-repository default does not change: `tauri.conf.json` keeps `signingIdentity`
-`"-"` and `hardenedRuntime` `false`, and the package script without the switch
-behaves exactly as before. Signing is done after the Tauri build by
-`sign_bundle.py` with `codesign`, opened only by an explicit switch:
-
-```sh
-bash scripts/build/package-macos-shell.sh --developer-id \
-  --discover-identity --notary-profile <profile> \
-  --source-sha "$(git rev-parse HEAD)"
-```
-
-(The complete release command, with the source remote, is in "Package by
-hand".)
-
-| Option | Meaning |
-| --- | --- |
-| `--developer-id` | The switch. Needs `--source-sha` (clean tree at a named commit), one of the two identity options and `--notary-profile`; refuses `--skip-smoke`. Without it the options below are a usage error (exit 2). |
-| `--identity <40-hex>` | SHA-1 of the Developer ID Application identity (`security find-identity -v -p codesigning`). |
-| `--discover-identity` | Use the single valid Developer ID Application identity; refused when there is none or more than one. |
-| `--notary-profile <name>` | The stored notarytool credentials profile of the account. |
-| `--notary-timeout-minutes <n>` | Wait per notary submission, 1..1440; default `sign_bundle.py`'s 30, which "Package by hand" keeps. |
-
-Stages with the switch: `source host node toolchain sign_preflight tauri_cli
-wheel stage verify_staged build_app verify_bundle sign verify_signed
-smoke_sigterm smoke_kill9 collect`.
-
-- `sign_preflight` (`sign_bundle.py --check-only`) runs before the long build:
-  the identity is a valid Developer ID Application identity, a test signature
-  of a scratch copy of `/usr/bin/true` with it succeeds within 120 seconds
-  (then removed), and the profile answers `notarytool history`. No submission
-  is spent. A locked keychain or a wrong identity or profile fails the run
-  here, in minutes, instead of hanging (every child process has a timeout
-  and no stdin).
-- `verify_bundle` still checks the ad-hoc build, and in both modes runs
-  `packaging/clients/signing/archives.py` on it: an archive the signing tool
-  refuses (one holding Mach-O, an unreadable one, tar, gzip, bzip2, xz,
-  zstd, xar or a static library) fails the ordinary build early. Static
-  libraries stay refused: they are not loaded at run time and the app does
-  not need them, codesign cannot sign the objects inside, and whether Apple's
-  notary service accepts unsigned objects inside an `.a` was not measured
-  (the measured bundle has none); there is no decision to prune them.
-  `sign` copies the app, signs
-  every Mach-O inside out with hardened runtime and a secure timestamp, no
-  entitlements, regenerates `runtime-manifest.json`, seals the app, notarizes
-  the app (zip) and staples it, builds the dmg from the stapled app, signs,
-  notarizes and staples the dmg: two submissions per run, so an app copied out
-  of the dmg also launches offline. Its file header holds the decisions.
-- `verify_signed` (`sign_bundle.py --verify-only`) re-checks the final
-  artifact: `codesign --verify --deep --strict`, the Developer ID, Team ID,
-  hardened runtime and timestamp of the app and every inner item, the leaf
-  certificate, the dmg's signature, `stapler validate` of app and dmg,
-  `spctl --assess` of both (`source=Notarized Developer ID`), the checksums,
-  the manifest and the launch of the signed interpreter, and records the
-  SHA-256 of the dmg, manifest and `SHA256SUMS` it checked. Last
-  (`--extract-to`) it attaches the final dmg read-only, copies the app out
-  with `ditto` to `dist/shell-macos-work/final`, gives the copy a
-  `com.apple.quarantine` value of the browser-download form, checks the copy
-  and detaches. Both smokes launch THAT copy. A smoke executes the binary
-  directly, not through LaunchServices, so there is no app translocation and
-  no first-launch dialog: this is not the Finder first launch.
-- Collect copies the dmg and manifest, regenerates `SHA256SUMS` and requires
-  all three to be byte for byte what `verify_signed` checked (and the dmg the
-  one it attached); any difference collects nothing signed.
-- Output when every stage passed: `mobe_<version>_aarch64-signed.dmg`
-  (never the ad-hoc name), the regenerated `runtime-manifest.json`,
-  `SHA256SUMS`, `BUILD-INFO.txt` (the usual record plus signing method, Team
-  ID, notary submission ids, Gatekeeper verdicts and
-  `distributable: internal verification only|no`) and the evidence JSON (`sign-preflight.json`,
-  `sign-bundle.json` with the notary logs next to it, `verify-signed.json`,
-  the smokes).
-- Truthful when stopped: `NOT-SIGNED.txt` ("did not finish") is
-  written as soon as the output exists and removed only on success, last;
-  `UNFINISHED.txt` marks the signed work directory and the final copy
-  directory from the moment they exist until a passing collect
-  (`sign_bundle.py --mark-unfinished` writes it before the rename into
-  `signed/` and before the app is copied into `final/`), so a run killed
-  before collect (SIGKILL, or a signal that ends the script's shell) leaves
-  them. Ctrl-C during a smoke interrupts the smoke, which fails its stage;
-  the script goes on to collect, which removes the signed work and writes
-  `NOT-SIGNED.txt` (exit 1; measured 2026-11-20 with the smoke before
-  PR #3022). The interrupted smoke cleans up after itself (PR #3022): it
-  prints `BLOCKED runner interrupted by SIGINT`, exits 130 and stops the app
-  it started and the isolated home's daemon, also when a second Ctrl-C
-  arrives during that cleanup (measured 2026-11-20 on the Mac: `smoke_bundle.py
-  --hold`, two SIGINTs to its process group 0.2 s apart, no process and no
-  file left under the isolated root), so there is nothing to stop by hand;
-  `sign_bundle.py` rewrites its evidence after every step and, while
-  `notarytool submit` (without `--wait`) uploads, asks `notarytool history`
-  every 15 seconds for the new submission and saves its id as soon as Apple
-  lists it (measured: Apple lists it in the first second, notarytool itself
-  printed nothing during a 5-minute upload), then runs `notarytool wait`.
-- Fail closed: any failed stage exits 1. No path falls back to ad hoc. A
-  failed signed run collects no dmg, no checksums and no manifest; the ad-hoc
-  dmg of `build_app` is never collected in this mode (an ad-hoc package is a
-  run without the switch); the signed work directory
-  `dist/shell-macos-work/signed` is removed even when only a smoke failed; the
-  output holds `BUILD-INFO.txt` (`signing: FAILED ...`), `NOT-SIGNED.txt`
-  (first stage that did not succeed, notary submission ids already spent: do
-  not resubmit) and the evidence.
-- Distribution: BUILD-INFO.txt says `internal verification only` when the
-  wheel inside records the public source remote (checked on the built wheel
-  with `scripts/ci/wheel_source_remote.py`), otherwise `no`; never `yes`.
-  The build hook writes it when `MOBE_BUILD_SOURCE_REMOTE` is set by the
-  caller (the hook accepts only the public repository address; the
-  "Package by hand" commands set it); a run without it gives a dmg for
-  internal testers only. Even with it, BUILD-INFO.txt says "internal
-  verification only": until the repository has moved to GitHub signed
-  packages are not distributed externally (see "Package by hand").
-- What "signed" guarantees: signed with the Developer ID in the login keychain of the account that ran the script,
-  notarized by Apple and stapled (app and dmg), accepted by Gatekeeper on the
-  packaging Mac, and both launch smokes passed on exactly that app. It does not
-  say the artifact is distributable (see above) or that a second Mac was tried.
-- Prerequisites on the Mac: the identity and the notary profile in the login
-  keychain ("Installing the signing identity") and an unlocked keychain. After
-  a reboot without a GUI login the login keychain is locked and the run fails
-  in `sign_preflight` or at the first `codesign`; how to unlock it is an open
-  question (KP-100). Each run depends on Apple's notary and timestamp services
-  (one early submission waited 62 minutes).
-- Security: repository checks only keep packaging and signing from being
-  switched on in CI by accident
-  (`tests/tooling/release/shell/signing/test_signing_only_by_switch.py`: no
-  workflow calls the script or `sign_bundle.py`, passes the switch, signs or
-  notarizes; and `signing/policy/`). That rests on the absence of a
-  workflow, not on isolation: the identity is in the login keychain of the
-  account the runner process also uses, so every job on this Mac can use it
-  while the keychain is unlocked, among them `native-conformance.yml`'s
-  `native-darwin-arm64`, triggered by pull requests. Which commit gets
-  signed is the operator's choice ("Package by hand"); nothing checks that
-  it is on the mainline. The control points are on Forgejo (who can push
-  and open pull requests; owner 2026-11-19: internal accounts only) and in
-  the keychain (which programs may use the key); before the repository
-  goes public the identity must leave the account that runs pull-request
-  jobs, or no such job may run there (KP-100).
-
-### Installing the signing identity
-
-Current CI bootstrap is an owner operation, not a workflow step. The owner provisions the Developer ID Application identity and notarytool profile into the dedicated keychain of the dedicated signing account, installs the Xcode Command Line Tools and rustup prerequisites, and keeps a graphical login session available for the two signed launch smokes. No packaging or release workflow invokes the import/setup scripts. The orchestration workflow never reads this keychain or its credentials.
-
-The helper commands below are owner-only manual bootstrap documentation. Their references to a login keychain and an SSH session describe manual or historical setup; they are not instructions to substitute that keychain for the dedicated CI keychain. Real first-run readiness is established only by the separately approved signing acceptance run.
-
-The machine owner installs the Developer ID Application identity and a
-notarytool profile on the packaging Mac by hand, over SSH, without Xcode
-(Command Line Tools are enough). It only prepares the identity; nothing is
-signed or notarized. In a checkout on that Mac, run one command and answer
-its questions:
-
-```sh
-./scripts/build/import-app-dev-id.sh
-```
-
-It checks the Mac, makes the private key and CSR in `~/devid-private` (or a
-directory you choose), tells you what to do at developer.apple.com, takes the
-certificate back as a file or as pasted `base64 -b 64 -i developerID_application.cer`
-output (handy when the browser is on another computer; a terminal does not take
-a line much over 1000 characters, so the base64 must be wrapped), installs it (asking
-for the keychain password itself), optionally stores notarytool credentials
-(suggesting the Team ID from the certificate, which you confirm), checks that
-signing works (if the keychain is locked, as in a new SSH session, it offers to
-run the import again, which unlocks it) and, after a passing check, offers to
-delete the private directory (`yes` typed in full). Run it again after an interruption: it continues from what already
-exists. `q` stops at any prompt.
-
-The guide only drives `scripts/build/setup-macos-signing-identity.sh`, whose
-file header holds the decisions and measurements; its subcommands are the
-manual fallback:
-
-```sh
-bash scripts/build/setup-macos-signing-identity.sh csr --dir ~/devid-private
-# browser: developer.apple.com → Certificates → "+" → Developer ID Application (G2 Sub-CA),
-# upload ~/devid-private/devid.csr, download the certificate to
-# ~/devid-private/developerID_application.cer on this Mac
-bash scripts/build/setup-macos-signing-identity.sh import --dir ~/devid-private \
-  --cer ~/devid-private/developerID_application.cer
-bash scripts/build/setup-macos-signing-identity.sh notary --profile <PROFILE> \
-  --apple-id <APPLE_ID> --team-id <TEAM_ID>
-bash scripts/build/setup-macos-signing-identity.sh check --profile <PROFILE>
-```
-
-- `csr` asks for the CSR's e-mail and common name when they are not given,
-  creates the directory with mode 0700 outside any git work tree and never
-  overwrites a key. After `import`, delete or move that directory: it holds
-  the unencrypted private key, which then lives in the keychain.
-- `import` asks once for the keychain password (hidden; it reaches `security`
-  only on stdin), checks that the certificate matches the key and is a
-  Developer ID Application certificate, checks Apple's Developer ID G2
-  intermediate against a SHA-256 pinned in the script (`--intermediate <file>`
-  when the download fails), and gives the key to `/usr/bin/codesign` only.
-  Running it again changes nothing that is already installed.
-- `notary` lets notarytool ask for the app-specific password; the script never
-  takes it as an option. `check` is read-only: it signs a throw-away copy of
-  `/usr/bin/true` and, with `--profile`, asks Apple whether the profile works.
-- SSH: the login keychain is locked in an SSH session and must be unlocked in
-  every session (`import` does it; before `notary` or `check` run
-  `security unlock-keychain ~/Library/Keychains/login.keychain-db`). A CI
-  runner started in the GUI session has a different keychain state; whether a
-  job there could use the identity is UNKNOWN until tried.
-  Measured 2026-11-19 by a probe run: a `release-macos-arm64` job, running in
-  the logged-in GUI session with the login keychain unlocked, signs without a
-  prompt (hardened runtime and timestamp) and queries the notary history.
-- Security consequence (accepted by the owner, KP-100): the CI runner on this
-  Mac runs under the same macOS account, so once the identity is in the login
-  keychain, any workflow on any pushed branch of any repository that can use
-  the runner can sign with it while the keychain is unlocked. The cheaper
-  mitigation is a separate keychain (`--keychain <path>` on `import`, `notary`
-  and `check`; the script never creates it: whether `security
-  create-keychain` adds it to the account's search list was not measured, so
-  check `security list-keychains -d user` afterwards), kept off the search
-  list and unlocked only when signing; codesign then needs
-  that keychain on the search path of the signing process (measured for PR #2907:
-  `codesign --keychain <file>` alone does not find the identity).
-- Measured only with a self-signed placeholder in temporary keychains. A real
-  Developer ID certificate, the real login keychain and a real notarytool
-  profile are UNKNOWN until the owner runs the commands above.
+`bootstrap-manifest.json` records `sourceCommit`, the fixed `stable` track and
+`installerSha256`. The digest must match the repository `install.sh` bytes that
+the launcher embeds. It is the only bootstrap metadata collected beside the
+DMG; there is no inventory of a bundled Python tree and no interpreter-launch
+manifest.
 
 ## Package by hand
 
-Owner decision 2026-12-09 brings candidate (ad-hoc) packaging back into CI via
-`.github/workflows/package-clients.yml` (replacing the 2026-11-20 ban on CI
-packaging; the former `shell-macos-candidate.yml` and `shell-macos-signed.yml`
-stay deleted). Since S4a, formal Developer ID signing and notarization also use
-that workflow's dedicated, approval-gated `desktop-macos-signed` job. S5 adds
-`release-desktop.yml` for verified attachment of the resulting signed bundle to
-the formal version Release.
+The only formal packaging/signing entry is `.github/workflows/package-clients.yml`:
+its `workflow_dispatch`-only `signing=formal`, `platforms=macos` path selects the
+dedicated `desktop-macos-signed` job on `[macos-signing]`, guarded by protected
+`dev` and the owner-approved `release-signing` environment.
+`.github/workflows/release-desktop.yml` attaches the verified signed DMG,
+`manifest-macos-arm64.json`, `clients-manifest.json` and `SHA256SUMS` to a formal
+version Release. It verifies the successful formal run and requires its unexpired
+run-attempt bundle artifact to equal all four prerelease objects byte-for-byte,
+so a later same-commit run cannot substitute bytes for the earlier run.
+`clients_run_id` resumes an existing run without another notary submission while
+that artifact remains retained. The release workflow does not package, sign,
+unlock a keychain or hold signing credentials.
 
-The commands below remain a manual diagnostic and recovery path for an operator
-who already owns the signing environment. They are not the formal publication
-path: `release-desktop.yml` accepts only the verified prerelease output of its
-exact successful `package-clients.yml` run, not a local DMG. A manual signed
-build must not be uploaded to `v<VERSION>` as a substitute for that evidence.
-The formal CI path still requires its own real runner and owner-approved
-acceptance run before it can be called measured.
+The commands below are local diagnostic and recovery paths, not the formal
+publication path. A manual signed build must not be uploaded as a substitute for
+the verified formal-run evidence. `scripts/build/package-macos-shell.sh` is the
+single local packaging entry point; these instructions do not replace formal
+CI's keychain boundaries or approvals.
 
-Prerequisites (both forms):
+Prerequisites are macOS 13 or newer on arm64, Xcode Command Line Tools, uv
+0.11.7, Rust/Cargo 1.93.1, Node 24 with npm, Git and a GIL-enabled Python 3.12
+selected through uv. The bundle declares `bundle.macOS.minimumSystemVersion`
+`13.0`, matching the `macosx_13_0_arm64` wheel-platform floor retained in
+`runtime-lock.json`; that compatibility entry does not put a wheel into the
+thin app. The build tools are host-provided and none is embedded in the app.
+The script also needs `codesign` and `hdiutil`. Network access is needed for
+host-side Rust tooling when `cargo install` cannot reuse the pinned tauri-cli.
+Legal staging itself is offline.
 
-- The tools listed in "Build locally on a Mac" (macOS 13+ on arm64, Xcode
-  command line tools, uv 0.11.7, Rust 1.93.1, Node 24, network access), a
-  logged-in GUI session for the two launch smokes, and no other
-  `mobe-desktop` running.
-- A clean checkout of the chosen commit (`--source-sha` refuses anything
-  else, untracked files included) and an empty or new `--out` directory.
-- **The operator chooses the commit.** It must be on the mainline (`dev`, or
-  `main` for a release). The script does not check this (it never contacts
-  the remote); the first line of each command below does, and stops when
-  the commit is not on `origin/dev`. For a release replace that line with
-  `git fetch origin && git merge-base --is-ancestor <source-sha> origin/main || exit 1`.
-  Run each block as a script (`bash -e`, or paste it into one): in an
-  interactive shell `exit 1` closes the shell.
-- The public source remote: set `MOBE_BUILD_SOURCE_REMOTE` to the value
-  of `PUBLIC_SOURCE_REMOTE` in `src/mobe/gui/install/resources.py`
-  (the only value the build hook accepts; the script never sets it). Without
-  it the wheel records the checkout's internal origin (a signed run's
-  BUILD-INFO.txt then says `distributable: no`). Check a built wheel with
-  `uv run --no-project --python 3.12 python scripts/ci/wheel_source_remote.py dist/shell-macos-work/wheel/<wheel>`.
-- tauri-cli: nothing to install by hand. The `tauri_cli` stage runs
-  `cargo install tauri-cli --version 2.12.2 --locked` into a fresh temporary
-  directory removed at exit; `--tauri-cli-dir <dir>` keeps the install in
-  `<dir>` and reuses it on the next run when its version is exactly the pin.
+Node 24 comes from `PATH`, or from `NODE24_BIN_CANDIDATES` (by default the
+keg-only Homebrew `node@24` directory). The script does not download Node or
+accept another major. `--tauri-cli-dir` may reuse exactly tauri-cli 2.12.2;
+without it the pinned tool is installed into a fresh temporary directory that
+is removed at exit.
+
+For either manual form, use a clean mainline checkout, pass the full source SHA
+and provide an empty or new `--out`. The operator chooses the commit: it must
+be on `origin/dev`, or on `origin/main` for a release. The script never contacts
+the remote to prove ancestry, so each command checks it explicitly. For a
+release, replace the first line with
+`git fetch origin && git merge-base --is-ancestor <source-sha> origin/main || exit 1`.
+Run each block as a script (`bash -e`, or paste it into one); in an interactive
+shell `exit 1` closes the shell. Set `MOBE_BUILD_SOURCE_REMOTE` to the public
+repository remote accepted by the build hook; the packaging script deliberately
+does not set it. Both smokes need a logged-in window server and no other
+`mobe-desktop` running.
 
 Ad hoc (an internal candidate; no Developer ID, no notarization):
 
@@ -562,69 +116,361 @@ MOBE_BUILD_SOURCE_REMOTE=https://github.com/Hyprial/mobe.git \
   --source-sha <source-sha> --out "$PWD/dist/shell-macos-adhoc"
 ```
 
-Developer ID (signed, notarized, stapled), additionally needs the identity and
-the notary profile in the unlocked login keychain ("Installing the signing
-identity"); `<sha1>` comes from `security find-identity -v -p codesigning`,
-or use `--discover-identity` instead of `--identity <sha1>` when exactly one
-Developer ID Application identity is installed:
+Without `--developer-id`, this produces an ad-hoc candidate only. It reads no
+signing secret, does not notarize and does not publish. A quarantined ad-hoc
+DMG can be refused by Gatekeeper; this is not a signed-release substitute.
+
+Developer ID (signed, notarized and stapled) manual recovery additionally needs
+one valid Developer ID Application identity and its notary profile in an
+operator-provided unlocked keychain. This is not the formal CI signing account
+or dedicated-keychain path. Use `--identity <sha1>` from
+`security find-identity -v -p codesigning`, or `--discover-identity` when
+exactly one such identity is installed:
 
 ```sh
 git fetch origin && git merge-base --is-ancestor <source-sha> origin/dev || exit 1
 git checkout --detach <source-sha>
 MOBE_BUILD_SOURCE_REMOTE=https://github.com/Hyprial/mobe.git \
   bash scripts/build/package-macos-shell.sh --developer-id \
-  --identity <sha1> --notary-profile <profile> \
+  --discover-identity --notary-profile <profile> \
   --source-sha <source-sha> --out "$PWD/dist/shell-macos-signed"
 ```
 
-Each run spends two notary submissions (app zip, then dmg). Each waits up to
-`sign_bundle.py`'s default 30 minutes (`--notary-timeout-minutes` lengthens
-it); one wait of 62 minutes has been observed, most take 2 to 4. A failed or
-timed-out run names the submission ids already spent in `NOT-SIGNED.txt`
-and `sign-bundle.json`: do not resubmit; check them later with
-`xcrun notarytool info <id> --keychain-profile <profile>`.
+Formal mode refuses `--skip-smoke`, has no ad-hoc fallback and collects only
+artifacts whose hashes match final verification. Each complete run spends two
+notary submissions, for the app and DMG. Each waits up to `sign_bundle.py`'s
+default 30 minutes; `--notary-timeout-minutes` can lengthen that wait, and one
+wait of 62 minutes has been observed. These commands deliberately use the
+default. A failed or timed-out run records spent submission IDs in
+`NOT-SIGNED.txt` and `sign-bundle.json`; query those IDs rather than blindly
+resubmitting.
 
-Where the outputs land:
+Useful options:
 
-- `--out`: the dmg (`mobe_<version>_aarch64.dmg` ad hoc,
-  `mobe_<version>_aarch64-signed.dmg` signed), `runtime-manifest.json`,
-  `SHA256SUMS`, `BUILD-INFO.txt` and the evidence JSON; on failure
-  `NOT-BUILT.txt` (and `NOT-SIGNED.txt` for a signed run) instead of the dmg.
-  A signed run writes `NOT-SIGNED.txt` when it starts and removes it last,
-  only when every stage passed:
-  only an `--out` without `NOT-SIGNED.txt` or `NOT-BUILT.txt` counts.
-- Ad hoc app: `clients/native/src-tauri/target/release/bundle/macos/mobe.app`.
-- Signed work: `dist/shell-macos-work/signed` (the verified dmg, and the
-  stapled app under `app/mobe.app`) and `dist/shell-macos-work/final/app`
-  (the app copied out of the dmg that the smokes launched). These are working
-  copies, never the result: both directories hold `UNFINISHED.txt` from the
-  moment they exist (`dist/shell-macos-work/signed/UNFINISHED.txt` and
-  `dist/shell-macos-work/final/UNFINISHED.txt`) and only a passing collect
-  removes them, so a notarized dmg or app left there by a run that never
-  reached collect is marked as such. Collect also re-checks that `HEAD` is still `<source-sha>`
-  and the tree still clean; a change during the run collects nothing.
+| Option | Meaning |
+| --- | --- |
+| `--out <dir>` | Output directory. The default is `dist/shell-macos`; another directory must be absent or empty. |
+| `--source-sha <40-hex>` | Require a clean tree, including no untracked files, at exactly this commit. |
+| `--skip-smoke` | Report both smokes as `SKIPPED`, never as passed; rejected for formal signing. |
+| `--build-only` | Build and verify the app and stage an unsigned handoff without signing or smokes. |
+| `--tauri-cli-dir <dir>` | Reuse an exactly pinned tauri-cli installation. |
 
-Verify a signed result (the script already did all of this in
-`verify_signed`; these repeat it by hand):
+Exit status is 0 only when every required stage passed, 1 for a failed build or
+verification stage and 2 for refused usage/input. A dirty local build without
+`--source-sha` is marked dirty in `BUILD-INFO.txt` and is not a release result.
 
-```sh
-shasum -a 256 -c SHA256SUMS                     # in the --out directory
-spctl --assess --type open --context context:primary-signature -vv \
-  dist/shell-macos-signed/mobe_<version>_aarch64-signed.dmg
-spctl --assess --type execute -vv dist/shell-macos-work/signed/app/mobe.app
-xcrun stapler validate dist/shell-macos-signed/mobe_<version>_aarch64-signed.dmg
-xcrun stapler validate dist/shell-macos-work/signed/app/mobe.app
-uv run --no-project --python 3.12 python packaging/clients/sign_bundle.py \
-  --verify-only --identity <sha1> --out dist/shell-macos-work/signed \
-  --evidence "$(mktemp -d)/reverify.json" --root-parent "$(mktemp -d /tmp/hsv.XXXXXX)"
+### Stages and outputs
+
+The ordinary candidate stages are:
+
+```text
+source host node toolchain tauri_cli stage verify_staged build_app
+verify_bundle smoke_sigterm smoke_kill9 collect
 ```
 
-`spctl` must print `accepted` and `source=Notarized Developer ID`;
-`--verify-only` (`--discover-identity` works in place of `--identity <sha1>`)
-ends with a PASS verdict line.
+There is no wheel-build or runtime-staging stage. `stage` checks the real root
+`install.sh`, writes the stable bootstrap manifest and copies the nonempty,
+symlink-free `packaging/legal/dmg/` tree byte-for-byte to
+`clients/native/src-tauri/licenses/`. `verify_staged` repeats the digest/source
+and legal-tree checks. `build_app` compiles the installer bytes into the native
+executable. `verify_bundle` checks the ad-hoc signature, scans nested archives,
+repeats bootstrap validation, requires no bundled runtime directory and compares
+`Contents/Resources/licenses/` byte-for-byte with the legal input.
 
-Distribution: BUILD-INFO.txt says `distributable: internal verification
-only` even with the public remote. Until the repository has moved to GitHub,
-packages are for internal verification only; afterwards an externally
-distributed package must be built from a commit that already exists on
-GitHub (KP-100). The build never contacts GitHub to check this.
+A successful output directory contains:
+
+- `mobe_<shell-version>_aarch64.dmg` (or `mobe_<shell-version>_aarch64-signed.dmg`
+  for formal output);
+- `bootstrap-manifest.json`, `SHA256SUMS` and `BUILD-INFO.txt`;
+- the unchanged evidence names `verify-staged.json`, `verify-bundle.json`,
+  `smoke-sigterm.json` and `smoke-kill9.json`, plus signing evidence when used;
+- normalized `manifest.json` after `client_packaging_manifest.py emit-macos`.
+
+The staged formal flow additionally uses `stage-manifest.txt` and
+`signed-handoff.txt`. Failed builds write `NOT-BUILT.txt`; unfinished or failed
+signed runs write `NOT-SIGNED.txt`. An interrupted signed work/final copy is
+marked `UNFINISHED.txt`. None of those markers can be treated as a passing
+artifact: only an `--out` without `NOT-SIGNED.txt` or `NOT-BUILT.txt` counts.
+
+To emit the normalized release manifest:
+
+```sh
+uv run --no-project --python 3.12 python \
+  scripts/build/client_packaging_manifest.py emit-macos --mode candidate <out-dir>
+```
+
+Use `--mode formal` only for a complete signed result. The normalized signing
+record remains `mode`, `method`, `teamId`, `notarized`, `stapled`,
+`notaryProfile`, `notarySubmissions`, `notarySubmissionIds` and `distributable`; `artifacts` contains
+only the DMG.
+
+## Launch, install and initialization contract
+
+`MOBE_SHELL_LAUNCHER` remains the highest-priority development/test override
+(OD-11). It bypasses bootstrap and does not rewrite the receipt. Otherwise the
+launcher uses these states and transitions:
+
+1. **Adopt an existing installation.** Parse
+   `${XDG_CONFIG_HOME:-~/.config}/mobe/install.json`. A valid schema-1 wheel
+   receipt with an executable installed interpreter is used unchanged, even if
+   its version differs from the DMG.
+2. **Fresh install.** Only with no receipt, no bootstrap record and no
+   detectable existing tool environment, record `installing` and run the
+   embedded script as `/bin/sh -s` with stable track. Re-read and validate the
+   resulting receipt before recording `installed`.
+3. **Resume an app-owned incomplete install.** An `installing` record permits a
+   bounded retry after process or network failure. uv, a managed Python,
+   caches or partial tool files may already exist; failure UI must not claim
+   that nothing changed.
+4. **Initialize or retry initialization.** Installation and initialization are
+   separate resumable states. Run the installed interpreter with
+   `init --service --json`. Ready requires process exit 0 **and** a JSON response
+   whose `service.ok` is exactly `true`. Exit 0 with `service.ok=false`, malformed
+   JSON, nonzero exit and timeout all retry init without reinstalling.
+5. **Normal launch.** A valid `ready` record launches without rerunning install
+   or init. Reopening a valid ready install does not reinstall it.
+6. **Fail closed for repair.** An invalid/unreadable receipt, unreceipted
+   existing tool environment, missing interpreter or conflicting bootstrap
+   state produces a repair error. The app does not force-install over unknown
+   state and never deletes a mobe home to repair itself.
+
+Shell bookkeeping is
+`${XDG_CONFIG_HOME:-~/.config}/mobe/shell-bootstrap.json`; it is private,
+atomically replaced and is not a second install receipt or business-state
+store. Install and init have separate hard time bounds. The UI exposes fixed
+stage/error codes, not arbitrary installer output. `bootstrap.log` records
+bounded sanitized stage failures and `launcher.log` receives GUI stderr; both
+live under the app log directory with mode 0600 on Unix.
+
+### Interpreter resolution
+
+For a new receipt, `install.tool_dir` is the absolute uv **root** containing
+`mobe/`. The launch prefix is exactly:
+
+```text
+<tool_dir>/mobe/bin/python -I -m mobe.cli
+```
+
+The GUI arguments remain:
+
+```text
+gui --no-open --json --port 0 --stdin-stop
+```
+
+For an older valid receipt without `tool_dir`, compatibility lookup is limited
+to this order:
+
+1. explicit absolute `UV_TOOL_DIR`;
+2. `${XDG_DATA_HOME}/uv/tools`;
+3. `~/.local/share/uv/tools`.
+
+There is no fallback to `python`, `python3`, `python3.12`, a `mobe` found on
+`PATH`, or a bundled interpreter. Normal uv interpreter symlinks are allowed.
+The installer writes `tool_dir` only after wheel/version verification and an
+interpreter check; daemon script-kind auto-upgrade preserves it when rewriting
+the receipt.
+
+The app passes the selected home to install, init and GUI. With no explicit
+`MOBE_HOME`, that home is the CLI default `<user-home>/.mobe`, and an inherited
+`HARNESS_STATE_DIR` is removed. With explicit `MOBE_HOME`, the explicit isolation
+is retained rather than replaced by the default home.
+
+### First-run network and upgrades
+
+First installation needs more than the mobe wheel host. It needs the stable
+download channel and wheel manifest, uv bootstrap when uv is absent, a managed
+CPython and transitive dependencies resolved from PyPI. The wheel is SHA-256
+verified before `uv tool install`; a checksum, manifest or version mismatch is
+a repair/security failure, never a reason to use an unverified wheel.
+
+The native shell does not read macOS system-proxy settings and does not inject
+proxy or uv timeout/certificate/concurrency settings. Network configuration is
+environment-specific and must not be hardcoded into the package or these
+instructions. A valid existing installation does not enter first-install just
+because the network is unavailable.
+
+The daemon's existing script-kind auto-upgrade replaces the uv tool environment
+and therefore upgrades the mobe GUI and daemon used by later app launches. It
+does not replace the signed native executable; replacing that executable is a
+DMG operation. A newer or older DMG does not itself replace or downgrade the
+installed mobe. Behavior of an already-open GUI during an auto-upgrade remains
+unmeasured and must not be described as seamless.
+
+## Launch smokes
+
+The packaging script runs the same smoke entry point twice:
+
+```sh
+uv run --no-project --python 3.12 python packaging/clients/smoke_bundle.py \
+  --app "$PWD/clients/native/src-tauri/target/release/bundle/macos/mobe.app" \
+  --root-parent "$(mktemp -d /private/tmp/hsm.XXXXXX)" \
+  --stop sigterm --second-start \
+  --evidence "$PWD/smoke-sigterm.json"
+
+uv run --no-project --python 3.12 python packaging/clients/smoke_bundle.py \
+  --app "$PWD/clients/native/src-tauri/target/release/bundle/macos/mobe.app" \
+  --root-parent "$(mktemp -d /private/tmp/hsm.XXXXXX)" \
+  --stop kill9 --app-home \
+  --evidence "$PWD/smoke-kill9.json"
+```
+
+Use a short, physical root parent for the macOS socket limit. The app itself
+must also be at a physical path with no symlink ancestors. On macOS `/tmp` is a
+symlink to `/private/tmp`: a measured local Tauri launch through `/tmp/...`
+failed in `StartingBinary` before the launcher child started, while the same
+app through `/private/tmp/...` launched. Do not enable Tauri's dangerous
+symlink-relaunch feature to hide a test-path error.
+
+The smoke starts the app binary directly with isolated HOME/XDG/uv/tool state,
+never through LaunchServices. `--app-home` leaves `MOBE_HOME` unset to exercise
+the shared `<isolated-HOME>/.mobe` default; otherwise the smoke uses its
+explicit isolated home. It checks launch handoff consumption, exactly one GUI
+child and one home daemon, second-start/single-instance behavior, SIGTERM or
+SIGKILL cleanup, daemon survival/reattachment where applicable and absence of
+a bundled runtime. It stops the isolated home's daemon through the selected
+installed interpreter and confirms process exit.
+
+Fake-application tests cover preseeded-ready, legacy-receipt, init-retry and
+fresh-install-failure states without public tools. A real smoke with genuinely
+fresh isolated state exercises the real first-install path and therefore has
+the same download/Python/PyPI requirements; it is not an offline installation
+test. `--skip-smoke`, a missing window server or an unrun real DMG is not a GUI
+acceptance pass.
+
+## Developer ID signing and the three-stage formal flow
+
+The default remains ad hoc. A local single-invocation formal run requires a
+clean `--source-sha`, one valid Developer ID Application identity and an
+existing notarytool credential profile in an unlocked keychain:
+
+With `MOBE_BUILD_SOURCE_REMOTE` set as documented above:
+
+```sh
+bash scripts/build/package-macos-shell.sh --developer-id \
+  --discover-identity --notary-profile <profile> \
+  --source-sha <source-sha> --out "$PWD/dist/shell-macos-signed"
+```
+
+`--identity <40-hex>` can replace discovery. Formal mode refuses
+`--skip-smoke`, has no ad-hoc fallback and collects only artifacts whose hashes
+match final verification. App and DMG are signed, notarized and stapled; the
+bootstrap manifest is checked against the same source `install.sh` throughout.
+The evidence names remain `sign-preflight.json`, `sign-bundle.json` and
+`verify-signed.json`. Two notary submissions are spent per complete run; a
+failed/timed-out run records submission IDs so the operator can query them
+rather than blindly resubmit.
+
+The established formal CI interface keeps the signing keychain locked for all
+building, verification, smokes and app launches:
+
+```sh
+# 1. Keychain locked: unsigned staged app and bootstrap metadata.
+bash scripts/build/package-macos-shell.sh \
+  --build-only --source-sha <source-sha> --out <staged-dir>
+
+# 2. Keychain unlocked only for preflight/sign; no pre-notarization app launch.
+bash scripts/build/package-macos-shell.sh \
+  --developer-id --from-staged <staged-dir> --skip-prenotarize-launch \
+  --discover-identity --notary-profile <profile> \
+  --source-sha <source-sha> --out <signed-handoff-dir>
+
+# 3. Lock the keychain again, then verify, smoke and collect.
+bash scripts/build/package-macos-shell.sh \
+  --smoke-signed <signed-handoff-dir> \
+  --source-sha <source-sha> --out <final-out-dir>
+```
+
+Stage 2 creates an explicitly unverified handoff, not a release. Stage 3 runs
+`verify_signed --extract-to`, applies a browser-download-style quarantine to
+the app copied out of the final DMG, runs both smokes on that copy and collects
+only matching hashes. Directly executing the binary still does not exercise
+Finder first-launch dialogs or app translocation.
+
+Formal CI is restricted to the `workflow_dispatch`-only `signing=formal`,
+`platforms=macos` path in `.github/workflows/package-clients.yml`, its dedicated
+signing job/runner, protected `dev`, the `release-signing` environment approval,
+Developer ID/notary profile and Team ID checks. The signing account and its
+dedicated keychain are separate from pull-request CI. Only stage 2 unlocks and
+adds that keychain to the user search list; an `if: always()` step locks it and
+restores the original list. Building, verification, smokes and app launches all
+run with it locked. Repository policy tests prevent accidental expansion of
+that surface; they are not a credential security boundary or a substitute for
+the external runner and approval controls. KP-100 retains the open
+keychain/runner and release limitations.
+
+The formal manifest records the Developer ID method, expected Team ID, accepted
+app and DMG notary submissions, staple status and `distributable: yes`, with the
+bootstrap digest checked against the same source installer throughout. The
+combined prerelease contains exactly the signed DMG,
+`manifest-macos-arm64.json`, `clients-manifest.json` and `SHA256SUMS`; raw
+signing evidence remains in Actions artifacts rather than becoming Release
+assets. The formal release binding and resume behavior are documented under
+"Package by hand".
+
+The workflow and orchestration are implemented, but no real signing-runner run,
+owner approval, Apple notarization or formal attachment is thereby claimed as
+tested. `BUILD-INFO.txt` says internal verification only until an operator
+confirms the recorded source commit exists on the public remote; the build does
+not contact GitHub to prove it.
+
+Signing identity bootstrap is an owner operation, not a workflow step. The owner
+provisions the Developer ID Application identity and notarytool profile into the
+dedicated keychain of the dedicated signing account, installs the host build
+prerequisites and keeps a graphical login session available for the two signed
+launch smokes. No packaging or release workflow invokes the import/setup
+scripts or reads that keychain's credentials. The repository helpers
+`./scripts/build/import-app-dev-id.sh` and
+`scripts/build/setup-macos-signing-identity.sh` document lower-level manual
+operations, not an alternative CI identity path. Private keys, keychain
+passwords and notary credentials never enter the repository. Real thin-shell
+signing/notarization acceptance is still BLOCKED as stated above.
+
+## App data and selective cleanup
+
+| Location | Owner/meaning | Follows redirected `HOME`? |
+| --- | --- | --- |
+| `/Applications/mobe.app` or the copied test app | Native shell only | — |
+| `~/.mobe` | Shared app/CLI home, identity, messages and daemon state | yes |
+| `~/Library/Application Support/com.hyprial.mobe` | Daemon socket on macOS | yes |
+| `${XDG_CONFIG_HOME:-~/.config}/mobe/install.json` | Shared script-install receipt and tool locator | yes |
+| `${XDG_CONFIG_HOME:-~/.config}/mobe/shell-bootstrap.json` and its lock | App-owned resumable bootstrap bookkeeping | yes |
+| uv tool directory and console entry point, normally `~/.local/share/uv/tools/mobe` and `~/.local/bin/mobe` | Shared installed mobe used by both app and CLI | yes, when their uv/HOME inputs are redirected |
+| `~/Library/Logs/com.hyprial.mobe/launcher.log`, `bootstrap.log` | Shell logs, 0600 on Unix | yes |
+| `~/Library/WebKit/com.hyprial.mobe`, `~/Library/Caches/com.hyprial.mobe`, `~/Library/HTTPStorages/com.hyprial.mobe.binarycookies` | WKWebView data (KP-096) | **no**: these use the real account's `~/Library` |
+
+### Removing only the app
+
+Quit mobe and remove the app copy. Do **not** stop the shared production daemon
+or service, delete `~/.mobe`, remove the shared uv tool environment/console
+script, or delete the shared install receipt as a side effect of removing the
+app. Those belong to the CLI installation too. Native-shell replacement or
+removal is not mobe uninstallation.
+
+### Cleaning an isolated test run
+
+Cleanup is selective and evidence-based:
+
+1. Stop only app processes started by this test, using owned process handles or
+   exact verified identities; never use a broad process-name kill.
+2. Stop only the isolated home's own daemon. Select the test receipt's absolute
+   interpreter, set `MOBE_HOME` to the isolated home, run `daemon stop --json`
+   and confirm the recorded test daemon exited. Do not signal a pid merely
+   because a stale record names it.
+3. If init created a per-user service for the test, verify its label, unit/plist
+   path, program/interpreter and home against the isolated installation before
+   unloading/removing exactly that unit. Never remove a default-home or other
+   pre-existing service as app cleanup.
+4. Remove only test-created isolated home/state/config/log/uv entries after
+   checking their exact paths and ownership. A shared or pre-existing CLI tool
+   environment and production user state are not disposable test fixtures.
+5. WKWebView ignores redirected `HOME`. Enumerate the three real-account
+   `~/Library` entries above by exact name and creation/birth time; delete one
+   only when the before/after record proves this test created it. Do not remove
+   a whole WebKit/cache directory or an entry that predated the test.
+6. Remove the test app copy and isolated root only after their process/service
+   checks pass. Record anything left behind as BLOCKED rather than claiming
+   cleanup passed.
+
+The packaging script lists possible WebKit/log entries but does not delete
+them. `smoke_bundle.py` cleans its own isolated root and processes; it does not
+have authority to infer ownership of unrelated account state.

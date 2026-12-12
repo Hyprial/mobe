@@ -37,7 +37,6 @@ module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
 module.APPLE_ROOT_SHA256 = hashlib.sha256(b"fake apple root certificate").hexdigest()
-module.runtime_check = lambda runtime, root_parent: (0, "PASS", {})
 module.NOTARY_POLL_SECONDS = 0.2
 raise SystemExit(module.main(sys.argv[2:]))
 '''
@@ -67,10 +66,15 @@ def _killed(bench: Bench, marker: str) -> tuple[subprocess.Popen[str], str]:
         while time.monotonic() < deadline and submitted[0] not in (bench.evidence.read_text(encoding="utf-8") if bench.evidence.exists() else ""):
             time.sleep(0.05)
         os.killpg(process.pid, signal.SIGKILL)
-        output, _ = process.communicate(timeout=60)
     finally:
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGKILL)
+        try:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+        finally:
+            output, _ = process.communicate(timeout=60)
     return process, output
 
 
@@ -95,17 +99,22 @@ def test_a_sigkill_of_the_process_group_during_the_wait_leaves_the_submission_id
     try:
         _wait_for(bench.state / "hang-started")
         os.killpg(process.pid, signal.SIGKILL)
-        output, _ = process.communicate(timeout=60)
     finally:
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGKILL)
+        try:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+        finally:
+            output, _ = process.communicate(timeout=60)
     assert process.returncode == -signal.SIGKILL
     submitted = [line.split()[0] for line in (bench.state / "submitted.txt").read_text(encoding="utf-8").splitlines()]
     evidence = bench.evidence_json()
     assert evidence["verdict"] == "INCOMPLETE"
     assert [record["id"] for record in evidence["notary"]] == submitted and len(submitted) == 1
     assert evidence["notary"][0]["status"] == "submitted"
-    assert [entry["step"] for entry in evidence["steps"] if entry["status"] == "PASS"][-1] == "runtime-launch"
+    assert [entry["step"] for entry in evidence["steps"] if entry["status"] == "PASS"][-1] == "verify-signatures"
     assert f"notary app: submitted id={submitted[0]}" in output
     assert not list(bench.evidence.parent.glob("*.partial"))
 

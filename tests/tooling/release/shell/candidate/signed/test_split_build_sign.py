@@ -3,7 +3,7 @@
 Decision record (t1rd / owner 2026-12-10, S4b):
 - Verifies with hermetic fake tools (never real Apple signing tools) that:
   1) `--build-only` (keychain locked) runs build and bundle verification stages
-     only, stages mobe.app, wheel, metadata, and SHA-256 stage-manifest.txt,
+     only, stages mobe.app, bootstrap metadata, and SHA-256 stage-manifest.txt,
      and never invokes sign_bundle.py or smoke_bundle.py.
   2) `--developer-id --from-staged <staged>` (keychain unlocked) runs ONLY
      sign_preflight, sign, and unverified handoff collection — invoking zero
@@ -40,7 +40,6 @@ BUILD_ONLY_STAGES = [
     "node",
     "toolchain",
     "tauri_cli",
-    "wheel",
     "stage",
     "verify_staged",
     "build_app",
@@ -111,7 +110,9 @@ def test_three_stage_split_separates_build_signing_and_post_lock_verify_and_smok
     build_log = fake_log(repo)
     assert not any("sign_bundle.py" in line for line in build_log), build_log
     assert not any("smoke_bundle.py" in line for line in build_log), build_log
-    assert (staged / "mobe.app" / "Contents" / "Resources" / "runtime" / "runtime-manifest.json").is_file()
+    assert (staged / "bootstrap-manifest.json").is_file()
+    assert (staged / "mobe.app" / "Contents" / "Resources" / "licenses" / "mobe-native.txt").is_file()
+    assert not (staged / "mobe.app" / "Contents" / "Resources" / "runtime").exists()
     assert (staged / "stage-manifest.txt").is_file()
 
     (repo.parent / "fake.log").write_text("", encoding="utf-8")
@@ -173,7 +174,7 @@ def test_three_stage_split_separates_build_signing_and_post_lock_verify_and_smok
         "BUILD-INFO.txt",
         SIGNED_DMG,
         "SHA256SUMS",
-        "runtime-manifest.json",
+        "bootstrap-manifest.json",
         "sign-bundle.json",
         "sign-preflight.json",
         "smoke-kill9.json",
@@ -215,7 +216,7 @@ def test_post_lock_verify_or_smoke_failure_fails_closed_and_collects_no_dmg(tmp_
         assert not any("smoke_bundle.py" in line for line in fake_log(repo))
     assert not (final_out / SIGNED_DMG).exists()
     assert not (final_out / "SHA256SUMS").exists()
-    assert not (final_out / "runtime-manifest.json").exists()
+    assert not (final_out / "bootstrap-manifest.json").exists()
     assert not (repo / "dist" / "shell-macos-work" / "signed").exists()
     assert not (repo / "dist" / "shell-macos-work" / "final").exists()
     not_signed = (final_out / "NOT-SIGNED.txt").read_text(encoding="utf-8")
@@ -282,9 +283,8 @@ def test_failed_build_only_leaves_no_manifest_and_sign_only_refuses_it(tmp_path:
         "missing_manifest",
         "wrong_source_sha",
         "missing_app",
-        "tamper_runtime_manifest",
-        "missing_wheel",
-        "tamper_wheel",
+        "tamper_bootstrap_manifest",
+        "missing_bootstrap_manifest",
         "missing_verify_bundle",
     ],
 )
@@ -310,16 +310,10 @@ def test_sign_only_fails_closed_on_missing_or_tampered_staged_artifacts(tmp_path
         (staged / "stage-manifest.txt").write_text(manifest.replace(head, "0" * 40), encoding="utf-8")
     elif tamper == "missing_app":
         shutil.rmtree(staged / "mobe.app")
-    elif tamper == "tamper_runtime_manifest":
-        (staged / "mobe.app" / "Contents" / "Resources" / "runtime" / "runtime-manifest.json").write_text(
-            '{"tampered": true}\n', encoding="utf-8"
-        )
-    elif tamper == "missing_wheel":
-        for whl in staged.glob("*.whl"):
-            whl.unlink()
-    elif tamper == "tamper_wheel":
-        for whl in staged.glob("*.whl"):
-            whl.write_bytes(b"corrupted-wheel")
+    elif tamper == "tamper_bootstrap_manifest":
+        (staged / "bootstrap-manifest.json").write_text('{"tampered": true}\n', encoding="utf-8")
+    elif tamper == "missing_bootstrap_manifest":
+        (staged / "bootstrap-manifest.json").unlink()
     elif tamper == "missing_verify_bundle":
         (staged / "verify-bundle.json").unlink()
 

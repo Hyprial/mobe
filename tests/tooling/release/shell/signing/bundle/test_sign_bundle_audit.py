@@ -8,10 +8,10 @@ of its failure, so deleting that check turns the case red instead of letting
 a later check (or nothing) catch it. Covered: an inner item of another team,
 another leaf certificate, a foreign root or chain, no Developer ID authority,
 no hardened runtime, the app changed after its staple (a sealed resource:
-verify; a runtime file's mode: the manifest), a dmg that does not verify, an
-Accepted notary reply with a failing exit, an accepted spctl verdict with a
-failing exit, nothing signed under the runtime, and the app inside the
-mounted final dmg (verify, ticket, manifest, Gatekeeper, detach).
+verify), a dmg that does not verify, an Accepted notary reply with a failing
+exit, an accepted spctl verdict with a failing exit, a thin app with no inner
+Mach-O, and the app inside the mounted final dmg (verify, ticket, Gatekeeper,
+detach).
 """
 
 from __future__ import annotations
@@ -79,10 +79,6 @@ def test_an_app_changed_after_its_staple_fails_the_final_verify(bench: Bench) ->
     _fails_at(bench, "gatekeeper", "codesign --verify failed", FAKE_TAMPER="app-content")
 
 
-def test_a_runtime_file_whose_mode_changed_after_the_staple_fails_the_final_manifest_check(bench: Bench) -> None:
-    _fails_at(bench, "gatekeeper", "runtime manifest of the stapled app", FAKE_TAMPER="app-mode")
-
-
 def test_a_dmg_that_does_not_verify_fails_before_its_submission(bench: Bench) -> None:
     _fails_at(bench, "sign-dmg", "codesign --verify failed", FAKE_FAIL="codesign-verify@dmg")
     assert _submissions(bench) == 1
@@ -97,10 +93,10 @@ def test_an_accepted_gatekeeper_verdict_with_a_failing_exit_fails(bench: Bench) 
     _fails_at(bench, "gatekeeper", "exit 1", FAKE_SPCTL_EXIT="1")
 
 
-def test_nothing_signed_under_the_runtime_fails_before_the_app_signature(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_thin_app_with_no_inner_macho_can_be_signed(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sign_bundle, "signing_order", lambda app: [])
-    _fails_at(bench, "manifest", "nothing under the runtime was signed")
-    assert bench.signs() == [] and len(bench.probes()) == 1
+    assert sign_bundle.main(bench.argv()) == 0, bench.evidence_json()
+    assert any(argv[-1].endswith("mobe.app") for argv in bench.signs())
 
 
 def test_the_app_inside_the_final_dmg_is_mounted_read_only_and_checked(bench: Bench) -> None:
@@ -118,7 +114,7 @@ def test_the_app_inside_the_final_dmg_is_mounted_read_only_and_checked(bench: Be
     assert bench.evidence_json()["dmgApp"]["gatekeeper"] == ["mobe.app: accepted", "source=Notarized Developer ID"]
 
 
-@pytest.mark.parametrize(("tamper", "needle"), [("FAKE_TAMPER=image-content", "codesign --verify failed"), ("FAKE_TAMPER=image-mode", "runtime manifest of the app in the dmg"), ("FAKE_FAIL=stapler-validate@mnt", "xcrun stapler failed"), ("FAKE_FAIL=spctl@mnt", "Gatekeeper (execute)")])
+@pytest.mark.parametrize(("tamper", "needle"), [("FAKE_TAMPER=image-content", "codesign --verify failed"), ("FAKE_FAIL=stapler-validate@mnt", "xcrun stapler failed"), ("FAKE_FAIL=spctl@mnt", "Gatekeeper (execute)")])
 def test_a_bad_app_inside_the_final_dmg_fails_and_the_image_is_detached(bench: Bench, tamper: str, needle: str) -> None:
     key, value = tamper.split("=")
     _fails_at(bench, "verify-dmg-app", needle, **{key: value})

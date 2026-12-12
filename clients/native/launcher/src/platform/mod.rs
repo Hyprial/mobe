@@ -18,11 +18,21 @@
 //!   POSIX, `CREATE_BREAKAWAY_FROM_JOB` on Windows; the daemon `mobe gui`
 //!   ensures) are out of reach on both, by design.
 //! - No platform refuses to run: there is no "unsupported" branch.
+//! - The separate macOS `termination.rs` blocks process-directed SIGTERM/SIGINT
+//!   before desktop thread creation and exposes synchronous `sigwait`; it does
+//!   not alter the child process primitives or other platform families.
 
 use std::fs::File;
 
+#[cfg(target_os = "macos")]
+mod termination;
+#[cfg(target_os = "macos")]
+pub use termination::TerminationSignals;
+
 #[cfg(unix)]
 mod unix;
+#[cfg(all(test, unix))]
+pub(crate) use unix::fail_next_wait_for_test;
 #[cfg(unix)]
 pub use unix::{spawn_child, Process};
 
@@ -35,4 +45,5 @@ pub struct Spawned {
     pub process: Process,
     pub stdin: File,
     pub stdout: File,
+    pub stderr: Option<File>,
 }

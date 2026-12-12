@@ -21,8 +21,9 @@ import hashlib
 from pathlib import Path
 
 from tests.tooling.release.shell.candidate.script_support import call, executable, node_dir, tools
+from tests.tooling.release.shell.support import ROOT
 
-BUILD_PATH = ("source", "host", "node", "toolchain", "tauri_cli", "wheel", "stage", "verify_staged", "build_app")
+BUILD_PATH = ("source", "host", "node", "toolchain", "tauri_cli", "stage", "verify_staged", "build_app")
 
 
 def _node_bin(workspace: Path) -> str:
@@ -86,7 +87,7 @@ def test_the_toolchain_check_rejects_node_26_first_on_path(tmp_path: Path) -> No
     keg = node_dir(tmp_path / "keg", "v24.22.3")
     result = _toolchain(tmp_path, [on_path, keg, tools(tmp_path)])
     assert result.returncode == 1
-    assert "the wheel's GUI build needs Node 24, found v26.13.1" in result.stdout
+    assert "native packaging Node 24, found v26.13.1" in result.stdout
 
 
 def test_the_toolchain_check_rejects_an_npm_that_runs_under_another_node(tmp_path: Path) -> None:
@@ -132,6 +133,19 @@ def _names(directory: Path) -> list[str]:
     return sorted(item.name for item in directory.iterdir())
 
 
+def _bootstrap(workspace: Path) -> None:
+    workspace.mkdir(parents=True, exist_ok=True)
+    installer = (ROOT / "install.sh").read_bytes()
+    (workspace / "install.sh").write_bytes(installer)
+    work = workspace / "dist" / "shell-macos-work"
+    work.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(installer).hexdigest()
+    (work / "bootstrap-manifest.json").write_text(
+        f'{{\n  "sourceCommit": "unknown",\n  "track": "stable",\n  "installerSha256": "{digest}"\n}}\n',
+        encoding="utf-8",
+    )
+
+
 def test_nothing_built_leaves_a_note_naming_the_failed_stage_and_no_checksums(tmp_path: Path) -> None:
     workspace = tmp_path / "work"
     result = _collect(tmp_path, workspace, "node")
@@ -147,24 +161,23 @@ def test_evidence_json_only_is_kept_next_to_the_note(tmp_path: Path) -> None:
     workspace = tmp_path / "work"
     (workspace / "candidate").mkdir(parents=True)
     (workspace / "candidate" / "verify-staged.json").write_text('{"ok": true}\n', encoding="utf-8")
-    result = _collect(tmp_path, workspace, "build_app")
+    _bootstrap(workspace)
+    result = _collect(tmp_path, workspace, "stage")
     assert result.returncode == 0, result.stdout + result.stderr
     candidate = workspace / "candidate"
     assert _names(candidate) == ["BUILD-INFO.txt", "NOT-BUILT.txt", "verify-staged.json"]
-    assert "build_app (failure)" in (candidate / "NOT-BUILT.txt").read_text(encoding="utf-8")
+    assert "stage (failure)" in (candidate / "NOT-BUILT.txt").read_text(encoding="utf-8")
 
 
-def test_a_staged_manifest_without_a_dmg_is_summed_alone(tmp_path: Path) -> None:
+def test_a_staged_bootstrap_manifest_without_a_dmg_is_summed_alone(tmp_path: Path) -> None:
     workspace = tmp_path / "work"
-    runtime = workspace / "clients" / "native" / "src-tauri" / "runtime"
-    runtime.mkdir(parents=True)
-    (runtime / "runtime-manifest.json").write_text('{"files": []}\n', encoding="utf-8")
+    _bootstrap(workspace)
     result = _collect(tmp_path, workspace, "build_app")
     assert result.returncode == 0, result.stdout + result.stderr
     candidate = workspace / "candidate"
-    assert _names(candidate) == ["BUILD-INFO.txt", "NOT-BUILT.txt", "SHA256SUMS", "runtime-manifest.json"]
+    assert _names(candidate) == ["BUILD-INFO.txt", "NOT-BUILT.txt", "SHA256SUMS", "bootstrap-manifest.json"]
     sums = (candidate / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
-    assert sums == [f"{_sha256(candidate / 'runtime-manifest.json')}  runtime-manifest.json"]
+    assert sums == [f"{_sha256(candidate / 'bootstrap-manifest.json')}  bootstrap-manifest.json"]
 
 
 def test_a_full_build_collects_the_dmg_the_manifest_and_their_checksums(tmp_path: Path) -> None:
@@ -172,9 +185,7 @@ def test_a_full_build_collects_the_dmg_the_manifest_and_their_checksums(tmp_path
     dmg_dir = workspace / "clients" / "native" / "src-tauri" / "target" / "release" / "bundle" / "dmg"
     dmg_dir.mkdir(parents=True)
     (dmg_dir / "mobe_0.0.0_aarch64.dmg").write_bytes(b"dmg bytes")
-    runtime = workspace / "clients" / "native" / "src-tauri" / "runtime"
-    runtime.mkdir(parents=True)
-    (runtime / "runtime-manifest.json").write_text('{"files": []}\n', encoding="utf-8")
+    _bootstrap(workspace)
     (workspace / "candidate").mkdir()
     for name in ("verify-staged.json", "verify-bundle.json", "smoke-sigterm.json", "smoke-kill9.json"):
         (workspace / "candidate" / name).write_text("{}\n", encoding="utf-8")
@@ -186,7 +197,7 @@ def test_a_full_build_collects_the_dmg_the_manifest_and_their_checksums(tmp_path
             "BUILD-INFO.txt",
             "mobe_0.0.0_aarch64.dmg",
             "SHA256SUMS",
-            "runtime-manifest.json",
+            "bootstrap-manifest.json",
             "smoke-kill9.json",
             "smoke-sigterm.json",
             "verify-bundle.json",
@@ -196,7 +207,7 @@ def test_a_full_build_collects_the_dmg_the_manifest_and_their_checksums(tmp_path
     sums = (candidate / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
     assert sums == [
         f"{_sha256(candidate / 'mobe_0.0.0_aarch64.dmg')}  mobe_0.0.0_aarch64.dmg",
-        f"{_sha256(candidate / 'runtime-manifest.json')}  runtime-manifest.json",
+        f"{_sha256(candidate / 'bootstrap-manifest.json')}  bootstrap-manifest.json",
     ]
 
 

@@ -20,9 +20,9 @@
 #   finished output directory, the final artifact: `codesign --verify --deep --strict` and
 #   the audit of the app and of every inner item, the leaf certificate, the
 #   dmg's signature, `stapler validate` of app and dmg, both Gatekeeper
-#   assessments, SHA256SUMS, the copied manifest equal to the app's and the
-#   Team ID in BUILD-INFO.txt, then the launch check of the signed runtime.
-#   Neither mode changes --out; both write evidence. The evidence of
+#   assessments, exact SHA256SUMS, validated bootstrap metadata and the Team ID
+#   in BUILD-INFO.txt. Neither mode launches the app; explicit smoke stages own
+#   launch checks. Neither mode changes --out; both write evidence. The evidence of
 #   `--verify-only` records the SHA-256 of the dmg, the manifest and
 #   SHA256SUMS it verified, so the packaging script can require that what it
 #   collects is exactly that.
@@ -45,9 +45,9 @@
 #   real signature (probe_signature), so a keychain that locked during the
 #   long build fails within the 120 s bound.
 # - The functions take the running sign_bundle Run and the sign_bundle module
-#   itself, so the helpers (audit, gatekeeper, the launch check) stay in one
-#   place and a test that replaces one of them there is seen here too. Moved
-#   out of sign_bundle.py to keep that file under the 1000-line limit.
+#   itself, so the signature and Gatekeeper helpers stay in one place and a
+#   test that replaces one of them there is seen here too. Moved out of
+#   sign_bundle.py to keep that file under the 1000-line limit.
 # - S4b (2026-12-10): when `--verify-only` is called without `--identity` or
 #   `--discover-identity`, `verify_output` skips `preflight_signer()` so it
 #   never queries the signing keychain after `lock-keychain` has restored the
@@ -155,7 +155,6 @@ def verify_output(run: Any, sb: Any) -> None:
     if len(dmgs) != 1 or len(apps) != 1:
         raise sb.Refused(f"{run.out} is not a signed output directory (dmgs {len(dmgs)}, apps {len(apps)})")
     dmg, app = dmgs[0], apps[0]
-    runtime = app / sb.RUNTIME
     tools = run.tools
 
     def signatures() -> None:
@@ -185,32 +184,21 @@ def verify_output(run: Any, sb: Any) -> None:
 
     def contents() -> None:
         manifest = run.out / sb.MANIFEST_NAME
+        try:
+            sb.read_bootstrap_manifest(manifest)
+        except ValueError as error:
+            raise sb.SignError(str(error)) from error
         expected = "".join(f"{sb._sha256(path)}  {path.name}\n" for path in (dmg, manifest))
         if (run.out / "SHA256SUMS").read_text(encoding="utf-8") != expected:
-            raise sb.SignError("SHA256SUMS does not match the dmg and the manifest")
-        if manifest.read_bytes() != (runtime / sb.MANIFEST_NAME).read_bytes():
-            raise sb.SignError("runtime-manifest.json is not the signed app's manifest")
-        problems, _ = sb.verify_runtime.check_manifest(runtime)
-        if problems:
-            raise sb.SignError(f"runtime manifest of the signed app does not verify: {problems[:5]}")
+            raise sb.SignError("SHA256SUMS does not match the dmg and the bootstrap manifest")
         if f"team id: {run.team}\n" not in (run.out / "BUILD-INFO.txt").read_text(encoding="utf-8"):
             raise sb.SignError("BUILD-INFO.txt does not name the Team ID of the signature")
         run.evidence["verifiedSha256"] = {name: sb._sha256(run.out / name) for name in (dmg.name, sb.MANIFEST_NAME, "SHA256SUMS")}
-
-    def launch() -> None:
-        parent = Path(tempfile.mkdtemp(prefix="hsb", dir=run.args.root_parent))
-        try:
-            code, line, _ = sb.runtime_check(runtime, parent)
-        finally:
-            shutil.rmtree(parent, ignore_errors=True)
-        if code != 0:
-            raise sb.SignError(f"launch check of the signed runtime failed: {line}")
 
     run.step("verify-signatures", signatures)
     run.step("stapler-validate", stapled)
     run.step("gatekeeper", assess)
     run.step("checksums", contents)
-    run.step("runtime-launch", launch)
     if run.args.extract_to is not None:
         run.evidence["finalCopy"] = run.step("final-copy", lambda: extract(run, sb, dmg, run.args.extract_to.absolute()))
     run.evidence["verified"] = {"output": str(run.out), "dmg": dmg.name, "teamId": run.team}

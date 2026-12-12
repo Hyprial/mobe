@@ -114,6 +114,7 @@ def _install_channel_wheel(
             wheel_asset_name=wheel.name,
             wheel_sha256=wheel.sha256,
             installed_version=wheel.version,
+            tool_dir=str(Path(sys.prefix).parent),
         )
     except OSError as error:
         raise services.CliError(

@@ -14,7 +14,11 @@
 //!   The status page stays on "starting" while waiting.
 //! - The returned launch URL is redacted in `Debug`/`Display`; only
 //!   `LaunchUrl::as_str` exposes it, for the webview.
+//! - macOS bootstrap uses the same child backend through a shared registration
+//!   slot. Spawn and registration are atomic against stop; the runner-owned
+//!   generation clears its registration only after the existing stop/reap path.
 
+mod bootstrap;
 mod child;
 mod command;
 mod handoff;
@@ -23,10 +27,17 @@ mod origin;
 mod platform;
 mod record;
 
+pub use bootstrap::{
+    bootstrap_decision, init_service_ready, prepare_gui, BootstrapConfig, BootstrapDecision,
+    BootstrapError, BootstrapFacts, BootstrapRepair, BootstrapState, ChildProcessRunner,
+    ExistingInstall, ProcessError, ProcessOutput, ProcessRequest, ProcessRunner,
+};
 pub use child::{
     spawn, ChildProcess, ChildStatus, LauncherError, SessionEnd, StopBudget, CLI_ARGS,
 };
-pub use command::{resolve_command, LaunchCommand, NoRuntime, RUNTIME_INTERPRETER, RUNTIME_PREFIX};
+pub use command::{
+    resolve_bundled_command, resolve_command, LaunchCommand, ResolveError, INSTALLED_PREFIX,
+};
 pub use handoff::{read_handoff, HandoffError, LaunchUrl};
 pub use home::{
     app_environment, apply_environment, ensure_app_home, AppHomeError, EnvChange, NoHome,
@@ -35,12 +46,136 @@ pub use home::{
 pub use origin::{
     allowed_main_frame, external_target, is_status_page, same_origin, status_page_url,
 };
+#[cfg(target_os = "macos")]
+pub use platform::TerminationSignals;
 pub use record::{parse_line, FailureRecord, LaunchLine, RecordError, StartupRecord};
 
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use url::Url;
 
 pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(200);
+
+#[derive(Default)]
+struct BootstrapChildState {
+    registration: Option<RegisteredBootstrapChild>,
+    stopping: bool,
+    next_id: u64,
+}
+
+struct RegisteredBootstrapChild {
+    id: u64,
+    process: ChildProcess,
+}
+
+#[derive(Default)]
+struct BootstrapChildInner {
+    state: Mutex<BootstrapChildState>,
+}
+
+#[derive(Clone, Default)]
+pub struct BootstrapChildSlot {
+    inner: Arc<BootstrapChildInner>,
+}
+
+pub(crate) struct BootstrapChildRegistration {
+    slot: BootstrapChildSlot,
+    id: u64,
+}
+
+impl BootstrapChildSlot {
+    pub fn is_registered(&self) -> bool {
+        lock(&self.inner.state).registration.is_some()
+    }
+
+    pub fn stop(&self) {
+        let _ = self.stop_with(StopBudget::PLANNED);
+    }
+
+    pub fn stop_with(&self, budget: StopBudget) -> Result<(), LauncherError> {
+        let process = {
+            let mut state = lock(&self.inner.state);
+            state.stopping = true;
+            state
+                .registration
+                .as_ref()
+                .map(|registered| registered.process.clone())
+        };
+        match process {
+            Some(process) => process.stop_with(budget).map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn spawn_captured(
+        &self,
+        command: &LaunchCommand,
+        args: &[std::ffi::OsString],
+    ) -> Result<
+        (
+            ChildProcess,
+            child::CaptureEvents,
+            BootstrapChildRegistration,
+        ),
+        LauncherError,
+    > {
+        let mut state = lock(&self.inner.state);
+        if state.stopping || state.registration.is_some() {
+            return Err(LauncherError::Io);
+        }
+        let (process, events) = child::spawn_captured(command, args)?;
+        let id = state.next_id;
+        state.next_id = state.next_id.wrapping_add(1);
+        state.registration = Some(RegisteredBootstrapChild {
+            id,
+            process: process.clone(),
+        });
+        drop(state);
+        Ok((
+            process,
+            events,
+            BootstrapChildRegistration {
+                slot: self.clone(),
+                id,
+            },
+        ))
+    }
+}
+
+impl Drop for BootstrapChildRegistration {
+    fn drop(&mut self) {
+        let mut state = lock(&self.slot.inner.state);
+        if state
+            .registration
+            .as_ref()
+            .is_some_and(|registered| registered.id == self.id)
+        {
+            state.registration = None;
+        }
+    }
+}
+
+pub struct SupervisedChildProcessRunner {
+    slot: BootstrapChildSlot,
+}
+
+impl SupervisedChildProcessRunner {
+    pub fn new(slot: BootstrapChildSlot) -> Self {
+        Self { slot }
+    }
+}
+
+impl ProcessRunner for SupervisedChildProcessRunner {
+    fn run(&self, request: &ProcessRequest) -> Result<ProcessOutput, ProcessError> {
+        ChildProcessRunner.run_supervised(request, &self.slot)
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 #[derive(Debug)]
 pub struct Session {

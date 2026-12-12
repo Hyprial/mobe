@@ -21,8 +21,7 @@ from pathlib import Path
 import pytest
 
 from tests.support.process_table import Ledger, alive, wait_until
-from tests.tooling.release.shell.daemon import fakes
-from tests.tooling.release.shell.support import load
+from tests.tooling.release.shell.support import ROOT
 
 WAIT = 60.0
 
@@ -47,13 +46,34 @@ def _up(parent: Path) -> bool:
     return pid is not None and alive(pid) and (root / "u" / ".fake-instance").exists() and not (root / "s" / "gui" / "daemon" / "launch.url").exists()
 
 
+def _command(tmp_path: Path, parent: Path, mode: str, evidence: Path, hold: int) -> tuple[list[str], dict[str, str]]:
+    runner = tmp_path / f"run-{mode}-thin-smoke.py"
+    runner.write_text(
+        "from pathlib import Path\n"
+        "import pytest\n"
+        "from tests.tooling.release.shell.daemon.test_smoke_daemon import _prepare_thin\n"
+        "from tests.tooling.release.shell.support import load\n"
+        "patch = pytest.MonkeyPatch()\n"
+        f"fixture = _prepare_thin(patch, Path({str(tmp_path)!r}), {mode!r}, app_home=False)\n"
+        "raise SystemExit(load('smoke_bundle').main([\n"
+        "    '--app', str(fixture.app),\n"
+        f"    '--root-parent', {str(parent)!r},\n"
+        "    '--stop', 'sigterm',\n"
+        f"    '--hold', {str(hold)!r},\n"
+        f"    '--evidence', {str(evidence)!r},\n"
+        "]))\n",
+        encoding="utf-8",
+    )
+    pythonpath = os.pathsep.join((str(ROOT), str(ROOT / "src"), os.environ.get("PYTHONPATH", "")))
+    return [sys.executable, str(runner)], {**os.environ, "PYTHONPATH": pythonpath}
+
+
 @pytest.mark.parametrize(("sent", "name", "status"), [(signal.SIGINT, "SIGINT", 130), (signal.SIGTERM, "SIGTERM", 143), (signal.SIGHUP, "SIGHUP", 129)])
 def test_an_interrupted_smoke_stops_the_app_and_the_daemon_despite_a_second_signal(tmp_path: Path, parent: Path, sent: int, name: str, status: int) -> None:
-    app = fakes.app(tmp_path, "stubborn")
     evidence_file = tmp_path / "evidence.json"
-    command = [sys.executable, str(Path(load("smoke_bundle").__file__)), "--app", str(app), "--root-parent", str(parent), "--stop", "sigterm", "--hold", "300", "--evidence", str(evidence_file)]
+    command, env = _command(tmp_path, parent, "stubborn", evidence_file, 300)
     ledger = Ledger()
-    smoke = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    smoke = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         assert ledger.record(smoke.pid)
         assert wait_until(lambda: _up(parent), WAIT), "the fake app and its daemon did not come up"
@@ -84,11 +104,10 @@ def test_an_interrupted_smoke_stops_the_app_and_the_daemon_despite_a_second_sign
 
 @pytest.mark.parametrize("ignored", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
 def test_a_signal_the_caller_ignores_stays_ignored_and_the_run_completes(tmp_path: Path, parent: Path, ignored: int) -> None:
-    app = fakes.app(tmp_path, "daemon")
     evidence_file = tmp_path / "evidence.json"
-    command = [sys.executable, str(Path(load("smoke_bundle").__file__)), "--app", str(app), "--root-parent", str(parent), "--stop", "sigterm", "--hold", "3", "--evidence", str(evidence_file)]
+    command, env = _command(tmp_path, parent, "daemon", evidence_file, 3)
     ledger = Ledger()
-    smoke = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, preexec_fn=lambda: signal.signal(ignored, signal.SIG_IGN))
+    smoke = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, preexec_fn=lambda: signal.signal(ignored, signal.SIG_IGN))
     try:
         assert ledger.record(smoke.pid)
         assert wait_until(lambda: _up(parent), WAIT), "the fake app and its daemon did not come up"

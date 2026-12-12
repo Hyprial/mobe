@@ -86,8 +86,8 @@
 | KP-093 | 没有受支持的办法隔离由管理器启动的 daemon 的环境（只影响测试与验收，原装单元无法带隔离变量） | 待修（登记；launchd 验收 F3；负责人 per-home service line） |
 | KP-094 | serving 启动恢复进行设备登记期间，`onboarding.status` 的 `nextActions` 暂列 `device.ensure`，而 serving 拒绝该方法 | 不修（Z-3；瞬态，需要新增状态字段即契约变更；owner：daemon onboarding 维护者）；Z-5 起 daemon 驱动的首次登录在设备登记失败时也会停在这个状态（#2958） |
 | KP-095 | 原生壳每次启动换端口，GUI 的 `localStorage`（Squire 身份存储）不跨启动保留 | 不修（OD-4 默认 `--port 0`，待 owner 确认） |
-| KP-096 | 原生壳的 WKWebView 数据不随 `HOME` 重定向，测试与冒烟在真实账号 `~/Library` 下留下 `com.hyprial.mobe` 目录 | 不修（记录位置与卸载清理；冒烟只列出不删除） |
-| KP-100 | 仓库里的 workflow 条件不是 secret 的安全边界：有写权限的人推一个带新 workflow 的分支，就能在 `release-macos-arm64` 上读取任何仓库 secret，或使用 runner 账号能用的签名身份 | 接受（2026-11-20 打包离开 CI；2026-12-09 起五端打包回 CI，S4a 将 macOS 正式签名限定在 `package-clients.yml::desktop-macos-signed`，控制点为专用 runner 账户 `mobe-release-ci`、`release-signing` environment 审批与受保护 `dev` 分支，仓库测试只防误开启） |
+| KP-096 | 原生壳的 WKWebView 数据不随 `HOME` 重定向，测试与冒烟在真实账号 `~/Library` 下留下 `com.hyprial.mobe` 条目；共享默认 home 后更不能把生产状态当测试清理对象 | 不修（记录位置与选择性清理；冒烟只列出不删除；真实薄壳非服务路径与选择性清理已测，服务/GUI ready 待专用测试账户） |
+| KP-100 | 仓库里的 workflow 条件不是 secret 的安全边界：有写权限的人推一个带新 workflow 的分支，就能在签名 runner 上读取 secret 或使用 runner 账号可用的签名身份；薄壳正式签名/公证 E2E 另仍未执行 | 接受既有 runner/environment 控制（2026-12-09 S4a）；2026-12-11 薄壳迁移保留三段接口与证据名，真实 Developer ID/notarization E2E 为 t2bn Gap 4 BLOCKED，法律输入 PR #627 仍是依赖 |
 | KP-101 | daemon 在同一进程内每经历一次登出，就多留一个 `shutdown-stall.log` 的打开句柄（每次 1 个文件描述符，线程数不增长） | 待修（登记；影响小，长期运行且频繁登出时累积；负责人 daemon-first 线） |
 | KP-102 | GUI 打开时 daemon 被停掉：各情形下子进程与 GUI 的行为 | 子进程一侧已修复（Z-6c，PR #2946，已合入 dev）：第 1 条（CLI `mobe logout` 使子进程退出）与第 2 条的 `CATALOG_STALE` 建议不再出现，子进程不因 daemon 消失而退出，请求答 `DAEMON_UNAVAILABLE`，daemon 回来后原地恢复；CLI `logout` 改走一次 `auth.logout`（L1，2026-11-21，分支 `refactor/logout-via-auth-logout`，待合入）；页面在 `DAEMON_UNAVAILABLE` 时显示什么、macOS 与原生壳 UNKNOWN |
 | KP-103 | GUI 聊天页对 `recordAvailable: false`（daemon 读不到会话记录，只按本机队列作答）没有任何界面提示 | 不修（第一片接受，PR #2936 评审 2026-11-18）；需要时按现有状态约定补一个不惊扰的提示 |
@@ -237,6 +237,7 @@
 | KP-299 | onboarding GUI 测试先绑端口 0 再关、把端口号交给 GUI 子进程，其间端口可被占，偶发 `GUI_PORT_IN_USE` | 已修复（只改测试：GUI 自己用 `--port 0`，端口从启动记录或会话 plan 读回；注入占用时基线 3 failed，修复后 4 passed） |
 | KP-430 | 残留门与 `rename.py` 的豁免规则不同步，allowlist 无法用工具重新生成 | 已登记（2026-12-11；Gap 3 手工纯缩减 7 个条目，工具保护规则待与门同步） |
 | KP-431 | E2E-004 运维文档把实测 Linux ARM64 runner 写成 macOS；E2E-011 registry 的真实环境标记易被误读为 CI 前缀也需要生产环境 | 文档已更正（2026-12-12，Gap 2）；E2E-011 保留整场景标记，CI 只跑 loopback/pty 前缀，不含真人扫码 |
+| KP-432 | macOS 薄壳被 SIGKILL 时，正在运行的独立 bootstrap 进程组会继续成为 orphan；SIGTERM/SIGINT 已走受管退出并整组回收 | 已知限制（2026-12-12 真机实测；SIGKILL 不可捕获，macOS 无 pdeathsig 保证，不硬绕；只能按已核实的测试进程身份清理） |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -274,7 +275,7 @@
 | KP-422 | E2E-004 A16 的 outbound daemon 身份与 UID 收件地址不匹配，且失败证据曾复制整棵状态目录 | 已修复（#538/#540；凭据运行 `48320979491` 的 E2E-004 PASS 16/16） |
 | KP-402 | `HarnessRuntimeActor.close_runtime` 在 `_close_lifecycle_in_actor` 超时（`terminalized=False`）时仍无条件关闭 `_persistence`，导致后续未提交回执被拒（`HARNESS_PERSISTENCE_OVERLOADED: Harness persistence admission is closed`）、回执卡在未完成且重试 `close_runtime` 持续返回 `False` | 已修复（结算仍待定时不关 `_persistence`，直接返回 `False` 供重试接续；actor 已拒收时照旧拆除） |
 | KP-403 | 无 saga journal 的孤儿未完成删除回执，在 daemon 重启时被 `_expire_previous_generation_lifecycle_state` 经 `rollback_harness_lifecycle` 回滚，已删除的 harness 行重新写回 `desired_state.harnesses` | 暂不修（2026-12-09，发版后与 U0c 设计对齐；设计意图 UNKNOWN） |
-| KP-423 | Windows 上原生壳依赖 Tauri `app.path().home_dir()` 解析用户目录，内部调用 Win32 `SHGetKnownFolderPath(FOLDERID_Profile)` 并忽略 `USERPROFILE`/`HOME`，导致未显式设置 `MOBE_HOME` 时（含 `--app-home` 冒烟）落入真实用户目录 `<真实 profile>\.mobe` | 暂不修 / 待定（2026-12-09，Windows 冒烟已改用显式隔离 `MOBE_HOME` 并在 `smoke_windows_bundle.py` 对 `--app-home` 返回 `BLOCKED preflight`） |
+| KP-423 | Windows 上原生壳 `home_dir()` 忽略 `USERPROFILE`/`HOME`，未显式设置 `MOBE_HOME` 时与 CLI 共享真实用户目录 `<真实 profile>\.mobe`，使隔离测试可能写入生产 home | 暂不修 / 待定（显式 `MOBE_HOME` 隔离仍是硬性规避；共享默认 home 不改变该风险，Windows 共享首次安装不在 macOS 本片验收范围） |
 | KP-406 | `test_serving_encryption_key.py` 的跨进程持锁用例偶发超出 5.0 秒时间预算 | 观察（已出现 3 次，同 SHA 重跑通过；不放宽阈值，0.5.6 发布后由测试维护者评估等待预算） |
 | KP-401 | `test_close_settles_failed_removal_on_actor_not_calling_thread` 偶发红在 `:744` `read_harness` 仍为 `version=14`：0.2 s `close_runtime` 期限到时存储已写盘，actor 回合 2 尚未更新投影 | 已修复（只改测试；回合 1 提交前超时窗口由 KP-402 修复） |
 | KP-404 | `test_sync_pull_birth_is_one_created_version_with_content` 偶发红在 `:90` `assert imported > 0`（实测 `0 > 0`）：owner 后台拉取先拉走 member 出生记录（探针实测 requester-ahead 与直接后台调度，读码另有 maintain/rerun） | 已修复（只改测试，发版前） |
@@ -1262,11 +1263,12 @@
 
 ## KP-096 原生壳的 WKWebView 数据不随 `HOME` 重定向
 
-- 现象：即使覆盖 `HOME`（以及 `MOBE_HOME`），WKWebView 仍把数据写到真实账号的 `~/Library/WebKit/com.hyprial.mobe`、`~/Library/Caches/com.hyprial.mobe`、`~/Library/HTTPStorages/com.hyprial.mobe.binarycookies`；而壳自己的 `launcher.log` 随 `HOME` 写到 `<HOME>/Library/Logs/com.hyprial.mobe`。#2840 与 PR 6c 的隔离运行实测。
-- 影响：在开发机或共享 runner 上跑冒烟，会在该账号下留下（或改写）这些条目；与 mobe home 无关，不涉及凭据。冒烟与验证器自己的隔离 home 另有一个 daemon：daemon-first 之后 `mobe gui` 在任何状态下都会确保该 home 的 daemon 且关闭 GUI 不停它（owner 模型，不是缺陷），所以验证器与冒烟把本次运行 home 的那一个 daemon（home 自己的 `daemon.json`/`bootstrap.json` 记录的 pid，且占用隔离根）视为预期，用 `mobe daemon stop` 停止并确认退出；停不下来时 `kill_carriers` 只是后备，且记为优雅停止失败（2026-11-18，Mac 实测 verify_staged 6/6 次因此失败后的修复；真实 Mac 复测 UNKNOWN）。
-- 规避：冒烟之后列出这些目录，只删除本次运行新建的条目；不要在有真实 mobe 安装的账号上删除整个目录。
-- 决定：不修。壳不配置 webview 数据目录；位置与卸载清理写在 `packaging/clients/README.md` 的 App data and uninstall 一节；打包脚本 `scripts/build/package-macos-shell.sh`（2026-11-20 起只手动运行，没有打包 workflow）只列出不删除。
-- 依据：#2840 合入评论第 3 项；PR 6c 证据。
+- 现象：即使覆盖 `HOME`（以及 `MOBE_HOME`），WKWebView 仍把数据写到真实账号的 `~/Library/WebKit/com.hyprial.mobe`、`~/Library/Caches/com.hyprial.mobe`、`~/Library/HTTPStorages/com.hyprial.mobe.binarycookies`；壳自己的 `launcher.log` 随 `HOME` 写到 `<HOME>/Library/Logs/com.hyprial.mobe`。共享安装后的薄壳按当前代码在同一目录写 `bootstrap.log`；#2840、PR 6c 与 2026-12-11 旧候选的隔离运行实测了 `HOME`/WKWebView 重定向边界，薄壳真实 DMG 尚未复测。
+- 影响：在开发机或共享 runner 上跑冒烟，会在该账号下留下（或改写）这些条目；它们与 mobe home 无关。2026-12-11 起 app 与 CLI 默认共享同一个 `~/.mobe`、脚本安装回执和 uv tool 环境，不能再沿用“app 有独立 home，卸载时连 home/daemon 一起删”的假设。显式非空 `MOBE_HOME` 仍是隔离入口；测试还必须隔离 XDG/uv/tool 路径，并只停止本次运行的进程和服务。
+- 规避：只删除有前后记录证明由本次测试新建的条目，删除前逐项核对精确名称和 birth time；不要删除整个 WebKit/cache 目录，也不要在 app 移除或测试清理时删除共享的生产 `~/.mobe`、安装回执、console script 或 uv tool 环境。daemon 只能用隔离 home 自己的记录与测试解释器核对后停止；测试创建的 launchd 项必须核对 label、plist、program 与 home 后单独移除。选择性步骤见 `packaging/clients/README.md` 的 App data and selective cleanup。
+- 本地 Tauri 验收路径：macOS 的 `/tmp` 是指向 `/private/tmp` 的 symlink。2026-12-11 实测，同一 app 经 `/tmp/...` 启动时，Tauri `StartingBinary` 在 launcher 子进程之前拒绝含 symlink 祖先的路径，未产生 GUI child、home 初始化或 launcher log；改经 `/private/tmp/...` 后同一 app 正常启动。这是测试路径陷阱，不通过开启 dangerous symlink-relaunch 特性掩盖。本地验收的 app 必须使用无 symlink 祖先的 physical path，同时 socket parent 仍需足够短。
+- 决定：不修。壳不配置 webview 数据目录；打包脚本只列出可能留下的条目，不删除。`smoke_bundle.py` 清理自己启动的进程与隔离根，不推断无关账号状态的所有权。2026-12-12 真实薄壳候选已完成非服务安装故障、missing-interpreter、外部 SIGTERM/SIGINT 与选择性清理；服务/GUI ready 因 launchd 必须属于真实账户而仍待专用测试账户（BLOCKED/UNMEASURED）。不能把 fake-app 测试当作真机验收通过。
+- 依据：#2840 合入评论第 3 项；PR 6c 证据；2026-12-11 共享安装 phase-1 的物理路径对照与选择性清理实测。历史 bundled-runtime 的验证记录不构成现行薄壳验收证据。
 - 负责人：原生打包线。
 
 ## KP-100 仓库里的 workflow 条件不是签名凭据的安全边界
@@ -1301,6 +1303,8 @@
   - 公证等待（2026-11-20，PR #2980 复评第 4 条）：上文每次 20 分钟的等待是按已删除签名 workflow 的 job 时间预算算的，手动运行没有这个预算；README 的命令不再传 `--notary-timeout-minutes`，用 `sign_bundle.py` 的默认 30 分钟（实测出现过 62 分钟的等待，需要时用该选项加长）。超时的运行在 `NOT-SIGNED.txt` 与 `sign-bundle.json` 里留下提交 id：不重新提交，稍后用 `notarytool info` 查看结果。
   - 钥匙串与 job token（owner 裁定 2026-11-20，GUI 线在 PR #2980 评论中转记）：签名身份与公证 profile 不必放入单独的钥匙串，维持现状，风险按本条已登记的条件接受（仓库公开之前仍须按上文处理）；“Mac job 只读 job token”的检查不扩展到 `macos-host`，`test_signing_only_by_switch.py` 文件头写明的缺口保留。
 - 状态变化（2026-12-09，owner 裁定与 S4a 接入）：五端打包与 macOS 正式签名回到 GitHub Actions，集中在一个 `workflow_dispatch`-only 的 workflow `.github/workflows/package-clients.yml`（旧 `shell-macos-candidate.yml`、`shell-macos-signed.yml` 保持删除）。候选打包（`signing=candidate`）跑在 GitHub 托管 runner 上，仅 ad-hoc / 本地临时 keystore、不引用任何 secret；macOS 正式签名与公证（`signing=formal`）仅在单作业 `desktop-macos-signed` 执行，使用独立签发账号 `mobe-release-ci` 的专用 runner（`runs-on: [macos-signing]`，不含 `self-hosted`）、独立 keychain `/Users/mobe-release-ci/signing.keychain-db`（仅在解锁步骤 `env` 中以 `MACOS_SIGNING_KEYCHAIN_PASSWORD` 解锁并加入用户搜索列表，作业 `if: always()` 退出时上锁并恢复原搜索列表）、公证 profile `mobe-notary` 与 Team ID `X477ZWLC8H` 核对，经 `scripts/build/package-macos-shell.sh --developer-id --discover-identity --notary-profile mobe-notary` 调用 `sign_bundle.py`。本条风险性质不变：**仓库里的 workflow 条件与策略测试（`test_signing_only_by_switch.py`、`gate_scope_policy.py`）只防误开启，不是安全边界**；真正的控制点仍在仓库之外——专用 runner 账户 `mobe-release-ci` 与普通 PR CI 隔离、GitHub `release-signing` environment 的 owner 手动审批、以及 `dev` 分支保护（仅受保护分支可用该 environment，且无 `pull_request*` 触发）。
+- 共享安装状态（2026-12-11）：macOS 包改为不含 PBS/Python runtime、wheel 或 uv 的薄原生壳，编译时内嵌仓库 `install.sh` 的精确字节；签名与收集证据由 `bootstrap-manifest.json`（`sourceCommit`、stable track、`installerSha256`）核对同一安装脚本，不再收集或重新生成 bundled-runtime 的文件清单或解释器启动证据。`--build-only` → `--developer-id --from-staged ... --skip-prenotarize-launch` → 锁定 keychain 后 `--smoke-signed` 的三段接口、`verify-staged.json`/`verify-bundle.json`/`sign-preflight.json`/`sign-bundle.json`/`verify-signed.json`/`smoke-sigterm.json`/`smoke-kill9.json` 证据名、Developer ID/notary/Team ID 与最终摘要核对均保留。app 与 CLI 共享脚本安装和默认 `~/.mobe`，daemon script-kind 自动升级替换共享 tool 环境而非签名原生可执行文件。
+- 当前阻塞（2026-12-11）：上述旧 bundled-runtime 的签名/公证实测不能外推为薄壳通过。薄壳真实 Developer ID 签名、公证、staple、最终 DMG 验证与 GUI 验收均为 **BLOCKED/UNMEASURED**，其中正式签名/公证 E2E 归 t2bn Gap 4；本线不读取真实身份、keychain 或凭据，也不调用 Apple notary 服务。离线法律资源由 PR #627 生成的 `packaging/legal/dmg/` 提供；该 PR 已合入 dev（merge `01ebf75014`），本线已 rebase 到该依赖之上。S4a 的 runner/environment 限制与上文公开发布条件继续有效。
 
 - 发布编排补充（2026-12-12，Gap 4）：`release-desktop.yml` 与 `scripts/ci/desktop_release.py` 不持有签名凭据、不调用签名入口、不选择签名 runner，也不创建或移动 tag；它们只以固定 stable/formal/macos 输入 dispatch 既有 `package-clients.yml`，并要求该 run/attempt 的未过期 bundle artifact 与预发布 Release 的四个对象逐字节相同，防止同提交的后续 run 覆盖预发布后造成串 run 附加。签名信任边界仍完全由上一条的专用 runner、独立 keychain、环境保护与 owner 审批承担，编排层的策略测试不替代这些外部控制。
 
@@ -3609,13 +3613,14 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据：`src/mobe/core/app/application/wiring/transport.py:294`、`src/mobe/core/app/application/startup.py:571-611`、`src/mobe/core/runtime/agent/desired_state/store.py:615-673,751-796` 代码路径及基线 `c68372e8ec` 探针实证。
 - 负责人：发版线（release-0555）。
 
-## KP-423 Windows 原生壳 `home_dir()` 忽略 `USERPROFILE`/`HOME`，`--app-home` 会写进真实用户目录
+## KP-423 Windows 原生壳 `home_dir()` 忽略 `USERPROFILE`/`HOME`，默认共享 home 会写进真实用户目录
 
-- 现象：在 Windows 上启动原生壳 `mobe-desktop.exe` 且未设置 `MOBE_HOME` 时，`clients/native/src-tauri/src/main.rs:95` 通过 `app.path().home_dir()` 解析默认 app home（`<user_home>/.mobe`）。Tauri 2（`tauri-2.12.3/src/path/desktop.rs:151-154`）在 Windows 上委托 `dirs::home_dir()` 调用 Win32 `SHGetKnownFolderPath(FOLDERID_Profile)`，完全忽略进程环境中的 `USERPROFILE` 与 `HOME`，始终返回真实操作系统用户目录（如 `C:\Users\runneradmin`）。因此隔离测试或冒烟脚本仅重定向 `USERPROFILE`/`HOME` 并启用 `--app-home` 时，`mobe-desktop.exe` 仍会把 home 创建在真实用户目录 `<真实 profile>\.mobe` 下并在此启动 daemon，而隔离目录下期望的 `<root>\u\.mobe\state\gui\daemon\launch.url` 永远不会出现。
-- 影响：所有依赖 `USERPROFILE`/`HOME` 重定向的 Windows 原生壳隔离测试与 `--app-home` 冒烟均无法隔离，会直接触碰真实 Windows 用户目录的 `.mobe`（违背测试隔离红线）；日常真实用户双击启动使用系统真实 `FOLDERID_Profile` 下 `.mobe` 本身不受此影响，但原生壳与 macOS/Linux 上“尊重 `HOME` 重定向”的行为不一致。
-- 规避：Windows 自动化测试、CI 冒烟与隔离运行必须显式设置隔离的 `MOBE_HOME`（以及需要时的 `HARNESS_STATE_DIR`），不传 `--app-home`。`scripts/build/package-windows-shell.ps1` 的 `Stage-SmokeKill` 已移除 `--app-home`，`packaging/clients/smoke_windows_bundle.py` 在 `win32` 上收到 `--app-home` 时直接返回 `BLOCKED preflight` 防止污染真实用户目录。
-- 决定：暂不修 / 待定（2026-12-09；不改产品代码，由原生壳线后续评估是否在 Windows 优先读取 `USERPROFILE` 或保留 `FOLDERID_Profile` 并另建隔离入口）。
-- 依据：`tauri-2.12.3/src/path/desktop.rs:151-154` 源码（Windows `home_dir()` 固定解析 `{FOLDERID_Profile}`）、`clients/native/src-tauri/src/main.rs:94-108` 调用路径，以及 GitHub Actions 联合试跑 run `48323493922` 的 `desktop-windows` `smoke_kill` 失败证据（artifact `16299306481` `smoke-kill.json`：`appHome: true`、`launch.url never appeared (app exit None)`、`fallbackKilled: [9528]`）。
+- 现象：在 Windows 上启动原生壳 `mobe-desktop.exe` 且未设置 `MOBE_HOME` 时，`clients/native/src-tauri/src/main.rs` 通过 `app.path().home_dir()` 解析默认 home（`<user_home>/.mobe`）。Tauri 2（`tauri-2.12.3/src/path/desktop.rs:151-154`）在 Windows 上委托 `dirs::home_dir()` 调用 Win32 `SHGetKnownFolderPath(FOLDERID_Profile)`，完全忽略进程环境中的 `USERPROFILE` 与 `HOME`，始终返回真实操作系统用户目录。隔离测试若只重定向 `USERPROFILE`/`HOME` 并启用 `--app-home`，仍会使用真实 profile 下的 `.mobe`，而不是隔离目录下期望的 home。
+- 共享安装后的含义（2026-12-11）：默认 `.mobe` 现在是 app 与 CLI 有意共享的 home，不再是可随 app 独立删除的 app-home；显式非空 `MOBE_HOME` 仍是隔离覆盖。因此该缺陷的影响不是“写到另一个无害的 app 目录”，而是可能读写真实 CLI/app 共有的身份、消息、daemon 与服务状态。共享的脚本安装回执和 uv tool 环境同样不能作为测试清理对象。macOS 的首次 `/bin/sh -s` 安装与本片验收不外推为 Windows 共享首次安装已完成；Windows 平台运行时/服务与真实标准用户验收仍按各自后续线处理。
+- 影响：所有依赖 `USERPROFILE`/`HOME` 重定向的 Windows 原生壳隔离测试与 `--app-home` 冒烟均无法隔离，可能直接触碰真实 Windows 用户的共享 `.mobe`，违背测试隔离红线。日常真实用户双击启动使用系统真实 `FOLDERID_Profile` 下 `.mobe` 是共享模型的预期，但这不能作为隔离手段。
+- 规避：Windows 自动化测试、CI 冒烟与隔离运行必须显式设置隔离的 `MOBE_HOME`（以及需要时的 `HARNESS_STATE_DIR`），不传 `--app-home`。`scripts/build/package-windows-shell.ps1` 的 `Stage-SmokeKill` 已移除 `--app-home`，`packaging/clients/smoke_windows_bundle.py` 在 `win32` 上收到 `--app-home` 时直接返回 `BLOCKED preflight` 防止污染真实用户目录。清理只针对精确核对过的测试 home/config/log/service；不得把真实共享 home 或 CLI tool 环境随 app 删除。
+- 决定：暂不修 / 待定（2026-12-09；2026-12-11 共享默认 home 后保留该决定）。后续评估 Windows 是否优先读取显式隔离输入；在那之前不能用共享 home 的设计变化替代显式 `MOBE_HOME` 规避，也不能把 GitHub 托管 runner 结果记成 Windows 真机标准用户通过。
+- 依据：`tauri-2.12.3/src/path/desktop.rs:151-154` 源码（Windows `home_dir()` 固定解析 `{FOLDERID_Profile}`）、`clients/native/src-tauri/src/main.rs` 与 `clients/native/launcher/src/home.rs` 的共享默认 home 调用路径，以及 GitHub Actions 联合试跑 run `48323493922` 的 `desktop-windows` `smoke_kill` 失败证据（artifact `16299306481` `smoke-kill.json`：`appHome: true`、`launch.url never appeared (app exit None)`、`fallbackKilled: [9528]`）。
 - 负责人：原生壳线。
 
 ## KP-424 默认启动下 `/docs` 返回 200 与应用外壳，AGENTS.md 写的是一律 404
@@ -3811,3 +3816,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：2026-12-12 随 Gap 2 更正 E2E-004 文档为 Linux ARM64、默认 `Linux`/`ARM64` 标签和 systemd 服务模型，不改变已经跑通的工作流行为。E2E-011 的 registry 标记不改：它描述完整场景仍需要真人完成的真实环境部分；`e2e-macos-isolated.yml` 只执行 loopback accounts stub 与 pty 驱动的自动化前缀，明确停在扫码前，不把排除部分记成 PASS。
 - 依据：E2E-004 的真实 runner 实测结论；`contract/e2e/11-lark-app-onboarding.md` 的真实环境与真人授权边界；Gap 2 工作流及 `docs/guides/e2e-macos-runner.md`。
 - 负责人：release 线登记；E2E runner 运维者按更正后的 runbook 执行。
+
+## KP-432 macOS 薄壳被 SIGKILL 时 bootstrap 进程组仍会残留
+
+- 现象：安装或 init 的 bootstrap 子进程有独立进程组。SIGTERM/SIGINT 现在由原生壳同步接收，进入与正常退出相同的受管停止流程，对组执行有计划的三阶段停止并等待回收；但 SIGKILL 不可捕获，原生壳无法运行这条路径。2026-12-12 对同一 ad-hoc 候选的真机对照中，未冻结的安装进程在 SIGTERM 和 SIGINT 后均为整组零残留；SIGKILL 后 `/bin/sh -s` 被 reparent，它和 `uv tool install` 在 45 秒观察期后仍存活。
+- 影响：强制杀死正在首装或 init 的壳不保证取消实际操作；遗留安装可能继续持有 bootstrap 锁并改变同一隔离 home 的安装状态。不能把 app 进程消失、窗口关闭或冻结子进程后的自动 SIGHUP 清理当作整组回收证据，也不能声称 SIGKILL 后可以安全 coexist/reopen。
+- 规避：正常退出或使用 SIGTERM/SIGINT，让壳完成受管停止。测试若必须注入 SIGKILL，要事先记录 app/bootstrap 的 pid、lstart、pgid 与命令，只清理已核实属于本次测试的身份；不得 broad kill，不得把可能复用 pgid 的未知成员当作测试进程。真机 SIGKILL 结果保留为已知限制，不增加伪 pdeathsig 或其他不可靠机制。
+- 决定：登记为已知限制（2026-12-12）。SIGKILL 本身无法由进程处理，macOS 没有可与 Linux pdeathsig 等同的父子退出保证；本片不承诺该时机的零残留。
+- 依据：旧基线最终候选的自然、未冻结外部信号验收及独立进程组记录；SIGTERM/SIGINT 的真实进程回归测试；同一候选 SIGKILL 的 survivor 记录与选择性清理结果。
+- 负责人：原生壳线。

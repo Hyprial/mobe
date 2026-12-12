@@ -7,6 +7,9 @@
 #   successful upgrade rewrites the whole receipt in that schema, atomically, so
 #   it always describes the active install.  `mobe config set updateTrack`
 #   rewrites only the track.
+# - Schema 1 optionally records the absolute uv tool root for native launchers.
+#   Legacy receipts omit it; when present, null, non-string, empty and relative
+#   values are invalid. Track rewrites preserve the complete original receipt.
 """The installer receipt: track and the wheel the active script install came from."""
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ class InstallReceipt:
     wheel_sha256: str
     installed_version: str
     record: dict[str, Any]
+    tool_dir: str | None = None
 
 
 def receipt_path(environ: Mapping[str, str] | None = None) -> Path:
@@ -69,6 +73,11 @@ def read_install_receipt(
         return None
     if fields["track"] not in TRACKS:
         return None
+    tool_dir = install.get("tool_dir")
+    if "tool_dir" in install and (
+        not isinstance(tool_dir, str) or not tool_dir or not Path(tool_dir).is_absolute()
+    ):
+        return None
     return InstallReceipt(
         path=path,
         track=fields["track"],
@@ -76,6 +85,7 @@ def read_install_receipt(
         wheel_sha256=fields["wheel_sha256"].lower(),
         installed_version=fields["installed_version"],
         record=record,
+        tool_dir=tool_dir,
     )
 
 
@@ -101,12 +111,17 @@ def write_install_receipt(
     wheel_asset_name: str,
     wheel_sha256: str,
     installed_version: str,
+    tool_dir: str | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> Path:
     """Write the receipt for a verified wheel install, in the installers' schema."""
 
     if track not in TRACKS:
         raise ValueError(f"track must be one of {', '.join(TRACKS)}; got {track!r}")
+    if tool_dir is not None and (
+        not isinstance(tool_dir, str) or not tool_dir or not Path(tool_dir).is_absolute()
+    ):
+        raise ValueError("tool_dir must be a nonempty absolute path")
     digest = wheel_sha256.lower()
     install = {
         "track": track,
@@ -122,6 +137,8 @@ def write_install_receipt(
         "digest_verification": "pass",
         "degraded": "false",
     }
+    if tool_dir is not None:
+        install["tool_dir"] = tool_dir
     return _replace_atomically(receipt_path(environ), {"schema": 1, "install": install})
 
 
