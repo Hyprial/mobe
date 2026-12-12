@@ -80,7 +80,7 @@ a failure. Keep the app and installer unmodified and report the different networ
 
 ### Why process sandboxing cannot test first launch
 
-In [the launchd control](https://github.com/Hyprial/mobe/actions/runs/49002449460) a
+In the launchd control (run `49002449460`) a
 one-shot job running `/usr/bin/true` loaded directly. Inside `sandbox-exec`, both an
 outbound-denial profile and `(version 1)(allow default)` returned
 `Bootstrap failed: 5: Input/output error`. The same-home diagnostic found a written but
@@ -124,7 +124,7 @@ fixture uses the repository's Contract Mock success scenario and the connected-p
 uses the existing mobile footer test bridge. Neither fixture proves a real account or phone.
 
 The failing reference for the signed-out screen is
-[`visual-online-control/fresh.png` from run 49001880658](https://github.com/Hyprial/mobe/actions/runs/49001880658/artifacts/16628711919).
+`visual-online-control/fresh.png` from run `49001880658` (artifact `16628711919`).
 In this 1024 × 681 window the sidebar ended at x=300 and the first dark title pixels
 were near x=302, y=31. The login button started at y=226 where the prompt background
 ended. Those are image observations. The daily check measures CSS bounds. It requires
