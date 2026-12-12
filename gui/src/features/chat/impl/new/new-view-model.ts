@@ -7,11 +7,15 @@
  *   yield the exact toast strings specified in §1.12.
  * - Member rows format agent candidates as `名 · Agent` and person candidates as `名` (§1.12).
  * - Avatars resolve through `features/avatar` keys and fall back cleanly to `defaultMobeLook`.
+ * - DEV-UI-04 (2026-12-12): adds search filtering (`visibleCandidates`), search-independent `selectedItems`,
+ *   factual `attribution` (owner/device when available), and surfaced rejection detail (`rejected`, distinguishing
+ *   `UNSUPPORTED_TARGET` cross-owner refusals).
  */
 import { defaultMobeLook, type AvatarSubject } from '../../../../components/avatar';
 import { avatarKey, type AvatarKey, type ResolvedAvatar } from '../../../avatar';
 import type { GroupCreateMutationState } from '../../../chat-channels';
 import type { SessionTarget } from '../../../../state/gui-view-model';
+import { formatAgentAttribution, matchesMemberQuery } from './group-draft';
 
 export const GROUP_TITLE_MAX_LENGTH = 200;
 
@@ -131,6 +135,8 @@ export interface GroupCandidateSeed {
   readonly id: string;
   readonly name: string;
   readonly kind: 'agent' | 'user';
+  readonly ownerLabel?: string | null;
+  readonly deviceLabel?: string | null;
 }
 
 export interface GroupNewCandidateItem {
@@ -138,8 +144,15 @@ export interface GroupNewCandidateItem {
   readonly name: string;
   readonly kind: 'agent' | 'user';
   readonly label: string;
+  readonly attribution: string | null;
   readonly checked: boolean;
   readonly avatar: AvatarSubject;
+}
+
+export interface GroupSelectedItem {
+  readonly id: string;
+  readonly name: string;
+  readonly label: string;
 }
 
 export type GroupNewStatus = 'loading' | 'ready' | 'error' | 'unavailable';
@@ -148,16 +161,24 @@ export interface GroupNewViewModel {
   readonly status: GroupNewStatus;
   readonly error: string | null;
   readonly name: string;
+  readonly searchQuery: string;
   readonly candidates: readonly GroupNewCandidateItem[];
+  readonly visibleCandidates: readonly GroupNewCandidateItem[];
+  readonly selectedItems: readonly GroupSelectedItem[];
   readonly busy: boolean;
   readonly unknown: { readonly message: string } | null;
+  readonly rejected: { readonly code?: string; readonly message: string; readonly crossOwner: boolean } | null;
   readonly canCreate: boolean;
+  readonly orgSetupLabel: string | null;
 }
 
 export interface GroupNewActions {
   readonly onName: (name: string) => void;
+  readonly onSearch?: (query: string) => void;
   readonly onToggle: (candidateId: string, checked: boolean) => void;
   readonly onCreate?: () => void;
+  readonly onCancel?: () => void;
+  readonly onOpenOrgSetup?: () => void;
   readonly onRetryCreate?: () => void;
   readonly onDismissCreate?: () => void;
   readonly onRetryCandidates?: () => void;
@@ -170,12 +191,13 @@ export interface GroupNewModelInput {
   readonly candidateError?: string | null;
   readonly candidates: readonly GroupCandidateSeed[];
   readonly name: string;
+  readonly searchQuery?: string;
   readonly selectedIds: readonly string[];
   readonly createState: GroupCreateMutationState;
   readonly avatars?: ReadonlyMap<AvatarKey, ResolvedAvatar>;
+  readonly orgSetupLabel?: string | null;
 }
 
-/** Avatar key for one group-creation candidate. */
 export function candidateAvatarKey(candidate: Pick<GroupCandidateSeed, 'id' | 'kind'>): AvatarKey {
   if (candidate.kind === 'user') {
     const owner = candidate.id.startsWith('user:') ? candidate.id.slice('user:'.length) : candidate.id;
@@ -184,17 +206,22 @@ export function candidateAvatarKey(candidate: Pick<GroupCandidateSeed, 'id' | 'k
   return avatarKey({ kind: 'agent', agentId: candidate.id });
 }
 
-/** Projects candidate loading state, form inputs and create-mutation state onto the new-group view model. */
 export function groupNewViewModel(input: GroupNewModelInput): GroupNewViewModel {
+  const searchQuery = input.searchQuery ?? '';
   if (!input.available) {
     return {
       status: 'unavailable',
       error: null,
       name: input.name,
+      searchQuery,
       candidates: [],
+      visibleCandidates: [],
+      selectedItems: [],
       busy: false,
       unknown: null,
+      rejected: null,
       canCreate: false,
+      orgSetupLabel: null,
     };
   }
   const selected = new Set(input.selectedIds);
@@ -202,11 +229,17 @@ export function groupNewViewModel(input: GroupNewModelInput): GroupNewViewModel 
     const key = candidateAvatarKey(candidate);
     const resolved = input.avatars?.get(key);
     const avatarKind = candidate.kind === 'user' ? 'person' : 'agent';
+    const attribution = candidate.kind === 'agent'
+      ? formatAgentAttribution(candidate.ownerLabel, candidate.deviceLabel)
+      : candidate.ownerLabel && candidate.ownerLabel !== candidate.name
+        ? candidate.ownerLabel
+        : null;
     return {
       id: candidate.id,
       name: candidate.name,
       kind: candidate.kind,
       label: candidate.kind === 'agent' ? `${candidate.name} · Agent` : candidate.name,
+      attribution,
       checked: selected.has(candidate.id),
       avatar: {
         kind: avatarKind,
@@ -216,6 +249,21 @@ export function groupNewViewModel(input: GroupNewModelInput): GroupNewViewModel 
       },
     };
   });
+
+  const candidateById = new Map(candidates.map((candidate) => [candidate.id, candidate]));
+  const selectedItems: GroupSelectedItem[] = [];
+  const seenSelected = new Set<string>();
+  for (const id of input.selectedIds) {
+    if (seenSelected.has(id)) continue;
+    const item = candidateById.get(id);
+    if (!item) continue;
+    seenSelected.add(id);
+    selectedItems.push({ id: item.id, name: item.name, label: item.label });
+  }
+
+  const visibleCandidates = candidates.filter((candidate) =>
+    matchesMemberQuery(searchQuery, [candidate.name, candidate.label, candidate.id, candidate.attribution]),
+  );
 
   const status: GroupNewStatus = candidates.length > 0
     ? 'ready'
@@ -227,14 +275,26 @@ export function groupNewViewModel(input: GroupNewModelInput): GroupNewViewModel 
 
   const busy = input.createState.status === 'pending';
   const unknown = input.createState.status === 'unknown' ? { message: input.createState.message } : null;
+  const rejected = input.createState.status === 'rejected'
+    ? {
+      code: input.createState.code,
+      message: input.createState.message,
+      crossOwner: input.createState.code === 'UNSUPPORTED_TARGET',
+    }
+    : null;
 
   return {
     status,
     error: status === 'error' ? input.candidateError ?? null : null,
     name: input.name,
+    searchQuery,
     candidates,
+    visibleCandidates,
+    selectedItems,
     busy,
     unknown,
+    rejected,
     canCreate: status === 'ready' && candidates.length > 0 && !busy && unknown === null,
+    orgSetupLabel: input.orgSetupLabel ?? null,
   };
 }

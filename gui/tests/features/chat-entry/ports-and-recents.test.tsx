@@ -5,6 +5,7 @@
  *   `MobeCard`.
  * - jsdom evidence with hand-written ports only; proves neither a real daemon nor Contract Mock runtime.
  */
+import { renderWithNotifications, expectUnavailableToast } from '../../support/notify-harness';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import type { MethodAccess } from '../../../src/client';
@@ -265,6 +266,21 @@ describe('ConnectedRecents and MobeCard', () => {
     expect(within(nav).queryByText(/条未读/)).toBeNull();
     expect(nav.querySelector('.ui-list-row__subtitle')).toBeNull();
     expect(nav.querySelector('.ui-list-row__badge')).toBeNull();
+  });
+
+  it('opens the same compose controls without assuming a built-in delivery target', () => {
+    renderWithNotifications(<MobeCard connected />);
+    fireEvent.click(screen.getByRole('button', { name: '和 mobe 对话' }));
+    for (const name of ['想想晚饭吃什么', '写一条请假消息', '列一份行李清单', '解释一个词', '翻译一句话', '安排周末待办']) {
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(screen.getByRole('textbox', { name: '发消息' })).not.toHaveValue('');
+    }
+    const draft = screen.getByRole('textbox', { name: '发消息' });
+    expect(draft).toHaveValue('周末要还书、买菜和洗衣服。图书馆中午关门，帮我排个顺序。');
+    fireEvent.change(draft, { target: { value: '我的任务' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    expectUnavailableToast('和 mobe 对话暂不可用。');
+    expect(draft).toHaveValue('我的任务');
   });
 
   it('renders MobeCard with avatar and name only and no interactive control', () => {
