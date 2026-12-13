@@ -61,7 +61,7 @@ describe('feed adapter over the Contract Mock', () => {
     expect(await api.resolveRef('https://example.com/post/1')).toEqual({ status: 'error', code: 'FEED_REF_INVALID' });
   });
 
-  it('settles likes, saves and unified feed.read by (conversationId, blockId)', async () => {
+  it('settles likes, saves and unified feed.blocks.read by (conversationId, blockId)', async () => {
     const { api, calls } = await feedApi();
     expect(await api.setLiked({ conversationId: DIRECT_ID, blockId: DIRECT_BLOCK }, true))
       .toMatchObject({ status: 'accepted', value: { conversationId: DIRECT_ID, blockId: DIRECT_BLOCK, liked: true } });

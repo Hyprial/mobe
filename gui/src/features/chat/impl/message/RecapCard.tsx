@@ -1,7 +1,7 @@
 /**
  * Decision record (conversation recap blocks #746, 2026-12-13):
  * - Renders a live typed recap block directly inside the chat stream with its last-edited timestamp, tags,
- *   author-only edit form (`conversations.block.edit`), publish/unpublish switch (`feed.publish`), and a link
+ *   author-only edit form (`conversations.block.edit`), publish/unpublish switch (`feed.blocks.publish`), and a link
  *   to the live block on the feed page. Legacy draft/superseded/re-summarize/continuation controls are removed.
  */
 import { useState, type FormEvent, type ReactNode } from 'react';
