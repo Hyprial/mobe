@@ -246,6 +246,7 @@
 | KP-439 | 开发工具浮动球在 760 和 800 px 宽时遮挡聊天页的「设备」按钮 | 已登记（2026-12-13）。仅影响启用开发工具的界面，普通发布入口不挂载该浮动球 |
 | KP-440 | Service Connect 启动测试扫描整个进程，可能把无关 `threading.Timer` 计入启动线程 | 待测（2026-12-13）。单跑核对并保留创建栈 |
 | KP-441 | 回复超时与重启重试测试收到 SQLite 锁错误，清理时仍有 3 个文件描述符打开 | 待查（2026-12-13）。#790 的 pytest (4) 首次失败，干净 dev 上同文件 14 项通过 |
+| KP-443 | Zenoh 收件箱重启测试中，接收方已确认的消息仍在发送队列 | 待查（2026-12-13）。两个版本均可通过延迟状态回复复现，首次 CI 触发原因未明 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -3930,3 +3931,10 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 清理现场。断言中断后未执行第 621 行的 `client.release.set()` 和第 636 行的 `_close`。`tests/conftest.py:621` 随后报告 `inbox.sqlite3`、`inbox.sqlite3-wal` 和 `inbox.sqlite3-shm` 各有一个文件描述符仍打开。尚未确定锁竞争的触发条件、是否存在独立的资源泄漏或实际产品影响。
 - 对照。2026-12-13 在干净 dev `e3f1b6f9b2657133123ba34b47cfbbe0206b5c3d` 上使用隔离的 Linux home 和临时目录，以 `umask 0022` 运行 `uv run pytest tests/daemon/delivery/custody/coordinator/completion/test_completion.py`，14 项全部通过，JUnit 包含上述用例。该文件和 `tests/conftest.py` 与 #790 一致。单文件运行未复现 CI 分片的并发环境。
 - 规避与决定。保留原超时、断言和文件描述符检查。出现相同失败时保存首次作业日志，单跑上述文件核对，再重跑失败作业一次。由消息投递托管模块负责人跟进重启时的数据库访问和异常路径清理，本次仅登记。
+
+## KP-443 Zenoh 收件箱重启测试中，接收方已确认的消息仍在发送队列
+
+- 现象与影响。2026-12-13，#800 的 gate 运行 `49060813033`、pytest (4) 作业 `150911710561` 出现 1 次失败，同一分片通过 10,619 项，跳过 21 项。`tests/daemon/transport/inbox/test_zenoh_inbox_integration.py` 中的 `test_ack_received_status_settles_restarted_sender_idempotently` 已确认接收方持久记录为 `ACK_RECEIVED`。发送方重启后，首次 `retry_due` 返回 `accepted=True`、`queued=True`，第 148 行要求 `queued=False`。目前只确认测试失败，未确认发生消息丢失或重复投递。
+- 对照。CI 合并版本 `a8061badf5` 与其 dev 父版本 `2a09dd9638` 的收件箱、传输实现和该测试没有差异。两边原样单跑均通过。另用进程内测试夹具包裹 `DeliveryStatusEndpoint._answer`，只在返回已提交的 ACK 帧之前等待，并记录 `query_delivery_status` 的耗时及记录数。延迟 20 ms 时，两边分别耗时 25 ms 和 24 ms，各收到一条记录，用例通过。延迟 450 ms 时，分别耗时 268 ms 和 270 ms，均未收到记录，复现第 148 行失败。
+- 原因边界。测试为重启后的传输设置 250 ms 回执预算。`links/zenoh_link.py:147` 将它传给状态查询，`links/pull.py:731` 用它等待回复。超时可以产生相同现象。首次 CI 未记录该次查询的耗时和返回帧，实际触发原因仍为 UNKNOWN。
+- 规避与决定。待查。保留断言和原超时，先单跑该用例，再仅重跑失败作业一次。由消息投递与 Zenoh 收件箱维护者跟进，复现时记录查询就绪时间、回复帧和发送方重试时间线。

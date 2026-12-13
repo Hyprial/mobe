@@ -141,13 +141,15 @@ type InviteV3 struct {
 	Token       string    `json:"token"`
 	ExpiresAtMs int64     `json:"expiresAtMs"`
 }
-type Tailnet struct {
+type Tailnet = storedTailnet[Invite]
+
+type storedTailnet[I any] struct {
 	TailnetID  string            `json:"tailnetId"`
 	Authority  Authority         `json:"authority"`
 	Revision   uint64            `json:"revision"`
 	Members    map[string]Member `json:"members"`
 	Migration  Migration         `json:"migration"`
-	Invites    map[string]Invite `json:"invites"`
+	Invites    map[string]I      `json:"invites"`
 	Closed     bool              `json:"closed,omitempty"`
 	ClosedAtMs int64             `json:"closedAtMs,omitempty"`
 }
@@ -158,10 +160,12 @@ type Receipt struct {
 	Request     json.RawMessage `json:"request"`
 	Result      json.RawMessage `json:"result"`
 }
-type Store struct {
-	SchemaVersion int                 `json:"schemaVersion"`
-	Tailnets      map[string]*Tailnet `json:"tailnets"`
-	Operations    map[string]Receipt  `json:"operations"`
+type Store = membershipStore[Invite]
+
+type membershipStore[I any] struct {
+	SchemaVersion int                          `json:"schemaVersion"`
+	Tailnets      map[string]*storedTailnet[I] `json:"tailnets"`
+	Operations    map[string]Receipt           `json:"operations"`
 }
 type Request struct {
 	V         int             `json:"v"`
@@ -217,6 +221,13 @@ const InviteStateIssued = "issued"
 const InviteStateRedeemed = "redeemed"
 const InviteStateWithdrawn = "withdrawn"
 const MaxDecisionsPage = 64
+
+type WithdrawParams struct {
+	OperationID string `json:"operationId"`
+	TailnetID   string `json:"tailnetId"`
+	InviteID    string `json:"inviteId"`
+	Generation  string `json:"generation"`
+}
 
 type WithdrawResult struct {
 	TailnetID    string `json:"tailnetId"`
@@ -323,13 +334,26 @@ type Derive func(string) (string, error)
 // Changed runs after releasing the membership mutex. The caller must close
 // business streams that no longer pass admission before returning.
 type Changed func(string, uint64, string)
+
+type membershipFile[I any] struct {
+	mu       sync.Mutex
+	path     string
+	unlock   func() error
+	store    membershipStore[I]
+	validate func(membershipStore[I]) error
+	self     Sender
+	closed   bool
+	poisoned bool
+	timers   map[string]*time.Timer
+}
+
+type DecisionStore struct {
+	membershipFile[InvitationRecord]
+}
+
 type Manager struct {
-	mu                   sync.Mutex
+	membershipFile[Invite]
 	refreshMu            sync.Mutex
-	path                 string
-	unlock               func() error
-	store                Store
-	self                 Sender
 	derive               Derive
 	dial                 Dial
 	changed              Changed
@@ -341,10 +365,7 @@ type Manager struct {
 	memberAdmit          MemberAdmitProvider
 	claiming             map[string]chan struct{}
 	proofKeys            redemptionKeys
-	closed               bool
-	poisoned             bool
 	suspended            map[string]bool
-	timers               map[string]*time.Timer
 }
 
 func marshal(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
@@ -365,7 +386,7 @@ func (m *Manager) SetMemberAdmitProvider(provider MemberAdmitProvider) {
 	m.memberAdmit = provider
 }
 
-func (m *Manager) Close() {
+func (m *membershipFile[I]) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.closed {

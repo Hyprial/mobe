@@ -90,6 +90,12 @@ func required(data []byte, t reflect.Type) error {
 		}
 		for i := 0; i < t.NumField(); i++ {
 			f := t.Field(i)
+			if f.Anonymous && f.Type.Kind() == reflect.Struct && f.Tag.Get("json") == "" {
+				if err := required(data, f.Type); err != nil {
+					return err
+				}
+				continue
+			}
 			tag := strings.Split(f.Tag.Get("json"), ",")
 			raw, ok := obj[tag[0]]
 			if !ok {
@@ -313,6 +319,23 @@ func isAuthority(a Authority, s Sender) bool {
 	return a.DeviceID == s.DeviceID && a.Owner == s.Owner && a.MasterPublic == s.MasterPublic && a.ServerPublic == s.ServerPublic
 }
 func validateStore(s Store) error {
+	return validateMembership(s, validLegacyInvites, validLegacyReceipt)
+}
+
+func validLegacyInvites(tn *Tailnet) bool {
+	for id, invite := range tn.Invites {
+		if !validateInvite(id, invite, tn) {
+			return false
+		}
+	}
+	return true
+}
+
+func validLegacyReceipt(_ *Tailnet, r Receipt) bool {
+	return ValidateResult(r.Op, r.Result) == nil || (r.Op == "invite-create" && validateLegacyInviteCreateResult(r.Result) == nil)
+}
+
+func validateMembership[I any](s membershipStore[I], validInvites func(*storedTailnet[I]) bool, validReceipt func(*storedTailnet[I], Receipt) bool) error {
 	if s.SchemaVersion != 1 || s.Tailnets == nil || s.Operations == nil {
 		return fail("MEMBERSHIP_STORE_INVALID")
 	}
@@ -353,10 +376,8 @@ func validateStore(s Store) error {
 				keys[k] = device
 			}
 		}
-		for inviteID, invite := range tn.Invites {
-			if !validateInvite(inviteID, invite, tn) {
-				return fail("MEMBERSHIP_STORE_INVALID")
-			}
+		if !validInvites(tn) {
+			return fail("MEMBERSHIP_STORE_INVALID")
 		}
 		if tn.Revision > 0 && !tn.Closed {
 			a, ok := tn.Members[tn.Authority.DeviceID]
@@ -372,18 +393,75 @@ func validateStore(s Store) error {
 		if id != receipt.OperationID || !ID(id, 128) || s.Tailnets[receipt.TailnetID] == nil || !json.Valid(receipt.Request) {
 			return fail("MEMBERSHIP_STORE_INVALID")
 		}
-		if receipt.Op == "invite-create" {
-			if ValidateResult(receipt.Op, receipt.Result) != nil && validateLegacyInviteCreateResult(receipt.Result) != nil {
-				return fail("MEMBERSHIP_STORE_INVALID")
-			}
-			continue
-		}
-		if ValidateResult(receipt.Op, receipt.Result) != nil {
+		if !validReceipt(s.Tailnets[receipt.TailnetID], receipt) {
 			return fail("MEMBERSHIP_STORE_INVALID")
 		}
 	}
 	return nil
 }
+
+func validateDecisionStore(s membershipStore[InvitationRecord]) error {
+	return validateMembership(s, validInvitationRecords, validDecisionReceipt)
+}
+
+func validInvitationRecords(tn *storedTailnet[InvitationRecord]) bool {
+	seen := make(map[string]bool, len(tn.Invites))
+	for id, r := range tn.Invites {
+		if _, err := r.decision(tn.TailnetID, id); err != nil || seen[r.Generation] {
+			return false
+		}
+		seen[r.Generation] = true
+		if r.DeviceID != "" {
+			member, ok := tn.Members[r.DeviceID]
+			if !ok || member.Owner != r.Owner || member.MasterPublic != r.MasterPublic || member.ServerPublic != r.ServerPublic {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+type createResult struct {
+	Invite InviteV3 `json:"invite"`
+}
+
+type invitationRequest struct {
+	Op     string          `json:"op"`
+	Params json.RawMessage `json:"params"`
+	Sender Sender          `json:"sender"`
+}
+
+func validDecisionReceipt(tn *storedTailnet[InvitationRecord], r Receipt) bool {
+	if r.Op != "invite-create" && r.Op != "invite-withdraw" {
+		return ValidateResult(r.Op, r.Result) == nil
+	}
+	var req invitationRequest
+	if decodeParams(r.Request, &req) != nil || req.Op != r.Op || !validSender(req.Sender) || req.Sender.Address != "" || len(r.Result) > maxResultBytes {
+		return false
+	}
+	if r.Op == "invite-create" {
+		var p CreateParams
+		var out createResult
+		if decodeParams(req.Params, &p) != nil || decodeParams(r.Result, &out) != nil || !validInviteV3(out.Invite) {
+			return false
+		}
+		inv := out.Invite
+		row, ok := tn.Invites[inv.InviteID]
+		return ok && p.OperationID == r.OperationID && p.TailnetID == r.TailnetID && inv.TailnetID == r.TailnetID &&
+			isAuthority(inv.Authority, req.Sender) && row.Generation == r.OperationID && row.Token == inv.Token &&
+			row.ExpiresAtMs == inv.ExpiresAtMs && row.ExpiresAtMs == p.ExpiresAtMs && row.SpaceID == p.SpaceID &&
+			row.BoundOwner == p.BoundOwner && row.BoundSubject == p.BoundSubject && row.BoundClientPublic == p.BoundClientPublic
+	}
+	var p WithdrawParams
+	var out WithdrawResult
+	if decodeParams(req.Params, &p) != nil || decodeParams(r.Result, &out) != nil || !validWithdrawResult(out) {
+		return false
+	}
+	row, ok := tn.Invites[p.InviteID]
+	return ok && p.OperationID == r.OperationID && p.TailnetID == r.TailnetID && p.Generation == row.Generation &&
+		row.State == InviteStateWithdrawn && out == row.withdrawResult(r.TailnetID)
+}
+
 func integerParams(data []byte) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()

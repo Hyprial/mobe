@@ -93,7 +93,7 @@ EXAMPLES = (
                     "blockId": UNKNOWN_BLOCK,
                     "message": "updated",
                 },
-                "BLOCK_NOT_FOUND",
+                ipc_errors.BLOCK_NOT_FOUND,
                 "this conversation has no block with this id",
                 {"conversationId": GROUP_ID, "blockId": UNKNOWN_BLOCK},
             ),
