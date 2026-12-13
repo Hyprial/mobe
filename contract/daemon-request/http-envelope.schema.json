@@ -98,7 +98,6 @@
   "x-mobe-status-by-code": {
     "INVALID_ARGUMENT": 400,
     "INVALID_REQUEST": 400,
-    "INVALID_PARAMS": 400,
     "HTTP_HOST_DENIED": 403,
     "HTTP_ORIGIN_DENIED": 403,
     "HTTP_UNAUTHORIZED": 401,

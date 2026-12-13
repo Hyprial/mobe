@@ -313,6 +313,11 @@ frame as opaque bytes. The full encoded request remains capped at 256 KiB.
 worker relay 会按已有的未知码处理规则将它们映射为 `DAEMON_ERROR`，并返回各自的
 通用错误消息。
 
+#505 E2/E4 将六个无现行产生路径的码移出注册表。当前服务接入以
+`SERVICE_REGISTRY_INVALID` 拒绝重复目录名称，启动流程仍会报告
+`TRANSFER_CUSTODY_UNAVAILABLE`。受支持升级对端中的参数校验沿用
+`INVALID_ARGUMENT` 或 `INVALID_REQUEST`。
+
 `message.send` 在 actor mailbox 接纳后仍没有 durable receipt 时，按 §3.7.1 返回 `SUBMIT_OUTCOME_UNKNOWN` error/code/data；CLI 与 MCP 保留稳定 messageId 和 outcomeKnown:false。不能将 mailbox admission 当作 durable accepted 收据，也不能据此认定未送达或换键重发。
 `SENDER_NOT_AUTHENTICATED` 表示消息方法收到一个 `agent:` 身份声明，但 IPC
 请求没有携带 `sessionRef`（仅 `enforce` 模式拒绝；`observe` 只记录）。携带了

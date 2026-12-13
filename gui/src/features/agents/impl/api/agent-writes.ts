@@ -243,7 +243,6 @@ const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   MODEL_AUTH_UNAVAILABLE: '无法取得所选模型连接的凭据，启动未完成。请检查凭据和授权。',
   HARNESS_BINARY_MISSING: '当前设备未找到所选运行程序，启动未执行。请确认已安装，并检查 daemon 启动时的 PATH。',
   SUBMIT_OUTCOME_UNKNOWN: '启动受理结果未知；请核对运行状态。',
-  TRANSFER_STARTS_HELD: '迁移托管期间停止保持，启动未执行。',
   USE_ADAPTER_COMMAND: '该 agent 需经 adapter 启动，本次请求未执行。',
   HARNESS_CWD_MISSING: '工作目录不存在或不是文件夹。',
   HARNESS_ARGS_INVALID: 'harness 参数未通过校验，启动未执行。',

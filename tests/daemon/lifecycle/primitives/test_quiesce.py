@@ -115,13 +115,13 @@ def test_quiesce_treats_a_proof_without_a_true_verdict_as_not_quiescent() -> Non
 def test_quiesce_of_an_unknown_worker_touches_nothing() -> None:
     source = _Source()
     source.resolve_error = DaemonRequestError(
-        ipc_errors.TRANSFER_WORKER_NOT_FOUND, "no worker named 'wk'"
+        ipc_errors.AGENT_NOT_FOUND, "no worker named 'wk'"
     )
 
     with pytest.raises(DaemonRequestError) as refusal:
         _quiesce(source)
 
-    assert refusal.value.code == ipc_errors.TRANSFER_WORKER_NOT_FOUND
+    assert refusal.value.code == ipc_errors.AGENT_NOT_FOUND
     assert source.events == ["resolve"]
 
 

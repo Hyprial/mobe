@@ -55,7 +55,6 @@ SERVICE_CODES = frozenset(
     {
         ipc_errors.SERVICE_INVALID_TARGET,
         ipc_errors.SERVICE_PORT_IN_USE,
-        ipc_errors.SERVICE_NAME_CONFLICT,
         ipc_errors.SERVICE_UNAVAILABLE,
         ipc_errors.SERVICE_NOT_REGISTERED,
         ipc_errors.SERVICE_SIDECAR_UNSUPPORTED,

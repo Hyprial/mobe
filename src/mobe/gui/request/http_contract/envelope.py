@@ -50,7 +50,6 @@ class TransportError:
 _TRANSPORT_ERRORS: tuple[TransportError, ...] = (
     TransportError(ipc_errors.INVALID_ARGUMENT, 400, "params do not match the declared schema"),
     TransportError(ipc_errors.INVALID_REQUEST, 400, "the request framing is invalid"),
-    TransportError(ipc_errors.INVALID_PARAMS, 400, "the daemon rejected the declared params"),
     TransportError(
         "HTTP_IDEMPOTENCY_KEY_UNSUPPORTED",
         400,

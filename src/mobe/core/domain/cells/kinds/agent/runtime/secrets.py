@@ -679,48 +679,6 @@ class SecretResolver:
         if violation is not None:
             raise SecretResolutionError(violation, entry_id, phase)
 
-    @staticmethod
-    def _atomic_secret_write(path: Path, text: str) -> None:
-        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        try:
-            if path.exists() or path.is_symlink():
-                metadata = path.lstat()
-                if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
-                    raise SecretResolutionError("unsafe-type", path.name, "write")
-            descriptor = os.open(
-                temporary,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                0o600,
-            )
-            try:
-                # Harden the empty staging file before any secret byte is
-                # written: rename preserves the file's security descriptor and
-                # mode, so the value is never on disk under inherited access.
-                try:
-                    harden_private_path(temporary, mode=0o600)
-                except PrivateAccessUnsupported:
-                    raise SecretResolutionError(
-                        "unsupported-private-acl", path.name, "write"
-                    ) from None
-                except OSError:
-                    raise SecretResolutionError("io", path.name, "write") from None
-                with os.fdopen(descriptor, "w", encoding="utf-8", closefd=False) as stream:
-                    stream.write(text)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-            finally:
-                os.close(descriptor)
-            temporary.replace(path)
-        except SecretResolutionError:
-            raise
-        except OSError:
-            raise SecretResolutionError("io", path.name, "write") from None
-        finally:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                pass
-
 
 def read_user_provider_value(
     mobe_home: Path, entry_id: str, field_name: str | None = None

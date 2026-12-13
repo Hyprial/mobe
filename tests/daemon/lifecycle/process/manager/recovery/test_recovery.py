@@ -261,7 +261,7 @@ def test_compensating_restart_retains_original_public_error_code(
     ports1 = _CompletionPorts(
         router1,
         fail_at=2,
-        failure_code="SERVICE_BINDING_NOT_FOUND",
+        failure_code="AGENT_ALREADY_RUNNING",
         receipts=receipts,
         current_tokens=current_tokens,
         retired_receipts=retired_receipts,
@@ -283,11 +283,11 @@ def test_compensating_restart_retains_original_public_error_code(
     first.submit(LifecycleOperation.create("comp-restart-code", _spec()))
     assert _settles(
         lambda: first.result("comp-restart-code").error_code
-        == "SERVICE_BINDING_NOT_FOUND"
+        == "AGENT_ALREADY_RUNNING"
     )
     with pytest.raises(TimeoutError):
         first.wait("comp-restart-code", 0.0)
-    assert first.result("comp-restart-code").error_code == "SERVICE_BINDING_NOT_FOUND"
+    assert first.result("comp-restart-code").error_code == "AGENT_ALREADY_RUNNING"
 
     # Persisting the error is earlier than the compensation fault/consumer exit.
     assert _settles(lambda: first.crashed and not first.is_running)
@@ -302,7 +302,7 @@ def test_compensating_restart_retains_original_public_error_code(
     second = _manager(path, ports2, router2)
     result = second.wait("comp-restart-code", TERMINAL_WAIT_SECONDS)
     assert result.state is LifecycleState.COMPENSATED
-    assert result.error_code == "SERVICE_BINDING_NOT_FOUND"
+    assert result.error_code == "AGENT_ALREADY_RUNNING"
     assert second.drain(1)
 
 

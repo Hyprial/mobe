@@ -17,8 +17,8 @@ Replacements:
   replaces `expectedActor`; a stale expectation returns `INVALID_ARGUMENT`
   carrying `expected`/`current`.
 - Cross-agent conflict: the same adapter declared by two agent cells is a
-  routing conflict and fails closed (`agent: null`), replacing the old
-  one-to-one `PIN_CONFLICT` write refusal.
+  routing conflict and fails closed (`agent: null`). The retired pin API used
+  the `PIN_CONFLICT` write refusal.
 
 Migration runbook: [docs/guides/cell-authority-migration.md](../../docs/guides/cell-authority-migration.md).
 Verification: `uv run pytest tests/daemon/application/adapters/test_daemon_adapter_routing.py`.
