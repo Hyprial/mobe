@@ -86255,6 +86255,13 @@
           "content": {
             "application/json": {
               "examples": {
+                "mobe-dev-members": {
+                  "description": "producer: daemon/impl/orgfs/document/operations/spaces.py:FacadeSpaces.members; the owner of group-mobe-dev",
+                  "summary": "mobe-dev-members",
+                  "value": {
+                    "spaceId": "space-mobe-dev"
+                  }
+                },
                 "producer-success": {
                   "description": "producer: daemon/impl/orgfs/document/operations/spaces.py:FacadeSpaces.members; serialized by daemon/impl/application/messaging/orgfs_bridge.py:_handle_orgfs/_orgfs_json",
                   "summary": "producer-success",
@@ -86285,6 +86292,9 @@
                   },
                   {
                     "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
+                  },
+                  {
+                    "spaceId": "space-mobe-dev"
                   },
                   {
                     "spaceId": "missing-space"
@@ -86338,6 +86348,17 @@
                           "mode": "rw",
                           "space_id": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
                           "user": "user:bob"
+                        }
+                      ]
+                    },
+                    {
+                      "members": [
+                        {
+                          "added_at": "2026-11-03T09:04:00Z",
+                          "added_by": "user:alice",
+                          "mode": "rw",
+                          "space_id": "space-mobe-dev",
+                          "user": "user:alice"
                         }
                       ]
                     }
@@ -87126,6 +87147,25 @@
                   "mode": "rw",
                   "space_id": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
                   "user": "user:bob"
+                }
+              ]
+            }
+          },
+          {
+            "description": "producer: daemon/impl/orgfs/document/operations/spaces.py:FacadeSpaces.members; the owner of group-mobe-dev",
+            "kind": "success",
+            "name": "mobe-dev-members",
+            "params": {
+              "spaceId": "space-mobe-dev"
+            },
+            "result": {
+              "members": [
+                {
+                  "added_at": "2026-11-03T09:04:00Z",
+                  "added_by": "user:alice",
+                  "mode": "rw",
+                  "space_id": "space-mobe-dev",
+                  "user": "user:alice"
                 }
               ]
             }
@@ -95982,6 +96022,12 @@
                           "name": "example-space",
                           "owner": "user:example",
                           "space_id": "b363d762-a06e-496d-94d0-e4695b66e206"
+                        },
+                        {
+                          "created_at": "2026-11-03T09:04:00Z",
+                          "name": "group-mobe-dev",
+                          "owner": "user:alice",
+                          "space_id": "space-mobe-dev"
                         }
                       ]
                     },
@@ -96691,6 +96737,12 @@
                   "name": "example-space",
                   "owner": "user:example",
                   "space_id": "b363d762-a06e-496d-94d0-e4695b66e206"
+                },
+                {
+                  "created_at": "2026-11-03T09:04:00Z",
+                  "name": "group-mobe-dev",
+                  "owner": "user:alice",
+                  "space_id": "space-mobe-dev"
                 }
               ]
             }
@@ -179410,6 +179462,25 @@
           }
         },
         {
+          "description": "producer: daemon/impl/orgfs/document/operations/spaces.py:FacadeSpaces.members; the owner of group-mobe-dev",
+          "kind": "success",
+          "name": "mobe-dev-members",
+          "params": {
+            "spaceId": "space-mobe-dev"
+          },
+          "result": {
+            "members": [
+              {
+                "added_at": "2026-11-03T09:04:00Z",
+                "added_by": "user:alice",
+                "mode": "rw",
+                "space_id": "space-mobe-dev",
+                "user": "user:alice"
+              }
+            ]
+          }
+        },
+        {
           "description": "request_http/app.py:_read_params rejects a non-object before dispatch",
           "error": {
             "code": "INVALID_ARGUMENT",
@@ -185530,6 +185601,12 @@
                 "name": "example-space",
                 "owner": "user:example",
                 "space_id": "b363d762-a06e-496d-94d0-e4695b66e206"
+              },
+              {
+                "created_at": "2026-11-03T09:04:00Z",
+                "name": "group-mobe-dev",
+                "owner": "user:alice",
+                "space_id": "space-mobe-dev"
               }
             ]
           }
