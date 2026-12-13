@@ -171,7 +171,7 @@ func validInviteDecision(d InviteDecision) bool {
 	allEmpty := d.Owner == "" && d.DeviceID == "" && d.Peer == "" && d.MasterPublic == "" && d.ServerPublic == ""
 	consumed := validConsumedFields(d.Owner, d.DeviceID, d.Peer, d.MasterPublic, d.ServerPublic)
 	switch d.State {
-	case InviteStateIssued:
+	case InviteStateIssued, InviteStateExpired:
 		return allEmpty
 	case InviteStateRedeemed:
 		return consumed

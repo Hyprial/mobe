@@ -19,6 +19,7 @@ Decisions recorded here instead of inline:
   edge adapters behind it.
 """
 
+from .impl import AdmissionSeats
 from .network.join.proof import (
     CLIENT_AUDIENCE,
     IAT_CLOCK_SKEW_S,
@@ -60,6 +61,7 @@ from .network.request import (
     build_org_credential_issuer,
     decode_address,
     encode_address,
+    matches_invitation_issuance,
     notify_org_request_policy_changed_for_app,
     org_accept_requests,
     org_address,
@@ -76,6 +78,7 @@ from .network.request.requester import (
 
 
 __all__ = [
+    "AdmissionSeats",
     "CallBudget",
     "MailboxRequester",
     "call_budget_seconds",
@@ -116,6 +119,7 @@ __all__ = [
     "build_org_credential_issuer",
     "decode_address",
     "encode_address",
+    "matches_invitation_issuance",
     "notify_org_request_policy_changed_for_app",
     "org_accept_requests",
     "org_address",

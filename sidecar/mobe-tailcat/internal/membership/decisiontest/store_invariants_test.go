@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
@@ -119,6 +120,41 @@ func mapAt(t *testing.T, m map[string]any, keys ...string) map[string]any {
 		m = next
 	}
 	return m
+}
+
+func TestDecisionStoreExpiryAtDeadlineSurvivesReopen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const id = "tn-expiry"
+		path, self := seedAuthority(t, id)
+		ds := openDecisionStore(t, path, self)
+		deadline := time.Now().Add(time.Hour)
+		inv, err := ds.Create(membership.CreateParams{OperationID: "issue", TailnetID: id, SpaceID: id, ExpiresAtMs: deadline.UnixMilli()})
+		if err != nil {
+			t.Fatalf("Create failed: %s", membership.Code(err))
+		}
+		before := readFileBytes(t, path)
+		check := func(want string) {
+			t.Helper()
+			_, page := mustStoreDecisions(t, ds, id, inv.Token)
+			if len(page.Decisions) != 1 || page.Next != "" {
+				t.Fatal("expected a single decision")
+			}
+			row := page.Decisions[0]
+			if row.InviteID != inv.InviteID || row.Generation != "issue" || row.State != want || row.DeviceID != "" {
+				t.Fatalf("decision state %q, want %q for the same unconsumed invitation", row.State, want)
+			}
+		}
+		time.Sleep(time.Until(deadline) - time.Millisecond)
+		check("issued")
+		time.Sleep(time.Millisecond)
+		check("expired")
+		ds.Close()
+		ds = openDecisionStore(t, path, self)
+		check("expired")
+		if !bytes.Equal(before, readFileBytes(t, path)) {
+			t.Fatal("reading expiry rewrote the store")
+		}
+	})
 }
 
 func TestDecisionStoreLifecycleReplayWithdrawAndV7Refusal(t *testing.T) {
@@ -322,6 +358,7 @@ func TestDecisionStoreInvalidStoresRefusedWithoutRewriteOrLockLeak(t *testing.T)
 		"missing expiry":                 func(f fixture) { delete(f.row, "expiresAtMs") },
 		"expiry overflow":                func(f fixture) { f.row["expiresAtMs"] = membership.MaxNumber + 1 },
 		"legacy state":                   func(f fixture) { f.row["state"] = "legacy" },
+		"persisted expiry projection":    func(f fixture) { f.row["state"] = "expired" },
 		"claimed state":                  func(f fixture) { f.row["state"] = "claimed" },
 		"revoked state":                  func(f fixture) { f.row["state"] = "revoked" },
 		"missing binding component":      func(f fixture) { delete(f.row, "boundClientPublic") },

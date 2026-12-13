@@ -698,7 +698,7 @@ func (m *DecisionStore) Decisions(tailnetID, after string) (json.RawMessage, err
 	if err != nil {
 		return nil, err
 	}
-	return InvitationRecords(tn.Invites).Decisions(tailnetID, after)
+	return InvitationRecords(tn.Invites).Decisions(tailnetID, after, time.Now().UnixMilli())
 }
 
 func (m *DecisionStore) prepareLocked(op, id, operation string, params any) (Receipt, error) {
@@ -761,7 +761,7 @@ func (m *DecisionStore) admissionLocked(p RedeemParams, s Sender, peer string) (
 	if row.BoundOwner != "" && (row.BoundOwner != s.Owner || row.BoundClientPublic != peer) {
 		return InvitationRecord{}, fail("INVITE_INVALID")
 	}
-	if row.State == InviteStateIssued && time.Now().UnixMilli() >= row.ExpiresAtMs {
+	if row.expired(time.Now().UnixMilli()) {
 		return InvitationRecord{}, fail("INVITE_EXPIRED")
 	}
 	return row, nil

@@ -218,6 +218,7 @@ type CreateParams struct {
 }
 
 const InviteStateIssued = "issued"
+const InviteStateExpired = "expired"
 const InviteStateRedeemed = "redeemed"
 const InviteStateWithdrawn = "withdrawn"
 const MaxDecisionsPage = 64
