@@ -32,7 +32,7 @@ def org_request_mailbox_factory(home, resolve_principal, *, wire_contract=None):
     )
 
 
-def org_request_verifier_factory(*, home=None, keys_source=None, timeout: float = 15.0):
+def org_request_verifier_factory(*, home, keys_source=None, timeout: float = 15.0):
     import os
     from mobe.core.app.configuration.network_profile import issuer_transport
     from mobe.core.app.identity.jwks import JwksMailboxRequestVerifier

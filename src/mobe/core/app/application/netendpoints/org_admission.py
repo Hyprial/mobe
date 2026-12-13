@@ -290,7 +290,10 @@ def refresh_org_admission(app: Any, directory_id: str, space_id: str) -> SpaceAd
     if supervisor is None:
         raise OrgFsError("unavailable", {"reason": "admission-authority-unavailable"})
     reply = supervisor.membership_request("org-admission-fetch", {"tailnetId": tailnet_id, "spaceId": space_id})
-    status = supervisor.membership_request("membership-status", {"tailnetId": tailnet_id})
+    from mobe.core.runtime.ports import RootSpace
+
+    tailnet = app._tailnet_service
+    status = tailnet.status(tailnet.bind(RootSpace(tailnet_id))).to_dict()
     device_id, authority_owner = _ready_authority(status, tailnet_id)
     if (
         reply.get("tailnetId") != tailnet_id

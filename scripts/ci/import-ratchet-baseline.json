@@ -55,8 +55,6 @@
     {"path":"src/mobe/cli/commands/agent/secret.py","module":"mobe.kernel","symbol":"PrivateAccessUnsupported","count":1},
     {"path":"src/mobe/cli/commands/agent/secret.py","module":"mobe.kernel","symbol":"harden_private_path","count":1},
     {"path":"src/mobe/cli/commands/agent/secret.py","module":"mobe.kernel","symbol":"private_metadata_violation","count":1},
-    {"path":"src/mobe/cli/commands/common/daemon_start.py","module":"mobe.daemon","symbol":"AUTOUPDATE_CHILD_ENV","count":1},
-    {"path":"src/mobe/cli/commands/common/daemon_start.py","module":"mobe.daemon","symbol":"AUTOUPDATE_TRIGGER_ENV","count":1},
     {"path":"src/mobe/cli/commands/common/daemon_start.py","module":"mobe.daemon","symbol":"ForwardingConfigurationError","count":1},
     {"path":"src/mobe/cli/commands/common/daemon_start.py","module":"mobe.daemon","symbol":"daemon_forwarding_environment","count":1},
     {"path":"src/mobe/cli/commands/common/daemon_start.py","module":"mobe.daemon","symbol":"read_process_identity","count":1},

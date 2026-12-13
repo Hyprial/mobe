@@ -1,3 +1,7 @@
+from mobe.core.edge.services import tailnet
+from mobe.core.edge.services.forwarding.membership.settings import durable_json_write
+from mobe.core.edge.services.tailnet import degraded_redemption_path
+from mobe.core.app.composition.tailnet.startup import build_tailnet_service, migrate_for_app
 import pytest
 
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
@@ -10,7 +14,7 @@ def row(device='one', owner='alice'):
 
 
 def test_legacy_missing_derived_map_is_migration_only():
-    from mobe.core.edge.services.forwarding.membership.migration import parse_legacy_member
+    from mobe.core.edge.services.tailnet import parse_legacy_member
     from mobe.identity import DirectoryDevice
     with pytest.raises(ValueError):
         DirectoryDevice.from_record(row())
@@ -20,7 +24,7 @@ def test_legacy_missing_derived_map_is_migration_only():
 
 
 def test_ambiguous_authority_requires_explicit_pin():
-    from mobe.core.edge.services.forwarding.membership.migration import select_authority
+    from mobe.core.edge.services.forwarding.membership.hardening.authority import select_authority
     rows = [dict(row(), masterPublic='m'), dict(row('two'), masterPublic='n')]
     with pytest.raises(ForwardingSidecarError) as exc:
         select_authority(rows, owner='alice', pin=None)
@@ -28,7 +32,7 @@ def test_ambiguous_authority_requires_explicit_pin():
 
 
 def test_migration_receipt_prevents_reimport_after_store_loss(tmp_path):
-    from mobe.core.edge.services.forwarding.membership.migration import initialize_once
+    from mobe.core.edge.services.tailnet import initialize_once
     calls = []
     def rpc(op, params):
         calls.append((op, params))
@@ -45,9 +49,8 @@ def test_migration_receipt_prevents_reimport_after_store_loss(tmp_path):
 
 def test_redemption_lost_reply_replays_exact_request(tmp_path):
     import json
-    from mobe.core.edge.services.forwarding.membership.migration import (
-        redeem_once, initialize_once, receipt_path,
-    )
+    from mobe.core.edge.services.forwarding.membership.migration import redeem_once
+    from mobe.core.edge.services.tailnet import initialize_once, receipt_path
     calls = []
     def rpc(op, params):
         if op == 'membership-status':
@@ -83,8 +86,7 @@ def test_new_invite_after_completed_membership_redeems_again(tmp_path):
 
 
 def pending_redemption(home, invite):
-    from mobe.core.edge.services.forwarding.membership.migration import receipt_path
-    from mobe.core.edge.services.forwarding.membership.settings import durable_json_write
+    from mobe.core.edge.services.tailnet import receipt_path
     receipt = {'state': 'pending',
                'params': {'tailnetId': invite['tailnetId'], 'authority': invite['authority']},
                'redemption': {'operationId': 'redeem-' + invite['inviteId'], 'invite': invite},
@@ -100,9 +102,8 @@ def test_startup_stale_redemption_recovers_with_new_invite(tmp_path, monkeypatch
 
     device_reads = []
     monkeypatch.setattr(
-        migration,
-        'read_device_record',
-        lambda home: device_reads.append(home) or object(),
+        'mobe.core.edge.services.tailnet.DeviceKeyReader.read_device_identity',
+        lambda self: device_reads.append(self._home) or object(),
     )
     old_invite = {'tailnetId': 'space', 'inviteId': 'old', 'authority': {}, 'token': 'old-secret'}
     new_invite = old_invite | {'inviteId': 'new', 'token': 'new-secret'}
@@ -124,38 +125,39 @@ def test_startup_stale_redemption_recovers_with_new_invite(tmp_path, monkeypatch
 
     app = SimpleNamespace(mobe_home=tmp_path,
                           _forwarding_supervisor=SimpleNamespace(membership_request=rpc))
-    migration.migrate_for_app(app, plans=[])
+    app._tailnet_service = build_tailnet_service(app)
+    migrate_for_app(app, plans=[])
     assert len(calls) == 1
-    receipt = json.loads(migration.receipt_path(tmp_path, 'space').read_text())
+    receipt = json.loads(tailnet.receipt_path(tmp_path, 'space').read_text())
     assert receipt['state'] == 'pending'
     assert receipt['lastError']['code'] == 'INVITE_EXPIRED'
-    record = migration.read_degraded_redemption(tmp_path)
+    record = tailnet.read_degraded_redemption(tmp_path)
     assert record['code'] == 'INVITE_EXPIRED' and record['inviteId'] == 'old'
     assert 'stage=invite-redemption' in record['error'] and 'old-secret' not in record['error']
     assert record['retryable'] is False and record['nextAttemptAtMs'] is None
     print('startup_degraded: code=INVITE_EXPIRED; state=pending; redemption_calls=1')
 
     for attempt in (1, 2):
-        migration.migrate_for_app(app, plans=[])
+        migrate_for_app(app, plans=[])
         migration.retry_degraded_redemption(app)
     assert len(calls) == 1
-    assert migration.read_degraded_redemption(tmp_path) == record
+    assert tailnet.read_degraded_redemption(tmp_path) == record
     print('stale_invite_not_replayed: startups=2; retries=2; redemption_calls=1')
 
     migration.redeem_once(tmp_path, new_invite, rpc)
-    written = json.loads(migration.receipt_path(tmp_path, 'space').read_text())['redemption']['invite']['inviteId']
+    written = json.loads(tailnet.receipt_path(tmp_path, 'space').read_text())['redemption']['invite']['inviteId']
     print(f'inviteId_written={written}')
     assert written == 'new'
-    assert migration.read_degraded_redemption(tmp_path) is None
+    assert tailnet.read_degraded_redemption(tmp_path) is None
     for startup in (1, 2):
         before = len(calls)
-        migration.migrate_for_app(app, plans=[])
+        migrate_for_app(app, plans=[])
         migration.retry_degraded_redemption(app)
         assert len(calls) - before == 0
         print(f'post_rejoin_startup_{startup}: redemption_calls_before={before}; after={len(calls)}; delta=0')
     assert [call['invite']['inviteId'] for call in calls] == ['old', 'new']
     assert device_reads and all(home == tmp_path for home in device_reads)
-    receipt = json.loads(migration.receipt_path(tmp_path, 'space').read_text())
+    receipt = json.loads(tailnet.receipt_path(tmp_path, 'space').read_text())
     assert receipt['state'] == 'complete'
     assert receipt['redemption'] == {'operationId': 'redeem-new', 'invite': new_invite}
     assert 'lastError' not in receipt
@@ -169,9 +171,8 @@ def test_failed_fresh_invite_after_stale_one_retries_with_backoff(tmp_path, monk
 
     device_reads = []
     monkeypatch.setattr(
-        migration,
-        'read_device_record',
-        lambda home: device_reads.append(home) or object(),
+        'mobe.core.edge.services.tailnet.DeviceKeyReader.read_device_identity',
+        lambda self: device_reads.append(self._home) or object(),
     )
     old_invite = {'tailnetId': 'space', 'inviteId': 'old', 'authority': {}}
     fresh = old_invite | {'inviteId': 'fresh'}
@@ -191,27 +192,28 @@ def test_failed_fresh_invite_after_stale_one_retries_with_backoff(tmp_path, monk
 
     app = SimpleNamespace(mobe_home=tmp_path,
                           _forwarding_supervisor=SimpleNamespace(membership_request=rpc))
-    migration.migrate_for_app(app, plans=[])
+    app._tailnet_service = build_tailnet_service(app)
+    migrate_for_app(app, plans=[])
     with pytest.raises(ForwardingSidecarError) as caught:
         migration.redeem_once(tmp_path, fresh, rpc)
     assert caught.value.code == 'AUTHORITY_UNREACHABLE'
-    assert migration.read_degraded_redemption(tmp_path) is None
-    migration.migrate_for_app(app, plans=[])
-    record = migration.read_degraded_redemption(tmp_path)
+    assert tailnet.read_degraded_redemption(tmp_path) is None
+    migrate_for_app(app, plans=[])
+    record = tailnet.read_degraded_redemption(tmp_path)
     assert (record['inviteId'], record['code'], record['retryable']) == ('fresh', 'AUTHORITY_UNREACHABLE', True)
     assert record['nextAttemptAtMs'] > 0
     reachable = True
     record['nextAttemptAtMs'] = 0
-    migration.atomic_json_write(migration.degraded_redemption_path(tmp_path), record)
+    durable_json_write(degraded_redemption_path(tmp_path), record)
     migration.retry_degraded_redemption(app)
     assert calls == ['old', 'fresh', 'fresh', 'fresh']
     assert device_reads and all(home == tmp_path for home in device_reads)
-    assert json.loads(migration.receipt_path(tmp_path, 'space').read_text())['state'] == 'complete'
-    assert migration.read_degraded_redemption(tmp_path) is None
+    assert json.loads(tailnet.receipt_path(tmp_path, 'space').read_text())['state'] == 'complete'
+    assert tailnet.read_degraded_redemption(tmp_path) is None
 
 
 def test_expired_recorded_redemption_names_stage_without_exposing_token(tmp_path):
-    from mobe.core.edge.services.forwarding.membership.migration import initialize_once
+    from mobe.core.edge.services.tailnet import initialize_once
     receipt = pending_redemption(tmp_path, {'tailnetId': 'space', 'inviteId': 'old',
                                           'authority': {}, 'token': 'old-secret'})
 
@@ -231,7 +233,8 @@ def test_expired_recorded_redemption_names_stage_without_exposing_token(tmp_path
 
 def test_same_pending_invite_keeps_exact_request_until_reply(tmp_path):
     import json
-    from mobe.core.edge.services.forwarding.membership.migration import receipt_path, redeem_once
+    from mobe.core.edge.services.tailnet import receipt_path
+    from mobe.core.edge.services.forwarding.membership.migration import redeem_once
     invite = {'tailnetId': 'space', 'inviteId': 'same', 'authority': {}, 'token': 'saved-secret'}
     receipt = pending_redemption(tmp_path, invite)
     receipt['redemption']['operationId'] = 'saved-operation'
@@ -256,9 +259,8 @@ def test_failed_replacement_persists_only_fresh_request_for_restart(tmp_path, mo
     from mobe.core.edge.services.forwarding.membership import migration
     device_reads = []
     monkeypatch.setattr(
-        migration,
-        'read_device_record',
-        lambda home: device_reads.append(home) or object(),
+        'mobe.core.edge.services.tailnet.DeviceKeyReader.read_device_identity',
+        lambda self: device_reads.append(self._home) or object(),
     )
     invite = {'tailnetId': 'space', 'inviteId': 'old', 'authority': {}}
     pending_redemption(tmp_path, invite)
@@ -275,7 +277,7 @@ def test_failed_replacement_persists_only_fresh_request_for_restart(tmp_path, mo
     with pytest.raises(ForwardingSidecarError) as caught:
         migration.redeem_once(tmp_path, fresh, lost_reply)
     assert caught.value.code == 'AUTHORITY_UNREACHABLE'
-    receipt = json.loads(migration.receipt_path(tmp_path, 'space').read_text())
+    receipt = json.loads(tailnet.receipt_path(tmp_path, 'space').read_text())
     assert receipt['state'] == 'pending' and receipt['redemption']['invite'] == fresh
 
     def recovered(op, params):
@@ -286,15 +288,17 @@ def test_failed_replacement_persists_only_fresh_request_for_restart(tmp_path, mo
 
     app = SimpleNamespace(mobe_home=tmp_path,
                           _forwarding_supervisor=SimpleNamespace(membership_request=recovered))
-    migration.migrate_for_app(app, plans=[])
+    app._tailnet_service = build_tailnet_service(app)
+    migrate_for_app(app, plans=[])
     assert calls == [('invite-redeem', receipt['redemption'])] * 2
     assert device_reads and all(home == tmp_path for home in device_reads)
-    assert json.loads(migration.receipt_path(tmp_path, 'space').read_text())['state'] == 'complete'
+    assert json.loads(tailnet.receipt_path(tmp_path, 'space').read_text())['state'] == 'complete'
 
 
 def test_new_invite_does_not_reinitialize_completed_missing_store(tmp_path):
     import json
-    from mobe.core.edge.services.forwarding.membership.migration import receipt_path, redeem_once
+    from mobe.core.edge.services.tailnet import receipt_path
+    from mobe.core.edge.services.forwarding.membership.migration import redeem_once
     invite = {'tailnetId': 'space', 'inviteId': 'old', 'authority': {}}
     receipt = pending_redemption(tmp_path, invite)
     receipt['state'] = 'complete'
@@ -317,7 +321,8 @@ def test_new_invite_does_not_reinitialize_completed_missing_store(tmp_path):
 @pytest.mark.parametrize('same_invite', [False, True])
 def test_replacement_invite_preserves_recorded_authority(tmp_path, state, same_invite):
     import json
-    from mobe.core.edge.services.forwarding.membership.migration import receipt_path, redeem_once
+    from mobe.core.edge.services.tailnet import receipt_path
+    from mobe.core.edge.services.forwarding.membership.migration import redeem_once
     invite = {'tailnetId': 'space', 'inviteId': 'old', 'authority': {'deviceId': 'authority-a'}}
     receipt = pending_redemption(tmp_path, invite)
     receipt['state'] = state
@@ -339,7 +344,8 @@ def test_replacement_invite_preserves_recorded_authority(tmp_path, state, same_i
 
 
 def test_unknown_offline_directory_is_not_empty_and_can_retry(tmp_path, monkeypatch):
-    from mobe.core.edge.services.forwarding.membership.migration import migrate_for_app, receipt_path
+    from mobe.core.app.composition.tailnet.startup import migrate_for_app
+    from mobe.core.edge.services.tailnet import receipt_path
     from tests.daemon.forwarding.membership.hardening.support import LOCAL_DEVICE, OWNER, LegacyHome, legacy_row
 
     class UnknownDirectoryError(Exception):
@@ -375,8 +381,7 @@ def test_unknown_offline_directory_is_not_empty_and_can_retry(tmp_path, monkeypa
 
 
 def repinned_invite(home, *, state='complete', invite_id='fresh', has_pin=True):
-    from mobe.core.edge.services.forwarding.membership.settings import durable_json_write
-    from mobe.core.edge.services.forwarding.membership.migration import receipt_path
+    from mobe.core.edge.services.tailnet import receipt_path
     old = {'tailnetId': 'space', 'inviteId': 'old', 'authority': {'deviceId': 'authority-a'}}
     fresh = old | {'inviteId': invite_id, 'authority': {'deviceId': 'authority-b'}}
     receipt = pending_redemption(home, old)
@@ -391,7 +396,8 @@ def repinned_invite(home, *, state='complete', invite_id='fresh', has_pin=True):
 
 def test_completed_repin_accepts_fresh_invite_from_current_pin(tmp_path):
     import json
-    from mobe.core.edge.services.forwarding.membership.migration import receipt_path, redeem_once
+    from mobe.core.edge.services.tailnet import receipt_path
+    from mobe.core.edge.services.forwarding.membership.migration import redeem_once
     fresh = repinned_invite(tmp_path)
     calls = []
 
@@ -416,7 +422,8 @@ def test_completed_repin_accepts_fresh_invite_from_current_pin(tmp_path):
     (True, 'complete', 'fresh', False, 'AUTHORITY_PIN_MISMATCH'),
 ], ids=['store-missing', 'receipt-pending', 'same-invite-id', 'pin-missing'])
 def test_explicit_repin_rejoin_requires_each_condition(tmp_path, initialized, state, invite_id, has_pin, code):
-    from mobe.core.edge.services.forwarding.membership.migration import receipt_path, redeem_once
+    from mobe.core.edge.services.tailnet import receipt_path
+    from mobe.core.edge.services.forwarding.membership.migration import redeem_once
     fresh = repinned_invite(tmp_path, state=state, invite_id=invite_id, has_pin=has_pin)
     path = receipt_path(tmp_path, 'space')
     before = path.read_bytes()
@@ -440,7 +447,7 @@ def test_explicit_repin_rejoin_requires_each_condition(tmp_path, initialized, st
 def test_start_before_transport_refuses_private_loopback_tcp_on_posix(monkeypatch):
     from types import SimpleNamespace
 
-    import mobe.core.edge.services.forwarding.membership.migration as migration
+    import mobe.core.app.composition.tailnet.startup as startup
 
     app = SimpleNamespace(
         zenoh_listen=(),
@@ -448,14 +455,14 @@ def test_start_before_transport_refuses_private_loopback_tcp_on_posix(monkeypatc
     )
     events = []
     monkeypatch.setattr(
-        migration, 'plan_migrations', lambda app: events.append('plan') or []
+        startup, 'plan_migrations', lambda app: events.append('plan') or []
     )
     monkeypatch.setattr(
-        migration, 'migrate_for_app', lambda app, plans: events.append('migrate')
+        startup, 'migrate_for_app', lambda app, plans: events.append('migrate')
     )
 
     with pytest.raises(ValueError, match='private Unix listener or a Windows loopback TCP'):
-        migration.start_before_transport(
+        startup.start_before_transport(
             app, listen=('tcp/127.0.0.1:39111',), connect=()
         )
     assert app.zenoh_listen == ()
@@ -465,7 +472,7 @@ def test_start_before_transport_refuses_private_loopback_tcp_on_posix(monkeypatc
 def test_start_before_transport_accepts_private_loopback_tcp_on_windows(monkeypatch):
     from types import SimpleNamespace
 
-    import mobe.core.edge.services.forwarding.membership.migration as migration
+    import mobe.core.app.composition.tailnet.startup as startup
     import mobe.core.edge.services.forwarding.policy as policy
 
     gate_calls = []
@@ -478,11 +485,11 @@ def test_start_before_transport_accepts_private_loopback_tcp_on_windows(monkeypa
         _start_forwarding_supervisor=lambda: events.append('start'),
     )
     monkeypatch.setattr(
-        migration, 'plan_migrations', lambda app: events.append('plan') or []
+        startup, 'plan_migrations', lambda app: events.append('plan') or []
     )
-    monkeypatch.setattr(migration, 'migrate_for_app', lambda app, plans: events.append('migrate'))
+    monkeypatch.setattr(startup, 'migrate_for_app', lambda app, plans: events.append('migrate'))
 
-    migration.start_before_transport(
+    startup.start_before_transport(
         app, listen=('tcp/127.0.0.1:39111',), connect=()
     )
     assert app.zenoh_listen == ('tcp/127.0.0.1:39111',)
@@ -490,10 +497,10 @@ def test_start_before_transport_accepts_private_loopback_tcp_on_windows(monkeypa
     assert gate_calls
 
     with pytest.raises(ValueError, match='private Unix listener or a Windows loopback TCP'):
-        migration.start_before_transport(
+        startup.start_before_transport(
             app, listen=('tcp/0.0.0.0:39111',), connect=()
         )
     with pytest.raises(ValueError, match='sidecar slots only'):
-        migration.start_before_transport(
+        startup.start_before_transport(
             app, listen=(), connect=('tcp/127.0.0.1:39111',)
         )

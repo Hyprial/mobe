@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import difflib
 
+from mobe.core.edge.adapters.storage.replicated_spaces.document import blocks as block_map
+
 
 
 import hashlib
@@ -179,9 +181,12 @@ class FacadeContent:
         base_version: str | None = None,
         expect_version: str | None = None,
         create_only: bool = False,
+        blocks: bool = False,
     ) -> NodeInfo:
         space = self._space(space_id)
         self._ensure_writable(space)
+        if blocks:
+            content = block_map.encode(block_map.decode(content))
         if len(content.encode()) > ORGFS_TEXT_MAX:
             raise OrgFsError("too-large", {"maxBytes": ORGFS_TEXT_MAX, "use": "blob"})
         existing: _Node | None
@@ -202,7 +207,7 @@ class FacadeContent:
             created_doc = self._content_doc(space, created.doc_id or "")
 
             def initialize() -> None:
-                created_doc.set(content)
+                created_doc.set(content, blocks=blocks)
 
             def record_requirement() -> None:
                 created.required_content_frontier = created_doc.doc.get_state()
@@ -238,6 +243,10 @@ class FacadeContent:
                 "stale-write", {"expected": expect_version, "actual": existing.version}
             )
         current_doc = self._content_doc(space, existing.doc_id or "")
+        if blocks != current_doc.is_block_map:
+            raise OrgFsError("invalid-argument", {"message": "document kind mismatch"})
+        if blocks and (base_version is not None or expect_version is None):
+            raise OrgFsError("invalid-argument", {"message": "block updates require expect_version"})
         current = current_doc.value()
         if base_version is None:
             base = current
@@ -263,7 +272,7 @@ class FacadeContent:
         old_path = self._path(space, existing.node_id)
 
         def content_operation() -> None:
-            current_doc.set(value)
+            current_doc.set(value, blocks=blocks)
             existing.content_frontier += 1
 
         def tree_operation() -> None:

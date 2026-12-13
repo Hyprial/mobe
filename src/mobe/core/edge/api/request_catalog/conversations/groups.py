@@ -62,6 +62,11 @@ echoes caller-minted keys on success examples.  ``conversations.create``,
 ``conversations.members.add`` and ``conversations.members.remove`` return no
 operation key and rely on selector matching for ``title``, ``members`` and
 ``conversationId``.
+
+Decision notes (feed/recap slice 4a commit 1b, #746, 2026-12-13):
+``conversations.post`` accepts optional ``kind`` (``message`` | ``recap``)
+and ``tags`` (normalized recap tags) so humans and agents write recaps
+through the ordinary group post path.
 """
 
 from __future__ import annotations
@@ -72,7 +77,7 @@ from typing import Any
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from . import _HTTP, _IDENTITY, CALLER_ERRORS
-from .group_schema import GROUP_ID, GROUP_PROPERTIES, GROUP_REQUIRED, MEMBERS
+from .group_schema import GROUP_ID, GROUP_PROPERTIES, GROUP_REQUIRED, MEMBERS, TAGS
 
 JsonObject = dict[str, Any]
 
@@ -210,6 +215,8 @@ _POST_PARAMS = _params(
         **_STRING, "description": "A current member's id as conversations.get names it.",
     }},
     replyTo={**_STRING, "description": "The messageId of the group message this one answers."},
+    kind={"enum": ["message", "recap"], "description": "Block kind written to the conversation; omitted means message."},
+    tags={**TAGS, "description": "Normalized tags attached when posting a recap block."},
 )
 _POST_DELIVERY = {
     "type": "object",

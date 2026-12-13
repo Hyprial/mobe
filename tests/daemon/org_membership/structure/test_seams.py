@@ -36,33 +36,28 @@ class _RestoredDispatchHost:
         self.calls.append(params)
         return {"ok": True}
 
-    def _ipc_down(self, params):
+    def _ipc_worker_channel_request(self, params):
         self.calls.append(params)
         return {"ok": True}
 
 
-def test_a_migrated_name_without_a_binding_is_refused_before_the_legacy_router(
+def test_a_migrated_name_without_a_binding_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     host = _RestoredDispatchHost()
     monkeypatch.setattr(router_module, "METHOD_REGISTRY", frozenset())
-    monkeypatch.setattr(router_module, "MIGRATED_METHODS", frozenset({"management.adapter.remove"}))
     with pytest.raises(DaemonRequestError) as caught:
         _IpcDispatchMixin.handle(host, "management.adapter.remove", {"target": "group-x"})
     assert caught.value.code == ipc_errors.METHOD_NOT_FOUND
     assert host.calls == []
 
 
-def test_a_method_outside_the_migration_tables_still_uses_its_legacy_branch(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_worker_relay_uses_its_registry_binding() -> None:
     host = _RestoredDispatchHost()
-    monkeypatch.setattr(router_module, "MIGRATED_METHODS", frozenset())
-    assert "down" not in router_module.METHOD_REGISTRY
-    assert "down" not in router_module.MIGRATED_FAMILIES
-    result = _IpcDispatchMixin.handle(host, "down", {"target": "group-x"})
+    params = {"request": {"method": "targets"}}
+    result = _IpcDispatchMixin.handle(host, "worker.channel.request", params)
     assert result == {"ok": True}
-    assert host.calls == [{"target": "group-x"}]
+    assert host.calls == [params]
 
 
 def test_the_daemon_facade_table_and_allowlist_still_agree() -> None:

@@ -55,11 +55,14 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Mapping
+from typing import TYPE_CHECKING, Mapping
 
 from mobe.kernel import configured_mobe_home
 
 if TYPE_CHECKING:
+    import ssl
+    from urllib.request import BaseHandler
+
     from mobe.identity import HttpTransport
 
 __all__ = [
@@ -374,12 +377,12 @@ def issuer_transport(
 
     proxy = DaemonProxy.for_home(Path(home), environ=environ)
 
-    def _handler() -> Any:
+    def _handler(context: ssl.SSLContext | None) -> BaseHandler:
         try:
-            return proxy.handler()
+            return proxy.handler(context=context)
         except StoreUnavailable:
             return proxy_handler(
-                ProxySnapshot(source="unavailable", value=None, no_proxy=())
+                ProxySnapshot(source="unavailable", value=None, no_proxy=()), context=context
             )
 
     return HttpTransport(proxy_handler_factory=_handler)

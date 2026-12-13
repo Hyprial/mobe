@@ -28,6 +28,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from .environment import clear_update_environment
 from .receipt import InstallReceipt, read_install_receipt
 
 Json = dict[str, Any]
@@ -323,12 +324,10 @@ APPLY_LOG_FILENAME = "autoupdate-apply.log"
 
 def spawn_pending_restart(state_dir: Path) -> int:
     """Launch the installed CLI to apply a scheduler restart outside its parent session."""
-    from ..autoupdate import AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV
     from mobe.kernel import harden_private_path, spawn_detached_daemon
 
     environment = dict(os.environ)
-    for name in (AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV):
-        environment.pop(name, None)
+    clear_update_environment(environment)
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     log_path = state_dir / APPLY_LOG_FILENAME
     with log_path.open("a", encoding="utf-8") as stream:

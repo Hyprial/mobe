@@ -1,0 +1,397 @@
+/**
+ * Decision record (ppx-p4 model slice, 2026-12-12):
+ * - Focused controller tests for catalog reads alongside list reads, generation fencing, fail-closed null
+ *   catalog handling, legacy undefined-catalog fallback, exact capability-boolean gating, duplicate-click guard
+ *   through read-back + refresh, unconfirmed/disappeared post-write state handling, distinct failures and
+ *   secret hygiene on disallowed manual submission.
+ * - Pulls the baseline catalog and list rows from `contractExamples`; modified copies are used only for
+ *   negative-control capability overrides.
+ */
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { UserProviderCatalogResult, UserProviderSetEnabledParams } from '../../../src/client/generated/types';
+import { connectContractMock, contractExamples } from '../../../src/dev/contract-mock/index.ts';
+import {
+  createProviderAccountsApi,
+  ProviderRequestError,
+  useProviderKeysController,
+  type ProviderAccountsApi,
+  type ProviderEntry,
+  type ProviderKeysActions,
+  type ProviderKeysViewModel,
+} from '../../../src/features/model';
+import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
+
+interface ControllerState {
+  readonly model: ProviderKeysViewModel;
+  readonly actions: ProviderKeysActions;
+}
+
+const DECLARED_CATALOG = contractExamples('user.provider.catalog')
+  .find((item) => item.kind === 'success')!.result as unknown as UserProviderCatalogResult;
+
+const DECLARED_PROVIDERS = (
+  contractExamples('user.provider.list').find((item) => item.kind === 'success')!.result as {
+    readonly providers: readonly ProviderEntry[];
+  }
+).providers;
+
+const EXAMPLE_ENTRY: ProviderEntry = DECLARED_PROVIDERS[0]!;
+const MANAGED_ENTRY: ProviderEntry = {
+  provider: 'example-managed',
+  enabled: true,
+  accounts: [],
+  keys: [{ keyId: 'managed-key-id', enabled: true }],
+};
+
+function makeApi(overrides: Partial<ProviderAccountsApi> = {}): ProviderAccountsApi {
+  return {
+    list: vi.fn(async () => [EXAMPLE_ENTRY, MANAGED_ENTRY]),
+    catalog: vi.fn(async () => DECLARED_CATALOG),
+    importKey: vi.fn(async () => undefined),
+    beginLogin: vi.fn(async () => ({ operationId: 'op-1', state: 'waiting' as const, userCode: 'AB-CD', verificationUrl: 'https://example.invalid/device' })),
+    loginStatus: vi.fn(async () => ({ operationId: 'op-1', state: 'waiting' as const, userCode: 'AB-CD', verificationUrl: 'https://example.invalid/device' })),
+    submitCallback: vi.fn(async () => ({ operationId: 'op-1', state: 'done' as const, userCode: null, verificationUrl: null })),
+    cancelLogin: vi.fn(async () => undefined),
+    removeCredential: vi.fn(async () => undefined),
+    setEnabled: vi.fn(async () => undefined),
+    ...overrides,
+  };
+}
+
+function mountController(initialApi: ProviderAccountsApi) {
+  let latest!: ControllerState;
+  let swapApi!: (next: ProviderAccountsApi) => void;
+  function Probe() {
+    const [api, setApi] = useState(initialApi);
+    swapApi = setApi;
+    latest = useProviderKeysController(api);
+    return null;
+  }
+  renderWithNotifications(<Probe />);
+  return {
+    get: () => latest,
+    swap: (next: ProviderAccountsApi) => act(() => { swapApi(next); }),
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function dismissToasts() {
+  for (const close of screen.queryAllByRole('button', { name: '关闭提示' })) fireEvent.click(close);
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('catalog reads, fail-closed null state, legacy fallback and generation fencing', () => {
+  it('loads catalog from Contract Mock alongside list and handles stateless toggle without false success', async () => {
+    const bootstrap = await connectContractMock({ scenario: 'success' });
+    const api = createProviderAccountsApi({
+      client: bootstrap.connection.client,
+      methodAccess: bootstrap.connection.methodAccess,
+    })!;
+    const { get } = mountController(api);
+    await waitFor(() => expect(get().model.catalog).toEqual(DECLARED_CATALOG));
+    expect(get().actions.onSetEnabled).toBeTypeOf('function');
+
+    act(() => {
+      get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: false });
+    });
+    await waitFor(() => expect(get().model.switchBusy).toBe(false));
+    expect(screen.queryByText('已停用。')).toBeNull();
+    expect(screen.getByText(/状态未确认/)).toBeInTheDocument();
+  });
+
+  it('keeps catalog undefined on legacy clients while retaining manual add/login/removal and no switch', async () => {
+    const { catalog: _c, setEnabled: _s, ...legacy } = makeApi();
+    const { get } = mountController(legacy);
+    await waitFor(() => expect(get().model.gateway).toBe('running'));
+    expect(get().model.catalog).toBeUndefined();
+    expect(get().actions.onSetEnabled).toBeUndefined();
+
+    act(() => {
+      get().actions.onOpenAdd?.({ provider: 'example', method: 'api-key', keepExisting: true });
+    });
+    expect(get().model.dialog?.kind).toBe('add');
+    act(() => {
+      get().actions.onSubmitKey?.(() => 'sk-legacy-1234');
+    });
+    await waitFor(() => expect(legacy.importKey).toHaveBeenCalledWith({
+      provider: 'example',
+      secret: 'sk-legacy-1234',
+      createOnly: false,
+    }));
+  });
+
+  it('fails closed on all mutations when catalog is null (pending/failed) while preserving working list and refresh', async () => {
+    const catalogGate = deferred<UserProviderCatalogResult>();
+    const api = makeApi({
+      catalog: vi.fn()
+        .mockReturnValueOnce(catalogGate.promise)
+        .mockRejectedValueOnce(new ProviderRequestError('SERVICE_UNAVAILABLE', 'catalog', 'dispatched', 'user.provider.catalog'))
+        .mockResolvedValueOnce(DECLARED_CATALOG),
+    });
+    const { get } = mountController(api);
+    expect(get().model.catalog).toBeNull();
+
+    await act(async () => { catalogGate.resolve(DECLARED_CATALOG); });
+    await waitFor(() => expect(get().model.catalog).toEqual(DECLARED_CATALOG));
+
+    act(() => { get().actions.onRefresh(); });
+    await waitFor(() => expect(get().model.catalog).toBeNull());
+    expect(get().model.gateway).toBe('running');
+    expect(get().model.providers.map((p) => p.provider)).toEqual(['example', 'example-managed']);
+
+    act(() => { get().actions.onOpenAdd?.(); });
+    expect(get().model.dialog).toBeNull();
+    expectUnavailableToast('添加 Key暂不可用。');
+    dismissToasts();
+
+    act(() => { get().actions.onAskRemove?.('example', { kind: 'key', id: 'sample-key-id' }); });
+    expect(get().model.dialog).toBeNull();
+    expectUnavailableToast('删除账号或 Key暂不可用。');
+    dismissToasts();
+
+    act(() => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: false }); });
+    expectUnavailableToast('切换 example 状态暂不可用。');
+    expect(api.importKey).not.toHaveBeenCalled();
+    expect(api.beginLogin).not.toHaveBeenCalled();
+    expect(api.removeCredential).not.toHaveBeenCalled();
+    expect(api.setEnabled).not.toHaveBeenCalled();
+
+    act(() => { get().actions.onRefresh(); });
+    await waitFor(() => expect(get().model.catalog).toEqual(DECLARED_CATALOG));
+  });
+
+  it('fences overlapping list+catalog generations and clears catalog on list failure', async () => {
+    const firstList = deferred<readonly ProviderEntry[]>();
+    const firstCatalog = deferred<UserProviderCatalogResult>();
+    const secondEntries: ProviderEntry[] = [{ ...EXAMPLE_ENTRY, enabled: false }];
+    const emptyCatalog: UserProviderCatalogResult = { choices: [], capabilities: [] };
+    const api = makeApi({
+      list: vi.fn()
+        .mockReturnValueOnce(firstList.promise)
+        .mockResolvedValueOnce(secondEntries)
+        .mockRejectedValueOnce(new ProviderRequestError('DAEMON_ERROR', 'list', 'dispatched', 'user.provider.list')),
+      catalog: vi.fn()
+        .mockReturnValueOnce(firstCatalog.promise)
+        .mockResolvedValueOnce(emptyCatalog)
+        .mockResolvedValueOnce(DECLARED_CATALOG),
+    });
+    const { get } = mountController(api);
+
+    act(() => { get().actions.onRefresh(); });
+    await waitFor(() => expect(get().model.gateway).toBe('running'));
+    expect(get().model.providers[0]?.enabled).toBe(false);
+    expect(get().model.catalog).toEqual(emptyCatalog);
+
+    await act(async () => {
+      firstList.resolve([EXAMPLE_ENTRY]);
+      firstCatalog.resolve(DECLARED_CATALOG);
+    });
+    expect(get().model.providers[0]?.enabled).toBe(false);
+    expect(get().model.catalog).toEqual(emptyCatalog);
+
+    act(() => { get().actions.onRefresh(); });
+    await waitFor(() => expect(get().model.gateway).toBe('read-failed'));
+    expect(get().model.catalog).toBeNull();
+    act(() => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: true }); });
+    expect(api.setEnabled).not.toHaveBeenCalled();
+  });
+});
+
+describe('switch gating, duplicate-click guard, read-back verification and distinct failures', () => {
+  it('blocks duplicate clicks through read-back + refresh with no optimistic UI, then confirms observed state', async () => {
+    const writeGate = deferred<void>();
+    const postListGate = deferred<readonly ProviderEntry[]>();
+    const postCatalogGate = deferred<UserProviderCatalogResult>();
+    const api = makeApi({
+      list: vi.fn().mockResolvedValueOnce([EXAMPLE_ENTRY]).mockReturnValueOnce(postListGate.promise),
+      catalog: vi.fn().mockResolvedValueOnce(DECLARED_CATALOG).mockReturnValueOnce(postCatalogGate.promise),
+      setEnabled: vi.fn(() => writeGate.promise),
+    });
+    const { get } = mountController(api);
+    await waitFor(() => expect(get().model.catalog).toEqual(DECLARED_CATALOG));
+
+    act(() => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: false }); });
+    expect(get().model.switchBusy).toBe(true);
+    expect(get().model.providers[0]?.enabled).toBe(true);
+    expect(api.setEnabled).toHaveBeenCalledTimes(1);
+
+    act(() => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: false }); });
+    expect(api.setEnabled).toHaveBeenCalledTimes(1);
+
+    await act(async () => { writeGate.resolve(undefined); });
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    expect(api.catalog).toHaveBeenCalledTimes(2);
+    expect(get().model.switchBusy).toBe(true);
+
+    act(() => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: true }); });
+    expect(api.setEnabled).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      postListGate.resolve([{ ...EXAMPLE_ENTRY, enabled: false }]);
+      postCatalogGate.resolve(DECLARED_CATALOG);
+    });
+    await waitFor(() => expect(get().model.switchBusy).toBe(false));
+    expect(get().model.providers[0]?.enabled).toBe(false);
+    expect(screen.getByText('已停用。')).toBeInTheDocument();
+  });
+
+  it('reports changed or unconfirmed state with refresh guidance and no retry when post-write list keeps old state or drops target', async () => {
+    const api = makeApi({
+      list: vi.fn()
+        .mockResolvedValueOnce([EXAMPLE_ENTRY])
+        .mockResolvedValueOnce([EXAMPLE_ENTRY])
+        .mockResolvedValueOnce([]),
+    });
+    const { get } = mountController(api);
+    await waitFor(() => expect(get().model.catalog).toEqual(DECLARED_CATALOG));
+
+    act(() => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: false }); });
+    await waitFor(() => expect(get().model.switchBusy).toBe(false));
+    expect(api.setEnabled).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('已停用。')).toBeNull();
+    expect(screen.getByText(/状态未确认/)).toBeInTheDocument();
+    dismissToasts();
+
+    act(() => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'key', keyId: 'sample-key-id', enabled: false }); });
+    await waitFor(() => expect(get().model.switchBusy).toBe(false));
+    expect(api.setEnabled).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('已停用。')).toBeNull();
+    expect(screen.getByText(/已不存在/)).toBeInTheDocument();
+  });
+
+  it('never dispatches on account scope or false canSetEnabled capability booleans', async () => {
+    const noSwitchCatalog: UserProviderCatalogResult = {
+      ...DECLARED_CATALOG,
+      capabilities: DECLARED_CATALOG.capabilities.map((cap) => ({
+        ...cap,
+        canSetEnabled: false,
+        keys: cap.keys.map((key) => ({ ...key, canSetEnabled: false })),
+      })),
+    };
+    const api = makeApi({ catalog: vi.fn(async () => noSwitchCatalog) });
+    const { get } = mountController(api);
+    await waitFor(() => expect(get().model.catalog).toEqual(noSwitchCatalog));
+
+    const blocked: Array<[unknown, string]> = [
+      [{ provider: 'example', scope: 'account', accountId: 'acct-1', enabled: false }, '切换订阅账号状态暂不可用。'],
+      [{ provider: 'example', scope: 'provider', enabled: false }, '切换 example 状态暂不可用。'],
+      [{ provider: 'example', scope: 'key', keyId: 'sample-key-id', enabled: false }, '切换 Key 状态暂不可用。'],
+      [{ provider: 'example-managed', scope: 'provider', enabled: false }, '切换 example-managed 状态暂不可用。'],
+    ];
+    for (const [target, toast] of blocked) {
+      act(() => { get().actions.onSetEnabled?.(target as UserProviderSetEnabledParams); });
+      expectUnavailableToast(toast);
+      dismissToasts();
+    }
+    expect(api.setEnabled).not.toHaveBeenCalled();
+  });
+
+  it('keeps runtime refusal, UNSUPPORTED_CAPABILITY, MODEL_CONFIGURATION_CONFLICT and uncertain outcome distinct without auto-retry', async () => {
+    const setEnabled = vi.fn()
+      .mockRejectedValueOnce(new ProviderRequestError('METHOD_NOT_FOUND', 'set-enabled', 'not-dispatched', 'user.provider.setEnabled'))
+      .mockRejectedValueOnce(new ProviderRequestError('UNSUPPORTED_CAPABILITY', 'set-enabled', 'dispatched', 'user.provider.setEnabled'))
+      .mockRejectedValueOnce(new ProviderRequestError('MODEL_CONFIGURATION_CONFLICT', 'set-enabled', 'dispatched', 'user.provider.setEnabled'))
+      .mockRejectedValueOnce(new ProviderRequestError('SUBMIT_OUTCOME_UNKNOWN', 'set-enabled', 'dispatched', 'user.provider.setEnabled'));
+    const api = makeApi({ setEnabled });
+    const { get } = mountController(api);
+    await waitFor(() => expect(get().model.catalog).toEqual(DECLARED_CATALOG));
+
+    await act(async () => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: false }); });
+    await waitFor(() => expectUnavailableToast('切换 example 状态暂不可用。'));
+    expect(get().model.outcomeUnknown).toBe(false);
+    dismissToasts();
+
+    await act(async () => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'key', keyId: 'sample-key-id', enabled: false }); });
+    await waitFor(() => expectUnavailableToast('切换 Key 状态暂不可用。'));
+    expect(get().model.outcomeUnknown).toBe(false);
+    dismissToasts();
+
+    await act(async () => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'key', keyId: 'sample-key-id', enabled: false }); });
+    expect(await screen.findByText(/不允许更改此项状态/)).toBeInTheDocument();
+    expect(get().model.outcomeUnknown).toBe(false);
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    expect(api.catalog).toHaveBeenCalledTimes(2);
+    dismissToasts();
+
+    await act(async () => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: false }); });
+    await waitFor(() => expect(get().model.outcomeUnknown).toBe(true));
+
+    act(() => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: false }); });
+    expect(setEnabled).toHaveBeenCalledTimes(4);
+
+    act(() => { get().actions.onRefresh(); });
+    await waitFor(() => expect(get().model.outcomeUnknown).toBe(false));
+  });
+
+  it('ignores a late switch reply after connection change and resets catalog and switchBusy', async () => {
+    const writeGate = deferred<void>();
+    const first = makeApi({ setEnabled: vi.fn(() => writeGate.promise) });
+    const { catalog: _c, setEnabled: _s, ...second } = makeApi({
+      list: vi.fn(async () => [{ ...EXAMPLE_ENTRY, provider: 'other' }]),
+    });
+    const { get, swap } = mountController(first);
+    await waitFor(() => expect(get().model.catalog).toEqual(DECLARED_CATALOG));
+
+    act(() => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: false }); });
+    expect(get().model.switchBusy).toBe(true);
+
+    swap(second);
+    await waitFor(() => expect(get().model.catalog).toBeUndefined());
+    expect(get().model.switchBusy).toBe(false);
+
+    await act(async () => { writeGate.resolve(undefined); });
+    expect(first.list).toHaveBeenCalledTimes(1);
+    expect(first.catalog).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('capability-gated target denial on manual submission with secret hygiene', () => {
+  it('denies manual key, subscription and remove actions when catalog capability booleans are false, with neutral copy and no secret leak', async () => {
+    const consoleSpies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => undefined),
+    );
+    const SECRET = 'sk-managed-deny-secret-9981';
+    const api = makeApi();
+    const { get } = mountController(api);
+    await waitFor(() => expect(get().model.catalog).toEqual(DECLARED_CATALOG));
+
+    let cleared = false;
+    act(() => { get().actions.onOpenAdd?.(); });
+    act(() => { get().actions.onChangeAdd({ provider: 'example-managed', method: 'api-key' }); });
+    act(() => { get().actions.onSubmitKey?.(() => { cleared = true; return SECRET; }); });
+    expect(cleared).toBe(true);
+    expect(api.importKey).not.toHaveBeenCalled();
+    const keyDialog = get().model.dialog;
+    expect(keyDialog?.kind === 'add' ? keyDialog.error : null).toBe('当前服务商不允许此操作。');
+    expect(document.body.innerHTML).not.toContain(SECRET);
+
+    act(() => { get().actions.onChangeAdd({ provider: 'example-managed', method: 'subscription' }); });
+    act(() => { get().actions.onBeginLogin?.(); });
+    expect(api.beginLogin).not.toHaveBeenCalled();
+    const loginDialog = get().model.dialog;
+    expect(loginDialog?.kind === 'add' ? loginDialog.error : null).toBe('当前服务商不允许此操作。');
+
+    act(() => { get().actions.onCloseDialog(); });
+    act(() => { get().actions.onAskRemove?.('example-managed', { kind: 'key', id: 'managed-key-id' }); });
+    expect(get().model.dialog).toBeNull();
+    expect(api.removeCredential).not.toHaveBeenCalled();
+    expect(screen.getByText('当前服务商不允许此操作。')).toBeInTheDocument();
+
+    const consoleText = consoleSpies.flatMap((s) => s.mock.calls.flat().map(String)).join('\n');
+    expect(consoleText).not.toContain(SECRET);
+  });
+});

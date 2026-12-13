@@ -187,7 +187,13 @@ class _MessageSendMixin(_SendReceiptsMixin):
         )
         # Validated before any side effect: a refused send does not enter the
         # outbox, register a conversation or reach the dispatch gate.
+        from mobe.core.domain.messaging.interface import posted_block
+
         summary = check_summary(params.get("summary"), required=True)
+        try:
+            block = posted_block(params)
+        except ValueError as error:
+            raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
         # README ruling 39: an explicit reply association must name a message
         # id, so a non-string or empty ``replyTo`` is refused before the
         # payload is built (a malformed id could never close a request).
@@ -213,7 +219,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             from .groups.messages import send_to_group
 
             self._queue_agent_activity(caller.subject)
-            return send_to_group(self, params, sender=caller.sender, summary=summary)
+            return send_to_group(self, params, sender=caller.sender, summary=summary, block=block)
         if params.get("mentions") is not None:
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT, "mentions are only for a group conversation"
@@ -438,6 +444,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 payload=json.dumps(
                     {
                         "message": text,
+                        **block,
                         "topic": params.get("topic"),
                         # Ruling 39: the reply association belongs in the
                         # body of a message.send reply too, so the receiver

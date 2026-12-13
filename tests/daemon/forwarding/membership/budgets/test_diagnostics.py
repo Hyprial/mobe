@@ -6,7 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.edge.services.forwarding.membership import wire
-from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
+from mobe.core.edge.services.forwarding.policy import (
+    FORWARD_PROTOCOL_VERSION,
+    ForwardingSidecarError,
+)
 from mobe.core.edge.api.ipc.server import _IpcServerMixin
 from mobe.core.domain.cells.kinds.org.network.ipc import _translate
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
@@ -23,7 +26,7 @@ def response_error(data, code):
     controller._send = sent.append
 
     def response(match, *, deadline):
-        event = {"v": 7, "event": "error", "op": sent[-1]["op"],
+        event = {"v": FORWARD_PROTOCOL_VERSION, "event": "error", "op": sent[-1]["op"],
                  "requestId": sent[-1]["requestId"], "code": code,
                  "message": "secret-invite-payload", "data": data}
         assert match(event)

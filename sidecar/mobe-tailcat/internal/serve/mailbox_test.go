@@ -258,7 +258,7 @@ func TestServeMailboxSealOpenAndRedaction(t *testing.T) {
 		"params": membership.CreateParams{
 			OperationID: "op-inv-bound", TailnetID: "tn-mb", SpaceID: "tn-mb",
 			ExpiresAtMs: time.Now().Add(20 * time.Minute).UnixMilli(),
-			BoundOwner: "bob", BoundSubject: verifiedSub, BoundClientPublic: derivedEv.ClientPublic,
+			BoundOwner:  "bob", BoundSubject: verifiedSub, BoundClientPublic: derivedEv.ClientPublic,
 		},
 	})
 	invEv := waitEvent(t, auth, func(e proto.Event) bool { return e.RequestID == "inv-bound" })
@@ -320,7 +320,7 @@ func TestServeMailboxNotUpExpiredAndMalformedNoLeak(t *testing.T) {
 		t.Fatalf("not-up mailbox-open got %+v, want NOT_UP", ev2)
 	}
 
-	s.send(t, `{"v":7,"op":"mailbox-seal","requestId":"bad-json","payload":"`+secretLink+`","extra":"`+fakeCT+`"}`)
+	s.send(t, vFrame(`"op":"mailbox-seal","requestId":"bad-json","payload":"`+secretLink+`","extra":"`+fakeCT+`"`))
 	ev3 := waitEvent(t, s, func(e proto.Event) bool { return e.RequestID == "bad-json" })
 	if ev3.Event != "error" || ev3.Code != proto.CodeBadRequest {
 		t.Fatalf("malformed mailbox-seal got %+v, want BAD_REQUEST", ev3)

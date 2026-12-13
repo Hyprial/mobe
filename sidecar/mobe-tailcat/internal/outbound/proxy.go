@@ -66,8 +66,44 @@ func newPolicy(getenv func(string) string) *policy {
 		httpsProxy = httpProxy
 	}
 	cfg := &httpproxy.Config{HTTPProxy: clean(httpProxy), HTTPSProxy: clean(httpsProxy), NoProxy: first("NO_PROXY", "no_proxy")}
-	p.lookup = cfg.ProxyFunc()
+	route := getenv("MOBE_PROXY")
+	if route == "" {
+		p.lookup = cfg.ProxyFunc()
+		return p
+	}
+	if route == "direct" {
+		route = ""
+	}
+	if route != httpProxy || route != httpsProxy || route != cfg.HTTPProxy {
+		p.err = errors.New("inconsistent managed proxy settings")
+		return p
+	}
+	p.lookup = managedLookup(cfg)
 	return p
+}
+
+func managedLookup(cfg *httpproxy.Config) func(*url.URL) (*url.URL, error) {
+	exact := make(map[string]bool)
+	ranges := []string{"localhost", ".localhost"}
+	for _, rule := range strings.Split(cfg.NoProxy, ",") {
+		rule = strings.ToLower(strings.TrimSpace(rule))
+		if strings.HasPrefix(rule, ".") || rule == "*" || strings.Contains(rule, "/") || net.ParseIP(rule) != nil {
+			ranges = append(ranges, rule)
+		} else if rule != "" {
+			exact[rule] = true
+		}
+	}
+	cfg.NoProxy = strings.Join(ranges, ",")
+	lookup := cfg.ProxyFunc()
+	return func(target *url.URL) (*url.URL, error) {
+		host := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
+		if exact[host] {
+			return nil, nil
+		}
+		normalized := *target
+		normalized.Host = net.JoinHostPort(host, target.Port())
+		return lookup(&normalized)
+	}
 }
 
 var environment = newPolicy(os.Getenv)

@@ -144,6 +144,37 @@ func validInviteBinding(boundOwner, boundSubject, boundClientPublic string) bool
 	}
 	return ID(boundOwner, 1024) && validBareUID(boundSubject) && public(boundClientPublic)
 }
+func validConsumedFields(owner, deviceID, peer, masterPublic, serverPublic string) bool {
+	return ID(owner, 1024) &&
+		ID(deviceID, 1024) &&
+		public(peer) &&
+		public(masterPublic) &&
+		public(serverPublic) &&
+		masterPublic != serverPublic &&
+		peer != masterPublic &&
+		peer != serverPublic
+}
+func validInviteDecision(d InviteDecision) bool {
+	if d.BoundSubject != "" && !validBareUID(d.BoundSubject) {
+		return false
+	}
+	if !ID(d.InviteID, 128) || !ID(d.Generation, 128) || !ID(d.TailnetID, 1024) || !ID(d.SpaceID, 1024) {
+		return false
+	}
+	allEmpty := d.Owner == "" && d.DeviceID == "" && d.Peer == "" && d.MasterPublic == "" && d.ServerPublic == ""
+	consumed := validConsumedFields(d.Owner, d.DeviceID, d.Peer, d.MasterPublic, d.ServerPublic)
+	switch d.State {
+	case InviteStateIssued:
+		return allEmpty
+	case InviteStateRedeemed:
+		return consumed
+	case InviteStateWithdrawn:
+		return allEmpty || consumed
+	default:
+		return false
+	}
+}
+
 func public(s string) bool {
 	p, err := key.ParseNodePublicUntyped(mem.S(strings.TrimPrefix(s, "nodekey:")))
 	return err == nil && !p.IsZero() && p.String() == s

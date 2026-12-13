@@ -3,9 +3,8 @@ import json
 
 import pytest
 
-from mobe.core.edge.services.forwarding.membership.migration import (
-    migrate_for_app, plan_migrations, receipt_path, start_before_transport,
-)
+from mobe.core.app.composition.tailnet.startup import migrate_for_app, plan_migrations, start_before_transport
+from mobe.core.edge.services.tailnet import receipt_path
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from tests.daemon.forwarding.membership.hardening.support import LOCAL_DEVICE, OWNER, LegacyHome, legacy_row
 
@@ -76,7 +75,7 @@ def test_plan_is_executed_once_even_when_passed_explicitly(node):
 # --- Round 2: a 0.5.5.1 `pending` receipt is advisory, never replayed verbatim ---
 
 def sidecar_row(row: dict) -> dict:
-    from mobe.core.edge.services.forwarding.membership.migration import parse_legacy_member
+    from mobe.core.edge.services.tailnet import parse_legacy_member
     return {key: value for key, value in parse_legacy_member(row).items() if key != 'updatedAt'}
 
 

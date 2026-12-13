@@ -103,7 +103,7 @@ class ProxySnapshot:
         return _hostname_matches_rules(parsed, self.no_proxy)
 
     def child_environment(
-        self, base: Mapping[str, str], *, opt_in: bool = False
+        self, base: Mapping[str, str], *, opt_in: bool = False, export_schemes: bool = True
     ) -> dict[str, str]:
         """Project this snapshot into a detached child environment mapping."""
 
@@ -121,7 +121,7 @@ class ProxySnapshot:
             env[_MOBE_PROXY_ENV] = self.value
             env["NO_PROXY"] = no_proxy_csv
             env["no_proxy"] = no_proxy_csv
-            if self.value != _DIRECT_VALUE:
+            if export_schemes and self.value != _DIRECT_VALUE:
                 for name in _SCHEME_PROXY_EXPORT_NAMES:
                     env[name] = self.value
             return env

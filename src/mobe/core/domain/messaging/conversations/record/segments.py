@@ -25,13 +25,6 @@ Decision notes (phase A, S6; plan §2.0 "S6 placement", §3 "OrgFS"):
 - Reads remember a few parsed segments by (space, path, version), so a
   history page that hydrates many entries of one segment parses it once.
 
-Decision notes (slice GC1, group conversations):
-
-- The append discipline is the module function ``append_entries``, generic
-  over the line parser and the segment path, so the group log
-  (``conversations.groups``) appends with exactly the same rules.
-  ``SegmentStore`` calls it unchanged; only where its record refs are built
-  moved.
 """
 
 from __future__ import annotations
