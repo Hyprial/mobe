@@ -1,1 +1,1 @@
-"""Tests for authority-side org-member-admit sidecar callback and admission."""
+"""Tests for authority-side OrgFS member admission and decision reconciliation."""

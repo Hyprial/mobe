@@ -34,24 +34,6 @@ OPERATIONS = frozenset({
 })
 CAPABILITIES = frozenset({"tailnet-membership-v1", "tailnet-control-v2", "unix-inbound-v1"})
 CONTROL_FRAME_MAX_BYTES = 1 << 20
-_ADMIT_DATA_KEYS = frozenset({"tailnetId", "spaceId", "inviteId", "owner", "deviceId", "peer"})
-_ADMIT_REPLY_CODES = frozenset({
-    "AUTHORITY_REQUIRED",
-    "AUTHORITY_UNREACHABLE",
-    "BAD_REQUEST",
-    "INVITE_CONSUMED",
-    "INVITE_EXPIRED",
-    "INVITE_INVALID",
-    "MEMBER_CONFLICT",
-    "MEMBER_REVOKED",
-    "MEMBERSHIP_LIMIT_EXCEEDED",
-    "MEMBERSHIP_NOT_INITIALIZED",
-    "NO_WRITE_AUTHORITY_REQUIRED",
-    "NO_WRITE_INVITE_INVALID",
-    "NO_WRITE_MEMBER_CONFLICT",
-    "NO_WRITE_ORG_ACTION_NOT_AUTHORIZED",
-    "ORG_ACTION_NOT_AUTHORIZED",
-})
 
 
 def _diagnostic_node(value: object) -> bool:

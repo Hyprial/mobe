@@ -57,7 +57,7 @@ def admit_org_member(app, **fields):
 
 class _ForbiddenMembershipSidecar:
     def membership_request(self, op: str, params: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
-        raise AssertionError(f"nested membership_request({op!r}) is forbidden inside callback")
+        raise AssertionError(f"nested membership_request({op!r}) is forbidden during local admission")
 
 
 def _make_app(
@@ -141,7 +141,7 @@ def _row(fs: LocalOrgFs, space_id: str, principal: str):
 
 
 def _sidecar_script(tmp_path: Path) -> Path:
-    script = tmp_path / "callback_sidecar.py"
+    script = tmp_path / "admission_sidecar.py"
     script.write_text(
         "import json, sys\n"
         "from pathlib import Path\n"
@@ -190,7 +190,7 @@ def _wait_replies(receipt: Path, count: int, timeout: float = 5.0) -> list[dict[
             if len(replies) >= count:
                 return replies
         time.sleep(0.02)
-    raise AssertionError(f"timed out waiting for {count} callback replies")
+    raise AssertionError(f"timed out waiting for {count} admission description replies")
 
 
 def test_description_read_does_not_grant_membership(tmp_path: Path) -> None:

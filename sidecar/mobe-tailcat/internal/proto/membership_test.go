@@ -81,13 +81,6 @@ func TestV8InviteV3AndMemberAdmitContract(t *testing.T) {
 	}
 
 	peer := "nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	validEvents := []string{
-	}
-	for _, line := range validEvents {
-		if _, err := ParseEvent([]byte(line)); err != nil {
-			t.Fatalf("rejected valid event %s: %v", line, err)
-		}
-	}
 	invalidEvents := []string{
 		vFrame(`"event":"org-member-admit","requestId":"admit-1","data":{"tailnetId":"root","spaceId":"sub","inviteId":"inv-1","owner":"user:bob","deviceId":"dev-1","peer":"` + peer + `"}`),
 		vFrame(`"event":"org-member-admit","data":{"tailnetId":"root","spaceId":"sub","inviteId":"inv-1","owner":"user:bob","deviceId":"dev-1","peer":"` + peer + `"}`),
