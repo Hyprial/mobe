@@ -148,7 +148,7 @@ import {
   isChatSendMethodRefused,
   type ChatSendApi,
 } from './daemon-api';
-import type { ConversationHead, ConversationKind, ConversationPage, GroupHead, HistoryPage, HistoryMode, QueryEntry } from './message-read-api';
+import { historyBlockMetadata, type ConversationHead, type ConversationKind, type ConversationPage, type GroupHead, type HistoryPage, type HistoryMode, type QueryEntry } from './message-read-api';
 import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, nextHistoryQuery, pollHistory, TAIL_HISTORY_QUERY, type HistoryProgress } from './history-progress';
 import { sendSessionsFromMessages, type SendDirectoryTarget } from './send-session-selection';
 import { agentTargetDisplayName } from '../../agent-chat';
@@ -289,25 +289,18 @@ function authorOf(
   return ownerAlias && from.startsWith('user:u.') && to === peer ? 'user' : 'assistant';
 }
 
-function messageOf(
-  entry: HistoryPage['entries'][number],
-  targetId: string,
-  identity?: string,
-): ConversationMessage {
+function messageOf(entry: HistoryPage['entries'][number], targetId: string, identity?: string): ConversationMessage {
+  const sender = typeof entry.author === 'string' && entry.author.length > 0 ? entry.author : entry.from;
   const system = entry.messageClass === 'system';
   return {
-    id: entry.messageId, targetId, author: system ? 'system' : authorOf(entry, targetId, identity), text: entry.message,
-    createdAt: new Date(entry.createdAtMs).toISOString(),
-    ...(entry.bodyOmitted === undefined ? {} : { bodyNotRecorded: true }),
+    id: entry.messageId, targetId, author: system ? 'system' : authorOf({ ...entry, from: sender }, targetId, identity),
+    text: entry.message, createdAt: new Date(entry.createdAtMs).toISOString(),
+    ...(system ? {} : { authorId: sender }), ...(entry.bodyOmitted === undefined ? {} : { bodyNotRecorded: true }),
+    ...historyBlockMetadata(entry),
   };
 }
 
-function mergeMessages(
-  current: readonly ConversationMessage[],
-  entries: HistoryPage['entries'],
-  targetId: string,
-  identity?: string,
-): ConversationMessage[] {
+function mergeMessages(current: readonly ConversationMessage[], entries: HistoryPage['entries'], targetId: string, identity?: string): ConversationMessage[] {
   const messages = new Map(current.map(message => [message.id, message]));
   for (const item of entries) messages.set(item.messageId, messageOf(item, targetId, identity));
   return [...messages.values()].sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? '') || a.id.localeCompare(b.id));
@@ -664,22 +657,22 @@ export class ConnectedChatController {
     this.update({ drafts: { ...this.snapshot.drafts, [targetId]: value } });
   };
 
-  async send(targetId: string, text: string): Promise<void> {
+  async send(
+    targetId: string, text: string, options?: { readonly kind?: 'message' | 'recap'; readonly tags?: readonly string[] },
+  ): Promise<void> {
     const send = this.port.send;
     const entry = this.snapshot.entries[targetId] ?? EMPTY_ENTRY;
     const conversationId = entry.conversationId;
     if (!send || !this.port.identity || this.port.isCurrentSession?.() === false) return;
     if (!this.port.targets && this.snapshot.activeTargetId !== targetId) return;
-    if (!this.canAddress(targetId, conversationId)) return;
-    if (entry.operation?.status === 'in-flight') return;
-    if (text.trim().length === 0) return;
+    if (!this.canAddress(targetId, conversationId) || entry.operation?.status === 'in-flight' || text.trim().length === 0) return;
+    const kind = options?.kind;
+    const tags = options?.tags && options.tags.length > 0 ? [...options.tags] : undefined;
     const previousStatus = entry.operation?.status;
-    this.entry(targetId, {
-      operation: { targetId, requestId: '', status: 'in-flight', canRetry: false },
-      notice: undefined,
-    });
+    this.entry(targetId, { operation: { targetId, requestId: '', status: 'in-flight', canRetry: false }, notice: undefined });
     const outcome = await send.send({
-      to: [targetId], message: text, ...(conversationId === null ? {} : { conversationId }),
+      to: [targetId], message: text,
+      ...(conversationId === null ? {} : { conversationId }), ...(kind ? { kind } : {}), ...(tags ? { tags } : {}),
     });
     if (this.port.isCurrentSession?.() === false) return;
     if (this.port.targets && !this.knownTarget(targetId)) return;
@@ -707,8 +700,9 @@ export class ConnectedChatController {
         },
         notice: undefined,
         messages: [...(this.snapshot.entries[targetId]?.messages ?? []), {
-          id: outcome.messageId, targetId, author: 'user', createdAt: new Date().toISOString(),
-          text, delivery: 'sent',
+          id: outcome.messageId, targetId, author: 'user', authorId: this.port.identity,
+          createdAt: new Date().toISOString(), text, delivery: 'sent',
+          ...(kind === 'recap' ? { blockKind: 'recap' as const } : {}), ...(tags ? { tags } : {}),
         }],
       });
       this.update({ drafts: { ...this.snapshot.drafts, [targetId]: '' } });

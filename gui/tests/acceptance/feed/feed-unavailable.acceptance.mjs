@@ -8,6 +8,10 @@ import { ipcCall, startRealDaemon } from '../support/daemon.mjs';
 import { REPO_ROOT, driverEnabled, recordNotRun, withRoot } from '../support/home.mjs';
 
 const methods = [
+  'feed.blocks.get', 'feed.blocks.like.set', 'feed.blocks.list',
+  'feed.blocks.publish', 'feed.blocks.read', 'feed.blocks.ref.resolve',
+  'feed.blocks.related.list', 'feed.blocks.replies.list', 'feed.blocks.save.set',
+  'feed.blocks.status',
   'feed.get', 'feed.like.set', 'feed.list', 'feed.publish', 'feed.read', 'feed.ref.resolve',
   'feed.related.list', 'feed.replies.list', 'feed.save.set', 'feed.status',
   'notifications.list', 'notifications.seen', 'notifications.status',
@@ -112,7 +116,7 @@ test('real daemon preserves unavailable feed and notification capabilities', { t
       });
       assert.deepEqual(calls, []);
       assert.deepEqual(errors, []);
-      t.diagnostic('13 declared-only IPC refusals; 0 browser feed or notification requests at desktop and phone widths');
+      t.diagnostic('23 declared-only IPC refusals; 0 browser feed or notification requests at desktop and phone widths');
       await browser.close();
       browser = undefined;
       await terminateGuiAndCheck(gui, { daemon });

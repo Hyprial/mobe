@@ -32,6 +32,10 @@ RECAP = {
     "conversations.recap.request",
     "conversations.recap.tags.add",
 }
+CONVERSATION_BLOCKS = {
+    "conversations.block.edit",
+    "conversations.members.publish.set",
+}
 CONVERSATION_SURFACE = {
     "conversations.unread.list",
     "conversations.read.mark",
@@ -50,6 +54,18 @@ FEED = {
     "feed.replies.list",
     "feed.ref.resolve",
 }
+FEED_BLOCKS = {
+    "feed.blocks.publish",
+    "feed.blocks.list",
+    "feed.blocks.get",
+    "feed.blocks.like.set",
+    "feed.blocks.save.set",
+    "feed.blocks.read",
+    "feed.blocks.related.list",
+    "feed.blocks.status",
+    "feed.blocks.replies.list",
+    "feed.blocks.ref.resolve",
+}
 NOTIFICATIONS = {"notifications.list", "notifications.seen", "notifications.status"}
 ACCOUNT = {
     "user.device.list",
@@ -67,7 +83,7 @@ AVATAR = {
     "avatar.image.read",
 }
 LIBRARY = {"agent.library.list"}
-EXPECTED = RECAP | CONVERSATION_SURFACE | FEED | NOTIFICATIONS | ACCOUNT | AVATAR | LIBRARY
+EXPECTED = RECAP | CONVERSATION_BLOCKS | CONVERSATION_SURFACE | FEED | FEED_BLOCKS | NOTIFICATIONS | ACCOUNT | AVATAR | LIBRARY
 PING = {
     "version": __version__,
     "nodeId": "node",
@@ -145,3 +161,62 @@ def test_contract_carries_examples_and_the_http_profile(method: str) -> None:
     assert keyed == (spec.mock_echo is not None)
     if keyed:
         assert {"operationId", "replayed"} <= set(spec.result_schema["properties"])
+
+
+def test_additive_conversation_block_and_publish_whitelist_contracts() -> None:
+    edit_spec = METHOD_REGISTRY.get("conversations.block.edit").spec  # type: ignore[union-attr]
+    assert set(edit_spec.params_schema["required"]) == {"conversationId", "blockId"}
+    assert {"message", "tags"} <= set(edit_spec.params_schema["properties"])
+
+    whitelist_spec = METHOD_REGISTRY.get("conversations.members.publish.set").spec  # type: ignore[union-attr]
+    assert set(whitelist_spec.params_schema["required"]) == {"conversationId", "memberId", "canPublish"}
+
+    get_conv_spec = METHOD_REGISTRY.get("conversations.get").spec  # type: ignore[union-attr]
+    member_props = get_conv_spec.result_schema["properties"]["members"]["items"]["properties"]
+    assert member_props["canPublish"] == {
+        "type": "boolean",
+        "description": "Whether this member is on the conversation's publish whitelist.",
+    }
+    assert "canPublish" not in get_conv_spec.result_schema["properties"]["members"]["items"]["required"]
+
+
+def test_feed_blocks_contracts_use_block_identity_without_legacy_post_id() -> None:
+    import json
+
+    ops = _operations()
+    for method in sorted(FEED_BLOCKS):
+        text = json.dumps(ops[method], sort_keys=True)
+        assert '"postId"' not in text, method
+        assert '"recapId"' not in text, method
+        assert '"FEED_POST_' not in text, method
+
+    publish_spec = METHOD_REGISTRY.get("feed.blocks.publish").spec  # type: ignore[union-attr]
+    assert set(publish_spec.params_schema["required"]) == {"conversationId", "blockId", "published"}
+    assert "idempotencyKey" not in publish_spec.params_schema["properties"]
+    assert set(publish_spec.result_schema["required"]) == {
+        "conversationId", "blockId", "published", "publishedBy", "publishedAtMs",
+    }
+
+    list_spec = METHOD_REGISTRY.get("feed.blocks.list").spec  # type: ignore[union-attr]
+    assert set(list_spec.result_schema["required"]) == {"items", "total", "nextCursor"}
+    item_props = set(list_spec.result_schema["properties"]["items"]["items"]["properties"])
+    assert item_props == {
+        "conversationId", "blockId", "ref", "conversationKind", "conversationTitle",
+        "org", "canReply", "author", "message", "tags", "createdAtMs", "editedAtMs",
+        "publishedBy", "publishedAtMs", "canUnpublish", "likeCount", "liked", "saved",
+        "replyCount", "unread",
+    }
+
+    get_spec = METHOD_REGISTRY.get("feed.blocks.get").spec  # type: ignore[union-attr]
+    assert set(get_spec.params_schema["required"]) == {"conversationId", "blockId"}
+    assert set(get_spec.result_schema["required"]) == {"item"}
+
+    read_spec = METHOD_REGISTRY.get("feed.blocks.read").spec  # type: ignore[union-attr]
+    assert set(read_spec.params_schema["required"]) == {"items"}
+    assert set(read_spec.result_schema["required"]) == {"cleared"}
+
+    status_spec = METHOD_REGISTRY.get("feed.blocks.status").spec  # type: ignore[union-attr]
+    assert set(status_spec.result_schema["required"]) == {"relatedUnread", "hasUnreadPosts"}
+
+    resolve_spec = METHOD_REGISTRY.get("feed.blocks.ref.resolve").spec  # type: ignore[union-attr]
+    assert set(resolve_spec.result_schema["required"]) == {"conversationId", "blockId", "org"}

@@ -22,8 +22,8 @@ const ids = new Set(operations.map(operation => operation.operationId));
 const declared = new Set(document['x-mobe-methods'].map(method => method.name));
 const httpExposed = new Set(document['x-mobe-methods']
   .filter(method => method.httpExposed === true).map(method => method.name));
-const APPROVED_HTTP_COUNT = 153;
-const APPROVED_METHOD_COUNT = 259;
+const APPROVED_HTTP_COUNT = 165;
+const APPROVED_METHOD_COUNT = 271;
 
 describe('daemon request HTTP projection gap', () => {
   // The count pin forces every new HTTP exposure through review: bump it only
@@ -119,7 +119,9 @@ describe('daemon request HTTP projection gap', () => {
       'avatar.image.upload.commit',
       'avatar.list',
       'avatar.set',
+      'conversations.block.edit',
       'conversations.find',
+      'conversations.members.publish.set',
       'conversations.read.mark',
       'conversations.recap.request',
       'conversations.recap.status',
@@ -132,6 +134,16 @@ describe('daemon request HTTP projection gap', () => {
       'daemon.proxy.test',
       'daemon.restart',
       'doctor.model-catalog',
+      'feed.blocks.get',
+      'feed.blocks.like.set',
+      'feed.blocks.list',
+      'feed.blocks.publish',
+      'feed.blocks.read',
+      'feed.blocks.ref.resolve',
+      'feed.blocks.related.list',
+      'feed.blocks.replies.list',
+      'feed.blocks.save.set',
+      'feed.blocks.status',
       'feed.get',
       'feed.like.set',
       'feed.list',

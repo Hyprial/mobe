@@ -721,4 +721,47 @@ describe('useChatController', () => {
       .toHaveClass('chat-message--highlight'));
     expect(view.navigate).not.toHaveBeenCalled();
   });
+
+  it('lets a human create a typed recap with optional tags from the normal group composer and resets mode', async () => {
+    const { capabilities, calls } = world();
+    open(capabilities, { conversationId: GROUP });
+    await screen.findByText('群里好');
+    const toggle = screen.getByRole('button', { name: '发小结' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.change(screen.getByRole('textbox', { name: '小结标签' }), { target: { value: 'release, v1' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: '人写的群小结' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(calls.posts).toEqual([
+      expect.objectContaining({
+        conversationId: GROUP,
+        message: '人写的群小结',
+        kind: 'recap',
+        tags: ['release', 'v1'],
+      }),
+    ]));
+    expect(await screen.findByText('人写的群小结')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '发小结' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('textbox', { name: '小结标签' })).toBeNull();
+  });
+
+  it('lets a human create a typed recap from the normal direct-chat composer via message.send', async () => {
+    const { capabilities, calls } = world();
+    open(capabilities, { conversationId: DOCUMENT });
+    await screen.findByRole('button', { name: 'mobe://share/abc' });
+    fireEvent.click(screen.getByRole('button', { name: '发小结' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '小结标签' }), { target: { value: 'design' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: '人写的单聊小结' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(calls.sent).toEqual([
+      expect.objectContaining({
+        message: '人写的单聊小结',
+        kind: 'recap',
+        tags: ['design'],
+      }),
+    ]));
+    expect(await screen.findByText('人写的单聊小结')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '发小结' })).toHaveAttribute('aria-pressed', 'false');
+  });
 });

@@ -389,7 +389,8 @@ def test_every_handler_forwards_to_the_real_ipc_entry(
     }
 
     def recorder(name: str):
-        def record(app: Any, params: dict[str, Any]) -> dict[str, Any]:
+        def record(app: Any, params: dict[str, Any], *, declared_errors=()) -> dict[str, Any]:
+            assert declared_errors == (ORG_JOIN_SPEC.errors if name == "join" else ())
             calls.append((name, app, dict(params)))
             return results[name]
 
