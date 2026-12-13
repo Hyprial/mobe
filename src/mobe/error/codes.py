@@ -361,6 +361,9 @@ Rules:
   2026-12-13): raised by ``conversations.block.edit`` and ``feed.blocks.publish``
   when a conversation has no block with the given id or when a non-recap block
   is targeted for publication.
+- ``FEED_REF_INVALID`` (feed/recap #746, Slice 4c, 2026-12-13): raised by
+  ``feed.blocks.ref.resolve`` when ``ref`` does not match the
+  ``mobe://feed/<conversationId>/<blockId>`` grammar.
 """
 
 USER_KEY_ABSENT = "USER_KEY_ABSENT"
@@ -435,6 +438,7 @@ CONVERSATION_NOT_FOUND = "CONVERSATION_NOT_FOUND"
 CONVERSATION_NOT_MEMBER = "CONVERSATION_NOT_MEMBER"
 BLOCK_NOT_FOUND = "BLOCK_NOT_FOUND"
 BLOCK_NOT_PUBLISHABLE = "BLOCK_NOT_PUBLISHABLE"
+FEED_REF_INVALID = "FEED_REF_INVALID"
 AGENT_ADDRESS_RETIRED = "AGENT_ADDRESS_RETIRED"
 AGENT_CREATE_COMMIT_FAILED = "AGENT_CREATE_COMMIT_FAILED"
 AGENT_CREATE_ROLLBACK_PENDING = "AGENT_CREATE_ROLLBACK_PENDING"
