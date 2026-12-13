@@ -9,6 +9,8 @@ import pytest
 from mobe.core.app.application.messaging.feed import FeedService
 from mobe.core.domain.messaging.interface import ConversationReactions, PersonalState, block_path, read_blocks
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.conversations.group_messages.group_message_support import group_daemon, handle, make_group, send
+from tests.support.golden.app import golden_daemon as golden_daemon
 
 from .support import (
     DIRECT_ID,
@@ -245,7 +247,7 @@ def test_like_authorizes_before_the_snapshot_change(monkeypatch):
 
     def observe(fs, space, cid, change, **kwargs):
         before = app.history_calls
-        assert before > 0
+        assert before > 0 and kwargs["retry"] is False
         result = original(fs, space, cid, change, **kwargs)
         calls.append(app.history_calls - before)
         return result
@@ -272,3 +274,74 @@ def test_invalid_feed_read_rejects_batch_without_moving_any_position(cid, bid):
         _call(app, "read", items=items)
     assert refused.value.code == ipc_errors.INVALID_ARGUMENT
     assert fs.read_text(space, path)[0] == before
+
+
+@pytest.mark.parametrize("retry,conflict,expected", [(False, False, 1), (False, True, 1), (True, True, 2)])
+def test_block_commit_attempts(monkeypatch, retry, conflict, expected):
+    from mobe.core.domain.messaging.interface import update_blocks
+    from mobe.core.runtime.ports import StorageError
+
+    _, fs, space = _wired_app()
+    writes = []
+    write = fs.write_text
+
+    def count(*args, **kwargs):
+        writes.append(args[1])
+        if conflict:
+            raise StorageError("stale-write")
+        return write(*args, **kwargs)
+
+    monkeypatch.setattr(fs, "write_text", count)
+    try:
+        update_blocks(fs, space, GROUP_ID, lambda rows: rows.update(test="1"), retry=retry)
+        assert not conflict
+    except StorageError as error:
+        assert conflict and error.code == "stale-write"
+    assert writes == [block_path(GROUP_ID)] * expected
+
+
+@pytest.mark.parametrize("action", ["write", "unpublish", "remove"])
+def test_like_on_live_group(golden_daemon, monkeypatch, action):
+    boot = group_daemon(golden_daemon, monkeypatch)
+    cid = make_group(boot)
+    bid = send(boot, cid, "Recap", key="race", kind="recap")["messageId"]
+    ref = dict(conversationId=cid, blockId=bid)
+    handle(boot, "feed.blocks.publish", **ref, published=True)
+    placement = boot.app._conversation_placement
+    space = placement.write_space(placement.authority())
+    key = f"reaction:like:{bid}:{boot.agent_id('alpha')}"
+    original = ConversationReactions.set_like
+    calls = []
+
+    def commit(self, *args, **kwargs):
+        calls.append(boot.fs.stat(space, block_path(cid)).version)
+        if action == "unpublish":
+            handle(boot, "feed.blocks.publish", **ref, published=False)
+        elif action == "remove":
+            handle(boot, "conversations.members.remove", conversationId=cid,
+                   memberId=boot.agent_id("alpha"), idempotencyKey="remove-alpha")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ConversationReactions, "set_like", commit)
+    request = {**boot.caller("alpha"), **ref, "liked": True}
+    if action == "write":
+        boot.app._ipc_feed_request("feed.blocks.like.set", request, "ipc")
+        raw = read_blocks(boot.fs, space, cid)
+        assert json.loads(raw[key])["principal"] == boot.agent_id("alpha")
+        boot.app._feed_service = None
+        item = boot.app._ipc_feed_request("feed.blocks.get", {**boot.caller("beta"), **ref}, "ipc")["item"]
+        assert item["likeCount"] == 1 and not item["liked"]
+    else:
+        with pytest.raises(DaemonRequestError) as error:
+            boot.app._ipc_feed_request("feed.blocks.like.set", request, "ipc")
+        code = ipc_errors.BLOCK_NOT_FOUND if action == "unpublish" else ipc_errors.CONVERSATION_NOT_MEMBER
+        assert error.value.code == code
+        assert key not in read_blocks(boot.fs, space, cid)
+    assert len(calls) == 1
+
+
+def test_missing_messaging_org_provider_fails_closed(monkeypatch):
+    app, _, _ = _wired_app()
+    monkeypatch.setattr(app._conversation_placement, "org_spaces", None, raising=False)
+    with pytest.raises(ipc_errors.DaemonUnavailableError):
+        _call(app, "list")
