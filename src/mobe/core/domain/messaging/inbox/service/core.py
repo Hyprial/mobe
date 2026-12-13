@@ -45,6 +45,7 @@ from mobe.core.domain.messaging.delivery import (
     ensure_body_retention_schema,
 )
 from mobe.core.domain.messaging.inbox.envelope.rules import message_class_of
+from mobe.core.domain.messaging.inbox.history import ensure_history_cutover
 
 """SQLite-backed outbox, inbox, deduplication, FIFO, DLQ and custody state."""
 DAY_MS = 86_400_000
@@ -506,6 +507,7 @@ class InboxServiceCoreMixin:
         )
         ensure_envelope_columns(self._db)
         ensure_body_retention_schema(self._db)
+        ensure_history_cutover(self._db)
         self._db.commit()
 
     def _create_batch_schema(self, inbox_columns: set[str]) -> None:
@@ -663,11 +665,16 @@ class InboxServiceCoreMixin:
         )
         self._db.execute(
             f"""INSERT OR IGNORE INTO outbox (
-                   message_id, conversation_id, sender, recipient, payload, intent,
+                   rowid, message_id, conversation_id, sender, recipient, payload, intent,
                    lifecycle, idempotency_key, created_at_ms,
                    message_expires_at_ms, expires_at_ms, next_attempt_ms,
                    retry_started_at_ms, summary, {ENVELOPE_COLUMN_LIST}
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {ENVELOPE_PLACEHOLDERS})""",
+               ) VALUES (
+                   MAX(
+                       COALESCE((SELECT MAX(rowid) FROM outbox), 0),
+                       COALESCE((SELECT floor_position FROM history_cutover WHERE source = 'outbox'), 0)
+                   ) + 1,
+                   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {ENVELOPE_PLACEHOLDERS})""",
             (
                 message.message_id,
                 message.conversation_id,
@@ -696,10 +703,15 @@ class InboxServiceCoreMixin:
             # retained inbox copy of a same-daemon delivery.
             self._db.execute(
                 f"""INSERT OR IGNORE INTO sender_copies (
-                       message_id, conversation_id, sender, recipient, payload,
+                       rowid, message_id, conversation_id, sender, recipient, payload,
                        intent, lifecycle, idempotency_key, created_at_ms,
                        message_expires_at_ms, {ENVELOPE_COLUMN_LIST}
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {ENVELOPE_PLACEHOLDERS})""",
+                   ) VALUES (
+                       MAX(
+                           COALESCE((SELECT MAX(rowid) FROM sender_copies), 0),
+                           COALESCE((SELECT floor_position FROM history_cutover WHERE source = 'sender_copies'), 0)
+                       ) + 1,
+                       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {ENVELOPE_PLACEHOLDERS})""",
                 (
                     message.message_id,
                     message.conversation_id,

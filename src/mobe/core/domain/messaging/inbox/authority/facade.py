@@ -85,6 +85,9 @@ from mobe.core.domain.messaging.inbox.service.state  import ConsumptionState
 from mobe.core.domain.messaging.inbox.history import (
     ConversationGroup,
     conversation_groups as _conversation_groups,
+    history_cutover_floors as _history_cutover_floors,
+    interaction_after_floor,
+    interaction_position_cutover,
 )
 from mobe.core.domain.messaging.inbox.authority.read import (
     InboxReadProjection,
@@ -856,20 +859,28 @@ class DeliveryCustodyFacade:
         assert isinstance(event, BoolMutationCompleted)
         return event.result
 
+    def history_cutover_floors(self) -> dict[str, int]:
+        """The persisted per-source history cutover floors."""
+
+        return self._reads.read(_history_cutover_floors)
+
     def interaction_rows_after(
         self, source: str, after: int, *, limit: int = 64
     ) -> InteractionPage:
         return self._reads.read(
             lambda connection: self.bodies.interaction_rows_after(
-                connection, source, after, limit=limit
+                connection,
+                source,
+                interaction_after_floor(connection, source, after),
+                limit=limit,
             )
         )
 
     def interaction_row_at(self, source: str, position: int) -> InteractionRow | None:
         return self._reads.read(
-            lambda connection: self.bodies.interaction_row_at(
-                connection, source, position
-            )
+            lambda connection: None
+            if interaction_position_cutover(connection, source, position)
+            else self.bodies.interaction_row_at(connection, source, position)
         )
 
     def retained_body(self, message_id: str) -> InboxMessage | None:
