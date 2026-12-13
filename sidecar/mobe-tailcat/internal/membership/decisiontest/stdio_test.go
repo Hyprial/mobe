@@ -15,7 +15,7 @@ func localFrame(version int, op, params string) []byte {
 }
 
 func TestDecisionCommandsAreLocal(t *testing.T) {
-	if membership.DecisionProtocolVersion != 8 || proto.Version != 8 || membership.PeerVersion != 2 {
+	if membership.ProtocolVersion != 8 || proto.Version != 8 || membership.PeerVersion != 2 {
 		t.Fatal("unexpected stdio or peer version")
 	}
 	for op, params := range map[string]string{
@@ -23,7 +23,7 @@ func TestDecisionCommandsAreLocal(t *testing.T) {
 		"invite-withdraw":  `{"tailnetId":"root","inviteId":"a","generation":"g","operationId":"w"}`,
 	} {
 		frame := localFrame(8, op, params)
-		r, err := membership.ParseDecisionCommand(frame)
+		r, err := membership.Parse(frame, false)
 		if err != nil || r.V != 8 || r.RequestID != "req" || r.Op != op || string(r.Params) != params {
 			t.Fatalf("%s: lost command fields or correlation: %v", op, err)
 		}
@@ -31,12 +31,13 @@ func TestDecisionCommandsAreLocal(t *testing.T) {
 			t.Fatalf("%s missing on v8", op)
 		}
 		for _, v := range []int{7, 8} {
-			if _, err := proto.ParseCommand(localFrame(v, op, params)); (err == nil) != (v == 8) {
+			cmd, err := proto.ParseCommand(localFrame(v, op, params))
+			if (err == nil) != (v == 8) || (v == 8 && (cmd.Op != op || cmd.RequestID != "req")) {
 				t.Fatalf("unexpected verdict for v%d %s", v, op)
 			}
 		}
 		for _, v := range []int{2, 7, 9} {
-			_, err := membership.ParseDecisionCommand(localFrame(v, op, params))
+			_, err := membership.Parse(localFrame(v, op, params), false)
 			requireCode(t, err, "SIDECAR_PROTOCOL_MISMATCH")
 		}
 	}
@@ -74,7 +75,7 @@ func TestDecisionCommandFields(t *testing.T) {
 		{"membership-status", `"tailnetId":"root"`, true},
 	} {
 		frame := localFrame(8, tc.op, "{"+tc.fields+"}")
-		_, err := membership.ParseDecisionCommand(frame)
+		_, err := membership.Parse(frame, false)
 		if (err == nil) != tc.valid {
 			t.Errorf("%s %s: valid=%t, err=%v", tc.op, tc.fields, tc.valid, err)
 		}
@@ -83,7 +84,7 @@ func TestDecisionCommandFields(t *testing.T) {
 		`{"v":8,"op":"invite-decisions","requestId":"r","params":{"tailnetId":"t"},"sender":null}`,
 		`{"v":8,"op":"invite-decisions","requestId":"r","params":{"tailnetId":"t"},"Op":"membership-status"}`,
 	} {
-		if _, err := membership.ParseDecisionCommand([]byte(raw)); err == nil {
+		if _, err := membership.Parse([]byte(raw), false); err == nil {
 			t.Error("accepted a noncanonical stdio envelope")
 		}
 	}
@@ -95,15 +96,13 @@ func TestDecisionResultWire(t *testing.T) {
 	withdraw := membership.WithdrawResult{TailnetID: "tn", SpaceID: "s", InviteID: "i", Generation: "g", State: "withdrawn", Withdrawn: true}
 	for op, result := range map[string]any{"invite-decisions": page, "invite-withdraw": withdraw} {
 		data, err := json.Marshal(result)
-		if err != nil || membership.ValidateDecisionResult(op, data) != nil {
+		if err != nil || membership.ValidateResult(op, data) != nil {
 			t.Fatalf("valid %s result refused", op)
-		}
-		if membership.ValidateResult(op, data) != nil {
-			t.Fatalf("v8 refused %s result", op)
 		}
 		for _, v := range []int{7, 8} {
 			frame := fmt.Appendf(nil, `{"v":%d,"event":"membership-result","requestId":"r","op":%q,"data":%s}`, v, op, data)
-			if _, err := proto.ParseEvent(frame); (err == nil) != (v == 8) {
+			ev, err := proto.ParseEvent(frame)
+			if (err == nil) != (v == 8) || (v == 8 && (ev.Op != op || ev.RequestID != "r")) {
 				t.Fatalf("unexpected verdict for v%d %s result", v, op)
 			}
 		}
@@ -114,13 +113,13 @@ func TestDecisionResultWire(t *testing.T) {
 			strings.Replace(string(data), `"owner":""`, `"owner":null`, 1),
 			strings.Replace(string(data), `"spaceId":`, `"extra":1,"spaceId":`, 1),
 		} {
-			if bad == string(data) || membership.ValidateDecisionResult(op, []byte(bad)) == nil {
+			if bad == string(data) || membership.ValidateResult(op, []byte(bad)) == nil {
 				t.Errorf("%s accepted malformed result: %s", op, bad)
 			}
 		}
 	}
 	for _, bad := range []string{`{"decisions":[],"next":"i"}`, `{"decisions":null,"next":""}`, `{"decisions":[]}`} {
-		if membership.ValidateDecisionResult("invite-decisions", []byte(bad)) == nil {
+		if membership.ValidateResult("invite-decisions", []byte(bad)) == nil {
 			t.Error("accepted invalid page")
 		}
 	}

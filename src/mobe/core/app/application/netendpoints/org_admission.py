@@ -1,4 +1,4 @@
-# Decision notes (P1 authority-side org-member-admit callback):
+# Decision notes (authority-side OrgFS admission and description exchange):
 # - Lives alongside serve_org_admission in the app layer to satisfy M2/M7
 #   module boundaries and avoid adding a new daemon resident inventory file.
 # - Shares one active org parent-chain walker (_walk_active_org_chain) between
@@ -6,21 +6,20 @@
 #   commit path (_apply_redemption_writes) between first write and retry.
 # - Executes purely against local OrgFS state, the committed authority org cell,
 #   and a durable per-(spaceId, inviteId) record under
-#   <MOBE_HOME>/state/org/member-admit/. Never issues nested membership_request
-#   calls while Go holds its lock and never dispatches into OrgCellActor
-#   mailboxes.
+#   <MOBE_HOME>/state/org/member-admit/. Never issues sidecar membership_request
+#   calls and never dispatches into OrgCellActor mailboxes.
 # - Acquires per-(spaceId, inviteId) then per-(spaceId, uid) locks in fixed
 #   total order (in-process then ProcessFileLock).
 # - Authority org cell lookup is fail-closed: closed/unavailable cell runtime,
 #   missing or retired target/ancestor authority org cell, or corrupt
 #   org.members returns AUTHORITY_UNREACHABLE. Never treats an unreadable or
 #   absent cell as no-conflict.
-# - Internal stdio NO_WRITE_* codes are emitted ONLY when no prior durable
-#   authority record exists for (spaceId, inviteId) AND zero OrgFS/record
-#   writes have occurred on a deterministic business rejection; any historical
-#   record, post-record write failure, unreadable target/ancestor, or protocol
-#   error returns the plain code so Go keeps its claim bound (fail closed).
-"""Authenticated fixed-authority OrgFS description exchange and org-member-admit."""
+# - Internal NO_WRITE_* codes are returned to invitation reconciliation ONLY
+#   when no prior durable authority record exists for (spaceId, inviteId) AND
+#   zero OrgFS/record writes have occurred on a deterministic business
+#   rejection; any historical record, post-record write failure, unreadable
+#   target/ancestor, or protocol error returns the plain code (fail closed).
+"""Authenticated fixed-authority OrgFS description exchange and member admission."""
 
 from __future__ import annotations
 

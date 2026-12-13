@@ -466,9 +466,6 @@ func integerParams(data []byte) error {
 }
 func DecodeFields(data []byte, v any) error { return decodeParams(data, v) }
 func ValidateResult(op string, data []byte) error {
-	if op == "invite-decisions" {
-		return ValidateDecisionResult(op, data)
-	}
 	var value any
 	switch op {
 	case "membership-init":
@@ -498,6 +495,12 @@ func ValidateResult(op string, data []byte) error {
 		}
 		if !ID(result.TailnetID, 1024) || !ID(result.SpaceID, 1024) || !ID(result.AuthorityDeviceID, 1024) ||
 			len(result.Description) == 0 || result.Description[0] != '{' {
+			return fail("BAD_REQUEST")
+		}
+		return nil
+	case "invite-decisions":
+		var out InviteDecisionsResult
+		if decodeFields(data, &out, true) != nil || !validInviteDecisionsResult(out) {
 			return fail("BAD_REQUEST")
 		}
 		return nil
@@ -567,35 +570,12 @@ func Parse(data []byte, remote bool) (Request, error) {
 	return parseVersion(data, remote, version)
 }
 
-func ParseDecisionCommand(data []byte) (Request, error) {
-	return parseVersion(data, false, DecisionProtocolVersion)
-}
-
-func ValidateDecisionResult(op string, data []byte) error {
-	if op == "invite-decisions" {
-		var out InviteDecisionsResult
-		if decodeFields(data, &out, true) != nil || !validInviteDecisionsResult(out) {
-			return fail("BAD_REQUEST")
-		}
-		return nil
-	}
-	if op == "invite-withdraw" {
-		var out WithdrawResult
-		if decodeFields(data, &out, true) != nil || !validWithdrawResult(out) {
-			return fail("BAD_REQUEST")
-		}
-		return nil
-	}
-	return fail("BAD_REQUEST")
-}
-
 func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	var r Request
-	decisions := !remote && version == DecisionProtocolVersion
 	if err := Decode(data, &r); err != nil {
 		return r, err
 	}
-	exact := decisions || r.Op == "invite-withdraw"
+	exact := (!remote && version == ProtocolVersion) || r.Op == "invite-withdraw"
 	if err := requireFields(data, reflect.TypeOf(Request{}), exact); err != nil {
 		return r, err
 	}
@@ -614,8 +594,7 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 		}
 		return r, fail(code)
 	}
-	decisionOp := decisions && r.Op == "invite-decisions"
-	if (!decisionOp && !IsOp(r.Op)) || !ID(r.RequestID, 128) {
+	if !IsOp(r.Op) || !ID(r.RequestID, 128) {
 		return r, fail("BAD_REQUEST")
 	}
 	if remote {

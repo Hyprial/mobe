@@ -15,7 +15,6 @@ import (
 // ProtocolVersion is the sidecar stdio JSON-lines protocol version shared
 // by local membership requests and package proto.
 const ProtocolVersion = 8
-const DecisionProtocolVersion = 8
 const PeerVersion = 2
 
 const MaxFrame = 1 << 20
