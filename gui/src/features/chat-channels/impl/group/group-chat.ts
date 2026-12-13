@@ -18,7 +18,7 @@ import { useEffect, useMemo } from 'react';
 import { ClientError, methodRefusal } from '../../../../client';
 import type { UnavailableDetail } from '../../../../components/notifications';
 import type { ConversationMessage } from '../../../../state/gui-view-model';
-import type { GroupChatReadApi, GroupHead, HistoryPage } from '../message-read-api';
+import { historyBlockMetadata, type GroupChatReadApi, type GroupHead, type HistoryPage } from '../message-read-api';
 import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, nextHistoryQuery, pollHistory, TAIL_HISTORY_QUERY, type HistoryProgress } from '../history-progress';
 
 export interface GroupMemberNameSource {
@@ -152,9 +152,10 @@ function groupMessageOf(
       membershipEvent: true,
     };
   }
-  const author = isSystem ? 'system' : authorOf(entry.from, identity);
-  const authorId = author === 'assistant' ? entry.from : undefined;
-  const authorName = author === 'assistant' ? resolveGroupMemberName(entry.from, nameOptions) : undefined;
+  const sender = typeof entry.author === 'string' && entry.author.length > 0 ? entry.author : entry.from;
+  const author = isSystem ? 'system' : authorOf(sender, identity);
+  const authorId = author === 'assistant' ? sender : sender;
+  const authorName = author === 'assistant' ? resolveGroupMemberName(sender, nameOptions) : undefined;
   const replyTo = entry.replyTo
     ? {
       messageId: entry.replyTo.messageId,
@@ -172,10 +173,11 @@ function groupMessageOf(
     text: entry.message,
     createdAt: new Date(entry.createdAtMs).toISOString(),
     ...(entry.bodyOmitted === undefined ? {} : { bodyNotRecorded: true }),
-    ...(authorId === undefined ? {} : { authorId }),
+    ...(author === 'system' ? {} : { authorId }),
     ...(authorName === undefined ? {} : { authorName }),
     ...(replyTo === undefined ? {} : { replyTo }),
     ...(mentions === undefined ? {} : { mentions }),
+    ...historyBlockMetadata(entry),
   };
 }
 
