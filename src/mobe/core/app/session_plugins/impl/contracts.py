@@ -61,11 +61,29 @@ class SessionPluginConfig:
     max_input_messages: int = 40
 
 
+@dataclass(frozen=True, slots=True)
+class RecapGenerationRequest:
+    agent_id: str
+    conversation_id: str
+    previous_body: str | None
+    previous_tags: tuple[str, ...]
+    new_messages: tuple[VisibleMessage, ...]
+    config: SessionPluginConfig
+    member: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RecapDraft:
+    body: str
+    tags: tuple[str, ...] = ()
+
+
 ReadVisibleMessages = Callable[..., Sequence[VisibleMessage]]
 ReadOwnBlock = Callable[[TurnCompletion, str], SessionBlock | None]
 WriteBlock = Callable[..., SessionBlock]
 EditOwnBlock = Callable[..., SessionBlock]
 ResolveConversationId = Callable[..., str | None]
+RecapGenerator = Callable[[RecapGenerationRequest], RecapDraft | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,7 +183,7 @@ class SessionPlugin(Protocol):
 
 __all__ = [
     "ConversationBlockPort", "EditOwnBlock", "ReadOwnBlock", "ReadVisibleMessages",
-    "ResolveConversationId",
+    "RecapDraft", "RecapGenerationRequest", "RecapGenerator", "ResolveConversationId",
     "SessionBlock", "SessionBlockPermissionError", "SessionContext", "SessionPlugin",
     "SessionPluginConfig", "SessionPluginTransientError", "StalePluginRunError",
     "TurnCompletion", "VisibleMessage", "WriteBlock",

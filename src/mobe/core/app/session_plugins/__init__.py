@@ -18,6 +18,9 @@ from .impl.contracts import (
     EditOwnBlock,
     ReadOwnBlock,
     ReadVisibleMessages,
+    RecapDraft,
+    RecapGenerationRequest,
+    RecapGenerator,
     ResolveConversationId,
     SessionBlock,
     SessionBlockPermissionError,
@@ -29,7 +32,17 @@ from .impl.contracts import (
     VisibleMessage,
     WriteBlock,
 )
+from .impl.generation import (
+    GatewayRecapGenerator,
+    RecapGenerationError,
+)
 from .impl.host import SESSION_PLUGIN_EVENTS, SessionPluginHost, require_active_turn
+from .impl.recap import (
+    RECAP_BLOCK_KIND,
+    RecapPlugin,
+    build_recap_messages,
+    parse_recap_response,
+)
 from .impl.wiring import (
     SESSION_PLUGIN_CONSUMER_NAME,
     close_app_session_plugins,
@@ -40,9 +53,16 @@ __all__ = [
     "ConversationBlockPort",
     "DEFAULT_MAX_INPUT_MESSAGES",
     "EditOwnBlock",
+    "GatewayRecapGenerator",
     "MAX_INPUT_MESSAGES_CAP",
+    "RECAP_BLOCK_KIND",
     "ReadOwnBlock",
     "ReadVisibleMessages",
+    "RecapDraft",
+    "RecapGenerationError",
+    "RecapGenerationRequest",
+    "RecapGenerator",
+    "RecapPlugin",
     "ResolveConversationId",
     "SESSION_PLUGIN_CONSUMER_NAME",
     "SESSION_PLUGIN_EVENTS",
@@ -58,7 +78,9 @@ __all__ = [
     "TurnCompletion",
     "VisibleMessage",
     "WriteBlock",
+    "build_recap_messages",
     "close_app_session_plugins",
+    "parse_recap_response",
     "read_session_plugin_config",
     "require_active_turn",
     "resolve_turn_bindings",
