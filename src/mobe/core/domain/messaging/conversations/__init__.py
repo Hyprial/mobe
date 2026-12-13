@@ -22,7 +22,9 @@ from mobe.core.domain.messaging.conversations.record.blocks import (
     ConversationReactions, ENTRY_MAX_BYTES, block_path, conversation_orgs, read_blocks, update_blocks,
 )
 from mobe.core.domain.messaging.conversations.record.kinds import (
+    BlockCoverage,
     BlockEdit,
+    SessionBlock,
     BlockOverlays,
     BlockPublish,
     EMPTY_OVERLAYS,
@@ -37,6 +39,8 @@ from mobe.core.domain.messaging.conversations.record.kinds import (
     publish_key,
     publish_right_key,
     recap_fields,
+    recap_input_allowed,
+    stable_agent_block_id,
     tags_for,
 )
 from mobe.core.domain.messaging.conversations.document import ConversationDocuments
@@ -99,7 +103,9 @@ from mobe.core.domain.messaging.conversations.record import (
 )
 
 __all__ = [
+    "BlockCoverage",
     "BlockEdit",
+    "SessionBlock",
     "BlockOverlays",
     "BlockPublish",
     "EMPTY_OVERLAYS",
@@ -119,6 +125,8 @@ __all__ = [
     "publish_right_key",
     "read_blocks",
     "recap_fields",
+    "recap_input_allowed",
+    "stable_agent_block_id",
     "tags_for",
     "update_blocks",
     "CONVERSATION_KIND",

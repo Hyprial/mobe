@@ -94,6 +94,7 @@ from mobe.core.domain.messaging.inbox.authority.read import (
     _REPLY_COMPLETION_HANDOFF_GRACE_SECONDS,
 )
 from mobe.core.domain.messaging.inbox.authority.status import DeliveryStatusProjection
+from mobe.core.domain.messaging.inbox.authority.turns import TurnRoute, turn_routes
 from mobe.core.domain.messaging.inbox.authority.emitter import ActorAlarmEmitter
 from mobe.core.domain.messaging.inbox.authority.errors import InboxSubmissionOutcomeUnknown
 from mobe.core.domain.messaging.inbox.envelope.columns import stored_message
@@ -176,6 +177,11 @@ class DeliveryCustodyFacade:
 
     def member_deliveries(self, actor: str, member: str | None = None, *, after: int = 0, limit: int = 100):
         return self._reads.member_deliveries(actor, member, after=after, limit=limit)
+
+    def turn_routes(
+        self, actor: str, delivery_id: str, *, turn_id: str | None, member: str | None,
+    ) -> tuple[TurnRoute, ...]:
+        return turn_routes(self._reads, actor, delivery_id, turn_id=turn_id, member=member)
 
     def member_delivery(self, actor: str, member: str, delivery_id: str) -> dict[str, object] | None:
         rows = self._reads.member_deliveries(actor, member, delivery_id=delivery_id, limit=1)

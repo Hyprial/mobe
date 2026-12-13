@@ -247,10 +247,15 @@ class _MessageSendMixin(_SendReceiptsMixin):
             "session": AliasSurface.MCP,
         }[caller.via]
         if is_group_id_segment(str(params.get("conversationId") or "")):
+            if recorded_message_id is not None and _trusted_message_origin != "daemon":
+                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "group message IDs are daemon-owned")
             from .groups.messages import send_to_group
 
             self._queue_agent_activity(caller.subject)
-            return send_to_group(self, params, sender=caller.sender, summary=summary, block=block)
+            return send_to_group(
+                self, params, sender=caller.sender, summary=summary, block=block,
+                recorded_message_id=recorded_message_id,
+            )
         if params.get("mentions") is not None:
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT, "mentions are only for a group conversation"
