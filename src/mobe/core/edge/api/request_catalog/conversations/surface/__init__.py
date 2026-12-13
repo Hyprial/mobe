@@ -3,8 +3,8 @@
 Decision notes (C-methods §2.2, decisions D02, owner #2, P1 R5/R7/R10, 2026-12-08):
 
 - Read state is one record per person and message.  ``conversations.read.mark``
-  and ``feed.read`` with ``messageIds`` write the same record (D02), so a
-  comment read in the feed is read in its conversation too.
+  and ``feed.read`` write the same record (D02), so a comment or recap read in
+  the feed is read in its conversation too.
 - ``conversations.unread.list`` leaves ``conversations.list`` unchanged: the
   GUI asks for the counts of the heads it shows.  Ids the caller cannot read
   are left out of the answer, not refused.
@@ -36,8 +36,8 @@ from ...daemon.declared import (
     text,
 )
 from .. import _HTTP, _IDENTITY, CALLER_ERRORS
+from ..blocks import CONVERSATION_ID, NOT_FOUND, NOT_MEMBER
 from ..group_schema import GROUP_ID
-from ..recap import CONVERSATION_ID, NOT_FOUND, NOT_MEMBER
 
 OWNER = "daemon.conversations"
 AUDIENCE = ("local-operator", "bound-agent")

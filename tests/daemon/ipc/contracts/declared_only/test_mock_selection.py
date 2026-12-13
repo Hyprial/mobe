@@ -107,8 +107,8 @@ def _params_of(method: str, case: str) -> dict[str, Any]:
     [("tag", "by-tag"), ("conversationId", "by-conversation"), ("list", "liked")],
 )
 def test_one_supplied_key_chooses_the_example_that_names_it(request_key: str, case: str) -> None:
-    request = {request_key: _params_of("feed.list", case)[request_key]}
-    assert _select(_table()["feed.list"], "success", request) == case
+    request = {request_key: _params_of("feed.blocks.list", case)[request_key]}
+    assert _select(_table()["feed.blocks.list"], "success", request) == case
 
 
 def test_a_batch_read_with_any_subject_list_gets_the_fixed_examples() -> None:

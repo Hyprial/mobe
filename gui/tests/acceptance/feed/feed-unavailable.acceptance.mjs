@@ -1,9 +1,10 @@
 /**
  * Decision record (conversation recap blocks #746, 2026-12-13):
  * - Adapted from the earlier all-unavailable feed/notifications acceptance test once the real daemon wired
- *   `feed.blocks.*`, `conversations.block.edit`, and `conversations.members.publish.set`.
- * - Verifies that `notifications.*` (bell) and the 14 legacy contracts (`feed.*` and `conversations.recap(s).*`)
- *   remain `DECLARED_ONLY` / `unsupported` in `daemon.catalog`, absent from `/daemon/session`, refused over IPC,
+ *   `feed.blocks.*`, `conversations.block.edit`, and `conversations.members.publish.set` and retired the
+ *   14 legacy `feed.*` and `conversations.recap(s).*` operations.
+ * - Verifies that the 14 retired names are absent from `daemon.catalog`, OpenAPI, and `/daemon/session`, and
+ *   that `notifications.*` (bell) remain the 3 `DECLARED_ONLY` / `unsupported` operations refused over IPC
  *   and never dispatched by the browser.
  * - Verifies that the 12 live block/feed methods are served and exercises the live group human recap creation,
  *   in-place author edit, publish whitelist switch, publish to feed, live feed view interactions (like, save,
@@ -25,14 +26,14 @@ const LIVE_METHODS = [
   'feed.blocks.read', 'feed.blocks.ref.resolve', 'feed.blocks.related.list',
   'feed.blocks.replies.list', 'feed.blocks.save.set', 'feed.blocks.status',
 ];
-const LEGACY_METHODS = [
+const RETIRED_METHODS = [
   'conversations.recap.request', 'conversations.recap.status', 'conversations.recap.tags.add',
   'conversations.recaps.list',
   'feed.get', 'feed.like.set', 'feed.list', 'feed.publish', 'feed.read',
   'feed.ref.resolve', 'feed.related.list', 'feed.replies.list', 'feed.save.set', 'feed.status',
 ];
 const NOTIFICATION_METHODS = ['notifications.list', 'notifications.seen', 'notifications.status'];
-const UNAVAILABLE_METHODS = [...LEGACY_METHODS, ...NOTIFICATION_METHODS].sort();
+const FORBIDDEN_CALLS = [...RETIRED_METHODS, ...NOTIFICATION_METHODS];
 const TRACKED_FAMILY = /^(feed\.|notifications\.|conversations\.recaps?\.)/;
 
 const GROUP_TITLE = '联调验收群';
@@ -53,8 +54,11 @@ function checkCatalog(catalog) {
     assert.notEqual(row.state, 'unsupported', `${name} should not be unsupported`);
     assert.notEqual(row.reason, 'DECLARED_ONLY', `${name} should not be DECLARED_ONLY`);
   }
+  for (const name of RETIRED_METHODS) {
+    assert.equal(byName.has(name), false, `retired method still present in catalog: ${name}`);
+  }
   const unavailableRows = catalog.methods.filter(({ name }) => TRACKED_FAMILY.test(name) && !LIVE_METHODS.includes(name));
-  assert.deepEqual(unavailableRows.map(({ name }) => name).sort(), UNAVAILABLE_METHODS);
+  assert.deepEqual(unavailableRows.map(({ name }) => name).sort(), NOTIFICATION_METHODS);
   for (const row of unavailableRows) {
     assert.equal(row.state, 'unsupported', row.name);
     assert.equal(row.callable, false, row.name);
@@ -268,7 +272,7 @@ async function runLiveGroupRecapAndFeedFlow(page, origin, fixture) {
   return { blockId };
 }
 
-test('real daemon serves feed.blocks.* live group recap flow while keeping bell and legacy contracts unavailable', { timeout: 240_000 }, async t => {
+test('real daemon serves live feed.blocks.* with 14 retired names absent and bell unavailable', { timeout: 240_000 }, async t => {
   if (!driverEnabled('daemon')) {
     recordNotRun('live feed.blocks and unavailable notifications', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
     return;
@@ -280,7 +284,12 @@ test('real daemon serves feed.blocks.* live group recap flow while keeping bell 
     try {
       const catalog = await ipcCall(daemon.socketPath, 'daemon.catalog', {});
       const document = JSON.parse(await readFile(join(REPO_ROOT, 'contract/daemon-request/openapi.json'), 'utf8'));
-      for (const row of checkCatalog(catalog)) {
+      for (const name of RETIRED_METHODS) {
+        assert.equal(Object.hasOwn(document.paths, '/daemon/request/' + name), false, `retired method in OpenAPI: ${name}`);
+      }
+      const notificationRows = checkCatalog(catalog);
+      assert.equal(notificationRows.length, 3);
+      for (const row of notificationRows) {
         const operation = document.paths['/daemon/request/' + row.name].post;
         const example = operation['x-mobe-examples'].find(item => item.kind === 'success');
         await assert.rejects(ipcCall(daemon.socketPath, row.name, example.params), error => {
@@ -311,11 +320,15 @@ test('real daemon serves feed.blocks.* live group recap flow while keeping bell 
       await page.locator(CONNECTED_READY).waitFor();
       const payload = await session.json();
       assert.equal(payload.driver, 'daemon');
+      const sessionNames = new Set(payload.catalog.methods.map(row => row.name));
       const served = new Set(payload.catalog.methods.filter(row => row.callable).map(row => row.name));
       for (const name of LIVE_METHODS) {
         assert.ok(served.has(name), `session catalog missing callable ${name}`);
       }
-      for (const name of UNAVAILABLE_METHODS) {
+      for (const name of RETIRED_METHODS) {
+        assert.equal(sessionNames.has(name), false, `session catalog still contains retired ${name}`);
+      }
+      for (const name of NOTIFICATION_METHODS) {
         assert.equal(served.has(name), false, `session catalog unexpectedly exposed ${name}`);
       }
       await checkBellAndEmptyFeed(page, 390, 844);
@@ -323,8 +336,8 @@ test('real daemon serves feed.blocks.* live group recap flow while keeping bell 
       await t.test('live group human recap creation, edit, whitelist, publish, feed interactions, and unpublish', async () => {
         await runLiveGroupRecapAndFeedFlow(page, gui.origin, fixture);
       });
-      const forbiddenCalls = calls.filter(name => UNAVAILABLE_METHODS.includes(name));
-      assert.deepEqual(forbiddenCalls, [], `unexpected unavailable/legacy requests: ${forbiddenCalls.join(', ')}`);
+      const forbiddenCalls = calls.filter(name => FORBIDDEN_CALLS.includes(name));
+      assert.deepEqual(forbiddenCalls, [], `unexpected retired/notification requests: ${forbiddenCalls.join(', ')}`);
       for (const expected of [
         'conversations.post', 'conversations.block.edit', 'conversations.members.publish.set',
         'feed.blocks.publish', 'feed.blocks.list', 'feed.blocks.like.set',
@@ -334,7 +347,7 @@ test('real daemon serves feed.blocks.* live group recap flow while keeping bell 
       }
       assert.deepEqual(errors, []);
       t.diagnostic(
-        `12 live feed/block methods served; ${UNAVAILABLE_METHODS.length} declared-only IPC refusals; 0 legacy/notification browser calls`,
+        '12 live feed/block methods served; 14 retired names absent; 3 declared-only IPC refusals; 0 retired/notification browser calls',
       );
       await browser.close();
       browser = undefined;

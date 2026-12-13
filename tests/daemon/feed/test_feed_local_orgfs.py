@@ -8,8 +8,7 @@ from typing import Any
 import pytest
 
 from mobe.core.domain.messaging.interface import block_path, read_blocks
-from mobe.core.edge.api.request_catalog.daemon.declared import DECLARED_ONLY_REASON
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import ipc_errors
 from tests.daemon.conversations.document.document_support import caller, cell_of, record_daemon
 from tests.daemon.conversations.group_messages.group_message_support import (
     OWNER,
@@ -103,12 +102,6 @@ def test_real_local_orgfs_feed_blocks_end_to_end_via_app_handle(
     handle(booted, "feed.blocks.publish", "alpha", conversationId=group, blockId=block_id, published=False)
     assert handle(booted, "feed.blocks.list", OWNER)["items"] == []
     assert refused(booted, "feed.blocks.get", OWNER, conversationId=group, blockId=block_id).code == ipc_errors.BLOCK_NOT_FOUND
-
-    for legacy, params in (("feed.list", {}), ("feed.status", {})):
-        with pytest.raises(DaemonRequestError) as err:
-            booted.app.handle(legacy, params, _trusted_message_origin="ipc")
-        assert err.value.code == ipc_errors.METHOD_NOT_FOUND
-        assert err.value.data == {"method": legacy, "reason": DECLARED_ONLY_REASON}
 
     space = _space_of(booted)
     stored_blocks = read_blocks(booted.fs, space, group)

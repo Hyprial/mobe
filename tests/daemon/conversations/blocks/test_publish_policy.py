@@ -5,7 +5,7 @@ Pins ``MEMBER.canPublish`` (default owner-only), owner-managed
 not unpublish), ``feed.blocks.publish`` publish/unpublish rules for both humans
 and agents on group and direct conversations (removed members cannot publish or
 unpublish), independent CRDT merge of edit and publish keys, and live catalog /
-HTTP route activation while keeping legacy ``feed.publish`` unserved.
+HTTP route activation while retiring the post-based publish operation.
 """
 
 from __future__ import annotations
@@ -251,7 +251,7 @@ def test_concurrent_edit_and_publish_merge_independently_in_crdt() -> None:
 def test_real_bindings_are_live_in_catalog_and_http_routes() -> None:
     implemented = {"conversations.block.edit", "conversations.members.publish.set", "feed.blocks.publish"}
     assert implemented.isdisjoint(declared_only_names())
-    assert "feed.publish" in declared_only_names()
+    assert METHOD_REGISTRY.get("feed.publish") is None
     for name in implemented:
         assert NOT_IMPLEMENTED_ERROR not in METHOD_REGISTRY.get(name).spec.errors  # type: ignore[union-attr]
 

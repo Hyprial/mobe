@@ -13,6 +13,9 @@ def test_acc6_public_entry_points_match_checkout_registration():
     assert aggregate.state == ("RUNNABLE" if "ACC-6-feed" in registered else "BLOCKED")
     assert [part.ident for part in aggregate.parts] == ["ACC-6-feed", "ACC-6-remaining"]
     assert matrix.by_id("ACC-6-remaining").state == "RUNNABLE"
+    assert "19 项" in aggregate.name
+    assert "3 项" in aggregate.parts[0].name
+    assert "16 项" in aggregate.parts[1].name
     assert [flow.ident for flow in matrix.top_level_flows()] == [f"ACC-{n}" for n in range(1, 7)]
 
 
@@ -20,8 +23,8 @@ def test_acc6_public_entry_points_match_checkout_registration():
     (False, False, "", 0, "BLOCKED"),
     (True, False, "", 0, "BLOCKED"),
     (True, True, "ℹ pass 1 ℹ skipped 0", 0, "BLOCKED"),
-    (True, True, "17 declared-only IPC refusals", 1, "FAIL"),
-    (True, True, "17 declared-only IPC refusals", 0, "PASS"),
+    (True, True, "3 declared-only IPC refusals", 1, "FAIL"),
+    (True, True, "3 declared-only IPC refusals", 0, "PASS"),
 ])
 def test_acc6_runs_available_parts_and_requires_both_observations(
     tmp_path, monkeypatch, feed_registered, feed_present, feed_output, returncode, expected,
