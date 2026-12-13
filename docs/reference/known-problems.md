@@ -253,6 +253,11 @@
 | KP-449 | PAC 旧投递扫描先截取 128 行，可能漏掉排在后面的有效投递 | 待修（2026-12-13）。由卡片 `af23508b` 跟踪 |
 | KP-450 | Tailnet 快速合入后，架构评审可能没有对应 PR 头的结论 | 按提交核对分片与评审，缺失结论保留 UNKNOWN |
 | KP-451 | 归档的 v8 演练 #826 有 21 个 pytest 用例失败 | 只保留草稿，重启演练前复查。对应 21 项在 v7 对照中通过 |
+| KP-452 | Discord gateway 旧连接代次关闭用例中，当前 WebSocket 提前关闭 | 待查。核对当前连接的收发顺序和关闭观测的代次 |
+| KP-453 | #842 的 Zenoh 发送方重启测试再次出现已确认消息仍排队 | KP-443 的后续 CI 观测。两边 macOS 单跑均通过，Linux 分片触发原因待查 |
+| KP-454 | 一批 PR 清理合入后未收到对应头提交的架构评审结论 | 按完整头提交与 gate 完成时序复查，缺失结论保留 UNKNOWN |
+| KP-455 | GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出 | 待查。GUI launcher 维护者在同 CI runner 对照复跑 |
+| KP-456 | 退役 `INVALID_SESSION_SOURCE` 后，`message.send` HTTP 投影的两项测试摘要仍钉在旧值 | #850 更新夹具，原 dev 复现失败，修订后 3 项通过 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -4006,3 +4011,47 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 评审。运行 `49113636051` 的 `actor-turn-waits` 为 FAILURE，报告找不到与头提交和合并提交均匹配的已完成门禁运行。`architecture-review` 为 FAILURE，指向 `actor-turn-waits`。
 - 影响与对照。仅在未合入的演练中观察到上述失败。Linux 隔离环境按测试 ID 对照，v7 `aaed42de8a` 上前两片涉及的两个文件共 16 项通过，`15b83a68b2` 上后两片涉及的四个文件分别有 58 项和 32 项通过，覆盖全部 21 个失败用例。
 - 规避与决定。保留归档草稿，不合入。若重启 v8，由 Tailnet 维护者先核对 `tests/support/tailnet_membership.py` 读取的 `generation` 和夹具写入值，再复查其余错误并重跑上述六个文件及评审。
+
+## KP-452 Discord gateway 旧连接代次关闭用例中，当前 WebSocket 提前关闭
+
+- 现象与影响。2026-12-13，#578 的最终头 `ee5956eb5c6d7c039d77b0d54efb05d87120c175` 合入为 `ba21a90cf6968a3e9e9e3ed6ac020105c56c30ef` 后，pytest (2) 有 9,660 项通过、1 项失败。`tests/daemon/adapters/discord/test_gateway_ws.py::test_stale_generation_close_observation_cannot_reconnect` 在 `await second.send(_message(9))` 收到 `ConnectionClosedError: no close frame received or sent`，未能检查第二条连接继续收消息且没有第三次连接。实际产品影响 UNKNOWN。证据为 gate `49127448320` 的 pytest (2)，作业 `151122443497`。
+- 依据与对照。合并提交相对 dev 父提交只改 IPC viewer 客户端和 TTY 用例，两边 Discord gateway 源码与该测试相同。Linux IPC/TTY 焦点 69 项通过。macOS 的焦点对照是 TTY 行为，Discord 用例尚无同平台独立复跑记录。该关闭的触发条件及与 #578 的因果均为 UNKNOWN。
+- 规避与决定。待查。由 Discord adapter 维护者在隔离 Linux 环境分别单跑该用例和整个 `test_gateway_ws.py`，再重跑失败作业。再现时按连接代次记录两次握手、旧关闭观测注入、当前连接关闭与发送失败的顺序，保留现有断言。
+
+## KP-453 #842 的 Zenoh 发送方重启测试再次出现已确认消息仍排队
+
+- 现象与影响。2026-12-13，#842 的最终头 `77e8ba41e2bec785a129b1b956cd2aa56aabe7cb` 合入为 `ccfd0e8e0cb4267a58cc89c977d0867e2cc878ef` 后，pytest (1) 有 9,967 项通过、1 项失败、50 项跳过、1 项 XFAIL。`tests/daemon/transport/inbox/test_zenoh_inbox_integration.py::ZenohInboxIntegrationTests::test_ack_received_status_settles_restarted_sender_idempotently` 已读到接收方持久 `ACK_RECEIVED`，但重启发送方首轮重试仍返回 `settled.queued=True`，`assertFalse(settled.queued)` 失败。实际消息丢失或重复投递均未确认。证据为 gate `49134067026` 的 pytest (1)，作业 `151143657936`。
+- 依据与对照。这是 KP-443 中同一断言的后续 CI 观测。隔离 macOS 上，#842 精确头和清理前的 #841 合入提交 `bd062e3e2e0e6c514db0cb48572a0879b2230b5c` 各单跑同一用例 1 项通过。KP-443 的受控延迟能复现相同断言；本次 Linux 分片未记录查询耗时和响应帧，触发原因及与 #842 的因果均为 UNKNOWN。
+- 规避与决定。待查。由消息投递与 Zenoh 收件箱维护者在同 Linux runner 上用原 250 ms 预算对照上述两个提交，保留原断言并重跑失败作业。复发时记录状态查询何时就绪、ACK 响应帧与重试时序，确认发送方为何保留队列项。
+
+## KP-454 PR 清理合入后未收到对应头提交的架构评审结论
+
+- 现象与影响。2026-12-13，下表九个 PR 的 `gate` 均在合入后才结束。九个最终头的架构工作流均记录 `No current open PR for this event`。KP-450 已记录机制，`resolve` 只匹配仍开放且头提交一致的 PR。下表所列最终头的 `architecture-review` 与 `actor-turn-waits` 均未上报，结论为 UNKNOWN。`actor-turn-audit` 是独立检查。
+
+| PR 与最终头 | 合入提交 | 合入 / gate 完成（UTC） | pytest 作业结果 | 架构工作流证据 |
+| --- | --- | --- | --- | --- |
+| #578 `ee5956eb5c6d7c039d77b0d54efb05d87120c175` | `ba21a90cf6968a3e9e9e3ed6ac020105c56c30ef` | 15:29:37 / 15:47:14 | 1、3、4 通过，2 失败（KP-452） | `49129867021`，无开放 PR |
+| #272 `c98537c19766a23af66092f951b6e0eb352e02d3` | `7dca391236686c02a6e1631812e79f41a7fd7d95` | 15:50:43 / 16:05:55 | 四片通过 | `49131849836`，无开放 PR |
+| #455 `9f7d62bf2eec21708719ba89ad146e38870f51b5` | `9795dd41bcdcf8a5fe8a2f17faefafd9f1fc501c` | 16:01:50 / 16:17:55 | 四片通过 | `49133125548`，无开放 PR |
+| #522 `bcbd4d3a3218e392522f58603527f756d12e1398` | `c381b0e182b2a8d00129a5b5358820157bb04b91` | 16:12:13 / 16:31:16 | 四片通过 | `49134567345`，无开放 PR |
+| #841 `f434c71ff8761a63ebb4a5894b32df1bc05c94da` | `bd062e3e2e0e6c514db0cb48572a0879b2230b5c` | 16:19:50 / 16:33:23 | 四片通过 | `49134795894`，无开放 PR |
+| #842 `77e8ba41e2bec785a129b1b956cd2aa56aabe7cb` | `ccfd0e8e0cb4267a58cc89c977d0867e2cc878ef` | 16:32:04 / 16:43:35 | 1 失败（KP-453），2、3、4 通过 | `49135877904`，无开放 PR |
+| #843 `ed6f3353751bb13970fe61176634b5b7c8e1bac1` | `4ea63d19c2af20f89efa47d6e97b116febf087e5` | 16:47:40 / 17:02:16 | 四片通过 | `49137844222`，无开放 PR |
+| #844 `423e8154b75ac59135a9115f3c64073c9d3fe891` | `cfcba836dd29f6f93aac8f092ca8bbcc72afe52c` | 16:55:48 / 17:08:57 | 四片通过 | `49138551524`，无开放 PR |
+| #845 `4a900ce44f7886f36659b7aeb955544eae6e4e99` | `45f5767d51f5ef3b46ad58356dfe6ab9e53d668c` | 16:57:03 / 17:17:41 | 四片通过 | `49139493682`，无开放 PR |
+
+- #843 被替换的头 `9234999da5c02bce157701c0af1e3841a8915a05` 的 pytest 作业随修订推送取消，该头未收到架构结论。表中四片通过对应的是实际合入的修订头。旧头 gate `49134840169`。
+- 后续观察（2026-12-13）。#847 合入 `58fcf1e009f8f52cdb5a06d78316978bb0cb8f71`，gate `49138464781` 于 17:31:50 UTC 结束，pytest 1、3、4 通过，仅 2 失败（KP-455）。#848 合入 `818037bbc28ff34c2f4b89876a4e7d8161271b01`，gate `49138987458` 于 17:35:12 UTC 结束，pytest 1、2、4 通过，仅 3 失败（KP-456）。两头的架构工作流 `49141005334`、`49141360884` 均记录 `No current open PR for this event`。两个精确头的 `actor-turn-audit` 均通过，`architecture-review` 和 `actor-turn-waits` 均未上报，记 UNKNOWN。
+- 规避与决定。由架构维护者按完整的 PR 头和合入提交核对 `gate` 结束、架构工作流启动与状态上报的时序。缺失状态按 UNKNOWN 记录，保留每个 pytest 作业的独立结果。
+
+## KP-455 GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出
+
+- 现象与影响。2026-12-13，#847 最终头 `121010c499ae62975b90d22739b89482da0e6674` 的 pytest (2) 有 1 项失败、9,663 项通过、14 项跳过、2 项 XFAIL、1 项 XPASS。`tests/shell/gui/lifecycle/test_gui_signals.py::test_cli_signal_before_startup_json_exits_143_or_130[2-130]` 在发出 SIGINT 后等待子进程退出，20 秒超时，未取得预期退出码 130。实际产品影响 UNKNOWN。证据为 gate `49138464781` 的 pytest (2)，作业 `151157606175`。
+- 依据与对照。作业日志确认超时。#847 的合入差异仅删去一个 daemon 私有迁移回调，GUI launcher 和该用例均无改动。同 runner 尚无独立复现记录，触发条件及与 #847 的因果为 UNKNOWN。
+- 规避与决定。待查。由 GUI launcher 维护者在同一 CI runner 上对照复跑 #847 精确头与其 dev 父提交，先单跑该参数用例，再复跑失败分片。保留现有断言，记录启动标记、SIGINT 投递与子进程退出时序。
+
+## KP-456 #848 退役错误码后，`message.send` HTTP 投影的两项测试摘要仍钉在旧值
+
+- 现象与影响。2026-12-13，#848 最终头 `e56ad2ea1dd297863c0ef29d8322e01aca64c672` 的 gate `49138987458` 中，pytest (3) 作业 `151159259823` 有 1 项失败、10,266 项通过、12 项跳过、1 项 XFAIL。失败用例 `tests/daemon/conversations/group_surfaces/test_direct_http_pin.py::test_the_message_send_http_projection_is_unchanged` 的请求属性与必填字段断言通过，OpenAPI operation 和方法条目的 SHA-256 摘要与旧夹具不符。
+- 依据与对照。两项生成对象的差异均来自获准退役的 `INVALID_SESSION_SOURCE`。合入前生成对象重新计算的摘要与原测试常量一致，合入后重新计算的摘要与 CI 报告值一致。已通过的断言覆盖所列请求结构，实际产品与鉴权行为未在本条复验。
+- 规避与决定。夹具修复由 #850 覆盖，只更新两项摘要，保留请求结构及 HTTP 行为断言。原 dev `818037bbc28ff34c2f4b89876a4e7d8161271b01` 单跑失败用例复现摘要不符；按现行生成器重算并更新后，#850 的 `01e815acf9d9099a756010e0e9461bfc883ff57d` 上该测试文件 3 项均通过。
