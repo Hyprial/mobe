@@ -50,8 +50,8 @@ func OpenDecisionStore(path string, self Sender) (*DecisionStore, error) {
 }
 
 func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) {
-	m := &Manager{derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, claiming: map[string]chan struct{}{}, suspended: map[string]bool{}}
-	if err := m.open(path, self, validateStore); err != nil {
+	m := &Manager{derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, suspended: map[string]bool{}}
+	if err := m.open(path, self, validateDecisionStore); err != nil {
 		return nil, err
 	}
 	m.timers = map[string]*time.Timer{}

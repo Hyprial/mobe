@@ -19,7 +19,7 @@ from .test_join_late_bodies import (
 
 @pytest.mark.parametrize("resume", [False, True])
 def test_join_waits_for_seats_without_redeeming_again(tmp_path, owner_org, resume):
-    owner_org.membership.set_member_admission_source(None)
+    owner_org.membership._fixture_grants.clear()
     invitee = InviteeNode(tmp_path, owner_org, join_timeout_seconds=0.0)
     authority = owner_org.runtime.facade
     local = invitee.runtime.facade
@@ -52,7 +52,8 @@ def test_join_waits_for_seats_without_redeeming_again(tmp_path, owner_org, resum
         join_space = invitee.service._join_with_retry
         spaces = []
 
-        def wait_for_seat(space_id):
+        def wait_for_seat(space_id, *, await_reconciliation):
+            assert await_reconciliation
             spaces.append(space_id)
             join_space(space_id, await_reconciliation=True)
 

@@ -36487,11 +36487,6 @@
      "description": ""
     },
     {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "CONVERSATION_NOT_FOUND",
      "dataSchema": {
       "additionalProperties": false,
@@ -36786,11 +36781,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     },
@@ -37111,11 +37101,6 @@
      "description": ""
     },
     {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
@@ -37343,11 +37328,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     },
@@ -37654,11 +37634,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     },
@@ -38127,11 +38102,6 @@
      "description": ""
     },
     {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_NOT_READY",
      "dataSchema": null,
      "description": "the delivery facade in place has no conversation read"
@@ -38477,11 +38447,6 @@
      "description": ""
     },
     {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "CONVERSATION_NOT_FOUND",
      "dataSchema": {
       "additionalProperties": false,
@@ -38819,11 +38784,6 @@
      "description": ""
     },
     {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "CONVERSATION_NOT_FOUND",
      "dataSchema": {
       "additionalProperties": false,
@@ -39063,11 +39023,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     },
@@ -39371,11 +39326,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     },
@@ -39737,11 +39687,6 @@
      "description": ""
     },
     {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
@@ -40020,11 +39965,6 @@
      "description": ""
     },
     {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
@@ -40297,11 +40237,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     },
@@ -42539,11 +42474,6 @@
      "description": ""
     },
     {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
@@ -42995,11 +42925,6 @@
      "description": ""
     },
     {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
@@ -43270,11 +43195,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     },
@@ -43732,11 +43652,6 @@
      "description": ""
     },
     {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "CONVERSATION_NOT_FOUND",
      "dataSchema": {
       "additionalProperties": false,
@@ -44079,11 +43994,6 @@
      "description": ""
     },
     {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
@@ -44311,11 +44221,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     },
@@ -44601,11 +44506,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     },
@@ -44915,11 +44815,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     },
@@ -45277,11 +45172,6 @@
      "description": ""
     },
     {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
@@ -45547,11 +45437,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     },
@@ -46850,11 +46735,6 @@
      "code": "SESSION_SUPERSEDED",
      "dataSchema": null,
      "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
     }
    ],
    "httpBinding": null,
@@ -47164,11 +47044,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     }
@@ -47575,11 +47450,6 @@
      "code": "SESSION_SUPERSEDED",
      "dataSchema": null,
      "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
     }
    ],
    "httpBinding": null,
@@ -47882,11 +47752,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     }
@@ -48412,11 +48277,6 @@
      "description": ""
     },
     {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "MESSAGE_BODY_UNAVAILABLE",
      "dataSchema": {
       "additionalProperties": false,
@@ -48718,11 +48578,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     },
@@ -49236,11 +49091,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     },
@@ -50380,11 +50230,6 @@
      "code": "SESSION_SUPERSEDED",
      "dataSchema": null,
      "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
     }
    ],
    "httpBinding": {
@@ -50619,11 +50464,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     }
@@ -50904,11 +50744,6 @@
      "code": "SESSION_SUPERSEDED",
      "dataSchema": null,
      "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
     }
    ],
    "httpBinding": null,
@@ -51164,11 +50999,6 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     }
@@ -75794,11 +75624,6 @@
      "code": "SESSION_SUPERSEDED",
      "dataSchema": null,
      "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
-     "dataSchema": null,
-     "description": ""
     }
    ],
    "httpBinding": {
@@ -88943,11 +88768,6 @@
     },
     {
      "code": "INVALID_RESPONSE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "INVALID_SESSION_SOURCE",
      "dataSchema": null,
      "description": ""
     },

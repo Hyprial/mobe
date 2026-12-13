@@ -3,8 +3,10 @@ package boundtest
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
 	"net"
 	"os"
 	"path/filepath"
@@ -101,6 +103,7 @@ func openAuthority(t *testing.T, id testIdentity, tailnetID string) (*membership
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.SetRedemptionKeys(id.master, id.server)
 	t.Cleanup(m.Close)
 	auth := id.authority(7448)
 	_, err = m.Execute(context.Background(), membership.Request{
@@ -135,9 +138,10 @@ func sendRedeem(t *testing.T, authority *membership.Manager, caller testIdentity
 	c1, c2 := net.Pipe()
 	go authority.ServeControl(c2, peer)
 	defer c1.Close()
+	c1.SetDeadline(time.Now().Add(5 * time.Second))
 	sender := caller.sender()
 	req := membership.Request{
-		V:         1,
+		V:         membership.PeerVersion,
 		Op:        "invite-redeem",
 		RequestID: "red-" + opID,
 		Params: mustJSON(t, membership.RedeemParams{
@@ -154,7 +158,53 @@ func sendRedeem(t *testing.T, authority *membership.Manager, caller testIdentity
 	if err := json.NewDecoder(c1).Decode(&resp); err != nil {
 		t.Fatal(err)
 	}
-	return resp
+	if resp.Event != "invite-challenge" {
+		return resp
+	}
+	var challenge struct{ ProofKey, SpaceID, Generation, Nonce string }
+	if json.Unmarshal(resp.Data, &challenge) != nil || challenge.ProofKey != "device" {
+		t.Fatal("expected approved-device challenge")
+	}
+	nonce, err := base64.RawURLEncoding.Strict().DecodeString(challenge.Nonce)
+	if err != nil || len(nonce) != 32 {
+		t.Fatal("invalid challenge")
+	}
+	var server key.NodePublic
+	if server.UnmarshalText([]byte(inv.Authority.ServerPublic)) != nil {
+		t.Fatal("invalid server key")
+	}
+	derived, err := keys.DeriveClientPrivate(caller.master, server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac, err := redeemproof.ProveDevice(derived, redeemproof.Context{
+		Peer: derived.Public().String(), AuthorityID: inv.Authority.DeviceID, AuthorityServer: inv.Authority.ServerPublic,
+		TailnetID: inv.TailnetID, SpaceID: challenge.SpaceID, InviteID: inv.InviteID, Generation: challenge.Generation,
+		OperationID: opID, Challenge: [32]byte(nonce),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewEncoder(c1).Encode(map[string]any{"v": membership.PeerVersion, "op": "invite-proof", "requestId": req.RequestID, "mac": base64.RawURLEncoding.EncodeToString(mac[:])}); err != nil {
+		t.Fatal(err)
+	}
+	var final membership.Response
+	if err := json.NewDecoder(c1).Decode(&final); err != nil || final.RequestID != req.RequestID || final.Op != req.Op || final.V != req.V {
+		t.Fatal("uncorrelated proof reply")
+	}
+	return final
+}
+
+func checkDecision(t *testing.T, m *membership.Manager, id, state, owner string) {
+	t.Helper()
+	data, err := m.Execute(context.Background(), membership.Request{V: membership.ProtocolVersion, Op: "invite-decisions", RequestID: "check", Params: mustJSON(t, membership.DecisionsParams{TailnetID: id})})
+	var page membership.InviteDecisionsResult
+	if err != nil || json.Unmarshal(data, &page) != nil || len(page.Decisions) != 1 {
+		t.Fatal("expected one decision", err)
+	}
+	if page.Decisions[0].State != state || page.Decisions[0].Owner != owner {
+		t.Fatal("unexpected decision state or owner")
+	}
 }
 
 func TestBoundInviteCreateValidationCachedAndRestarted(t *testing.T) {
@@ -257,7 +307,7 @@ func TestBoundInviteCreateValidationCachedAndRestarted(t *testing.T) {
 	}
 }
 
-func TestBoundInviteRedeemChecksBindingBeforeReceiptAndPreservesOnRelease(t *testing.T) {
+func TestBoundInviteVerifiesPinnedPeerBeforeConsumptionAndReceipt(t *testing.T) {
 	alice := newIdentity(t, "alice", "alice-dev")
 	bob := newIdentity(t, "bob", "bob-dev")
 	bobSpoofDev := newIdentity(t, "bob", "bob-other-dev")
@@ -288,15 +338,6 @@ func TestBoundInviteRedeemChecksBindingBeforeReceiptAndPreservesOnRelease(t *tes
 	}
 	_ = json.Unmarshal(raw, &out)
 
-	admitCalled := 0
-	authority.SetMemberAdmitProvider(func(ctx context.Context, p membership.MemberAdmitParams) error {
-		admitCalled++
-		if admitCalled == 1 {
-			return &membership.Error{Value: "NO_WRITE_MEMBER_CONFLICT"}
-		}
-		return nil
-	})
-
 	respWrongPeerSameOwner := sendRedeem(t, authority, bobSpoofDev, spoofPeer, "op-red-1", out.Invite)
 	if respWrongPeerSameOwner.Event != "error" || respWrongPeerSameOwner.Code != "INVITE_INVALID" {
 		t.Fatalf("wrong peer with self-reported owner got %+v, want INVITE_INVALID", respWrongPeerSameOwner)
@@ -306,18 +347,11 @@ func TestBoundInviteRedeemChecksBindingBeforeReceiptAndPreservesOnRelease(t *tes
 	if respWrongOwnerRightPeer.Event != "error" || respWrongOwnerRightPeer.Code != "INVITE_INVALID" {
 		t.Fatalf("wrong owner with right peer got %+v, want INVITE_INVALID", respWrongOwnerRightPeer)
 	}
-	if admitCalled != 0 {
-		t.Fatalf("binding mismatch must reject before admit callback, calls=%d", admitCalled)
+	wrongProof := sendRedeem(t, authority, bobSpoofDev, bobPeer, "op-red-wrong-key", out.Invite)
+	if wrongProof.Code != "INVITE_INVALID" {
+		t.Fatal("accepted a proof from the wrong private key")
 	}
-
-	respNoWrite := sendRedeem(t, authority, bob, bobPeer, "op-red-nw", out.Invite)
-	if respNoWrite.Event != "error" || respNoWrite.Code != "MEMBER_CONFLICT" {
-		t.Fatalf("NO_WRITE_MEMBER_CONFLICT got %+v, want MEMBER_CONFLICT", respNoWrite)
-	}
-	respAfterReleaseWrongPeer := sendRedeem(t, authority, bobSpoofDev, spoofPeer, "op-red-after-rel", out.Invite)
-	if respAfterReleaseWrongPeer.Event != "error" || respAfterReleaseWrongPeer.Code != "INVITE_INVALID" {
-		t.Fatalf("released bound invite must stay bound to original peer, got %+v", respAfterReleaseWrongPeer)
-	}
+	checkDecision(t, authority, "tn-root", "issued", "")
 
 	respOK := sendRedeem(t, authority, bob, bobPeer, "op-red-ok", out.Invite)
 	if respOK.Event != "membership-result" {
@@ -369,12 +403,6 @@ func TestBoundInviteDistinctOwnerAndVerifiedSubFailClosed(t *testing.T) {
 	}
 	_ = json.Unmarshal(raw, &out)
 
-	admitCalled := 0
-	authority.SetMemberAdmitProvider(func(ctx context.Context, p membership.MemberAdmitParams) error {
-		admitCalled++
-		return nil
-	})
-
 	respDistinctOwner := sendRedeem(t, authority, aliceDevice, alicePeer, "op-sub-1", out.Invite)
 	if respDistinctOwner.Event != "error" || respDistinctOwner.Code != "INVITE_INVALID" {
 		t.Fatalf("owner=alice != verified sub=sub-oidc-9876 must fail closed INVITE_INVALID, got %+v", respDistinctOwner)
@@ -385,9 +413,7 @@ func TestBoundInviteDistinctOwnerAndVerifiedSubFailClosed(t *testing.T) {
 		t.Fatalf("self-reported owner matching sub with wrong peer must fail closed INVITE_INVALID, got %+v", respSelfReportedSubWrongPeer)
 	}
 
-	if admitCalled != 0 {
-		t.Fatalf("fail-closed sub/owner mismatch must never invoke org-member-admit, calls=%d", admitCalled)
-	}
+	checkDecision(t, authority, "tn-sub", "issued", "")
 }
 
 func TestBoundInvitePreservesOpaqueUTF8OwnerVerbatim(t *testing.T) {
@@ -441,12 +467,6 @@ func TestBoundInvitePreservesOpaqueUTF8OwnerVerbatim(t *testing.T) {
 			}
 		}
 
-		admitOwners := []string{}
-		authority.SetMemberAdmitProvider(func(ctx context.Context, p membership.MemberAdmitParams) error {
-			admitOwners = append(admitOwners, p.Owner)
-			return nil
-		})
-
 		for idx, variant := range variants {
 			spoof := memberExact
 			spoof.owner = variant
@@ -455,18 +475,12 @@ func TestBoundInvitePreservesOpaqueUTF8OwnerVerbatim(t *testing.T) {
 				t.Fatalf("owner=%q variant=%q redeem got %+v, want INVITE_INVALID", utf8Owner, variant, resp)
 			}
 		}
-		if len(admitOwners) != 0 {
-			t.Fatalf("mismatched owner variants must not invoke admit, calls=%d", len(admitOwners))
-		}
-
+		checkDecision(t, authority, tnID, "issued", "")
 		okResp := sendRedeem(t, authority, memberExact, memberPeer, fmt.Sprintf("op-utf8-ok-%d", caseIdx), out.Invite)
 		if okResp.Event != "membership-result" {
 			t.Fatalf("owner=%q exact redeem failed: %+v", utf8Owner, okResp)
 		}
-		if len(admitOwners) != 1 || admitOwners[0] != utf8Owner {
-			t.Fatalf("admit callback saw %v, want exact %q", admitOwners, utf8Owner)
-		}
-
+		checkDecision(t, authority, tnID, "redeemed", utf8Owner)
 		authority.Close()
 		reopened, err := membership.Open(storePath, alice.sender(), alice.derive, nil)
 		if err != nil {

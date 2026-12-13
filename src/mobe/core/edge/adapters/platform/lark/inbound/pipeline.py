@@ -56,7 +56,7 @@ _SUBMISSION_PRE_ADMISSION_CODES = frozenset({
     ipc_errors.INVALID_REQUEST, ipc_errors.INVALID_ARGUMENT,
     ipc_errors.VERSION_MISMATCH, ipc_errors.UNSUPPORTED_TARGET,
     ipc_errors.TARGET_IS_NODE, ipc_errors.SENDER_UNRESOLVED,
-    ipc_errors.AMBIGUOUS_TARGET, ipc_errors.DISPATCH_NO_CAPABLE_HARNESS,
+    ipc_errors.AMBIGUOUS_TARGET,
     ipc_errors.DISPATCH_ROLE_MISMATCH, ipc_errors.AGENT_ADDRESS_RETIRED,
     ipc_errors.TARGET_UNRESOLVED,
 })

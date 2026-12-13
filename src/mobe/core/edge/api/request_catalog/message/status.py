@@ -165,7 +165,6 @@ MESSAGE_STATUS_ERRORS = (
     MethodError(ipc_errors.AMBIGUOUS_TARGET, _AMBIGUOUS_TARGET_DATA),
     MethodError(ipc_errors.STALE_SESSION),
     MethodError(ipc_errors.SESSION_SUPERSEDED),
-    MethodError(ipc_errors.INVALID_SESSION_SOURCE),
 )
 
 MESSAGE_STATUS_SPEC = MethodSpec(

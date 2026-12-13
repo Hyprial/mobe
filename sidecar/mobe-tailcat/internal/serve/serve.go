@@ -1,4 +1,4 @@
-// Package serve implements the protocol-v7 stdio lifecycle of
+// Package serve implements the protocol-v8 stdio lifecycle of
 // `mobe-tailcat forward` (design doc §3.3): emit hello, consume
 // newline-delimited JSON commands, emit events, and on stdin EOF or down
 // shut everything down, emit exited, and return.
@@ -48,18 +48,13 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 	}
 
 	descriptions := &admissionDescriptionBroker{writer: writer, pending: make(map[string]chan json.RawMessage)}
-	memberAdmits := newMemberAdmitBroker(writer)
 	eng.AdmissionDescription = descriptions.read
-	eng.MemberAdmit = memberAdmits.admit
 
 	lines := make(chan []byte)
 	scanErr := make(chan error, 1)
-	go scanLines(input, lines, scanErr, func(line []byte) bool {
-		return descriptions.consume(line) || memberAdmits.consume(line)
-	})
+	go scanLines(input, lines, scanErr, descriptions.consume)
 
 	shutdown := func() error {
-		memberAdmits.close()
 		eng.Down()
 		return writer.Write(proto.Exited())
 	}
@@ -81,7 +76,7 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 			command, err := proto.ParseCommand(line)
 			if err != nil {
 				logf("rejected malformed request")
-				event := proto.Error(proto.CodeBadRequest, "Invalid protocol-v7 request.")
+				event := proto.Error(proto.CodeBadRequest, "Invalid protocol-v8 request.")
 				event.RequestID = parseErrorRequestID(line)
 				var raw struct {
 					V  int    `json:"v"`

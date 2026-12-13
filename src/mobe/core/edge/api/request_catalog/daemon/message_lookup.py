@@ -76,7 +76,6 @@ MESSAGE_SEND_LOOKUP_SPEC = MethodSpec(
         MethodError(InvalidAgentNameError.code),
         MethodError(ipc_errors.STALE_SESSION),
         MethodError(ipc_errors.SESSION_SUPERSEDED),
-        MethodError(ipc_errors.INVALID_SESSION_SOURCE),
     ),
     mode="unary",
     mutates=False,

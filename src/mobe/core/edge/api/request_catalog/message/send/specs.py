@@ -298,7 +298,6 @@ MESSAGE_SEND_SPEC = MethodSpec(
         MethodError(ipc_errors.INVALID_AGENT_NAME),
         MethodError(ipc_errors.STALE_SESSION),
         MethodError(ipc_errors.SESSION_SUPERSEDED),
-        MethodError(ipc_errors.INVALID_SESSION_SOURCE),
         MethodError(ipc_errors.TARGET_IS_NODE, _TARGET_DATA),
         MethodError(ipc_errors.UNSUPPORTED_TARGET, _TARGET_DATA),
         MethodError(ipc_errors.TARGET_NOT_AUTHORIZED, _data({
@@ -433,7 +432,6 @@ MESSAGE_SEND_KEY_LOOKUP_SPEC = MethodSpec(
         MethodError(InvalidAgentNameError.code),
         MethodError(ipc_errors.STALE_SESSION),
         MethodError(ipc_errors.SESSION_SUPERSEDED),
-        MethodError(ipc_errors.INVALID_SESSION_SOURCE),
     ),
     mode="unary",
     mutates=False,

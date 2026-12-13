@@ -51,7 +51,7 @@ from tests.daemon.org.cell_actor.test_org_cell_actor import (
     BOB_UID,
     _OrgApp,
 )
-from tests.daemon.org.cell_actor.replica_support import link_replicas
+from tests.daemon.org.cell_actor.replica_support import _confirm_in_org, link_replicas
 from tests.support.tailnet_membership import FakeMembershipSidecar, confirm_ipc_removal
 
 CAROL_OWNER = "carol@example.com"
@@ -64,36 +64,8 @@ def _network_orgs(app: _OrgApp) -> dict[str, dict[str, Any]]:
     return {item["org"]: item for item in ipc_org_list(app, {})["orgs"]}
 
 
-def _confirm_in_org(
-    app: _OrgApp,
-    org: str,
-    user_owner: str,
-    user_uid: str,
-    device_uid: str,
-    *,
-    invited_by: str = f"u.{ALICE_UID}",
-    joined_at_ms: int = 2_000,
-) -> None:
-    """Confirm user in both OrgFS space access and parent org cell roster."""
-    space_id = _network_orgs(app)[org]["spaceId"]
-    app._require_orgfs_runtime().facade.invite(space_id, f"user:{user_owner}", mode="rw")
-    org_cell_actors(app).for_org(org).upsert_member(
-        OrgMemberWrite(
-            uid_ref=f"u.{user_uid}",
-            username=user_owner,
-            role="member",
-            invited_by=invited_by,
-            joined_at_ms=joined_at_ms,
-            devices=(
-                {
-                    "deviceUid": f"d.{device_uid}",
-                    "keyId": None,
-                    "publicKey": None,
-                    "verifiedAtMs": joined_at_ms,
-                },
-            ),
-        )
-    )
+def _all_spaces_have_member(fs, spaces, principal):
+    return all(principal in {row.user for row in fs.members(space)} for space in spaces)
 
 
 def test_sub_org_inherits_parent_tailnet_with_separate_orgfs_space_and_nesting(
@@ -253,31 +225,36 @@ def test_sub_org_membership_requires_parent_and_is_non_transitive(
         with pytest.raises(DaemonRequestError) as join_denied:
             ipc_org_join(app_b, {"link": sub_invite_before_bob_joins_root["link"]})
         assert join_denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+        app_b._await_forwarding_reconcile("org-join", timeout=1.0)
+        fs = app_a._require_orgfs_runtime().facade
+        child_spaces = (
+            dept_a["spaceId"], fs.space_meta(dept_a["spaceId"])["aclSpaceId"],
+            dept_b["spaceId"], fs.space_meta(dept_b["spaceId"])["aclSpaceId"],
+        )
+        assert all(
+            f"user:{BOB_OWNER}" not in {row.user for row in fs.members(space_id)}
+            for space_id in child_spaces
+        )
 
         ipc_org_join(app_b, {"link": root_invite["link"]})
+        app_b._await_forwarding_reconcile("org-join", timeout=1.0)
+        root_acl = fs.space_meta(root_space)["aclSpaceId"]
+        assert _all_spaces_have_member(fs, (root_space, root_acl), f"user:{BOB_OWNER}")
         _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
         sub_invite_ok = ipc_org_invite(app_a, {"org": "group-dept-a"})
         assert root_invite["link"] != sub_invite_ok["link"]
         joined = ipc_org_join(app_b, {"link": sub_invite_ok["link"]})
         assert joined["org"] == "group-dept-a"
+        app_b._await_forwarding_reconcile("org-join", timeout=1.0)
+        child_acl = fs.space_meta(dept_a["spaceId"])["aclSpaceId"]
+        assert _all_spaces_have_member(fs, (dept_a["spaceId"], child_acl), f"user:{BOB_OWNER}")
 
-        org_cell_actors(app_a).for_org("group-dept-a").upsert_member(
-            OrgMemberWrite(
-                uid_ref=f"u.{BOB_UID}",
-                username=BOB_OWNER,
-                role="admin",
-                invited_by=f"u.{ALICE_UID}",
-                joined_at_ms=3_000,
-                devices=(
-                    {
-                        "deviceUid": f"d.{BOB_DEVICE_UID}",
-                        "keyId": None,
-                        "publicKey": None,
-                        "verifiedAtMs": 3_000,
-                    },
-                ),
-            )
-        )
+        org_cell_actors(app_a).for_org("group-dept-a").upsert_member(OrgMemberWrite(
+            uid_ref=f"u.{BOB_UID}", username=BOB_OWNER, role="admin",
+            invited_by=f"u.{ALICE_UID}", joined_at_ms=3_000,
+            devices=({"deviceUid": f"d.{BOB_DEVICE_UID}", "keyId": None,
+                     "publicKey": None, "verifiedAtMs": 3_000},),
+        ))
 
         root_actor = org_cell_actors(app_a).for_org("group-root")
         root_cell = root_actor.remove_member(f"u.{BOB_UID}")
@@ -409,12 +386,14 @@ def test_parent_removal_and_leave_converge_without_auto_pruning_or_revoking_on_s
         root_space = root["spaceId"]
         root_inv = ipc_org_invite(app, {"org": "group-root"})
         ipc_org_join(app_b, {"link": root_inv["link"]})
+        app_b._await_forwarding_reconcile("org-join", timeout=1.0)
         _confirm_in_org(app, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
         dept = ipc_org_create(app, {"org": "group-dept", "parent": "group-root"})
         dept_space = dept["spaceId"]
         dept_inv = ipc_org_invite(app, {"org": "group-dept"})
         ipc_org_join(app_b, {"link": dept_inv["link"]})
+        app_b._await_forwarding_reconcile("org-join", timeout=1.0)
         _confirm_in_org(app, "group-dept", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
         owner_fs = app._require_orgfs_runtime().facade
         bob_principal = f"user:{BOB_OWNER}"
@@ -435,6 +414,11 @@ def test_parent_removal_and_leave_converge_without_auto_pruning_or_revoking_on_s
         )
         assert sub_removed["phase"] == "complete"
         assert sub_removed["tailnetUnchanged"] is True
+        app_b._await_forwarding_reconcile("org-join", timeout=1.0)
+        department_invite_id = decode_invite(dept_inv["link"]).tailnet["inviteId"]
+        withdrawn = sidecar.tailnets[root_space]["invites"][department_invite_id]
+        receipt = withdrawn["decision"]
+        assert (receipt["state"], receipt["generation"], withdrawn["withdrawn"]) == ("withdrawn", withdrawn["generation"], True)
         assert all(op != "member-revoke" for op, _ in sidecar.calls + bob_sidecar.calls)
 
         root_actor = org_cell_actors(app).for_org("group-root")
@@ -447,8 +431,13 @@ def test_parent_removal_and_leave_converge_without_auto_pruning_or_revoking_on_s
             assert bob_principal not in {row.user for row in fs.members(dept_space)}
         assert {m.username for m in dept_actor.roster().members} == {ALICE_OWNER}
         re_invite = ipc_org_invite(app, {"org": "group-dept"})
+        re_invite_id = decode_invite(re_invite["link"]).tailnet["inviteId"]
         rejoined = ipc_org_join(app_b, {"link": re_invite["link"]})
         assert rejoined["spaceId"] == dept_space
+        app_b._await_forwarding_reconcile("org-join", timeout=1.0)
+        reissued = sidecar.tailnets[root_space]["invites"][re_invite_id]
+        assert reissued["generation"] != withdrawn["generation"]
+        assert reissued["decision"]["state"] == "redeemed"
         assert bob_principal in {row.user for row in owner_fs.members(dept_space)}
         assert bob_principal in {row.user for row in bob_runtime.facade.members(dept_space)}
         child_cell = dept_actor.remove_member(f"u.{BOB_UID}")
@@ -468,6 +457,7 @@ def test_parent_removal_and_leave_converge_without_auto_pruning_or_revoking_on_s
             ipc_org_remove, app, {"org": "group-root", "user": bob_principal},
         )
         assert removed["phase"] == "complete"
+        app_b._await_forwarding_reconcile("org-join", timeout=1.0)
         revoke_calls_after_parent = [
             params for op, params in sidecar.calls + bob_sidecar.calls if op == "member-revoke"
         ]

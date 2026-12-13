@@ -215,6 +215,38 @@ async def test_old_flight_cannot_settle_or_refuse_new_epoch(tmp_path, monkeypatc
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("code", ["INVALID_CHANNEL_LEASE", "CHANNEL_LIVENESS_UNAVAILABLE"])
+async def test_retired_refresh_refusal_is_owed_until_next_contact(tmp_path, monkeypatch, code):
+    app, factory, adapter, _turns, _clock = _fixture(tmp_path)
+    try:
+        await adapter.start()
+        original = adapter._call
+        attempts = 0
+
+        async def refuse_once(method, params, *, mutation):
+            nonlocal attempts
+            if method == TURN_REFRESH:
+                attempts += 1
+                if attempts == 1:
+                    raise DaemonRequestRejected(code, "unrecognized refresh refusal")
+            return await original(method, params, mutation=mutation)
+
+        monkeypatch.setattr(adapter, "_call", refuse_once)
+        assert not await adapter.refresh_turns()
+        assert adapter._turn_refresh_owed
+        assert not adapter._turn_refresh_unsupported
+        assert attempts == 1
+        await adapter.perform(Heartbeat())
+        assert attempts == 2
+        assert not adapter._turn_refresh_owed
+        await adapter.perform(Heartbeat())
+        assert attempts == 2
+        assert factory.of("message.pending.batch") == []
+    finally:
+        app.close()
+
+
+@pytest.mark.anyio
 async def test_stale_daemon_epoch_refusal_keeps_refresh_owed(tmp_path, monkeypatch):
     app, factory, adapter, _turns, _clock = _fixture(tmp_path)
     try:

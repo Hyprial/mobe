@@ -10,7 +10,7 @@ Headscale service is used. `real_environment_required: false`.
 The daemon intentionally forbids its forwarding backend when
 `MOBE_NETWORK_ISOLATED=1`, so this runner uses the narrower loopback-only
 topology and verifies the effective endpoints through `mobe daemon status` before it
-continues. Both nodes use a protocol-v7 sidecar fixture with leased roster
+continues. Both nodes use a protocol-v8 sidecar fixture with leased roster
 exchanges and owned Unix stream proxies, without Tailcat or DERP. It accepts
 and reports the daemon's fixed slots and records exact
 `map-peer(peer, address, slot)` requests. The daemon starts with a one-slot
@@ -47,7 +47,7 @@ an interrupted TERM grace still escalates to KILL and confirms process exit.
    ruling](../../docs/design/cell-permission-boundary-2026-12-09.md) requires
    `orgfs.invite` to refuse organization directories. This fixture models an
    existing organization. B still has to join the directory over the network.
-   Start A with a protocol-v7 forwarding fixture and one fixed slot. Create a
+   Start A with a protocol-v8 forwarding fixture and one fixed slot. Create a
    separate personal space and invite B through the public OrgFS CLI before B
    starts, so A's mesh and liveliness observer are already active. Create a bounded set of
    64 local agents and start each one with `agent start codex --headless` on

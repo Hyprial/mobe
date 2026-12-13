@@ -19,7 +19,6 @@ COMMON_ERRORS = (
     MethodError(ipc_errors.INVALID_AGENT_NAME),
     MethodError(ipc_errors.STALE_SESSION),
     MethodError(ipc_errors.SESSION_SUPERSEDED),
-    MethodError(ipc_errors.INVALID_SESSION_SOURCE),
 )
 MESSAGE_AUDIENCE = ("local-operator", "bound-agent", "adapter", "internal")
 OUTBOX_AUDIENCE = ("local-operator", "bound-agent")

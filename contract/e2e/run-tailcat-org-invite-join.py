@@ -11,7 +11,7 @@ ports and alice's real Zenoh listener never appears in bob's connect set.
 
 Prerequisites (RESULT BLOCKED when missing, never a silent skip):
 
-* ``MOBE_TAILCAT_BINARY``   -- the pinned protocol-v7 sidecar build
+* ``MOBE_TAILCAT_BINARY``   -- the pinned protocol-v8 sidecar build
 * ``MOBE_TAILCAT_LABRELAY`` -- the local DERP relay fixture
 
 Without arguments the runner keeps the loopback mode above: isolated
@@ -442,7 +442,7 @@ def _configure_tailcat(
     loopback_identity: bool = False,
     staging_issuer: str | None = None,
 ) -> None:
-    """Provision a device and private Unix backend before the v7 control startup."""
+    """Provision a device and private Unix backend before the v8 control startup."""
 
     from mobe.daemon import ensure_device_key
     from mobe.identity import HomeBinding, write_settings_identity

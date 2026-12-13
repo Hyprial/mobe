@@ -18,23 +18,6 @@ from mobe.core.edge.api.ipc.params import (
 class _AgentMigrationMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
-    def _agent_migration_stopped(
-        self, agent_uri: str, entity_token: str
-    ) -> bool | None:
-        """Prove one current local incarnation has no live daemon binding."""
-
-        agent = self._agent_registry.get(agent_uri)
-        if agent is None or agent.entity_token != entity_token:
-            return None
-        running = self._agent_liveness.verdict(agent_uri)
-        if running is not None:
-            return not running
-        # For a local registry identity, an absent binding is the daemon's
-        # durable post-`down`/never-started state.  A retained binding with no
-        # verdict remains unknown and therefore fails closed in the
-        # coordinator.
-        return True if self._agent_liveness.binding(agent_uri) is None else None
-
     def _handle_agent_migration(self, method: str, params: JsonObject) -> Any:
         from mobe.identity import (
             MigrationAuthorizationWindow,

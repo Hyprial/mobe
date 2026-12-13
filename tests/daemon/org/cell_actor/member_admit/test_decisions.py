@@ -100,6 +100,157 @@ def reconcile(app):
     reconcile_invitations(app)
 
 
+def _terminal_decision(template, invite_id):
+    row = {
+        **template,
+        "inviteId": invite_id,
+        "generation": f"terminal-{invite_id}",
+        "state": "withdrawn",
+        "owner": "other",
+        "deviceId": "terminal-device",
+        "peer": key("terminal-peer"),
+        "masterPublic": key("terminal-master"),
+        "serverPublic": key("terminal-server"),
+    }
+    row.pop("boundSubject", None)
+    return row
+
+
+def _issued_decision(template, invite_id, generation):
+    return {
+        **template,
+        "inviteId": invite_id,
+        "generation": generation,
+        "state": "issued",
+        "owner": "",
+        "deviceId": "",
+        "peer": "",
+        "masterPublic": "",
+        "serverPublic": "",
+    }
+
+
+def _page_request(rows, original, cursors=None):
+    def request(op, params, *, timeout=None):
+        if op != "invite-decisions":
+            return original(op, params, timeout=timeout)
+        if cursors is not None:
+            cursors.append(params.get("after"))
+        after = params.get("after") or ""
+        available = sorted(
+            (row for row in rows if row["inviteId"] > after),
+            key=lambda row: row["inviteId"],
+        )
+        page = available[:64]
+        next_cursor = page[63]["inviteId"] if len(available) > 64 else ""
+        return {"decisions": [dict(row) for row in page], "next": next_cursor}
+
+    return request
+
+
+def _write_test_issuance(app, root, decision):
+    write_issuance_state(
+        app.mobe_home,
+        {
+            "spaceId": root,
+            "tailnetId": root,
+            "storedInviteId": decision["inviteId"],
+            "operationId": decision["generation"],
+            "sub": BOB_UID,
+            "preferredUsername": "bob",
+            "devicePublicKey": key("peer"),
+            "inviteStored": True,
+            "token": "fixture",
+            "tokenDigest": "fixture",
+            "expiresAtMs": 1,
+        },
+    )
+
+
+def test_reconcile_wraps_past_issued_row_for_a_new_lower_invite(authority):
+    app, fs, root, _, decision = authority
+    sidecar = app._forwarding_supervisor
+    original = sidecar.membership_request
+    rows = [
+        _terminal_decision(decision, "middle"),
+        _issued_decision(decision, "z-issued", "issue-z"),
+    ]
+    sidecar.membership_request = _page_request(rows, original)
+    reconcile(app)
+    assert "user:bob" not in _active_modes(fs, root)
+
+    lower = {**decision, "inviteId": "aaa", "generation": "issue-aaa"}
+    _write_test_issuance(app, root, lower)
+    rows.append(lower)
+    reconcile(app)
+
+    assert "user:bob" in _active_modes(fs, root)
+
+
+def test_issued_row_is_revisited_after_a_bounded_page_wrap(authority):
+    app, fs, root, acl, decision = authority
+    sidecar = app._forwarding_supervisor
+    original = sidecar.membership_request
+    rows = [
+        _terminal_decision(decision, "000"),
+        _issued_decision(decision, "001", decision["generation"]),
+        *(
+            _issued_decision(decision, f"{invite_number:03d}", f"issue-{invite_number}")
+            for invite_number in range(2, 65)
+        ),
+    ]
+    cursors = []
+    sidecar.membership_request = _page_request(rows, original, cursors)
+
+    reconcile(app)
+    assert app._invitation_cursors[root] == "063"
+    assert "user:bob" not in _active_modes(fs, root)
+
+    redeemed = {**decision, "inviteId": "001"}
+    _write_test_issuance(app, root, redeemed)
+    rows[1] = redeemed
+    reconcile(app)
+    assert "user:bob" not in _active_modes(fs, root)
+    assert root not in app._invitation_cursors
+
+    reconcile(app)
+    assert cursors == [None, "063", None]
+    assert "user:bob" in _active_modes(fs, root)
+    assert "user:bob" in _active_modes(fs, acl)
+
+
+def test_deferred_admission_write_retries_without_replacing_directory_seat(
+    authority, monkeypatch
+):
+    app, fs, root, acl, decision = authority
+    sidecar = app._forwarding_supervisor
+    original_request = sidecar.membership_request
+    rows = [_terminal_decision(decision, "aaa"), decision]
+    sidecar.membership_request = _page_request(rows, original_request)
+    original_write = fs.invite_if_member_row
+    writes = []
+
+    def fail_acl_once(space_id, principal, mode, *, expected, added_at):
+        writes.append(space_id)
+        if space_id == acl and writes.count(acl) == 1:
+            raise OrgFsError("store-failed")
+        return original_write(
+            space_id, principal, mode, expected=expected, added_at=added_at
+        )
+
+    monkeypatch.setattr(fs, "invite_if_member_row", fail_acl_once)
+    reconcile(app)
+    assert writes == [root, acl]
+    assert "user:bob" in _active_modes(fs, root)
+    assert "user:bob" not in _active_modes(fs, acl)
+    directory_row = _row(fs, root, "user:bob")
+
+    reconcile(app)
+    assert writes == [root, acl, acl]
+    assert _row(fs, root, "user:bob") == directory_row
+    assert "user:bob" in _active_modes(fs, acl)
+
+
 def test_replay_and_removed_members_are_not_recreated(authority):
     app, fs, root, acl, decision = authority
     reconcile(app)
@@ -446,6 +597,10 @@ def test_issued_invite_is_revisited_on_next_scan(authority, prefix, terminal):
     first_cursor = app._invitation_cursors.get(root)
     snapshot.update(decision if terminal == "redeemed" else {"state": "expired"})
     reconcile(app)
+    assert _row(fs, root, "user:bob") is None
+    assert _row(fs, acl, "user:bob") is None
+    assert root not in app._invitation_cursors
+    reconcile(app)
     if terminal == "redeemed":
         assert _active_modes(fs, root).get("user:bob") == "rw"
         assert _active_modes(fs, acl).get("user:bob") == "ro"
@@ -453,8 +608,8 @@ def test_issued_invite_is_revisited_on_next_scan(authority, prefix, terminal):
         assert _row(fs, root, "user:bob") is None
         assert _row(fs, acl, "user:bob") is None
     assert [_row(fs, space, "user:charlie") for space in (root, acl)] == later
-    assert first_cursor == ("aaa" if prefix else "000")
-    assert cursors == ["000", first_cursor]
+    assert first_cursor == "zzz"
+    assert cursors == ["000", first_cursor, None]
     assert app._invitation_cursors == {root: "zzz"}
 
 
@@ -481,14 +636,11 @@ def test_expiry_unblocks_the_next_bounded_page(authority):
 
     sidecar.membership_request = paged
     reconcile(app)
-    assert cursors == [""] and app._invitation_cursors == {}
+    assert cursors == [""] and app._invitation_cursors == {root: "a63"}
     for row in rows[:64]:
         row["state"] = "expired"
     reconcile(app)
-    assert cursors == ["", ""] and app._invitation_cursors == {root: "a63"}
-    assert _row(fs, root, "user:bob") is None
-    reconcile(app)
-    assert cursors == ["", "", "a63"] and app._invitation_cursors == {}
+    assert cursors == ["", "a63"] and app._invitation_cursors == {}
     assert _active_modes(fs, root)["user:bob"] == "rw"
     assert _active_modes(fs, acl)["user:bob"] == "ro"
 
@@ -520,16 +672,19 @@ def test_failed_decision_retries_without_blocking_later_rows(
     monkeypatch.setattr(reconciliation, "admit_org_member", attempt)
     monkeypatch.setattr(fs, "invite_if_member_row", write)
     reconcile(app)
-    retry_after = "aaa" if prefix else "000"
     assert attempts == ["abc", "zzz"]
     later = [_row(fs, space, "user:charlie") for space in (root, acl)]
     assert [row.mode for row in later] == ["rw", "ro"]
-    assert app._invitation_cursors == {root: retry_after}
+    assert app._invitation_cursors == {root: "zzz"}
     assert _row(fs, acl, "user:bob") is None
     first = _row(fs, root, "user:bob")
     assert (first is not None) == (failure == "deferred")
     reconcile(app)
-    assert cursors == ["000", retry_after]
+    assert cursors == ["000", "zzz"]
+    assert attempts == ["abc", "zzz"]
+    assert app._invitation_cursors == {}
+    reconcile(app)
+    assert cursors == ["000", "zzz", None]
     assert attempts == ["abc", "zzz", "abc", "zzz"]
     assert [_row(fs, space, "user:charlie") for space in (root, acl)] == later
     assert app._invitation_cursors == {root: "zzz"}
@@ -575,7 +730,7 @@ def test_interrupted_acl_write_restarts_from_first_page(
     first = _row(fs, root, "user:bob")
     assert first and first.mode == "rw" and _row(fs, acl, "user:bob") is None
     assert decision["state"] == "redeemed"
-    assert app._invitation_cursors == {root: "aaa"}
+    assert app._invitation_cursors == {root: "abc"}
     _close_app(app)
     app._closed_for_restart = True
     restarted = _make_app(tmp_path, store_dir=tmp_path / "orgfs-store")
@@ -626,7 +781,7 @@ def test_serving_callback_and_reconciliation_refuse_each_others_journal(authorit
     assert staged.read_bytes() == saved
 
 
-def test_one_page_per_unambiguous_authority_and_no_v7_dispatch(authority):
+def test_maintenance_reads_one_page_per_unambiguous_authority(authority):
     from unittest.mock import Mock
 
     from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
@@ -637,10 +792,7 @@ def test_one_page_per_unambiguous_authority_and_no_v7_dispatch(authority):
     app._retry_degraded_redemption_throttled = Mock()
     app._publish_org_directory_if_address_changed = Mock()
     app._process_org_leave_requests_throttled = Mock()
-    _ForwardingOpsMixin._run_org_maintenance(app)
-    assert not hasattr(app, "_invitation_cursors")
-    assert "invite-decisions" not in MEMBERSHIP_BUDGETS
-    assert "invite-withdraw" in MEMBERSHIP_BUDGETS
+    assert {"invite-decisions", "invite-withdraw"} <= MEMBERSHIP_BUDGETS.keys()
     sidecar = app._forwarding_supervisor
     assert sidecar.calls == []
     sidecar.seed("other")
@@ -660,7 +812,7 @@ def test_one_page_per_unambiguous_authority_and_no_v7_dispatch(authority):
         return result
 
     service._rpc.request = request
-    reconcile(app)
+    _ForwardingOpsMixin._run_org_maintenance(app)
     assert pages == [("other", None)]
     assert app._invitation_cursors == {}
     assert all("user:bob" not in _active_modes(fs, space) for space in (root, acl))
