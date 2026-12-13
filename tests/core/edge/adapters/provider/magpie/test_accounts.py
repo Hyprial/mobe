@@ -36,6 +36,11 @@ class FakePolicy:
 
 
 class Management:
+    version = None
+
+    def open_session(self):
+        return self
+
     def __init__(self):
         self.row = {
             "id": "vendor",

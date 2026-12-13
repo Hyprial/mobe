@@ -37,6 +37,7 @@ from .channel import (  # noqa: F401
     track_url,
     wheel_version,
 )
+from .environment import clear_update_environment as clear_update_environment
 from .installation import (  # noqa: F401
     AUTOUPGRADE_DISABLED_REASON,
     AUTOUPGRADE_KEY_ALIASES,
@@ -51,7 +52,6 @@ from .installation import (  # noqa: F401
     UV_INSTALL_TIMEOUT,
     UV_TOOL_DIR_PROBE_TIMEOUT,
     UpdateProbeError,
-    clear_update_environment,
     auto_upgrade_enabled,
     current_install_kind,
     explicit_auto_upgrade,

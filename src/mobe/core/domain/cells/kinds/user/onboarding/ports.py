@@ -229,7 +229,7 @@ class HttpTransport:
 
     proxy: str | None = None
     ca_bundle: str | None = None
-    proxy_handler_factory: Callable[[], urllib.request.BaseHandler] | None = field(
+    proxy_handler_factory: Callable[[ssl.SSLContext | None], urllib.request.BaseHandler] | None = field(
         default=None, repr=False
     )
 
@@ -238,17 +238,17 @@ class HttpTransport:
     ) -> urllib.request.OpenerDirector:
         """Build a stdlib urllib opener from this transport's proxy and CA."""
 
-        opener_handlers: list[urllib.request.BaseHandler] = list(handlers)
+        context = ssl.create_default_context(cafile=self.ca_bundle) if self.ca_bundle else None
         if self.proxy_handler_factory is not None:
-            opener_handlers.append(self.proxy_handler_factory())
-        elif self.proxy:
+            return urllib.request.build_opener(self.proxy_handler_factory(context), *handlers)
+        opener_handlers = list(handlers)
+        if self.proxy:
             opener_handlers.append(
                 urllib.request.ProxyHandler(
                     {"http": self.proxy, "https": self.proxy}
                 )
             )
-        if self.ca_bundle:
-            context = ssl.create_default_context(cafile=self.ca_bundle)
+        if context is not None:
             opener_handlers.append(urllib.request.HTTPSHandler(context=context))
         return urllib.request.build_opener(*opener_handlers)
 

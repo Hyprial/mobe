@@ -1,7 +1,8 @@
 {
   "bundle": {
     "resources": {
-      "licenses/": "licenses/"
+      "licenses/": "licenses/",
+      "offline-seed/": "offline-seed/"
     }
   }
 }

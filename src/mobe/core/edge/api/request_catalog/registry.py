@@ -369,6 +369,8 @@ def _error_order(error: Any) -> tuple[str, ...]:
 
 
 def _build_registry() -> MethodRegistry:
+    from mobe.kernel import WORKER_CHANNEL_METHODS
+
     from .adapter import ADAPTER_BINDINGS
     from .adapter.lifecycle import ADAPTER_LIFECYCLE_BINDINGS
     from .adapter.identities import ADAPTER_IDENTITY_BINDINGS
@@ -405,6 +407,9 @@ def _build_registry() -> MethodRegistry:
     from .mobile import MOBILE_BINDINGS
     from .network import NETWORK_BINDINGS
     from .maintenance import MAINTENANCE_BINDINGS
+    from .maintenance.controls import BINDINGS as MAINTENANCE_CONTROL_BINDINGS
+    from .maintenance.process_status import PS_BINDING
+    from .restore_light import RESTORE_LIGHT_BINDINGS
     from .daemon.message_lookup import MESSAGE_LOOKUP_BINDINGS
     from .org import ORG_BINDINGS
     from .onboarding.handlers import ONBOARDING_BINDINGS
@@ -447,7 +452,9 @@ def _build_registry() -> MethodRegistry:
         BoundMethod(spec, handler, preauthorize=partial(pk_preauthorize, spec.name))
         for spec, handler in account_bindings
     )
-    registry = MethodRegistry.from_bindings((
+    from .worker_relay import build_worker_relay_binding
+
+    base_bindings = (
         *CATALOG_BINDINGS, *ADAPTER_BINDINGS, *ADAPTER_LIFECYCLE_BINDINGS,
         *ADAPTER_IDENTITY_BINDINGS, *ADAPTER_REGISTRATION_BINDINGS,
         *ADAPTER_AUTHORIZATION_BINDINGS,
@@ -455,7 +462,9 @@ def _build_registry() -> MethodRegistry:
         *ADAPTER_ROUTE_BINDINGS,
         *MOBILE_BINDINGS,
         *NETWORK_BINDINGS, *MESSAGE_LOOKUP_BINDINGS,
-        *MAINTENANCE_BINDINGS, *IDENTITY_PRODUCTION_READ_BINDINGS,
+        *MAINTENANCE_BINDINGS, *MAINTENANCE_CONTROL_BINDINGS, PS_BINDING,
+        *RESTORE_LIGHT_BINDINGS,
+        *IDENTITY_PRODUCTION_READ_BINDINGS,
         MESSAGE_STATUS_BINDING, MESSAGE_QUERY_BINDING,
         OUTBOX_LIST_BINDING, MEMBER_DELIVERY_RETRY_BINDING,
         PENDING_BATCH_BINDING, *CONSUMER_BINDINGS, *CHAT_DIRECTORY_BINDINGS, *CHAT_PROGRESS_BINDINGS,
@@ -481,7 +490,9 @@ def _build_registry() -> MethodRegistry:
             BoundMethod(spec, handler, preauthorize=daemon_proxy_preauthorize)
             for spec, handler in DAEMON_PROXY_BINDINGS
         ),
-    ))
+    )
+    relay_binding = build_worker_relay_binding(base_bindings, WORKER_CHANNEL_METHODS)
+    registry = MethodRegistry.from_bindings((*base_bindings, relay_binding))
 
     validate_migration_coverage(registry.specs)
     return registry

@@ -7,13 +7,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net"
 	"sync"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
+	"tailscale.com/types/key"
 )
 
 func response(r Request, data json.RawMessage, err error) Response {
@@ -433,6 +437,103 @@ func sameInviteClaim(invite Invite, s Sender) bool {
 		invite.DeviceID == s.DeviceID &&
 		invite.MasterPublic == s.MasterPublic &&
 		invite.ServerPublic == s.ServerPublic
+}
+
+type redemptionKeys struct{ master, server key.NodePrivate }
+
+func (m *Manager) SetRedemptionKeys(master, server key.NodePrivate) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.proofKeys = redemptionKeys{master, server}
+}
+
+const (
+	deviceProof = "device"
+	masterProof = "master"
+)
+
+func proofKey(invite Invite) string {
+	if invite.BoundClientPublic != "" {
+		return deviceProof
+	}
+	return masterProof
+}
+
+type challengeData struct {
+	ProofKey   string `json:"proofKey"`
+	SpaceID    string `json:"spaceId"`
+	Generation string `json:"generation"`
+	Nonce      string `json:"nonce"`
+}
+
+type proofFrame struct {
+	V         int    `json:"v"`
+	Op        string `json:"op"`
+	RequestID string `json:"requestId"`
+	MAC       string `json:"mac"`
+}
+
+func decodeProofBytes(s string) ([32]byte, bool) {
+	var value [32]byte
+	if len(s) != base64.RawURLEncoding.EncodedLen(len(value)) {
+		return value, false
+	}
+	n, err := base64.RawURLEncoding.Strict().Decode(value[:], []byte(s))
+	return value, err == nil && n == len(value)
+}
+
+func proofContext(p RedeemParams, peer, master, scope, generation string, nonce [32]byte) redeemproof.Context {
+	return redeemproof.Context{
+		Peer: peer, AuthorityID: p.Invite.Authority.DeviceID,
+		AuthorityServer: p.Invite.Authority.ServerPublic, TailnetID: p.Invite.TailnetID,
+		SpaceID: scope, InviteID: p.Invite.InviteID, Generation: generation,
+		MasterPublic: master, OperationID: p.OperationID, Challenge: nonce,
+	}
+}
+
+func (m *Manager) answerChallenge(conn net.Conn, r Request, pin Authority, self Sender, data json.RawMessage) error {
+	var challenge challengeData
+	var p RedeemParams
+	if DecodeFields(data, &challenge) != nil || !ID(challenge.SpaceID, 1024) || !ID(challenge.Generation, 128) || json.Unmarshal(r.Params, &p) != nil || p.Invite.Authority != pin {
+		return fail("BAD_REQUEST")
+	}
+	nonce, ok := decodeProofBytes(challenge.Nonce)
+	if !ok {
+		return fail("BAD_REQUEST")
+	}
+	m.mu.Lock()
+	master := m.proofKeys.master
+	m.mu.Unlock()
+	if master.IsZero() {
+		return fail("INVITE_INVALID")
+	}
+	c := proofContext(p, p.ClientPublicByServer[pin.ServerPublic], self.MasterPublic, challenge.SpaceID, challenge.Generation, nonce)
+	var mac [32]byte
+	var err error
+	switch challenge.ProofKey {
+	case deviceProof:
+		var server key.NodePublic
+		if server.UnmarshalText([]byte(pin.ServerPublic)) != nil || server.String() != pin.ServerPublic {
+			return fail("BAD_REQUEST")
+		}
+		derived, deriveErr := keys.DeriveClientPrivate(master, server)
+		if deriveErr != nil {
+			return fail("INVITE_INVALID")
+		}
+		c.MasterPublic = ""
+		mac, err = redeemproof.ProveDevice(derived, c)
+	case masterProof:
+		mac, err = redeemproof.Prove(master, c)
+	default:
+		return fail("BAD_REQUEST")
+	}
+	if err != nil {
+		return fail("INVITE_INVALID")
+	}
+	if json.NewEncoder(conn).Encode(proofFrame{PeerVersion, "invite-proof", r.RequestID, base64.RawURLEncoding.EncodeToString(mac[:])}) != nil {
+		return fail("AUTHORITY_UNREACHABLE")
+	}
+	return nil
 }
 
 var zeroWriteReleaseCodes = map[string]string{

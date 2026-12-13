@@ -42,6 +42,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from mobe.core.runtime.ports import AllLocal
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.kernel import canonical_user_uri, parse_agent_uri
 from mobe.core.app.configuration.identity import normalize_agent_recipient
@@ -134,11 +135,19 @@ def _build_service(
     def membership_request(op: str, params: dict) -> dict:
         return bounded_membership_request(op, params, membership_timeout)
 
+    tailnet = getattr(app, "_tailnet_service", None)
+
     def network_status_probe() -> dict:
         bound = NETWORK_STATUS_PROBE_SECONDS
         if membership_timeout is not None:
             bound = min(bound, membership_timeout)
-        return bounded_membership_request("membership-status", {}, bound)
+        if tailnet is None:
+            raise ForwardingSidecarError("Tailnet sidecar unavailable.", code="MEMBERSHIP_NOT_INITIALIZED")
+        app._start_forwarding_supervisor()
+        snapshot = tailnet.status(AllLocal(), deadline=bound)
+        if snapshot.source == "unavailable":
+            raise ForwardingSidecarError("Tailnet sidecar unavailable.", code="MEMBERSHIP_NOT_INITIALIZED")
+        return snapshot.to_dict()
 
     def map_peer(peer: str, address: str) -> int | None:
         # The invite/join bootstrap connects a peer by assigning it a
@@ -271,6 +280,9 @@ def _build_service(
         read_own_address=read_own_address,
         forwarding_status=lambda: app._forwarding_status_json(),
         membership_request=membership_request,
+        tailnet=tailnet,
+        start_tailnet=getattr(app, "_start_forwarding_supervisor", None),
+        membership_timeout=membership_timeout,
         network_probe=network_status_probe,
         ensure_owner_cell=ensure_owner_cell,
         owner_cell_roster=owner_cell_roster,
@@ -500,12 +512,11 @@ def ipc_org_list(app: Any, params: JsonObject) -> dict:
 
 def ipc_org_network(app: Any, params: JsonObject) -> dict:
     if 'peerKey' in params:
-        from mobe.core.edge.services.forwarding.membership.projection import owner_for_key, status_for_app
-        from mobe.identity import read_device_record
         key = _required_string(params['peerKey'], 'peerKey')
-        record = read_device_record(app.mobe_home)
-        status = status_for_app(app, timeout=REQUEST_MEMBERSHIP_WAIT_SECONDS)
-        return {'owner': owner_for_key(status, key, record.server_public) if record else None}
+        tailnet = getattr(app, "_tailnet_service", None)
+        if tailnet is None:
+            return {'owner': None}
+        return {'owner': tailnet.owner_for_key(key, deadline=REQUEST_MEMBERSHIP_WAIT_SECONDS)}
     org = params.get("org")
     if org is not None and not isinstance(org, str):
         raise DaemonRequestError(
@@ -782,9 +793,13 @@ def directory_peers_for_app(
     app: Any, *, exclude_tailnet_id: str | None = None
 ) -> dict[str, str]:
     """Compatibility call name; candidates come exclusively from the sidecar."""
-    from mobe.core.edge.services.forwarding.membership.projection import candidates_for_app
-
-    return candidates_for_app(app, exclude_tailnet_id=exclude_tailnet_id)
+    tailnet = getattr(app, "_tailnet_service", None)
+    if tailnet is None:
+        return {}
+    return tailnet.candidates(
+        exclude_tailnet_id=exclude_tailnet_id,
+        best_effort=True,
+    )
 
 
 def _access_changed(app: Any, reason: str, result: Any, **fields: Any) -> Any:

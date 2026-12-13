@@ -9,7 +9,10 @@ import pytest
 from mobe.core.edge.services.forwarding.authority import ForwardingControllerAuthority
 from mobe.core.edge.services.forwarding.controller import ForwardingSidecarController
 from mobe.core.edge.services.forwarding.membership import wire
-from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
+from mobe.core.edge.services.forwarding.policy import (
+    FORWARD_PROTOCOL_VERSION,
+    ForwardingSidecarError,
+)
 from mobe.core.domain.cells.kinds.org.network.ipc import _translate
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 
@@ -29,7 +32,7 @@ def fake_wire(monkeypatch, durations):
             clock[0] += duration
             if clock[0] >= deadline:
                 raise ForwardingSidecarError("No response")
-        response = {"v": 7, "event": "membership-result", "requestId": request["requestId"],
+        response = {"v": FORWARD_PROTOCOL_VERSION, "event": "membership-result", "requestId": request["requestId"],
                     "op": request["op"], "data": {"ok": True}}
         assert match(response)
         return response

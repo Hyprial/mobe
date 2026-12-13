@@ -112,7 +112,7 @@ def test_the_id_path_and_line_are_pinned_to_the_values_before_the_storage_split(
         '{"body":"eyJtZXNzYWdlIjoibS0xIn0="'
         f',"cellId":"{cell}","conversationId":"conversation-1","createdAtMs":1000'
         ',"format":"mobe-conversation-record/v1","intent":"request"'
-        f',"key":"inbox:3:{sha}","messageClass":"interaction","messageId":"m-1"'
+        f',"key":"inbox:3:{sha}","kind":"message","messageClass":"interaction","messageId":"m-1"'
         f',"payloadSha256":"{sha}","position":3,"recipient":"agent:op:node-1:reader"'
         ',"recordedAtMs":1700000000000,"redacted":false'
         ',"sender":"agent:op:node-1:driver","source":"inbox"'

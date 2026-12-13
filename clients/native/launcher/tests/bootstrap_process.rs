@@ -4,12 +4,14 @@
 //! Fake process results exercise real receipt resolution and logging. Real
 //! process tests exercise the same child runner used by the desktop shell.
 
+mod offline_support;
 use mobe_shell_launcher::{
     app_environment, apply_environment, ensure_app_home, prepare_gui, BootstrapChildSlot,
     BootstrapConfig, BootstrapError, BootstrapRepair, ChildProcessRunner, EnvChange, LaunchCommand,
     ProcessError, ProcessOutput, ProcessRequest, ProcessRunner, StopBudget,
     SupervisedChildProcessRunner, CLI_ARGS, INSTALLED_PREFIX,
 };
+use offline_support::{is_codesign, is_installer, populate_seed_markers};
 use serde_json::json;
 use std::ffi::OsString;
 use std::fs;
@@ -28,6 +30,9 @@ const QUICK: StopBudget = StopBudget {
 };
 struct Fixture {
     _dir: TempDir,
+    app_bundle: PathBuf,
+    resource_dir: PathBuf,
+    seed_dir: PathBuf,
     home: PathBuf,
     receipt: PathBuf,
     state: PathBuf,
@@ -39,9 +44,16 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let dir = tempdir().unwrap();
+        let app_bundle = dir.path().join("mobe.app");
+        let resource_dir = app_bundle.join("Contents/Resources");
+        let seed_dir = resource_dir.join("offline-seed");
+        populate_seed_markers(&seed_dir);
         let home = dir.path().join("home");
         fs::create_dir(&home).unwrap();
         Self {
+            app_bundle,
+            resource_dir,
+            seed_dir,
             home,
             receipt: dir.path().join("config/mobe/install.json"),
             state: dir.path().join("config/mobe/shell-bootstrap.json"),
@@ -59,6 +71,7 @@ impl Fixture {
             explicit_home: false,
             log_dir: self.log_dir.clone(),
             launcher_override: None,
+            resource_dir: Some(self.resource_dir.clone()),
             uv_tool_dir: None,
             xdg_data_home: None,
             user_home: Some(self.user_home.clone()),
@@ -96,7 +109,9 @@ impl FakeRunner {
         let receipt = fixture.receipt.clone();
         let tool_dir = fixture.tool_dir.clone();
         Self::new(move |request| {
-            if is_installer(request) {
+            if is_codesign(request) {
+                Ok(output(0, ""))
+            } else if is_installer(request) {
                 write_receipt(&receipt, &tool_dir, "0.5.6");
                 Ok(output(0, ""))
             } else {
@@ -107,6 +122,10 @@ impl FakeRunner {
 
     fn calls(&self) -> Vec<ProcessRequest> {
         lock(&self.calls).clone()
+    }
+
+    fn codesign_calls(&self) -> usize {
+        self.calls().iter().filter(|call| is_codesign(call)).count()
     }
 
     fn installer_calls(&self) -> usize {
@@ -198,10 +217,6 @@ fn string_arguments(request: &ProcessRequest) -> Vec<String> {
         .iter()
         .map(|value| value.to_string_lossy().into_owned())
         .collect()
-}
-
-fn is_installer(request: &ProcessRequest) -> bool {
-    request.command.program() == Path::new("/bin/sh")
 }
 
 fn is_init(request: &ProcessRequest) -> bool {
@@ -306,11 +321,36 @@ fn fresh_install_runs_exact_processes_without_writing_shell_state() {
     let runner = FakeRunner::succeeding(&fixture);
     let command = prepare_gui(&fixture.config(), &runner).unwrap();
     let calls = runner.calls();
-    assert_eq!(calls.len(), 2);
-
-    let install = &calls[0];
+    let is_macos = cfg!(target_os = "macos");
+    assert_eq!(calls.len(), if is_macos { 3 } else { 2 });
+    let install = if is_macos {
+        let codesign = &calls[0];
+        assert!(is_codesign(codesign));
+        let expected_app = fs::canonicalize(&fixture.app_bundle)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            string_arguments(codesign),
+            ["--verify", "--deep", "--strict", &expected_app]
+        );
+        &calls[1]
+    } else {
+        &calls[0]
+    };
     assert!(is_installer(install));
-    assert_eq!(string_arguments(install), ["-s"]);
+    if is_macos {
+        let expected_seed = fs::canonicalize(&fixture.seed_dir)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            string_arguments(install),
+            ["-s", "--", "--local-seed", &expected_seed]
+        );
+    } else {
+        assert_eq!(string_arguments(install), ["-s"]);
+    }
     assert_eq!(install.stdin, EMBEDDED_INSTALL_SCRIPT);
     assert_eq!(install.timeout, Duration::from_secs(17));
     assert_eq!(install.stop_budget, StopBudget::BOOTSTRAP);
@@ -326,11 +366,11 @@ fn fresh_install_runs_exact_processes_without_writing_shell_state() {
         ],
         install.command.environment(),
     );
-    assert!(environment.contains(&download_override));
+    assert_eq!(environment.contains(&download_override), !is_macos);
     assert!(environment.contains(&("MOBE_TRACK".into(), "stable".into())));
     assert!(!environment.contains(&("MOBE_TRACK".into(), "nightly".into())));
 
-    let init = &calls[1];
+    let init = calls.last().unwrap();
     assert_eq!(init.command.program(), interpreter(&fixture.tool_dir));
     assert!(init.command.program().is_absolute());
     assert!(is_init(init));
@@ -358,7 +398,9 @@ fn deleted_receipt_triggers_install_even_after_legacy_ready() {
         let receipt = fixture.receipt.clone();
         let tool_dir = fixture.tool_dir.clone();
         move |request| {
-            if is_installer(request) {
+            if is_codesign(request) {
+                Ok(output(0, ""))
+            } else if is_installer(request) {
                 write_receipt(&receipt, &tool_dir, "0.5.6");
                 Ok(output(0, ""))
             } else {
@@ -590,6 +632,9 @@ fn held_install_lock_times_out_without_spawning_a_second_installer() {
     let mut waiting_config = fixture.config();
     waiting_config.install_timeout = Duration::from_millis(25);
     let runner = FakeRunner::new(move |request| {
+        if is_codesign(request) {
+            return Ok(output(0, ""));
+        }
         assert!(is_installer(request));
         let waiting = FakeRunner::new(|_| panic!("lock waiter must not spawn"));
         assert!(matches!(
@@ -632,9 +677,17 @@ fn every_init_failure_preserves_installed_and_retries_init_without_reinstall() {
 #[test]
 fn install_failure_leaves_no_receipt_and_can_retry() {
     let fixture = Fixture::new();
-    let runner = FakeRunner::new(|_| Ok(output(1, "download failed")));
+    let runner = FakeRunner::new(|request| {
+        if is_codesign(request) {
+            Ok(output(0, ""))
+        } else {
+            Ok(output(1, "offline seed install failed"))
+        }
+    });
     let error = prepare_gui(&fixture.config(), &runner).unwrap_err();
     assert!(matches!(error, BootstrapError::RetryInstall));
+    let expected_codesign = usize::from(cfg!(target_os = "macos"));
+    assert_eq!(runner.codesign_calls(), expected_codesign);
     assert_eq!(runner.installer_calls(), 1);
     assert_eq!(runner.init_calls(), 0);
     assert!(!fixture.receipt.exists());
@@ -642,6 +695,7 @@ fn install_failure_leaves_no_receipt_and_can_retry() {
 
     let retry = FakeRunner::succeeding(&fixture);
     prepare_gui(&fixture.config(), &retry).unwrap();
+    assert_eq!(retry.codesign_calls(), expected_codesign);
     assert_eq!(retry.installer_calls(), 1);
     assert_eq!(retry.init_calls(), 1);
 }
@@ -649,10 +703,16 @@ fn install_failure_leaves_no_receipt_and_can_retry() {
 #[test]
 fn install_and_init_have_independent_finite_timeouts() {
     let installing = Fixture::new();
-    let install_runner = FakeRunner::new(|_| Err(ProcessError::Timeout));
+    let install_runner = FakeRunner::new(|request| {
+        if is_codesign(request) {
+            Ok(output(0, ""))
+        } else {
+            Err(ProcessError::Timeout)
+        }
+    });
     let error = prepare_gui(&installing.config(), &install_runner).unwrap_err();
     assert!(matches!(error, BootstrapError::RetryInstall));
-    let install = install_runner.calls().remove(0);
+    let install = install_runner.calls().pop().unwrap();
     assert_eq!(install.timeout, Duration::from_secs(17));
 
     let installed = Fixture::new();
@@ -676,7 +736,9 @@ fn near_simultaneous_bootstrap_runs_at_most_one_installer_and_one_home() {
     let (release_sender, release_receiver) = mpsc::channel();
     let release_receiver = Mutex::new(release_receiver);
     let runner = Arc::new(FakeRunner::new(move |request| {
-        if is_installer(request) {
+        if is_codesign(request) {
+            Ok(output(0, ""))
+        } else if is_installer(request) {
             let attempt = installs.fetch_add(1, Ordering::SeqCst) + 1;
             if attempt == 1 {
                 entered_sender.send(()).unwrap();
@@ -703,6 +765,10 @@ fn near_simultaneous_bootstrap_runs_at_most_one_installer_and_one_home() {
     let first_command = first.join().unwrap().unwrap();
     let second_command = second.join().unwrap().unwrap();
     assert_eq!(first_command, second_command);
+    assert_eq!(
+        runner.codesign_calls(),
+        usize::from(cfg!(target_os = "macos"))
+    );
     assert_eq!(runner.installer_calls(), 1);
     assert_eq!(runner.init_calls(), 2);
     assert!(!fixture.user_home.join(".mobe").exists());
@@ -713,7 +779,10 @@ fn near_simultaneous_bootstrap_runs_at_most_one_installer_and_one_home() {
 fn bootstrap_logs_are_private_bounded_and_stage_errors_hide_process_output() {
     let fixture = Fixture::new();
     let secret = "CREDENTIAL-MUST-NOT-REACH-THE-WEBVIEW";
-    let runner = FakeRunner::new(move |_| {
+    let runner = FakeRunner::new(move |request| {
+        if is_codesign(request) {
+            return Ok(output(0, ""));
+        }
         let mut result = output(1, "installer failed");
         result.stderr = format!("{secret}\n{}", "x".repeat(48 * 1024)).into_bytes();
         Ok(result)

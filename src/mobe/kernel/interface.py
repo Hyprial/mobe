@@ -73,6 +73,7 @@ from mobe.kernel.impl.contracts.channels.lark import (
     lark_recovery_coverage,
 )
 from mobe.kernel.impl.contracts.channels.worker_channel import (
+    WORKER_CHANNEL_METHODS,
     bound_request,
     GUEST_WORKER_STATE,
     MAX_FRAME_BYTES,
@@ -763,6 +764,7 @@ __all__ = [
     "validate_method_example_set",
     "validate_method_example_sets",
     "windows_process_identity",
+    "WORKER_CHANNEL_METHODS",
     "WorkerBinding",
     "WorkerChannelError",
     "worker_cleanup_complete_event_payload",

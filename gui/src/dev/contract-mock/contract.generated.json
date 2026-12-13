@@ -7429,6 +7429,9 @@
             "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
           },
           {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          {
             "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
           }
         ],
@@ -7705,6 +7708,164 @@
                   "from": "user:alice",
                   "messageId": "177b169b-10bc-5b64-b466-385489614053"
                 },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              }
+            ],
+            "legacyConversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "memberNames": {
+              "a.revieweraaaaaaaaaaaaaaaaaa": "reviewer",
+              "a.workeraaaaaaaaaaaaaaaaaaaa": "worker",
+              "user:alice": "alice"
+            },
+            "nextCursor": null,
+            "ok": true,
+            "pageCompleteness": "complete",
+            "recordAvailable": true
+          }
+        },
+        {
+          "description": "the release group with worker's published recap block and a newer draft recap block",
+          "kind": "success",
+          "name": "group-page-with-recap",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          "result": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "entries": [
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000120000,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "alice created the group \"release\"",
+                "messageClass": "system",
+                "messageId": "167aa57a-a088-589d-9f8c-0bdd17980c55",
+                "origin": {},
+                "system": {
+                  "event": "created",
+                  "memberId": "user:alice"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000120001,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "alice added worker",
+                "messageClass": "system",
+                "messageId": "e69a67a1-4c5b-5882-9eb1-3f2cf52fda99",
+                "origin": {},
+                "system": {
+                  "event": "member-added",
+                  "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000120002,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "alice added reviewer",
+                "messageClass": "system",
+                "messageId": "aeb4877f-228d-5c54-a7d3-d9efdde85930",
+                "origin": {},
+                "system": {
+                  "event": "member-added",
+                  "memberId": "a.revieweraaaaaaaaaaaaaaaaaa"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000180000,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "please cut the release",
+                "messageClass": "interaction",
+                "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+                "origin": {},
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000240000,
+                "from": "user:alice",
+                "intent": "reply",
+                "kind": "message",
+                "mentions": [
+                  "a.workeraaaaaaaaaaaaaaaaaaaa"
+                ],
+                "message": "please tag the release",
+                "messageClass": "interaction",
+                "messageId": "177b169b-10bc-5b64-b466-385489614053",
+                "origin": {},
+                "replyTo": {
+                  "excerpt": "please cut the release",
+                  "from": "user:alice",
+                  "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000300000,
+                "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "intent": "reply",
+                "kind": "message",
+                "message": "tag is pushed",
+                "messageClass": "interaction",
+                "messageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
+                "origin": {},
+                "replyTo": {
+                  "excerpt": "please tag the release",
+                  "from": "user:alice",
+                  "messageId": "177b169b-10bc-5b64-b466-385489614053"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "author": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000360000,
+                "editedAtMs": 1790000362000,
+                "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "intent": "request",
+                "kind": "recap",
+                "message": "worker cut the release branch and is tagging it at alice's request.",
+                "messageClass": "interaction",
+                "messageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "origin": {},
+                "published": true,
+                "publishedAtMs": 1790000365000,
+                "publishedBy": "user:alice",
+                "tags": [
+                  "release",
+                  "tagging"
+                ],
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "author": "user:alice",
+                "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000480000,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "recap",
+                "message": "reviewer was removed and added back to the release group.",
+                "messageClass": "interaction",
+                "messageId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                "origin": {},
+                "published": false,
+                "tags": [],
                 "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
               }
             ],
@@ -8339,6 +8500,13 @@
             "pattern": "^[A-Za-z0-9_-]+$",
             "type": "string"
           },
+          "kind": {
+            "description": "Block kind written to the conversation; omitted means message.",
+            "enum": [
+              "message",
+              "recap"
+            ]
+          },
           "mentions": {
             "items": {
               "description": "A current member's id as conversations.get names it.",
@@ -8361,6 +8529,17 @@
             "minLength": 1,
             "pattern": "\\S",
             "type": "string"
+          },
+          "tags": {
+            "description": "Normalized tags attached when posting a recap block.",
+            "items": {
+              "maxLength": 32,
+              "minLength": 1,
+              "pattern": "^[^#\\s]+$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
           }
         },
         "required": [
@@ -12455,6 +12634,26 @@
               }
             ]
           },
+          "kind": {
+            "allOf": [
+              {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              },
+              {
+                "enum": [
+                  "message",
+                  "recap"
+                ]
+              }
+            ]
+          },
           "message": {
             "allOf": [
               {
@@ -12492,6 +12691,30 @@
               }
             ]
           },
+          "tags": {
+            "allOf": [
+              {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              },
+              {
+                "items": {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "pattern": "^[^#\\s]+$",
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "type": "array"
+              }
+            ]
+          },
           "to": {
             "allOf": [
               {
@@ -12526,7 +12749,8 @@
         "type": "object"
       },
       "selectors": [
-        "conversationId"
+        "conversationId",
+        "kind"
       ],
       "echo": {
         "idempotencyKey": "operationId"
@@ -19244,11 +19468,11 @@
                 "accounts": [],
                 "canAddAccount": false,
                 "canImportKey": true,
-                "canSetEnabled": false,
+                "canSetEnabled": true,
                 "keys": [
                   {
                     "canRemove": true,
-                    "canSetEnabled": false,
+                    "canSetEnabled": true,
                     "keyId": "sample-key-id"
                   }
                 ],
@@ -19451,6 +19675,10 @@
           },
           {
             "kind": "subscription",
+            "provider": "example-sub"
+          },
+          {
+            "kind": "subscription",
             "provider": "example"
           },
           {
@@ -19587,6 +19815,21 @@
           "params": {
             "kind": "subscription",
             "provider": "example"
+          }
+        },
+        {
+          "description": "Start sign-in for the subscription offered by the directory.",
+          "kind": "success",
+          "name": "catalog-subscription",
+          "params": {
+            "kind": "subscription",
+            "provider": "example-sub"
+          },
+          "result": {
+            "operationId": "example-flow",
+            "state": "waiting",
+            "userCode": "AB-CD",
+            "verificationUrl": "https://example.test/device"
           }
         },
         {
@@ -20045,6 +20288,296 @@
           "params": {
             "keyId": "sample-key-id",
             "provider": "example"
+          }
+        }
+      ]
+    },
+    "user.provider.setEnabled": {
+      "path": "/daemon/request/user.provider.setEnabled",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          },
+          {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          },
+          {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          },
+          {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        ],
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "keyId"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "scope": {
+                "const": "provider"
+              }
+            },
+            "type": "object"
+          },
+          {
+            "properties": {
+              "scope": {
+                "const": "key"
+              }
+            },
+            "required": [
+              "keyId"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "keyId": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "provider": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "provider",
+              "key"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "scope",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "enabled",
+        "keyId",
+        "provider",
+        "scope"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A successful operation has a receipt."
+      },
+      "examples": [
+        {
+          "description": "Local operator request.",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          "result": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Unexpected parameter.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Account service unavailable.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Only an admitted local operator may access accounts.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Operator required."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Local grant ownership cannot be determined.",
+          "error": {
+            "code": "PROVIDER_STORE_UNAVAILABLE",
+            "data": {
+              "reason": "grant-ledger-unreadable"
+            },
+            "message": "The local grant ledger could not be read."
+          },
+          "kind": "domain-error",
+          "name": "ledger-unavailable",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Managed or ambiguous grant entries cannot be changed directly.",
+          "error": {
+            "code": "MODEL_CONFIGURATION_CONFLICT",
+            "message": "This entry is managed by a service grant and cannot be changed directly."
+          },
+          "kind": "domain-error",
+          "name": "managed",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Disable a single API key.",
+          "kind": "success",
+          "name": "key-disabled",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          },
+          "result": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        },
+        {
+          "description": "Cannot disable the last active key in use.",
+          "error": {
+            "code": "MODEL_CONFIGURATION_CONFLICT",
+            "message": "Enable another key before disabling or removing the last key in use."
+          },
+          "kind": "domain-error",
+          "name": "last-key",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        },
+        {
+          "description": "Gateway version does not support enabled-state switches.",
+          "error": {
+            "code": "UNSUPPORTED_CAPABILITY",
+            "message": "This model gateway version does not support changing enabled state."
+          },
+          "kind": "domain-error",
+          "name": "unsupported",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Target entry or key does not exist.",
+          "error": {
+            "code": "TARGET_NOT_FOUND",
+            "message": "The requested entry, account, key or login does not exist."
+          },
+          "kind": "domain-error",
+          "name": "missing",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        },
+        {
+          "description": "Switch outcome could not be confirmed on re-read.",
+          "error": {
+            "code": "SUBMIT_OUTCOME_UNKNOWN",
+            "message": "The operation outcome could not be confirmed."
+          },
+          "kind": "domain-error",
+          "name": "unknown-outcome",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
           }
         }
       ]

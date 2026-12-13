@@ -46,9 +46,8 @@ def space_skip_reason(fs, space, home: Path, *, local_owner: str) -> str | None:
     metadata = _org_metadata(fs, space.space_id)
     if metadata.get('state') == 'deleted':
         return SKIP_ORG_DELETED
-    if (all(isinstance(metadata.get(field), str) and metadata[field].strip()
-            for field in ('parent', 'parentSpaceId', 'tailnetId'))
-            and metadata['tailnetId'] != space.space_id):
+    if ('parent' in metadata or 'parentSpaceId' in metadata
+            or metadata.get('tailnetId') not in (None, space.space_id)):
         return SKIP_INHERITED
     members = {member.user.removeprefix('user:') for member in fs.members(space.space_id)}
     if local_owner.removeprefix('user:') not in members:

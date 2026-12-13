@@ -98,27 +98,23 @@ def _stub_response(url: str) -> Any:
     return resp
 
 
-class _RecHTTP(urllib.request.HTTPHandler):
+class _RecordedDial:
     def __init__(self, error: BaseException | None = None) -> None:
-        super().__init__()
         self.error = error
         self.seen: list[tuple[str, str, str | None, str | None]] = []
+        self.contexts: list[ssl.SSLContext | None] = []
 
-    def http_open(self, req: urllib.request.Request) -> Any:
+    def __call__(self, connection: Any, req: urllib.request.Request, *, context=None) -> Any:
         self.seen.append((req.host, req.selector, req._tunnel_host, req.get_header("Host")))
+        self.contexts.append(context)
         if self.error is not None:
             raise self.error
         return _stub_response(req.full_url)
 
 
-class _RecHTTPS(urllib.request.HTTPSHandler):
-    def __init__(self, context: ssl.SSLContext) -> None:
-        super().__init__(context=context)
-        self.seen: list[tuple[str, str, str | None, ssl.SSLContext]] = []
-
-    def https_open(self, req: urllib.request.Request) -> Any:
-        self.seen.append((req.host, req.selector, req._tunnel_host, self._context))
-        return _stub_response(req.full_url)
+def _recording_opener(monkeypatch, handler, dial=None):
+    monkeypatch.setattr(handler, "do_open", dial or _RecordedDial())
+    return urllib.request.build_opener(handler)
 
 
 class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
@@ -147,7 +143,7 @@ def test_off_and_custom_ignore_ambient_env_proxies(servers: Any, monkeypatch: py
     assert prec == [("GET", "http://remote.example/resource", "remote.example")]
 
 
-def test_custom_proxy_https_connect_ipv6_and_tls_context(servers: Any) -> None:
+def test_custom_proxy_https_connect_ipv6_and_tls_context(servers: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     _, ((phost, pport), prec) = servers
     with pytest.raises(DaemonProxyTransportError) as exc_info:
         urllib.request.build_opener(proxy_handler(_Snapshot(f"http://{phost}:{pport}"))).open("https://remote.example:8443/secure", timeout=2.0)
@@ -155,13 +151,14 @@ def test_custom_proxy_https_connect_ipv6_and_tls_context(servers: Any) -> None:
     err_text = f"{exc_info.value} {exc_info.value.reason}"
     assert all(secret not in err_text for secret in (phost, str(pport), "remote.example", "secret-proxy-banner"))
     ctx = ssl.create_default_context()
-    rec_https = _RecHTTPS(ctx)
-    with urllib.request.build_opener(proxy_handler(_Snapshot(f"http://[{LOOPBACK_V6}]:8888")), rec_https).open("https://remote.example:8443/secure", timeout=2.0) as r:
+    rec_https = _RecordedDial()
+    with _recording_opener(monkeypatch, proxy_handler(_Snapshot(f"http://[{LOOPBACK_V6}]:8888"), context=ctx), rec_https).open("https://remote.example:8443/secure", timeout=2.0) as r:
         assert r.read() == b"stub-ok"
-    assert rec_https.seen == [(f"[{LOOPBACK_V6}]:8888", "/secure", "remote.example:8443", ctx)]
+    assert rec_https.seen == [(f"[{LOOPBACK_V6}]:8888", "/secure", "remote.example:8443", "remote.example:8443")]
+    assert rec_https.contexts == [ctx]
 
 
-def test_mandatory_loopback_and_bypass_always_skip_proxy(servers: Any) -> None:
+def test_mandatory_loopback_and_bypass_always_skip_proxy(servers: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     ((dhost, dport), drec), ((phost, pport), prec) = servers
     snap = _Snapshot(f"http://{phost}:{pport}", bypass_hosts=frozenset({"bypassed.example"}))
     opener = urllib.request.build_opener(proxy_handler(snap))
@@ -169,8 +166,8 @@ def test_mandatory_loopback_and_bypass_always_skip_proxy(servers: Any) -> None:
         with opener.open(f"http://{host}:{dport}/ping", timeout=2.0) as resp:
             assert resp.read() == b"direct-ok"
     assert len(drec) == 3 and prec == []
-    rec = _RecHTTP()
-    stub = urllib.request.build_opener(proxy_handler(snap), rec)
+    rec = _RecordedDial()
+    stub = _recording_opener(monkeypatch, proxy_handler(snap), rec)
     for url in (f"http://sub.LOCALHOST.:{dport}/a", f"http://{LOOPBACK_V4_ALT}:8080/b", f"http://[{LOOPBACK_V6}]:8080/c", f"http://[{MAPPED_LOOPBACK_V6}]:8080/d", "http://BYPASSED.EXAMPLE./e"):
         with stub.open(url, timeout=2.0) as resp:
             assert resp.read() == b"stub-ok"
@@ -222,20 +219,20 @@ def test_local_detection_pins_loopback_rejects_mixed_and_preserves_remote_dns(se
         assert resp.read() == b"proxy-ok"
     assert prec == [("GET", "http://remote.example/via-proxy", "remote.example")]
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("no dns")))
-    rec = _RecHTTP()
-    with urllib.request.build_opener(proxy_handler(snap), rec).open("http://remote.example/no-dns", timeout=2.0) as r:
+    rec = _RecordedDial()
+    with _recording_opener(monkeypatch, proxy_handler(snap), rec).open("http://remote.example/no-dns", timeout=2.0) as r:
         assert r.read() == b"stub-ok"
     assert rec.seen[0][0] == f"{phost}:{pport}"
 
 
 @pytest.mark.parametrize("bad_host", [str(0x7F000001), hex(0x7F000001), f"{0x7F}.{1}", ".".join(("0177", "0", "0", "1")), f"{LOOPBACK_V4}.", UNSPECIFIED_V4, f"[{UNSPECIFIED_V6}]", f"[{MAPPED_UNSPECIFIED_V6}]", "local%68ost"])
-def test_rejects_ambiguous_and_unspecified_destinations(bad_host: str) -> None:
+def test_rejects_ambiguous_and_unspecified_destinations(bad_host: str, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(DaemonProxyTransportError) as exc_info:
-        urllib.request.build_opener(proxy_handler(_Snapshot("direct")), _RecHTTP()).open(f"http://{bad_host}/blocked", timeout=2.0)
+        _recording_opener(monkeypatch, proxy_handler(_Snapshot("direct"))).open(f"http://{bad_host}/blocked", timeout=2.0)
     assert bad_host not in str(exc_info.value)
 
 
-def test_unavailable_invalid_unreachable_and_redacted_errors() -> None:
+def test_unavailable_invalid_unreachable_and_redacted_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     called = False
 
     def _never_resolve(host: str) -> list[str]:
@@ -244,15 +241,15 @@ def test_unavailable_invalid_unreachable_and_redacted_errors() -> None:
         return [LOOPBACK_V4]
 
     with pytest.raises(DaemonProxyTransportError) as u_err:
-        urllib.request.build_opener(proxy_handler(_Snapshot(None), resolver=_never_resolve), _RecHTTP()).open("http://remote.example/blocked", timeout=2.0)
+        _recording_opener(monkeypatch, proxy_handler(_Snapshot(None), resolver=_never_resolve)).open("http://remote.example/blocked", timeout=2.0)
     assert u_err.value.category == "proxy_unavailable" and not called
     for bad_proxy in (f"socks5://{LOOPBACK_V4}:1080", f"https://{LOOPBACK_V4}:8443", f"http://user:s3cret@{LOOPBACK_V4}:8080", f"http://{LOOPBACK_V4}:8080/extra", f"http://{LOOPBACK_V4}:8080?q=1", f"http://{LOOPBACK_V4}", f"http://{UNSPECIFIED_V4}:8080"):
         with pytest.raises(DaemonProxyTransportError) as i_err:
-            urllib.request.build_opener(proxy_handler(_Snapshot(bad_proxy)), _RecHTTP()).open("http://remote.example/x", timeout=2.0)
+            _recording_opener(monkeypatch, proxy_handler(_Snapshot(bad_proxy))).open("http://remote.example/x", timeout=2.0)
         assert i_err.value.category == "proxy_invalid" and all(s not in str(i_err.value) for s in ("s3cret", "user", LOOPBACK_V4, UNSPECIFIED_V4, "remote.example"))
     for exc, expected_cat in ((urllib.error.URLError(ssl.SSLError("secret-cert-cn")), "tls_failed"), (urllib.error.URLError(TimeoutError("secret-timeout-host")), "proxy_timeout")):
         with pytest.raises(DaemonProxyTransportError) as r_err:
-            urllib.request.build_opener(proxy_handler(_Snapshot(f"http://{LOOPBACK_V4}:8080")), _RecHTTP(error=exc)).open("http://remote.example/x", timeout=2.0)
+            _recording_opener(monkeypatch, proxy_handler(_Snapshot(f"http://{LOOPBACK_V4}:8080")), _RecordedDial(error=exc)).open("http://remote.example/x", timeout=2.0)
         assert r_err.value.category == expected_cat and "secret-" not in str(r_err.value)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind((LOOPBACK_V4, 0))
@@ -280,7 +277,7 @@ def test_home_policy_binds_system_source_and_keeps_local_alias_direct(servers, t
 
     monkeypatch.setattr(socket, "getaddrinfo", resolver)
     settings = DaemonProxy.for_home(home, environ={})
-    assert settings.get()["source"] == "system"
+    assert settings.read_settings()["source"] == "system"
     with urllib.request.build_opener(settings.handler()).open(
         f"http://alias.example:{direct_port}/origin", timeout=2
     ) as result:
@@ -293,8 +290,8 @@ def test_home_policy_binds_system_source_and_keeps_local_alias_direct(servers, t
     assert len(proxied) == 1
 
 
-def test_invalid_proxy_authority_cannot_leak_parser_text():
+def test_invalid_proxy_authority_cannot_leak_parser_text(monkeypatch: pytest.MonkeyPatch):
     with pytest.raises(DaemonProxyTransportError) as error:
         handler = proxy_handler(_Snapshot("http://[private-invalid]:80"))
-        urllib.request.build_opener(handler, _RecHTTP()).open("http://remote.example/")
+        _recording_opener(monkeypatch, handler).open("http://remote.example/")
     assert "private-invalid" not in str(error.value)
