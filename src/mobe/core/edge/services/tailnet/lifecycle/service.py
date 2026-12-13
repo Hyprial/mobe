@@ -87,7 +87,7 @@ def _page(raw: dict, tailnet_id: str, after: str) -> tuple[list[dict[str, str]],
             or not row["spaceId"]
             or not row["generation"]
             or row["inviteId"] <= after
-            or row["state"] not in ("issued", "redeemed", "withdrawn")
+            or row["state"] not in ("issued", "redeemed", "withdrawn", "expired")
             or (
                 "boundSubject" in row
                 and (not row["boundSubject"] or row["boundSubject"].startswith("user:"))
@@ -100,7 +100,7 @@ def _page(raw: dict, tailnet_id: str, after: str) -> tuple[list[dict[str, str]],
         ]
         if (
             any(identity) != all(identity)
-            or (row["state"] == "issued" and any(identity))
+            or (row["state"] in ("issued", "expired") and any(identity))
             or (row["state"] == "redeemed" and not all(identity))
         ):
             raise ValueError("invalid decision consumer")

@@ -41,6 +41,7 @@ def redeemed(invite_id):
 def test_page_accepts_both_withdrawal_histories_and_preserves_scope():
     rows = [
         issued("b"),
+        dict(issued("bb"), state="expired", boundSubject="uid-1"),
         redeemed("c"),
         dict(issued("d"), state="withdrawn"),
         dict(redeemed("e"), state="withdrawn"),
@@ -87,6 +88,7 @@ def test_page_requires_strict_progress_from_the_requested_cursor(page):
         dict(issued("b"), state="claimed"),
         dict(issued("b"), state="redeemed"),
         dict(redeemed("b"), state="issued"),
+        dict(redeemed("b"), state="expired"),
         dict(redeemed("b"), peer=""),
         dict(redeemed("b"), boundSubject="user:uid-1"),
         dict(redeemed("b"), boundSubject=""),

@@ -384,35 +384,36 @@ def test_authority_rechecked_after_page_before_writes(authority, field):
         assert "user:bob" not in _active_modes(fs, space)
 
 
-@pytest.mark.parametrize("failure", ["exception", "deferred"])
-@pytest.mark.parametrize("prefix", [False, True])
-def test_failed_decision_retries_before_later_rows_without_restart(
-    authority, monkeypatch, failure, prefix
-):
-    from mobe.core.app.application.netendpoints import reconciliation
-
-    app, fs, root, acl, decision = authority
-    sidecar = app._forwarding_supervisor
-    request = sidecar.membership_request
-    admit = reconciliation.admit_org_member
-    invite = fs.invite_if_member_row
-    app._invitation_cursors = {root: "000"}
-    cursors, attempts = [], []
-    earlier = dict(
+def _unconsumed(decision, state):
+    return dict(
         decision,
-        inviteId="aaa",
-        state="issued",
+        state=state,
         owner="",
         deviceId="",
         peer="",
         masterPublic="",
         serverPublic="",
     )
+
+
+def _snapshot(app, decision, *, prefix):
+    sidecar = app._forwarding_supervisor
+    request = sidecar.membership_request
+    root = decision["tailnetId"]
+    app._invitation_cursors = {root: "000"}
+    cursors = []
+    earlier = dict(
+        _unconsumed(decision, "withdrawn"), inviteId="aaa", generation="prior"
+    )
     other = member("charlie", "other-dev")
     other["clientPublicByServer"][sidecar.local["serverPublic"]] = key("other-peer")
     sidecar.tailnets[root]["members"][other["deviceId"]] = other
     later = dict(
-        decision, inviteId="zzz", generation="ordinary", peer=key("other-peer")
+        decision,
+        inviteId="zzz",
+        generation="ordinary",
+        state="redeemed",
+        peer=key("other-peer"),
     )
     later.pop("boundSubject")
     later.update(
@@ -427,6 +428,84 @@ def test_failed_decision_retries_before_later_rows_without_restart(
         page = [row for row in rows if row["inviteId"] > params.get("after", "")]
         return {"decisions": page, "next": "zzz" if page else ""}
 
+    sidecar.membership_request = paged
+    return cursors
+
+
+@pytest.mark.parametrize("prefix", [False, True])
+@pytest.mark.parametrize("terminal", ["redeemed", "expired"])
+def test_issued_invite_is_revisited_on_next_scan(authority, prefix, terminal):
+    app, fs, root, acl, decision = authority
+    snapshot = _unconsumed(decision, "issued")
+    cursors = _snapshot(app, snapshot, prefix=prefix)
+    reconcile(app)
+    assert _row(fs, root, "user:bob") is None
+    assert _row(fs, acl, "user:bob") is None
+    later = [_row(fs, space, "user:charlie") for space in (root, acl)]
+    assert [row.mode for row in later] == ["rw", "ro"]
+    first_cursor = app._invitation_cursors.get(root)
+    snapshot.update(decision if terminal == "redeemed" else {"state": "expired"})
+    reconcile(app)
+    if terminal == "redeemed":
+        assert _active_modes(fs, root).get("user:bob") == "rw"
+        assert _active_modes(fs, acl).get("user:bob") == "ro"
+    else:
+        assert _row(fs, root, "user:bob") is None
+        assert _row(fs, acl, "user:bob") is None
+    assert [_row(fs, space, "user:charlie") for space in (root, acl)] == later
+    assert first_cursor == ("aaa" if prefix else "000")
+    assert cursors == ["000", first_cursor]
+    assert app._invitation_cursors == {root: "zzz"}
+
+
+def test_expiry_unblocks_the_next_bounded_page(authority):
+    app, fs, root, acl, decision = authority
+    sidecar = app._forwarding_supervisor
+    request = sidecar.membership_request
+    rows = [
+        dict(_unconsumed(decision, "issued"), inviteId=f"a{i:02}", generation=f"g{i}")
+        for i in range(64)
+    ] + [decision]
+    cursors = []
+
+    def paged(op, params, *, timeout):
+        if op != "invite-decisions":
+            return request(op, params, timeout=timeout)
+        after = params.get("after", "")
+        cursors.append(after)
+        remaining = [row for row in rows if row["inviteId"] > after]
+        return {
+            "decisions": remaining[:64],
+            "next": remaining[63]["inviteId"] if len(remaining) > 64 else "",
+        }
+
+    sidecar.membership_request = paged
+    reconcile(app)
+    assert cursors == [""] and app._invitation_cursors == {}
+    for row in rows[:64]:
+        row["state"] = "expired"
+    reconcile(app)
+    assert cursors == ["", ""] and app._invitation_cursors == {root: "a63"}
+    assert _row(fs, root, "user:bob") is None
+    reconcile(app)
+    assert cursors == ["", "", "a63"] and app._invitation_cursors == {}
+    assert _active_modes(fs, root)["user:bob"] == "rw"
+    assert _active_modes(fs, acl)["user:bob"] == "ro"
+
+
+@pytest.mark.parametrize("failure", ["exception", "deferred"])
+@pytest.mark.parametrize("prefix", [False, True])
+def test_failed_decision_retries_without_blocking_later_rows(
+    authority, monkeypatch, failure, prefix
+):
+    from mobe.core.app.application.netendpoints import reconciliation
+
+    app, fs, root, acl, decision = authority
+    cursors = _snapshot(app, decision, prefix=prefix)
+    admit = reconciliation.admit_org_member
+    invite = fs.invite_if_member_row
+    attempts = []
+
     def attempt(app, **kwargs):
         attempts.append(kwargs["invite_id"])
         if failure == "exception" and len(attempts) == 1:
@@ -438,20 +517,21 @@ def test_failed_decision_retries_before_later_rows_without_restart(
             raise OrgFsError("unavailable", {})
         return invite(space, *args, **kwargs)
 
-    sidecar.membership_request = paged
     monkeypatch.setattr(reconciliation, "admit_org_member", attempt)
     monkeypatch.setattr(fs, "invite_if_member_row", write)
     reconcile(app)
     retry_after = "aaa" if prefix else "000"
-    assert attempts == ["abc"]
-    assert _row(fs, root, "user:charlie") is None
+    assert attempts == ["abc", "zzz"]
+    later = [_row(fs, space, "user:charlie") for space in (root, acl)]
+    assert [row.mode for row in later] == ["rw", "ro"]
     assert app._invitation_cursors == {root: retry_after}
     assert _row(fs, acl, "user:bob") is None
     first = _row(fs, root, "user:bob")
     assert (first is not None) == (failure == "deferred")
     reconcile(app)
     assert cursors == ["000", retry_after]
-    assert attempts == ["abc", "abc", "zzz"]
+    assert attempts == ["abc", "zzz", "abc", "zzz"]
+    assert [_row(fs, space, "user:charlie") for space in (root, acl)] == later
     assert app._invitation_cursors == {root: "zzz"}
     for user in ("user:bob", "user:charlie"):
         assert _active_modes(fs, root)[user] == "rw"
@@ -476,14 +556,9 @@ def test_interrupted_acl_write_restarts_from_first_page(
             result["decisions"].insert(
                 0,
                 dict(
-                    decision,
+                    _unconsumed(decision, "withdrawn"),
                     inviteId="aaa",
-                    state="issued",
-                    owner="",
-                    deviceId="",
-                    peer="",
-                    masterPublic="",
-                    serverPublic="",
+                    generation="prior",
                 ),
             )
             result["next"] = decision["inviteId"]

@@ -166,8 +166,11 @@ def _scan_page(app, service: TailnetPort, initial, authority, after: str) -> str
     network = initial.tailnet_id
     rows, cursor = service.invitation_decisions(network, after)
     table = None
+    blocked = False
     for row in rows:
-        if row["state"] != "issued" and row["deviceId"]:
+        if row["state"] == "issued":
+            blocked = True
+        elif row["deviceId"]:
             if table is None:
                 target = service.bind(RootSpace(space_id=network))
                 current = service.status(target, deadline=1.0).tailnets
@@ -178,12 +181,13 @@ def _scan_page(app, service: TailnetPort, initial, authority, after: str) -> str
                     return ""
             try:
                 if not _apply(app, service, table, row):
-                    return after
+                    blocked = True
             except Exception:
                 app._log("warn", "org", "org.invite_reconciliation_failed")
-                return after
-        after = row["inviteId"]
-    return cursor
+                blocked = True
+        if not blocked:
+            after = row["inviteId"]
+    return after if blocked else cursor
 
 
 def reconcile_invitations(app: Any) -> None:

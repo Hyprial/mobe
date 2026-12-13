@@ -106,17 +106,15 @@ func TestControlResponseRequiresCompleteFrame(t *testing.T) {
 }
 
 func TestInvitationDecisionConsumerStates(t *testing.T) {
-	issued := InviteDecision{
-		TailnetID: "root", SpaceID: "child", InviteID: "i", Generation: "g",
-		State: InviteStateIssued, BoundSubject: "uid",
-	}
+	issued := InviteDecision{TailnetID: "root", SpaceID: "child", InviteID: "i",
+		Generation: "g", State: InviteStateIssued, BoundSubject: "uid"}
 	consumer := identity("member")
-	redeemed := issued
-	redeemed.State = InviteStateRedeemed
+	redeemed, expired := issued, issued
+	redeemed.State, expired.State = InviteStateRedeemed, InviteStateExpired
 	redeemed.Owner, redeemed.DeviceID = consumer.Owner, consumer.DeviceID
 	redeemed.MasterPublic, redeemed.ServerPublic = consumer.MasterPublic, consumer.ServerPublic
 	redeemed.Peer = key.NewNode().Public().String()
-	for _, decision := range []InviteDecision{issued, redeemed} {
+	for _, decision := range []InviteDecision{issued, redeemed, expired} {
 		if !validInviteDecision(decision) {
 			t.Fatalf("rejected complete %s decision", decision.State)
 		}
@@ -135,6 +133,7 @@ func TestInvitationDecisionConsumerStates(t *testing.T) {
 		"missing scope":      func(d *InviteDecision) { d.SpaceID = "" },
 		"prefixed subject":   func(d *InviteDecision) { d.BoundSubject = "user:uid" },
 		"issued with owner":  func(d *InviteDecision) { d.State = InviteStateIssued },
+		"expired with owner": func(d *InviteDecision) { d.State = InviteStateExpired },
 		"partial consumer":   func(d *InviteDecision) { d.Peer = "" },
 		"reused server key":  func(d *InviteDecision) { d.Peer = d.ServerPublic },
 		"retired state":      func(d *InviteDecision) { d.State = "claimed" },

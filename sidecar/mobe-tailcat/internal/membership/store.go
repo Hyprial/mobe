@@ -247,6 +247,10 @@ func (m *Manager) statusLocked(id string) (Status, error) {
 	return out, nil
 }
 
+func (r InvitationRecord) expired(nowMs int64) bool {
+	return r.State == InviteStateIssued && nowMs >= r.ExpiresAtMs
+}
+
 func (r InvitationRecord) decision(tailnetID, inviteID string) (InviteDecision, error) {
 	d := InviteDecision{
 		BoundSubject: r.BoundSubject, InviteID: r.InviteID, Generation: r.Generation,
@@ -255,7 +259,7 @@ func (r InvitationRecord) decision(tailnetID, inviteID string) (InviteDecision, 
 		MasterPublic: r.MasterPublic, ServerPublic: r.ServerPublic,
 	}
 	if r.InviteID != inviteID || !ID(r.Token, 1024) || r.ExpiresAtMs <= 0 || r.ExpiresAtMs > MaxNumber ||
-		!validInviteBinding(r.BoundOwner, r.BoundSubject, r.BoundClientPublic) || !validInviteDecision(d) {
+		r.State == InviteStateExpired || !validInviteBinding(r.BoundOwner, r.BoundSubject, r.BoundClientPublic) || !validInviteDecision(d) {
 		return InviteDecision{}, fail("MEMBERSHIP_STORE_INVALID")
 	}
 	if r.BoundOwner != "" && r.DeviceID != "" && (r.Owner != r.BoundOwner || r.Peer != r.BoundClientPublic) {
@@ -264,7 +268,7 @@ func (r InvitationRecord) decision(tailnetID, inviteID string) (InviteDecision, 
 	return d, nil
 }
 
-func (rows InvitationRecords) Decisions(tailnetID, after string) (json.RawMessage, error) {
+func (rows InvitationRecords) Decisions(tailnetID, after string, nowMs int64) (json.RawMessage, error) {
 	if !ID(tailnetID, 1024) || (after != "" && !ID(after, 128)) {
 		return nil, fail("BAD_REQUEST")
 	}
@@ -282,9 +286,13 @@ func (rows InvitationRecords) Decisions(tailnetID, after string) (json.RawMessag
 		if i == MaxDecisionsPage {
 			break
 		}
-		row, err := rows[id].decision(tailnetID, id)
+		record := rows[id]
+		row, err := record.decision(tailnetID, id)
 		if err != nil {
 			return nil, err
+		}
+		if record.expired(nowMs) {
+			row.State = InviteStateExpired
 		}
 		next := ""
 		if i+1 < len(ids) {
