@@ -1,35 +1,21 @@
-"""The conversation-backed feed (动态): declared ahead of its implementation (#746).
+"""The conversation-backed feed (动态): live handlers for all ten ``feed.blocks.*`` methods (#746).
 
-Decision notes (feed/recap slice 4a commit 2, #746 §4 & §5, 2026-12-13):
+Decision notes (feed/recap #746 §4 & §5, 2026-12-13):
 
 - There is no separate feed store and no ``postId`` or ``recapId``.  Every feed
   item is a published ``kind: "recap"`` block in a conversation the caller can
   read, addressed everywhere by ``(conversationId, blockId)``.  Publishing
   never widens read permissions.
-- ``feed.blocks.publish`` is a target-value publish/unpublish switch on the block
-  (``published: true | false``, no idempotency key; repeated clicks are
-  idempotent).  Both whitelisted humans (any member's recap) and whitelisted
-  agents (their own recap) may call it, so it uses the conversation caller
-  identity binding (``local-owner-user-selector`` on ``from``) and audience
-  ``("local-operator", "bound-agent")``.  Authors, publishers and conversation
-  owners may unpublish while still members.
-- ``FEED_ITEM`` and ``RELATED`` are flat objects: ``feed.blocks.list`` returns
-  ``{items, total, nextCursor}``, ``feed.blocks.get`` returns ``{item}``, content is
-  named ``message``, and ``editedAtMs`` is surfaced so readers see when a
-  recap block was last updated.
-- ``ref`` is ``mobe://feed/<conversationId>/<blockId>``, independent of host,
-  port or organisation display name, resolved by ``feed.blocks.ref.resolve`` under
-  the reader's own conversation permissions.
-- ``feed.blocks.read`` takes a unified ``items`` list of ``{conversationId, blockId}``
-  references (1..50, covering both recap blocks and reply messages since
-  ``blockId == messageId`` and both share conversation read state) and returns
-  ``{cleared}``.
-- ``feed.blocks.list`` keeps ``tag`` and ``conversationId`` mutually exclusive; the
-  daemon enforces that rule with ``INVALID_ARGUMENT`` naming the field.
-- ``feed.blocks.publish`` is bound to its live handler in
-  ``inbox_surface.blocks`` via ``DaemonApplication`` (Slice 3, 2026-12-13);
-  the other nine ``feed.blocks.*`` methods remain ``DeclaredOnly`` until their
-  backend handlers land.
+- All ten ``feed.blocks.*`` methods share the conversation caller rule and HTTP
+  identity binding (``local-owner-user-selector`` on ``from``, ``_IDENTITY``
+  aliases forbidden over HTTP, ``audience=("local-operator", "bound-agent")``)
+  so ``app._history_caller`` authorizes both HTTP and IPC callers uniformly.
+- ``feed.blocks.publish`` is bound to ``inbox_surface.blocks`` (Slice 3); the
+  remaining nine query and interaction methods (``list``, ``get``, ``like.set``,
+  ``save.set``, ``read``, ``related.list``, ``status``, ``replies.list``,
+  ``ref.resolve``) are bound to ``mobe.core.app.application.messaging.feed``
+  via ``app._ipc_feed_request`` (Slice 4c).  Legacy ``feed.*`` stays untouched
+  and ``DeclaredOnly`` in ``request_catalog/feed/__init__.py``.
 """
 
 from __future__ import annotations
@@ -37,7 +23,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from mobe.kernel import IdempotencySpec, MethodSpec, ipc_errors
+from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from ...conversations import _HTTP, _IDENTITY, CALLER_ERRORS
 from ...conversations.blocks import (
@@ -54,13 +40,10 @@ from ...daemon.declared import (
     AT_MS,
     COUNT,
     CURSOR,
-    INVALID_ERROR,
     LIMIT,
     PARTY,
     STRING,
     UNAVAILABLE_ERROR,
-    declared_bindings,
-    declared_spec,
     domain_error,
     nullable,
     obj,
@@ -118,13 +101,22 @@ REF_INVALID = domain_error(ipc_errors.FEED_REF_INVALID, "the reference is not a 
 ORG_NOT_JOINED = domain_error(
     ipc_errors.ORG_SPACE_NOT_JOINED, "this device has not joined the organisation's space", org=STRING,
 )
-_COMMON = (INVALID_ERROR, UNAVAILABLE_ERROR)
-
-
-def _spec(name: str, params: dict, result: dict, errors: tuple = (), *, mutates: bool = False):
-    return declared_spec(
-        name, OWNER, params, result, (*_COMMON, *errors), mutates=mutates, scope="feed",
-    )
+_FEED_INVALID_ERROR = MethodError(
+    ipc_errors.INVALID_ARGUMENT,
+    obj(
+        "sender", "field", "reason", "unexpectedFields",
+        sender=STRING,
+        field=STRING,
+        reason=STRING,
+        unexpectedFields={"type": "array", "items": STRING},
+    ),
+    description="params, cursor or caller selector rejected",
+)
+_FEED_CALLER_ERRORS = (
+    _FEED_INVALID_ERROR,
+    *(err for err in CALLER_ERRORS if err.code != ipc_errors.INVALID_ARGUMENT),
+)
+_COMMON = (*_FEED_CALLER_ERRORS, UNAVAILABLE_ERROR)
 
 
 def _identity_params(*optional: str, **properties: object) -> dict:
@@ -133,7 +125,32 @@ def _identity_params(*optional: str, **properties: object) -> dict:
     return schema
 
 
-_LIST_PARAMS = obj(
+def _live_spec(
+    name: str,
+    params: dict,
+    result: dict,
+    errors: tuple[MethodError, ...] = (),
+    *,
+    mutates: bool = False,
+) -> MethodSpec:
+    return MethodSpec(
+        name=name,
+        owner=OWNER,
+        params_schema=params,
+        result_schema=result,
+        errors=(*_COMMON, *errors),
+        mode="unary",
+        mutates=mutates,
+        retry="never" if mutates else "safe",
+        audience=AUDIENCE_ALL,
+        http_exposed=True,
+        http_binding=_HTTP,
+        confirmation="none",
+        idempotency=IdempotencySpec(mode="never" if mutates else "safe", scope="feed"),
+    )
+
+
+_LIST_PARAMS = _identity_params(
     "org", "list", "tag", "conversationId", "cursor", "limit",
     org=ORG,
     list={"enum": ["all", "liked", "saved"]},
@@ -177,59 +194,63 @@ PUBLISH_SPEC = MethodSpec(
     confirmation="none",
     idempotency=IdempotencySpec(mode="never", scope="feed"),
 )
-LIST_SPEC = _spec(
-    "feed.blocks.list", _LIST_PARAMS, page("items", FEED_ITEM, total=COUNT), (NOT_FOUND, ORG_NOT_JOINED),
+LIST_SPEC = _live_spec(
+    "feed.blocks.list",
+    _LIST_PARAMS,
+    page("items", FEED_ITEM, total=COUNT),
+    (NOT_FOUND, NOT_MEMBER, ORG_NOT_JOINED),
 )
-GET_SPEC = _spec(
+GET_SPEC = _live_spec(
     "feed.blocks.get",
-    obj("org", conversationId=CONVERSATION_ID, blockId=STRING, org=ORG),
+    _identity_params("org", conversationId=CONVERSATION_ID, blockId=STRING, org=ORG),
     obj(item=FEED_ITEM),
     (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND_ERROR, ORG_NOT_JOINED),
 )
-LIKE_SET_SPEC = _spec(
+LIKE_SET_SPEC = _live_spec(
     "feed.blocks.like.set",
-    obj(conversationId=CONVERSATION_ID, blockId=STRING, liked={"type": "boolean"}),
+    _identity_params(conversationId=CONVERSATION_ID, blockId=STRING, liked={"type": "boolean"}),
     obj(conversationId=CONVERSATION_ID, blockId=STRING, liked={"type": "boolean"}, likeCount=COUNT),
     (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND_ERROR),
     mutates=True,
 )
-SAVE_SET_SPEC = _spec(
+SAVE_SET_SPEC = _live_spec(
     "feed.blocks.save.set",
-    obj(conversationId=CONVERSATION_ID, blockId=STRING, saved={"type": "boolean"}),
+    _identity_params(conversationId=CONVERSATION_ID, blockId=STRING, saved={"type": "boolean"}),
     obj(conversationId=CONVERSATION_ID, blockId=STRING, saved={"type": "boolean"}),
     (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND_ERROR),
     mutates=True,
 )
-READ_SPEC = _spec(
+READ_SPEC = _live_spec(
     "feed.blocks.read",
-    obj(items=_READ_ITEMS),
+    _identity_params(items=_READ_ITEMS),
     obj(cleared={"type": "array", "items": BLOCK_REF}),
     mutates=True,
 )
-RELATED_LIST_SPEC = _spec(
+RELATED_LIST_SPEC = _live_spec(
     "feed.blocks.related.list",
-    obj("org", "cursor", "limit", org=ORG, cursor=CURSOR, limit=LIMIT),
+    _identity_params("org", "cursor", "limit", org=ORG, cursor=CURSOR, limit=LIMIT),
     page("items", RELATED),
     (ORG_NOT_JOINED,),
 )
-STATUS_SPEC = _spec(
+STATUS_SPEC = _live_spec(
     "feed.blocks.status",
-    obj("org", org=ORG),
+    _identity_params("org", org=ORG),
     obj(relatedUnread=COUNT, hasUnreadPosts={"type": "boolean"}),
     (ORG_NOT_JOINED,),
 )
-REPLIES_LIST_SPEC = _spec(
+REPLIES_LIST_SPEC = _live_spec(
     "feed.blocks.replies.list",
-    obj("cursor", "limit", conversationId=CONVERSATION_ID, blockId=STRING, cursor=CURSOR, limit=LIMIT),
+    _identity_params("cursor", "limit", conversationId=CONVERSATION_ID, blockId=STRING, cursor=CURSOR, limit=LIMIT),
     page("replies", REPLY),
     (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND_ERROR),
 )
-REF_RESOLVE_SPEC = _spec(
+REF_RESOLVE_SPEC = _live_spec(
     "feed.blocks.ref.resolve",
-    obj(ref={**STRING, "description": "A reference as FeedItem.ref spells it."}),
+    _identity_params(ref={**STRING, "description": "A reference as FeedItem.ref spells it."}),
     obj(conversationId=CONVERSATION_ID, blockId=STRING, org=nullable(STRING)),
     (REF_INVALID, NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND_ERROR),
 )
+
 
 def feed_blocks_publish(
     app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
@@ -239,11 +260,26 @@ def feed_blocks_publish(
     )
 
 
-_DECLARED_ONLY_SPECS = (
+def _feed_handler(method: str):
+    def handle(
+        app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    ) -> dict[str, Any]:
+        return app._ipc_feed_request(
+            method, dict(params), _trusted_message_origin=trusted_message_origin,
+        )
+
+    handle.__name__ = method.replace(".", "_")
+    return handle
+
+
+_QUERY_SPECS = (
     LIST_SPEC, GET_SPEC, LIKE_SET_SPEC, SAVE_SET_SPEC, READ_SPEC,
     RELATED_LIST_SPEC, STATUS_SPEC, REPLIES_LIST_SPEC, REF_RESOLVE_SPEC,
 )
-SPECS = (PUBLISH_SPEC, *_DECLARED_ONLY_SPECS)
-BINDINGS = ((PUBLISH_SPEC, feed_blocks_publish), *declared_bindings(*_DECLARED_ONLY_SPECS))
+SPECS = (PUBLISH_SPEC, *_QUERY_SPECS)
+BINDINGS = (
+    (PUBLISH_SPEC, feed_blocks_publish),
+    *((spec, _feed_handler(spec.name)) for spec in _QUERY_SPECS),
+)
 
 __all__ = ["BINDINGS", "BLOCK_REF", "FEED_ITEM", "REF", "SPECS", "feed_blocks_publish"]
