@@ -1,30 +1,32 @@
 /**
- * Decision record (GUI rework P1, 2026-12-09; P1-plan §2.1, F §8.3, P2 avatar surface):
+ * Decision record (GUI rework P1, 2026-12-09; conversation recap blocks #746, 2026-12-13):
  * - The conversations module's own ports, built once per connection by `createPorts` from the client and the
- *   method access the capabilities use. The chat, send and group ports stay on the capabilities; only methods new
- *   to the rework come through here.
+ *   method access the capabilities use. The chat, send and group ports stay on the capabilities.
  * - Avatars go through the shared loader (`createAvatarPorts`); this slice only reads them.
- * - Recap, publish, unread, title and find ports join as their layers land; a field is undefined when the session
- *   catalog does not serve the method.
+ * - Legacy `conversations.recap.{status,request,tags.add}` and `conversations.recaps.list` ports are deleted.
+ *   Recap blocks come inline from `conversations.history`; editing uses `conversations.block.edit` and
+ *   publishing/unpublishing uses `feed.publish`.
  */
 import { accessRefusal } from '../../../client';
 import type {
-  ConversationsRecapRequestParams, ConversationsRecapRequestResult,
-  ConversationsRecapStatusParams, ConversationsRecapStatusResult,
-  ConversationsRecapTagsAddParams, ConversationsRecapTagsAddResult,
-  ConversationsRecapsListParams, ConversationsRecapsListResult,
-  ConversationsReadMarkResult, ConversationsUnreadListResult,
-  ConversationsTitleSetParams, ConversationsTitleSetResult, IdentityUsersListResult,
+  ConversationsReadMarkResult,
+  ConversationsTitleSetParams,
+  ConversationsTitleSetResult,
+  ConversationsUnreadListResult,
+  IdentityUsersListResult,
 } from '../../../client/generated/types';
 import { createAvatarPorts, type AvatarPortInput, type AvatarPorts } from '../../avatar';
-import { createFeedApiFromClient, type FeedApi } from '../../feed';
+import { createFeedBlocksApiFromClient } from '../../feed';
+import type {
+  RecapBlockEditInput,
+  RecapBlockEditResult,
+  RecapPublishOutcome,
+  RecapPublishParams,
+} from './message/recap-model';
 
 export interface RecapPorts {
-  readonly list?: (params: ConversationsRecapsListParams) => Promise<ConversationsRecapsListResult>;
-  readonly status?: (params: ConversationsRecapStatusParams) => Promise<ConversationsRecapStatusResult>;
-  readonly request?: (params: ConversationsRecapRequestParams) => Promise<ConversationsRecapRequestResult>;
-  readonly addTags?: (params: ConversationsRecapTagsAddParams) => Promise<ConversationsRecapTagsAddResult>;
-  readonly publish?: FeedApi['publish'];
+  readonly editBlock?: (params: RecapBlockEditInput) => Promise<RecapBlockEditResult>;
+  readonly setPublished?: (params: RecapPublishParams) => Promise<RecapPublishOutcome>;
 }
 
 export type ConversationUnreadItem = ConversationsUnreadListResult['items'][number];
@@ -65,6 +67,17 @@ export function createConversationPorts(input: AvatarPortInput): ConversationPor
   const people = served('identity.users.list') && users?.list
     ? async () => (await users.list({})).users
     : undefined;
+  const blockEdit = conversations?.block?.edit
+    ? (params: RecapBlockEditInput) => conversations.block.edit({
+      conversationId: params.conversationId,
+      blockId: params.blockId,
+      ...(params.message === undefined ? {} : { message: params.message }),
+      ...(params.tags === undefined ? {} : { tags: [...params.tags] }),
+    })
+    : undefined;
+  const feedApi = served('feed.blocks.publish') && typeof client.feed?.blocks?.publish === 'function'
+    ? createFeedBlocksApiFromClient(client, { access: methodAccess })
+    : undefined;
   return {
     avatar: createAvatarPorts(input),
     ...(unread ? { unread } : {}),
@@ -73,12 +86,8 @@ export function createConversationPorts(input: AvatarPortInput): ConversationPor
     ...(people ? { people } : {}),
     setTitle: served('conversations.title.set') ? conversations?.title?.set : undefined,
     recap: {
-      list: served('conversations.recaps.list') ? client.conversations?.recaps?.list : undefined,
-      status: served('conversations.recap.status') ? client.conversations?.recap?.status : undefined,
-      request: served('conversations.recap.request') ? client.conversations?.recap?.request : undefined,
-      addTags: served('conversations.recap.tags.add') ? client.conversations?.recap?.tags?.add : undefined,
-      publish: served('feed.publish') && typeof client.feed?.publish === 'function'
-        ? createFeedApiFromClient(client, { access: methodAccess }).publish : undefined,
+      editBlock: served('conversations.block.edit') ? blockEdit : undefined,
+      setPublished: feedApi?.setPublished,
     },
   };
 }

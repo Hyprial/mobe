@@ -41,7 +41,7 @@ import {
   type ConversationPorts,
 } from '../../features/chat';
 import { SearchView, useSearchController } from '../../features/chat-search';
-import { orgDisplayName, useJoinOrCreate, useOrgDomain } from '../../features/org';
+import { useJoinOrCreate } from '../../features/org';
 import { useCallback } from 'react';
 import { unavailableNotice } from '../../components/notifications';
 import type { ChatRoute, GuiRoute } from '../../state/routes';
@@ -61,10 +61,6 @@ function useConversationNavigation({ shell: { navigate, notify }, canCall }: Ctx
 }
 
 function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRoute }) {
-  const { snapshot } = useOrgDomain();
-  const org = ctx.shell.currentOrgId;
-  const destination = snapshot.status === 'ready'
-    ? snapshot.orgs?.find(row => row.id === (org ?? snapshot.currentOrgId)) : undefined;
   const chat = useChatController({
     capabilities: ctx.capabilities,
     route,
@@ -74,7 +70,6 @@ function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
     recap: ctx.ports?.recap,
     readPorts: ctx.ports,
     findConversation: ctx.ports?.find,
-    shareTarget: { org, name: destination ? orgDisplayName(destination) : '当前组织' },
     toast: ctx.shell.toast,
   });
   return <ChatView {...chat} />;

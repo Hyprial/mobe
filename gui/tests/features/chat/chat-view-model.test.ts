@@ -104,6 +104,36 @@ describe('message rows', () => {
     })], { kind: 'group', now: NOW, peerName: '群' });
     expect(row).toMatchObject({ quote: { messageId: 'm0', authorName: 'Coder', excerpt: '先看测试' } });
   });
+
+  it('projects a typed recap block directly from history with editedAtMs and tags', () => {
+    const editedAtMs = new Date(2026, 11, 9, 20, 45).getTime();
+    const [, row] = chatItems([msg('b.recap1', 'assistant', at(9, 20, 30), {
+      authorId: 'a.research',
+      authorName: 'Research',
+      text: '已完成对比分析',
+      blockKind: 'recap',
+      tags: ['架构', '结论'],
+      editedAtMs,
+      published: true,
+      publishedBy: 'user:owner',
+      publishedAtMs: editedAtMs,
+    } as Partial<ConversationMessage>)], { kind: 'group', now: NOW, peerName: '项目群' });
+    expect(row).toMatchObject({
+      kind: 'message',
+      id: 'b.recap1',
+      text: '已完成对比分析',
+      recap: {
+        blockId: 'b.recap1',
+        authorId: 'a.research',
+        tags: ['架构', '结论'],
+        editedAtMs,
+        editedLabel: '今天 20:45',
+        published: true,
+        publishedBy: 'user:owner',
+        publishedAtMs: editedAtMs,
+      },
+    });
+  });
 });
 
 describe('replyLabel', () => {

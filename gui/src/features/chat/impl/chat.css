@@ -241,19 +241,17 @@
   overflow-wrap: anywhere;
 }
 
-.chat-recap--superseded {
-  background: var(--ui-surface-muted);
-  color: var(--ui-ink-3);
-}
-
 .chat-recap__head,
 .chat-recap__tags,
-.chat-recap__actions,
-.chat-recap__tag-form,
-.chat-summarize {
+.chat-recap__actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.chat-recap__edit-form {
+  display: grid;
   gap: var(--ui-space-2);
 }
 

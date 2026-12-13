@@ -15,7 +15,7 @@ import { Button, Icon } from '../../../../components/primitives';
 import type { MessageItemModel, TextSegment } from './message-view-model';
 import { TaskHint, type TaskHintProps } from '../assistant/TaskHint';
 import { RecapCard } from './RecapCard';
-import type { RecapActions, RecapShareTarget } from './recap-model';
+import type { RecapActions } from './recap-model';
 
 const DELIVERY_COPY = { pending: '发送中…', failed: '发送失败', unknown: '结果未知' } as const;
 
@@ -41,10 +41,9 @@ export interface MessageRowProps {
   readonly onLocate?: (messageId: string) => void;
   readonly highlighted?: boolean;
   readonly recapActions: RecapActions;
-  readonly shareTarget: RecapShareTarget;
 }
 
-export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, highlighted, recapActions, shareTarget }: MessageRowProps) {
+export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, highlighted, recapActions }: MessageRowProps) {
   const mine = item.author === 'me';
   const inlineMentions = new Set(item.segments.flatMap(segment => segment.kind === 'mention' ? [segment.name] : []));
   const additionalMentions = [...new Set(item.mentions)].filter(name => name && !inlineMentions.has(name));
@@ -68,7 +67,7 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
           </Button>
         )}
         {item.recap ? (
-          <RecapCard key={item.recap.record.recapId} item={item.recap} actions={recapActions} shareTarget={shareTarget}>
+          <RecapCard key={item.recap.blockId} item={item.recap} text={item.text} actions={recapActions}>
             {renderText(item.segments, onOpenReference)}
           </RecapCard>
         ) : (

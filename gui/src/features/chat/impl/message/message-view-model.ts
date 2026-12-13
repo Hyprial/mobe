@@ -19,7 +19,7 @@
  *   a@b stays text. References are found inside the text runs left between tokens.
  */
 import type { ConversationMessage } from '../../../../state/gui-view-model';
-import type { RecapItemModel } from './recap-model';
+import type { RecapBlockModel, RecapBlockOverlay } from './recap-model';
 
 export type TextSegment =
   | { readonly kind: 'text'; readonly text: string }
@@ -48,7 +48,7 @@ export interface MessageItemModel {
   readonly delivery: DeliveryModel;
   readonly bodyNotRecorded: boolean;
   readonly replyLabel: string;
-  readonly recap?: RecapItemModel;
+  readonly recap?: RecapBlockModel;
 }
 
 export interface TimeSeparatorModel {
@@ -70,7 +70,11 @@ export interface ChatItemsContext {
   readonly kind: 'direct' | 'group';
   readonly now: number;
   readonly peerName: string;
-  readonly recaps?: ReadonlyMap<string, RecapItemModel>;
+  readonly selfId?: string;
+  readonly canPublishRecap?: boolean;
+  readonly isOwner?: boolean;
+  readonly resolveName?: (principalId: string) => string;
+  readonly recapOverlays?: ReadonlyMap<string, RecapBlockOverlay>;
 }
 
 const QUIET_MS = 5 * 60 * 1000;
@@ -188,11 +192,48 @@ function authorKey(message: ConversationMessage): string {
   return message.author === 'user' ? 'me' : message.authorId ?? message.authorName ?? 'other';
 }
 
+function recapModelOf(
+  message: ConversationMessage,
+  overlay: RecapBlockOverlay | undefined,
+  mine: boolean,
+  context: ChatItemsContext,
+): RecapBlockModel {
+  const authorId = message.authorId ?? (mine ? context.selfId ?? null : null);
+  const editedAtMs = overlay?.editedAtMs ?? message.editedAtMs ?? null;
+  const published = overlay?.published ?? message.published ?? false;
+  const publishedBy = overlay?.publishedBy !== undefined ? overlay.publishedBy : (message.publishedBy ?? null);
+  const publishedAtMs = overlay?.publishedAtMs !== undefined ? overlay.publishedAtMs : (message.publishedAtMs ?? null);
+  const publishedByLabel = overlay?.publishedByLabel !== undefined
+    ? overlay.publishedByLabel
+    : publishedBy === null
+      ? null
+      : context.selfId && publishedBy === context.selfId
+        ? null
+        : context.resolveName?.(publishedBy) ?? publishedBy;
+  const isAuthor = mine || Boolean(context.selfId && authorId === context.selfId);
+  const isPublisher = Boolean(context.selfId && publishedBy === context.selfId);
+  return {
+    blockId: message.id,
+    authorId,
+    tags: overlay?.tags ?? message.tags ?? [],
+    editedAtMs,
+    editedLabel: editedAtMs !== null ? timeSeparatorLabel(editedAtMs, context.now) : null,
+    published,
+    publishedBy,
+    publishedByLabel,
+    publishedAtMs,
+    canEdit: isAuthor,
+    canPublish: context.canPublishRecap === true,
+    canUnpublish: published && (isAuthor || isPublisher || context.isOwner === true),
+    ...(overlay?.operation ? { operation: overlay.operation } : {}),
+    ...(overlay?.notice ? { notice: overlay.notice } : {}),
+  };
+}
+
 /** The chat stream: time separators, event lines and message rows, in history order. */
 export function chatItems(messages: readonly ConversationMessage[], context: ChatItemsContext): readonly ChatItem[] {
   const items: ChatItem[] = [];
-  const byAnchor = new Map<string, RecapItemModel>();
-  for (const card of context.recaps?.values() ?? []) byAnchor.set(card.record.anchorMessageId, card);
+  const recapIds = new Set(messages.filter(row => row.blockKind === 'recap').map(row => row.id));
   let lastAtMs: number | null = null;
   let lastAuthor: string | null = null;
   for (const message of messages) {
@@ -210,10 +251,12 @@ export function chatItems(messages: readonly ConversationMessage[], context: Cha
     }
     const mine = message.author === 'user';
     const key = authorKey(message);
-    const recap = byAnchor.get(message.id);
-    const quotedRecap = message.replyTo && byAnchor.get(message.replyTo.messageId);
+    const isRecap = message.blockKind === 'recap';
+    const overlay = isRecap ? context.recapOverlays?.get(message.id) : undefined;
+    const recap = isRecap ? recapModelOf(message, overlay, mine, context) : undefined;
+    const quotedRecap = message.replyTo !== undefined && recapIds.has(message.replyTo.messageId);
     const name = mine ? '我' : context.kind === 'direct' ? context.peerName : message.authorName ?? message.authorId ?? context.peerName;
-    const text = recap?.record.summary ?? message.text;
+    const text = overlay?.text ?? message.text;
     items.push({
       kind: 'message',
       id: message.id,
