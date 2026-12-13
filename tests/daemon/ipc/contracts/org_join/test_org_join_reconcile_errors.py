@@ -16,6 +16,7 @@ import pytest
 
 from mobe.core.domain.cells.kinds.org.network.ipc import _translate
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.api.request_catalog.org import ORG_JOIN_SPEC, ORG_REQUEST_SPEC
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, MethodRegistry
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
@@ -59,6 +60,46 @@ def test_the_redial_error_passes_the_declared_error_check(
     METHOD_REGISTRY._check_declared_error(METHOD_REGISTRY.get(method), error)
 
     assert (error.code, error.data) == (code, details)
+
+
+_METRICS = {"pages": 1, "requestBytes": 125, "responseBytes": 88, "elapsedMs": 500}
+
+
+@pytest.mark.parametrize(
+    ("code", "public"),
+    [
+        ("not-a-member", {"spaceId": "space-a", "reason": "supplier-not-member", "inviteId": "i"}),
+        ("no-holder-online", {"spaceId": "space-a", "reason": "timeout", **_METRICS}),
+        ("unknown-space", {"spaceId": "space-a"}),
+        ("unavailable", {"spaceId": "space-a", "leg": "directory", "budgetSeconds": 2}),
+        ("invalid-argument", {"doc_id": "doc-a"}),
+        ("invalid-argument", {}),
+        (ipc_errors.INVALID_ARGUMENT, None),
+    ],
+)
+def test_join_preserves_public_orgfs_details_without_the_supplier(monkeypatch, code, public) -> None:
+    from mobe.core.domain.cells.kinds.org.network import ipc
+
+    details = {**(public or {}), **_METRICS, "supplier": "node-a", "message": "join refused"}
+
+    def refuse(_app, _link):
+        raise OrgFsError(code, details)
+
+    monkeypatch.setattr(ipc, "_join_and_settle", refuse)
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(SimpleNamespace(), "org.join", {"link": "mobe://join/example"})
+
+    assert (caught.value.code, caught.value.data) == (code, public)
+    assert "join refused" in str(caught.value)
+
+
+@pytest.mark.parametrize("code", ["unknown-space", "undeclared-orgfs-error"])
+def test_join_projection_keeps_registry_validation(code: str) -> None:
+    error = OrgFsError(code, {"supplier": "node-a", "spaceId": 42})
+    translated = _translate(error, declared_errors=ORG_JOIN_SPEC.errors)
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY._check_declared_error(METHOD_REGISTRY.get("org.join"), translated)
+    assert caught.value.code == ipc_errors.DAEMON_ERROR
 
 
 def test_an_undeclared_code_still_folds_but_the_original_code_is_logged() -> None:

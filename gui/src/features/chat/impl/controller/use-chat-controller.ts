@@ -455,9 +455,11 @@ function useChatProjection({
       }
     },
     onSend: groupSelected
-      ? (groupSendable && model.composer.capability === 'ready' ? (text) => { void groupSend?.send(groupSelected, text); } : undefined)
+      ? (groupSendable && model.composer.capability === 'ready'
+        ? (text, options) => { void groupSend?.send(groupSelected, text, options); }
+        : undefined)
       : directSelected && sendable && controller
-        ? (text) => { void controller.send(directSelected, text); }
+        ? (text, options) => { void controller.send(directSelected, text, options); }
         : undefined,
     onLoadOlder: model.history.canLoadOlder
       ? () => {

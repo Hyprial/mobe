@@ -337,21 +337,58 @@ def test_stale_revision_conflict_stops_with_single_dispatch(daemon: FakeDaemon) 
     ]
 
 
+_UNCONFIRMED_WRITE = {
+    "ok": False,
+    "code": codes.SUBMIT_OUTCOME_UNKNOWN,
+    "error": "Could not confirm the saved settings. Run mobe daemon proxy show before retrying.",
+}
+
+
 @pytest.mark.parametrize("result", [
     proxy_state(revision=2),
     proxy_state(revision=3),
     proxy_state(revision=4, mode="off"),
     proxy_state(revision=4, noProxy=["unexpected.example"]),
     proxy_state(revision=5),
+    None,
+    [],
+    {"revision": 4, "mode": "auto", "noProxy": []},
+    proxy_state(revision=True),
+    proxy_state(revision=4, mode=[]),
+    proxy_state(revision=4, source="custom"),
+    proxy_state(revision=4, mode="custom", source="custom"),
+    proxy_state(revision=4, mode="custom", source="custom", endpoint=SYNTHETIC_CREDENTIAL_ENDPOINT),
+    proxy_state(revision=4, extra=SYNTHETIC_ENDPOINT),
+    proxy_state(revision=4, noProxy="invalid"),
+    proxy_state(revision=4, noProxy=["invalid\nentry"]),
 ])
-def test_mismatched_reset_reply_cannot_confirm_a_write(daemon: FakeDaemon, result) -> None:
+def test_unconfirmed_reset_reply_requires_show_before_retry(daemon: FakeDaemon, result) -> None:
     daemon.answers["daemon.proxy.get"] = proxy_state(revision=3, mode="off")
     daemon.answers["daemon.proxy.set"] = result
     response = invoke(["daemon", "proxy", "reset", "--json"])
     assert response.exit_code == 1
-    assert json.loads(response.stdout)["code"] == codes.SUBMIT_OUTCOME_UNKNOWN
-    assert "unexpected.example" not in response.output
+    assert json.loads(response.stdout) == _UNCONFIRMED_WRITE
+    assert response.stderr == ""
     assert [name for name, _ in daemon.calls] == ["daemon.proxy.get", "daemon.proxy.set"]
+
+
+@pytest.mark.parametrize("code", ["INVALID_RESPONSE", "INVALID_JSON"])
+@pytest.mark.parametrize("json_output", [True, False])
+def test_malformed_write_frame_does_not_echo_or_retry(
+    daemon: FakeDaemon, code: str, json_output: bool
+) -> None:
+    daemon.answers["daemon.proxy.set"] = get_services().CliError(code, SYNTHETIC_CREDENTIAL_ENDPOINT)
+    args = ["daemon", "proxy", "set", "off", "--expected-revision", "2"]
+    result = invoke([*args, "--json"] if json_output else args)
+    assert result.exit_code == 1
+    if json_output:
+        assert json.loads(result.stdout) == _UNCONFIRMED_WRITE
+    else:
+        assert _UNCONFIRMED_WRITE["error"] in result.stderr
+    assert "proxy.example.test" not in result.output
+    assert daemon.calls == [
+        ("daemon.proxy.set", {"expectedRevision": 2, "mode": "off", "noProxy": []})
+    ]
 
 
 def test_unchanged_reset_can_refresh_the_effective_source(daemon: FakeDaemon) -> None:

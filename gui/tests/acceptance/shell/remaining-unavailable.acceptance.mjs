@@ -10,6 +10,7 @@ const methods = [
   'avatar.image.upload.append', 'avatar.image.upload.commit',
   'user.profile.get', 'user.profile.set', 'user.device.list', 'daemon.restart', 'autoupdate.history',
   'agent.library.list', 'conversations.find', 'conversations.unread.list', 'conversations.read.mark',
+  'conversations.block.edit', 'conversations.members.publish.set',
   'conversations.title.set', 'conversations.recaps.list', 'conversations.recap.status',
   'conversations.recap.request', 'conversations.recap.tags.add',
 ];
@@ -110,7 +111,7 @@ async function checkChat(page, { groupId, messageId, firstId, name }) {
   assert.equal(await panel.getByRole('textbox', { name: '群聊名称' }).inputValue(), '编辑中的名称');
 }
 
-test('ACC-6 remaining 20 methods are unavailable on the real GUI surfaces', {
+test('ACC-6 remaining 22 methods are unavailable on the real GUI surfaces', {
   timeout: 240000, skip: !driverEnabled('daemon') && 'requires the daemon driver',
 }, async () => {
   await withRoot('mobe-gui-acc6-', async root => {
