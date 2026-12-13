@@ -606,7 +606,7 @@ def test_ipc_org_invite_bounds_the_sidecar_call_and_keeps_its_code(app: _FakeApp
     as `code`, never flattened.
     """
     from mobe.core.edge.services.forwarding.policy import REQUEST_MEMBERSHIP_WAIT_SECONDS
-    from mobe.core.domain.cells.kinds.org.network.ipc import _build_service
+    from mobe.core.domain.cells.kinds.org.network.ipc import _request_service
     from mobe.kernel import ipc_errors
 
     ipc_org_create(app, {"org": "group-acme"})
@@ -634,7 +634,7 @@ def test_ipc_org_invite_bounds_the_sidecar_call_and_keeps_its_code(app: _FakeApp
     assert sidecar.timeouts == [("membership-status", REQUEST_MEMBERSHIP_WAIT_SECONDS)]
 
     sidecar.timeouts.clear()
-    _build_service(app)._membership_request("membership-status", {})
+    _request_service(app)._tailnet_status(deadline=35.0)
     assert sidecar.timeouts == [("membership-status", REQUEST_MEMBERSHIP_WAIT_SECONDS)]
 def test_org_invite_does_not_run_forwarding_reconcile_inline(
     app: _FakeApp,
