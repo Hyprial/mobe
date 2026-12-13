@@ -487,15 +487,15 @@
   },
   "feed.blocks.get": {
    "covered": false,
-   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+   "reason": "feed/recap #746 Slice 4c live block-keyed feed query/interaction method (no pre-change behaviour to record); pinned by tests/daemon/feed"
   },
   "feed.blocks.like.set": {
    "covered": false,
-   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+   "reason": "feed/recap #746 Slice 4c live block-keyed feed query/interaction method (no pre-change behaviour to record); pinned by tests/daemon/feed"
   },
   "feed.blocks.list": {
    "covered": false,
-   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+   "reason": "feed/recap #746 Slice 4c live block-keyed feed query/interaction method (no pre-change behaviour to record); pinned by tests/daemon/feed"
   },
   "feed.blocks.publish": {
    "covered": false,
@@ -503,27 +503,27 @@
   },
   "feed.blocks.read": {
    "covered": false,
-   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+   "reason": "feed/recap #746 Slice 4c live block-keyed feed query/interaction method (no pre-change behaviour to record); pinned by tests/daemon/feed"
   },
   "feed.blocks.ref.resolve": {
    "covered": false,
-   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+   "reason": "feed/recap #746 Slice 4c live block-keyed feed query/interaction method (no pre-change behaviour to record); pinned by tests/daemon/feed"
   },
   "feed.blocks.related.list": {
    "covered": false,
-   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+   "reason": "feed/recap #746 Slice 4c live block-keyed feed query/interaction method (no pre-change behaviour to record); pinned by tests/daemon/feed"
   },
   "feed.blocks.replies.list": {
    "covered": false,
-   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+   "reason": "feed/recap #746 Slice 4c live block-keyed feed query/interaction method (no pre-change behaviour to record); pinned by tests/daemon/feed"
   },
   "feed.blocks.save.set": {
    "covered": false,
-   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+   "reason": "feed/recap #746 Slice 4c live block-keyed feed query/interaction method (no pre-change behaviour to record); pinned by tests/daemon/feed"
   },
   "feed.blocks.status": {
    "covered": false,
-   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+   "reason": "feed/recap #746 Slice 4c live block-keyed feed query/interaction method (no pre-change behaviour to record); pinned by tests/daemon/feed"
   },
   "feed.get": {
    "covered": false,
