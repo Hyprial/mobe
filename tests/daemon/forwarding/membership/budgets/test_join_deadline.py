@@ -49,17 +49,22 @@ def test_expired_deadline_names_stage_without_starting_next_effect():
 
 
 def test_ipc_membership_redial_and_mapping_draw_from_shared_deadline(monkeypatch, tmp_path):
-    from mobe.core.edge.services.forwarding import slots
     from mobe.core.domain.cells.kinds.org.network.ipc import _request_service
     from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
+    from mobe.core.edge.services.forwarding import slots
+    from mobe.core.runtime.ports import RootSpace
+    from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service
 
+    sidecar = FakeMembershipSidecar(owner="owner", device_id="node", now_ms=None)
+    sidecar.seed("space-1")
     calls = []
     app = SimpleNamespace(
         mobe_home=tmp_path, node_id="node", owner="owner",
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=object()),
         _start_forwarding_supervisor=lambda: None,
-        _forwarding_supervisor=SimpleNamespace(
-            membership_request=lambda op, params, *, timeout: calls.append((op, timeout)) or {},
+        _forwarding_supervisor=sidecar,
+        _tailnet_service=make_tailnet_service(
+            tmp_path, get_supervisor=lambda: sidecar,
         ),
         _await_forwarding_reconcile=lambda reason, *, timeout: calls.append(("redial", timeout)),
     )
@@ -67,15 +72,24 @@ def test_ipc_membership_redial_and_mapping_draw_from_shared_deadline(monkeypatch
     service = _request_service(app)
     clock = [0.0]
     service._join_budget = JoinBudget(clock=lambda: clock[0])
+    target = service._bind_scope(RootSpace("space-1"))
     clock[0] = 100
-    service._membership_request("member-announce", {})
+    service._tailnet_status(target)
     service._request_redial()
     service._map_peer("peer", "address")
-    assert calls == [("member-announce", 5), ("redial", 5), ("map", 5)]
+    assert sidecar.calls == [("membership-status", {"tailnetId": "space-1"})]
+    assert sidecar.timeouts == [("membership-status", 5)]
+    assert calls == [("redial", 5), ("map", 5)]
     clock[0] = 106
-    with pytest.raises(OrgNetworkError):
-        service._membership_request("member-announce", {})
-    assert len(calls) == 3
+    with pytest.raises(OrgNetworkError) as caught:
+        service._tailnet_status(target)
+    assert caught.value.code == "MEMBERSHIP_SIDECAR_TIMEOUT"
+    assert caught.value.details == {
+        "operation": "join", "leg": "membership-status", "budgetSeconds": 105,
+    }
+    assert len(sidecar.calls) == 1
+    assert len(sidecar.timeouts) == 1
+    assert len(calls) == 2
 
 
 @pytest.mark.parametrize("timeout,expected", [(7, 7), (None, 120)])
@@ -175,7 +189,6 @@ def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch, t
     service._home = tmp_path
     service._join_tokens = module.JoinTokenLedger()
     service._validate_join = lambda _parsed: (steps, None)
-    service._membership_request = slow_rpc
     service._start_tailnet = None
     service._membership_timeout = None
     service._tailnet = make_tailnet_service(tmp_path, rpc=slow_rpc)

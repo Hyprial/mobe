@@ -86,6 +86,15 @@ resolve_policy, seal_envelope, write_envelope), retired with the envelope
 module because teleport no longer carries credentials. The test asserts their
 absence before hashing. The digest was re-pinned for exactly that removal;
 every other binding and the order are unchanged.
+
+Decision (tailnet-module-unification slice 4, 2026-12-13): OfflineMembership
+moved from mobe.core.edge.services.forwarding.membership.hardening.offline to
+mobe.core.edge.services.tailnet. The test asserts the current OfflineMembership
+target explicitly, keeps OfflineMembership in the hashed map, and re-pins the
+digest to ed6124a315deaade022cd35e49b709a0e5d40ef9ae0922cc707336ab43c9597b;
+restoring only that single old target reproduces the prior digest
+b4c0c3441eb3632c00143d9cf28d9a510d919f079c084d8f0cfabeafc8496288, proving every
+other binding, target, and order is unchanged.
 """
 
 import ast
@@ -146,6 +155,9 @@ def test_daemon_exports_keep_names_order_targets_and_lazy_loading():
     reader = "read_degraded_redemption"
     assert values["_FACADE_EXPORTS"][reader] == ("mobe.core.edge.services.tailnet", reader)
     values["_FACADE_EXPORTS"][reader] = ("mobe.core.edge.services.forwarding.membership.migration", reader)
+    assert values["_FACADE_EXPORTS"]["OfflineMembership"] == (
+        "mobe.core.edge.services.tailnet", "OfflineMembership"
+    )
     web_face = "mobe.core.edge.services.orgfs_web"
     for name, previous_module in (
         ("NodekeyOwnerResolver", "mobe.core.edge.adapters.storage.replicated_spaces.webserver.identity"),
@@ -177,7 +189,7 @@ def test_daemon_exports_keep_names_order_targets_and_lazy_loading():
         [values["__all__"], values["_FACADE_EXPORTS"]], sort_keys=True
     ).encode()
     assert hashlib.sha256(encoded).hexdigest() == (
-        "b4c0c3441eb3632c00143d9cf28d9a510d919f079c084d8f0cfabeafc8496288"
+        "ed6124a315deaade022cd35e49b709a0e5d40ef9ae0922cc707336ab43c9597b"
     )
     result = subprocess.run(
         [sys.executable, "-c", """
@@ -203,6 +215,9 @@ assert tailnet not in sys.modules
 reader = daemon.read_degraded_redemption
 assert reader is vars(interface)['read_degraded_redemption']
 assert reader is sys.modules[tailnet].read_degraded_redemption
+offline = daemon.OfflineMembership
+assert offline is vars(interface)['OfflineMembership']
+assert offline is sys.modules[tailnet].OfflineMembership
 assert 'mobe.core.app.application' not in sys.modules
 try:
     interface.not_a_public_name
