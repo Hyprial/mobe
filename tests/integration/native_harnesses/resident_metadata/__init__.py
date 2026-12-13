@@ -333,6 +333,9 @@ HISTORICAL_ROWS = frozenset(
         'daemon/impl/adapters/worker/control.py',
         'daemon/impl/updates/resolution.py',
         "daemon/impl/forwarding/membership/projection.py",
+        "core/edge/api/request_catalog/conversations/recap/__init__.py",
+        "core/edge/api/request_catalog/conversations/recap/examples.py",
+        "core/edge/api/request_catalog/feed/examples.py",
     }
 )
 

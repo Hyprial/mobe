@@ -584,21 +584,30 @@ the record, there is no separate list.
   method is implemented; implementing it replaces the binding and keeps the
   declaration.
 
-The declared-only methods are `conversations.recaps.list`,
-`conversations.recap.status`, `conversations.recap.request`,
-`conversations.recap.tags.add`, `conversations.unread.list`,
+The declared-only methods are `conversations.unread.list`,
 `conversations.read.mark`, `conversations.title.set`, `conversations.find`,
 the `notifications.*` and `avatar.*` families, `agent.library.list`,
-`user.device.list`, `user.profile.get`, `user.profile.set`, `daemon.restart`,
-`autoupdate.history` and the ten original post-based feed operations.
-
-All ten `feed.blocks.*` methods are live, together with `conversations.block.edit`
-and `conversations.members.publish.set`.
+`user.device.list`, `user.profile.get`, `user.profile.set`, `daemon.restart`
+and `autoupdate.history`.
 
 Avatar pictures move in chunks (`avatar.image.upload.begin/append/commit`,
 `avatar.image.read`; 64 KiB per chunk) because the GUI session host caps a
 request body at 128 KiB. The examples' picture bytes are the synthetic sentinel
 text, so the sensitive-material scan applies to them unchanged.
+
+## Conversation recaps and the feed
+
+To write a recap, send `kind: "recap"` and optional `tags` with
+`conversations.post` or `message.send`. Read the block with
+`conversations.history`. Only its author can use `conversations.block.edit`.
+The owner controls who may publish with `conversations.members.publish.set`.
+
+All ten `feed.blocks.*` methods are live. `feed.blocks.publish` sets
+`published` on the source block. Readers need access to the conversation.
+The pair `(conversationId, blockId)` identifies that same block in history,
+in the feed and in `mobe://feed/<conversationId>/<blockId>` links. An edit
+updates the published view. Unpublishing removes it from the feed and
+leaves the block in the conversation.
 
 ## First login driven by the daemon
 
