@@ -31,17 +31,17 @@
     "workflow"
   ],
   "counts": {
-    "nodes": 276,
-    "rootInclusiveNodes": 277,
-    "leaves": 218,
-    "groups": 58,
-    "groupsIncludingRoot": 59,
+    "nodes": 284,
+    "rootInclusiveNodes": 285,
+    "leaves": 224,
+    "groups": 60,
+    "groupsIncludingRoot": 61,
     "executableGroups": 4,
-    "entries": 222,
+    "entries": 228,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 218,
+    "visibleEntries": 224,
     "rootParams": 0
   },
   "commands": [
@@ -2453,6 +2453,370 @@
       "callbackModule": "mobe.cli.commands.upgrade.autoupdate",
       "help": "Timer entry point: upgrade from the track, record the run, restart when idle.",
       "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon proxy",
+      "family": "daemon",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Inspect and configure this home's daemon proxy.",
+      "params": []
+    },
+    {
+      "path": "daemon proxy show",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.proxy",
+      "help": "Show this home's saved daemon proxy settings and resolved source.",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon proxy reset",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.proxy",
+      "help": "Reset daemon proxy settings to auto mode with no saved exclusions.",
+      "params": [
+        {
+          "opts": [
+            "--expected-revision"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int",
+          "help": "Expected current proxy revision; skips reading before writing.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon proxy test",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.proxy",
+      "help": "Test the saved daemon proxy route once link testing is available.",
+      "params": [
+        {
+          "opts": [
+            "--expected-revision"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int",
+          "help": "Expected saved proxy revision to test once link testing is available.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon proxy set",
+      "family": "daemon",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Configure this home's daemon proxy mode and exclusions.",
+      "params": []
+    },
+    {
+      "path": "daemon proxy set auto",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.proxy",
+      "help": "Set daemon proxy mode to auto with optional saved exclusions.",
+      "params": [
+        {
+          "opts": [
+            "--no-proxy"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": true,
+          "hidden": false,
+          "type": "str",
+          "help": "Host, leading-dot suffix, or IP literal to bypass the proxy. Repeat for multiple entries.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--expected-revision"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int",
+          "help": "Expected current proxy revision; skips reading before writing.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon proxy set off",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.proxy",
+      "help": "Set daemon proxy mode to off (direct) with optional saved exclusions.",
+      "params": [
+        {
+          "opts": [
+            "--no-proxy"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": true,
+          "hidden": false,
+          "type": "str",
+          "help": "Host, leading-dot suffix, or IP literal to bypass the proxy. Repeat for multiple entries.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--expected-revision"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int",
+          "help": "Expected current proxy revision; skips reading before writing.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "daemon proxy set custom",
+      "family": "daemon",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.daemon.proxy",
+      "help": "Set a custom daemon proxy endpoint read from stdin with optional exclusions.",
+      "params": [
+        {
+          "opts": [
+            "--stdin"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Read one custom proxy endpoint line from non-interactive stdin.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--no-proxy"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": true,
+          "hidden": false,
+          "type": "str",
+          "help": "Host, leading-dot suffix, or IP literal to bypass the proxy. Repeat for multiple entries.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--expected-revision"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int",
+          "help": "Expected current proxy revision; skips reading before writing.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
         {
           "opts": [
             "--json"

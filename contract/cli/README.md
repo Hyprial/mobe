@@ -375,3 +375,29 @@ has not activated it records `lastRun.wheelInstalled: true` and
 `lastRun.upgraded: false`. On startup, the daemon reconciles the pending record against its own serving generation and full package version (including the local build suffix). A match clears the marker and sets `upgraded: true, restartRequired: false` on the corresponding run. A new PID by itself or a matching CLI version does not confirm activation.
 If the service manager cannot run, installation is not undone and no
 unsupervised restart is attempted.
+
+## Daemon proxy
+
+The local operator can configure the selected home before login. The
+[daemon proxy contract](../daemon-request/daemon-proxy.md) defines selection,
+saved exclusions, and revision handling. These commands use the same request
+path as the settings editor.
+
+| Command | Effect |
+| --- | --- |
+| `mobe daemon proxy show` | Read mode, saved address if Custom, exclusions, revision and source. |
+| `mobe daemon proxy set auto` | Use the daemon’s launch environment and supported system settings. |
+| `mobe daemon proxy set off` | Select direct transport for modules that use the setting. |
+| `mobe daemon proxy set custom --stdin` | Read a single credential-free HTTP proxy URL with port from a pipe. |
+| `mobe daemon proxy reset` | Save Auto with empty exclusions. |
+| `mobe daemon proxy test` | Return `UNSUPPORTED_CAPABILITY` until the diagnostic is available. |
+
+Use `--json` for a single machine-readable result. Repeat `--no-proxy` on
+a set command for each host, suffix or address to save. Each write replaces
+the full setting. Supply `--expected-revision` for a conditional write or
+let the command read the current revision. The CLI removes one final LF or
+CRLF from piped input. The daemon validates and normalizes the address and
+exclusions. The CLI displays the returned settings when the revision advances
+by one or stays unchanged for a no-op. A malformed result or any other
+revision gives `SUBMIT_OUTCOME_UNKNOWN`. On conflict or an uncertain outcome,
+run `mobe daemon proxy show` before deciding whether to submit another write.
