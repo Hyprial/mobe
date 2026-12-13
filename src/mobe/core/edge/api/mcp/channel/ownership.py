@@ -28,7 +28,6 @@ from mobe.kernel import (
     darwin_process_start_time,
     manysys,
     probe_process,
-    process_parent_pid,
     scoped_process_birth_marker,
 )
 
@@ -89,24 +88,6 @@ def _read_darwin_process_start(pid: int) -> tuple[int, int] | None:
 
     return darwin_process_start_time(pid)
 
-
-def _read_process_parent(pid: int) -> int | None:
-    """Read one parent PID without trusting caller-provided process facts."""
-
-    if pid <= 1:
-        return 0
-    return process_parent_pid(pid)
-
-
-_KNOWN_IDENTITY_SCHEMES = frozenset(
-    {
-        "proc-starttime",
-        "darwin-starttime",
-        "darwin-startsec",
-        "ps-lstart",
-        "win-filetime",
-    }
-)
 
 #: The ps fallback prints a local-time string, so its environment is pinned:
 #: an unpinned ``lstart`` changes with the reader's TZ/LC, and the launcher

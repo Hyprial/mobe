@@ -135,8 +135,6 @@ _AUDIENCE = ("local-operator", "bound-agent")
 
 _ANY_JSON = {"type": ["string", "number", "boolean", "null", "array", "object"]}
 
-_SELECTORS = {"agent", "actor"}
-
 _AGENT_SELECTOR = {
     "type": "string",
     "minLength": 1,

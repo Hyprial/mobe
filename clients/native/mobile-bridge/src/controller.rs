@@ -38,6 +38,9 @@ const KNOWN_HOSTS_FILE: &str = "known-hosts.json";
 const WRITE_LEDGER_FILE: &str = "write-ledger.json";
 const HISTORY_CURSORS_FILE: &str = "history-cursors.json";
 
+#[cfg(test)]
+mod tests;
+
 /// Timeout configuration passed to `MobileController`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MobileControllerConfig {
@@ -416,21 +419,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
 
         match result {
             Ok(value) => {
-                if session_is_disconnected(&guard.phase) {
-                    transition_to_disconnected(
-                        &mut guard,
-                        target_host,
-                        BridgeError::not_dispatched("TRANSPORT_ERROR", "active session closed"),
-                    );
-                } else {
-                    self.sync_post_call_session_locked(
-                        &mut guard,
-                        target_host,
-                        daemon_generation,
-                        now_ms,
-                        false,
-                    )?;
-                }
+                self.sync_after_success_locked(&mut guard, target_host, daemon_generation, now_ms)?;
                 Ok(value)
             }
             Err(err) => {
@@ -450,6 +439,27 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
                 Err(err)
             }
         }
+    }
+
+    fn sync_after_success_locked(
+        &self,
+        guard: &mut ControllerState<T, B>,
+        target_host: &str,
+        daemon_generation: u64,
+        now_ms: i64,
+    ) -> Result<(), BridgeError> {
+        if session_is_disconnected(&guard.phase) {
+            transition_to_disconnected(
+                guard,
+                target_host,
+                BridgeError::not_dispatched(
+                    "HOST_BRIDGE_TRANSPORT_ERROR",
+                    "active session closed",
+                ),
+            );
+            return Ok(());
+        }
+        self.sync_post_call_session_locked(guard, target_host, daemon_generation, now_ms, false)
     }
 
     fn connect_host_locked(

@@ -237,10 +237,6 @@ def _require_directory_shape(path: Path) -> os.stat_result:
     return info
 
 
-def _ensure_unlinked_parent(root: Path) -> None:
-    _fence_external_tree(root)
-
-
 def _fence_external_tree(target: Path) -> tuple[Path, ...]:
     target_abs = Path(os.path.abspath(target))
     chain: list[Path] = []

@@ -56,6 +56,12 @@ For G1.3–4, compare pre/post PC history by stable message ID and operation key
 | G2.4 | On A run `mobe mobile revoke --binding-id "$BINDING" --json` while connected. Exercise the existing stream, reconnect, relaunch and try again. Race revocation against one controlled post in another run. | Old stream and stored binding lose access, protected UI clears, other installations and B remain usable. Re-pairing requires PC approval. Order commit and revocation with PC evidence. A pre-revocation commit may exist once. An operation admitted after revocation must never commit. |
 | G2.5 | With a controlled compatibility fixture, separately vary major version in both directions, catalog digest and one write revision. Keep version-skew evidence outside the same-SHA success run. | Incompatible major versions refuse the session. Compatible reads stay available. An unverified or incompatible write is disabled and cannot create a PC effect. A matched authorized control succeeds. |
 
+### Bridge error migration
+
+For G2.3, record the exact `code` and `dispatch` on the bridge and in the GUI. A local client transport failure uses `HOST_BRIDGE_TRANSPORT_ERROR` with `not-dispatched`. A lost write response with unknown outcome uses `IPC_TIMEOUT` with `unknown`. Check that the original call is issued once and that reconnect obtains a fresh session. See the [mobile bridge contract](../../contract/mobile-bridge/README.md) for the recovery rules. The local transport code was renamed to `HOST_BRIDGE_TRANSPORT_ERROR` in #505.
+
+Upgrade with the full Android or iOS package. The native bridge and bundled GUI are built from the same release source commit and ship together.
+
 ## G3 — Network rehearsal and physical limits
 
 1. Start with a reachable LAN session. Interrupt only the lab network, change the emulator or simulator route, suspend, resume and reconnect. Repeat the offline-PC and revoke cases. Measure time to failure, reconnect and first complete catch-up. Record the actual interface path. A host route change cannot prove cellular handoff.

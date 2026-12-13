@@ -40,7 +40,6 @@ _ORG = "group-mobe-dev"
 _SPACE = "space-mobe-dev"
 _LEAVE_SPACE = "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d"
 _ACTOR = "agent:acme:node-1:worker"
-_PEER = "agent:acme:node-2:worker"
 
 _TOP_RESULT = {
     "daemon": {

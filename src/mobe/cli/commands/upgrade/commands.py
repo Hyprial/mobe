@@ -7,7 +7,6 @@ from mobe.cli.commands.common.services import get_services
 from typing import Any
 from mobe.cli.output import CliResult
 from mobe.kernel import ipc_errors
-import math
 import typer
 from mobe.cli.commands.common.groups import group
 
@@ -417,23 +416,6 @@ def _desired_connector_rows() -> int:
     document = services._state_dir() / "desired-state.json"
     state = DesiredStateStore(document).load()
     return len(state.harnesses) + len(state.adapters)
-
-
-def _expected_interruption_seconds() -> int:
-    """The notice budget, derived from this machine's fleet -- not a literal.
-
-    Same arithmetic as the follow-up poll's backstop (F1's admission-round
-    shape with margin), rounded up to whole seconds.  The daemon's notice
-    text no longer speaks a duration (3c116ad2 P3), but the field stays a
-    positive-int contract; a machine with an empty desired state derives
-    zero seconds and is floored to 1 -- the smallest value the contract
-    accepts, not a new promise.
-    """
-
-    from mobe.daemon import restore_followup_budget_seconds
-
-    seconds = restore_followup_budget_seconds(_desired_connector_rows())
-    return max(1, math.ceil(seconds))
 
 
 def _follow_up_restore_confirmation(

@@ -47,8 +47,6 @@ INJECTION_KINDS = frozenset({"message", "notice"})
 #: pre-batch rows).  A batch row records ``inbox-batch-v1`` instead.
 INJECTION_FORMAT = "summary-v1"
 
-_NO_SUMMARY = "(none; the sender gave no summary)"
-
 
 @dataclass(frozen=True, slots=True)
 class Injection:

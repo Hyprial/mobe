@@ -24,11 +24,15 @@ use mobe_tailcat_mobile::Error as TailcatError;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
+#[path = "bridge_lifecycle/transport.rs"]
+mod transport;
+
 type Responder = Box<dyn FnMut(&Value) -> StreamReply + Send>;
 
 enum StreamReply {
     Json(Value),
     DropStream,
+    ReadError(TransportError),
 }
 
 #[derive(Default)]
@@ -77,6 +81,7 @@ struct ScriptedStream {
     bus: Arc<Mutex<FakeBus>>,
     write_buf: Vec<u8>,
     read_buf: VecDeque<u8>,
+    read_error: Option<TransportError>,
     closed: bool,
 }
 
@@ -102,6 +107,7 @@ impl TunnelClient for ScriptedClient {
             bus: Arc::clone(&self.bus),
             write_buf: Vec::new(),
             read_buf: VecDeque::new(),
+            read_error: None,
             closed: false,
         })
     }
@@ -115,6 +121,9 @@ impl TunnelStream for ScriptedStream {
     fn read(&mut self, buf: &mut [u8], _timeout_ms: u64) -> Result<usize, TransportError> {
         if self.closed {
             return Err(TransportError::Closed);
+        }
+        if let Some(error) = self.read_error.take() {
+            return Err(error);
         }
         if self.read_buf.is_empty() {
             return Ok(0);
@@ -163,6 +172,7 @@ impl TunnelStream for ScriptedStream {
                 StreamReply::DropStream => {
                     self.closed = true;
                 }
+                StreamReply::ReadError(error) => self.read_error = Some(error),
             }
         }
         Ok(buf.len())
