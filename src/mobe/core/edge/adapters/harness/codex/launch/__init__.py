@@ -5,6 +5,7 @@ from .inputs import (
     CodexLaunchInputs,
     build_codex_launch_inputs,
 )
+from mobe.kernel import interactive_codex_runtime_args
 from .validation import CodexNativeLoadEvidence, _validate_codex_native_load
 
 __all__ = [
@@ -13,4 +14,5 @@ __all__ = [
     "CodexNativeLoadEvidence",
     "_validate_codex_native_load",
     "build_codex_launch_inputs",
+    "interactive_codex_runtime_args",
 ]

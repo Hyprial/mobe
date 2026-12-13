@@ -28,6 +28,22 @@ def test_owner_generation_changed_during_read_is_conflict_not_idle():
         projection.lifecycle_observations.close()
 
 
+def test_terminal_observation_does_not_grant_headless_process_custody():
+    projection = HarnessProjection()
+    process = Process()
+    process.read_run_facts = lambda: RunFacts(terminal_observed=True, terminal_status="blocked")
+    record = _Record(HarnessLaunchSpec("claude", "a", False), process=process,
+                     observation_entity_token="token", observation_binding_revision=1)
+    projection.publish({"claude:a": record}, 1)
+    try:
+        key = ("claude:a", "token", 1)
+        assert projection.read_run_facts()[key].terminal_status == "blocked"
+        assert projection.read_observation_source(*key) is None
+        assert projection.read_run_instance(*key) is None
+    finally:
+        projection.lifecycle_observations.close()
+
+
 def test_changed_mount_cannot_publish_the_old_mounts_verified_exit():
     from mobe.core.domain.cells.observability.policy import RunPolicies
     from mobe.core.domain.cells.observability.projection import RunProjection

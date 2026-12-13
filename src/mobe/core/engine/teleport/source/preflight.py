@@ -62,8 +62,7 @@ def check_agent(agent: SourceAgent, *, to: str, node_id: str) -> None:
         )
     if agent.cwd is not None and not _is_workspace(agent.cwd, agent.home):
         raise _unsupported(
-            f"agent {agent.name!r} runs in {agent.cwd}, outside its home "
-            f"workspace {agent.home / 'workspace'}"
+            f"agent {agent.name!r} must run in its home workspace"
         )
     if to == node_id:
         raise TeleportRunError(

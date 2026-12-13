@@ -1,0 +1,1 @@
+{"deliveries":{"uc01-unknown":{"accepted":false,"code":"USER_DELIVERY_FAILED","definitely_not_sent":false,"duplicate":true,"message":"the push outcome on the receiving node is unknown; it is not attempted again","message_id":"m-uc01-unknown","native_message_id":null,"recordedAtMs":1800000000000}},"schemaVersion":1}

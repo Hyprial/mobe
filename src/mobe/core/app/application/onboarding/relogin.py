@@ -20,13 +20,14 @@ import time
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from mobe.identity import IdentityBegin
-from mobe.kernel import ipc_errors
+from mobe.identity import OIDC_IDENTITY_MODE, IdentityBegin
+from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 from mobe.core.edge.api.request_catalog.onboarding import CallContext
 from mobe.core.edge.api.request_catalog.onboarding.specs import DEVICE_ENSURE_FAILED
 
-from .errors import OnboardingGatewayError
+from .user_key_wire import user_key_block
+
 
 if TYPE_CHECKING:
     from .first_login.completion import FirstLoginRun
@@ -88,23 +89,17 @@ class _Driven:
 
 
 def identity_summary(issuer: str | None) -> dict[str, Any]:
-    """Build the public completion identity block for a casdoor relogin."""
+    """Build the public completion identity block for an OIDC relogin."""
 
     return {
-        "mode": "casdoor",
+        "mode": OIDC_IDENTITY_MODE,
         "issuer": issuer,
         "source": "profile",
     }
 
 
 def _user_key_block(state: Mapping[str, Any] | None) -> dict[str, Any]:
-    if state is None:
-        return {"state": "unavailable", "code": ipc_errors.USER_KEY_ABSENT}
-    code = state.get("code")
-    return {
-        "state": str(state.get("state")),
-        "code": code if isinstance(code, str) else None,
-    }
+    return user_key_block(state)
 
 
 def relogin_device_block(

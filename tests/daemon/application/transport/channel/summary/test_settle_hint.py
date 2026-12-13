@@ -17,7 +17,7 @@ from ..support import (
     _close_application_domains as _close_application_domains,
     durable_application,
     official_address,
-    register_actor,
+    register_member,
 )
 
 
@@ -64,7 +64,7 @@ def _snapshot(app):  # type: ignore[no-untyped-def]
 
 def test_settle_hint_is_keep_while_pending_and_ack_once_settled(tmp_path: Path) -> None:
     app = durable_application(tmp_path)
-    register_actor(app, "reader")
+    register_member(app, "reader")
     _seed(app)
     before = _snapshot(app)
 
@@ -79,7 +79,7 @@ def test_settle_hint_is_keep_while_pending_and_ack_once_settled(tmp_path: Path) 
 
 def test_settle_hint_acks_a_pending_row_that_is_not_a_request(tmp_path: Path) -> None:
     app = durable_application(tmp_path)
-    register_actor(app, "reader")
+    register_member(app, "reader")
     _seed(app, "evt", intent="event")
 
     assert _hint(app, "evt") == {"ok": True, "messageId": "evt", "hint": "ack", "pending": True}
@@ -87,7 +87,7 @@ def test_settle_hint_acks_a_pending_row_that_is_not_a_request(tmp_path: Path) ->
 
 def test_settle_hint_acks_after_a_successful_reply(tmp_path: Path) -> None:
     app = durable_application(tmp_path)
-    register_actor(app, "reader")
+    register_member(app, "reader")
     _seed(app)
 
     reply = app.handle(
@@ -107,7 +107,7 @@ def test_settle_hint_acks_after_a_successful_reply(tmp_path: Path) -> None:
 
 def test_settle_hint_acks_unknown_and_foreign_messages(tmp_path: Path) -> None:
     app = durable_application(tmp_path)
-    register_actor(app, "reader")
+    register_member(app, "reader")
     _seed(app, "theirs", sender="reader", recipient="driver")
     before = _snapshot(app)
 
@@ -133,7 +133,7 @@ def test_owner_on_behalf_of_asks_about_the_named_consumers_message(
     tmp_path: Path,
 ) -> None:
     app = durable_application(tmp_path)
-    register_actor(app, "reader")
+    register_member(app, "reader")
     _seed(app)
     before = _snapshot(app)
 
@@ -151,7 +151,7 @@ def test_owner_on_behalf_of_cannot_ask_about_someone_elses_message(
     tmp_path: Path,
 ) -> None:
     app = durable_application(tmp_path)
-    register_actor(app, "reader")
+    register_member(app, "reader")
     _seed(app, "theirs", sender="reader", recipient="driver")
 
     result = app.handle(

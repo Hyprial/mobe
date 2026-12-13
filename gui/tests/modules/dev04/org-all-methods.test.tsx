@@ -1,15 +1,29 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { connectBrowserBackend } from '../../../src/app/backend';
+import { createConnectedGuiCapabilities } from '../../../src/app/capabilities';
+import { ORG_COPY } from '../../../src/features/org/impl/domain/copy';
 import type { OrgDomainSnapshot } from '../../../src/features/org/impl/domain/types';
+import {
+  MOCK_ORIGIN,
+  createContractMock,
+  createContractMockFetch,
+  projectContract,
+  withDigest,
+} from '../../../contract-mock/index.ts';
 import { createOrgLiveSourceForPort } from '../../support/org-backend';
 import type { OrgStore } from '../../../src/features/org/impl/domain/context';
 import type { OrgRequestPort } from '../../../src/features/org/impl/api/org-request-api';
 
 const ORG = 'group-x';
+const CONTRACT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../contract/daemon-request');
+const contractFile = (name: string) => JSON.parse(readFileSync(resolve(CONTRACT, name), 'utf8'));
 const SPACE = 'space-x';
 // Opaque base64 version as the real daemon emits it; parseInt would collapse
 // it to 0, so this catches accidental numeric comparison in the adapter.
 const V3 = 'dGVzdC12ZXJzaW9uLTM=';
-const V4 = 'dGVzdC12ZXJzaW9uLTQ=';
 
 const node = (version: string) => ({
   node_id: 'n1',
@@ -29,22 +43,6 @@ const node = (version: string) => ({
   version,
 });
 
-const trashNode = (
-  version: string,
-  nodeId: string,
-  path: string,
-  kind: 'dir' | 'doc',
-) => ({
-  ...node(version),
-  node_id: nodeId,
-  path,
-  name: path.split('/').at(-1) ?? path,
-  kind,
-  deleted: true,
-  doc_id: kind === 'doc' ? `doc-${nodeId}` : null,
-  uri: `orgfs:owner:space-x:${nodeId}`,
-});
-
 const REMOVAL = (confirmed: boolean) => ({
   org: ORG,
   spaceId: SPACE,
@@ -53,6 +51,19 @@ const REMOVAL = (confirmed: boolean) => ({
   expectedRevision: 4,
   tailnetId: 'tailnet-1',
   authorityDeviceId: 'dev-1',
+  phase: confirmed ? 'complete' : 'pending-confirmation',
+  confirmed,
+});
+
+const LEAVE = (confirmed: boolean, operationId = 'op-1') => ({
+  org: ORG,
+  spaceId: SPACE,
+  tailnetId: 'tailnet-1',
+  owner: 'alice',
+  deviceIds: ['dev-1'],
+  tailnetUnchanged: true,
+  authorityDeviceId: 'dev-authority',
+  operationId,
   phase: confirmed ? 'complete' : 'pending-confirmation',
   confirmed,
 });
@@ -149,18 +160,24 @@ function storeAndGateway(port: OrgRequestPort) {
 }
 
 describe('org all-method gateway', () => {
-  it('previews leave and confirms with the exact operation/device set', async () => {
+  it('previews the local leave without a revision and confirms with the exact operation/device set', async () => {
     const port = fakePort({
-      'org.leave': (params: Record<string, unknown>) => REMOVAL(params.confirmed === true),
+      'org.leave': (params: Record<string, unknown>) => LEAVE(params.confirmed === true),
     });
     const gateway = gatewayFor(port);
     const preview = await gateway.previewLeave(ORG);
-    expect(preview).toMatchObject({
+    expect(preview).toEqual({
       kind: 'ok',
-      value: { revision: 4, devices: ['dev-1'], tailnet: 'tailnet-1' },
+      value: {
+        operationId: 'op-1',
+        devices: ['dev-1'],
+        tailnet: 'tailnet-1',
+        authority: 'dev-authority',
+        impact: ORG_COPY.leaveImpact,
+      },
     });
     if (preview.kind !== 'ok') throw new Error('preview failed');
-    const result = await gateway.leaveOrg(ORG, preview.value.revision);
+    const result = await gateway.leaveOrg(ORG, preview.value.operationId);
     expect(result).toEqual({ kind: 'ok', value: undefined });
     expect(port.calls.filter((call) => call.method === 'org.leave')).toEqual([
       { method: 'org.leave', params: { org: ORG } },
@@ -176,6 +193,15 @@ describe('org all-method gateway', () => {
     ]);
   });
 
+  it('describes a leave without devices as a local departure, not as a device count', async () => {
+    const port = fakePort({ 'org.leave': () => ({ ...LEAVE(false), deviceIds: [] }) });
+    const preview = await gatewayFor(port).previewLeave(ORG);
+    if (preview.kind !== 'ok') throw new Error('preview failed');
+    expect(preview.value.devices).toEqual([]);
+    expect(preview.value.impact).toBe(ORG_COPY.leaveImpact);
+    expect(preview.value.impact).not.toContain('台设备');
+  });
+
   it('refuses a stale removal revision without calling the daemon', async () => {
     const port = fakePort({ 'org.remove': () => REMOVAL(false) });
     const gateway = gatewayFor(port);
@@ -185,11 +211,81 @@ describe('org all-method gateway', () => {
     expect(port.calls.filter((call) => call.method === 'org.remove')).toHaveLength(1);
   });
 
-  it('requires a fresh preview after a daemon revision conflict without retrying confirmation', async () => {
-    let revision = 3;
+  it('refuses a stale leave operation without calling the daemon', async () => {
+    const port = fakePort({ 'org.leave': () => LEAVE(false) });
+    const gateway = gatewayFor(port);
+    const preview = await gateway.previewLeave(ORG);
+    expect(preview.kind).toBe('ok');
+    const result = await gateway.leaveOrg(ORG, 'op-other');
+    expect(result).toMatchObject({ kind: 'failed', code: 'stale' });
+    expect(port.calls.filter((call) => call.method === 'org.leave')).toHaveLength(1);
+  });
+
+  it('refuses the old leave operation locally after the daemon reported it stale', async () => {
     let confirmations = 0;
     const port = fakePort({
       'org.leave': (params: Record<string, unknown>) => {
+        if (params.confirmed !== true) return LEAVE(false);
+        confirmations += 1;
+        throw Object.assign(new Error('Preview this departure and confirm its exact operation.'), {
+          code: 'REMOVAL_CONFIRMATION_STALE',
+        });
+      },
+    });
+    const gateway = gatewayFor(port);
+    const preview = await gateway.previewLeave(ORG);
+    if (preview.kind !== 'ok') throw new Error('preview failed');
+    await expect(gateway.leaveOrg(ORG, preview.value.operationId)).resolves.toMatchObject({
+      kind: 'failed',
+      code: 'stale',
+    });
+    await expect(gateway.leaveOrg(ORG, preview.value.operationId)).resolves.toMatchObject({
+      kind: 'failed',
+      code: 'stale',
+    });
+    expect(confirmations).toBe(1);
+    expect(port.calls.filter((call) => call.method === 'org.leave')).toHaveLength(2);
+  });
+
+  it('requires a fresh leave preview after a stale confirmation without retrying it', async () => {
+    let operation = 'op-1';
+    let confirmations = 0;
+    const port = fakePort({
+      'org.leave': (params: Record<string, unknown>) => {
+        if (params.confirmed !== true) return LEAVE(false, operation);
+        confirmations += 1;
+        if (confirmations === 1) {
+          operation = 'op-2';
+          throw Object.assign(new Error('Preview this departure and confirm its exact operation.'), {
+            code: 'REMOVAL_CONFIRMATION_STALE',
+          });
+        }
+        return LEAVE(true, operation);
+      },
+    });
+    const gateway = gatewayFor(port);
+    const first = await gateway.previewLeave(ORG);
+    if (first.kind !== 'ok') throw new Error('first preview failed');
+    await expect(gateway.leaveOrg(ORG, first.value.operationId)).resolves.toMatchObject({
+      kind: 'failed',
+      code: 'stale',
+    });
+    expect(confirmations).toBe(1);
+    const second = await gateway.previewLeave(ORG);
+    if (second.kind !== 'ok') throw new Error('second preview failed');
+    expect(second.value.operationId).toBe('op-2');
+    await expect(gateway.leaveOrg(ORG, second.value.operationId)).resolves.toEqual({
+      kind: 'ok',
+      value: undefined,
+    });
+    expect(confirmations).toBe(2);
+  });
+
+  it('requires a fresh removal preview after a daemon revision conflict without retrying confirmation', async () => {
+    let revision = 3;
+    let confirmations = 0;
+    const port = fakePort({
+      'org.remove': (params: Record<string, unknown>) => {
         if (params.confirmed !== true) return { ...REMOVAL(false), expectedRevision: revision };
         confirmations += 1;
         if (confirmations === 1) {
@@ -202,168 +298,29 @@ describe('org all-method gateway', () => {
       },
     });
     const gateway = gatewayFor(port);
-    const first = await gateway.previewLeave(ORG);
+    const first = await gateway.previewRemoveMember(ORG, 'user:bob');
     if (first.kind !== 'ok') throw new Error('first preview failed');
-    await expect(gateway.leaveOrg(ORG, first.value.revision)).resolves.toMatchObject({
+    await expect(gateway.removeMember(ORG, 'user:bob', first.value.revision)).resolves.toMatchObject({
       kind: 'failed',
       code: 'stale',
     });
     expect(confirmations).toBe(1);
-    const second = await gateway.previewLeave(ORG);
+    const second = await gateway.previewRemoveMember(ORG, 'user:bob');
     if (second.kind !== 'ok') throw new Error('second preview failed');
     expect(second.value.revision).toBe(4);
-    await expect(gateway.leaveOrg(ORG, second.value.revision)).resolves.toEqual({
+    await expect(gateway.removeMember(ORG, 'user:bob', second.value.revision)).resolves.toEqual({
       kind: 'ok',
       value: undefined,
     });
     expect(confirmations).toBe(2);
   });
 
-  it('maps repair preview and apply to org.repair', async () => {
-    const port = fakePort({
-      'org.repair': (params: Record<string, unknown>) =>
-        params.apply === true
-          ? { apply: true, candidates: [], repaired: [] }
-          : {
-              apply: false,
-              candidates: [
-                { org: ORG, reason: 'missing-space', repairable: true, spaceId: SPACE },
-              ],
-              repaired: [],
-            },
-    });
-    const gateway = gatewayFor(port);
-    await expect(gateway.previewRepair(ORG)).resolves.toEqual({
-      kind: 'ok',
-      value: [{ org: ORG, reason: 'missing-space', repairable: true }],
-    });
-    // The daemon repaired nothing (repaired=[]); the gateway must preserve
-    // that result instead of reporting a blanket success.
-    await expect(gateway.repairOrg(ORG)).resolves.toEqual({ kind: 'ok', value: [] });
-    expect(port.calls.filter((call) => call.method === 'org.repair')).toEqual([
-      { method: 'org.repair', params: { apply: false, org: ORG } },
-      { method: 'org.repair', params: { apply: true, org: ORG } },
-    ]);
-  });
-
-  it('publishes local records for retryMachine and refreshes', async () => {
-    const port = fakePort({
-      'org.publish': { published: true, orgfsPublished: true },
-    });
-    const gateway = gatewayFor(port);
-    await expect(gateway.retryMachine(ORG, 'dev-1')).resolves.toEqual({
-      kind: 'ok',
-      value: undefined,
-    });
-    expect(port.calls.map((call) => call.method)[0]).toBe('org.publish');
-    expect(port.calls.some((call) => call.method === 'org.list')).toBe(true);
-  });
-
-  it('loads text content with the file listing and binds the opaque version', async () => {
+  it('lists files without requesting content or trash', async () => {
     const port = fakePort({});
     const { gateway, store } = storeAndGateway(port);
     await expect(gateway.refresh(ORG)).resolves.toMatchObject({ kind: 'ok' });
-    expect(store.get().details[ORG]?.files[SPACE]?.[0]).toMatchObject({
-      path: 'a.md',
-      content: 'hello',
-      version: 0,
-      versionKey: V3,
-    });
-  });
-
-  it('saves with the exact opaque version bound to the loaded content', async () => {
-    const port = fakePort({
-      'orgfs.write': { ...node(V4), deleted: false },
-    });
-    const gateway = gatewayFor(port);
-    await gateway.refresh(ORG);
-    await expect(gateway.saveFile(ORG, SPACE, 'a.md', 'hello', 0, V3)).resolves.toEqual({
-      kind: 'ok',
-      value: { version: 0, versionKey: V4 },
-    });
-    expect(port.calls).toContainEqual({
-      method: 'orgfs.write',
-      params: { spaceId: SPACE, path: 'a.md', text: 'hello', baseVersion: V3 },
-    });
-  });
-
-  it('refuses a save whose opaque version no longer matches the content', async () => {
-    const port = fakePort({});
-    const gateway = gatewayFor(port);
-    await gateway.refresh(ORG);
-    await expect(gateway.saveFile(ORG, SPACE, 'a.md', 'hello', 0, V4)).resolves.toMatchObject({
-      kind: 'failed',
-      code: 'ORG_VERSION_STALE',
-    });
-    expect(port.calls.some((call) => call.method === 'orgfs.write')).toBe(false);
-  });
-
-  it('creates a new file with createOnly so an existing body is never cleared', async () => {
-    const port = fakePort({
-      'orgfs.write': (params: Record<string, unknown>) => {
-        expect(params).toMatchObject({ createOnly: true, text: '' });
-        return { ...node(V4), deleted: false };
-      },
-    });
-    const gateway = gatewayFor(port);
-    await expect(gateway.createEntry(ORG, SPACE, 'new.md', 'file')).resolves.toEqual({
-      kind: 'ok',
-      value: undefined,
-    });
-    expect(port.calls).toContainEqual({
-      method: 'orgfs.write',
-      params: { spaceId: SPACE, path: 'new.md', text: '', createOnly: true },
-    });
-  });
-
-  it('restores a trash file by node only, without stat or a version', async () => {
-    const version = 'dGVzdC12ZXJzaW9uLTc=';
-    const port = fakePort({
-      'orgfs.trash': { nodes: [{ ...node(version), deleted: true }] },
-      'orgfs.restore': node('dGVzdC12ZXJzaW9uLTg='),
-    });
-    const { gateway } = storeAndGateway(port);
-    await gateway.refresh(ORG);
-    await expect(gateway.restoreEntry(ORG, SPACE, 'n1')).resolves.toEqual({
-      kind: 'ok',
-      value: undefined,
-    });
-    expect(port.calls.some((call) => call.method === 'orgfs.stat')).toBe(false);
-    expect(port.calls.filter((call) => call.method === 'orgfs.restore')).toEqual([
-      { method: 'orgfs.restore', params: { spaceId: SPACE, node: 'id:n1' } },
-    ]);
-  });
-
-  it('restores a folder with one orgfs.restore of the folder node; the daemon picks the children', async () => {
-    const post = 'post-delete';
-    const folder = trashNode(post, 'd1', 'dir', 'dir');
-    const child = trashNode(post, 'c1', 'dir/keep.md', 'doc');
-    const earlier = trashNode('earlier-delete', 'e1', 'dir/early.md', 'doc');
-    const port = fakePort({
-      'orgfs.trash': { nodes: [folder, child, earlier] },
-      'orgfs.restore': { ...folder, deleted: false, version: 'after-restore' },
-    });
-    const { gateway } = storeAndGateway(port);
-    await gateway.refresh(ORG);
-    await expect(gateway.restoreEntry(ORG, SPACE, 'd1')).resolves.toEqual({
-      kind: 'ok',
-      value: undefined,
-    });
-    expect(port.calls.some((call) => call.method === 'orgfs.stat')).toBe(false);
-    expect(port.calls.filter((call) => call.method === 'orgfs.restore')).toEqual([
-      { method: 'orgfs.restore', params: { spaceId: SPACE, node: 'id:d1' } },
-    ]);
-  });
-
-  it('does not call orgfs.restore for a trash id it has not listed', async () => {
-    const port = fakePort({});
-    const { gateway } = storeAndGateway(port);
-    await gateway.refresh(ORG);
-    await expect(gateway.restoreEntry(ORG, SPACE, 'gone')).resolves.toMatchObject({
-      kind: 'failed',
-      code: 'ORG_TRASH_UNKNOWN',
-    });
-    expect(port.calls.some((call) => call.method === 'orgfs.restore')).toBe(false);
+    expect(store.get().details[ORG]?.files[SPACE]?.[0]).toMatchObject({ path: 'a.md', version: 0 });
+    expect(port.calls.filter(({ method }) => method === 'orgfs.read' || method === 'orgfs.trash')).toEqual([]);
   });
 
   it('does not turn a failed file listing into an empty space', async () => {
@@ -462,14 +419,6 @@ describe('org all-method gateway', () => {
     expect(store.get().details[BETA]?.machines?.[0].id).toBe('dev-beta-new');
   });
 
-  it('rejects a repaired entry without publish fields', async () => {
-    const port = fakePort({
-      'org.repair': { apply: true, candidates: [], repaired: [{ org: ORG }] },
-    });
-    const gateway = gatewayFor(port);
-    await expect(gateway.repairOrg(ORG)).resolves.toMatchObject({ kind: 'failed' });
-  });
-
   it('keeps the machine list unknown when org.network fails', async () => {
     const port = fakePort({
       'org.network': () => {
@@ -487,5 +436,44 @@ describe('org all-method gateway', () => {
     expect('addLink' in gateway).toBe(false);
     expect('revokeLink' in gateway).toBe(false);
     expect(port.calls).toEqual([]);
+  });
+});
+
+describe('org.leave preview against Contract Mock', () => {
+  it('previews the local leave from the contract example', async () => {
+    const table = withDigest(projectContract(contractFile('openapi.json'), contractFile('http-envelope.schema.json')));
+    const mock = createContractMock(table, { preset: 'success' });
+    const memory = new Map<string, string>();
+    const bootstrap = await connectBrowserBackend({
+      fetch: createContractMockFetch(mock),
+      storage: {
+        getItem: (key) => memory.get(key) ?? null,
+        setItem: (key, value) => { memory.set(key, value); },
+        removeItem: (key) => { memory.delete(key); },
+      },
+      location: { origin: MOCK_ORIGIN, hash: '#grant=contract-mock-launch', pathname: '/', search: '' },
+      history: { replaceState() {} },
+    });
+    const source = createConnectedGuiCapabilities(bootstrap.connection).orgSource;
+    expect(source).toBeDefined();
+    let current: OrgDomainSnapshot = source!.initial;
+    const gateway = source!.createGateway({
+      get: () => current,
+      update: (next) => {
+        current = next(current);
+      },
+    });
+    const preview = await gateway.previewLeave('group-mobe-dev');
+    expect(preview).toMatchObject({
+      kind: 'ok',
+      value: {
+        operationId: '00000000000000000000000000000001',
+        devices: ['node-1'],
+        authority: 'node-authority',
+      },
+    });
+    if (preview.kind !== 'ok') throw new Error('preview failed');
+    expect(preview.value.tailnet).not.toBe('');
+    expect('revision' in preview.value).toBe(false);
   });
 });

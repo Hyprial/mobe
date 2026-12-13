@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.domain.cells.kinds.agent.runtime import model_records
 from mobe.identity import SecretResolver, SecretSource
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from mobe.core.app.application.model_binding.admission import intent_digest, pin
@@ -18,17 +19,18 @@ from tests.identity.agents.home.roots.lifecycle.support import (
     _isolated_environment as _isolated_environment,
 )
 from tests.daemon.cells.runtime.cell_runtime_support import authority_for
+from tests.support.identity.saved_models import seed_model_connection
 
 
 @pytest.fixture
 def configured(app, monkeypatch):
     agent = app.agents.require("worker")
     resolver = SecretResolver(app.mobe_home, app._agent_registry)
-    resolver.configure_model_connection(
+    seed_model_connection(
+        app.mobe_home,
         "gateway",
         field_name="key",
         value="synthetic-bound-key",
-        expected_revision=0,
         connection={
             "version": 1,
             "endpoint": "https://gateway.example/v1",
@@ -99,7 +101,7 @@ def test_exact_connection_and_rotation_reuse_binding_revision(configured):
     assert launch.model_binding.model == "hy4-flash"
     assert launch.model_binding.provider_id == spec.model_provider
     assert "synthetic-bound-key" not in repr(launch)
-    resolver.write_user_provider("gateway", {"key": "synthetic-rotated-key"})
+    model_records.write(resolver.mobe_home / "secrets/providers/gateway.json", {"key": "synthetic-rotated-key"})
     rotated = compose(configured)
     assert rotated.model_binding.key == "synthetic-rotated-key"
     assert rotated.model_binding.snapshot() == launch.model_binding.snapshot()
@@ -116,10 +118,11 @@ def test_revoked_grant_never_falls_back(configured):
 
 def test_changed_endpoint_requires_explicit_binding_update(configured):
     _, resolver, _, _, _ = configured
-    resolver.configure_model_connection(
+    seed_model_connection(
+        resolver.mobe_home,
         "gateway",
         field_name="key",
-        expected_revision=1,
+        revision=2,
         connection={
             "version": 1,
             "endpoint": "https://other.example/v1",

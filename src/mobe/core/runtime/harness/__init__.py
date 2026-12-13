@@ -3,7 +3,11 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .terminal.recovery import reconcile_snapshot as reconcile_snapshot
+    from .terminal.carrier import MemberCarrierBinding as MemberCarrierBinding
+    from .terminal.carrier import MemberCarrierReports as MemberCarrierReports
     from .capabilities import launch_model_selection_error as launch_model_selection_error
+    from .capabilities import running_interactive_members as running_interactive_members
     from .runtime.interactive_env import safe_gateway_setting as safe_gateway_setting
     from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess as ClaudeAgentSdkProcess
     from mobe.core.edge.adapters.harness.codex.client import CodexAppServerClient as CodexAppServerClient
@@ -12,6 +16,8 @@ if TYPE_CHECKING:
     from mobe.core.edge.adapters.harness.codex.carrier import CodexInteractiveCarrier as CodexInteractiveCarrier
     from mobe.core.runtime.harness.protocol.common import HarnessStartError as HarnessStartError
     from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher as HarnessLauncher
+    from mobe.core.runtime.harness.runtime.ports import ConfirmHarnessMemberObservationCommand as ConfirmHarnessMemberObservationCommand
+    from mobe.core.runtime.harness.runtime.ports import HarnessMemberObservationConfirmed as HarnessMemberObservationConfirmed
     from mobe.core.runtime.harness.runtime.launcher import is_streaming_spec as is_streaming_spec
     from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient as PiRpcClient
     from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess as PiRpcProcess
@@ -24,7 +30,11 @@ if TYPE_CHECKING:
     from mobe.core.runtime.harness.turn_delivery.turn.turn_runtime import TurnRuntime as TurnRuntime
 
 _EXPORTS = {
+    "reconcile_snapshot": ("mobe.core.runtime.harness.terminal.recovery", "reconcile_snapshot"),
+    "MemberCarrierBinding": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierBinding"),
+    "MemberCarrierReports": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierReports"),
     "launch_model_selection_error": ("mobe.core.runtime.harness.capabilities", "launch_model_selection_error"),
+    "running_interactive_members": ("mobe.core.runtime.harness.capabilities", "running_interactive_members"),
     "safe_gateway_setting": ("mobe.core.runtime.harness.runtime.interactive_env", "safe_gateway_setting"),
     'ClaudeAgentSdkProcess': ('mobe.core.edge.adapters.harness.agent_sdk', 'ClaudeAgentSdkProcess'),
     'CodexAppServerClient': ('mobe.core.edge.adapters.harness.codex.client', 'CodexAppServerClient'),
@@ -33,6 +43,8 @@ _EXPORTS = {
     'CodexInteractiveCarrier': ('mobe.core.edge.adapters.harness.codex.carrier', 'CodexInteractiveCarrier'),
     'HarnessStartError': ('mobe.core.runtime.harness.protocol.common', 'HarnessStartError'),
     'HarnessLauncher': ('mobe.core.runtime.harness.runtime.launcher', 'HarnessLauncher'),
+    'ConfirmHarnessMemberObservationCommand': ('mobe.core.runtime.harness.runtime.ports', 'ConfirmHarnessMemberObservationCommand'),
+    'HarnessMemberObservationConfirmed': ('mobe.core.runtime.harness.runtime.ports', 'HarnessMemberObservationConfirmed'),
     'is_streaming_spec': ('mobe.core.runtime.harness.runtime.launcher', 'is_streaming_spec'),
     'PiRpcClient': ('mobe.core.edge.adapters.harness.pi.rpc_client', 'PiRpcClient'),
     'PiRpcProcess': ('mobe.core.edge.adapters.harness.pi.rpc_process', 'PiRpcProcess'),
@@ -46,6 +58,8 @@ _EXPORTS = {
 }
 
 __all__ = [
+    "MemberCarrierBinding",
+    "MemberCarrierReports",
     "ClaudeAgentSdkProcess",
     "BaseTurnProcess",
     "CodexAppServerClient",
@@ -53,7 +67,9 @@ __all__ = [
     "CodexInteractiveAppServer",
     "CodexInteractiveCarrier",
     "ConcurrentTurnProcess",
+    "ConfirmHarnessMemberObservationCommand",
     "HarnessLauncher",
+    "HarnessMemberObservationConfirmed",
     "HarnessStartError",
     "PiRpcClient",
     "PiRpcProcess",
@@ -64,6 +80,8 @@ __all__ = [
     "TurnRuntime",
     "is_streaming_spec",
     "launch_model_selection_error",
+    "reconcile_snapshot",
+    "running_interactive_members",
     "safe_gateway_setting",
 ]
 

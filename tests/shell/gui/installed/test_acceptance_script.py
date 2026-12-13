@@ -26,6 +26,57 @@ def _args(tmp_path: Path, **overrides: object) -> argparse.Namespace:
     return argparse.Namespace(**values)
 
 
+GUI_SOURCE = Path(__file__).resolve().parents[4] / "gui" / "src"
+
+
+def test_landing_page_is_the_signed_in_chat_view_only() -> None:
+    assert acceptance.LANDING_PAGE == 'section.chat-view[data-page="chat"]'
+    assert "start" not in acceptance.LANDING_PAGE
+    assert "first-run" not in acceptance.LANDING_PAGE
+
+
+def test_landing_page_selector_matches_the_chat_view_and_not_the_signed_out_page() -> None:
+    chat_view = (GUI_SOURCE / "features" / "chat" / "impl" / "ChatView.tsx").read_text(encoding="utf-8")
+    signed_out = (GUI_SOURCE / "app" / "LoginRequiredPage.tsx").read_text(encoding="utf-8")
+    assert '<section className="chat-view" data-page="chat"' in chat_view
+    assert "data-page={page}" in signed_out
+    assert "chat-view" not in signed_out
+
+
+class _Handle:
+    def __init__(self, value: str | None) -> None:
+        self.value = value
+
+    def get_attribute(self, name: str) -> str | None:
+        return self.value
+
+
+class _Page:
+    def __init__(self, handle: _Handle | None) -> None:
+        self.handle = handle
+        self.calls: list[tuple[str, dict[str, object]]] = []
+
+    def wait_for_selector(self, selector: str, **kwargs: object) -> _Handle | None:
+        self.calls.append((selector, kwargs))
+        return self.handle
+
+
+def test_visible_landing_page_uses_the_visible_handle() -> None:
+    page = _Page(_Handle("chat"))
+    assert acceptance.visible_landing_page(page, 1.5) == "chat"
+    assert page.calls == [(acceptance.LANDING_PAGE, {"state": "visible", "timeout": 1500})]
+
+
+def test_visible_landing_page_reports_unknown_without_a_handle() -> None:
+    page = _Page(None)
+    assert acceptance.visible_landing_page(page, 2) == "unknown"
+
+
+def test_visible_landing_page_reports_unknown_with_an_empty_attribute() -> None:
+    page = _Page(_Handle(None))
+    assert acceptance.visible_landing_page(page, 2) == "unknown"
+
+
 def test_interpreter_probe_rejects_malformed_probe_without_raising(tmp_path, monkeypatch) -> None:
     valid, detail = _probe(monkeypatch, tmp_path, "not-json")
     assert valid is False

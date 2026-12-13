@@ -101,8 +101,8 @@ def test_launcher_lifecycle_waits_for_no_request_http_capability():
 
 
 def test_request_http_entry_has_no_gui_child_serve():
-    from mobe.core.edge.api import request_http
-    from mobe.core.edge.api.request_http.bootstrap import gui
+    from mobe.gui.request import request_http
+    from mobe.gui.request.request_http.bootstrap import gui
 
     for name in ("_gui_host", "_gui_home"):
         assert not hasattr(request_http, name)

@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.padding import PKCS7
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports import (
     AuthorizedByteStream,
     NativeTargetResolution,
     OperationNode,

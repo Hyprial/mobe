@@ -1,6 +1,6 @@
-"""Batch 1: org.execute / leave / remove / delete declarations.
+"""Batch 1: org.leave / org.remove / org.delete declarations.
 
-These four names are the member-lifecycle half of the remaining org methods.
+These three methods handle member and organization removal.
 Every handler forwards to the real IPC entry; ``org.delete`` is the OC7
 two-step deletion (preview, then confirmation of its ``operationId``) and
 declares the authority, journal and reachable sidecar codes without data.
@@ -23,13 +23,11 @@ _EXPECTED = (
     "org.acl.grant",
     "org.acl.ls",
     "org.acl.revoke",
+    "org.address",
     "org.create",
     "org.delete",
-    "org.execute",
     "org.fetch",
     "org.invite",
-    "org.invites.accept",
-    "org.invites.list",
     "org.join",
     "org.leave",
     "org.list",
@@ -37,6 +35,8 @@ _EXPECTED = (
     "org.publish",
     "org.remove",
     "org.repair",
+    "org.request",
+    "org.request_policy.set",
     "org.resolve",
     "org.use",
     "orgfs.checkout",
@@ -66,7 +66,6 @@ _EXPECTED = (
 )
 
 _RESULTS = {
-    "org.execute": {"org": "group-x", "spaceId": "space-x", "steps": []},
     "org.leave": {"org": "group-x", "spaceId": "space-x"},
     "org.remove": {"org": "group-x", "spaceId": "space-x"},
     "org.delete": {
@@ -86,14 +85,12 @@ _RESULTS = {
 }
 
 _PARAMS = {
-    "org.execute": {"link": "v2.payload"},
     "org.leave": {"org": "group-x"},
     "org.remove": {"org": "group-x", "user": "user:bob"},
     "org.delete": {"org": "group-x"},
 }
 
 _ENTRYPOINTS = {
-    "org.execute": "ipc_org_execute",
     "org.leave": "ipc_org_leave",
     "org.remove": "ipc_org_remove",
     "org.delete": "ipc_org_delete",
@@ -108,7 +105,6 @@ def test_batch_one_registry_and_profiles() -> None:
     assert registry.names == _EXPECTED
     for spec, *_handler in ORG_BINDINGS:
         if spec.name in _ACL_IPC_ONLY | {
-            "org.invites.accept",
             "org.use", "org.resolve",
         }:
             # Owner-gated ACL stays IPC/CLI only; see org/acl/specs.py.
@@ -118,13 +114,34 @@ def test_batch_one_registry_and_profiles() -> None:
             assert spec.http_exposed is True
             assert spec.http_binding is not None
         expected_audience = ("local-operator", "bound-agent") if spec.name in {
-            "org.use", "org.resolve", "org.invites.list", "org.invites.accept",
+            "org.use", "org.resolve",
         } else ("local-operator",)
         assert spec.audience == expected_audience
         if spec.name in _RESULTS:
             assert spec.mutates is True
             assert spec.retry == "never"
             assert spec.confirmation == "none"
+
+
+def test_org_remove_device_receipt_fields_are_optional_and_closed() -> None:
+    specs = {spec.name: spec for spec, *_ in ORG_BINDINGS}
+    remove = Draft202012Validator(specs["org.remove"].result_schema)
+    leave = Draft202012Validator(specs["org.leave"].result_schema)
+    base = _RESULTS["org.remove"]
+    receipt = {
+        **base,
+        "selectedDeviceIds": ["node-b"],
+        "remainingDeviceIds": [],
+        "membershipAction": "preserved",
+    }
+
+    assert remove.is_valid(base)
+    assert remove.is_valid(receipt)
+    assert not remove.is_valid({**receipt, "unexpected": True})
+    assert not remove.is_valid({**receipt, "selectedDeviceIds": []})
+    assert not remove.is_valid({**receipt, "remainingDeviceIds": [""]})
+    assert not remove.is_valid({**receipt, "membershipAction": "removed"})
+    assert not leave.is_valid(receipt)
 
 
 def test_delete_declares_the_lifecycle_and_sidecar_codes() -> None:
@@ -216,7 +233,7 @@ def test_revision_refresh_and_audit_accept_the_real_journal_shape() -> None:
     assert error is None, error.message if error is not None else ""
 
 
-def test_execute_keeps_no_holder_and_not_a_member_data(
+def test_join_keeps_no_holder_and_not_a_member_data(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from mobe.core.domain.cells.kinds.org.network import ipc as org_ipc
@@ -229,15 +246,16 @@ def test_execute_keeps_no_holder_and_not_a_member_data(
             app: Any,
             params: dict[str, Any],
             *,
+            declared_errors,
             code: str = code,
             data: dict[str, Any] = data,
         ) -> dict[str, Any]:
             raise DaemonRequestError(code, "real producer", data)
 
-        monkeypatch.setattr(org_ipc, "ipc_org_execute", failing)
+        monkeypatch.setattr(org_ipc, "ipc_org_join", failing)
         with pytest.raises(DaemonRequestError) as raised:
             MethodRegistry.from_bindings(ORG_BINDINGS).invoke(
-                object(), "org.execute", {"link": "v2.payload"}
+                object(), "org.join", {"link": "v2.payload"}
             )
         assert raised.value.code == code
         assert raised.value.data == data
@@ -249,7 +267,7 @@ def test_removal_keeps_casdoor_and_supervisor_error_codes(
     from mobe.core.domain.cells.kinds.org.network import ipc as org_ipc
 
     for method in ("org.leave", "org.remove"):
-        for code in ("CASDOOR_GROUP_WRITE_FAILED", "AUTHORITY_UNREACHABLE"):
+        for code in ("AUTHORITY_UNREACHABLE",):
             def failing(
                 app: Any,
                 params: dict[str, Any],

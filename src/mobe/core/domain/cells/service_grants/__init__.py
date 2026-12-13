@@ -3,6 +3,7 @@
 from .ipc import handle_service_grants
 from .models import (
     ALL_MEMBERS,
+    ExposureRef,
     GRANT_ID_PATTERN,
     GRANT_PROTOCOLS,
     GrantRecipient,
@@ -15,6 +16,7 @@ from .models import (
     normalize_bare_owner,
     parse_device_target,
     require_bare_owner,
+    unrevoked_code,
     validate_grant_id,
 )
 from .queries import (
@@ -29,6 +31,7 @@ from .service import ServiceGrantService
 
 __all__ = [
     "ALL_MEMBERS",
+    "ExposureRef",
     "GRANT_ID_PATTERN",
     "GRANT_PROTOCOLS",
     "GrantRecipient",
@@ -49,5 +52,6 @@ __all__ = [
     "parse_device_target",
     "recipient_matches",
     "require_bare_owner",
+    "unrevoked_code",
     "validate_grant_id",
 ]

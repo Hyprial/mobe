@@ -14,23 +14,21 @@ from mobe.core.runtime.harness.model_provider import (
     codex_provider_configuration,
 )
 from mobe.cli.commands.common import support as _cli_support
-from mobe.cli.commands.common.services import get_services as _cli_get_services
 from mobe.cli.runtime import entry as cli
 
 
-@pytest.mark.parametrize("provider", [None, "openai", "deepseek", "mobe"])
+@pytest.mark.parametrize("provider", [None, "openai", "deepseek"])
 @pytest.mark.parametrize("effort", ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"])
 @pytest.mark.parametrize("legacy", [False, True])
 def test_codex_explicit_effort(provider, effort, legacy):
     spec = HarnessLaunchSpec(
         "codex", "worker", True,
         model_provider=provider,
-        model="openai/gpt-test" if provider == "mobe" else None,
         args=("-c", f'model_reasoning_effort="{effort}"'),
     )
     restored = HarnessLaunchSpec.from_json(spec.to_json(), "launch")
     args, _ = codex_provider_configuration(
-        restored, {"DEEPSEEK_API_KEY": "fake", "MOBE_API_KEY": "fake"},
+        restored, {"DEEPSEEK_API_KEY": "fake"},
         allow_legacy_home_fallback=legacy,
     )
     assert [a for a in args if a.startswith("model_reasoning_effort=")] == [
@@ -38,18 +36,17 @@ def test_codex_explicit_effort(provider, effort, legacy):
     ]
 
 
-@pytest.mark.parametrize("provider", [None, "anthropic", "deepseek", "mobe"])
+@pytest.mark.parametrize("provider", [None, "anthropic", "deepseek"])
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
 @pytest.mark.parametrize("legacy", [False, True])
 def test_claude_explicit_effort(provider, effort, legacy):
     spec = HarnessLaunchSpec(
         "claude", "worker", True,
         model_provider=provider,
-        model="anthropic/claude-test" if provider == "mobe" else None,
         args=("--effort", effort),
     )
     env = claude_provider_environment(
-        spec, {"DEEPSEEK_API_KEY": "fake", "MOBE_API_KEY": "fake"},
+        spec, {"DEEPSEEK_API_KEY": "fake"},
         allow_legacy_home_fallback=legacy,
     )
     assert env["CLAUDE_CODE_EFFORT_LEVEL"] == effort
@@ -87,12 +84,10 @@ def test_start_rejects_invalid_effort_before_daemon(monkeypatch, harness, effort
 
 
 def test_legacy_provider_defaults_unchanged():
-    for provider in ("deepseek", "mobe"):
-        spec = HarnessLaunchSpec("codex", "worker", True, model_provider=provider,
-                                 model="vendor/model" if provider == "mobe" else None)
-        env = {"DEEPSEEK_API_KEY": "fake", "MOBE_API_KEY": "fake"}
-        assert 'model_reasoning_effort="high"' in codex_provider_configuration(spec, env)[0]
-        assert claude_provider_environment(replace(spec, harness="claude"), env)["CLAUDE_CODE_EFFORT_LEVEL"] == "max"
+    spec = HarnessLaunchSpec("codex", "worker", True, model_provider="deepseek")
+    env = {"DEEPSEEK_API_KEY": "fake"}
+    assert 'model_reasoning_effort="high"' in codex_provider_configuration(spec, env)[0]
+    assert claude_provider_environment(replace(spec, harness="claude"), env)["CLAUDE_CODE_EFFORT_LEVEL"] == "max"
     assert codex_provider_configuration(HarnessLaunchSpec("codex", "w", True), {}) == ((), {})
     assert claude_provider_environment(HarnessLaunchSpec("claude", "w", True), {}) == {}
 
@@ -178,18 +173,16 @@ def test_official_and_native_effort_conflict_is_refused(monkeypatch, harness, ta
     assert calls == []
 
 
-@pytest.mark.parametrize("harness,expected", [
-    ("codex", ("-c", 'model_reasoning_effort="low"')),
-    ("claude", ("--effort", "low")),
-])
-def test_official_effort_reaches_interactive_launcher(monkeypatch, tmp_path, harness, expected):
-    captured = []
-    monkeypatch.setattr(_cli_get_services(), f"_start_interactive_{harness}", lambda **kw:
-                        captured.append(kw) or {"ok": True})
+@pytest.mark.parametrize("harness", ["codex", "claude"])
+def test_official_effort_reaches_interactive_launcher(monkeypatch, tmp_path, harness):
+    calls = []
+    monkeypatch.setattr(_cli_support, "_daemon_request", lambda method, params, **kwargs:
+                        calls.append((method, params)) or {"ok": True})
     result = CliRunner().invoke(cli.app, ["agent", "start", harness, "--name", "effort",
                                         "--cwd", str(tmp_path), "--effort", "low", "--json"])
     assert result.exit_code == 0, result.output
-    assert captured[0]["runtime_args"] == expected
+    assert calls == [("agent.start", {"name": "effort", "harness": harness, "mode": "interactive",
+                                     "cwd": str(tmp_path), "effort": "low"})]
 
 
 def test_interactive_resume_effort_reaches_server(tmp_path):

@@ -1,3 +1,13 @@
+"""Lifecycle saga compensation: reverse order, provenance, closed ports.
+
+Decisions:
+- S9-A deleted the saga's session-registration step.  The step-plan tests use
+  a sessionless spec, whose plan (agent.create, route.persona.ensure,
+  agent.bind, harness.ensure, route.managed.ensure) is the same on the tree
+  that still had the step, and the session compare-and-delete case went with
+  the step.
+"""
+
 from __future__ import annotations
 
 import sqlite3
@@ -22,7 +32,7 @@ from ..support import (
 )
 
 
-@pytest.mark.parametrize("failure_index", range(6))
+@pytest.mark.parametrize("failure_index", range(5))
 def test_failure_at_each_create_step_compensates_completed_effects_in_reverse(
     tmp_path: Path, failure_index: int
 ) -> None:
@@ -49,7 +59,6 @@ def test_failure_at_each_create_step_compensates_completed_effects_in_reverse(
         "DropRouteCommand",
         "ReleaseAgentCommand",
         "RemoveHarnessCommand",
-        "UnregisterSessionCommand",
         "DropRouteCommand",
     ]
     assert [type(item).__name__ for item in ports.calls[failure_index + 1 :]] == list(
@@ -68,13 +77,11 @@ def test_deactivate_preserves_agent_identity_and_persona_route(tmp_path: Path) -
     assert result.state is LifecycleState.COMPLETED
     assert result.completed_effects == (
         "managed.ensure.drop",
-        "register.unregister",
         "ensure.remove",
         "bind.release",
     )
     assert [type(item).__name__ for item in ports.calls] == [
         "DropRouteCommand",
-        "UnregisterSessionCommand",
         "RemoveHarnessCommand",
         "ReleaseAgentCommand",
     ]
@@ -148,7 +155,6 @@ def test_external_incumbent_created_at_mutation_boundary_is_never_compensated(
             (0, 1, "agent:worker", "DestroyAgentCommand"),
             (2, 3, "binding:agent:owner:node:worker", "ReleaseAgentCommand"),
             (3, 4, "harness:codex:worker", "RemoveHarnessCommand"),
-            (4, 5, "session:agent:owner:node:worker", "UnregisterSessionCommand"),
         ),
 )
 def test_compensation_compare_and_delete_preserves_external_replacement(

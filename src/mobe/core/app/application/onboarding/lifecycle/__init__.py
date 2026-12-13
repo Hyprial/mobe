@@ -10,6 +10,7 @@ from .logout import LogoutArtifactPort
 from .logout import _IdentityLogoutArtifacts as _IdentityLogoutArtifacts
 from .logout import _logout_operation as _logout_operation
 from .logout import _logout_result as _logout_result
+from .logout import logout_issuer_revocation
 from .recovery import ServingRecovery
 from .relogin import (
     SERVING_PERMIT_SECONDS,
@@ -25,4 +26,5 @@ __all__ = [
     "SERVING_PERMIT_SECONDS",
     "ServingRecovery",
     "ServingRelogin",
+    "logout_issuer_revocation",
 ]

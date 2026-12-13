@@ -155,7 +155,7 @@ class CarrierRecoveryMixin:
                 stage="fetched-replay",
                 error=str(error) or type(error).__name__,
             )
-            return delivery
+            return None
 
     def _fetched_is_settled(
         self, state: CarrierDeliverySnapshot, *, source: str | None = None

@@ -86,6 +86,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import (
 )
 
 _Logger = Callable[..., None]
+_ADMISSION_FILE = "admission.json"
 SCAN_CACHE_ENTRIES = 256
 SCAN_CACHE_BYTES = 32 * 1024 * 1024
 _WRITE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
@@ -169,6 +170,17 @@ class FileStateStore:
         check_space_json(path, store.space_id)
         store._recover()
         return store
+
+    def load_admission(self) -> bytes | None:
+        self._check_usable()
+        try:
+            return (self._dir / _ADMISSION_FILE).read_bytes()
+        except FileNotFoundError:
+            return None
+
+    def replace_admission(self, value: bytes) -> None:
+        self._check_usable()
+        self._replace(self._dir / _ADMISSION_FILE, value, "admission")
 
     def load(self, doc_id: str) -> bytes | None:
         self._check_usable()

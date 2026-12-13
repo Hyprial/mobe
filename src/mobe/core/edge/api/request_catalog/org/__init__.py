@@ -45,8 +45,8 @@ Decision record (org lifecycle batch 2, 2026-11-02)
 - Result shapes were read back from a real isolated daemon over AF_UNIX, not
   from a fixture: create returns the two spaces (``space``/``aclSpace`` with
   ``spaceId``/``name``/``owner``/``createdAt``), the idempotency flags
-  ``existed``/``aclExisted``, ``casdoorGroup`` and both publish flags;
-  invite returns the three link forms plus ``member``/``aclMember`` modes;
+  ``existed``/``aclExisted`` and both publish flags;
+  invite returns the join link, command, token form and expiry;
   join returns the executed bootstrap steps (``kind``/``ok``/``detail``).
 - Errors were audited along the handler call graph.  A missing org on
   ``org.invite`` is NOT ``unknown-space``: the ACL policy fails closed first
@@ -64,16 +64,14 @@ Decision record (org lifecycle batch 2, 2026-11-02)
   ``projection-behind``, ``too-large``, ``resource-exhausted``) are not
   declared; if one is ever raised the registry's documented fallback is
   ``DAEMON_ERROR`` rather than a mis-mapped code.
-- Tailnet/Casdoor failures keep their own uppercase codes with no data:
+- Tailnet failures keep their own uppercase codes with no data:
   create exposes ``DEVICE_RECORD_MISSING``, ``AUTHORITY_UNREACHABLE``,
   ``MEMBERSHIP_NOT_INITIALIZED``, ``MEMBERSHIP_STORE_INVALID``,
-  ``MEMBERSHIP_SIDECAR_TIMEOUT``, ``BAD_REQUEST``,
-  ``CASDOOR_GROUP_UNAVAILABLE`` and ``CASDOOR_ORG_QUOTA_EXCEEDED``; create
+  ``MEMBERSHIP_SIDECAR_TIMEOUT`` and ``BAD_REQUEST``; create
   also exposes the real lowercase ``invalid-argument`` raised when
   ``directory/org.json`` cannot be resumed, with an empty-object data schema
   (OrgFsError consumes its internal message key before the IPC boundary);
   invite exposes ``DEVICE_RECORD_MISSING``, ``DEVICE_ADDRESS_UNAVAILABLE``,
-  ``CASDOOR_USER_NOT_FOUND``, ``CASDOOR_GROUP_WRITE_FAILED``,
   ``AUTHORITY_REQUIRED``, ``MEMBERSHIP_NOT_INITIALIZED``,
   ``MEMBERSHIP_STORE_INVALID`` and ``MEMBERSHIP_SIDECAR_TIMEOUT``; join
   exposes the invite decode/redemption codes ``INVITE_MALFORMED``,
@@ -105,6 +103,18 @@ Decision record (org authority listing, 2026-11-06)
   forwarding sidecar or its authority metadata was unavailable. The field is a
   presentation input for guarding destructive actions, never an authorization
   grant. A sidecar read failure degrades this one field and keeps the org row.
+
+Decision record (retire hosted invite short link, 2026-12-09)
+- The hosted invite short-link service is offline; ``org.invite`` returns the
+  ``ipc_org_invite`` long-link fields only and no longer declares ``short`` or
+  ``shortLinkReason``.
+
+Decision record (declared call deadline, 2026-12-10)
+- ``org.join`` and ``org.request`` declare ``call_timeout_seconds=60``. An
+  approved mailbox request joins synchronously. Both methods wait on the org
+  cell actor (30 s call budget, about 45 s worst case end to end), which the
+  15 s request_http default cut off. request_http, the GUI host relay and the
+  generated browser client all derive their deadline from this declaration.
 """
 
 from __future__ import annotations
@@ -132,11 +142,14 @@ from .network_specs import (
     ORG_REPAIR_SPEC,
 )
 from .orgfs import BATCH3_ORGFS_BINDINGS, BATCH4_ORGFS_BINDINGS
+from .membership.request_specs import (
+    ORG_ADDRESS_SPEC, ORG_REQUEST_ERRORS, ORG_REQUEST_PARAMS, ORG_REQUEST_POLICY_SPEC,
+    org_address, org_request, org_request_policy_set,
+)
 from .view_specs import BATCH5_VIEW_BINDINGS
 from .removal_specs import (
     BATCH1_ORG_BINDINGS,
     ORG_DELETE_SPEC,
-    ORG_EXECUTE_SPEC,
     ORG_LEAVE_SPEC,
     ORG_REMOVE_SPEC,
 )
@@ -144,6 +157,7 @@ from .wire import (
     AMBIGUOUS_SPACE_DATA as _AMBIGUOUS_SPACE_DATA,
     CREATE_ERRORS as _ORG_CREATE_ERRORS,
     EMPTY_PARAMS as _EMPTY_PARAMS,
+    ORG_ACTOR_TIMEOUT_ERROR,
     UNAVAILABLE_DATA as _UNAVAILABLE_DATA,
     UNKNOWN_SPACE_DATA as _UNKNOWN_SPACE_DATA,
 )
@@ -272,9 +286,8 @@ _INVITE_PARAMS = {
     "type": "object",
     "properties": {
         "org": {"type": "string", "minLength": 1},
-        "user": {"type": "string", "minLength": 1},
     },
-    "required": ["org", "user"],
+    "required": ["org"],
     "additionalProperties": False,
 }
 
@@ -295,7 +308,6 @@ _ORG_CREATE_RESULT = {
         "aclSpace": _SPACE_JSON,
         "existed": {"type": "boolean"},
         "aclExisted": {"type": "boolean"},
-        "casdoorGroup": {"type": "string", "enum": ["not-configured", "verified"]},
         "tailnetInitialized": {"type": "boolean"},
         "published": {"type": ["boolean", "null"]},
         "devicePublished": {"type": ["boolean", "null"]},
@@ -311,22 +323,10 @@ _ORG_CREATE_RESULT = {
         "aclSpace",
         "existed",
         "aclExisted",
-        "casdoorGroup",
         "tailnetInitialized",
         "published",
         "devicePublished",
     ],
-    "additionalProperties": False,
-}
-
-_ORG_INVITE_MEMBER = {
-    "type": "object",
-    "properties": {
-        "spaceId": {"type": "string", "minLength": 1},
-        "user": {"type": "string", "minLength": 1},
-        "mode": {"type": "string", "enum": ["ro", "rw"]},
-    },
-    "required": ["spaceId", "user", "mode"],
     "additionalProperties": False,
 }
 
@@ -336,27 +336,21 @@ _ORG_INVITE_RESULT = {
         "org": {"type": "string", "minLength": 1},
         "spaceId": {"type": "string", "minLength": 1},
         "aclSpaceId": {"type": "string", "minLength": 1},
-        "user": {"type": "string", "minLength": 1},
         "link": {"type": "string", "minLength": 1},
         "deepLink": {"type": "string", "minLength": 1},
         "command": {"type": "string", "minLength": 1},
         "invite": {"type": "string", "minLength": 1},
         "expiresAt": {"type": "string", "minLength": 1},
-        "member": _ORG_INVITE_MEMBER,
-        "aclMember": _ORG_INVITE_MEMBER,
     },
     "required": [
         "org",
         "spaceId",
         "aclSpaceId",
-        "user",
         "link",
         "deepLink",
         "command",
         "invite",
         "expiresAt",
-        "member",
-        "aclMember",
     ],
     "additionalProperties": False,
 }
@@ -439,6 +433,23 @@ _TRANSPORT_CAUSE = {
     ]
 }
 
+_RECONCILE_TIMEOUT_DATA = {
+    "type": "object",
+    "properties": {
+        "reason": {"type": "string"},
+        "timeoutSeconds": {"type": "number", "minimum": 0},
+    },
+    "required": ["reason", "timeoutSeconds"],
+    "additionalProperties": False,
+}
+
+_RECONCILE_FAILED_DATA = {
+    "type": "object",
+    "properties": {"reason": {"type": "string"}},
+    "required": ["reason"],
+    "additionalProperties": False,
+}
+
 _MEMBERSHIP_TIMEOUT_DATA = {
     "type": "object",
     "properties": {
@@ -503,7 +514,10 @@ _ORG_LIST_ERRORS = (
     MethodError(
         "unavailable",
         _UNAVAILABLE_DATA,
-        description="orgfs is closing or a space authority is not available",
+        description=(
+            "the directory membership table could not be read, orgfs is closing, "
+            "or a space authority is not available"
+        ),
     ),
 )
 
@@ -623,14 +637,6 @@ _ORG_INVITE_ERRORS = (
         description="the sidecar has not written this device's Tailcat address",
     ),
     MethodError(
-        "CASDOOR_USER_NOT_FOUND",
-        description="Casdoor has no user with the invited login identity",
-    ),
-    MethodError(
-        "CASDOOR_GROUP_WRITE_FAILED",
-        description="adding the invited user to the Casdoor group failed",
-    ),
-    MethodError(
         "AUTHORITY_REQUIRED",
         description="only the tailnet authority may mint an invite",
     ),
@@ -681,7 +687,11 @@ _ORG_JOIN_ERRORS = (
     MethodError("INVITE_EXPIRED", description="the link or its tailnet invite expired"),
     MethodError(
         "INVITE_INVALID",
-        description="the invitation is invalid for the signed-in user",
+        description="the invitation is invalid or was issued with a recipient on v2",
+    ),
+    MethodError(
+        "MEMBER_CONFLICT",
+        description="the claimed user already belongs to the organization",
     ),
     MethodError(
         "INVITE_CONSUMED",
@@ -715,6 +725,23 @@ _ORG_JOIN_ERRORS = (
     MethodError(
         "FORWARDING_UNAVAILABLE",
         description="forwarding is not configured, so bootstrap peers cannot be mapped",
+    ),
+    MethodError(
+        ipc_errors.FORWARDING_RECONCILE_TIMEOUT,
+        _RECONCILE_TIMEOUT_DATA,
+        description=(
+            "a bootstrap step's redial waited longer than its bound for the "
+            "forwarding reconcile; the wire data names the reconcile reason and "
+            "the bound in seconds"
+        ),
+    ),
+    MethodError(
+        ipc_errors.FORWARDING_RECONCILE_FAILED,
+        _RECONCILE_FAILED_DATA,
+        description=(
+            "the forwarding reconcile a bootstrap step's redial waited on failed "
+            "without a typed code; the wire data names the reconcile reason"
+        ),
     ),
     MethodError(
         "no-holder-online",
@@ -767,7 +794,7 @@ ORG_INVITE_SPEC = MethodSpec(
     owner="daemon.org",
     params_schema=_INVITE_PARAMS,
     result_schema=_ORG_INVITE_RESULT,
-    errors=_ORG_INVITE_ERRORS,
+    errors=_ORG_INVITE_ERRORS + (ORG_ACTOR_TIMEOUT_ERROR,),
     mode="unary",
     mutates=True,
     retry="never",
@@ -783,7 +810,7 @@ ORG_JOIN_SPEC = MethodSpec(
     owner="daemon.org",
     params_schema=_JOIN_PARAMS,
     result_schema=_ORG_JOIN_RESULT,
-    errors=_ORG_JOIN_ERRORS,
+    errors=_ORG_JOIN_ERRORS + (ORG_ACTOR_TIMEOUT_ERROR,),
     mode="unary",
     mutates=True,
     retry="never",
@@ -792,6 +819,19 @@ ORG_JOIN_SPEC = MethodSpec(
     http_binding=HttpBinding(IdentityBinding("none")),
     confirmation="none",
     idempotency=IdempotencySpec(mode="never", scope="org-join"),
+    call_timeout_seconds=60,
+)
+
+
+ORG_REQUEST_SPEC = MethodSpec(
+    name="org.request", owner="daemon.org", params_schema=ORG_REQUEST_PARAMS,
+    result_schema=_ORG_JOIN_RESULT,
+    errors=tuple(error for error in _ORG_JOIN_ERRORS if not error.code.startswith("INVITE_"))
+    + ORG_REQUEST_ERRORS + (ORG_ACTOR_TIMEOUT_ERROR,),
+    mode="unary", mutates=True, retry="never", audience=("local-operator",),
+    http_exposed=True, http_binding=HttpBinding(IdentityBinding("none")), confirmation="none",
+    idempotency=IdempotencySpec(mode="never", scope="org-request-device"),
+    call_timeout_seconds=60,
 )
 
 
@@ -825,7 +865,7 @@ def org_join(
 ) -> JsonObject:
     from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_join
 
-    return ipc_org_join(app, dict(params))
+    return ipc_org_join(app, dict(params), declared_errors=ORG_JOIN_SPEC.errors)
 
 
 
@@ -864,6 +904,9 @@ def org_fetch(
 
 
 ORG_BINDINGS = (
+    (ORG_ADDRESS_SPEC, org_address),
+    (ORG_REQUEST_SPEC, org_request),
+    (ORG_REQUEST_POLICY_SPEC, org_request_policy_set),
     (ORG_CREATE_SPEC, org_create),
     (ORG_FETCH_SPEC, org_fetch),
     (ORG_INVITE_SPEC, org_invite),
@@ -875,7 +918,6 @@ __all__ = [
     "ORG_BINDINGS",
     "ORG_CREATE_SPEC",
     "ORG_DELETE_SPEC",
-    "ORG_EXECUTE_SPEC",
     "ORG_FETCH_SPEC",
     "ORG_INVITE_SPEC",
     "ORG_JOIN_SPEC",

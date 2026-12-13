@@ -342,31 +342,6 @@ def main() -> int:
                     raise AssertionError(f"IPC failed: {response['error']}")
                 return response.get("result")
 
-            fence_ref: str | None = None
-
-            def sink_client():
-                """The agent's own fenced voice: a registered interactive
-                session binding (what a real agent channel does) + worker env."""
-                nonlocal fence_ref
-                if fence_ref is None:
-                    fence_ref = f"pac020-{uuid.uuid4().hex[:12]}"
-                    result = ipc_request(
-                        "session.register",
-                        {
-                            "actor": sink,
-                            "sessionRef": fence_ref,
-                            "source": "claude-channel",
-                            "cwd": str(daemon.root),
-                            "command": ["mobe-e2e-fence-sim", "--actor", sink],
-                        },
-                    )
-                    assert isinstance(result, dict), result
-                return Client(str(executable), {
-                    **daemon.env,
-                    "MOBE_WORKER_ACTOR": sink,
-                    "MOBE_WORKER_SESSION_REF": fence_ref,
-                })
-
             graph, version = fixture_graph(database, name="public-e2e", owner=human)
             empty = client.snapshot(graph)
             assert empty["structure"]["nodes"] == [] and empty["assignments"] == []

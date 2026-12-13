@@ -1,3 +1,12 @@
+# Decision record (file header; no inline comments by repository rule):
+# - Kernel does not import core (design 6.1): `import mobe.kernel` loads no
+#   `mobe.core` module. The writer takes `ActorSpec` and `AdmissionResult` from
+#   the kernel face when it is constructed, not at module level, so the engine
+#   module loads only when a writer is built on an actor host.
+# - The log-writer `ActorSpec` is built here with `lambda: self._handle_append`,
+#   so the actor turn wait scan resolves its handler and the actor inventory
+#   counts the site. A spec built at a core/app caller with the handler factory
+#   as a parameter is an unresolved entry (2026-12-08).
 """Bounded log I/O owner; producer threads only admit immutable bytes."""
 
 from __future__ import annotations
@@ -7,8 +16,10 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from mobe.core.engine.contracts import ActorSpec, AdmissionResult
+if TYPE_CHECKING:
+    from mobe.kernel import AdmissionResult
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +48,9 @@ class LogWriter:
     def __init__(self, append: Callable[[bytes], None], *, capacity: int = 4096, actor_host=None):
         if actor_host is None:
             raise ValueError("log writer requires an actor host")
+        from mobe.kernel import ActorSpec, AdmissionResult
+
+        self._admission = AdmissionResult
         self._append = append
         self._pid = os.getpid()
         self._guard = threading.Condition()
@@ -55,15 +69,15 @@ class LogWriter:
 
     def submit(self, payload: bytes) -> AdmissionResult:
         if os.getpid() != self._pid:
-            return AdmissionResult.CLOSED
+            return self._admission.CLOSED
         with self._guard:
             sequence = self._accepted + 1
             result = (
-                AdmissionResult.CLOSED
+                self._admission.CLOSED
                 if self._closed
                 else self._cell.tell(AppendLog(sequence, payload))
             )
-            if result is AdmissionResult.ACCEPTED:
+            if result is self._admission.ACCEPTED:
                 self._accepted = sequence
             else:
                 self._rejected += 1

@@ -8,6 +8,8 @@ from typing import Any
 from mobe.identity import InvalidAgentNameError
 from mobe.kernel import HttpBinding, IdentityBinding, MethodError, MethodSpec, ipc_errors
 
+from .recovery import AFTER, ROW
+
 _STRING = {"type": "string", "minLength": 1}
 _VALUE = {"type": ["string", "number", "boolean", "null", "array", "object"]}
 _PARAMS = {
@@ -16,6 +18,7 @@ _PARAMS = {
         "actor": _STRING, "from": {"type": ["string", "null"]},
         "sessionRef": {**_VALUE, "x-mobe-http-forbidden": True}, "onBehalfOf": {**_VALUE, "x-mobe-http-forbidden": True},
         "view": {"enum": ["inbox", "outbox"]},
+        "deliveryAfter": {**AFTER, "x-mobe-http-forbidden": True},
     },
     "required": ["view"],
     # The legacy query ignores unrelated fields. Keep that IPC boundary while
@@ -44,6 +47,8 @@ _RESULT = {
         "ok": {"const": True}, "actor": _STRING,
         "view": {"enum": ["inbox", "outbox"]},
         "entries": {"type": "array", "items": _ENTRY},
+        "memberDeliveries": {"type": "array", "items": ROW, "maxItems": 50},
+        "nextDeliveryAfter": AFTER,
     },
     "required": ["ok", "actor", "view", "entries"],
     "additionalProperties": False,
@@ -71,7 +76,7 @@ MESSAGE_QUERY_SPEC = MethodSpec(
 
 
 def message_query(app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> Any:
-    return app._ipc_message_query(dict(params))
+    return app._ipc_message_query(dict(params), _trusted_message_origin=trusted_message_origin)
 
 
 MESSAGE_QUERY_BINDING = (MESSAGE_QUERY_SPEC, message_query)

@@ -1,5 +1,6 @@
 """Dispatch role/metadata admission survives replacement of legacy workflow."""
 
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -15,57 +16,66 @@ from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
 from mobe.core.domain.pac.contracts.workflow import WorkflowSchemaError, load_workflow_text
 from mobe.core.domain.pac.routine.contracts.schema import load_routine_text
 from mobe.core.domain.pac.routine.templates import render_template
-from tests.daemon.dispatch.without.test_dispatch_without_pac import DRIVER_URI, PI_URI, _register_driver, _send
+from mobe.core.app.composition import AgentIdentityProjectionView, CorrelatedDomainEvents, HarnessPortClient
+from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
+from tests.daemon.dispatch.without.test_dispatch_without_pac import DRIVER_URI, PI_NAME, PI_URI, _register_driver, _send
+from tests.daemon.harnesses.actors.authority.support import _Launcher
+from tests.daemon.lifecycle.restart.test_lifecycle_restart_compensation import _LocalDelivery, _Transport
 from tests.daemon.dispatch.without.test_dispatch_without_pac import harness as harness
 from tests.support.pac import TIER_LAUNCHES, load_authored_workflow
 
 
-def interactive_entity(app):
-    """Register the pi TUI session and return the agent's official address.
+@pytest.fixture
+def interactive_address(harness, monkeypatch, tmp_path):
+    """Start the interactive Pi member through the daemon and expose its official address."""
 
-    Registration creates the agent, so its name URI ``PI_URI`` is retired
-    (ruling U1): sends, graph owners and routine actors address its id URI.
-    """
-
-    app.handle(
-        "session.register",
-        {
-            "actor": PI_URI,
-            "sessionRef": "capmx-tui",
-            "cwd": "/work",
-            "command": ["pi", "--provider", "kimi-coding", "--model", "k3"],
-            "source": "pi-attach",
-            "runtime": "pi_interactive",
-        },
+    app, *_ = harness
+    binary = tmp_path / ("pi.exe" if os.name == "nt" else "pi")
+    binary.touch(mode=0o700)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    events = CorrelatedDomainEvents()
+    launcher = _Launcher()
+    runtime = HarnessRuntimeActor(
+        launcher, event_sink=events, desired_state=app.desired_state,
+        agent_identity=AgentIdentityProjectionView(app._agent_session_domains),
     )
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    app._harnesses = HarnessPortClient(runtime, events)
+    app._start_lifecycle_manager(
+        transport=_Transport(), inbox=app._inbox,
+        local_delivery=_LocalDelivery(), harnesses=app._harnesses,
+    )
+    started = app.handle("agent.start", {
+        "name": PI_NAME, "harness": "pi", "mode": "interactive", "cwd": str(workspace),
+        "provider": "kimi-coding", "model": "k3",
+    })
+    assert started["running"] and len(launcher.processes) == 1
     agent = app.agents.require(PI_URI)
     assert agent.capabilities["interactive"] is True
     assert agent.uri != PI_URI
     return agent.uri
 
 
-def test_execute_interactive_rejected_before_inbox(harness):
+def test_execute_interactive_rejected_before_inbox(harness, interactive_address):
     app, *_ = harness
     _register_driver(app)
-    address = interactive_entity(app)
     with pytest.raises(ipc_errors.DaemonRequestError) as error:
-        _send(app, role="execute", to=[address])
+        _send(app, role="execute", to=[interactive_address])
     assert error.value.code == ipc_errors.DISPATCH_ROLE_MISMATCH
     assert app._inbox.pending_all() == ()
 
 
 @pytest.mark.parametrize("role", ["review", "plan", "dispatch", None])
-def test_non_execution_and_conversation_allowed(harness, role):
+def test_non_execution_and_conversation_allowed(harness, interactive_address, role):
     app, *_ = harness
     _register_driver(app)
-    address = interactive_entity(app)
-    assert _send(app, to=[address], **({"role": role} if role else {}))["ok"] is True
+    assert _send(app, to=[interactive_address], **({"role": role} if role else {}))["ok"] is True
 
 
-def test_graph_admission_cannot_bypass_interactive_gate(harness, tmp_path):
+def test_graph_admission_cannot_bypass_interactive_gate(harness, interactive_address, tmp_path):
     app, *_ = harness
     _register_driver(app)
-    address = interactive_entity(app)
     service = GraphWorkflowService(
         state_dir=tmp_path / "pac",
         owner=app.owner,
@@ -80,7 +90,7 @@ def test_graph_admission_cannot_bypass_interactive_gate(harness, tmp_path):
             {
                 "version": 2,
                 "name": "dispatch",
-                "nodes": [{"id": "work", "owner": address, "task": "implement"}],
+                "nodes": [{"id": "work", "owner": interactive_address, "task": "implement"}],
             }
         )
         with pytest.raises(ipc_errors.DaemonRequestError) as error:
@@ -101,10 +111,9 @@ def test_graph_admission_cannot_bypass_interactive_gate(harness, tmp_path):
 
 @pytest.mark.parametrize("borrowed", [True, False])
 def test_routine_add_rejects_execute_targeting_known_interactive(
-    harness, borrowed
+    harness, interactive_address, borrowed
 ):
     app, *_ = harness
-    address = interactive_entity(app)
     routine_service = app._routine_service
     app._routine_service = object()
     if borrowed:
@@ -115,7 +124,7 @@ def test_routine_add_rejects_execute_targeting_known_interactive(
                 "name": "interactive-routine",
                 "schedule": {"interval": "15m"},
                 "task": "do work",
-                "actor": address,
+                "actor": interactive_address,
                 "role": "execute",
                 "on_task_timeout": {
                     "action": "escalate",
@@ -125,7 +134,7 @@ def test_routine_add_rejects_execute_targeting_known_interactive(
         )
     else:
         document = yaml.safe_load(
-            render_template("selfdrive", owner=address, escalate_to="user:allen", tier_launches=TIER_LAUNCHES)
+            render_template("selfdrive", owner=interactive_address, escalate_to="user:allen", tier_launches=TIER_LAUNCHES)
         )
         document["role"] = "execute"
         raw = yaml.safe_dump(document)

@@ -53,7 +53,21 @@ pump 首次 flush 到达时行已不在,superseded 丢弃+记日志永不执行,
 所以红。修法:第二阶段断言后 ``second.stop()``(同 ``first.stop()`` 形),
 turn-9 唯一消费者回到 third relay;accept_drop 恰好一次确认与 superseded
 丢弃+留错误断言逐字保留。判定:注入"second 先消费完 turn-9 再启动 third"
-修复前末条必红(同 CI 断言),修复后机制消失。"""
+修复前末条必红(同 CI 断言),修复后机制消失。
+
+Decisions (S9): the carrier runs in member mode only. Its private reports
+(``agent.member.*``) go to the same scripted ``Daemon`` so one frame list keeps
+the order of reports, hints and acks. A carrier keeps a cached row across a
+restart only when the bound submission ledger holds it, so each test shares one
+``SubmissionPort`` and ``seed`` writes the ledger row too. Member mode has no
+inbox doorbell and retries every failed turn report, so the X9 hold-cadence
+assertions, the throttle mutation control and the X7 superseded-drop phase were
+removed with the legacy branch; the 2026-10-17 and 2026-11-02 records above now
+describe assertions that no longer exist. The X9 failed-list dedupe stays.
+A legacy store row has no ledger row, so recovery drops it instead of keeping it
+FETCHED; the X6 body guarantee is unchanged. A failed turn is retried only after
+the ledger marks it ``retry_authorized``, which the X5 ordering test now does.
+"""
 
 from __future__ import annotations
 
@@ -70,7 +84,8 @@ from mobe.core.app.api import HarnessDelivery
 from mobe.core.edge.adapters.harness import codex
 from mobe.core.runtime.harness.carrier.codex_carrier_store import CodexCarrierStore
 from mobe.core.runtime.harness.carrier.contract import INJECTION_FORMAT
-from mobe.kernel import DaemonRequestError, PortAdmission, ipc_errors
+from mobe.kernel import PortAdmission, ipc_errors
+from tests.daemon.harnesses.codex.whole_terminal.support import SubmissionPort, member_carrier
 
 ACTOR = "agent:op:node-1:codex-tui"
 THREAD_ID = "thread-11111111-2222-3333-4444-555555555555"
@@ -107,7 +122,7 @@ class Server:
         self.hold = hold
         self.held_turns: set[str] = set()
 
-    def start_turn(self, prompt: str) -> str:
+    def start_turn(self, prompt: str, **_: object) -> str:
         self.prompts.append(prompt)
         return f"turn-{len(self.prompts)}"
 
@@ -143,7 +158,7 @@ class GatedServer(Server):
         self.turn_started = threading.Event()
         self.release_turn = threading.Event()
 
-    def start_turn(self, prompt: str) -> str:
+    def start_turn(self, prompt: str, **_: object) -> str:
         turn_id = super().start_turn(prompt)
         self.turn_started.set()
         return turn_id
@@ -177,7 +192,7 @@ class Daemon:
         self.frames: list[tuple[str, dict[str, object]]] = []
         self.observation_list_mode = "ok"  # ok | transport | ok_false | invalid
         self.fetched_list_mode = "ok"
-        self.ended_mode = "ok"  # ok | fail | accept_drop | superseded
+        self.ended_mode = "ok"
         self.started_mode = "ok"
         self.accepted: dict[tuple[str, str], int] = {}
         self.accepted_at: dict[tuple[str, str], int] = {}
@@ -202,8 +217,10 @@ class Daemon:
         with self.lock:
             self.frames.append((method, dict(params)))
             rows = list(self.rows)
-        if method in {"session.register", "session.refresh", "session.heartbeat"}:
-            return {"ok": True, "daemonEpoch": "e1"}
+        if method == "agent.member.carrier.hello":
+            return {"ok": True, "ready": True, "daemonEpoch": "e1"}
+        if method == "agent.member.turn.refresh":
+            return {"ok": True, "applied": True}
         if method == "message.pending.list":
             fetched = params.get("fetched") is True
             mode = self.fetched_list_mode if fetched else self.observation_list_mode
@@ -216,9 +233,6 @@ class Daemon:
             return {"ok": True, "daemonEpoch": "e1", "messages": rows}
         if method == "message.pending.batch":
             return self._batch(params, rows)
-        if method == "message.pending.wait":
-            time.sleep(0.05)
-            return {"ok": True, "daemonEpoch": "e1", "held": True, "changed": False}
         if method == "message.settle_hint":
             hint = self.hints.get(str(params["messageId"]), "ack")
             if hint == "raise":
@@ -237,11 +251,9 @@ class Daemon:
                     "code": ipc_errors.MESSAGE_ACK_UNAVAILABLE,
                 }
             return {"ok": True, "acknowledged": True}
-        if method == "message.status":
-            return {"ok": True, "state": "fetched"}
-        if method == "session.turn.started":
+        if method == "agent.member.turn.started":
             return self._turn_report("started", str(params["reportId"]), self.started_mode)
-        if method == "session.turn.ended":
+        if method == "agent.member.turn.ended":
             ids = params["reportIds"]
             assert isinstance(ids, list)
             return self._turn_report("ended", str(ids[0]), self.ended_mode)
@@ -291,8 +303,6 @@ class Daemon:
         key = (phase, report_id)
         if mode == "fail":
             raise ConnectionError("authority timeout")
-        if mode == "superseded":
-            raise DaemonRequestError(ipc_errors.SESSION_SUPERSEDED, "superseded")
         with self.lock:
             first = key not in self.accepted
             self.accepted[key] = self.accepted.get(key, 0) + 1
@@ -365,6 +375,7 @@ def wait_for_turn_result(logger: Logger, timeout: float = WATCHDOG) -> bool:
 @pytest.fixture
 def start() -> Any:
     carriers: list[codex.CodexInteractiveCarrier] = []
+    port = SubmissionPort()
 
     def make(
         server: Server,
@@ -374,13 +385,13 @@ def start() -> Any:
         *,
         session_ref: str = THREAD_ID,
     ) -> codex.CodexInteractiveCarrier:
-        carrier = codex.CodexInteractiveCarrier(
+        carrier = member_carrier(
             server,
             actor=ACTOR,
             session_ref=session_ref,
-            cwd=Path("/tmp/codex-contract"),
-            command=["codex", "--remote"],
             daemon_request=daemon.request,
+            reports=daemon.request,
+            port=port,
             logger=logger,
             state_path=path,
             poll_seconds=0.01,
@@ -390,6 +401,7 @@ def start() -> Any:
         carrier.start()
         return carrier
 
+    make.port = port  # type: ignore[attr-defined]
     yield make
     for carrier in carriers:
         carrier.stop()
@@ -412,7 +424,12 @@ def turn_reports(path: Path) -> list[dict[str, Any]]:
         return [dict(r) for r in cursor]
 
 
-def seed(path: Path, message_id: str, *states: str, intent: str = "request") -> None:
+def seed(
+    path: Path, message_id: str, port: SubmissionPort, daemon: Daemon, *, intent: str = "request"
+) -> None:
+    cursor = f"cursor-seed-{message_id}"
+    port.seed(message_id, [message_id], cursor, turn_id=f"turn-{message_id}")
+    daemon._batch_members[cursor] = (message_id,)
     store = CodexCarrierStore(path)
     store.record_fetched(
         ACTOR,
@@ -423,6 +440,8 @@ def seed(path: Path, message_id: str, *states: str, intent: str = "request") -> 
             sender="requester",
             recipient=ACTOR,
             message=f"seeded {message_id}",
+            batch_cursor=cursor,
+            message_ids=(message_id,),
         ),
         intent,
     )
@@ -470,9 +489,9 @@ def test_codex_final_settles_by_hint_and_never_replies(tmp_path: Path, start: An
             i
             for i, (m, p) in enumerate(daemon.frames)
             if m == "message.settle_hint" and p["messageId"] == message_id
-            and "session.turn.ended" in order[:i]
+            and "agent.member.turn.ended" in order[:i]
         )
-        assert "session.turn.ended" in order[:hint_at]
+        assert "agent.member.turn.ended" in order[:hint_at]
         ack_at = next(
             i
             for i, (m, p) in enumerate(daemon.frames)
@@ -516,8 +535,8 @@ def test_codex_turn_start_is_reported_with_delivery_id(tmp_path: Path, start: An
     daemon = Daemon([row("m1")])
     server = Server(hold=True)
     start(server, daemon, path)
-    assert wait_for(lambda: daemon.methods("session.turn.started"))
-    params = daemon.methods("session.turn.started")[0]
+    assert wait_for(lambda: daemon.methods("agent.member.turn.started"))
+    params = daemon.methods("agent.member.turn.started")[0]
     assert params["reportId"] == "turn-1"
     assert params["deliveryId"] == "m1"
     assert params["actor"] == ACTOR and params["sessionRef"] == THREAD_ID
@@ -540,8 +559,8 @@ def test_codex_failed_turn_reports_failed(tmp_path: Path, start: Any) -> None:
         assert wait_for_turn_result(logger)
     finally:
         release_held_turn_started(carrier, held)
-    assert wait_for(lambda: daemon.methods("session.turn.ended"), timeout=2.0)
-    ended = daemon.methods("session.turn.ended")[0]
+    assert wait_for(lambda: daemon.methods("agent.member.turn.ended"), timeout=2.0)
+    ended = daemon.methods("agent.member.turn.ended")[0]
     assert ended["reportIds"] == ["turn-1"]
     assert ended["status"] == "failed"
     time.sleep(0.2)
@@ -562,11 +581,14 @@ def test_a_delayed_turn_start_cannot_reorder_the_failed_ended_reports(
         assert wait_for_turn_result(logger)
     finally:
         release_held_turn_started(carrier, held)
+    assert wait_for(lambda: daemon.methods("agent.member.turn.ended"), timeout=2.0)
+    with start.port.lock:
+        start.port.rows["m1"]["state"] = "retry_authorized"
     assert wait_for(lambda: len(server.prompts) >= 2, timeout=2.0)
     assert wait_for(
-        lambda: len(daemon.methods("session.turn.ended")) >= 2, timeout=2.0
+        lambda: len(daemon.methods("agent.member.turn.ended")) >= 2, timeout=2.0
     )
-    ended = [p["reportIds"][0] for p in daemon.methods("session.turn.ended")]
+    ended = [p["reportIds"][0] for p in daemon.methods("agent.member.turn.ended")]
     assert ended[:2] == ["turn-1", "turn-2"], ended
 
 
@@ -588,8 +610,8 @@ def test_a_turn_that_loses_its_delivery_still_reports_ended(
         assert wait_for_turn_result(logger)
     finally:
         release_held_turn_started(carrier, held)
-    assert wait_for(lambda: daemon.methods("session.turn.ended"), timeout=2.0)
-    ended = daemon.methods("session.turn.ended")[0]
+    assert wait_for(lambda: daemon.methods("agent.member.turn.ended"), timeout=2.0)
+    ended = daemon.methods("agent.member.turn.ended")[0]
     assert ended["reportIds"] == ["turn-1"]
     assert ended["status"] == "failed"
 
@@ -701,7 +723,7 @@ def test_legacy_store_rows_never_inject_the_body(tmp_path: Path, start: Any) -> 
     time.sleep(0.5)
     first.stop()
     assert server.prompts == []
-    assert deliveries(path)["m-fetched"]["state"] == "FETCHED"
+    assert "m-fetched" not in deliveries(path)
     assert down.methods("message.reply") == []
 
     # Phase 2: metadata available -> the body is never injected.
@@ -743,28 +765,12 @@ def test_codex_turn_reports_survive_restart_and_retry(tmp_path: Path, start: Any
     second_daemon.ended_mode = "accept_drop"
     second = start(Server(), second_daemon, path)
     assert wait_for(lambda: not [r for r in turn_reports(path) if r["phase"] == "ended"])
-    sent = second_daemon.methods("session.turn.ended")
+    sent = second_daemon.methods("agent.member.turn.ended")
     assert len(sent) >= 2
     assert {p["reportIds"][0] for p in sent} == {"turn-1"}  # type: ignore[index]
     assert second_daemon.accepted[("ended", "turn-1")] >= 1
     assert second_daemon.accepted_at[("ended", "turn-1")] == 1
     second.stop()
-
-    # A superseded report is dropped and logged, not retried forever.
-    store = CodexCarrierStore(path)
-    store.add_turn_report(ACTOR, THREAD_ID, "turn-9", "ended", "completed", "m9", 5)
-    store.close()
-    logger = Logger()
-    third_daemon = Daemon()
-    third_daemon.ended_mode = "superseded"
-    start(Server(), third_daemon, path, logger)
-    assert wait_for(lambda: not turn_reports(path))
-    assert wait_for(
-        lambda: any(
-            f.get("stage") == "turn-report"
-            for f in logger.events("worker.carrier.error")
-        )
-    )
 
 
 # --------------------------------------------------------------------- X8
@@ -869,115 +875,30 @@ def test_carrier_kept_command_is_generation_fenced(tmp_path: Path) -> None:
 
 # --------------------------------------------------------------------- X9
 
-# The coalesced holds the product performs before re-listing an unchanged
-# inbox (``carrier.py``: ``_IDLE_HOLDS_PER_LIST``).  Pinned as a literal on
-# purpose: reading the product constant here would let a throttling regression
-# move the expectation along with it and the mutation control below would pass.
-_KEPT_LIST_COALESCE_HOLDS = 2
-
-
-def _observational_lists(
-    frames: list[tuple[str, dict[str, object]]],
-) -> list[dict[str, object]]:
-    return [
-        params
-        for method, params in frames
-        if method == "message.pending.list" and not params.get("fetched")
-    ]
-
-
-def _waits_between_observational_lists(
-    frames: list[tuple[str, dict[str, object]]],
-) -> list[int]:
-    gaps: list[int] = []
-    waits = 0
-    listed = 0
-    for method, _params in frames:
-        if method == "message.pending.wait":
-            waits += 1
-        elif method == "message.pending.list" and not _params.get("fetched"):
-            if listed:
-                gaps.append(waits)
-            listed += 1
-            waits = 0
-    return gaps
-
-
-def _assert_kept_polls_by_coalesced_holds(
-    frames: list[tuple[str, dict[str, object]]],
+def test_kept_is_not_refetched_and_failed_list_keeps_dedup(
+    tmp_path: Path, start: Any
 ) -> None:
-    """A KEPT-only inbox may not be re-listed before a coalesced hold pair.
-
-    This is the time-independent form of "KEPT is served by wait, not by
-    list polling": however long the observation window runs (a starved
-    scheduler stretches any ``sleep``), every observational list after the
-    first must sit behind at least the holds the product coalesces.
-    """
-
-    gaps = _waits_between_observational_lists(frames)
-    assert len(_observational_lists(frames)) >= 2, (
-        "the window observed fewer than two observational lists, so the "
-        "cadence invariant would be vacuous"
-    )
-    assert gaps and min(gaps) >= _KEPT_LIST_COALESCE_HOLDS, (
-        "two observational lists were separated by fewer coalesced holds "
-        f"than the product promises ({_KEPT_LIST_COALESCE_HOLDS}); gaps={gaps}"
-        " -- KEPT deliveries must be discovered by wait, not by list polling"
-    )
-
-
-def test_kept_only_waits_and_failed_list_keeps_dedup(tmp_path: Path, start: Any) -> None:
     path = tmp_path / "c.sqlite3"
-    seed(path, "m1")
     daemon = Daemon([row("m1")])
+    seed(path, "m1", start.port, daemon)
     server = Server()
     start(server, daemon, path)
-    # Time-independent window: wait for cadence evidence, never for a fixed
-    # wall-clock slice (``time.sleep`` is a lower bound, not a deadline).
-    assert wait_for(lambda: len(_observational_lists(daemon.frames_snapshot())) >= 2)
-    frames = daemon.frames_snapshot()
-    _assert_kept_polls_by_coalesced_holds(frames)
+    assert wait_for(lambda: len(daemon.methods("message.pending.list")) >= 2)
     assert [
         params
-        for method, params in frames
+        for method, params in daemon.frames_snapshot()
         if method == "message.pending.list" and params.get("fetched")
     ] == []
     assert server.prompts == []
 
-    # Failed lists never count as "the id is gone".
     daemon.remove("m1")
     for mode in ("transport", "ok_false", "invalid"):
         daemon.observation_list_mode = mode
         before = len(daemon.methods("message.pending.list"))
         assert wait_for(lambda: len(daemon.methods("message.pending.list")) >= before + 2)
         assert deliveries(path)["m1"]["state"] == "KEPT", mode
-    # A wait increment alone is not evidence either.
-    assert deliveries(path)["m1"]["state"] == "KEPT"
     daemon.observation_list_mode = "ok"
     assert wait_for(lambda: "m1" not in deliveries(path))
-
-
-def test_a_throttle_regression_rereads_the_inbox_without_waiting(
-    tmp_path: Path, start: Any, monkeypatch: Any
-) -> None:
-    """破坏正控:把产品节流改坏,新的节奏断言必须红。
-
-    ``_IDLE_HOLDS_PER_LIST = 1`` drops the coalesced hold pair, so the carrier
-    re-lists after a single hold -- exactly the list polling the invariant
-    forbids.  A guard that has only ever run on the correct shape is an untested
-    discriminator.
-    """
-
-    from mobe.core.edge.adapters.harness.codex import carrier as codex_carrier
-
-    monkeypatch.setattr(codex_carrier, "_IDLE_HOLDS_PER_LIST", 1)
-    path = tmp_path / "c.sqlite3"
-    seed(path, "m1")
-    daemon = Daemon([row("m1")])
-    start(Server(), daemon, path)
-    assert wait_for(lambda: len(_observational_lists(daemon.frames_snapshot())) >= 2)
-    with pytest.raises(AssertionError, match="coalesced holds"):
-        _assert_kept_polls_by_coalesced_holds(daemon.frames_snapshot())
 
 
 # --------------------------------------------------------------------- G3c

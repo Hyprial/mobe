@@ -22,6 +22,7 @@ import {
   createContractMock,
   projectContract,
   schemaErrors,
+  selectCase,
   sha256Hex,
   tableDigest,
   withDigest,
@@ -365,6 +366,23 @@ describe('selection', () => {
     expect((reply.payload.result as any).id).toBe('two');
   });
 
+  it('prefers the agreeing case that matches the most supplied keys, ties in declared order', () => {
+    const document = syntheticOpenapi();
+    document.paths['/daemon/request/demo.get'].post['x-mobe-examples'].unshift({
+      name: 'any',
+      kind: 'success',
+      description: 'an entry without declared params',
+      params: {},
+      result: { ok: true, id: 'any', entries: [] },
+    });
+    const entry = mock({ scenario: 'success' }, document).table.methods['demo.get'];
+    const chosen = (params: Record<string, unknown>) => selectCase(entry, 'success', undefined, params)?.name;
+    expect(chosen({ id: 'two' })).toBe('second');
+    expect(chosen({ id: 'one', note: 'fixed' })).toBe('first');
+    expect(chosen({ id: 'three' })).toBe('any');
+    expect(chosen({})).toBe('any');
+  });
+
   it('keeps the fixed example when only a non-selector disagrees', () => {
     const reply = mock().handle('demo.get', { id: 'one', note: 'typed by the caller', idempotencyKey: 'fresh-key' });
     expect(reply.status).toBe(200);
@@ -530,7 +548,6 @@ describe('real projection', () => {
   });
 
   it.each([
-    'agent.provider.allow', 'agent.provider.revoke', 'agent.provider.status',
     'user.provider.list', 'user.provider.login', 'user.provider.logout', 'user.provider.login.status', 'user.provider.login.cancel', 'user.provider.login.callback',
   ])('serves the local-operator denial for %s', (method) => {
     const denied = createContractMock(table, { scenario: 'error', cases: { [method]: 'denied' } });

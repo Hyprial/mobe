@@ -28,7 +28,7 @@ from .support import (
     _close_application_domains as _close_application_domains,
     application,
     pending_message,
-    register,
+    register_member,
 )
 
 
@@ -50,7 +50,7 @@ def test_reply_is_submitted_before_original_delivery_is_acknowledged(
         )
     )
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     result = app.handle(
         "message.reply",
@@ -100,7 +100,7 @@ def test_failed_lark_reply_keeps_original_pending_without_ack(
         )
     )
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     result = app.handle(
         "message.reply",
@@ -144,7 +144,7 @@ def test_lark_reply_retry_returns_settled_receipt_after_background_ack(
         )
     )
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
     request = {
         "actor": "alice",
         "sessionRef": "session-1",
@@ -186,7 +186,7 @@ def test_lark_reply_retry_returns_same_pending_receipt(tmp_path: Path) -> None:
         )
     )
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
     request = {
         "actor": "alice",
         "sessionRef": "session-1",
@@ -216,7 +216,7 @@ def test_lark_reply_retry_returns_terminal_receipt_code(tmp_path: Path) -> None:
         )
     )
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
     request = {
         "actor": "alice",
         "sessionRef": "session-1",
@@ -257,7 +257,7 @@ def test_reply_retry_with_different_text_after_settlement_is_rejected(
         )
     )
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     app.handle(
         "message.reply",
@@ -305,7 +305,7 @@ def test_reply_without_this_actors_durable_receipt_stays_unavailable(
             created_at_ms=1,
         )
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     with pytest.raises(DaemonRequestError) as failure:
         app.handle(
@@ -350,7 +350,7 @@ def test_ambiguous_lark_reply_is_retryable_and_acks_only_after_settlement(
         )
     )
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
     request = {
         "actor": "alice",
         "sessionRef": "session-1",
@@ -399,7 +399,7 @@ def test_different_text_retry_reports_already_submitted_without_ack_while_pendin
         )
     )
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     first = app.handle(
         "message.reply",
@@ -466,7 +466,7 @@ def test_different_text_retry_acks_inbound_when_existing_reply_is_settled(
         )
     )
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     app.handle(
         "message.reply",

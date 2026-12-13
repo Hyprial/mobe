@@ -41,6 +41,25 @@ from ..support import (
 )
 
 
+def test_gateway_client_loads_private_responses_provider(tmp_path):
+    import tomllib
+    from dataclasses import replace
+    from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, CompleteChildEnvironment
+    from mobe.core.runtime.ports import ModelExecution
+
+    bound = replace(spec(), model='group/work', model_provider=None,
+                    model_binding={'bindingRef': 'test', 'bindingRevision': 1})
+    launch = ChildEnvironmentLaunch(CompleteChildEnvironment((('MOBE_AGENT_DIR', str(tmp_path)),)),
+                                    bound.name, model_execution=ModelExecution(bound.model, 'http://127.0.0.1:9876'))
+    client = CodexAppServerClient(bound, command=('codex',), complete_launch=launch)
+    root = Path(client._spawn_environment()['CODEX_HOME'])
+    assert root.is_relative_to(tmp_path)
+    config = tomllib.loads((root / 'config.toml').read_text())
+    assert config['model_provider'] == 'magpie' and config['model'] == bound.model
+    assert config['model_providers']['magpie']['base_url'] == launch.model_execution.gateway_url + '/v1'
+    assert json.loads(Path(config['model_catalog_json']).read_bytes())['models'][0]['slug'] == bound.model
+
+
 def test_client_command_owns_app_server_stdio_transport() -> None:
     client = CodexAppServerClient(spec(), command=("codex",))
     assert client.command == ("codex", "app-server", "--stdio")

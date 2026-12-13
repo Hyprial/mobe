@@ -5,16 +5,17 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 import contract_mock.checks as checks
+import pytest
 from contract_mock import SCENARIOS, ContractError, check_contract, load_contract
 from contract_mock.contract import DEFAULT_CONTRACT
 from contract_mock.sensitive import SENTINEL, SensitiveMaterialError
 
+from tests.daemon.ipc.contracts.declared_only.test_declared_only import EXPECTED
 
 PROVIDER_KEY_METHODS = (
-    "agent.provider.allow", "agent.provider.revoke", "agent.provider.status",
+    "user.provider.setEnabled",
+    "user.provider.catalog",
     "user.provider.list", "user.provider.login", "user.provider.logout", "user.provider.login.status", "user.provider.login.cancel", "user.provider.login.callback",
 )
 
@@ -40,6 +41,24 @@ def test_local_operator_provider_key_examples(method: str) -> None:
             if field in case["params"]:
                 assert case["params"][field] == SENTINEL
         assert SENTINEL not in json.dumps(case.get("result", case.get("error")))
+
+
+def test_model_configuration_success_examples_cover_logical_and_connection_bindings() -> None:
+    paths = json.loads(DEFAULT_CONTRACT.read_text(encoding="utf-8"))["paths"]
+
+    def successes(method):
+        examples = paths[f"/daemon/request/agent.model.{method}"]["post"]["x-mobe-examples"]
+        return [case for case in examples if case["kind"] == "success"]
+
+    logical, connection = successes("configure")
+    selection = logical["params"]["configuration"]
+    assert set(selection) == {"harness", "mode", "model"}
+    saved = logical["result"]["binding"]["configuration"]
+    assert saved == {**selection, "schemaVersion": 2, "intentDigest": saved["intentDigest"]}
+    assert connection["params"]["configuration"]["authKind"] == "connection"
+    assert [case["result"]["binding"] for case in successes("status")] == [
+        case["result"]["binding"] for case in (logical, connection)
+    ]
 
 
 def test_contract_loads_the_business_projection(contract_file: Path) -> None:
@@ -108,8 +127,6 @@ def test_no_product_import_is_used_by_the_mock(contract_file: Path) -> None:
         assert "import mobe" not in text, source
 
 
-
-
 def test_a_method_without_examples_is_skipped_not_faked(
     contract_file: Path, tmp_path: Path
 ) -> None:
@@ -148,6 +165,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
     contract = load_contract(path)
     expected_http_methods = {
         "agent.model.configure", "agent.model.status", "agent.model.cancel",
+        "doctor.model-catalog",
         *PROVIDER_KEY_METHODS,
         "adapter.identities.list",
         "adapter.identities.sync",
@@ -172,7 +190,6 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "adapter.status",
         "agent.cell.get",
         "agent.cell.update",
-        "message.history",
         "message.query",
         "message.send",
         "message.send.key_lookup",
@@ -183,10 +200,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "agent.list",
         "agent.secret.list",
         "agent.secret.grant",
-        "agent.secret.provider-write",
         "agent.secret.provider-list",
-        "agent.secret.provider-configure",
-        "agent.secret.provider-test",
         "agent.secret.revoke",
         "agent.create",
         "agent.destroy.preview",
@@ -194,9 +208,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "agent.stop",
         "agent.start",
         "agent.provider.default",
-        "agent.provider.auth.list",
         "agent.provider.login",
-        "agent.provider.logout",
         "routine.list",
         "routine.status",
         "workflow.list",
@@ -205,11 +217,6 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "onboarding.status",
         "onboarding.device.ensure",
         "onboarding.initialize",
-        "onboarding.firstRun.begin",
-        "onboarding.firstRun.bind",
-        "onboarding.firstRun.confirm",
-        "onboarding.firstRun.cancel",
-        "onboarding.firstRun.skip",
         "auth.login.begin",
         "auth.logout",
         "auth.operation.cancel",
@@ -220,16 +227,18 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "org.invite",
         "org.join",
         "org.list",
-        "org.invites.list",
+        "org.address",
+        "org.request",
+        "org.request_policy.set",
         "hosts",
         "autoupdate.status",
+        "daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test",
         "daemon.status",
         "identity.users.list",
         "log.page",
         "upgrade.steps.status",
         "identity.users.add",
         "org.delete",
-        "org.execute",
         "org.leave",
         "org.network",
         "org.publish",
@@ -267,7 +276,19 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "conversations.members.add",
         "conversations.members.remove",
         "conversations.post",
-    }
+        "conversations.block.edit",
+        "conversations.members.publish.set",
+        "feed.blocks.publish",
+        "feed.blocks.list",
+        "feed.blocks.get",
+        "feed.blocks.like.set",
+        "feed.blocks.save.set",
+        "feed.blocks.read",
+        "feed.blocks.related.list",
+        "feed.blocks.status",
+        "feed.blocks.replies.list",
+        "feed.blocks.ref.resolve",
+    } | EXPECTED
     declarations = document["x-mobe-methods"]
     http_with_examples = {
         entry["name"] for entry in declarations

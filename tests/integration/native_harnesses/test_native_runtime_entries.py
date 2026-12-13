@@ -41,6 +41,9 @@ def _generated_module(module_name: str, suffix: str) -> str:
     tree = ast.parse(Path(spec.origin).read_text())
     found = []
     for node in ast.walk(tree):
+        if (isinstance(node, ast.keyword) and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str) and node.value.value.endswith(suffix)):
+            found.append(node.value.value)
         if not isinstance(node, ast.List):
             continue
         for left, right in zip(node.elts, node.elts[1:]):
@@ -57,7 +60,7 @@ def _generated_module(module_name: str, suffix: str) -> str:
 
 def test_generated_stop_hook_runs_without_cli_or_mcp_imports(tmp_path):
     module = _generated_module(
-        "mobe.cli.commands.agent.runtime.claude", "turn_pulse"
+        "mobe.core.app.terminals.connector.prepare", "turn_pulse"
     )
     directory = tmp_path / "pulses"
     code = (
@@ -149,8 +152,8 @@ def test_old_only_desired_state_probe_retains_original_namespace():
 def test_builtin_usage_skill_resolves_packaged_resource():
     from mobe.core.app.plugins import builtin_skill_dirs
 
-    expected = ROOT / "src/mobe/skills/mobe-ops"
-    assert expected in builtin_skill_dirs()
+    expected = ROOT / "src/mobe/skills/mobe-agent"
+    assert builtin_skill_dirs() == (expected,)
     assert all((path / "SKILL.md").is_file() for path in builtin_skill_dirs())
 
 

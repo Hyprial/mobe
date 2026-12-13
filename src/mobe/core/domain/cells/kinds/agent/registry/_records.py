@@ -235,7 +235,7 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
                 agent.display_name,
             ),
         )
-    def record_activity(self, actor: str) -> bool:
+    def record_activity(self, actor: str, *, expected_entity_token: str | None = None) -> bool:
         """Best-effort durable activity mark, coalesced per agent per minute.
 
         The in-memory fence avoids even issuing SQL for repeated events in one
@@ -252,23 +252,25 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
             previous = self._last_activity_write.get(name)
             if (
                 previous is not None
-                and now_ms - previous < AGENT_ACTIVITY_WRITE_INTERVAL_MS
+                and (expected_entity_token is None or previous[0] == expected_entity_token)
+                and now_ms - previous[1] < AGENT_ACTIVITY_WRITE_INTERVAL_MS
             ):
                 return False
             with self._db:
-                cursor = self._db.execute(
+                updated = self._db.execute(
                     "UPDATE agents SET last_active_at_ms = ? WHERE actor = ? "
-                    "AND (last_active_at_ms IS NULL OR last_active_at_ms <= ?)",
-                    (now_ms, name, now_ms - AGENT_ACTIVITY_WRITE_INTERVAL_MS),
-                )
-            if cursor.rowcount != 1:
+                    "AND (? IS NULL OR entity_token = ?) "
+                    "AND (last_active_at_ms IS NULL OR last_active_at_ms <= ?) RETURNING entity_token",
+                    (now_ms, name, expected_entity_token, expected_entity_token, now_ms - AGENT_ACTIVITY_WRITE_INTERVAL_MS),
+                ).fetchone()
+            if updated is None:
                 row = self._db.execute(
-                    "SELECT last_active_at_ms FROM agents WHERE actor = ?", (name,)
+                    "SELECT entity_token, last_active_at_ms FROM agents WHERE actor = ?", (name,)
                 ).fetchone()
                 if row is not None and row["last_active_at_ms"] is not None:
-                    self._last_activity_write[name] = int(row["last_active_at_ms"])
+                    self._last_activity_write[name] = (row["entity_token"], int(row["last_active_at_ms"]))
                 return False
-            self._last_activity_write[name] = now_ms
+            self._last_activity_write[name] = (updated["entity_token"], now_ms)
             return True
     def restore_disposition(
         self, actor: str | Agent, *, desired_generation: str | None = None

@@ -34,7 +34,7 @@ def test_settled_receipts_precede_next_admission_and_rebuild(tmp_path, owner_kin
     ports = _CompletionPorts(router)  # publish each receipt within submit()
     if owner_kind == "coordinator":
         owner = LifecycleCoordinator(
-            path, LifecyclePorts(ports, ports, ports, ports), router,
+            path, LifecyclePorts(ports, ports, ports), router,
             completion_timeout=0.03, operation_deadline=0.15,
             actor_host=actor_host,
         )

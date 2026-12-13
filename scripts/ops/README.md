@@ -386,7 +386,7 @@ Real macOS 27.0.1 ARM64 dedicated-home drill results are recorded in
 | `apply --require-native-actor --gui --gui-port 0 --yes` (`lsof` native actor check + `--stdin-stop` GUI child + `0600` handoff + daemon custody) | `PASS` | 2026-11-22 PR-4 Run 1 D3 (`RESULT PASS`, `30 s`, `lsof` corroborated) |
 | Pre-stop `GUI_RUNTIME_BUSY` refusal (`apply --gui` while another GUI owns the runtime) | `PASS (ABORTED)` | 2026-11-21 PR-3 (`#3051` comment `39184`, exit `2`, `7.1 s`, zero stop/install) |
 | Forced rollback + `post.routines` non-zero exit (`--expect-routine nonexistent-smoke-routine`, F3 fix) | `PASS (ROLLED_BACK)` | 2026-11-22 PR-4 Run 1 D4 (exit `1`, `33 s`, `PAC_OWNER_UNKNOWN` -> prior wheel restored & `supervised`) |
-| `mobe gui --stdin-stop` killed via `SIGHUP` leaving frontend child in orphan session (F4; stdin close cleans up) | `DEFERRED (KP-120)` | Registered in `docs/reference/known-problems.md` (`KP-120`) |
+| `mobe gui --stdin-stop` killed via `SIGHUP` leaving frontend child in orphan session (F4; stdin close cleans up) | `DEFERRED (KP-120b)` | Registered in `docs/reference/known-problems.md` ([KP-120b](../../docs/reference/known-problems.md#kp-120b-mobe-gui---stdin-stop-收到-sighup-时前端子进程留在孤立会话)) |
 | GUI hold + SSH tunnel (`--gui-hold-minutes N --ssh-host`) | `NOT_RUN` | No hold run on real macOS (`gui.tunnel` `NOT_RUN` in D3) |
 | Headless SSH session without console login (`SERVICE_MANAGER_FAILED` pre-mutation refusal) | `NOT_RUN` | All real drills ran inside a logged-in Aqua `gui/<uid>` session |
 | Owned / authenticated macOS home upgrade (`--expect-routine` passing, `--require-pac-schema`) | `UNKNOWN` | Only dedicated ownerless bootstrap homes have been drilled on macOS |

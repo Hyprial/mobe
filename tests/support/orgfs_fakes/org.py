@@ -259,7 +259,9 @@ class FakeOrgFs:
         ]
         return tuple(self._info(space, item) for item in children)
 
-    def read_text_snapshot(self, space_id: str, node: str) -> TextReadSnapshot:
+    def read_text_snapshot(
+        self, space_id: str, node: str, *, include_recorded_authors: bool = False
+    ) -> TextReadSnapshot:
         self._guard("read_text_snapshot")
         self.calls.append(("read_text_snapshot", space_id, node))
         if self._in_watch:
@@ -273,6 +275,7 @@ class FakeOrgFs:
             content=item.content,
             version=str(item.version),
             node=self._info(self._space(space_id), item),
+            recorded_authors=tuple(item.authors) if include_recorded_authors else (),
         )
 
     def document_authors(self, space_id: str, node: str) -> tuple[str, ...]:

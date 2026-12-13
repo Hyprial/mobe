@@ -5,7 +5,6 @@ from __future__ import annotations
 from tests.support.runtime.environment import home_with_node_id
 import json
 import subprocess
-import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +13,7 @@ from typing import Any
 import pytest
 
 
-import mobe.core.app.updates as updates
+from tests.support.upgrade_channel import fake_script_channel, fake_uv_tool_install
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonLaunchResult
 from mobe.cli.commands.common import support as _cli_support
@@ -41,17 +40,6 @@ FRESH_LAUNCH_PING = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _locked_constraints(monkeypatch: pytest.MonkeyPatch) -> None:
-    def export_constraints(
-        url: str, commit: str, destination: Path, *, runner: object = None
-    ) -> Path:
-        destination.write_text("anyio==4.15.1\n", encoding="utf-8")
-        return destination
-
-    monkeypatch.setattr(updates, "export_locked_constraints", export_constraints)
-
-
 def _fake_upgrade(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -62,9 +50,7 @@ def _fake_upgrade(
     home_with_node_id(tmp_path / "home")
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
-    # Guard 3's positive shape: this process sits inside the tool directory
-    # uv would write, so the upgrade under test reaches its (faked) install.
-    monkeypatch.setenv("UV_TOOL_DIR", str(Path(sys.prefix).resolve().parent))
+    fake_uv_tool_install(monkeypatch, tmp_path / "tools")
     monkeypatch.delenv("HARNESS_SOCKET_PATH", raising=False)
     monkeypatch.delenv("HARNESS_CONFIG", raising=False)
     import mobe.cli.commands.daemon.service as service_module
@@ -95,31 +81,7 @@ def _fake_upgrade(
     )
     monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
 
-    before = updates.Installation(
-        version="0.4.0.dev1",
-        commit="a" * 40,
-        requested_revision="v0.4.0.dev1",
-        url="ssh://git@example.test/mobe.git",
-    )
-    after = updates.Installation(
-        version="0.4.0.dev2",
-        commit="d" * 40,
-        requested_revision="v0.4.0.dev2",
-        url="ssh://git@example.test/mobe.git",
-    )
-    installations = [before, after]
-    monkeypatch.setattr(
-        updates,
-        "read_installation",
-        lambda: installations.pop(0) if installations else after,
-    )
-    monkeypatch.setattr(
-        updates,
-        "resolve_remote",
-        lambda *_args, **_kwargs: updates.RemoteResolution(
-            tag="v0.4.0.dev2", commit="d" * 40, version="0.4.0.dev2"
-        ),
-    )
+    fake_script_channel(monkeypatch, before="0.4.0.dev1", after="0.4.0.dev2")
     events: list[str] = []
     monkeypatch.setattr(
         _cli_get_services(), "_prime_post_install_restart_imports", lambda: events.append("prime")

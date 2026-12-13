@@ -1,35 +1,52 @@
-"""E1: the Claude channel publishes its current run set on register and recovery.
+"""E1: the Claude channel publishes its current run set on hello and recovery.
 
-The refresh is an observation call.  It rides the existing registration and
-daemon-generation refresh edges, so recovery needs no inbox traffic, and a
-daemon that does not know the method simply keeps its previous coverage.
+The refresh is an observation report to the member relay.  It rides the
+carrier hello and the daemon-generation edges, so recovery needs no inbox
+traffic, and a relay that refuses the method simply keeps its previous
+coverage.  Coverage is read from the relay's own run ledger.
+
+S9 decisions: the lease-TTL contact-gap and heartbeat-liveness cases and the
+legacy re-registration retry were deleted with the lease; the open-turn
+reconnect refresh is covered by
+``member_channel/test_mcp_reports.py::test_mcp_uses_member_handshake_and_refreshes_across_daemon_replacement``.
 """
 
 from __future__ import annotations
 
 import time
 
+import anyio
 import pytest
 
-from mobe.core.app.inbox_watch import Ok, Refresh
-from mobe.core.edge.api.mcp.api import DaemonRequestRejected
+from mobe.core.app.inbox_watch import Heartbeat, ListInbox, Ok, Refresh, Sleep
+from mobe.core.edge.api.mcp.api import DaemonDisconnected, DaemonRequestRejected
 from mobe.core.edge.api.mcp.channel.loops import _forward_turn_signals
 
 from tests.daemon.channels.adapters.test_channel_carrier_contract import (
     _fixture,
+    _pending_ids,
     _prompt,
+    _seed,
     _stop,
 )
+from tests.daemon.channels.member_rig import HELLO, TURN_REFRESH, TURN_STARTED
 
-TURN_REFRESH = "session.turn.refresh"
+
+def _facts(factory):  # type: ignore[no-untyped-def]
+    return factory.relay.reports.snapshot()
+
+
+def _whole_session(factory) -> bool:  # type: ignore[no-untyped-def]
+    return factory.relay.reports.open_turns()[1]
 
 
 @pytest.mark.anyio
-async def test_registration_publishes_an_empty_current_run_set(tmp_path) -> None:
+async def test_the_first_hello_publishes_an_empty_current_run_set(tmp_path) -> None:
     app, factory, adapter, _turns, _clock = _fixture(tmp_path)
     try:
         await adapter.start()
 
+        assert [name for name, _ in factory.frames][:2] == [HELLO, TURN_REFRESH]
         frames = factory.of(TURN_REFRESH)
         assert len(frames) == 1
         params = frames[0]
@@ -37,52 +54,18 @@ async def test_registration_publishes_an_empty_current_run_set(tmp_path) -> None
         assert params["daemonEpoch"] == app.app.epoch
         assert params["openRuns"] == []
         assert params["seq"] == 0
-        assert isinstance(params["producerEpoch"], str) and params["producerEpoch"]
+        assert params["producerEpoch"] == factory.of(HELLO)[0]["producerEpoch"]
         assert params["capabilities"] == {
             "wholeSessionTurns": True,
             "preparation": True,
             "permissionWait": False,
             "producerActivity": False,
         }
-        assert params["channelLeaseToken"]
-        facts = app.app._cell_interactive_facts()
-        assert next(iter(facts.values())).known is True
-        assert next(iter(facts.values())).open_count == 0
-        # Observation only: no batch read and no business turn event.
+        facts = _facts(factory)
+        assert facts.known is True and facts.open_count == 0
+        assert _whole_session(factory)
         assert factory.of("message.pending.batch") == []
         assert app.recorder.events == []
-    finally:
-        app.close()
-
-
-@pytest.mark.anyio
-async def test_reconnect_refreshes_the_open_turn_without_inbox_traffic(
-    tmp_path,
-) -> None:
-    app, factory, adapter, turns, _clock = _fixture(tmp_path)
-    try:
-        await adapter.start()
-        _prompt(turns)
-        await _forward_turn_signals(adapter, turns)
-        assert adapter.open_turn is not None
-
-        outcome = await adapter.perform(Refresh())
-        assert isinstance(outcome, Ok) and outcome.response["ok"] is True
-
-        frames = factory.of(TURN_REFRESH)
-        assert len(frames) == 2
-        assert len(frames[-1]["openRuns"]) == 1
-        row = frames[-1]["openRuns"][0]
-        assert row["reportId"] == adapter.open_turn
-        assert row["phase"] == "executing"
-        assert row["elapsedMs"] >= 0
-        assert frames[-1]["seq"] == frames[0]["seq"] + 1
-        assert frames[-1]["producerEpoch"] == frames[0]["producerEpoch"]
-        assert frames[-1]["daemonEpoch"] == app.app.epoch
-
-        facts = app.app._cell_interactive_facts()
-        assert next(iter(facts.values())).open_count == 1
-        assert factory.of("message.pending.batch") == []
     finally:
         app.close()
 
@@ -94,6 +77,7 @@ async def test_reconnect_after_the_turn_ended_publishes_idle(tmp_path) -> None:
         await adapter.start()
         _prompt(turns)
         await _forward_turn_signals(adapter, turns)
+        assert _facts(factory).open_count == 1
         clock["now"] += 1_000
         _stop(turns)
         await _forward_turn_signals(adapter, turns)
@@ -101,49 +85,16 @@ async def test_reconnect_after_the_turn_ended_publishes_idle(tmp_path) -> None:
 
         await adapter.perform(Refresh())
         assert factory.of(TURN_REFRESH)[-1]["openRuns"] == []
-        facts = app.app._cell_interactive_facts()
-        assert next(iter(facts.values())).open_count == 0
+        assert _facts(factory).open_count == 0
+        assert _whole_session(factory)
     finally:
         app.close()
 
 
 @pytest.mark.anyio
-async def test_an_unknown_method_never_breaks_registration_or_turns(
+async def test_a_transport_loss_on_refresh_is_not_a_handshake_failure(
     tmp_path, monkeypatch
 ) -> None:
-    app, factory, adapter, turns, clock = _fixture(tmp_path)
-    try:
-        original = adapter._call
-
-        async def reject_refresh(method, params, *, mutation):
-            if method == TURN_REFRESH:
-                raise DaemonRequestRejected("METHOD_NOT_FOUND", "older daemon")
-            return await original(method, params, mutation=mutation)
-
-        monkeypatch.setattr(adapter, "_call", reject_refresh)
-        await adapter.start()
-        assert adapter.started_once is True
-
-        _prompt(turns)
-        await _forward_turn_signals(adapter, turns)
-        clock["now"] += 1_000
-        _stop(turns)
-        await _forward_turn_signals(adapter, turns)
-        assert app.recorder.wait_for(
-            lambda: len(app.recorder.of("turn.completed")) == 1
-        )
-        started = factory.of("session.turn.started")
-        assert len(started) == 1
-    finally:
-        app.close()
-
-
-@pytest.mark.anyio
-async def test_a_transport_loss_on_refresh_is_not_a_registration_failure(
-    tmp_path, monkeypatch
-) -> None:
-    from mobe.core.edge.api.mcp.api import DaemonDisconnected
-
     app, factory, adapter, turns, _clock = _fixture(tmp_path)
     try:
         original = adapter._call
@@ -158,7 +109,7 @@ async def test_a_transport_loss_on_refresh_is_not_a_registration_failure(
         assert adapter.started_once is True
         _prompt(turns)
         await _forward_turn_signals(adapter, turns)
-        assert len(factory.of("session.turn.started")) == 1
+        assert len(factory.of(TURN_STARTED)) == 1
     finally:
         app.close()
 
@@ -167,11 +118,6 @@ async def test_a_transport_loss_on_refresh_is_not_a_registration_failure(
 async def test_refresh_does_not_consume_the_pending_message(tmp_path) -> None:
     app, factory, adapter, _turns, _clock = _fixture(tmp_path)
     try:
-        from tests.daemon.channels.adapters.test_channel_carrier_contract import (
-            _pending_ids,
-            _seed,
-        )
-
         _seed(app, "r1", "request")
         await adapter.start()
         before = _pending_ids(app)
@@ -185,71 +131,11 @@ async def test_refresh_does_not_consume_the_pending_message(tmp_path) -> None:
 
 
 @pytest.mark.anyio
-async def test_reconnect_refresh_repairs_a_recovered_contact_gap(tmp_path) -> None:
-    """A real owner-recorded lease gap is repaired by the current run set."""
-
-    from mobe.kernel import CHANNEL_LIVENESS_TTL_SECONDS
-
-    app, _factory, adapter, _turns, _clock = _fixture(tmp_path)
-    try:
-        await adapter.start()
-        session = app.app._agent_session_domains.session
-        runtime = session._runtime_projection
-        now_ms = session._clock_ms()
-        runtime.register(
-            app.a_uri,
-            adapter.session_ref,
-            now_ms - int(CHANNEL_LIVENESS_TTL_SECONDS * 1_000) - 1,
-            confirmed=True,
-        )
-        runtime.register(app.a_uri, adapter.session_ref, now_ms, confirmed=True)
-        facts = next(iter(app.app._cell_interactive_facts().values()))
-        assert facts.known is False and facts.resync_required is True
-
-        outcome = await adapter.perform(Refresh())
-        assert isinstance(outcome, Ok)
-        facts = next(iter(app.app._cell_interactive_facts().values()))
-        assert facts.known is True and facts.resync_required is False
-    finally:
-        app.close()
-
-
-@pytest.mark.anyio
-async def test_heartbeat_only_ttl_recovery_refreshes_once_per_gap(tmp_path) -> None:
-    from mobe.core.app.inbox_watch import Heartbeat
-    from tests.daemon.harnesses.carrier.turns.test_turn_refresh import _open_contact_gap
-
-    app, factory, adapter, _turns, _clock = _fixture(tmp_path)
-    try:
-        await adapter.start()
-        for count in (2, 3):
-            _open_contact_gap(app)
-            await adapter.perform(Heartbeat())
-            assert len(factory.of(TURN_REFRESH)) == count
-            assert next(iter(app.app._cell_interactive_facts().values())).known
-            for _ in range(4):
-                await adapter.perform(Heartbeat())
-            await _drive_poll(adapter, actions=20)
-            assert len(factory.of(TURN_REFRESH)) == count
-        assert len(factory.of("session.register")) == 1
-        assert factory.of("session.refresh") == []
-        assert factory.of("message.pending.batch") == []
-        assert factory.of("session.turn.started") == []
-    finally:
-        app.close()
-
-
-@pytest.mark.anyio
 async def test_poll_does_not_duplicate_or_wait_for_heartbeat_refresh(tmp_path, monkeypatch) -> None:
-    import anyio
-
-    from mobe.core.app.inbox_watch import Heartbeat, ListInbox
-    from tests.daemon.harnesses.carrier.turns.test_turn_refresh import _open_contact_gap
-
     app, factory, adapter, _turns, _clock = _fixture(tmp_path)
     try:
         await adapter.start()
-        _open_contact_gap(app)
+        factory.replace_daemon("replacement-epoch")
         entered, release, polled = anyio.Event(), anyio.Event(), anyio.Event()
         original = adapter._call
         attempts = 0
@@ -281,7 +167,8 @@ async def test_poll_does_not_duplicate_or_wait_for_heartbeat_refresh(tmp_path, m
         assert poll_completed_during_snapshot
         await _drive_poll(adapter, actions=20)
         assert len(factory.of(TURN_REFRESH)) == 2
-        assert next(iter(app.app._cell_interactive_facts().values())).known
+        assert factory.of(TURN_REFRESH)[-1]["daemonEpoch"] == "replacement-epoch"
+        assert _facts(factory).known and _whole_session(factory)
     finally:
         app.close()
 
@@ -289,10 +176,6 @@ async def test_poll_does_not_duplicate_or_wait_for_heartbeat_refresh(tmp_path, m
 @pytest.mark.anyio
 @pytest.mark.parametrize("rejected", [False, True])
 async def test_old_flight_cannot_settle_or_refuse_new_epoch(tmp_path, monkeypatch, rejected) -> None:
-    import anyio
-
-    from mobe.core.app.inbox_watch import Heartbeat
-
     app, factory, adapter, _turns, _clock = _fixture(tmp_path)
     try:
         await adapter.start()
@@ -333,28 +216,28 @@ async def test_old_flight_cannot_settle_or_refuse_new_epoch(tmp_path, monkeypatc
 
 @pytest.mark.anyio
 async def test_stale_daemon_epoch_refusal_keeps_refresh_owed(tmp_path, monkeypatch):
-    from mobe.core.app.inbox_watch import Heartbeat
-
     app, factory, adapter, _turns, _clock = _fixture(tmp_path)
     try:
         await adapter.start()
-        original = adapter._call
+        client = factory.rig.client
+        original = client.report
         attempts = 0
 
-        async def refuse_once(method, params, *, mutation):
+        async def stale_once(owner, method, params, *, mutation):
             nonlocal attempts
             if method == TURN_REFRESH:
                 attempts += 1
                 if attempts == 1:
                     params = {**params, "daemonEpoch": "old-epoch"}
-            return await original(method, params, mutation=mutation)
+            return await original(owner, method, params, mutation=mutation)
 
-        monkeypatch.setattr(adapter, "_call", refuse_once)
+        monkeypatch.setattr(client, "report", stale_once)
         assert not await adapter.refresh_turns()
         assert adapter._turn_refresh_owed
         await adapter.perform(Heartbeat())
         assert attempts == 2
         assert not adapter._turn_refresh_owed
+        assert factory.of(TURN_REFRESH)[-2]["daemonEpoch"] == "old-epoch"
         assert factory.of(TURN_REFRESH)[-1]["daemonEpoch"] == app.app.epoch
         assert factory.of("message.pending.batch") == []
     finally:
@@ -363,8 +246,6 @@ async def test_stale_daemon_epoch_refusal_keeps_refresh_owed(tmp_path, monkeypat
 
 async def _drive_poll(adapter, *, actions: int) -> None:
     """Drive the real poll state machine like the shipped poll lane."""
-
-    from mobe.core.app.inbox_watch import Sleep
 
     adapter.watch.use_wait = False
     now = int(time.monotonic() * 1_000)
@@ -381,17 +262,16 @@ async def _drive_poll(adapter, *, actions: int) -> None:
 async def test_a_lost_initial_refresh_is_recovered_without_a_new_epoch(
     tmp_path,
 ) -> None:
-    """Both proxy attempts fail at registration; the next contact recovers."""
+    """Both client attempts fail at the hello; the next contact recovers."""
 
     app, factory, adapter, _turns, _clock = _fixture(tmp_path)
     try:
         factory.fail_once[TURN_REFRESH] = 2
         await adapter.start()
         assert adapter.started_once
-        # The immediate registration refresh failed twice; the ordinary startup
-        # list contact carried the owed retry in the same daemon generation.
+        assert len(factory.of(HELLO)) == 1
         assert len(factory.of(TURN_REFRESH)) == 3
-        assert next(iter(app.app._cell_interactive_facts().values())).scope == "whole-session"
+        assert _whole_session(factory)
         assert factory.of("message.pending.batch") == []
     finally:
         app.close()
@@ -411,9 +291,8 @@ async def test_a_transient_refresh_loss_is_retried_then_settles(
 
         await _drive_poll(adapter, actions=20)
         assert len(factory.of(TURN_REFRESH)) == settled + 3
-        assert next(iter(app.app._cell_interactive_facts().values())).scope == "whole-session"
+        assert _whole_session(factory)
 
-        # The obligation settled: no further observation call per poll.
         await _drive_poll(adapter, actions=20)
         assert len(factory.of(TURN_REFRESH)) == settled + 3
         assert factory.of("message.pending.batch") == []
@@ -422,56 +301,42 @@ async def test_a_transient_refresh_loss_is_retried_then_settles(
 
 
 @pytest.mark.anyio
-async def test_an_unknown_method_is_cached_instead_of_retried(
-    tmp_path,
+@pytest.mark.parametrize("code", ["METHOD_NOT_FOUND", "INVALID_ARGUMENT"])
+async def test_a_refused_refresh_is_cached_and_never_breaks_hello_or_turns(
+    tmp_path, code
 ) -> None:
-    app, factory, adapter, _turns, _clock = _fixture(tmp_path)
+    app, factory, adapter, turns, clock = _fixture(tmp_path)
     try:
         original = adapter._call
         attempts = {"count": 0}
 
-        async def unknown_method(method, params, *, mutation):
+        async def refuse(method, params, *, mutation):
             if method == TURN_REFRESH:
                 attempts["count"] += 1
-                raise DaemonRequestRejected("METHOD_NOT_FOUND", "older daemon")
+                raise DaemonRequestRejected(code, "relay refuses the refresh")
             return await original(method, params, mutation=mutation)
 
-        adapter._call = unknown_method
+        adapter._call = refuse
         try:
+            outcome = await adapter.perform(Refresh())
+            assert isinstance(outcome, Ok) and outcome.response["ready"]
             await adapter.start()
             await _drive_poll(adapter, actions=20)
-            # Exactly one attempt: a deterministic refusal is not a transient loss.
             assert attempts["count"] == 1
-            assert factory.of(TURN_REFRESH) == []
+            assert adapter._turn_refresh_unsupported
+
+            _prompt(turns)
+            await _forward_turn_signals(adapter, turns)
+            clock["now"] += 1_000
+            _stop(turns)
+            await _forward_turn_signals(adapter, turns)
         finally:
             adapter._call = original
-    finally:
-        app.close()
-
-
-@pytest.mark.anyio
-async def test_a_new_registration_retries_a_cached_unsupported_method(
-    tmp_path,
-) -> None:
-    app, factory, adapter, _turns, _clock = _fixture(tmp_path)
-    try:
-        original = adapter._call
-        state = {"unknown": True}
-
-        async def unknown_method(method, params, *, mutation):
-            if method == TURN_REFRESH and state["unknown"]:
-                raise DaemonRequestRejected("METHOD_NOT_FOUND", "older daemon")
-            return await original(method, params, mutation=mutation)
-
-        adapter._call = unknown_method
-        try:
-            await adapter.start()
-            assert factory.of(TURN_REFRESH) == []
-            state["unknown"] = False
-            # A fresh registration is a new daemon generation edge.
-            await adapter._register()
-            assert len(factory.of(TURN_REFRESH)) == 1
-        finally:
-            adapter._call = original
+        assert app.recorder.wait_for(
+            lambda: len(app.recorder.of("turn.completed")) == 1
+        )
+        assert len(factory.of(TURN_STARTED)) == 1
+        assert attempts["count"] == 1
+        assert factory.of(TURN_REFRESH) == []
     finally:
         app.close()

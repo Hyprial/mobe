@@ -27,12 +27,19 @@ runner check in ``github_gate_policy`` reads it from here, so the audit and
 the check cannot disagree about which labels are hosted. The Windows labels
 are ``windows-latest`` and ``windows-2025`` (both Windows Server 2025 x64)
 and ``windows-11-arm`` (Windows 11 Enterprise ARM64); none of the hosted
-labels is a container image or a runner registered by this repository.
+``macos-signing`` (2026-12-09, S4a) is the dedicated macOS Developer ID signing
+host runner; it is a host label (never in ``GITHUB_HOSTED_VM_LABELS``), so any
+``pull_request`` workflow naming it is rejected fail-closed. ``macos-e2e``
+(2026-12-11, Gap 2) is the dedicated macOS isolated-E2E host runner, running
+as a standard non-admin user separate from the signing account; likewise a
+host label, restricted to one dispatch-only job by
+``gate_scope_policy.e2e_runner_offenders``.
 """
 
-from itertools import product
 import re
 from typing import Any
+
+from tests.support.ci_download.types import matrix_rows
 
 CONTAINER_RUNNER_LABELS = frozenset({"ubuntu-latest", "publish-github", "release-ci"})
 # release-linux-arm64 is the Linux host that runs the KP-027 arm64 jobs inside
@@ -40,7 +47,7 @@ CONTAINER_RUNNER_LABELS = frozenset({"ubuntu-latest", "publish-github", "release
 # release-macos-arm64 is the darwin/arm64 host (run 56118). Neither has a
 # per-job default image, so both are host labels, not container labels.
 HOST_RUNNER_LABELS = frozenset(
-    {"macos-host", "ci-light", "release-linux-arm64", "release-macos-arm64"}
+    {"macos-host", "ci-light", "release-linux-arm64", "release-macos-arm64", "lark-e2e", "macos-signing", "macos-e2e"}
 )
 GITHUB_HOSTED_VM_LABELS = frozenset(
     {
@@ -49,9 +56,11 @@ GITHUB_HOSTED_VM_LABELS = frozenset(
         "windows-11-arm",
         "macos-latest",
         "macos-15",
+        "macos-15-intel",
         "macos-14",
         "macos-13",
         "ubuntu-24.04",
+        "ubuntu-24.04-arm",
         "ubuntu-22.04",
     }
 )
@@ -83,33 +92,13 @@ def matrix_runs_on_values(runs_on: object, job: dict[str, Any]) -> list[Any] | N
     axes = {k: v for k, v in matrix.items() if k not in {"include", "exclude"}}
     if any(not isinstance(v, list) or not v for v in axes.values()):
         return None
-    rows: list[dict[str, Any]] = (
-        [dict(zip(axes, combo)) for combo in product(*axes.values())]
-        if axes
-        else []
-    )
     excludes = matrix.get("exclude", [])
     if not isinstance(excludes, list) or any(not isinstance(e, dict) for e in excludes):
         return None
-    rows = [
-        row
-        for row in rows
-        if not any(all(row.get(k) == v for k, v in entry.items()) for entry in excludes)
-    ]
     includes = matrix.get("include", [])
     if not isinstance(includes, list) or any(not isinstance(i, dict) for i in includes):
         return None
-    for entry in includes:
-        matching = [
-            row
-            for row in rows
-            if all(row.get(k) == v for k, v in entry.items() if k in axes)
-        ]
-        if matching:
-            for row in matching:
-                row.update(entry)
-        else:
-            rows.append(dict(entry))
+    rows = matrix_rows(axes, includes, excludes)
     if not rows or any(key not in row for row in rows):
         return None
     values: list[Any] = []

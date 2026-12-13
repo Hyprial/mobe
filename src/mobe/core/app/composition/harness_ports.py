@@ -29,6 +29,10 @@ from mobe.core.app.lifecycle.lifecycle_receipts  import (
     LifecycleReceiptCompleted,
     RetireLifecycleReceiptCommand,
 )
+from mobe.core.runtime.harness import (
+    ConfirmHarnessMemberObservationCommand,
+    HarnessMemberObservationConfirmed,
+)
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
 from mobe.core.runtime.harness.actor.facade import HarnessRuntimeFacade
 from mobe.core.runtime.harness.runtime.observation import (
@@ -471,6 +475,23 @@ class HarnessPortClient:
             and item.pid is not None
             and item.identity_marker is not None
         }
+
+    def confirm_member_observation(
+        self, harness: str, name: str, member: str | None = None, *, timeout: float
+    ) -> None:
+        """Return once this member's fresh process facts are in the projection.
+
+        Raises ``DomainCommandError`` when the command is not admitted or does
+        not settle within ``timeout``.
+        """
+
+        self.call(
+            ConfirmHarnessMemberObservationCommand(
+                f"harness:confirm:{uuid.uuid4().hex}", harness, name, member
+            ),
+            HarnessMemberObservationConfirmed,
+            timeout=max(0.0, timeout),
+        )
 
     def wait_ready(
         self, harness: str, name: str, timeout: float, *, member: str | None = None

@@ -19,6 +19,7 @@ from mobe.kernel import DesiredStateError
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.runtime.harness.runtime.ports  import (
     BindHarnessLivenessCommand,
+    ConfirmHarnessMemberObservationCommand,
     DispatchHarnessDeliveryCommand,
     DrainHarnessFailedCommand,
     DrainHarnessProgressCommand,
@@ -33,6 +34,7 @@ from mobe.core.runtime.harness.runtime.ports  import (
     HarnessEvent,
     HarnessFailedDrained,
     HarnessLivenessBound,
+    HarnessMemberObservationConfirmed,
     HarnessMutationCompleted,
     HarnessProjectionsRefreshed,
     HarnessProgressObserved,
@@ -345,6 +347,22 @@ class HarnessRuntimeFacade:
             timeout=max(timeout + 1.0, self._reply_timeout),
         )
         return cast(HarnessReadyObserved, event).ready
+
+    def confirm_member_observation(
+        self, harness: str, name: str, member: str | None = None, *, timeout: float
+    ) -> None:
+        """Return once this member's fresh process facts are in the projection.
+
+        Raises ``TimeoutError`` when that does not happen within ``timeout``.
+        """
+
+        self._request(
+            ConfirmHarnessMemberObservationCommand(
+                uuid.uuid4().hex, harness, name, member
+            ),
+            HarnessMemberObservationConfirmed,
+            timeout=max(0.0, timeout),
+        )
 
     def dispatch(self, envelope: CellDispatchEnvelope) -> bool:
         event = self._request(

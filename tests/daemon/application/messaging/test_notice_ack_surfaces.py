@@ -13,7 +13,6 @@ from tests.daemon.delivery.message.test_authenticated_message_sender import (
     isolated_app as isolated_app,
 )
 from mobe.kernel import DaemonRequestError
-from mobe.core.app.application import DaemonApplication
 from mobe.core.app.application.messaging.inbox_surface.reply_reminders import (
     InboxReplyReminders,
 )
@@ -35,34 +34,23 @@ def notice(mid, recipient):
     )
 
 
-def application(facade, subject, via):
-    app = object.__new__(DaemonApplication)
-    app._inbox = facade
-    app.node_id = "node-b"
-    app.owner = "owner"
-    app._authenticated_message_caller = lambda *a, **kw: SimpleNamespace(
-        subject=subject, via=via
-    )
-    app._queue_agent_activity = lambda actor: None
-    return app
-
-
 @pytest.mark.parametrize(
     "subject,via,recipient,allowed",
     [
-        ("user:owner", "operator", "node-b", True),
-        (ACTOR, "session", ACTOR, True),
-        (ACTOR, "session", "node-b", False),
-        ("node-b", "unfenced", "node-b", False),
+        (f"user:{OWNER}", "operator", NODE, True),
+        (IPC_ACTOR, "session", IPC_ACTOR, True),
+        (IPC_ACTOR, "session", NODE, False),
+        (NODE, "unfenced", NODE, False),
     ],
 )
 def test_ipc_notice_ack_is_recipient_scoped_and_idempotent(
-    authority, subject, via, recipient, allowed
+    isolated_app, monkeypatch, subject, via, recipient, allowed
 ):
-    facade, *_ = authority
+    app = isolated_app
+    facade = app._inbox
     facade.receive_system_notice(notice("target", recipient))
     facade.receive_system_notice(notice("other", recipient))
-    app = application(facade, subject, via)
+    monkeypatch.setattr(app, "_authenticated_message_caller", lambda *a, **kw: SimpleNamespace(subject=subject, via=via))
     params = {"actor": subject, "messageId": "target"}
     result = app._ipc_message_ack("message.ack", params)
     assert result["acknowledged"] is allowed

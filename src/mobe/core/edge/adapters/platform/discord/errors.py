@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mobe.core.edge.adapters.platform.common.transport import WebSocketCloseObservation
+from mobe.core.runtime.ports import WebSocketCloseObservation
 
 
 class DiscordProtocolError(RuntimeError):

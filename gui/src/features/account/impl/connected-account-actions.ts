@@ -30,17 +30,14 @@ import {
 import type { GeneratedClient } from '../../../client/generated';
 import type { OnboardingStatusResult } from '../../../client/generated/types';
 import type { AuthCancelResult } from '../../../platform/auth';
-import { firstRunAttemptView } from '../../onboarding';
 import type {
   AccountActionResult,
+  AccountActions,
   AccountLogoutResult,
   AccountProgress,
   AccountSnapshot,
   DeviceActionResult,
-  FirstRunActions,
-  FirstRunAttemptView,
-  FirstRunReceiptView,
-} from '../../onboarding';
+} from './account-types';
 
 type AccountClient = Pick<GeneratedClient, 'auth' | 'onboarding'>;
 
@@ -51,7 +48,7 @@ const TERMINAL_LOGIN = new Set(['authenticated', 'cancelled', 'denied', 'expired
 
 export interface ConnectedAccountPort {
   readonly actions: Pick<
-    FirstRunActions,
+    AccountActions,
     | 'authenticateAccount'
     | 'cancelAccount'
     | 'cancelRefusal'
@@ -101,24 +98,6 @@ function removedLabels(error: ClientError): readonly string[] | undefined {
   return removed as readonly string[];
 }
 
-function firstRun(status: OnboardingStatusResult): FirstRunReceiptView {
-  const receipt = status.firstRun;
-  if (!receipt) {
-    return { state: 'unavailable', revision: 0, confirmed: [], updatedAt: null, skipped: false };
-  }
-  return {
-    state: receipt.state,
-    revision: receipt.revision,
-    confirmed: [...receipt.confirmed],
-    updatedAt: receipt.updatedAt,
-    skipped: receipt.skipped,
-  };
-}
-
-function firstRunAttempt(status: OnboardingStatusResult): FirstRunAttemptView | undefined {
-  return status.firstRunAttempt ? firstRunAttemptView(status.firstRunAttempt) ?? undefined : undefined;
-}
-
 function device(status: OnboardingStatusResult): DeviceActionResult {
   if (status.authenticated && status.deviceReady && status.initialized && status.phase === 'serving') return { status: 'ready' };
   if (status.operations.some(item => ['device', 'initialize'].includes(item.kind) && ['pending', 'accepted', 'promoting', 'unknown'].includes(item.state))) {
@@ -135,7 +114,6 @@ function device(status: OnboardingStatusResult): DeviceActionResult {
  * success: only the server receipt can say an operation finished.
  */
 export function projectAccountStatus(status: OnboardingStatusResult): AccountSnapshot {
-  const attempt = firstRunAttempt(status);
   if (status.authenticated) {
     const username = (status as { readonly username?: string | null }).username;
     return {
@@ -145,8 +123,6 @@ export function projectAccountStatus(status: OnboardingStatusResult): AccountSna
         ...(username ? { username } : {}),
       },
       device: device(status),
-      firstRun: firstRun(status),
-      ...(attempt ? { firstRunAttempt: attempt } : {}),
     };
   }
   // A non-owner home may still hold an unresolved login receipt.  Neither a
@@ -168,7 +144,6 @@ export function projectAccountStatus(status: OnboardingStatusResult): AccountSna
             : '未收到登录结果，请刷新账号状态。',
       },
       device: device(status),
-      firstRun: firstRun(status),
     };
   }
   const ended = [...status.operations].reverse().find(operation => operation.kind === 'login');
@@ -176,20 +151,17 @@ export function projectAccountStatus(status: OnboardingStatusResult): AccountSna
     return {
       account: failed('授权失败或账号冲突，请检查提示后重试。', false),
       device: device(status),
-      firstRun: firstRun(status),
     };
   }
   if (ended?.state === 'expired' || ended?.state === 'denied') {
     return {
       account: failed(ended.state === 'expired' ? '授权已过期，请重新登录。' : '授权未获允许，请重新登录。'),
       device: device(status),
-      firstRun: firstRun(status),
     };
   }
   return {
     account: { status: 'unauthenticated' },
     device: device(status),
-    firstRun: firstRun(status),
   };
 }
 
@@ -250,7 +222,6 @@ export function createConnectedAccountPort(
       const unavailableSnapshot: AccountSnapshot = {
         account: { status: 'unavailable', refusal },
         device: { status: 'unavailable', refusal },
-        firstRun: { state: 'unavailable', revision: 0, confirmed: [], updatedAt: null, skipped: false },
       };
       return unavailableSnapshot;
     }
@@ -275,7 +246,6 @@ export function createConnectedAccountPort(
             ? '界面会话已失效，请重新打开 mobe。'
             : '暂时无法读取账号信息，请刷新重试。'),
         device: { status: 'unknown', message: '设备状态尚未确认。' },
-        firstRun: { state: 'unavailable', revision: 0, confirmed: [], updatedAt: null, skipped: false },
       };
     }
   }

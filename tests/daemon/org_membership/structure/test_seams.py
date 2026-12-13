@@ -36,33 +36,28 @@ class _RestoredDispatchHost:
         self.calls.append(params)
         return {"ok": True}
 
-    def _ipc_outbox_prune(self, params):
+    def _ipc_worker_channel_request(self, params):
         self.calls.append(params)
         return {"ok": True}
 
 
-def test_a_migrated_name_without_a_binding_is_refused_before_the_legacy_router(
+def test_a_migrated_name_without_a_binding_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     host = _RestoredDispatchHost()
     monkeypatch.setattr(router_module, "METHOD_REGISTRY", frozenset())
-    monkeypatch.setattr(router_module, "MIGRATED_METHODS", frozenset({"management.adapter.remove"}))
     with pytest.raises(DaemonRequestError) as caught:
         _IpcDispatchMixin.handle(host, "management.adapter.remove", {"target": "group-x"})
     assert caught.value.code == ipc_errors.METHOD_NOT_FOUND
     assert host.calls == []
 
 
-def test_a_method_outside_the_migration_tables_still_uses_its_legacy_branch(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_worker_relay_uses_its_registry_binding() -> None:
     host = _RestoredDispatchHost()
-    monkeypatch.setattr(router_module, "MIGRATED_METHODS", frozenset())
-    assert "outbox.prune" not in router_module.METHOD_REGISTRY
-    assert "outbox" not in router_module.MIGRATED_FAMILIES
-    result = _IpcDispatchMixin.handle(host, "outbox.prune", {"target": "group-x"})
+    params = {"request": {"method": "targets"}}
+    result = _IpcDispatchMixin.handle(host, "worker.channel.request", params)
     assert result == {"ok": True}
-    assert host.calls == [{"target": "group-x"}]
+    assert host.calls == [params]
 
 
 def test_the_daemon_facade_table_and_allowlist_still_agree() -> None:
@@ -79,12 +74,7 @@ def test_the_daemon_facade_table_and_allowlist_still_agree() -> None:
 ORG_COMMANDS_ROOT = Path(__file__).resolve().parents[4] / "src/mobe/cli/commands/org"
 
 _MOVED_MEMBER_IMPORTS = Counter({
-    "mobe.core.app.invites.shortlink.ShortLinkUnavailable": 1,
-    "mobe.core.app.invites.shortlink.shorten_invite_link": 1,
     "mobe.core.app.invites.join.request_join": 1,
-    "mobe.core.app.invites.join.invite_request": 1,
-    "mobe.core.app.invites.pending.InvitePickupError": 1,
-    "mobe.core.app.invites.pending.run_pending": 1,
 })
 
 
@@ -97,7 +87,8 @@ def test_the_org_subpackages_own_the_bodies_the_group_only_registers() -> None:
         command.name: command.callback
         for command in org_commands.org_app.registered_commands
     }
-    for name in ("invite", "join", "leave", "remove", "pending"):
+    assert "pending" not in registered
+    for name in ("invite", "join", "leave", "remove"):
         assert registered[name] is getattr(member_commands, f"org_{name}")
     context_registered = {
         command.name: command.callback
@@ -128,7 +119,7 @@ def test_the_extracted_org_command_modules_import_no_backend_module() -> None:
     for relative, entry in (
         ("context/commands.py", "org_context_validate"),
         ("member/commands.py", "org_invite"),
-        ("member/render.py", "render_pending"),
+        ("member/render.py", "join_progress"),
     ):
         tree = ast.parse((ORG_COMMANDS_ROOT / relative).read_text(encoding="utf-8"))
         assert entry in {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}

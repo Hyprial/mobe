@@ -79,7 +79,7 @@ def stub_app(
                 f"agent:{owner}:{node_id}:dispatch-coordinator",
             )
         ),
-        _registered_interactive_actors=lambda: frozenset(),
+        _interactive_member_actors=lambda: frozenset(),
         _presence=None,
         _hook_bus=None,
         _daemon_hooks=None,

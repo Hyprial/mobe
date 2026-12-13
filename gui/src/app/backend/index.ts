@@ -9,6 +9,22 @@ export {
   type BrowserSessionOptions,
 } from './browser-session';
 export { BackendProvider, useBackend } from './context';
+export {
+  MobileShellRoot,
+  createMobileCapabilities,
+  getMobileShellBridge,
+  type MobileBridgeError,
+  type MobileCapabilitiesProjection,
+  type MobileConnectedRenderProps,
+  type MobileHostSummary,
+  type MobilePublicDescriptor,
+  type MobileReconcileSummary,
+  type MobileShellBridge,
+  type MobileShellRootProps,
+  type MobileShellState,
+  type MobileSkewNotice,
+  type MobileVersionMismatchInfo,
+} from './mobile-shell';
 export type {
   BackendConnection,
   BackendDescriptor,

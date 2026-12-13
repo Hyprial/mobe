@@ -99,6 +99,7 @@ class _Harness:
             receipts=self.receipts,
             login_epoch=lambda _home: self.epoch,
             select_agent=lambda _uri: self.selection,
+            original_sender=lambda _attempt: SENDER,
             send_binding=lambda sender, recipient, conversation, key: self.bindings.get(
                 (sender, recipient, conversation, key)
             ),

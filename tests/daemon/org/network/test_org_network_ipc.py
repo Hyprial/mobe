@@ -20,12 +20,13 @@ from tests.support.tailnet_membership import confirm_ipc_removal
 from mobe.identity import DirectoryDevice
 from mobe.kernel import DaemonRequestError
 from mobe.core.app.correlation.bounded_cadence import BoundedCadence
+from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
+from mobe.core.edge.adapters.storage.replicated_spaces.api import MemberInfo, OrgFsError, SpaceInfo
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.ipc import (
     ipc_org_create,
     ipc_org_delete,
-    ipc_org_execute,
     ipc_org_invite,
     ipc_org_join,
     ipc_org_leave,
@@ -39,7 +40,7 @@ from mobe.core.domain.cells.kinds.user.device import (
     write_device_record,
 )
 
-from tests.support.tailnet_membership import FakeMembershipSidecar, key
+from tests.support.tailnet_membership import FakeMembershipSidecar, key, make_tailnet_service
 
 OWNER = "owner@example"
 NODE_ID = "node-a"
@@ -54,6 +55,11 @@ class _FakeApp:
         self.node_id = NODE_ID
         self.owner = OWNER
         self._forwarding_supervisor = FakeMembershipSidecar(now_ms=None)
+        self._tailnet_service = make_tailnet_service(
+            home,
+            get_supervisor=lambda: self._forwarding_supervisor,
+            logger=self._log,
+        )
         self.events: list[tuple[str, str]] = []
         self.records: list[dict[str, Any]] = []
 
@@ -252,10 +258,10 @@ def test_ipc_org_network_keeps_sidecar_when_directory_scan_hangs(
     assert view["paneStatus"]["mappedPeers"] == {"available": True}
 
 
-def test_ipc_org_invite_requires_user(app: _FakeApp) -> None:
+def test_ipc_org_invite_rejects_a_named_recipient(app: _FakeApp) -> None:
     ipc_org_create(app, {"org": "group-acme"})
     with pytest.raises(DaemonRequestError) as raised:
-        ipc_org_invite(app, {"org": "group-acme"})
+        ipc_org_invite(app, {"org": "group-acme", "user": "bob"})
     assert raised.value.code == "INVALID_ARGUMENT"
 
 
@@ -324,6 +330,90 @@ def test_ipc_org_list_reports_the_created_org(app: _FakeApp) -> None:
     assert item["state"] == "active"
 
 
+@pytest.mark.parametrize("role", ["owner", "member", None])
+def test_ipc_org_list_distinguishes_unreadable_membership(
+    app: _FakeApp, monkeypatch: pytest.MonkeyPatch, role: str | None,
+) -> None:
+    created = ipc_org_create(app, {"org": "group-acme"})
+    space_id = created["spaceId"]
+    facade = app._runtime.facade
+    if role != "owner":
+        app.owner = "bob@example"
+    if role == "member":
+        facade.invite(space_id, f"user:{app.owner}", "rw")
+
+    listing = ipc_org_list(app, {})
+    assert listing["leftOrgs"] == []
+    assert listing["orgs"][0]["spaceId"] == space_id
+    assert listing["orgs"][0]["role"] == role
+    assert listing["orgs"][0]["state"] == "active"
+    members = facade.members
+
+    def unavailable(target: str) -> tuple[MemberInfo, ...]:
+        if target == space_id:
+            raise OrgFsError("unavailable")
+        return members(target)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(facade, "members", unavailable)
+        with pytest.raises(DaemonRequestError) as raised:
+            ipc_org_list(app, {})
+        assert raised.value.code == "unavailable"
+        assert raised.value.data == {"spaceId": space_id}
+        with pytest.raises(DaemonRequestError) as public_error:
+            METHOD_REGISTRY.invoke(app, "org.list", {})
+        assert public_error.value.code == raised.value.code
+        assert public_error.value.data == raised.value.data
+
+    assert ipc_org_list(app, {}) == listing
+
+
+def test_ipc_org_list_projects_roles_from_the_selected_space(
+    app: _FakeApp, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    space_id = ipc_org_create(app, {"org": "group-acme"})["spaceId"]
+    facade = app._runtime.facade
+    same_name = facade.create_space("group-acme")
+    app.owner = "bob@example"
+    facade.invite(same_name.space_id, f"user:{app.owner}", "rw")
+    snapshot = facade.spaces()
+    show_duplicate = False
+    list_devices = OrgFsDirectoryStore.list_devices
+
+    def spaces() -> tuple[SpaceInfo, ...]:
+        others = tuple(space for space in snapshot if space != same_name)
+        return (same_name, *others) if show_duplicate else others
+
+    def reveal_duplicate(store: OrgFsDirectoryStore, org: str) -> list[DirectoryDevice]:
+        nonlocal show_duplicate
+        devices = list_devices(store, org)
+        show_duplicate = True
+        return devices
+
+    monkeypatch.setattr(facade, "spaces", spaces)
+    monkeypatch.setattr(OrgFsDirectoryStore, "list_devices", reveal_duplicate)
+    row = ipc_org_list(app, {})["orgs"][0]
+    assert row["spaceId"] == space_id
+    assert row["role"] is None
+
+    with pytest.raises(DaemonRequestError) as ambiguous:
+        ipc_org_list(app, {})
+    assert ambiguous.value.code == "ambiguous-space"
+
+
+def test_ipc_org_list_includes_read_only_members_without_granting_writes(app: _FakeApp) -> None:
+    created = ipc_org_create(app, {"org": "group-acme"})
+    facade = app._runtime.facade
+    facade.invite(created["spaceId"], "user:bob@example", "ro")
+    app.owner = "bob@example"
+
+    with pytest.raises(DaemonRequestError) as denied:
+        ipc_org_leave(app, {"org": "group-acme"})
+    assert denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+
+    assert ipc_org_list(app, {})["orgs"][0]["role"] == "member"
+
+
 def test_ipc_authority_leave_refuses_without_changing_local_state(app: _FakeApp) -> None:
     ipc_org_create(app, {"org": "group-acme"})
     for confirmed in (False, True):
@@ -336,8 +426,10 @@ def test_ipc_authority_leave_refuses_without_changing_local_state(app: _FakeApp)
 
 
 def test_ipc_org_remove_and_delete_round_trip(app: _FakeApp) -> None:
-    ipc_org_create(app, {"org": "group-acme"})
-    ipc_org_invite(app, {"org": "group-acme", "user": "user:bob@example"})
+    created = ipc_org_create(app, {"org": "group-acme"})
+    fs = app._require_orgfs_runtime().facade
+    fs.invite(created["spaceId"], "user:bob@example", "rw")
+    fs.invite(created["aclSpaceId"], "user:bob@example", "ro")
 
     pending = ipc_org_remove(app, {"org": "group-acme", "user": "user:bob@example"})
     assert pending["phase"] == "pending-confirmation"
@@ -365,13 +457,7 @@ def test_ipc_org_join_rejects_a_malformed_link(app: _FakeApp) -> None:
     assert raised.value.code == "INVITE_MALFORMED"
 
 
-@pytest.mark.parametrize(
-    ("handler", "service_method"),
-    [(ipc_org_join, "join"), (ipc_org_execute, "execute")],
-)
-def test_ipc_org_join_and_execute_publish_no_identity_binding(
-    app: _FakeApp, handler: Any, service_method: str
-) -> None:
+def test_ipc_org_join_publishes_no_identity_binding(app: _FakeApp) -> None:
     def publish() -> None:
         raise AssertionError("a join no longer publishes an identity binding")
 
@@ -380,12 +466,12 @@ def test_ipc_org_join_and_execute_publish_no_identity_binding(
     with patch(
         "mobe.core.domain.cells.kinds.org.network.ipc._build_service"
     ) as build_service:
-        getattr(build_service.return_value, service_method).return_value = {
+        build_service.return_value.join.return_value = {
             "org": "group-acme",
             "spaceId": "space-1",
             "steps": [],
         }
-        result = handler(app, {"link": "v1.payload"})
+        result = ipc_org_join(app, {"link": "v1.payload"})
 
     assert result["org"] == "group-acme"
 
@@ -449,9 +535,9 @@ def test_ipc_org_invite_replies_before_the_forwarding_reconcile(
         lambda reason, **fields: cadence.submit(requests.record(reason, **fields))
     )
     try:
-        result = ipc_org_invite(app, {"org": "group-acme", "user": "bob"})
-        assert result["user"] == "bob"
-        assert result["link"].startswith("https://")
+        result = ipc_org_invite(app, {"org": "group-acme"})
+        assert "user" not in result
+        assert result["link"].startswith("mobe://join#v3.")
         assert requests.pending() == 1
         assert not reconciled.is_set(), "the invite reply waited on the forwarding reconcile"
         held.set()
@@ -471,10 +557,43 @@ def test_ipc_org_invite_replies_before_the_forwarding_reconcile(
     assert fields["ok"] is True
     assert fields["code"] is None
     assert fields["org"] == "group-acme"
-    assert fields["user"] == "bob"
+    assert fields.get("user") is None
     assert isinstance(fields["durationMs"], int) and fields["durationMs"] >= 0
     # The invite itself was stored before the reply: the directory holds it.
     assert ("info", "org.org.invite") in app.events
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "code"),
+    [
+        ("tailnetId", "different-root", "INVITE_INVALID"),
+        ("version", 2, "BAD_REQUEST"),
+        ("token", "invalid-shape", "INVITE_MALFORMED"),
+    ],
+)
+def test_ipc_org_invite_rejects_an_inconsistent_sidecar_reply_before_registration(
+    app: _FakeApp, monkeypatch: pytest.MonkeyPatch, field: str, value: object, code: str,
+) -> None:
+    from mobe.identity import INVITES_DIR
+
+    params = {"org": "group-acme"}
+    space_id = ipc_org_create(app, params)["spaceId"]
+    ipc_org_invite(app, params)
+    fs = app._runtime.facade
+    before = {entry.name for entry in fs.listdir(space_id, INVITES_DIR)}
+    assert len(before) == 1
+    sidecar = app._forwarding_supervisor
+    create = sidecar._invite_create
+
+    def inconsistent(request):
+        result = create(request)
+        return {"invite": {**result["invite"], field: value}}
+
+    monkeypatch.setattr(sidecar, "_invite_create", inconsistent)
+    with pytest.raises(DaemonRequestError) as refused:
+        ipc_org_invite(app, params)
+    assert {entry.name for entry in fs.listdir(space_id, INVITES_DIR)} == before
+    assert refused.value.code == code
 
 
 def test_ipc_org_invite_bounds_the_sidecar_call_and_keeps_its_code(app: _FakeApp) -> None:
@@ -494,19 +613,19 @@ def test_ipc_org_invite_bounds_the_sidecar_call_and_keeps_its_code(app: _FakeApp
     sidecar = app._forwarding_supervisor
     sidecar.timeouts.clear()
 
-    ipc_org_invite(app, {"org": "group-acme", "user": "bob"})
+    ipc_org_invite(app, {"org": "group-acme"})
     assert ("invite-create", REQUEST_MEMBERSHIP_WAIT_SECONDS) in sidecar.timeouts
     assert REQUEST_MEMBERSHIP_WAIT_SECONDS <= 10.0
     assert all(timeout == REQUEST_MEMBERSHIP_WAIT_SECONDS for _op, timeout in sidecar.timeouts)
 
     sidecar.failures["invite-create"] = ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT
     with pytest.raises(DaemonRequestError) as timed_out:
-        ipc_org_invite(app, {"org": "group-acme", "user": "carol"})
+        ipc_org_invite(app, {"org": "group-acme"})
     assert timed_out.value.code == ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT
 
     sidecar.failures["invite-create"] = "AUTHORITY_REQUIRED"
     with pytest.raises(DaemonRequestError) as refused:
-        ipc_org_invite(app, {"org": "group-acme", "user": "dave"})
+        ipc_org_invite(app, {"org": "group-acme"})
     assert refused.value.code == "AUTHORITY_REQUIRED"
 
     # The ``peerKey`` network read is a CLI request path too.
@@ -537,7 +656,7 @@ def test_org_invite_does_not_run_forwarding_reconcile_inline(
     )
     app._reconcile_forwarding_endpoints = lambda: time.sleep(7)  # type: ignore[method-assign]
     started = time.monotonic()
-    ipc_org_invite(app, {"org": "group-acme", "user": "user:bob@example"})
+    ipc_org_invite(app, {"org": "group-acme"})
     assert time.monotonic() - started < 1.0
     assert cadence.submitted == 1
 
@@ -555,7 +674,7 @@ def test_org_invite_without_scheduler_never_runs_reconcile_inline(
         calls.append(threading.current_thread().name)
 
     app._reconcile_forwarding_endpoints = reconcile  # type: ignore[method-assign]
-    ipc_org_invite(app, {"org": "group-acme", "user": "user:bob@example"})
+    ipc_org_invite(app, {"org": "group-acme"})
 
     assert calls == []
     assert ("warn", "org.org.reconcile.unscheduled") in app.events

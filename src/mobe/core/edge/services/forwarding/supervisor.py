@@ -19,23 +19,20 @@ from typing import Any
 import uuid
 from enum import StrEnum
 from mobe.kernel import (
+    ActorSpec,
+    AdmissionResult,
     DEFAULT_POLICIES,
     FORWARDING_UP_ENV,
     PROCESS_LIFECYCLE,
     SupervisionPolicy,
 )
-from mobe.kernel import ActorSpec, AdmissionResult
+from .mailbox import ForwardingMailboxMixin
+from .membership.removal import ForwardingOrgLeaveMixin
 from mobe.core.app.bootstrap.discovery import ForwardingEndpoints, ForwardingExposureControl
 
 from .authority import ExposureControl
-from .controller import (
-    ForwardingControllerAuthority,
-    ForwardingSidecarController,
-)
-from .policy import (
-    ADMISSION_KEYS,
-    ForwardingSidecarError,
-)
+from .controller import ForwardingControllerAuthority, ForwardingSidecarController
+from .policy import ADMISSION_KEYS, ForwardingSidecarError, sidecar_exposure
 
 
 _FORWARDING_LAUNCH_KEY = "forwarding-sidecar-relaunch"
@@ -260,7 +257,7 @@ def _environment_controller(
     return ForwardingSidecarController.from_environment(environ, on_exit=on_exit)
 
 
-class ForwardingSidecarSupervisor:
+class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin, ForwardingMailboxMixin):
     """Bounded-relaunch owner for the environment-configured sidecar process.
 
     A sidecar that dies once used to mean forwarding stayed down until the
@@ -292,11 +289,15 @@ class ForwardingSidecarSupervisor:
         jitter_source: Callable[[], float] = random.random,
         own_io: bool = False,
         desired_exposures: Callable[[], Sequence[Mapping[str, object]]] | None = None,
+        desired_mobile_exposure: Callable[[], tuple[int, str] | None] | None = None,
         slots: Callable[[], tuple[str, ...]] | None = None,
         slot_transport: str = "unix",
         on_slots_reported: Callable[[tuple[str, ...]], None] | None = None,
         up_slots: Callable[[], tuple[str, ...]] | None = None,
         on_installed: Callable[[], object] | None = None,
+        admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
+        org_member_admitter: Callable[[str, str, str, str, str, str], str] | None = None,
+        launch_environ: Callable[[Mapping[str, str]], Mapping[str, str]] | None = None,
     ) -> None:
         self._environ = dict(environ)
         self._event_log = event_log
@@ -321,11 +322,15 @@ class ForwardingSidecarSupervisor:
         self._state_owner_closed = False
         self._closing_backend: ForwardingEndpoints | None = None
         self._desired_exposures = desired_exposures or (lambda: ())
+        self._desired_mobile_exposure = desired_mobile_exposure or (lambda: None)
         self._slots = slots
         self._slot_transport = slot_transport
         self._on_slots_reported = on_slots_reported
         self._up_slots = up_slots
         self._on_installed = on_installed
+        self._admission_source = admission_source
+        self._org_member_admitter = org_member_admitter
+        self._launch_environ_projector = launch_environ
         self._lock = threading.Lock()
         self._endpoints: ForwardingEndpoints | None = None
         self._failures: deque[float] = deque()
@@ -425,6 +430,39 @@ class ForwardingSidecarSupervisor:
     def unexpose(self, port: int) -> None:
         self._exposure_control().unexpose(port)
 
+    @property
+    def mobile_expose_capable(self) -> bool:
+        backend = self.endpoints()
+        if backend is None:
+            return False
+        return getattr(backend.controller, "mobile_expose_capable", False) is True
+
+    @property
+    def mobile_exposed_port(self) -> int | None:
+        backend = self.endpoints()
+        if backend is None:
+            return None
+        value = getattr(backend.controller, "mobile_exposed_port", None)
+        return value if type(value) is int else None
+
+    def mobile_expose(self, port: int, target: str) -> dict[str, object]:
+        backend = self.endpoints()
+        if backend is None:
+            raise ForwardingSidecarError(
+                "forwarding sidecar is not running",
+                code="FORWARDING_UNAVAILABLE",
+            )
+        return backend.controller.mobile_expose(port, target)
+
+    def mobile_unexpose(self, port: int) -> None:
+        backend = self.endpoints()
+        if backend is None:
+            raise ForwardingSidecarError(
+                "forwarding sidecar is not running",
+                code="FORWARDING_UNAVAILABLE",
+            )
+        backend.controller.mobile_unexpose(port)
+
     def peer_key(self, address: str) -> dict[str, object]:
         backend = self.endpoints()
         if backend is None:
@@ -445,16 +483,28 @@ class ForwardingSidecarSupervisor:
             self.last_membership_observation = {'code': error.code, 'observedAtMs': int(time.time() * 1000)}
             raise
         if op == 'membership-status' and not params.get('tailnetId'):
-            from .membership.projection import public_observation
+            from mobe.core.edge.services.tailnet import public_observation
             self.last_membership_observation = public_observation(result) | {
                 'observedAtMs': int(time.time() * 1000), 'observedMonotonic': time.monotonic(),
                 'sidecarPid': self.current_pid}
         return result
 
-    def derive_client_key(self, server_public: str) -> str:
+    def derive_client_key(
+        self,
+        server_public: str,
+        *,
+        timeout: float | None = None,
+        cancel: threading.Event | None = None,
+    ) -> str:
         backend = self.endpoints()
         if backend is None:
-            raise ForwardingSidecarError("forwarding sidecar is not running")
+            raise ForwardingSidecarError(
+                "forwarding sidecar is not running", code="AUTHORITY_UNREACHABLE"
+            )
+        if timeout is not None or cancel is not None:
+            return backend.controller.derive_client_key(
+                server_public, timeout=timeout, cancel=cancel
+            )
         return backend.controller.derive_client_key(server_public)
 
     def map_peer(self, peer: str, address: str, slot: str) -> str:
@@ -731,23 +781,27 @@ class ForwardingSidecarSupervisor:
             self._spawn(expected_generation=expected_generation)
 
     def _launch_environ(self) -> Mapping[str, str]:
-        """Refresh persisted TCP slot ports for every sidecar incarnation."""
+        """Refresh slots and policy, keeping raw projection errors out of launch logs."""
 
-        if self._up_slots is None or self._slot_transport != "tcp":
-            return self._environ
-        raw = self._environ.get(FORWARDING_UP_ENV)
-        if not isinstance(raw, str) or not raw.strip():
-            return self._environ
-        try:
-            up = json.loads(raw)
-        except ValueError:
-            return self._environ
-        if not isinstance(up, dict):
-            return self._environ
-        up["slots"] = list(self._up_slots())
         environ = dict(self._environ)
-        environ[FORWARDING_UP_ENV] = json.dumps(up, separators=(",", ":"))
-        return environ
+        raw = environ.get(FORWARDING_UP_ENV)
+        if self._up_slots is not None and self._slot_transport == "tcp" and isinstance(raw, str) and raw.strip():
+            try:
+                up = json.loads(raw)
+            except ValueError:
+                up = None
+            if isinstance(up, dict):
+                up["slots"] = list(self._up_slots())
+                environ[FORWARDING_UP_ENV] = json.dumps(up, separators=(",", ":"))
+        if self._launch_environ_projector is None:
+            return environ
+        try:
+            projected = self._launch_environ_projector(environ)
+            if isinstance(projected, Mapping):
+                return dict(projected)
+        except Exception:
+            pass
+        raise ForwardingSidecarError("forwarding launch environment is unavailable")
 
     def _report_slots(self, controller: Any) -> None:
         """Persist this incarnation's TCP ports before allow replay."""
@@ -779,21 +833,37 @@ class ForwardingSidecarSupervisor:
 
         controller: Any | None = None
         try:
-            controller = self._controller_factory(self._launch_environ(), _exit)
+            launch_environ = self._launch_environ()
+            if self._controller_factory is _environment_controller:
+                controller = ForwardingSidecarController.from_environment(
+                    launch_environ, on_exit=_exit,
+                    admission_source=self._admission_source,
+                    org_member_admitter=self._org_member_admitter,
+                )
+            else:
+                controller = self._controller_factory(launch_environ, _exit)
+                if self._admission_source is not None:
+                    controller.set_admission_description_source(self._admission_source)
+                if self._org_member_admitter is not None:
+                    controller.set_org_member_admitter(self._org_member_admitter)
             exposure_control = ExposureControl(controller)
             self._report_slots(controller)
             for exposure in self._desired_exposures():
-                # A single exposure the sidecar refuses is logged and skipped;
-                # it must not stop peer forwarding from starting.
                 try:
-                    exposure_control.expose(exposure, admission=ADMISSION_KEYS, keys=())
+                    exposure_control.expose(sidecar_exposure(exposure), admission=ADMISSION_KEYS, keys=())
                 except ForwardingSidecarError as error:
-                    self._event_log(
-                        "error",
-                        "network.exposure.rejected",
-                        port=exposure.get("port"),
-                        detail=str(error)[:500],
-                    )
+                    self._event_log("error", "network.exposure.rejected", port=exposure.get("port"), detail=str(error)[:500])
+            try:
+                mobile_desired = self._desired_mobile_exposure()
+            except Exception as error:
+                self._event_log("warn", "network.mobile_exposure.resolve_failed", errorType=type(error).__name__, detail=str(error)[:500])
+                mobile_desired = None
+            if mobile_desired is not None and getattr(controller, "mobile_expose_capable", False) is True:
+                mobile_port, mobile_target = mobile_desired
+                try:
+                    controller.mobile_expose(mobile_port, mobile_target)
+                except ForwardingSidecarError as error:
+                    self._event_log("warn", "network.mobile_exposure.rejected", port=mobile_port, detail=str(error)[:500])
         except Exception as error:  # noqa: BLE001 - visible no-fallback path
             if controller is not None:
                 try:

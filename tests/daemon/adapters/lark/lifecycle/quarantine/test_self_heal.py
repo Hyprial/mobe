@@ -48,7 +48,7 @@ class Launcher:
 
 
 @pytest.fixture
-def system(monkeypatch):
+def system(monkeypatch, actor_host):
     monkeypatch.setattr(
         "random.uniform",
         lambda low, high: (low + high) / 2,
@@ -61,7 +61,7 @@ def system(monkeypatch):
     runtime = AdapterRuntime(
         launcher, ChannelConfiguration(gateways=gateways),
         retry_interval=0, clock=lambda: now[0],
-    )
+    actor_host=actor_host)
     try:
         yield runtime, launcher, now
     finally:

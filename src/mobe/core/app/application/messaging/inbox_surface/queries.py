@@ -28,6 +28,7 @@ from mobe.core.domain.messaging.inbox.contracts.summary import body_bytes, body_
 from mobe.core.domain.messaging.inbox import batch as inbox_batch
 from mobe.core.domain.messaging.inbox import AckResult
 from mobe.core.app.application.messaging.inbox_surface.lookup import _MessageSendLookupMixin
+from mobe.core.app.application.messaging.inbox_surface.recovery import _MemberDeliveryRecoveryMixin
 from mobe.core.app.application.messaging.inbox_surface.origin_custody import _OriginCustodyMixin
 
 from mobe.core.app.application.messaging.delivery.sends import (
@@ -89,7 +90,7 @@ def _batch_cursor_error(error: inbox_batch.CursorError) -> DaemonRequestError:
     return DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error))
 
 
-class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin):
+class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _MemberDeliveryRecoveryMixin):
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     def _running_actor_uris(self) -> frozenset[str]:
@@ -212,8 +213,8 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin):
             return tuple(self._inbox.pending_messages(key))
         return tuple(admitted_pending(key, now_ms=time.time_ns() // 1_000_000))
 
-    def _ipc_message_query(self, params) -> Any:
-        return self._message_query(params)
+    def _ipc_message_query(self, params, *, _trusted_message_origin=None) -> Any:
+        return self._project_member_deliveries(params, _trusted_message_origin, self._message_query(params))
 
     def _ipc_message_pending_list(self, method, params, _trusted_message_origin: str | None = None) -> Any:
         caller = self._authenticated_message_caller(

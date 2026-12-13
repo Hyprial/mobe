@@ -183,12 +183,13 @@ def test_agent_created_parent_expands_with_managed_worker_and_expansion(tmp_path
         graph_store.close()
 
 
-def test_user_email_created_parent_expansion_behavior_is_unchanged(tmp_path):
+@pytest.mark.parametrize("sender", ["user:alice@example.com", "user:u.ou_" + "1" * 32])
+def test_human_created_parent_expands_with_registered_owner(tmp_path, sender):
     graph_store = store(tmp_path)
     try:
         parent_id, context = _prepared_parent_and_child(
             graph_store,
-            sender="user:alice@example.com",
+            sender=sender,
             local_owner="alice@example.com",
             machine="parent-machine",
             child_nodes=(

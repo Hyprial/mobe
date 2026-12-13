@@ -38,7 +38,7 @@ Decision notes (phase B, S8 attach):
 - custody=external is enforced, not only described (S8 review):
   ``refuse_external_launch`` is called by every daemon path that would
   launch or bind a daemon-supervised harness (harness-bound ``agent.create``,
-  ``agent.start.preflight``, the ``lifecycle.start`` funnel), and
+  and the daemon's internal start funnel), and
   ``refuse_reserved_capabilities`` keeps ``agent.create`` from writing the
   ``custody`` fact, so only ``agent.attach`` creates an external agent.
   Both refuse with the existing ``INVALID_ARGUMENT`` code.
@@ -62,7 +62,7 @@ from typing import Any
 
 from mobe.core.domain.cells.model import Cell, CellBinding, CellError, CellMember, CellScope
 from mobe.core.domain.cells.ports import CellRuntimePort, CellSpec
-from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors
+from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, subject_cell_id
 
 CUSTODY_CAPABILITY = "custody"
 ATTACHED_CAPABILITY = "attached"
@@ -102,6 +102,71 @@ def registration_key(agent: Any) -> str:
         return str(agent.cell_id)
     state = "attached" if is_attached(agent) else "detached"
     return f"{agent.cell_id}:{CUSTODY_EXTERNAL}:{state}"
+
+
+def require_agent_cell(runtime: Any, agent: Any) -> Cell:
+    if runtime is None:
+        raise DaemonRequestError(
+            ipc_errors.DAEMON_ERROR, "cell runtime is unavailable"
+        )
+    cell = runtime.lookup(agent.cell_id)
+    if cell is None:
+        raise DaemonRequestError(
+            ipc_errors.DAEMON_ERROR, f"cell {agent.cell_id} is not loaded"
+        )
+    if cell.kind != "agent":
+        raise DaemonRequestError(
+            ipc_errors.INVALID_ARGUMENT,
+            f"cell {cell.cell_id} has kind {cell.kind!r}; expected 'agent'",
+        )
+    if cell.retired:
+        raise DaemonRequestError(
+            ipc_errors.INVALID_ARGUMENT,
+            f"cell {cell.cell_id} is retired and cannot be accessed",
+        )
+    agent_id = getattr(agent, "agent_id", None)
+    if not isinstance(agent_id, str) or not agent_id:
+        raise DaemonRequestError(
+            ipc_errors.INVALID_ARGUMENT,
+            f"agent {getattr(agent, 'actor', '')!r} is missing a valid agent_id",
+        )
+    expected_cell_id = subject_cell_id("agent", agent_id)
+    if cell.cell_id != expected_cell_id:
+        raise DaemonRequestError(
+            ipc_errors.INVALID_ARGUMENT,
+            f"cell {cell.cell_id} does not match subject cell {expected_cell_id} for agent {agent_id!r}",
+        )
+    expected_binding = CellBinding.subject(agent_id)
+    if cell.binding != expected_binding:
+        raise DaemonRequestError(
+            ipc_errors.INVALID_ARGUMENT,
+            f"cell {cell.cell_id} binding does not match subject({agent_id!r})",
+        )
+    local_authority = getattr(getattr(runtime, "identity", None), "authority", None)
+    if isinstance(local_authority, str) and local_authority and cell.authority != local_authority:
+        raise DaemonRequestError(
+            ipc_errors.INVALID_ARGUMENT,
+            f"cell {cell.cell_id} has authority {cell.authority!r}; expected {local_authority!r}",
+        )
+    return cell
+
+
+def is_user_agent_cell(agent: Any, cell: Cell) -> bool:
+    from mobe.core.domain.cells.user_agent.naming import USER_AGENT_TEMPLATE, is_user_agent
+
+    return is_user_agent(agent) or cell.param("agent.template") == USER_AGENT_TEMPLATE
+
+
+def owned_harness_members(runtime, agents, owner):
+    """Read the current harness member identities of the owner's local agent cells."""
+    from mobe.core.domain.cells.structure import parse_structure
+
+    for agent in agents:
+        if agent.owner == owner:
+            cell = require_agent_cell(runtime, agent)
+            if not is_user_agent_cell(agent, cell):
+                for member in parse_structure(cell).harness_members:
+                    yield agent.agent_id, member.name
 
 
 def agent_cell_spec(agent: Any) -> CellSpec:
@@ -200,7 +265,7 @@ def refuse_custody_launch(
     *,
     owner: str | None = None,
 ) -> None:
-    """The S8 custody guards of ``agent.create`` and ``agent.start.preflight``.
+    """The S8 custody guards of ``agent.create``.
 
     *agent* is the record already registered under the requested name, or
     None.  A new agent may not carry the reserved ``custody`` capability; an
@@ -218,9 +283,7 @@ def refuse_custody_launch(
         refuse_foreign_owner_launch(agent, owner)
     harness = params.get("harness")
     bound = isinstance(harness, str) and bool(harness)
-    if method == "agent.start.preflight" or (
-        method == "agent.create" and params.get("existing") == "reuse" and bound
-    ):
+    if method == "agent.create" and params.get("existing") == "reuse" and bound:
         refuse_external_launch(agent)
 
 
@@ -281,6 +344,7 @@ def register_agents(
 
 
 __all__ = [
+    "is_user_agent_cell", "owned_harness_members", "require_agent_cell",
     "ATTACHED_CAPABILITY",
     "CUSTODY_CAPABILITY",
     "CUSTODY_DAEMON",

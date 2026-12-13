@@ -8,6 +8,12 @@
 #   ``added_at`` strictly later than the removed one (design §9 R8).
 # - Design §3.2 / §3.4: only the owner changes members and the space root;
 #   a ro member's local write is refused with ``not-a-member``.
+# - KP-283 (2026-12-07): the owner's resident space sync, which answers the
+#   member's holder query, is created asynchronously after create_space.
+#   ``_joined`` joins only after ``owner.runtime._mesh`` has returned that
+#   sync. #294 added the same kind of wait (through ``owner.sync``) for
+#   KP-232. Before it, a join that overtook the creation failed with
+#   ``no-holder-online``.
 """Membership contracts: invite, members, remove_member, meta, join."""
 
 from __future__ import annotations
@@ -76,6 +82,31 @@ def test_a_member_invited_again_after_removal_gets_a_later_added_at(orgfs_impl) 
     assert _instant(back.added_at) > _instant(first.added_at)
 
 
+def test_conditional_removal_preserves_a_replaced_membership(orgfs_impl) -> None:
+    fs = orgfs_impl.make_facade("user:owner")
+    space_id = fs.create_space("team").space_id
+    user = "user:reader"
+
+    def snapshot():
+        return next(row for row in fs.read_space_members(space_id).rows if row.principal == user)
+
+    fs.invite(space_id, user, "rw")
+    first = snapshot()
+    fs.remove_member(space_id, user)
+    fs.invite(space_id, user, first.mode)
+    replacement = snapshot()
+    assert replacement.added_at != first.added_at
+
+    with pytest.raises(OrgFsError) as stale:
+        fs.remove_member(space_id, user, expected=first)
+    assert stale.value.code == "stale-write"
+    assert stale.value.details["reason"] == "member-row-mismatch"
+    assert snapshot() == replacement
+
+    fs.remove_member(space_id, user, expected=replacement)
+    assert {row.user for row in fs.members(space_id)} == {"user:owner"}
+
+
 def _instant(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
@@ -131,6 +162,7 @@ def _joined(orgfs_impl, tmp_path, mode: str):
     connection = orgfs_impl.connect(owner, member)
     space = owner.facade.create_space("team")
     owner.facade.invite(space.space_id, "user:member", mode)
+    assert owner.runtime._mesh(space.space_id) is not None
     assert member.facade.join(space.space_id) == space
     return owner, member, connection, space
 

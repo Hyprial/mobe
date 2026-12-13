@@ -247,6 +247,7 @@ def production_daemon_alive(home: Path | None = None) -> bool:
 #: per infra-ops the same day): full match, case-sensitive.
 E2E_TEST_NODE_ID = re.compile(r"e2e-[a-z0-9][a-z0-9._-]*")
 E2E_TEST_OWNER = "e2e"
+E2E_TEST_ISSUER = "https://issuer.invalid"
 _LOOPBACK_LISTEN = re.compile(r"tcp/127\.0\.0\.1:[1-9][0-9]{0,4}")
 
 
@@ -399,6 +400,7 @@ class IsolatedDaemon:
         connect: str | None = None,
         tailcat_forwarding: bool = False,
         gossip: bool = False,
+        committed_test_identity: bool = False,
     ) -> None:
         if gossip and not tailcat_forwarding:
             # Fail closed: gossip is only reachable through the forwarding opt-in, so
@@ -437,6 +439,9 @@ class IsolatedDaemon:
                 "MOBE_NETWORK_ISOLATED": "1",
             }
         )
+        self._committed_test_identity = committed_test_identity
+        if committed_test_identity:
+            del self.env["MOBE_OWNER"]
         if tailcat_forwarding:  # lazy: this module is also loaded by path, off sys.path
             from _tailcat_isolation import tailcat_forwarding_env
             self.env.update(tailcat_forwarding_env(gossip=gossip))
@@ -597,13 +602,41 @@ class IsolatedDaemon:
         if settings.exists():
             if json.loads(settings.read_text(encoding="utf-8")).get("autoUpgrade") is True:
                 problems.append("settings.json enables autoUpgrade")
-        if not self.env.get("MOBE_OWNER", "").strip():
-            problems.append("MOBE_OWNER is unset (identity would ask `tailscale whoami`)")
+        if not self.env.get("MOBE_OWNER", "").strip() and not self._has_test_binding(home):
+            problems.append("MOBE_OWNER is unset (no pinned test login; identity would ask `tailscale whoami`)")
         if problems:
             raise AssertionError(
                 "isolated test home would reach the network through a path "
                 "MOBE_NETWORK_ISOLATED does not close: " + "; ".join(problems)
             )
+
+    def use_committed_tailcat_identity(self, owner: str, user_id: str, issuer: str) -> None:
+        if not self.tailcat_forwarding:
+            raise ValueError("committed Tailcat identity requires a forwarding test home")
+        self._tailcat_identity = (owner, user_id, issuer)
+        self.env.pop("MOBE_USER_ID", None)
+        self.env.pop("MOBE_OWNER", None)
+        if not self._has_test_binding(self.root / "home"):
+            raise AssertionError("Tailcat fixture home lacks the expected committed identity")
+
+    def _has_test_binding(self, home: Path) -> bool:
+        identity = getattr(self, "_tailcat_identity", None)
+        if identity is not None:
+            from mobe.core.app.configuration.identity import bound_user_uid
+            from mobe.identity import resolve_node_owner, resolve_node_user_id
+
+            owner, user_id, issuer = identity
+            return (self.tailcat_forwarding and not self.env.get("MOBE_USER_ID")
+                    and self.env.get("MOBE_HOME") == str(home)
+                    and resolve_node_owner(self.env, mobe_home=home) == owner
+                    and resolve_node_user_id(self.env, mobe_home=home) == user_id
+                    and bound_user_uid(home, owner, user_id, issuer) is not None)
+        if (not self._committed_test_identity or self.env.get("MOBE_USER_ID")
+                or self.env.get("MOBE_NETWORK_ISOLATED") != "1" or self.env.get("MOBE_HOME") != str(home)):
+            return False
+        from mobe.core.app.configuration.identity import bound_user_uid
+
+        return bound_user_uid(home, E2E_TEST_OWNER, paired_user_id(E2E_TEST_OWNER), E2E_TEST_ISSUER) is not None
 
     def _feishu_problems(self, home: Path) -> list[str]:
         """Feishu gateways/credentials in the home that this daemon may not load.

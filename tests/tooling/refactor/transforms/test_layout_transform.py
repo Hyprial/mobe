@@ -47,6 +47,9 @@ class LayoutTests(RepoFixture):
             ],
         )
         self.assertEqual(outcome.status, "applied", outcome.diagnostics)
+        self.assertEqual(outcome.detail["import_rewrites"], [
+            {"from": "mobe.agents.registry", "to": "mobe.identity.registry", "matches": 1},
+        ])
         self.assertFalse((self.root / "src/mobe/agents/registry.py").exists() and not ws.is_dirty("src/mobe/agents/registry.py"))
         self.assertEqual(ws.read("src/mobe/identity/registry.py"), b"class AgentRegistry:\n    pass\n")
         self.assertEqual(
@@ -61,6 +64,9 @@ class LayoutTests(RepoFixture):
             moves=[{"from": "src/mobe/agents/pair.py", "to": "src/mobe/daemon/nested/pair.py"}],
         )
         self.assertEqual(outcome.status, "applied", outcome.diagnostics)
+        self.assertEqual(outcome.detail["relative_import_rewrites"], [
+            {"path": "src/mobe/daemon/nested/pair.py", "matches": 1},
+        ])
         content = ws.read("src/mobe/daemon/nested/pair.py").decode()
         # helpers still lives in mobe.agents; the moved file's relative
         # import must be re-expressed from its new package

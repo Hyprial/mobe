@@ -20,6 +20,7 @@ from mobe.core.edge.adapters.platform.lark import (
 )
 from mobe.core.edge.adapters.platform.lark.state import store as state_module
 from mobe.core.edge.adapters.platform.lark.worker.daemon_link import _Harness
+from mobe.core.domain.messaging.inbox.contracts.summary import summary_from_text
 from mobe.core.app.identity.impl.alias_resolver import (
     AliasKind,
     AliasRecord,
@@ -36,6 +37,7 @@ from mobe.core.domain.messaging.inbox.contracts.ports import SubmissionCompleted
 from mobe.core.domain.messaging.inbox.service import InboxService
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.support.actor_hosts import new_actor_host
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 
 
 class _Logs:
@@ -56,7 +58,7 @@ class _Platform(_Lark):
 
 
 class _Rig:
-    def __init__(self, root: Path, phase="after-commit", budget=0):
+    def __init__(self, root: Path, phase="after-commit", budget=0, *, actor_host):
         self.root = root
         self.entered = threading.Event()
         self.release = threading.Event()
@@ -119,7 +121,7 @@ class _Rig:
         self.state_path = root / "lark.sqlite3"
         self.logs = _Logs()
         self.platform = _Platform(self.message)
-        self.adapter = LarkAdapter(state=LarkStateStore(self.state_path), lark=self.platform, harness=_Harness(self.short_socket), routes=self.routes, channel_actor_id="adapter:lark:test", logger=self.logs, org_context_path=root / "no-org-context", transient_retry_budget=budget, transient_retry_backoff_initial=.001, transient_retry_backoff_max=.002)
+        self.adapter = LarkAdapter(state=LarkStateStore(self.state_path), lark=self.platform, harness=_Harness(self.short_socket, summarize=summary_from_text), routes=self.routes, channel_actor_id="adapter:lark:test", logger=self.logs, org_context_path=root / "no-org-context", transient_retry_budget=budget, transient_retry_backoff_initial=.001, transient_retry_backoff_max=.002, actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
 
     def close(self):
         self.release.set()
@@ -132,10 +134,10 @@ class _Rig:
 
 
 @pytest.fixture
-def make_rig(tmp_path):
+def make_rig(tmp_path, actor_host):
     rigs = []
     def make(**kwargs):
-        rig = _Rig(tmp_path, **kwargs)
+        rig = _Rig(tmp_path, actor_host=actor_host, **kwargs)
         rigs.append(rig)
         return rig
     yield make
@@ -195,7 +197,7 @@ def test_unknown_exhaustion_survives_process_rebuild_and_pin_change(make_rig):
     rig.release.set()
     assert rig.settled.wait(3)
     # Real process reconstruction: no parent adapter/request object survives.
-    script = "\nimport json,sys\nfrom pathlib import Path\nsys.path.insert(0,sys.argv[1])\nfrom tests.daemon.adapters.lark.outbound.test_lark_submission_outcome_unknown import _Platform,_Routes\nfrom mobe.core.edge.adapters.platform.lark import LarkAdapter,LarkInboundMessage,LarkStateStore,ActorTarget\nfrom mobe.core.edge.adapters.platform.lark.worker.daemon_link import _Harness\nclass ChangedRoutes(_Routes):\n    target=ActorTarget('agent:test-owner:lark-idempotency-node:new-target','new-target','new-target')\n    def routed_actor(self,conversation_id):\n        raise AssertionError('recovery must not resolve a changed binding')\nmessage=LarkInboundMessage(**json.loads(sys.argv[4]))\nadapter=LarkAdapter(state=LarkStateStore(Path(sys.argv[2])),lark=_Platform(message),harness=_Harness(Path(sys.argv[3])),routes=ChangedRoutes(),channel_actor_id='adapter:lark:test',org_context_path=Path(sys.argv[2]).parent/'no-context')\ntry:\n    result=adapter.recover_message(message.message_id)\n    print(json.dumps({'status':result.status,'messageId':result.harness_message_id,'pending':adapter._state.pending_inbound_submission(message.message_id),'deadLetters':len(adapter.dead_letters())}))\nfinally:adapter.close()\n"
+    script = "\nimport json,sys\nfrom pathlib import Path\nsys.path.insert(0,sys.argv[1])\nfrom tests.daemon.adapters.lark.outbound.test_lark_submission_outcome_unknown import _Platform,_Routes\nfrom mobe.core.edge.adapters.platform.lark import LarkAdapter,LarkInboundMessage,LarkStateStore,ActorTarget\nfrom mobe.core.edge.adapters.platform.lark.worker.daemon_link import _Harness\nfrom mobe.core.domain.messaging.inbox.contracts.summary import summary_from_text\nfrom tests.support.actor_hosts import new_actor_host\nfrom mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS\nclass ChangedRoutes(_Routes):\n    target=ActorTarget('agent:test-owner:lark-idempotency-node:new-target','new-target','new-target')\n    def routed_actor(self,conversation_id):\n        raise AssertionError('recovery must not resolve a changed binding')\nmessage=LarkInboundMessage(**json.loads(sys.argv[4]))\nhost=new_actor_host()\nadapter=LarkAdapter(state=LarkStateStore(Path(sys.argv[2])),lark=_Platform(message),harness=_Harness(Path(sys.argv[3]),summarize=summary_from_text),routes=ChangedRoutes(),channel_actor_id='adapter:lark:test',org_context_path=Path(sys.argv[2]).parent/'no-context',actor_host=host,alarms=LARK_WORKER_ALARMS)\ntry:\n    result=adapter.recover_message(message.message_id)\n    print(json.dumps({'status':result.status,'messageId':result.harness_message_id,'pending':adapter._state.pending_inbound_submission(message.message_id),'deadLetters':len(adapter.dead_letters())}))\nfinally:\n    adapter.close()\n    assert host.shutdown()\n"
     changed = replace(rig.message, text="changed platform text", event_id="new-event", content_status="unsupported")
     completed = subprocess.run([sys.executable, "-c", script, str(Path(__file__).resolve().parents[5] / 'tests'), str(rig.state_path), str(rig.short_socket), json.dumps(asdict(changed))], text=True, capture_output=True, check=True, timeout=15)
     recovered = json.loads(completed.stdout)

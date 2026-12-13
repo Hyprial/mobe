@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 from mobe.daemon import NetworkProfile
 from mobe.core.domain.cells.kinds.org.document import parse_document, serialize_document
 from mobe.cli.commands.common import support as _cli_support
-from mobe.core.app.login import oidc
+from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
@@ -331,7 +331,6 @@ def test_org_create_passes_the_org_name_through(monkeypatch, tmp_path: Path) -> 
             "org": "group-acme",
             "spaceId": "space-1",
             "existed": False,
-            "casdoorGroup": "not-configured",
             "devicePublished": True,
         }
 
@@ -400,16 +399,16 @@ def test_org_create_rejects_a_non_group_name_before_ipc(
 
 
 def _invite_result() -> dict[str, object]:
-    """The daemon's post-§5.1 invite answer: one payload, three forms."""
-    https = "https://invite.mobe.invalid/join#v1.secretpayload"
+    """The daemon's recipient-free v3 invite answer: one payload, three forms."""
+    link = "mobe://join#v3.secretpayload"
     return {
         "org": "group-acme",
         "spaceId": "space-1",
-        "user": "bob",
-        "link": https,
-        "deepLink": "mobe://join#v1.secretpayload",
-        "command": f"mobe org join '{https}'",
-        "invite": "mobe-invite:v1:secretpayload",
+        "aclSpaceId": "space-1-acl",
+        "link": link,
+        "deepLink": link,
+        "command": f"mobe org join '{link}'",
+        "invite": "mobe-invite:v3:secretpayload",
         "expiresAt": "2026-10-04T00:00:00+00:00",
     }
 
@@ -427,46 +426,85 @@ def test_org_invite_json_passes_the_three_link_forms_through(
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
     result = CliRunner().invoke(
-        _cli_root_app, ["org", "invite", "group-acme", "--user", "bob", "--json"]
+        _cli_root_app, ["org", "invite", "group-acme", "--json"]
     )
 
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert payload["ok"] is True
-    for field in ("link", "deepLink", "command", "invite", "expiresAt"):
+    for field in ("org", "spaceId", "aclSpaceId", "link", "deepLink", "command", "invite", "expiresAt"):
         assert payload[field] == _invite_result()[field]
+    assert payload["link"].startswith("mobe://join#v3.")
+    assert payload["invite"].startswith("mobe-invite:v3:")
+    assert "user" not in payload
+    assert "member" not in payload
+    assert "aclMember" not in payload
     assert observed == {
         "method": "org.invite",
-        "params": {"org": "group-acme", "user": "bob"},
+        "params": {"org": "group-acme"},
     }
 
 
-def test_org_invite_human_prints_the_https_link_and_the_command(
+def test_org_invite_and_group_alias_reject_user_and_send_userless_org(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _org_ipc_env(monkeypatch, tmp_path)
+    calls: list[tuple[str, object]] = []
+
+    def request(method, params=None, **_kwargs):
+        calls.append((method, params))
+        return _invite_result()
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+
+    for argv in (
+        ["org", "invite", "group-acme", "--user", "bob"],
+        ["org", "invite", "group-acme", "bob"],
+        ["org", "group", "invite", "group-acme", "--user", "bob"],
+        ["org", "group", "invite", "group-acme", "bob"],
+    ):
+        rejected = CliRunner().invoke(_cli_root_app, argv)
+        assert rejected.exit_code == 2, (argv, rejected.output)
+    assert calls == []
+
+    alias = CliRunner().invoke(
+        _cli_root_app, ["org", "group", "invite", "acme", "--json"]
+    )
+    assert alias.exit_code == 0, alias.output
+    payload = json.loads(alias.stdout)
+    assert payload["ok"] is True
+    assert "user" not in payload
+    assert "member" not in payload
+    assert "aclMember" not in payload
+    assert calls == [("org.invite", {"org": "group-acme"})]
+
+
+def test_org_invite_human_prints_the_link_and_the_command(
     monkeypatch, tmp_path: Path
 ) -> None:
     _org_ipc_env(monkeypatch, tmp_path)
 
     def request(method, params=None, **_kwargs):
+        assert method == "org.invite"
+        assert params == {"org": "group-acme"}
         return _invite_result()
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
-    result = CliRunner().invoke(_cli_root_app, ["org", "invite", "group-acme", "--user", "bob"])
+    result = CliRunner().invoke(_cli_root_app, ["org", "invite", "group-acme"])
 
     assert result.exit_code == 0, result.output
-    https = _invite_result()["link"]
-    assert https in result.stdout
-    assert f"或在终端执行：mobe org join '{https}'" in result.stdout
-    # The https link appears exactly twice: its own line and inside the
-    # command; nothing else leaks the payload.
-    assert result.stdout.count(https) == 2
+    link = _invite_result()["link"]
+    assert link in result.stdout
+    assert f"或在终端执行：mobe org join '{link}'" in result.stdout
+    assert result.stdout.count(link) == 2
     assert "secretpayload" not in (result.stderr or "")
 
 
 def test_org_join_passes_every_link_form_through_untouched(
     monkeypatch, tmp_path: Path
 ) -> None:
-    """https / mobe:// / 裸 token / 裸 v1.：shell 不解码，原样交给 daemon。"""
+    """mobe:// / 裸 token / 裸 v3.：shell 不解码，原样交给 daemon。"""
     _org_ipc_env(monkeypatch, tmp_path)
     calls: list[dict[str, object]] = []
 
@@ -478,10 +516,9 @@ def test_org_join_passes_every_link_form_through_untouched(
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
     forms = [
-        "https://invite.mobe.invalid/join#v1.payload",
-        "mobe://join#v1.payload",
-        "mobe-invite:v1:payload",
-        "v1.payload",
+        "mobe://join#v3.payload",
+        "mobe-invite:v3:payload",
+        "v3.payload",
     ]
     for form in forms:
         result = CliRunner().invoke(_cli_root_app, ["org", "join", form, "--json"])
@@ -508,13 +545,13 @@ def test_org_join_reads_the_link_from_stdin_to_avoid_shell_history(
     result = CliRunner().invoke(
         _cli_root_app,
         ["org", "join", "-", "--json"],
-        input="mobe-invite:v1:from-stdin\n",
+        input="mobe-invite:v3:from-stdin\n",
     )
 
     assert result.exit_code == 0, result.output
     assert observed == {
         "method": "org.join",
-        "params": {"link": "mobe-invite:v1:from-stdin"},
+        "params": {"link": "mobe-invite:v3:from-stdin"},
     }
 
 
@@ -524,7 +561,7 @@ def test_org_join_never_starts_a_device_grant(monkeypatch, tmp_path: Path) -> No
         json.dumps(
             {
                 "owner": "alicesmith",
-                "identityMode": "casdoor",
+                "identityMode": "oidc",
                 "identityIssuer": "https://issuer.invalid",
                 "userId": "user.feishu.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "username": "alicesmith",
@@ -553,7 +590,7 @@ def test_org_join_never_starts_a_device_grant(monkeypatch, tmp_path: Path) -> No
         issuer_requests.append(args)
         raise AssertionError("org join must not reach the identity issuer")
 
-    monkeypatch.setattr(oidc, "url_opener", refuse_issuer)
+    monkeypatch.setattr(OidcClient, "request_json", refuse_issuer)
     monkeypatch.setattr(webbrowser, "open", refuse_issuer)
     sent: list[str] = []
 
@@ -563,7 +600,7 @@ def test_org_join_never_starts_a_device_grant(monkeypatch, tmp_path: Path) -> No
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
-    result = CliRunner().invoke(_cli_root_app, ["org", "join", "v1.payload", "--json"])
+    result = CliRunner().invoke(_cli_root_app, ["org", "join", "v3.payload", "--json"])
 
     assert result.exit_code == 0, result.output
     assert sent == ["org.join"]
@@ -590,10 +627,15 @@ def test_org_leave_and_remove_pass_their_arguments_through(
         _cli_root_app, ["org", "leave", "group-acme", "--yes", "--json"]
     )
     assert left.exit_code == 0, left.output
+    assert json.loads(left.stdout)["phase"] == "complete"
+    assert "on this machine" in left.stderr
+    assert "administrator" in left.stderr
+    assert "global propagation" not in left.stderr
     removed = CliRunner().invoke(
         _cli_root_app, ["org", "remove", "group-acme", "bob", "--yes", "--json"]
     )
     assert removed.exit_code == 0, removed.output
+    assert "global propagation" in removed.stderr
     assert calls == [
         {"method": "org.leave", "params": {"org": "group-acme", "confirmed": False}},
         {"method": "org.leave", "params": {"org": "group-acme", "confirmed": True,
@@ -602,6 +644,66 @@ def test_org_leave_and_remove_pass_their_arguments_through(
         {"method": "org.remove", "params": {"org": "group-acme", "user": "bob", "confirmed": True,
                                             "operationId": "preview-id", "deviceIds": ["b1"]}},
     ]
+
+
+def test_org_leave_help_describes_local_departure() -> None:
+    result = CliRunner().invoke(_cli_root_app, ["org", "leave", "--help"])
+
+    assert result.exit_code == 0, result.output
+    assert "on this machine" in result.stdout
+    assert "Confirm local departure" in result.stdout
+
+
+def test_org_leave_confirmation_failure_does_not_direct_members_to_authority(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _org_ipc_env(monkeypatch, tmp_path)
+
+    def request(method, params=None, **_kwargs):
+        return {"operationId": "preview-id", "deviceIds": [],
+                "phase": "tailnet-pending" if params["confirmed"] else "pending-confirmation"}
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+    runner = CliRunner()
+    args = ["org", "leave", "group-acme", "--json"]
+    unconfirmed = runner.invoke(_cli_root_app, args)
+    assert unconfirmed.exit_code == 1
+    assert json.loads(unconfirmed.stdout)["code"] == "CONFIRMATION_REQUIRED"
+    assert "local departure" in unconfirmed.stdout
+
+    pending = runner.invoke(_cli_root_app, [*args, "--yes"])
+    assert pending.exit_code == 1
+    assert json.loads(pending.stdout)["code"] == "INVALID_RESPONSE"
+    assert "local departure" in pending.stdout
+    assert "execute/retry on the pinned authority" not in pending.stdout
+
+
+def test_org_leave_cli_uses_declared_sixty_second_deadline(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from mobe.kernel.impl.ipc import client as ipc_client
+
+    _org_ipc_env(monkeypatch, tmp_path)
+    monkeypatch.delenv("MOBE_IPC_ROUNDTRIP_SECONDS", raising=False)
+    monkeypatch.setattr(_cli_support, "ensure_listening", lambda *_args, **_kwargs: None)
+    observed_timeouts: list[tuple[str, float | None]] = []
+
+    def fake_once(method, params=None, *, timeout=None, **_kwargs):
+        observed_timeouts.append((method, timeout))
+        return {
+            "org": "group-acme",
+            "operationId": "preview-id",
+            "deviceIds": ["b1"],
+            "phase": "complete" if (params or {}).get("confirmed") else "pending-confirmation",
+        }
+
+    monkeypatch.setattr(ipc_client, "daemon_request_once", fake_once)
+
+    result = CliRunner().invoke(
+        _cli_root_app, ["org", "leave", "group-acme", "--yes", "--json"]
+    )
+    assert result.exit_code == 0, result.output
+    assert observed_timeouts == [("org.leave", 60.0), ("org.leave", 60.0)]
 
 
 def test_org_list_asks_the_daemon_for_this_nodes_orgs(
@@ -625,114 +727,11 @@ def test_org_list_asks_the_daemon_for_this_nodes_orgs(
     assert observed == {"method": "org.list", "params": None}
 
 
-def test_org_pending_accept_all_runs_the_pickup_and_joins(
-    monkeypatch, tmp_path: Path
-) -> None:
-    _org_ipc_env(monkeypatch, tmp_path)
-    from mobe.core.app.invites import pending as pending_module
+def test_org_pending_is_no_longer_an_org_command() -> None:
+    result = CliRunner().invoke(_cli_root_app, ["org", "pending", "--help"])
 
-    seen: dict[str, object] = {}
-
-    def fake_run_pending(home, *, accept_all, confirm, request, **kwargs):
-        seen.update(home=home, accept_all=accept_all, confirm=confirm)
-        joined = request(
-            "org.invites.accept", {"inviteId": "inv-1", "link": "v2.payload-1"}
-        )
-        return {
-            "ok": True,
-            "joined": [
-                {"org": "group-acme", "inviter": "bob", "alreadyMember": False}
-            ],
-            "declined": [],
-            "failed": [],
-            "unusable": [],
-            "skipped": 0,
-            "pending": [],
-            "warnings": [],
-            "declinedNote": "local only",
-            "lastAccept": joined,
-        }
-
-    calls: list[tuple[str, dict]] = []
-
-    def request(method, params=None, **_kwargs):
-        assert _kwargs["timeout"] == 120.0
-        calls.append((method, params))
-        return {"ok": True, "inviteId": params["inviteId"], "joined": True}
-
-    monkeypatch.setattr(pending_module, "run_pending", fake_run_pending)
-    monkeypatch.setattr(_cli_support, "_daemon_request", request)
-
-    result = CliRunner().invoke(_cli_root_app, ["org", "pending", "--accept-all", "--json"])
-
-    assert result.exit_code == 0, result.output
-    payload = json.loads(result.stdout)
-    assert payload["ok"] is True
-    assert payload["joined"][0]["org"] == "group-acme"
-    assert seen["accept_all"] is True
-    assert seen["home"] == tmp_path / "home"
-    # --accept-all 走 daemon 的邀请方法，不再直接调用 org.join。
-    assert calls == [
-        ("org.invites.accept", {"inviteId": "inv-1", "link": "v2.payload-1"})
-    ]
-
-
-def test_org_pending_off_a_tty_without_accept_all_only_lists(
-    monkeypatch, tmp_path: Path
-) -> None:
-    _org_ipc_env(monkeypatch, tmp_path)
-    from mobe.core.app.invites import pending as pending_module
-
-    seen: dict[str, object] = {}
-
-    def fake_run_pending(home, *, accept_all, confirm, request, **kwargs):
-        seen.update(accept_all=accept_all, confirm=confirm)
-        return {
-            "ok": True,
-            "joined": [],
-            "declined": [],
-            "failed": [],
-            "unusable": [],
-            "skipped": 0,
-            "pending": [
-                {"org": "group-acme", "inviter": "bob", "acceptedAt": "2026-10-03"}
-            ],
-            "warnings": [],
-            "declinedNote": "local only",
-        }
-
-    monkeypatch.setattr(pending_module, "run_pending", fake_run_pending)
-
-    result = CliRunner().invoke(_cli_root_app, ["org", "pending", "--json"])
-
-    assert result.exit_code == 0, result.output
-    payload = json.loads(result.stdout)
-    assert payload["joined"] == []
-    assert payload["pending"][0]["org"] == "group-acme"
-    # 非 TTY 且无 --accept-all：不接受任何邀请（confirm=None）。
-    assert seen["accept_all"] is False
-    assert seen["confirm"] is None
-
-
-def test_org_pending_pickup_errors_keep_their_code(
-    monkeypatch, tmp_path: Path
-) -> None:
-    _org_ipc_env(monkeypatch, tmp_path)
-    from mobe.core.app.invites import pending as pending_module
-
-    def fake_run_pending(home, **kwargs):
-        raise pending_module.InvitePickupError(
-            "NOT_LOGGED_IN", "no login credential: run mobe login first"
-        )
-
-    monkeypatch.setattr(pending_module, "run_pending", fake_run_pending)
-
-    result = CliRunner().invoke(_cli_root_app, ["org", "pending", "--json"])
-
-    assert result.exit_code == 1
-    payload = json.loads(result.stdout)
-    assert payload["ok"] is False
-    assert payload["code"] == "NOT_LOGGED_IN"
+    assert result.exit_code == 2, result.output
+    assert "No such command" in result.stderr
 
 
 def test_org_network_defaults_to_all_orgs_and_honors_an_explicit_one(
@@ -903,6 +902,7 @@ def test_org_invite_keeps_the_membership_timeout_code(monkeypatch, tmp_path: Pat
 
     def request(method, params=None, **_kwargs):
         assert method == "org.invite"
+        assert params == {"org": "group-acme"}
         raise _cli_support.CliError(
             "MEMBERSHIP_SIDECAR_TIMEOUT",
             "Tailnet membership command invite-create timed out after 10s.",
@@ -912,7 +912,7 @@ def test_org_invite_keeps_the_membership_timeout_code(monkeypatch, tmp_path: Pat
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
     result = CliRunner().invoke(
-        _cli_root_app, ["org", "invite", "group-acme", "--user", "bob", "--json"]
+        _cli_root_app, ["org", "invite", "group-acme", "--json"]
     )
 
     assert result.exit_code == 1

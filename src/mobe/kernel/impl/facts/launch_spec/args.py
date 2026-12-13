@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -354,6 +355,83 @@ def _validate_claude_launch_args(args: tuple[str, ...]) -> tuple[str, ...]:
             continue
         _reject_unsupported_option("Claude", key)
     return args
+
+
+_CODEX_SESSION_FLAGS = frozenset({"--remote", "--remote-auth-token-env"})
+
+
+def _reject_codex_session_args(runtime_args: tuple[str, ...]) -> None:
+    for arg in runtime_args:
+        flag = arg.split("=", 1)[0]
+        if flag in _CODEX_SESSION_FLAGS:
+            raise ValueError(
+                f"{flag} changes the Codex app-server session transport, which "
+                "mobe owns on an attached launch",
+            )
+
+
+_CODEX_APPROVAL_OPTIONS = ("--ask-for-approval", "-a")
+_CODEX_NO_APPROVAL = "never"
+_CODEX_BYPASS_FLAGS = frozenset({"--dangerously-bypass-approvals-and-sandbox", "--yolo"})
+
+
+def interactive_codex_runtime_args(runtime_args: tuple[str, ...]) -> tuple[str, ...]:
+    """Check explicit approvals: under ``never`` codex refuses every MCP call.
+
+    The mobe tools are MCP tools, so an interactive launch that
+    disables approvals would mount them and then have each call refused.
+    There is no operator flag that legitimately opts out, hence rejection.
+    """
+
+    _reject_codex_session_args(runtime_args)
+    approvals: list[str] = []
+    for index, arg in enumerate(runtime_args):
+        name, eq, inline = arg.partition("=")
+        if name in _CODEX_APPROVAL_OPTIONS:
+            approvals.append(
+                inline if eq else (runtime_args[index + 1] if index + 1 < len(runtime_args) else "")
+            )
+        elif arg.startswith("-a") and not arg.startswith("--"):
+            approvals.append(arg[2:])
+    if (
+        _CODEX_NO_APPROVAL in approvals
+        or _CODEX_BYPASS_FLAGS.intersection(runtime_args)
+    ):
+        raise ValueError(
+            "an interactive Codex session needs on-request approvals for its "
+            "mobe tools; '-a never', '--yolo' and "
+            "'--dangerously-bypass-approvals-and-sandbox' make Codex refuse every "
+            "MCP tool call (use them only with --headless)",
+        )
+    if approvals or "--approve-for-me" in runtime_args:
+        return runtime_args
+    return ("--ask-for-approval", "on-request", *runtime_args)
+
+
+def parse_codex_config_args(argv: tuple[str, ...], *, label: str) -> dict[str, object]:
+    if not argv:
+        return {}
+    if len(argv) % 2 or argv[::2] != ("-c",) * (len(argv) // 2):
+        raise ValueError(f"{label} must contain -c pairs")
+    try:
+        return tomllib.loads("\n".join(argv[1::2]))
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(f"{label} is invalid TOML") from error
+
+
+def validate_codex_member_plugins(args: tuple[str, ...]) -> frozenset[str]:
+    parsed = parse_codex_config_args(args, label="Codex plugin configuration")
+    if set(parsed) - {'mcp_servers'}:
+        raise ValueError('Only MCP plugin configuration can be added to Codex member argv')
+    servers = parsed.get('mcp_servers', {})
+    if not isinstance(servers, dict) or 'mobe' in servers:
+        raise ValueError('Codex member MCP bridge is reserved')
+    for server in servers.values():
+        if (not isinstance(server, dict) or set(server) != {'command', 'args'}
+                or not isinstance(server['command'], str) or not isinstance(server['args'], list)
+                or not all(isinstance(arg, str) for arg in server['args'])):
+            raise ValueError('Codex plugin requires command and args without environment values')
+    return frozenset(servers)
 
 
 def _codex_effort_from_config(value: str, key: str) -> str:

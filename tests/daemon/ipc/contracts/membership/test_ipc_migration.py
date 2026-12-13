@@ -1,5 +1,7 @@
 """Membership migration markers and reusable schema validation."""
+import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -59,13 +61,44 @@ def test_identical_declared_schemas_are_metaschema_checked_once(monkeypatch) -> 
 
 def test_new_methods_can_be_declared_without_migrating_their_whole_family() -> None:
     assert "message.send.lookup" in METHOD_REGISTRY
-    assert "message.history" in METHOD_REGISTRY
     assert "message.conversations" not in METHOD_REGISTRY
     assert "outbox.list" in METHOD_REGISTRY
     assert "outbox" not in MIGRATED_FAMILIES
     assert "message.query" in METHOD_REGISTRY
     assert "message.send" in METHOD_REGISTRY
-    assert MIGRATED_FAMILIES == {"daemon", "identity", "orgfs", "user", "userKey"}
+    assert {
+        "agent.config.rebind",
+        "agent.migrate.preflight",
+        "agent.migrate.execute",
+        "agent.migrate.rollback",
+    } <= MIGRATED_METHODS
+    assert "agent" not in MIGRATED_FAMILIES
+    assert MIGRATED_FAMILIES == {"autoupdate", "daemon", "dispatch", "identity", "orgfs", "pac", "routine", "user", "userKey", "workflow"}
+
+
+def test_b4_ledger_accounting_and_prefix_retirement() -> None:
+    root = Path(__file__).resolve().parents[5]
+    baseline = json.loads(
+        (root / "scripts/ci/legacy-method-baseline.json").read_text(encoding="utf-8")
+    )
+    assert baseline["methods"] == []
+    assert baseline["prefixes"] == []
+    assert {
+        "agent.config.rebind",
+        "agent.migrate.preflight",
+        "agent.migrate.execute",
+        "agent.migrate.rollback",
+        "message.pending.list",
+        "message.pending.wait",
+        "message.read_body",
+        "message.settle_hint",
+        "message.ack",
+        "message.reply",
+        "outbox.prune",
+        "routine.add",
+        "routine.remove",
+        "routine.set",
+    }.isdisjoint(baseline["methods"])
 
 
 def test_orgfs_family_exactly_matches_registered_migrated_and_bridge_methods() -> None:
@@ -103,25 +136,30 @@ def test_every_declared_name_belongs_to_an_explicit_migrated_family() -> None:
         "agent",
         "auth",
         "conversations",
-        "autoupdate",
+        "avatar",
+        "down",
+        "doctor",
+        "feed",
         "hosts",
         "log",
         "management",
         "message",
+        "mobile",
         "network",
+        "notifications",
         "onboarding",
         "org",
         "outbox",
-        "pac",
+        "ping",
         "progress",
-        "routine",
+        "ps",
         "service",
-        "session",
+        "shutdown",
         "targets",
         "teleport",
         "top",
         "upgrade",
-        "workflow",
+        "worker",
     }
     assert "link" not in MIGRATED_FAMILIES
     assert "org" not in MIGRATED_FAMILIES

@@ -5,10 +5,7 @@ import os
 
 import pytest
 
-from mobe.core.app.configuration.ownership import (
-    DaemonOwnershipBusy,
-    DaemonStateOwnershipFence,
-)
+from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
 from mobe.core.app.onboarding.records import BootstrapRecord
 from mobe.core.app.onboarding.runtime import (
     BOOTSTRAP_OPERATION_CONFLICT,
@@ -32,7 +29,7 @@ from mobe.identity import (
     IdentityTransactionLock,
     read_identity_snapshot,
 )
-from mobe.kernel import ipc_errors
+from mobe.kernel import DaemonOwnershipBusy, ipc_errors
 
 ISSUER = "https://issuer.example.test"
 OWNER = "alice@example.test"
@@ -55,7 +52,7 @@ def _committed(owner: str = OWNER) -> IdentityPublicState:
 
 def _write_identity(home, owner: str = OWNER) -> None:
     (home / "settings.json").write_text(json.dumps({
-        "owner": owner, "identityMode": "casdoor", "identityIssuer": ISSUER,
+        "owner": owner, "identityMode": "oidc", "identityIssuer": ISSUER,
     }))
 
 
@@ -379,5 +376,92 @@ def test_quiesce_registration_is_refused_after_promotion(tmp_path):
         with pytest.raises(BootstrapError) as refused:
             runtime.register_quiesce(lambda: None)
         assert refused.value.code == BOOTSTRAP_PHASE_INVALID
+    finally:
+        runtime.close()
+
+
+@pytest.mark.parametrize(
+    "error_code",
+    [
+        "USER_ID_INVALID",
+        "USERNAME_MISSING",
+        "USER_ID_MISSING",
+        "USERINFO_UNAVAILABLE",
+        "USERINFO_INVALID",
+        "TOKEN_RESPONSE_INVALID",
+        "TOKEN_ENDPOINT_ERROR",
+        "ISSUER_UNREACHABLE",
+        "OWNER_INVALID",
+        "PERMIT_EXPIRED",
+    ],
+)
+def test_poll_authentication_preserves_precommit_auth_failure_code(tmp_path, error_code):
+    home = tmp_path / "home"
+    home.mkdir()
+    failed = IdentityPublicState(
+        "op-auth-0001",
+        "failed",
+        error_code=error_code,
+        error_message="sensitive raw detail /tmp/secret",
+    )
+    runtime = _admit(home, FakeIdentity([failed]))
+    surface = _surface()
+    context = CallContext(surface=surface, phase="bootstrap", caller="local-bootstrap")
+    try:
+        begin = _begin(runtime, surface)
+        runtime.poll_authentication(surface=surface)
+        record = runtime.get_operation(context, begin.operation_id)
+        assert record.state == "failed"
+        assert record.error is not None
+        assert record.error.code == error_code
+        assert "/tmp/secret" not in record.error.message
+        assert record.error.data is None
+        assert runtime.phase == "awaiting-auth"
+    finally:
+        runtime.close()
+
+
+def test_poll_authentication_still_downgrades_failure_to_unknown_on_partial_commit(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    failed = IdentityPublicState(
+        "op-auth-0001",
+        "failed",
+        receipt={"credentialCommitted": True},
+        error_code="USER_ID_INVALID",
+        error_message="raw detail",
+    )
+    runtime = _admit(home, FakeIdentity([failed]))
+    surface = _surface()
+    context = CallContext(surface=surface, phase="bootstrap", caller="local-bootstrap")
+    try:
+        begin = _begin(runtime, surface)
+        runtime.poll_authentication(surface=surface)
+        record = runtime.get_operation(context, begin.operation_id)
+        assert record.state == "unknown"
+        assert record.error is None
+    finally:
+        runtime.close()
+
+
+def test_poll_authentication_fails_closed_on_unmapped_error_code(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    failed = IdentityPublicState(
+        "op-auth-0001",
+        "failed",
+        error_code="SOMETHING_ELSE",
+        error_message="unmapped raw detail",
+    )
+    runtime = _admit(home, FakeIdentity([failed]))
+    surface = _surface()
+    context = CallContext(surface=surface, phase="bootstrap", caller="local-bootstrap")
+    try:
+        begin = _begin(runtime, surface)
+        runtime.poll_authentication(surface=surface)
+        record = runtime.get_operation(context, begin.operation_id)
+        assert record.state == "unknown"
+        assert record.error is None
+        assert runtime.phase == "awaiting-auth"
     finally:
         runtime.close()

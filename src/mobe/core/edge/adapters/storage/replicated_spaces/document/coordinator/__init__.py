@@ -37,6 +37,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.operations.tree 
 from mobe.core.edge.adapters.storage.replicated_spaces.document.projection import FacadeProjection
 from mobe.core.edge.adapters.storage.replicated_spaces.document.space_state import FacadeSpaceState
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import ResultStateAdmission
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import RemoteWriterVerifier
 from mobe.core.edge.adapters.storage.replicated_spaces.state import StateStore
 
 
@@ -71,6 +72,7 @@ class LocalOrgFs(
         actor_host: Any = None,
         logger: Callable[..., None] | None = None,
         admission: ResultStateAdmission | None = None,
+        remote_writer_verifier: RemoteWriterVerifier | None = None,
         content_capacity: int = CONTENT_CAPACITY,
     ) -> None:
         if store_factory is None:
@@ -85,6 +87,7 @@ class LocalOrgFs(
         self._store_discard = store_discard
         self._logger = logger or _silent
         self._admission = admission or ResultStateAdmission()
+        self._remote_writer_verifier = remote_writer_verifier
         self._content_capacity = content_capacity
         self._process_token = uuid.uuid4().hex[:12]
         self._registries: dict[str, DocRegistry] = {}

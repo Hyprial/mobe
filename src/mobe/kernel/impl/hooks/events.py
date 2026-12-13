@@ -113,6 +113,7 @@ def turn_event_payload(
     tool_calls: tuple[tuple[str, bool], ...],
     fidelity: TurnFidelity,
     failure_code: str | None = None,
+    turn_id: str | None = None,
 ) -> Mapping[str, Any]:
     """Build the schema-v2 neutral payload shared by all ``turn.*`` events."""
 
@@ -140,6 +141,8 @@ def turn_event_payload(
     }
     if failure_code is not None:
         payload["failureCode"] = safe_turn_identifier(failure_code)
+    if isinstance(turn_id, str) and turn_id.strip():
+        payload["turnId"] = safe_turn_identifier(turn_id.strip())
     return MappingProxyType(payload)
 
 

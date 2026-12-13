@@ -1,3 +1,17 @@
+# Decision record (first-login auth failure codes, 2026-12-11):
+# - Pre-commit OIDC / identity validation failures (``USER_ID_INVALID``,
+#   ``USERNAME_MISSING``, ``USER_ID_MISSING``, ``USERINFO_UNAVAILABLE``,
+#   ``USERINFO_INVALID``, ``TOKEN_RESPONSE_INVALID``, ``TOKEN_ENDPOINT_ERROR``,
+#   ``ISSUER_UNREACHABLE``, ``OWNER_INVALID``, ``PERMIT_EXPIRED``) all happen
+#   before ``commit_identity`` writes credentials or settings, so
+#   ``classify_auth_failure`` maps them to terminal state ``failed`` with an
+#   ``OperationError`` carrying the code and a fixed authored message from
+#   ``AUTH_FAILURE_MESSAGES``.  Raw ``state.error_message`` and ``state.receipt``
+#   claims/issuer values are never copied.
+# - Unrecognised worker failures keep mapping to ``("unknown", None)`` so
+#   ambiguous or partial-commit outcomes remain fail-closed; ``poll_authentication``
+#   still downgrades any non-unknown outcome to ``unknown`` if the identity
+#   snapshot changed or a commit receipt flag is set.
 """Reconcile worker commits with public identity before same-process promotion.
 
 These checks run inside the admission's continuous lock lifetime. A verified
@@ -7,6 +21,7 @@ ownership/receipt checks. No credential file or worker implementation is read.
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from mobe.core.edge.api.request_catalog.onboarding import (
@@ -15,6 +30,7 @@ from mobe.core.edge.api.request_catalog.onboarding import (
     OperationError,
 )
 from mobe.identity import (
+    OIDC_IDENTITY_MODE,
     DIFFERENT_ACCOUNT_REASON,
     HOME_ACCOUNT_MIGRATION_GUIDE,
     HomeBinding,
@@ -44,6 +60,42 @@ def prepare_permit_binding(home: Path) -> tuple[HomeBinding | None, bool]:
     return read_home_binding(resolved_home), legacy_business_data_present(resolved_home)
 
 
+AUTH_FAILURE_MESSAGES = MappingProxyType(
+    {
+        "USER_ID_INVALID": (
+            "OIDC issuer returned an unrecognised user id; nothing was written"
+        ),
+        "USERNAME_MISSING": (
+            "OIDC userinfo response did not include preferred_username; nothing was written"
+        ),
+        "USER_ID_MISSING": (
+            "OIDC userinfo response did not include sub; nothing was written"
+        ),
+        "USERINFO_UNAVAILABLE": (
+            "OIDC userinfo endpoint was unavailable; nothing was written"
+        ),
+        "USERINFO_INVALID": (
+            "OIDC userinfo response was invalid; nothing was written"
+        ),
+        "TOKEN_RESPONSE_INVALID": (
+            "OIDC token response was invalid; nothing was written"
+        ),
+        "TOKEN_ENDPOINT_ERROR": (
+            "OIDC token endpoint rejected the request; nothing was written"
+        ),
+        "ISSUER_UNREACHABLE": (
+            "OIDC issuer could not be reached; nothing was written"
+        ),
+        "OWNER_INVALID": (
+            "OIDC userinfo returned an invalid login identity; nothing was written"
+        ),
+        "PERMIT_EXPIRED": (
+            "commit permit expired before the identity commit; nothing was written"
+        ),
+    }
+)
+
+
 def classify_auth_failure(state: IdentityPublicState) -> tuple[str, OperationError | None]:
     """Map an identity worker terminal non-commit state into journal outcome + error."""
 
@@ -53,14 +105,20 @@ def classify_auth_failure(state: IdentityPublicState) -> tuple[str, OperationErr
         outcome = {
             "DEVICE_CODE_EXPIRED": "expired",
             "ACCESS_DENIED": "denied",
-        }.get(state.error_code, "unknown")
-        return outcome, None
+        }.get(state.error_code)
+        if outcome is not None:
+            return outcome, None
+        code = state.error_code
+        message = AUTH_FAILURE_MESSAGES.get(code) if isinstance(code, str) else None
+        if code is not None and message is not None:
+            return "failed", OperationError(code=code, message=message)
     return "unknown", None
 
 
 def build_bootstrap_status(
     *,
     home: Path,
+    state_dir: Path,
     operations: OperationService,
     context: CallContext,
     verified: "VerifiedIdentity | None",
@@ -94,6 +152,11 @@ def build_bootstrap_status(
         current = None
     if current != trusted:
         result["firstRun"] = FirstRunSnapshot(state="unavailable").as_status()
+    elif verified is not None and current is not None and current[0] == verified.snapshot and context.owner:
+        from mobe.core.app.onboarding.lifecycle.user_cell import login_cell_status
+
+        if (status := login_cell_status(home, state_dir, verified.snapshot)) is not None:
+            result["userCell"] = status
     return result
 
 
@@ -163,8 +226,11 @@ def verify_worker_commit(
         raise RuntimeError("identity worker has no matching complete commit receipt")
     observed = read_identity_snapshot(admission.home)
     expected_uid = result.user_id if result.user_id is not None else observed.user_id
-    if observed != IdentitySnapshot(result.owner, "casdoor", issuer, expected_uid):
+    if observed != IdentitySnapshot(result.owner, OIDC_IDENTITY_MODE, issuer, expected_uid):
         raise RuntimeError("public identity does not match the verified worker commit")
+    from mobe.core.app.onboarding.lifecycle.user_cell import ensure_login_cell
+
+    ensure_login_cell(admission.home, admission.state_dir, observed)
     return VerifiedIdentity(operation_id, observed, admission)
 
 

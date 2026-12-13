@@ -54,14 +54,14 @@ def test_closed_service_answers_queries_with_an_error_not_silence(tmp_path: Path
 
 def test_close_waits_for_the_receive_in_flight(tmp_path: Path) -> None:
     gate = threading.Event()
-    host = FakeHost(start_gate=gate)
+    host = FakeHost(save_gate=gate)
     service, _host, _receiver = make_service(tmp_path, host)
     packed = staged(service, tmp_path, "op-1")
     request = receive_request("op-1", packed)
     outcome: dict[str, object] = {}
     worker = threading.Thread(target=lambda: outcome.update(reply=service.receive(request)))
     worker.start()
-    assert host.start_entered.wait(10.0)
+    assert host.save_entered.wait(10.0)
     closer = threading.Thread(target=service.close)
     closer.start()
     closer.join(0.3)
@@ -78,7 +78,7 @@ def test_close_waits_for_the_receive_in_flight(tmp_path: Path) -> None:
 
 def test_close_wait_is_bounded(tmp_path: Path) -> None:
     gate = threading.Event()
-    host = FakeHost(start_gate=gate)
+    host = FakeHost(save_gate=gate)
     service, _host, _receiver = make_service(tmp_path, host, close_wait_seconds=0.3)
     packed = staged(service, tmp_path, "op-1")
     worker = threading.Thread(
@@ -86,7 +86,7 @@ def test_close_wait_is_bounded(tmp_path: Path) -> None:
     )
     worker.start()
     try:
-        assert host.start_entered.wait(10.0)
+        assert host.save_entered.wait(10.0)
         began = time.monotonic()
         service.close()
         assert time.monotonic() - began < 5.0

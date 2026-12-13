@@ -1,29 +1,31 @@
 /**
- * Python `re` semantics for JSON-Schema `pattern`, evaluated by an ECMAScript engine.
+ * Daemon `SchemaValidator` semantics for JSON-Schema `pattern`, evaluated by an ECMAScript engine.
  *
- * Decision record (1e-2 after review, 2026-11-15)
- * - The daemon validates params with Python `jsonschema` (Draft 2020-12,
- *   `re.search` over str). The first comparison probed no input where the two
- *   engines differ, and the review found two: `$` also matches before one
- *   trailing newline in Python, and `\s` is a different set in each engine.
- *   The mock must answer like the daemon, so patterns are translated at load.
- * - Translation is a tokeniser, not a rewrite of the source text. Outside a
- *   class `$` becomes `(?=\n?$)`; `.` becomes `[^\n]` (Python excludes only
- *   `\n`, ECMAScript also `\r`, U+2028 and U+2029); `\s` and `\S` become
- *   explicit sets inside and outside classes. The whitespace set is the one
- *   `str.isspace()` and `re` `\s` agree on, measured over all code points:
- *   U+0009-000D, U+001C-0020, U+0085, U+00A0, U+1680, U+2000-200A, U+2028,
- *   U+2029, U+202F, U+205F, U+3000. U+FEFF is not in it (ECMAScript has it).
+ * Decision record (1e-2 after review, 2026-11-15; updated 2026-12-11)
+ * - The daemon validates params with `mobe.kernel.SchemaValidator` (Draft
+ *   2020-12 over Python `re`, with ECMA-262 `$` end-anchor semantics). Because
+ *   the daemon already gives `$` its ECMA-262 meaning (end of string only, not
+ *   before a trailing newline) and this engine compiles with the `'u'` flag
+ *   only (no `'m'` flag), unescaped `$` outside a character class needs no
+ *   translation and stays `$`.
+ * - Translation is a tokeniser, not a rewrite of the source text. The
+ *   remaining engine differences stay translated: `.` becomes `[^\n]` (Python
+ *   excludes only `\n`, ECMAScript also `\r`, U+2028 and U+2029); `\s` and
+ *   `\S` become explicit sets inside and outside classes. The whitespace set
+ *   is the one `str.isspace()` and `re` `\s` agree on, measured over all code
+ *   points: U+0009-000D, U+001C-0020, U+0085, U+00A0, U+1680, U+2000-200A,
+ *   U+2028, U+2029, U+202F, U+205F, U+3000. U+FEFF is not in it (ECMAScript
+ *   has it).
  * - A construct whose two meanings differ and is not translated here throws
  *   "unsupported pattern construct" at load: `\d \D \w \W \b \B` (Unicode
  *   aware in Python, ASCII in ECMAScript), `\p \P \k`, back references,
  *   `\u{...}`, group forms other than `(`, `(?:`, `(?=`, `(?!`, a `[` inside
  *   a class, and `{,n}`. Nothing is therefore silently different.
- * - `scripts/verify/gen_pattern_parity.py` records Python's verdict for every
- *   distinct contract pattern over an edge-character input set in
- *   `gui/tests/contract-mock/pattern-parity.fixture.json`; a vitest replays it
- *   and a pytest runs the generator with `--check`, so the fixture cannot drift
- *   from Python.
+ * - `scripts/verify/gen_pattern_parity.py` records `mobe.kernel.SchemaValidator`
+ *   verdicts for every distinct contract pattern over an edge-character input
+ *   set in `gui/tests/contract-mock/pattern-parity.fixture.json`; a vitest
+ *   replays it and a pytest runs the generator with `--check`, so the fixture
+ *   cannot drift from the daemon validator.
  */
 
 const WHITESPACE: readonly (readonly [number, number])[] = [
@@ -113,8 +115,6 @@ export function pythonPattern(source: string, where = '<pattern>'): string {
       if (source[index] === ']') {
         throw unsupported('a class that starts with ]', where);
       }
-    } else if (char === '$') {
-      out += '(?=\\n?$)';
     } else if (char === '.') {
       out += '[^\\n]';
     } else if (char === '(' && source[index] === '?') {

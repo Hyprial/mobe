@@ -89,12 +89,15 @@ def encode_prepare_request(message: PrepareRequest) -> bytes:
             "harness": message.harness,
             "routines": list(message.routines),
             "dryRun": message.dry_run,
+            "landingMode": "stopped",
         }
     )
 
 
 def decode_prepare_request(data: bytes) -> PrepareRequest:
     header = _request("prepare", data).header
+    if header.get("landingMode") != "stopped":
+        raise f.bad("The peer must support stopped landing")
     dry_run = header["dryRun"] if "dryRun" in header else False
     return PrepareRequest(
         operation_id=header["operationId"],
@@ -114,20 +117,19 @@ def encode_prepare_reply(message: PrepareReply) -> bytes:
         {
             **_ok_head("prepare", message.operation_id),
             "targetNode": message.target_node,
-            "recipientPublicKey": f.encode_public_key(message.recipient_public_key),
             "dryRun": message.dry_run,
+            "landingMode": "stopped",
         }
     )
 
 
 def decode_prepare_reply(data: bytes) -> PrepareReply:
     header = _reply("prepare", data).header
+    if header.get("landingMode") != "stopped":
+        raise f.bad("The peer must support stopped landing")
     return PrepareReply(
         operation_id=header["operationId"],
         target_node=f.text(f.need(header, "targetNode"), "targetNode"),
-        recipient_public_key=f.decode_public_key(
-            f.need(header, "recipientPublicKey"), "recipientPublicKey"
-        ),
         dry_run=f.boolean(f.need(header, "dryRun"), "dryRun"),
     )
 

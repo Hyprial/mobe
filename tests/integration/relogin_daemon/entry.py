@@ -24,7 +24,7 @@ from mobe.identity import (  # noqa: E402
 
 OWNER = "z2-owner@example.test"
 ISSUER = "https://issuer.example.test"
-UID = "uid-z2-owner-001"
+UID = "13ab67c4-de53-4d3e-a3c1-98d46be110fc"
 
 
 class _ServingIdentity:
@@ -36,7 +36,11 @@ class _ServingIdentity:
     def poll_public(self, operation_id: str) -> IdentityPublicState:
         if os.environ.get("L2_HOLD") == "1":
             return IdentityPublicState(operation_id, "pending")
+        from tests.daemon.onboarding.wire.wire_support import commit_test_account
+
         uid = os.environ.get("L2_COMMIT_UID", UID)
+        if uid == UID:
+            commit_test_account(self.home, owner=OWNER, issuer=ISSUER, user_id=uid, username=OWNER)
         return IdentityPublicState(
             operation_id,
             "committed",
@@ -77,8 +81,8 @@ _original_init = account_lifecycle.ServingOnboardingGateway.__init__
 
 
 def _patched_init(self, **kwargs):
-    kwargs.setdefault("profile_resolver", lambda _home: AuthProfile(ISSUER, "test-client"))
-    kwargs.setdefault("identity_factory", _ServingIdentity)
+    kwargs["profile_resolver"] = lambda _home: AuthProfile(ISSUER, "test-client")
+    kwargs["identity_factory"] = _ServingIdentity
     kwargs.setdefault(
         "provisioner",
         _FailingDevice() if os.environ.get("L2_DEVICE") == "fail" else _ControlledDevice(),

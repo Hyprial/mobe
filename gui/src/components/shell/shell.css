@@ -1,0 +1,113 @@
+/* Page, panel and popover frames (GUI rework F, 2026-12-08).
+   Decisions:
+   - A page has one title row (back on phones, title, actions) and a scrolling body; no explanatory copy.
+   - The object panel has a bar (close, actions), a head, optional tabs and a scrolling body. */
+
+.ui-shell-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.ui-shell-page__header {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-height: 56px;
+  padding: var(--ui-space-2) var(--ui-space-6);
+}
+
+.ui-shell-page__header--center {
+  justify-content: center;
+  position: relative;
+}
+
+.ui-shell-page__header--center .ui-shell-back {
+  position: absolute;
+  left: var(--ui-space-3);
+}
+
+.ui-shell-page__header--center .ui-shell-page__actions {
+  position: absolute;
+  right: var(--ui-space-3);
+}
+
+.ui-shell-page__title {
+  margin: 0;
+  font-size: var(--ui-text-lg);
+  font-weight: var(--ui-weight-semibold);
+}
+
+.ui-shell-page__header--start .ui-shell-page__title {
+  flex: 1;
+}
+
+.ui-shell-page__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.ui-shell-page__body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 var(--ui-space-6) var(--ui-space-6);
+}
+
+.ui-object-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.ui-object-panel__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--ui-space-2) var(--ui-space-3);
+}
+
+.ui-object-panel__actions {
+  display: flex;
+  gap: var(--ui-space-2);
+}
+
+.ui-object-panel__head {
+  padding: 0 var(--ui-space-4) var(--ui-space-3);
+}
+
+.ui-object-panel__title {
+  margin: 0;
+  font-size: var(--ui-text-lg);
+  font-weight: var(--ui-weight-semibold);
+}
+
+.ui-object-panel__tabs {
+  padding: 0 var(--ui-space-4);
+}
+
+.ui-object-panel__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--ui-space-4);
+}
+
+.ui-popover-frame__body {
+  padding: var(--ui-space-2);
+}
+
+.ui-popover-frame__footer {
+  border-top: 1px solid var(--ui-border);
+  padding: var(--ui-space-2);
+}
+
+@media (max-width: 820px) {
+  .ui-shell-page__header {
+    padding: var(--ui-space-2) var(--ui-space-3);
+  }
+
+  .ui-shell-page__body {
+    padding: 0 var(--ui-space-3) var(--ui-space-4);
+  }
+}

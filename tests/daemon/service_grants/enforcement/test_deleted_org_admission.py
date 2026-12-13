@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.domain.cells.service_grants import ExposureRef
 from mobe.core.domain.cells.kinds.org.network.create.sub_org import effective_tailnet_id
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.state import add_left_org, read_left_orgs
@@ -28,11 +29,12 @@ class _Directory(_GrantDocumentFacade):
         self.members_by_space = {}
         self.grant_reads = []
 
-    def read_text(self, space_id, node):
-        path = self.stat(space_id, node).path
+    def read_text_snapshot(self, space_id, node, *, include_recorded_authors=False):
+        snapshot = super().read_text_snapshot(space_id, node, include_recorded_authors=include_recorded_authors)
+        path = snapshot.node.path
         if path.startswith("directory/service-grants/"):
             self.grant_reads.append((self._spaces[space_id].name, path.rsplit("/", 1)[-1].removesuffix(".json")))
-        return super().read_text(space_id, node)
+        return snapshot
 
     def listdir(self, space_id, node, *, recursive=False):
         if not recursive:
@@ -106,7 +108,7 @@ def test_ineligible_source_stops_contributing_to_inherited_tailnet_admission(tmp
             home=tmp_path,
             owner=ALICE_NODE.owner,
             local_device_id=ALICE_NODE.device_id,
-            exposed_ports=lambda: frozenset({PORT}),
+            lookup_exposure=lambda port: ExposureRef(port) if port == PORT else None,
             now_ms=lambda: NOW_MS,
         )
 

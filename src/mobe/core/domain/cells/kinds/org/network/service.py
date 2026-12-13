@@ -12,6 +12,14 @@
 #   device's published encryption key; the decisions live in
 #   ``network/device_key``.  Whether the device may write its row in an org is
 #   settled before the key is read.
+# - Join landing page retired (owner 2026-12-08): ``org.invite`` answers
+#   ``link`` and ``command`` with the ``mobe://join#v2.<p>`` deep link and no
+#   longer reads the profile.  ``deepLink`` stays, equal to ``link``; removing
+#   it is a separate contract decision.
+# - Org network membership slice 4 (2026-12-11): ``process_leave_requests``
+#   completes admitted root-org leave records directly via ``RemovalJournal``
+#   (``reason='self-leave'``) and resumes any interrupted ``self-leave``
+#   journals on the next sweep once OrgFS has hidden the member's leave row.
 """Org lifecycle and network views over OrgFS with injected transport hooks."""
 
 from __future__ import annotations
@@ -26,7 +34,6 @@ from pathlib import Path
 from typing import Any
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
-from mobe.core.domain.cells.kinds.org.network.casdoor import CasdoorGroups, CasdoorMembershipMixin, casdoor_group
 from mobe.core.domain.cells.kinds.org.network.binding import (
     await_org_join_bodies,
     find_org_space,
@@ -47,8 +54,6 @@ from mobe.core.domain.cells.kinds.org.network.create import (
 )
 from mobe.core.domain.cells.kinds.org.network.create.sub_org import (
     create_meta_payload,
-    effective_tailnet_id,
-    link_tailnet_id,
     list_orgs_payload,
     resolve_sub_org_context,
     sub_org_binding,
@@ -61,10 +66,9 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     OrgFsDirectoryStore,
     leave_request_admitted,
 )
+from mobe.core.domain.cells.kinds.org.network.join import JoinAttempt, execute_join
 from mobe.core.domain.cells.kinds.org.network.policy import OrgFsDerivedPolicy
 from mobe.core.domain.cells.kinds.org.network.state import (
-    add_left_org,
-    clear_left_org,
     finish_org_create,
     org_create_intent,
     read_left_orgs,
@@ -75,7 +79,6 @@ from mobe.kernel import canonical_user_uri, ipc_errors, parse_user_uri
 from mobe.identity import (
     BootstrapStep,
     DeviceRecord,
-    JoinIdentityError,
     id_form_minting,
     mark_first_published,
     read_device_record,
@@ -83,7 +86,6 @@ from mobe.identity import (
 )
 from mobe.identity import (
     ACTION_INVITE,
-    ACTION_LEAVE,
     ACTION_REMOVE,
     ACTION_WRITE,
     DirectoryDevice,
@@ -91,29 +93,31 @@ from mobe.identity import (
     OrgPolicy,
     RESOURCE_DIRECTORY_ALL,
     RESOURCE_ORG_MEMBERS,
-    RESOURCE_ORG_SELF,
     bootstrap_yaml,
     decode_invite,
     default_bootstrap,
     encode_invite,
     invite_deep_link,
-    invite_https_url,
     org_space_name,
     parse_bootstrap_yaml,
 )
 
+from mobe.core.runtime.ports import (
+    InviteGrant, Op, RootSpace, SubSpace, TailnetError, TailnetPort,
+)
 from .tailnet import TailnetLifecycle
 from .tailnet.budget import JoinBudget
 from .lifecycle import (
     annotate_deleted_orgs,
     annotate_unbound_org_cells,
     delete_org,
-    depart_deleted_org,
     refuse_deleted_or_unbound,
     refuse_resurrected_org,
-    require_bound_org_cell,
     require_roster_write_authority,
     skip_unbound_leave_processing,
+)
+from .lifecycle.leave import (
+    complete_leave, leave_org, prepare_leave, require_settled_departure, settle_leave,
 )
 
 JOIN_RETRY_SECONDS = 0.5
@@ -142,7 +146,7 @@ def _canonical_member_uri(user: str) -> str:
     return canonical_user_uri(user)
 
 
-class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
+class OrgNetworkService(TailnetLifecycle):
     """Organization lifecycle on top of the OrgFS directory (§4.3)."""
 
     def __init__(
@@ -161,9 +165,11 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
         local_server_public: Callable[[], str | None] | None = None,
         request_redial: Callable[[], None] | None = None,
         read_own_address: Callable[[], str | None] | None = None,
-        casdoor: CasdoorGroups | None = None,
         forwarding_status: Callable[[], Mapping[str, Any] | None] | None = None,
         membership_request: Callable[[str, dict], dict] | None = None,
+        tailnet: TailnetPort | None = None,
+        start_tailnet: Callable[[], None] | None = None,
+        membership_timeout: float | None = None,
         network_probe: Callable[[], dict] | None = None,
         network_isolated: bool = False,
         logger: _Logger | None = None,
@@ -176,6 +182,14 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
         org_cell_bound: Callable[[str, str], bool | None] | None = None,
         owner_cell_binding: Callable[[str], Mapping[str, Any] | None] | None = None,
         encryption_key: Callable[[], Mapping[str, str] | None] | None = None,
+        discard_member_replicas: Callable[..., None] | None = None,
+        leave_authority_pin: Callable[[str], str | None] | None = None,
+        leave_clear_redemption: Callable[[str], None] | None = None,
+        detach_zenoh: Callable[[str], None] | None = None,
+        run_detach: Callable[..., Any] | None = None,
+        request_mailbox_ports: Any | None = None,
+        deployed_issuer: Callable[[], str | None] | None = None,
+        on_request_policy_changed: Callable[[str, str, bool], None] | None = None,
     ) -> None:
         self._fs = fs
         self._home = Path(home)
@@ -207,9 +221,11 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
         self._local_server_public = local_server_public
         self._request_redial = request_redial
         self._read_own_address = read_own_address
-        self._casdoor = casdoor
         self._forwarding_status = forwarding_status
         self._membership_request = membership_request
+        self._tailnet = tailnet
+        self._start_tailnet = start_tailnet
+        self._membership_timeout = membership_timeout
         self._network_probe = network_probe
         self._network_isolated = network_isolated
         self._invite_ttl_seconds = invite_ttl_seconds
@@ -221,6 +237,14 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
         self._org_cell_bound = org_cell_bound
         self._owner_cell_binding = owner_cell_binding
         self._encryption_key = encryption_key
+        self._discard_member_replicas = discard_member_replicas
+        self._leave_authority_pin = leave_authority_pin
+        self._leave_clear_redemption = leave_clear_redemption
+        self._detach_zenoh = detach_zenoh
+        self._run_detach = run_detach
+        self._request_mailbox_ports = request_mailbox_ports
+        self._deployed_issuer = deployed_issuer
+        self._on_request_policy_changed = on_request_policy_changed
         self._join_tokens = JoinTokenLedger(self._home / "org" / "join-consumed.json")
 
     @serialized_create
@@ -275,7 +299,6 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
                 raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", str(error)) from error
         else:
             intent = None
-        casdoor = self._casdoor_require_group(org)  # before any OrgFS write
         if existing is None:
             info = self._fs.create_space(name)
             intent = update_org_create(self._home, org, directory_space_id=info.space_id)
@@ -298,8 +321,8 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
         self._store.ensure_org_directory_roots(org)
         if (existing is None or pending is not None) and self._ensure_owner_cell is not None:
             self._ensure_owner_cell(org, info.space_id)
-        if not self._network_isolated and sub_context is None:
-            self._ensure_new_tailnet(info)
+        if not self._network_isolated:
+            self._ensure_new_tailnet(info, sub_context=sub_context)
         finish_org_create(self._home, org)
         if self._network_isolated:
             tailnet_initialized = False
@@ -324,7 +347,6 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
             "aclSpace": space_json(acl_info),
             "existed": existing is not None,
             "aclExisted": acl_existed,
-            "casdoorGroup": casdoor,
             "tailnetInitialized": tailnet_initialized,
             "published": published,
             "devicePublished": published,
@@ -358,13 +380,12 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
                     repaired.append(self.create(str(candidate["org"])))
         return {"apply": apply, "candidates": candidates, "repaired": repaired}
 
-    def invite(self, org: str, user: str) -> dict[str, Any]:
-        """Invite one user and return the encoded one-time link (§2.4)."""
+    def invite(self, org: str) -> dict[str, Any]:
+        """Issue a one-time organization link valid for at most one hour."""
         if self._network_isolated:
             raise OrgNetworkError(
                 "MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable."
             )
-        member_uri = _canonical_member_uri(user)
         self._require_allows(
             org=org, action=ACTION_INVITE, resource=RESOURCE_ORG_MEMBERS
         )
@@ -382,27 +403,26 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
         sub_parent, _ = sub_org_binding(self._fs, self._home, org, space_id=space.space_id)
         if sub_parent is not None:
             sub_ctx = walk_parent_chain(
-                self, child_org=org, parent_org=sub_parent, member_uri=member_uri
+                self, child_org=org, parent_org=sub_parent
             )
-            tailnet_id = sub_ctx.tailnet_id
+            scope = SubSpace(space.space_id, sub_ctx.tailnet_id, sub_ctx.parent_space_id)
         else:
-            tailnet_id = space.space_id
-        tailnet_invite = self._tailnet_call('invite-create', {
-            'operationId': uuid.uuid4().hex, 'tailnetId': tailnet_id,
-            'owner': member_uri.removeprefix('user:'),
-            'expiresAtMs': int((self._now().timestamp() + min(3600, self._invite_ttl_seconds)) * 1000),
-        })['invite']
-        member, acl_member = self._invite_casdoor_first(
-            org, space.space_id, acl_space.space_id, member_uri
-        )
+            scope = RootSpace(space.space_id)
+        issued_at = self._now()
+        expiry = issued_at + timedelta(seconds=min(3600, self._invite_ttl_seconds))
+        op = Op(operation_id=uuid.uuid4().hex, deadline=self._membership_timeout)
+        grant = InviteGrant(space_id=space.space_id, expires_at_ms=int(expiry.timestamp() * 1000))
+        try:
+            target = self._bind_scope(scope)
+            self._prepare_tailnet()
+            receipt = self._tailnet_port().invite(target, grant, op)
+        except TailnetError as error:
+            raise OrgNetworkError(error.code, str(error), error.details) from error
+        tailnet_invite = receipt.to_dict()["invite"]
         steps = default_bootstrap()
         workflow_yaml = bootstrap_yaml(steps)
         token = self._new_token()
-        expires_at = (
-            (self._now() + timedelta(seconds=self._invite_ttl_seconds))
-            .isoformat()
-            .replace("+00:00", "Z")
-        )
+        expires_at = expiry.isoformat().replace("+00:00", "Z")
         link = InviteLink(
             org=org,
             space_id=space.space_id,
@@ -417,6 +437,7 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
             tailnet=tailnet_invite,
             parent_org=sub_parent,
         )
+        deep_link = invite_deep_link(link)
         token_id = hashlib.sha256(token.encode("utf-8")).hexdigest()
         store_org_invite(
             self,
@@ -424,68 +445,72 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
             token_id,
             {
                 "org": org,
-                "user": user,
+                "inviteId": tailnet_invite["inviteId"],
+                "operationId": op.operation_id,
                 "inviter": record.owner,
                 "inviterDevice": record.device_id,
                 "tokenDigest": token_id,
                 "workflowSha256": link.workflow_sha256,
-                "createdAt": self._now().isoformat(),
+                "createdAt": issued_at.isoformat(),
                 "expiresAt": expires_at,
             },
         )
-        https_link = invite_https_url(link, self._invite_base_url())
         self._log(
-            "info", "org", "org.invite", org=org, user=user, spaceId=space.space_id
+            "info", "org", "org.invite", org=org, spaceId=space.space_id
         )
         return {
             "org": org,
             "spaceId": space.space_id,
             "aclSpaceId": acl_space.space_id,
-            "user": user,
-            "link": https_link,
-            "deepLink": invite_deep_link(link),
-            "command": f"mobe org join '{https_link}'",
+            "link": deep_link,
+            "deepLink": deep_link,
+            "command": f"mobe org join '{deep_link}'",
             "invite": encode_invite(link),
             "expiresAt": expires_at,
-            "member": {
-                "spaceId": member.space_id,
-                "user": member.user,
-                "mode": member.mode,
-            },
-            "aclMember": {
-                "spaceId": acl_member.space_id,
-                "user": acl_member.user,
-                "mode": acl_member.mode,
-            },
         }
 
     def execute(self, link: str) -> dict[str, Any]:
         """Decode a link and run its declarative join workflow (§2.5)."""
-        parsed = decode_invite(link)
-        steps = self._validate_join(parsed)
-        self._join_budget = JoinBudget()
-        try:
-            self._redeem_tailnet(parsed)
-            self._join_budget.remaining("member-announce")
-            self._announce_tailnet(link_tailnet_id(parsed))
-            executed: list[dict[str, Any]] = []
-            for step in steps:
-                self._join_budget.remaining(step.kind)
-                detail = self._execute_step(parsed, step.kind)
-                self._join_budget.remaining(step.kind)
-                executed.append({"kind": step.kind, "ok": True, "detail": detail})
-                if step.kind == "join-org":
-                    clear_left_org(self._home, parsed.org)
-            self._log("info", "org", "org.execute", org=parsed.org, spaceId=parsed.space_id)
-            return {"org": parsed.org, "spaceId": parsed.space_id, "steps": executed}
-        finally:
-            self._join_budget = None
+        return execute_join(self, decode_invite(link))
 
     def join(self, link: str) -> dict[str, Any]:
         """Join via a bare token, HTTPS URL, or deep link (§5.1)."""
         return self.execute(link)
 
-    def _validate_join(self, parsed: InviteLink) -> tuple[BootstrapStep, ...]:
+    def address(self, org: str) -> dict[str, Any]:
+        """Return the shareable public BetterAuth mailbox address of ``org``."""
+        from .request import org_address
+
+        return org_address(self, org)
+
+    def prepare_request_policy_set(self, org: str, accept: bool) -> Any:
+        """Local pre-check for ``org.request_policy.set`` (safe inside an actor turn)."""
+        from .request import prepare_request_policy_set
+
+        return prepare_request_policy_set(self, org, accept)
+
+    def commit_request_policy_set(
+        self, org: str, accept: bool, *, issuer: str | None = None, mailbox_id: str | None = None
+    ) -> dict[str, Any]:
+        """Local OrgFS commit for ``org.request_policy.set`` (safe inside an actor turn)."""
+        from .request import commit_request_policy_set
+
+        return commit_request_policy_set(self, org, accept, issuer=issuer, mailbox_id=mailbox_id)
+
+    def set_request_policy(self, org: str, accept: bool) -> dict[str, Any]:
+        """Enable or disable BetterAuth mailbox join requests for ``org``."""
+        from .request import set_request_policy
+
+        return set_request_policy(self, org, accept)
+
+    def issue_bound_invite(self, *, sidecar_mailbox: Any, **kwargs: Any) -> Any:
+        """Issue and seal one P1 bound invite for a BetterAuth mailbox request."""
+        from .request import issue_bound_credential
+
+        return issue_bound_credential(self, sidecar_mailbox=sidecar_mailbox, **kwargs)
+
+    def _validate_join(self, parsed: InviteLink) -> tuple[tuple[BootstrapStep, ...], DeviceRecord]:
+        require_settled_departure(self, parsed.org)
         try:
             record = self._require_device_record()
         except (OSError, ValueError) as error:
@@ -496,86 +521,68 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
             raise OrgNetworkError(
                 ipc_errors.IDENTITY_CONFLICT, "local device does not match the signed-in identity"
             )
-        if not parsed.tailnet or parsed.tailnet["owner"] != self._owner:
-            raise OrgNetworkError("INVITE_INVALID", "invitation is addressed to another user")
         verify_sub_org_join_link(self, parsed)
         try:
             steps = parse_bootstrap_yaml(parsed.workflow_yaml)
         except ValueError as error:
             raise OrgNetworkError(ipc_errors.INVALID_ARGUMENT, "invitation workflow is invalid") from error
-        try:
-            self._join_tokens.consume(hashlib.sha256(parsed.token.encode("utf-8")).hexdigest())
-        except JoinIdentityError as error:
-            raise OrgNetworkError(error.code, str(error), error.details) from error
-        return steps
-
-    def invite_missing_step(self, link: str) -> str | None:
-        """Read back directory, ACL membership/policy and their exact binding."""
-        from ..membership.invites.recovery import device_committed, missing_membership_step
-
-        parsed = decode_invite(link)
-        missing = missing_membership_step(self, parsed)
-        if missing is None:
-            try:
-                if not device_committed(self, parsed):
-                    return "register-device"
-            except OrgFsError:
-                return "register-device"
-        return missing
-
-    def accept_invite(self, link: str) -> dict[str, Any]:
-        """Resume the confirmed invite; the caller owns its single flight."""
-        from mobe.identity import invite_identifier
-        from ..membership.invites.journal import AcceptJournal
-        from ..membership.invites.recovery import run_bootstrap
-
-        parsed = decode_invite(link)
-        self._validate_join(parsed)
-        journal = AcceptJournal(self._home, invite_identifier(link))
-        journal.start()
-        return run_bootstrap(self, parsed, journal)
+        return steps, record
 
     def leave(self, org: str, *, confirmed: bool = False,
               operation_id: str | None = None, device_ids: list[str] | None = None) -> dict[str, Any]:
-        """Leave ``org``: remove this device, file a leave request, unmap.
+        """Preview or confirm the member's local departure from ``org``."""
+        return leave_org(self, org, confirmed=confirmed, operation_id=operation_id, device_ids=device_ids)
 
-        Three halves of leaving: the directory row goes now, the
-        membership row goes when an owner/admin node runs
-        :meth:`process_leave_requests`, and the local decision (this node
-        stops counting the org) is recorded in ``left-orgs.json``.
-        """
+    def leave_prepare(self, org: str, *, confirmed: bool = False, operation_id: str | None = None,
+                      device_ids: list[str] | None = None) -> dict[str, Any]:
+        """Preview, or persist a confirmed departure as pending."""
+        return prepare_leave(self, org, confirmed=confirmed, operation_id=operation_id, device_ids=device_ids)
 
-        self._require_allows(org=org, action=ACTION_LEAVE, resource=RESOURCE_ORG_SELF)
-        space = self._require_space(org)
-        departed = depart_deleted_org(self, org, space)
-        if departed is not None:
-            return departed
-        require_bound_org_cell(self, org, space.space_id)
-        operation = self._removal(org, self._owner, confirmed=confirmed, self_leave=True,
-                                  operation_id=operation_id, device_ids=device_ids)
-        if operation['phase'] == 'complete':
-            add_left_org(self._home, org)
-        return {'org': org, 'spaceId': space.space_id, **operation}
+    def leave_settle(self, org: str, operation_id: str) -> None:
+        """Write/publish leave, discard local replicas, then detach Zenoh and Tailcat."""
+        settle_leave(self, org, operation_id)
+
+    def leave_complete(self, org: str, operation_id: str) -> dict[str, Any]:
+        """Record a settled departure as complete."""
+        return complete_leave(self, org, operation_id)
 
     def remove(self, org: str, user: str, *, confirmed: bool = False,
-               operation_id: str | None = None, device_ids: list[str] | None = None) -> dict[str, Any]:
+               operation_id: str | None = None, device_ids: list[str] | None = None,
+               project_devices: Callable[[str, dict], None] | None = None) -> dict[str, Any]:
         """Remove ``user``; their protected rows remain as inert history."""
-
         _canonical_member_uri(user)
         self._require_allows(
             org=org, action=ACTION_REMOVE, resource=RESOURCE_ORG_MEMBERS
         )
         space = self._require_space(org)
         refuse_deleted_or_unbound(self, org, space.space_id)
-        operation = self._removal(org, user, confirmed=confirmed,
-                                  operation_id=operation_id, device_ids=device_ids)
-        result = {'org': org, 'spaceId': space.space_id, 'user': user, **operation}
-        if operation['phase'] == 'complete':
-            if operation.get('membershipAction') == 'preserved':
-                result['casdoorGroup'] = 'retained in ' + casdoor_group(org) if self._casdoor else 'not-configured'
-            else:
-                result['casdoorGroup'] = self._casdoor_removal_note(org)
-        return result
+        operation = self._removal(org, user, confirmed=confirmed, operation_id=operation_id,
+                                  device_ids=device_ids, project_devices=project_devices)
+        return {'org': org, 'spaceId': space.space_id, 'user': user, **operation}
+
+    def _remove_orgfs_member(self, org: str, space_id: str, user: str) -> None:
+        """Drop ``user`` from both OrgFS spaces; an absent membership is success.
+
+        Membership rows key users verbatim (usually ``user:<name>``) while
+        protected rows carry the bare owner name, so both forms are tried.
+        """
+
+        candidates = [user] if user.startswith("user:") else [user, canonical_user_uri(user)]
+        for candidate in candidates:
+            try:
+                self._fs.remove_member(space_id, candidate)
+            except OrgFsError as error:
+                if error.code != "invalid-argument":
+                    raise
+            self._remove_acl_member(org, candidate)
+
+    def _remove_acl_member(self, org: str, user: str) -> None:
+        acl_space = self._require_acl_space(org)
+        try:
+            self._fs.remove_member(acl_space.space_id, user)
+        except OrgFsError as error:
+            if error.code != "invalid-argument":
+                raise
 
     @serialized_create
     def delete(self, org: str, *, confirmed: bool = False,
@@ -635,27 +642,36 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
                 )
                 skipped.append(org)
                 continue
-            for user, record in sorted(requests.items()):
-                if not leave_request_admitted(self._store, self._log, org, user):
-                    continue
+            is_sub = sub_org_binding(self._fs, self._home, org)[0] is not None
+            handled_users: set[str] = set()
+            candidates = [
+                (user, record.get("requestedAt"))
+                for user, record in sorted(requests.items())
+                if leave_request_admitted(self._store, self._log, org, user)
+            ]
+            if not is_sub:
+                handled_users = {user.removeprefix("user:") for user, _ in candidates}
+                for owner in self._pending_self_leave_owners(space.space_id):
+                    if owner not in handled_users:
+                        candidates.append((owner, None))
+            for user, requested_at in candidates:
                 try:
-                    is_sub = sub_org_binding(self._fs, self._home, org)[0] is not None
                     operation = self._removal(
-                        org, user, confirmed=False, process_leave=is_sub
+                        org, user, confirmed=not is_sub, process_leave=True
                     )
                     if operation['phase'] != 'complete':
                         skipped.append(org)
                         continue
                     removed_devices = operation['deviceIds']
                 except OrgNetworkError as error:
-                    self._log("warn", "org", "org.leaves.casdoor-failed", org=org, user=user, code=error.code)
+                    self._log("warn", "org", "org.leaves.removal-failed", org=org, user=user, code=error.code)
                     continue
                 processed.append(
                     {
                         "org": org,
                         "user": user,
                         "removedDevices": removed_devices,
-                        "requestedAt": record.get("requestedAt"),
+                        "requestedAt": requested_at,
                     }
                 )
         if processed:
@@ -722,16 +738,12 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
         """Compatibility name: sidecar roster candidates only."""
         return self._tailnet_candidates()
 
-    def _execute_step(self, link: InviteLink, kind: str) -> str:
+    def _execute_step(self, link: InviteLink, kind: str, *, attempt: JoinAttempt) -> str:
         if kind == "connect-inviter":
-            for peer, address in sorted(self._tailnet_candidates(link_tailnet_id(link)).items()):
-                self._require_map_peer()(peer, address)
-            if self._request_redial is not None:
-                self._request_redial()
+            self._connect_join_peers(link)
             return "tailnet redeemed; selected roster candidates mapped"
         if kind == "join-org":
-            self._join_with_retry(link.space_id)
-            self._join_with_retry(link.acl_space_id)
+            attempt.join_spaces()
             await_org_join_bodies(self, link.space_id, link.acl_space_id, org=link.org)
             return "joined the org directory and ACL spaces"
         if kind == "register-device":
@@ -741,17 +753,13 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
                 return f"skipped ({error.code}); publish_self will register it"
             return "registered this device in the org directory"
         if kind == "connect-members":
-            peers = self._directory_peers_of(link.org)
-            for peer, address in sorted(peers.items()):
-                self._require_map_peer()(peer, address)
-            if self._request_redial is not None:
-                self._request_redial()
-            return f"mapped {len(peers)} member device(s)"
+            receipt = self._connect_org_peers(link.org)
+            return f"mapped {len(receipt.mapped_peers)} member device(s)"
         raise OrgNetworkError(
             ipc_errors.INVALID_ARGUMENT, f"unknown bootstrap step {kind!r}"
         )
 
-    def _join_with_retry(self, space_id: str) -> None:
+    def _join_with_retry(self, space_id: str, *, await_reconciliation: bool = False) -> None:
         deadline = time.monotonic() + self._join_timeout_seconds
         leg = "join-orgfs"
         while True:
@@ -768,20 +776,28 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
                     self._join_budget.remaining(leg)
                 return
             except OrgFsError as error:
-                retryable = error.code == "no-holder-online" or (
-                    error.code == "not-a-member"
-                    and error.details.get("reason") == "supplier-not-online"
+                reason = error.details.get("reason")
+                awaiting_seat = (
+                    await_reconciliation and self._join_budget is not None
+                    and error.code == "not-a-member" and reason in (None, "not-a-member")
+                )
+                retryable = awaiting_seat or error.code == "no-holder-online" or (
+                    error.code == "not-a-member" and reason == "supplier-not-online"
                 )
                 if self._join_budget is not None:
                     self._join_budget.remaining(leg)
                 if not retryable:
                     raise
-                if time.monotonic() >= deadline:
-                    raise
                 wait = min(JOIN_RETRY_SECONDS, deadline - time.monotonic())
+                if wait <= 0:
+                    raise
                 if self._join_budget is not None:
                     wait = self._join_budget.remaining(leg, wait)
                 self._sleep(wait)
+                if awaiting_seat and time.monotonic() >= deadline:
+                    self._join_budget.remaining(leg)
+                    raise
+
     def _publish_into(self, org: str) -> bool:
         """Write this device's row into one org's directory.
 
@@ -863,12 +879,6 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
             return False
         self._store.put_device(org, device)
         return True
-
-    def _directory_peers_of(self, org: str) -> dict[str, str]:
-        space_id = self._require_space(org).space_id
-        return self._tailnet_candidates(
-            effective_tailnet_id(self._fs, self._home, org, space_id=space_id)
-        )
 
     def _add_directory_peer(
         self,
@@ -967,18 +977,6 @@ class OrgNetworkService(TailnetLifecycle, CasdoorMembershipMixin):
                 "provision the device key first",
             )
         return record
-
-    def _invite_base_url(self) -> str:
-        """The profile's invite landing-page host (§5.1 ``inviteBaseUrl``).
-
-        Resolved through the daemon's own public face; a broken
-        ``profile.json`` raises ValueError, which the IPC layer reports as
-        INVALID_ARGUMENT — loud, never a silent fallback.
-        """
-        from mobe.daemon import resolve_profile  # same-domain public face
-
-        profile, _source = resolve_profile(mobe_home=self._home)
-        return profile.invite_base_url
 
     def _own_address(self) -> str | None:
         if self._read_own_address is None:

@@ -358,8 +358,8 @@ def daemon_run(
             except OwnerlessLaunchError as error:
                 raise services.CliError(error.code, str(error)) from error
 
+        verify()
         if home_owner_or_none(os.environ, home) is None:
-            verify()
             run_lifecycle_loop()
             return {"ok": True, "stopped": True}
         from mobe.identity import IdentityTransactionBusy

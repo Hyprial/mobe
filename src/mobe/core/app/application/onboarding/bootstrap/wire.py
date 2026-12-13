@@ -89,6 +89,12 @@ this host keeps only the identity check that unlinks the endpoint file it
 observed at bind time.  Reply writes use the stream's bounded response
 writer; the write is never aborted on host state, because a parked wait's
 ``stopped`` answer must still be delivered while this host is ending.
+
+Decision: n2-bootstrap-proxy-admission-20261212.  ``_WireApplication`` binds the
+admitted home as ``mobe_home``, exposes the serving ``_is_local_operator`` check
+unchanged with ``terminals.private_core_hosts_peer``, and holds a thread-local
+``_ipc_peer``; ``BootstrapWireHost`` forwards the admitted peer pid and ``"ipc"``
+origin only for ``daemon.proxy.get``, ``daemon.proxy.set`` and ``daemon.proxy.test``.
 """
 
 from __future__ import annotations
@@ -105,6 +111,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from mobe.core.app.configuration.daemon_proxy import DaemonProxy
+from mobe.core.app.configuration.daemon_proxy.requests import DaemonProxyRequests
+from mobe.core.app.terminals import private_core_hosts_peer
 from mobe.kernel import (
     DaemonRequestError,
     LocalIpcListener,
@@ -118,7 +127,7 @@ from mobe.kernel import (
 )
 
 from .. import _OnboardingAssemblyMixin
-from .dispatcher import WIRE_POLICY, BootstrapDispatcher
+from .dispatcher import LOCAL_OPERATOR_IPC_METHODS, PROXY_TEST_METHOD, WIRE_POLICY, BootstrapDispatcher
 from .peer import own_uid
 
 STOP = "stop"
@@ -163,9 +172,33 @@ def _non_empty_string(value: object, label: str) -> str:
 class _WireApplication(_OnboardingAssemblyMixin):
     """The object the method registry invokes while no daemon application exists."""
 
-    def __init__(self, state_dir: Path) -> None:
+    _private_core_hosts_peer = private_core_hosts_peer
+
+    def __init__(self, state_dir: Path, *, mobe_home: Path | None = None) -> None:
+        from mobe.core.app.application.netendpoints.endpoints import network_isolated_from_environment
+
         self._state_dir = Path(state_dir)
+        self.mobe_home = (
+            Path(mobe_home)
+            if mobe_home is not None
+            else (
+                self._state_dir.parent
+                if self._state_dir.name == "state"
+                else self._state_dir
+            )
+        )
+        self._ipc_peer = threading.local()
+        self.daemon_proxy = DaemonProxyRequests(
+            DaemonProxy.for_home(self.mobe_home), network_isolated=network_isolated_from_environment
+        )
         self._logger: Logger | None = None
+
+    def _is_local_operator(
+        self, params: Mapping[str, Any], origin: str | None
+    ) -> bool:
+        from mobe.core.app.application import DaemonApplication
+
+        return DaemonApplication._is_local_operator(self, params, origin)
 
     def _log(self, level: str, component: str, event: str, **fields: Any) -> None:
         if self._logger is None:
@@ -249,7 +282,7 @@ class BootstrapWireHost:
             else _normalize_bootstrap_path(Path(state_dir))
         )
         dispatcher = BootstrapDispatcher.admit(
-            app=_WireApplication(state),
+            app=_WireApplication(state, mobe_home=resolved),
             home=resolved,
             state_dir=state,
             socket_path=state / "daemon.sock",
@@ -441,7 +474,8 @@ class BootstrapWireHost:
     ) -> None:
         try:
             with connection:
-                if not self._peer_allowed(self._peer_view(peer)):
+                admitted_peer = self._peer_view(peer)
+                if not self._peer_allowed(admitted_peer):
                     return
                 try:
                     line = self._read_frame(connection)
@@ -450,7 +484,7 @@ class BootstrapWireHost:
                 else:
                     if line is None:
                         return
-                    reply = self._respond(line)
+                    reply = self._respond(line, peer=admitted_peer)
                 written = self._write(connection, reply.frame)
                 if reply.unacknowledged is not None and (
                     not written or reply.after is None
@@ -521,7 +555,9 @@ class BootstrapWireHost:
         except OSError:
             return False
 
-    def _respond(self, line: bytes) -> _Reply:
+    def _respond(
+        self, line: bytes, *, peer: LocalIpcPeer | None = None
+    ) -> _Reply:
         request_id: object = None
         armed: Callable[[], None] | None = None
         try:
@@ -550,6 +586,13 @@ class BootstrapWireHost:
                 result = self._shutdown(params)
                 frame = self._encode({"version": 1, "id": request_id, "result": result})
                 return _Reply(frame, self.request_stop)
+            if method == PROXY_TEST_METHOD:
+                result = self._dispatcher.call(
+                    method, params,
+                    trusted_message_origin="ipc" if peer is not None else None,
+                    peer_pid=peer.pid if peer is not None else None,
+                )
+                return _Reply(self._encode({"version": 1, "id": request_id, "result": result}))
             seconds = self._dispatcher.wait_seconds(method, params)
             if seconds > 0:
                 with self._parking() as parked:
@@ -567,7 +610,15 @@ class BootstrapWireHost:
                         "the bootstrap daemon is stopping; initialize was not accepted"
                     )
                 try:
-                    result = self._dispatcher.call(method, params)
+                    if peer is not None and method in LOCAL_OPERATOR_IPC_METHODS:
+                        result = self._dispatcher.call(
+                            method,
+                            params,
+                            trusted_message_origin="ipc",
+                            peer_pid=peer.pid,
+                        )
+                    else:
+                        result = self._dispatcher.call(method, params)
                 finally:
                     armed = self._dispatcher.take_post_reply()
             frame = self._encode({"version": 1, "id": request_id, "result": result})

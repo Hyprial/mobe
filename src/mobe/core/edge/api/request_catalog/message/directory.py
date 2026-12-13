@@ -1,14 +1,20 @@
 # Decision record (UA1b, 2026-11-18; GUI owner review; UA4): a user agent,
 # this machine's (its registry marker) or another machine's name form
 # (``user_agent.naming.is_user_agent_address``), is never listed as an agent
-# chat target; the server leaves it out.  A later
-# slice lists ``user:<owner>`` itself as the deliverable target.
+# chat target; the server leaves it out. The bound UID names the local inbox.
 # Slice GC6: the ``targets`` example lists alice's agents reviewer and
 # worker with the ``a.`` ids the group examples use for them
 # (request_catalog/conversations/group_examples.py), so a group's members
 # are agents the directory shows.
 # I4b (owner items Q0-a and Q0-d, 2026-11-23): ``channel_route`` leaves the
 # target kinds with the retired ``route:<adapter>:<route>`` address.
+# Multi-org preview (2026-12-09): ``multi-org-directory`` is the agent
+# directory of the org examples' story (request_catalog/org/examples.py):
+# alice's reviewer and worker carry the orgs they are published in, bob's
+# agent comes from both mobe orgs and carol's from group-acme-lab, rows sorted
+# by address and ``orgs`` in sorted org order, as ``_ipc_targets`` and
+# ``chat_directory_for_app`` build them.  The GUI sends ``{kind: agent}``, so,
+# like ``shared-organization-agent``, it is reached by case name.
 """Deliverable target directory projected from the daemon's existing authority."""
 
 from __future__ import annotations
@@ -122,10 +128,57 @@ TARGETS_EXAMPLES = MethodExampleSet(
                           }],
                           "orgDirectoryStatus": {"group-team": "partial"},
                       }),
+        MethodExample(name="multi-org-directory", kind="success",
+                      description=(
+                          "agents across two root organizations and a sub-org, each "
+                          "listing the organizations that publish it"
+                      ),
+                      params={"kind": "agent"}, result={
+                          "targets": [{
+                              "targetKind": "agent", "targetUri": "agent:alice:node:reviewer",
+                              "actor": "agent:alice:node:reviewer", "status": "online",
+                              "deliverable": True, "hosted": False, "hostedBy": None,
+                              "agentId": "a.revieweraaaaaaaaaaaaaaaaaa",
+                              "displayName": "reviewer",
+                              "orgs": ["group-mobe-design", "group-mobe-dev"],
+                          }, {
+                              "targetKind": "agent", "targetUri": "agent:alice:node:worker",
+                              "actor": "agent:alice:node:worker", "status": "online",
+                              "deliverable": True, "hosted": False, "hostedBy": None,
+                              "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                              "displayName": "worker",
+                              "orgs": ["group-acme-lab", "group-mobe-design", "group-mobe-dev"],
+                          }, {
+                              "targetKind": "agent", "targetUri": "agent:bob:node:a." + "b" * 26,
+                              "actor": "agent:bob:node:a." + "b" * 26,
+                              "status": "unknown", "deliverable": True,
+                              "agentId": "a." + "b" * 26,
+                              "displayName": "designer",
+                              "orgs": ["group-mobe-design", "group-mobe-dev"],
+                          }, {
+                              "targetKind": "agent", "targetUri": "agent:carol:node:a." + "c" * 26,
+                              "actor": "agent:carol:node:a." + "c" * 26,
+                              "status": "unknown", "deliverable": True,
+                              "agentId": "a." + "c" * 26,
+                              "displayName": "lab-assistant",
+                              "orgs": ["group-acme-lab"],
+                          }],
+                          "orgDirectoryStatus": {
+                              "group-acme-lab": "ok",
+                              "group-mobe-design": "ok",
+                              "group-mobe-dev": "ok",
+                          },
+                      }),
+        MethodExample(name="bound-user-inbox", kind="success",
+                      description="the serving account has a bound local UID inbox, without an IM route or Agent",
+                      params={"kind": "user"}, result={"targets": [{
+                          "targetKind": "user", "targetUri": "user:u.ou_" + "a" * 32,
+                          "actor": "user:u.ou_" + "a" * 32, "status": "local-inbox", "deliverable": True,
+                      }]}),
         MethodExample(name="no-targets", kind="empty",
                       description="a target kind has no configured recipients",
                       params={"kind": "user"}, result={"targets": []},
-                      reason="no user agent on this node is a valid directory state"),
+                      reason="no verified account binding or no local inbox route"),
         MethodExample(name="non-object-params", kind="invalid-params",
                       description="the registry rejects non-object params before legacy admission",
                       params=[],

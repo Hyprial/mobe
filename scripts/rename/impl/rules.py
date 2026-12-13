@@ -19,8 +19,7 @@ Decision record (owner Allen, 2026-12-03, docs/design/product-rename-mobe-2026-1
   record §5.1).  Owner 2026-12-03 delegated every one of them: "我全部判定".  The
   judgement is that it names the product, and becomes ``mobe``, except where the
   words around it name the company (byline, GitHub team or organisation, "公司
-  Hyprial", the GLOSSARY company entry) or the company's model service next to its
-  ``model.hyprial.ai`` endpoint (vendor lists, the connections page label).  Those
+  Hyprial", the GLOSSARY company entry). Those
   are protected by explicit phrase or file, so the residue report lists each one.
 - File-scoped protection keeps a phrase only where a remote or a company asset
   owns the exact spelling; the same words elsewhere rename.
@@ -102,9 +101,6 @@ _NAMESPACE_LINE = re.compile(r"/transport/(?:binding|tailnet-association)/")
 ISSUER_FILES: frozenset[str] = frozenset(
     {
         "src/mobe/daemon/impl/configuration/network_profile.py",
-        "edge/model-gateway/wrangler.toml",
-        "edge/model-gateway/test/core.test.ts",
-        "edge/model-gateway/test/handler.test.ts",
         "gui/tests/auth-client.test.ts",
         "gui/tests/native-host.test.tsx",
         "tests/daemon/network/test_network_profile.py",
@@ -147,11 +143,7 @@ _PROTECTED: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("company_byline", re.compile(r"by \[Hyprial\]")),
     ("company_mention", re.compile(r"(?:公司|组织) Hyprial|GitHub 上 Hyprial")),
     ("company_brand", re.compile(r"不是 Hyprial（公司品牌）")),
-    (
-        "company_model_service",
-        re.compile(r"Hyprial(?=\s*`https://model\.hyprial\.ai)"),
-    ),
-    ("company_model_service", re.compile(r"DeepSeek、Hyprial 等非 OpenAI 模型厂商")),
+
 )
 
 FILE_PROTECTED: dict[str, tuple[str, re.Pattern[str]]] = {
@@ -160,10 +152,6 @@ FILE_PROTECTED: dict[str, tuple[str, re.Pattern[str]]] = {
         re.compile(
             r'(?m)^(name\s*=\s*"hyprial-dl"|bucket_name\s*=\s*"hyprial-releases")$'
         ),
-    ),
-    "gui/src/features/connections/credentials-view-model.ts": (
-        "company_model_service",
-        re.compile(r"label: 'Hyprial'"),
     ),
     "GLOSSARY.md": ("glossary_company_entry", re.compile(r"(?m)^\| Hyprial \|.*$")),
     "tests/shell/cli/org/test_cli_org.py": (

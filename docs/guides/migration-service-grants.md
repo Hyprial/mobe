@@ -18,6 +18,8 @@
 - 新增三个本地操作员 IPC 方法与 CLI 子命令：`mobe org service grant|revoke|grants`（`audience=("local-operator",)`，`http_exposed=False`）。`--org` 写完整的目录空间名 `group-<name>`。
 - 对同一端口、同一接收方再次授权时，若已有有效授权则原地更新（授权 id 不变）。本人名下已撤销或已过期超过 7 天的文档，在本人下一次授权或撤销时自动删除；每个授权人在每个 org 名下最多 256 份文档，清理后仍达 240 份时拒绝新发授权 id。
 
+使用 Magpie 逻辑绑定的 agent 会跳过用途不明确的旧 `user-provider` 授权，并在警告中列出授权名；需要该非模型服务的 agent 应按明确的服务、字段和环境变量映射重新建立授权。
+
 ## 2. 已有 org 何时创建 `directory/service-grants`
 
 - **新建 org**：org owner 执行 `mobe org create <org>` 时创建，无需额外步骤。

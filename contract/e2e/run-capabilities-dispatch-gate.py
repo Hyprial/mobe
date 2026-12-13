@@ -3,13 +3,14 @@
 
 This runner uses the checkout's mobe executable and the installed Pi binary.  It
 never substitutes a fake harness protocol, sends a model turn, or touches the
-ambient ~/.mobe daemon/state.  The interactive leg registers through the same
-public session.register IPC used by MCP/interactive carriers.
+ambient ~/.mobe daemon/state. The daemon starts the interactive Pi member in
+its private core using the pinned hc version available on PATH.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,6 @@ from _daemon_runner import (
     ROOT,
     IsolatedDaemon,
     mobe_executable,
-    sanitized_env,
     scenario_tempdir,
     short_temp_root,
     teardown_guard,
@@ -36,7 +36,6 @@ from _daemon_runner import (
 SCENARIO = "CAPMX-CONTROLLED"
 HEADLESS = "capmx-headless"
 INTERACTIVE = "capmx-interactive"
-DRIVER = "capmx-driver"
 MODEL_PROVIDER = "kimi-coding"
 MODEL = "k3"
 EXPECTED_TIER = "strong"
@@ -65,6 +64,21 @@ def agent_by_name(listing: dict[str, Any], name: str) -> dict[str, Any]:
     return matches[0]
 
 
+def stage_private_hc(daemon: IsolatedDaemon) -> None:
+    """Supply the daemon's private installation from the version-matched test binary."""
+    from mobe.core.app.terminals import installed_hc_executable, load_bundled_hc_lock
+
+    version = load_bundled_hc_lock().version
+    hc = shutil.which("hc", path=daemon.env["PATH"])
+    if hc is None or subprocess.check_output(
+        [hc, "--version"], env=daemon.env, text=True, timeout=10,
+    ).strip() != f"hc {version}":
+        raise AssertionError(f"CAPMX requires hc {version} on PATH")
+    executable = installed_hc_executable(version, Path(daemon.env["MOBE_HOME"]))
+    executable.parent.mkdir(parents=True, mode=0o700)
+    shutil.copy2(hc, executable)
+
+
 def main() -> int:
     executable = mobe_executable()
     sha = subprocess.run(
@@ -79,18 +93,25 @@ def main() -> int:
 
     with scenario_tempdir(SCENARIO.lower(), directory=short_temp_root()) as root:
         daemon = IsolatedDaemon(executable, root, "capmx-controlled-node")
-        daemon.env = sanitized_env(daemon.env)
-        if Path(daemon.env["MOBE_HOME"]).resolve() == (Path.home() / ".mobe").resolve():
-            raise AssertionError("isolated MOBE_HOME resolved to production ~/.mobe")
+        daemon.env = {key: value for key, value in daemon.env.items() if key in {
+            "PATH", "LANG", "LC_ALL", "SYSTEMROOT", "PATHEXT", "TMPDIR", "TMP", "TEMP",
+            "MOBE_OWNER", "MOBE_HOME", "MOBE_NODE_ID", "HARNESS_STATE_DIR",
+            "MOBE_NETWORK_ISOLATED", "MOBE_PEER_DISCOVERY",
+        }}
+        daemon.env.update(HOME=str(root), USERPROFILE=str(root), TERM="xterm-256color")
 
-        with teardown_guard(daemon.stop):
+        def stop_members() -> None:
+            if (root / "state" / "daemon.sock").exists():
+                daemon.command("agent", "stop", "--all", "--json")
+
+        with teardown_guard(stop_members, daemon.stop, daemon.wait_stopped):
             daemon.start()
-            daemon.command("agent", "create", "--name", DRIVER, "--json")
+            stage_private_hc(daemon)
 
             # Acceptance 1: public headless startup followed by public agent list.
             started = daemon.command(
                 "agent", "start", "pi", "--name", HEADLESS, "--headless",
-                "--provider", MODEL_PROVIDER, "--model", MODEL, "--json",
+                "--provider", MODEL_PROVIDER, "--model", MODEL, "--json", "--", "--approve",
                 timeout=90,
             )
             listing = daemon.command("agent", "list", "--json")
@@ -109,33 +130,24 @@ def main() -> int:
                 flush=True,
             )
 
-            # Acceptance 2: the real daemon's public interactive registration seam.
-            registered = daemon.request(
-                "session.register",
-                {
-                    "actor": INTERACTIVE,
-                    "sessionRef": "capmx-controlled-session",
-                    "cwd": str(ROOT),
-                    "command": [
-                        "pi", "--provider", MODEL_PROVIDER, "--model", MODEL,
-                    ],
-                    "source": "capmx-controlled-e2e",
-                    "runtime": "pi_interactive",
-                    "channelConfirmed": True,
-                },
+            member = daemon.command(
+                "agent", "start", "pi", "--name", INTERACTIVE,
+                "--provider", MODEL_PROVIDER, "--model", MODEL, "--json", "--", "--approve", timeout=90,
             )
+            if member.get("running") is not True or member.get("mode") != "interactive":
+                raise AssertionError(f"interactive member did not start: {member}")
             listing = daemon.command("agent", "list", "--json")
             interactive = agent_by_name(listing, INTERACTIVE)
             interactive_caps = interactive.get("capabilities")
             if not isinstance(interactive_caps, dict):
                 raise AssertionError(f"interactive capabilities are not JSON: {interactive}")
             if interactive_caps.get("interactive") is not True:
-                raise AssertionError(f"interactive registration fact changed: {interactive_caps}")
+                raise AssertionError(f"interactive launch fact changed: {interactive_caps}")
             if interactive_caps.get("tier") != EXPECTED_TIER:
                 raise AssertionError(f"interactive tier changed: {interactive_caps}")
             emit(
                 "interactive-agent-list",
-                {"registration": registered, "agent": interactive},
+                {"start": member, "agent": interactive},
             )
             print(
                 f"RESULT PASS {SCENARIO} interactive-agent-list "
@@ -148,11 +160,10 @@ def main() -> int:
             workflow.write_text(
                 yaml.safe_dump(
                     {
-                        "version": 1,
+                        "version": 2,
                         "name": "capmx-execute-interactive-refusal",
-                        "task": "controlled dispatch gate proof",
-                        "targets": [{"name": INTERACTIVE, "role": "execute"}],
-                        "await": {"kind": "reply", "match": "ACCEPTED"},
+                        "nodes": [{"id": "work", "owner": interactive["uri"],
+                                   "task": "controlled dispatch gate proof", "role": "execute"}],
                     },
                     allow_unicode=True,
                     sort_keys=False,
@@ -160,7 +171,7 @@ def main() -> int:
                 encoding="utf-8",
             )
             refused = daemon.command(
-                "workflow", "run", str(workflow), "--from", DRIVER,
+                "workflow", "run", str(workflow),
                 "--yes", "--json", exits=(1,),
             )
             if refused.get("code") != "DISPATCH_ROLE_MISMATCH":
@@ -176,8 +187,6 @@ def main() -> int:
                 "code=DISPATCH_ROLE_MISMATCH runs=0",
                 flush=True,
             )
-
-            daemon.command("agent", "stop", "--all", "--json")
 
     print(
         f"RESULT PASS {SCENARIO} checks=3 isolated=1 fake_harness=0 cleanup=1 sha={sha}",

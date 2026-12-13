@@ -93,11 +93,7 @@ def test_actor_source_refresh_does_not_read_owner_observation_sources():
         read_observation_source=lambda *_args: (_ for _ in ()).throw(AssertionError("harness read")),
         lifecycle_observations=SimpleNamespace(),
     )
-    sessions = SimpleNamespace(
-        read_session=lambda _actor: (_ for _ in ()).throw(AssertionError("session read")),
-        lifecycle_observations=SimpleNamespace(),
-    )
-    view = CellObservationView(agents, sessions, "node")
+    view = CellObservationView(agents, "node")
     view.attach_harnesses(harnesses)
     try:
         cut = view._refresh(ACTOR, actor_source=True)
@@ -124,6 +120,23 @@ def test_managed_execution_observed_inside_active_cell(facts, revision, stale, e
     view, entity, actors = _view({("pi:worker", "entity", revision): facts}, (), snap)
     row = run_states(view, {}, {}, now_ms=10, monotonic_ms=10, cell_actors=actors)[entity.uri]
     assert row["state"] == expected
+
+
+@pytest.mark.parametrize("kind", ["permission", "question", "auth"])
+def test_entry_member_terminal_block_enters_cell_run_state(kind):
+    member = CellActorMemberSnapshot("editor", "harness", kind="claude")
+    snap = replace(_snapshot(CellMemberPhase.MISSING), state=CellActorState.ACTIVE,
+                   members=(member,), entry_member="editor")
+    facts = RunFacts(terminal_observed=True, terminal_status="blocked", terminal_status_kind=kind,
+                     terminal_status_since_ms=17, open_count=1, since_ms=3)
+    view, entity, actors = _view({("claude:editor", "entity", 1): facts}, (), snap)
+    view._identity = lambda _: (entity, None)
+    view._agents.read_agent = lambda _: entity
+    view._agents.read_binding_key = lambda _: (1, None, None, None)
+    row = run_states(view, {}, {}, now_ms=80, monotonic_ms=72, cell_actors=actors)[entity.uri]
+    assert (row["state"], row["reason"], row["sinceMs"], row["baseState"]) == (
+        "blocked", kind + "-wait", 17, "in-turn")
+    assert not row["coverage"]["turnBoundaries"]
 
 
 def test_only_a_receipt_for_this_unbound_incarnation_observes_it_stopped():

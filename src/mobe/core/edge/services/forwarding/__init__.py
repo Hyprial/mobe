@@ -10,6 +10,8 @@ from .policy import (  # noqa: F401
     MAX_ADMISSION_KEYS,
     _UNSUPPORTED_PROXY_KEYS,
     _normalize_exposure,
+    normalize_exposure_record,
+    sidecar_exposure,
     validate_exposure_target,
     validate_peer_key_address,
     validate_unix_exposure_target,
@@ -34,6 +36,13 @@ from .controller import (  # noqa: F401
 )
 from .store import (  # noqa: F401
     ExposureStore,
+)
+from .mailbox import (  # noqa: F401
+    ForwardingMailboxMixin,
+    MAILBOX_CANCELLED,
+    MAILBOX_TIMEOUT,
+    MailboxWireMixin,
+    SidecarMailboxAdapter,
 )
 from .supervisor import (  # noqa: F401
     ForwardingSidecarSupervisor,

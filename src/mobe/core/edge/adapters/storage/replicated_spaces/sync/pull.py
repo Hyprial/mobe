@@ -66,7 +66,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 import time
 from typing import TYPE_CHECKING
@@ -159,6 +159,47 @@ class SyncPullMixin:
             if schedule_rerun:
                 self.schedule_sync_from(supplier)
 
+    def document_replica(self, doc_id: str, vectors: Mapping[str, bytes]) -> str | None:
+        """Observe a different admitted holder with this document and its catalog."""
+        if self._closed or not self._local_member():
+            return None
+        peers = self._candidate_peers()
+        deadline = time.monotonic() + 1.0
+        request = SyncRequest(
+            self.space_id, uuid.uuid4().hex, self.node_id, self.author,
+            (("meta", vectors["meta"]), ("tree", vectors["tree"]), (doc_id, EMPTY_VECTOR)),
+            ORGFS_PAGE_BYTES,
+        )
+        payload = encode_request(request)
+        for index, peer in enumerate(peers):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or self._closed:
+                break
+            try:
+                replies = self.session.query(
+                    self._keys.orgfs3_sync(self.space_id, peer), payload,
+                    timeout=remaining / (len(peers) - index),
+                )
+            except (OSError, RuntimeError):
+                continue
+            for message in replies:
+                try:
+                    reply = decode_reply(message.payload, space_id=self.space_id, round=request.round,
+                                         supplier=peer, requested=frozenset(vectors))
+                except FrameError:
+                    continue
+                if isinstance(reply, SyncFailure):
+                    continue
+                if (not covers(reply.meta_vector, vectors["meta"])
+                        or not covers(reply.tree_vector, vectors["tree"])):
+                    continue
+                for entry in reply.entries:
+                    if (entry.doc_id == doc_id and covers(entry.vector, vectors[doc_id])
+                            and covers(vectors[doc_id], entry.vector)
+                            and self._supplier_allowed(peer) and self._member_node(peer)):
+                        return peer
+        return None
+
     def _content_targets(self) -> list[str]:
         with self._worker_lock:
             chosen = self._priority[:SYNC_CONTENT_DOCUMENT_LIMIT]
@@ -229,14 +270,19 @@ class SyncPullMixin:
             raise SyncError("invalid-argument", str(exc), reason="invalid-reply", **metrics) from exc
         if isinstance(reply, SyncFailure):
             raise SyncError(reply.code, reply.message, reason=reply.code, **metrics)
-        accepted, dependency, incomplete = self._apply_reply(reply, supplier)
+        accepted, dependency, incomplete, awaiting_authority = self._apply_reply(reply, supplier)
+        if awaiting_authority:
+            metrics["authorityPending"] = len(awaiting_authority)
         with self._worker_lock:
             self._observations[supplier] = PeerObservation(
                 supplier, reply.meta_vector, reply.tree_vector, generation
             )
             self._remember_peer(supplier)
-            leftover_priority = [doc_id for doc_id in priority if doc_id in reply.omitted]
+            leftover_priority = [
+                doc_id for doc_id in priority if doc_id in reply.omitted or doc_id in awaiting_authority
+            ]
             self._priority[:0] = [d for d in leftover_priority if d not in self._priority]
+            del self._priority[SYNC_CONTENT_DOCUMENT_LIMIT:]
             retries = self._dependency_retries.get(supplier, 0)
             retries = retries + 1 if dependency else 0
             self._dependency_retries[supplier] = retries
@@ -244,7 +290,7 @@ class SyncPullMixin:
             return accepted, False, metrics
         member_now = self._local_member()
         leftovers = member_now and (
-            bool(reply.omitted) or incomplete or bool(self.host.pending_content(1))
+            bool(reply.omitted or awaiting_authority) or incomplete or bool(self.host.pending_content(1))
         )
         rerun = (accepted > 0 and leftovers) or (member_now and not member) or (
             dependency and retries <= SYNC_DEPENDENCY_RETRY_LIMIT
@@ -254,11 +300,12 @@ class SyncPullMixin:
                       spaceId=self.space_id, attempts=retries)
         return accepted, rerun, metrics
 
-    def _apply_reply(self, reply: SyncReply, supplier: str) -> tuple[int, bool, bool]:
+    def _apply_reply(self, reply: SyncReply, supplier: str) -> tuple[int, bool, bool, set[str]]:
         order = {doc_id: index for index, doc_id in enumerate(ordered_ids(e.doc_id for e in reply.entries))}
         accepted = 0
         dependency = False
         incomplete = False
+        awaiting_authority: set[str] = set()
         for entry in sorted(reply.entries, key=lambda item: order[item.doc_id]):
             if self._closed:
                 break
@@ -287,11 +334,14 @@ class SyncPullMixin:
             if kind == "accepted":
                 accepted += 1
             elif kind == "pending":
-                dependency = dependency or getattr(outcome, "reason", None) == "dependency"
+                reason = getattr(outcome, "reason", None)
+                dependency = dependency or reason == "dependency"
+                if reason == "authority":
+                    awaiting_authority.add(entry.doc_id)
             else:
                 self._log("warn", "orgfs.update.rejected", docId=entry.doc_id,
                           code=getattr(outcome, "code", "rejected"), peer=supplier)
-        return accepted, dependency, incomplete
+        return accepted, dependency, incomplete, awaiting_authority
 
     def _handle_sync(self, selector: str, payload: bytes | None) -> Iterable[tuple[str, bytes]]:
         if not self._enter_handler():

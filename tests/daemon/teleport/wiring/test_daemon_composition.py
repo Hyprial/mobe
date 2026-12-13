@@ -34,10 +34,6 @@ from textwrap import dedent
 import pytest
 
 from mobe.core.app.application import DaemonApplication
-from mobe.core.engine.transfer.archive.envelope import (
-    ensure_recipient_key,
-    recipient_key_path,
-)
 from mobe.core.edge.adapters.storage.bundle_stream.interface import unpack_stream
 from mobe.core.edge.adapters.transport.transport import KeySpace
 from mobe.core.app.daemon_wiring import daemon_dependencies
@@ -125,9 +121,8 @@ def test_registered_service_speaks_for_this_daemon(
     assert ok["ok"] is True
     reply = protocol().decode_prepare_reply(teleport().encode_frame(ok))
     assert reply.target_node == NODE
-    assert reply.recipient_public_key == ensure_recipient_key(
-        recipient_key_path(app.mobe_home)
-    )[1]
+    assert "recipientPublicKey" not in ok
+    assert not (app.mobe_home / "secrets/transfer/recipient-key.json").exists()
     assert list(teleport().staging_root(app.mobe_home, app.state_dir).iterdir()) == []
 
 

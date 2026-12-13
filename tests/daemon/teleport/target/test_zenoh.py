@@ -22,7 +22,6 @@ from .support import (
     AGENT,
     CHUNK,
     NODE,
-    PUBLIC_KEY,
     SESSION,
     TARGET_URI,
     key,
@@ -104,7 +103,6 @@ def test_prepare_chunks_receive_commit_over_zenoh(bound, tmp_path: Path) -> None
         _ask(source, "prepare", "op-z", p.encode_prepare_request(prepare_request("op-z")))
     )
     assert prepared.target_node == NODE
-    assert prepared.recipient_public_key == PUBLIC_KEY
 
     sent = teleport().send_stream(
         source,
@@ -128,8 +126,8 @@ def test_prepare_chunks_receive_commit_over_zenoh(bound, tmp_path: Path) -> None
     )
     assert received.agent_uri == TARGET_URI
     assert received.session_ref == SESSION
-    assert host.calls == ["land", "activate", "start"]
-    assert host.running == {AGENT}
+    assert host.calls == ["land", "activate", "save_stopped"]
+    assert host.stopped == {AGENT}
 
     committed = p.decode_commit_reply(
         _ask(source, "commit", "op-z", p.encode_commit_request(p.CommitRequest(operation_id="op-z")))

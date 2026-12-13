@@ -38,6 +38,8 @@ class Gateway:
                 headers['Content-Type'] = 'application/json'
                 connection.request('POST', path, json.dumps(payload).encode(), headers)
             response = connection.getresponse()
+            if path == '/v1/systemone' and response.status != 200:
+                raise ModelProviderError('decision_refused', gateway_status=response.status)
             if response.status == 204 and path.endswith(('/cancel', '/callback')):
                 return {}
             if response.status == 400 and token is not None:
@@ -65,13 +67,20 @@ class Gateway:
         finally:
             connection.close()
 
-    def verify(self) -> None:
-        data = self.get("/")
+    def verify(self) -> str | None:
+        try:
+            data = self.get("/")
+        except ModelProviderError as error:
+            if error.reason in ("gateway_offline", "gateway_response"):
+                raise
+            raise ModelProviderError("gateway_identity") from None
         pid = data.get("pid")
         if data.get("name") != "magpie" or type(pid) is not int or pid <= 0:
             raise ModelProviderError("gateway_identity")
         if self.pid is not None and pid != self.pid:
             raise ModelProviderError("gateway_identity")
+        version = data.get("version")
+        return version if isinstance(version, str) and version else None
 
     def catalog(self) -> tuple[str, ...]:
         self.verify()

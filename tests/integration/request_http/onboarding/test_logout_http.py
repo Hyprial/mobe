@@ -33,7 +33,7 @@ NOW = 1_700_000_000.0
 
 _FIELDS = {
     "identityIssuer": ISSUER,
-    "identityMode": "casdoor",
+    "identityMode": "oidc",
     "owner": "alice",
     "userId": "subject-1",
     "username": "alice",
@@ -109,8 +109,9 @@ class _Harness:
         self.gateway = ServingOnboardingGateway(
             operations=self.service,
             home=self.home,
+            state_dir=tmp_path,
             identity_reader=lambda _home: IdentitySnapshot(
-                owner=OWNER, mode="casdoor", issuer=ISSUER
+                owner=OWNER, mode="oidc", issuer=ISSUER
             ),
             device_reader=lambda _home: None,
             journal_reader=journal.read_journal,
@@ -163,7 +164,7 @@ def test_a_completed_logout_projects_the_declared_shape(
     assert result["loggedOut"] is True
     assert result["removed"] == _REMOVED
     assert result["nextAction"] == "login"
-    assert result["issuerRevocation"] == "not-attempted"
+    assert result["issuerRevocation"] == "skipped"
     assert result["operationId"]
     assert result["receiptId"]
     assert harness.states() == {result["operationId"]: "completed"}
@@ -217,8 +218,9 @@ def test_a_reconciled_receipt_projects_unknown_and_is_not_replayed(
     gateway = ServingOnboardingGateway(
         operations=service,
         home=harness.home,
+        state_dir=tmp_path,
         identity_reader=lambda _home: IdentitySnapshot(
-            owner=OWNER, mode="casdoor", issuer=ISSUER
+            owner=OWNER, mode="oidc", issuer=ISSUER
         ),
         device_reader=lambda _home: None,
         journal_reader=journal.read_journal,

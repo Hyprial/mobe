@@ -1,4 +1,4 @@
-'U0c ④: an interrupted saga is compensated on restart, never resumed.\n\nAllen\'s ruling (spec-pr332-fixes, 2026-09-03, lines 7-9): a saga that did\nnot finish in the same daemon generation starts OVER after a restart --\nstartup first compensates the half-products (half-built agent/session,\nhalf-pulled processes), then desired-state is re-run.  Consequences pinned\nhere:\n\n* the process manager never resumes forward across a generation: journal\n  effect status feeds compensation only ("which resources did this\n  operation touch"), it is not a resume cursor;\n* no lifecycle receipt crosses a generation boundary -- the durable\n  receipts (desired-state ``lifecycle_receipts`` for the harness/session\n  domains, the agents registry\'s own ``lifecycle_receipts`` table) are\n  expired at startup, incomplete harness admissions rolled back;\n* the journal itself is never pruned (the U0b tripwire\n  ``tests/daemon/lifecycle/journal/test_lifecycle_journal_retention_gate.py`` stays green untouched\n  -- compensation deletes receipts/resources, not journal rows).\n'
+'U0c ④: an interrupted saga is compensated on restart, never resumed.\n\nAllen\'s ruling (spec-pr332-fixes, 2026-09-03, lines 7-9): a saga that did\nnot finish in the same daemon generation starts OVER after a restart --\nstartup first compensates the half-products (half-built agent/session,\nhalf-pulled processes), then desired-state is re-run.  Consequences pinned\nhere:\n\n* the process manager never resumes forward across a generation: journal\n  effect status feeds compensation only ("which resources did this\n  operation touch"), it is not a resume cursor;\n* no lifecycle receipt crosses a generation boundary -- the durable\n  receipts (desired-state ``lifecycle_receipts`` for the harness/session\n  domains, the agents registry\'s own ``lifecycle_receipts`` table) are\n  expired at startup, incomplete harness admissions rolled back;\n* the journal itself is never pruned (the U0b tripwire\n  ``tests/daemon/lifecycle/journal/test_lifecycle_journal_retention_gate.py`` stays green untouched\n  -- compensation deletes receipts/resources, not journal rows).\n\nDecision S9-A: the saga\'s session-registration step is deleted, so the spec\ncarries no session; its five-step plan (create: agent, persona route, bind,\nharness, managed route; remove: managed route, harness and binding before\nthe injected crash) is the same on the tree that still had the step.\n'
 
 from __future__ import annotations
 
@@ -144,7 +144,7 @@ def test_restart_compensates_an_interrupted_saga_instead_of_resuming_it(
         )
         fresh = second.wait("restart-compensate-fresh", TERMINAL_WAIT_SECONDS)
         assert fresh.state is LifecycleState.COMPLETED
-        assert len(fresh.completed_effects) == 6
+        assert len(fresh.completed_effects) == 5
 
         # The journal is evidence, not a cursor: every row survives (no prune).
         with closing(sqlite3.connect(path)) as db:
@@ -450,11 +450,8 @@ def test_restart_also_compensates_an_interrupted_remove_saga(
         assert not first._thread.is_alive(), "crashed generation did not exit"
         with pytest.raises(TimeoutError):
             first.wait("interrupted-stop", 0.0)
-        # The remove plan runs create-in-reverse: four steps tore down before
-        # the crash (managed route, session, harness, binding).
         assert [type(item).__name__ for item in ports1.calls] == [
             "DropRouteCommand",
-            "UnregisterSessionCommand",
             "RemoveHarnessCommand",
             "ReleaseAgentCommand",
         ]
@@ -469,7 +466,6 @@ def test_restart_also_compensates_an_interrupted_remove_saga(
         assert result.error_code == "SAGA_INTERRUPTED_BY_RESTART"
         assert result.compensated_effects == (
             "managed.ensure.drop",
-            "register.unregister",
             "ensure.remove",
             "bind.release",
         )
@@ -478,7 +474,6 @@ def test_restart_also_compensates_an_interrupted_remove_saga(
         assert [type(item).__name__ for item in ports2.calls] == [
             "BindAgentCommand",
             "EnsureHarnessCommand",
-            "RegisterSessionCommand",
             "EnsureRouteCommand",
         ]
         assert second.drain(1)
@@ -643,12 +638,6 @@ def _completion(command: LifecycleMutationRequest, provenance: MutationProvenanc
         EnsureRouteCommand,
         RouteMutationCompleted,
     )
-    from mobe.core.app.operations.session_ports import (
-        RegisterSessionCommand,
-        SessionMutationCompleted,
-        SessionMutationProjection,
-        UnregisterSessionCommand,
-    )
 
     payload = command.payload
     if isinstance(payload, EnsureRouteCommand | DropRouteCommand):
@@ -669,21 +658,6 @@ def _completion(command: LifecycleMutationRequest, provenance: MutationProvenanc
             command.correlation_id, 1, 1, "codex:worker", provenance.changed
         )
         return _lifecycle_completed(command, "harness", provenance, base)
-    if isinstance(payload, RegisterSessionCommand | UnregisterSessionCommand):
-        registered = isinstance(payload, RegisterSessionCommand)
-        base = SessionMutationCompleted(
-            command.correlation_id,
-            1,
-            1,
-            SessionMutationProjection(
-                "agent:owner:node:worker",
-                "s1",
-                "epoch",
-                registered=registered and provenance.changed,
-                unregistered=(not registered) and provenance.changed,
-            ),
-        )
-        return _lifecycle_completed(command, "session", provenance, base)
     base = AgentMutationCompleted(
         command.correlation_id, 1, 1, type(payload).__name__, provenance.changed
     )
@@ -710,17 +684,12 @@ def _lifecycle_completed(
 
 
 def _spec(name: str = "worker") -> LifecycleSpec:
-    from mobe.core.app.lifecycle_manager import SessionLifecycleSpec
-
     actor = f"agent:owner:node:{name}"
     return LifecycleSpec(
         agent_name=name,
         actor=actor,
         harness=HarnessLaunchProjection("codex", name, True),
         route=RouteSpec(actor, f"live/{actor}", f"inbox/{actor}"),
-        session=SessionLifecycleSpec(
-            "/tmp", ("/bin/worker",), "test", f"session-{name}"
-        ),
     )
 
 
@@ -732,7 +701,7 @@ def _manager(
 ) -> LifecycleProcessManager:
     return LifecycleProcessManager(
         path,
-        LifecyclePorts(ports, ports, ports, ports),
+        LifecyclePorts(ports, ports, ports),
         router,
         completion_timeout=0.2,
         **kwargs,  # type: ignore[arg-type]

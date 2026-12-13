@@ -51,3 +51,7 @@ class RunFacts:
     quiet: bool = False
     quiet_after_ms: int | None = None
     last_activity_at_ms: int | None = None
+    terminal_observed: bool = False
+    terminal_status: str | None = None
+    terminal_status_kind: str | None = None
+    terminal_status_since_ms: int | None = None

@@ -499,6 +499,7 @@ def _binding_projection(binding: AgentBinding) -> AgentBindingProjection:
         session_id=binding.session_id,
         bound_at_ms=binding.bound_at_ms,
         revision=binding.revision,
+        operation_id=binding.operation_id,
     )
 def _patch_agent_projection(
     projection: _AgentProjectionState,

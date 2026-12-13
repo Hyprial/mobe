@@ -9,6 +9,11 @@ instead of queueing forever.
 Daemon service actors (not squire, an ordinary agent since Allen's
 2026-11-06 ruling), unregistered claimed identities and bare-name input keep
 working.
+
+S9 layer F, 2026-12-09: interactive session rows are gone, so a session row is
+no longer a claim source.  The two tests that claimed a name through a
+patched ``read_sessions`` are retired; an unclaimed hosted-owner name stays
+covered by ``test_hosted_owner_unclaimed_name_is_unresolved``.
 """
 
 from __future__ import annotations
@@ -150,21 +155,6 @@ def test_presence_claimed_unregistered_name_delivers(flipped) -> None:
     (delivery,) = send(flipped, claimed)["deliveries"]
 
     assert delivery["target"] == claimed
-    assert delivery["accepted"] is True
-
-
-def test_interactive_session_without_a_record_delivers(flipped, monkeypatch) -> None:
-    session_actor = name_uri("console")
-    sessions = flipped._agent_session_domains.session
-    monkeypatch.setattr(
-        type(sessions),
-        "read_sessions",
-        lambda _self: (SimpleNamespace(actor=session_actor),),
-    )
-
-    (delivery,) = send(flipped, session_actor)["deliveries"]
-
-    assert delivery["target"] == session_actor
     assert delivery["accepted"] is True
 
 
@@ -369,28 +359,6 @@ def test_an_owner_nothing_on_this_node_records_stays_foreign(flipped) -> None:
 
     flipped._refuse_undeliverable_local_target(stranger)  # type: ignore[attr-defined]
     assert flipped._local_recipient_claimed(stranger) is True
-
-
-def test_hosted_owner_session_claims_only_by_its_full_uri(
-    flipped, monkeypatch
-) -> None:
-    _hosted(flipped)
-    sessions = flipped._agent_session_domains.session
-    monkeypatch.setattr(
-        type(sessions),
-        "read_sessions",
-        lambda _self: (
-            SimpleNamespace(actor="console"),
-            SimpleNamespace(actor=_guest_uri("desk")),
-        ),
-    )
-
-    flipped._refuse_undeliverable_local_target(_guest_uri("desk"))  # type: ignore[attr-defined]
-    assert flipped._local_recipient_claimed(_guest_uri("desk")) is True
-    with pytest.raises(DaemonRequestError) as raised:
-        flipped._refuse_undeliverable_local_target(_guest_uri("console"))  # type: ignore[attr-defined]
-    assert raised.value.code == "TARGET_UNRESOLVED"
-    assert flipped._local_recipient_claimed(_guest_uri("console")) is False
 
 
 def _send_as(app: DaemonApplication, caller: dict[str, str]) -> dict:

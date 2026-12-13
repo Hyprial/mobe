@@ -11,11 +11,12 @@ import httpx
 import pytest
 import websockets
 
-from mobe.core.edge.adapters.platform.common.transport import ResourceCloseState
+from mobe.core.runtime.ports import ResourceCloseState
 from mobe.core.edge.adapters.platform.discord import (
     DiscordEndpointPolicy,
     DiscordGatewayTransport,
 )
+from mobe.core.edge.adapters.platform.common.transport import HttpxTransportEffects
 
 from .support import (
     Credentials,
@@ -55,6 +56,7 @@ def test_borrowed_http_client_stays_open_and_owned_socket_closes_1000(
             )
             shared = httpx.AsyncClient(trust_env=False, follow_redirects=False)
             transport = DiscordGatewayTransport(
+                effects=HttpxTransportEffects(),
                 policy=policy,
                 client=shared,
                 owns_client=False,
@@ -100,6 +102,7 @@ def test_noncooperating_close_deadline_is_unknown_idempotent_and_terminal(
                 gateway_schemes=("ws",),
             )
             transport = DiscordGatewayTransport(
+                effects=HttpxTransportEffects(),
                 policy=policy, ws_open_timeout=1.0, ws_close_timeout=5.0
             )
             await transport.connect(f"ws://127.0.0.1:{port}/", max_frame_bytes=1 << 20)
@@ -137,6 +140,7 @@ def test_reconnect_close_uses_4000_and_reopens_new_generation(
                 gateway_schemes=("ws",),
             )
             transport = DiscordGatewayTransport(
+                effects=HttpxTransportEffects(),
                 policy=policy, ws_open_timeout=1.0, ws_close_timeout=1.0
             )
             await transport.connect(ws_url, max_frame_bytes=1 << 20)
@@ -167,10 +171,8 @@ def test_transport_bundle_never_closes_media_authority(
     _loopback_env(monkeypatch)
 
     async def scenario() -> None:
-        from mobe.core.edge.adapters.platform.common.transport import (
-            NativeMediaScope,
-            SealedNativeMediaAuthority,
-        )
+        from mobe.core.edge.adapters.platform.common.transport import SealedNativeMediaAuthority
+        from mobe.core.runtime.ports import NativeMediaScope
         from mobe.core.edge.adapters.platform.discord import (
             DiscordGatewayRuntime,
             DiscordMedia,
@@ -191,7 +193,11 @@ def test_transport_bundle_never_closes_media_authority(
             cdn_schemes=("http",),
             cdn_allow_private_addresses=True,
         )
-        transport = DiscordGatewayTransport(policy=policy, request_timeout=2.0)
+        transport = DiscordGatewayTransport(
+            effects=HttpxTransportEffects(),
+            policy=policy,
+            request_timeout=2.0,
+        )
         runtime = DiscordGatewayRuntime(
             transport, Ledger(), Credentials(), "receiver:discord"
         )

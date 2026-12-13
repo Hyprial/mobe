@@ -17,8 +17,6 @@ Contract pinned here (module ``mobe.core.engine.teleport.wiring.target``):
 - ``undo_landing`` settles the incarnation away (name and home are gone).
 - ``activate`` / ``deactivate`` use ``RuntimeContextActivation`` for the
   landed harness.
-- ``recipient_public_key`` is the public half of
-  ``ensure_recipient_key(recipient_key_path(mobe_home))``.
 - ``runtime_supported(h)`` is ``h in {"claude", "codex", "pi"} and
   runtime_available(h)``.
 """
@@ -38,10 +36,6 @@ from mobe.core.domain.cells.kinds.org.network.member_agents.exclusions import (
     OrgAgentExclusionStore,
 )
 from mobe.core.engine.transfer.archive.bundle import export_bundle
-from mobe.core.engine.transfer.archive.envelope import (
-    ensure_recipient_key,
-    recipient_key_path,
-)
 from mobe.identity import agent_id_for_entity_token
 from mobe.core.domain.cells.kinds.agent.registry._core import AgentRegistry
 
@@ -132,6 +126,21 @@ def test_land_creates_a_fresh_incarnation_with_workspace_cwd(tmp_path: Path) -> 
     assert (landed.cwd / "notes.txt").read_bytes() == b"carried across\n"
 
 
+def test_landing_ignores_local_recipient_key(tmp_path: Path, monkeypatch) -> None:
+
+    host, _, home = _host(tmp_path)
+    key_path = home / "secrets/transfer/recipient-key.json"
+    exists = Path.exists
+
+    def check(path):
+        assert path != key_path, "landing accessed the retired recipient key"
+        return exists(path)
+
+    monkeypatch.setattr(Path, "exists", check)
+    landed = host.land(_bundle(tmp_path), name=AGENT, harness="claude")
+    assert (landed.cwd / "notes.txt").read_bytes() == b"carried across\n"
+
+
 def test_taken_name_is_agent_exists(tmp_path: Path) -> None:
     host, registry, _home = _host(tmp_path)
     first = host.land(_bundle(tmp_path), name=AGENT, harness="claude")
@@ -165,15 +174,6 @@ def test_activate_and_deactivate_a_landed_home(tmp_path: Path) -> None:
     assert registry.require(AGENT).entity_token == landed.entity_token
     host.undo_landing(landed)
     assert host.agent_exists(AGENT) is False
-
-
-def test_recipient_public_key_is_this_homes_key(tmp_path: Path) -> None:
-    host, _registry, home = _host(tmp_path)
-    first = host.recipient_public_key()
-    assert isinstance(first, bytes)
-    assert len(first) == 32
-    assert host.recipient_public_key() == first
-    assert ensure_recipient_key(recipient_key_path(home))[1] == first
 
 
 def test_runtime_supported_needs_a_declared_and_available_harness(tmp_path: Path) -> None:

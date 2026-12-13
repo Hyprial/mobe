@@ -126,7 +126,7 @@ def test_the_dockerfile_builds_a_thin_wheel_and_pins_the_builder_sidecar() -> No
     assert "ENV MOBE_TAILCAT_ALLOW_MISSING" not in text
     # The sidecar is compiled once in a builder stage, cross-compiled for the
     # target platform and checked out from go.mod/go.sum (the engine pin).
-    assert "FROM --platform=$BUILDPLATFORM golang:1.27.1 AS tailcat" in text
+    assert "FROM --platform=$BUILDPLATFORM golang:1.27.4 AS tailcat" in text
     assert (
         "go build -trimpath -ldflags='-s -w' -o /out/mobe-tailcat ./cmd/mobe-tailcat"
         in text

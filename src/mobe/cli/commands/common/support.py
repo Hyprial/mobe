@@ -25,6 +25,22 @@ import sys
 JsonObject = dict[str, Any]
 
 
+OWNER_KEY_WORKER_ENV = (
+    "MOBE_WORKER_ACTOR",
+    "MOBE_WORKER_SESSION_REF",
+    "MOBE_MANAGED_WORKER",
+)
+
+
+def require_operator_shell(services: Any, command_label: str) -> None:
+    """Require an operator shell before calling a device or credential command."""
+    if any(os.environ.get(name) for name in OWNER_KEY_WORKER_ENV):
+        raise services.CliError(
+            codes.CALLER_NOT_AUTHORIZED,
+            f"{command_label} commands require the operator's own shell",
+        )
+
+
 def request_upgrade_steps(services: Any, *, apply: bool = False) -> JsonObject:
     """Use the daemon port; transport absence never executes a local migration."""
     method = "upgrade.steps.run" if apply else "upgrade.steps.status"
@@ -189,6 +205,7 @@ def _daemon_request(
     timeout: float | None = None,
     timeout_allowance: float = 0.0,
     restore_wait: float | None = None,
+    tty_fd: int | None = None,
 ) -> Any:
     """Call the kernel client through the CLI's request port.
 
@@ -221,6 +238,7 @@ def _daemon_request(
             restore_wait=restore_wait,
             clock=_service_clock,
             uuid4=_service_uuid4,
+            **({"tty_fd": tty_fd} if tty_fd is not None else {}),
             **({"timeout_allowance": timeout_allowance} if timeout_allowance else {}),
         )
     except RequestPortError as error:
@@ -467,24 +485,6 @@ def _probe_reports_running(probe: JsonObject) -> bool:
         return True
     daemon = probe.get("daemon")
     return isinstance(daemon, dict) and daemon.get("running") is True
-
-
-def device_sign_in_hint(issuer: str) -> str:
-    """The device-flow hint, including where a person without an account goes.
-
-    The device flow's sign-in page has no sign-up entry of its own, so a new
-    user has nowhere to go and the device code simply expires.  Shown by
-    ``login`` next to the device hint (infra-ops, 2026-10-20).  The signup
-    page shares the login issuer's origin; the caller passes the issuer it
-    already resolved, so the auth domain stays declared exactly once (T9).
-    """
-
-    signup_url = f"{issuer}/signup/app-mobe"
-    return (
-        "on the sign-in page choose \"sign in with Feishu\" "
-        "(使用飞书登录); that sign-in now approves this device. "
-        f"No account yet? Create one first: {signup_url}"
-    )
 
 
 def _overview_duration(milliseconds: int) -> str:

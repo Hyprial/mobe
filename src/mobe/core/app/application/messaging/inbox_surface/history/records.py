@@ -100,6 +100,33 @@ def record_heads_for(
     return record_heads(visible, keys=keys, thread_key=thread_key), True
 
 
+def read_record_cell(app: Any, cell_id: str, *, authority: str) -> Any:
+    """Read the cell and overlays together without falling back on an incomplete record."""
+
+    return _documents(app, authority).read_cell(cell_id)
+
+
+def record_cell_for(
+    app: Any,
+    cell_id: str,
+    *,
+    keys: Collection[str],
+    authority: str,
+) -> tuple[tuple[Any, ...], Any, bool, bool]:
+    """The caller's messages, overlays, record availability and pending content for this cell."""
+
+    from mobe.core.domain.messaging.conversations import visible_messages
+    from mobe.core.domain.messaging.interface import EMPTY_OVERLAYS
+
+    try:
+        read = read_record_cell(app, cell_id, authority=authority)
+    except Exception as error:  # noqa: BLE001 - the history answers from the queue
+        _note(app, False, str(error) or type(error).__name__)
+        return (), EMPTY_OVERLAYS, False, False
+    _note(app, True)
+    return visible_messages(read.entries, keys), read.overlays, True, read.pending
+
+
 def record_messages_for(
     app: Any,
     cell_id: str,
@@ -109,15 +136,10 @@ def record_messages_for(
 ) -> tuple[tuple[Any, ...], bool, bool]:
     """The caller's messages, record availability and pending content for this cell."""
 
-    from mobe.core.domain.messaging.conversations import visible_messages
-
-    try:
-        read = _documents(app, authority).read_cell(cell_id)
-    except Exception as error:  # noqa: BLE001 - the history answers from the queue
-        _note(app, False, str(error) or type(error).__name__)
-        return (), False, False
-    _note(app, True)
-    return visible_messages(read.entries, keys), True, read.pending
+    messages, _overlays, available, pending = record_cell_for(
+        app, cell_id, keys=keys, authority=authority
+    )
+    return messages, available, pending
 
 
-__all__ = ["record_heads_for", "record_messages_for"]
+__all__ = ["read_record_cell", "record_cell_for", "record_heads_for", "record_messages_for"]

@@ -1,4 +1,16 @@
-"""Message IPC claims are bound to the daemon session that owns the actor."""
+"""Message IPC claims are bound to the daemon session that owns the actor.
+
+Decisions:
+- S9-A: every actor is a daemon-launched member; its harness-projected
+  session ref is the credential.  Another actor's ref presented for this
+  actor is refused with ``STALE_SESSION`` (the ``SESSION_SUPERSEDED`` it used
+  to get came from the legacy interactive-session row), and the refusal must
+  not hand the forger the real owner's credential.
+- The legacy-only tests went with the session methods: reserved names at the
+  session-registration entry point (``agent.create`` keeps the registry
+  guard) and liveness release revoking a registered session (a member's
+  ref is authenticated by the harness projection, not the liveness binding).
+"""
 
 from __future__ import annotations
 
@@ -16,9 +28,9 @@ from mobe.core.app.application import DaemonApplication,DaemonRequestError
 from mobe.core.edge.api.ipc.params import _peer_process_id
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage, InboxService, MemoryDeliveryTransport
 from mobe.core.edge.api.mcp import StatelessDaemonProxy, create_mcp_server
-from mobe.kernel import canonical_agent_uri
 from mobe.cli.commands.workflow.control import _WorkflowNotificationSender
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.members import bring_member_online
 from mobe.cli.commands.common import support as _cli_support
 
 
@@ -82,17 +94,7 @@ def _assemble_app(
     app.handle("agent.create", {"name": ACTOR_NAME})
     app.handle("agent.create", {"name": "reader"})
     for actor, session_ref in ((ACTOR_NAME, SESSION), ("reader", "session-reader")):
-        app.handle(
-            "session.register",
-            {
-                "actor": actor,
-                "sessionRef": session_ref,
-                "cwd": str(workspace),
-                "command": ["test-carrier"],
-                "source": "claude-channel",
-                "runtime": "claude_interactive",
-            },
-        )
+        bring_member_online(app, actor, session_ref, cwd=workspace)
     return app, inbox, workspace
 
 
@@ -124,6 +126,10 @@ def _close_app(app: DaemonApplication) -> None:
 def isolated_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A disposable application/state pair; no request reaches a live daemon."""
 
+    yield from _seeded_app(tmp_path, monkeypatch)
+
+
+def _seeded_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     app, inbox, _workspace = _assemble_app(tmp_path, monkeypatch)
     try:
         pending = InboxMessage(
@@ -597,37 +603,13 @@ def test_registered_agent_claim_with_its_session_can_send(
     assert result["actingPrincipal"] == _actor(isolated_app)
 
 
-def test_message_rejects_registered_session_after_liveness_release(
-    isolated_app: DaemonApplication,
-) -> None:
-    isolated_app._agent_liveness.release(ACTOR)
-
-    with pytest.raises(DaemonRequestError) as refused:
-        isolated_app.handle(
-            "message.send",
-            {
-                "from": ACTOR,
-                "sessionRef": SESSION,
-                "to": [f"agent:{OWNER}:{NODE}:reader"],
-                "summary": "dead carrier",
-                "message": "must not send",
-            },
-            _trusted_message_origin="ipc",
-        )
-
-    assert refused.value.code == "STALE_SESSION"
-
-
 def test_message_keeps_managed_worker_session_authority(
     isolated_app: DaemonApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    isolated_app.handle("agent.create", {"name": "managed"})
-    managed = _address(isolated_app, "managed")
-    monkeypatch.setattr(
-        isolated_app,
-        "_worker_session_ref",
-        lambda actor: "managed-session" if actor == managed else None,
+    managed = bring_member_online(
+        isolated_app, "managed", "managed-session", headless=True
     )
+    assert managed == _address(isolated_app, "managed")
 
     result = isolated_app.handle(
         "message.send",
@@ -647,17 +629,9 @@ def test_message_keeps_managed_worker_session_authority(
 def test_another_actors_session_cannot_authenticate_the_claim(
     isolated_app: DaemonApplication,
 ) -> None:
-    isolated_app.handle("agent.create", {"name": "worker-a"})
-    isolated_app.handle(
-        "session.register",
-        {
-            "actor": "worker-a",
-            "sessionRef": "session-worker-a",
-            "cwd": str(isolated_app.state_dir.parent / "workspace"),
-            "command": ["test-carrier"],
-            "source": "claude-channel",
-            "runtime": "claude_interactive",
-        },
+    bring_member_online(
+        isolated_app, "worker-a", "session-worker-a",
+        cwd=isolated_app.state_dir.parent / "workspace",
     )
 
     with pytest.raises(DaemonRequestError) as refused:
@@ -672,99 +646,5 @@ def test_another_actors_session_cannot_authenticate_the_claim(
             _trusted_message_origin="ipc",
         )
 
-    # The fence's own verdict is kept (a Channel child reads it to retire),
-    # and the refusal must not hand the forger the real owner's credential.
-    assert refused.value.code == "SESSION_SUPERSEDED"
+    assert refused.value.code == "STALE_SESSION"
     assert SESSION not in str(refused.value)
-
-
-RESERVED_SESSION_ACTOR_INPUTS = (
-    "_turn-hooks",
-    f"agent:{OWNER}:{NODE}:_turn-hooks",
-    "agent:x:y:dispatch-coordinator",
-    "agent:x:y:_turn-hooks",
-)
-NEAR_RESERVED_SESSION_ACTOR_INPUTS = (
-    "dispatch-coordinator2",
-    "turn-hooks",
-    "_turn-hooks2",
-)
-NEAR_RESERVED_UNREGISTRABLE_ACTOR_INPUTS = frozenset({"_turn-hooks2"})
-
-
-def _canonical_session_actor(actor: str) -> str:
-    return actor if ":" in actor else canonical_agent_uri(OWNER, NODE, actor)
-
-
-def _registered_session_actors(app: DaemonApplication) -> set[str]:
-    return {
-        session.actor
-        for session in app._agent_session_domains.session.read_sessions()
-    }
-
-
-@pytest.mark.parametrize("actor", RESERVED_SESSION_ACTOR_INPUTS)
-def test_reserved_actor_names_cannot_register_a_session(
-    isolated_app: DaemonApplication, actor: str
-) -> None:
-    """The registration guard must cover the session entry point too.
-
-    ``session.register`` needs no registry row, so the AgentRegistry guard
-    alone cannot cover this entry point.  The session boundary rejects
-    daemon-owned actor names before an interactive session is established.
-    """
-
-    workspace = isolated_app.state_dir.parent / "workspace"
-    with pytest.raises(DaemonRequestError) as refused:
-        isolated_app.handle(
-            "session.register",
-            {
-                "actor": actor,
-                "sessionRef": f"session-{actor}",
-                "cwd": str(workspace),
-                "command": ["test-carrier"],
-                "source": "claude-channel",
-                "runtime": "claude_interactive",
-            },
-        )
-
-    assert refused.value.code == "INVALID_AGENT_NAME"
-    assert "reserved" in str(refused.value)
-    assert _canonical_session_actor(actor) not in _registered_session_actors(
-        isolated_app
-    )
-
-@pytest.mark.parametrize("actor", NEAR_RESERVED_SESSION_ACTOR_INPUTS)
-def test_near_reserved_actor_names_still_register_a_session(
-    isolated_app: DaemonApplication, actor: str
-) -> None:
-    """The guard is exact equality on the actor segment, never a prefix."""
-
-    workspace = isolated_app.state_dir.parent / "workspace"
-    result = isolated_app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": f"session-{actor}",
-            "cwd": str(workspace),
-            "command": ["test-carrier"],
-            "source": "claude-channel",
-            "runtime": "claude_interactive",
-        },
-    )
-
-    agent = isolated_app.agents.get(actor)
-    if actor in NEAR_RESERVED_UNREGISTRABLE_ACTOR_INPUTS:
-        assert agent is None
-        assert result["actor"] == canonical_agent_uri(OWNER, NODE, actor)
-        assert result["actor"] in _registered_session_actors(isolated_app)
-        return
-    assert agent is not None
-    assert agent.agent_id is not None
-    address = canonical_agent_uri(OWNER, NODE, agent.agent_id)
-    assert agent.uri == address
-    assert result["actor"] == address
-    assert _registered_session_actors(isolated_app) >= {address}
-    assert _canonical_session_actor(actor) not in _registered_session_actors(
-        isolated_app
-    )

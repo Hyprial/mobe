@@ -37,7 +37,7 @@ def test_a_waiting_caller_reads_the_journal_rarely_and_wakes_on_completion(
     ports = _CompletionPorts(router, block_effect_token="blocked:forward:0")
     coordinator = LifecycleCoordinator(
         tmp_path / "coordinator.sqlite3",
-        LifecyclePorts(ports, ports, ports, ports),
+        LifecyclePorts(ports, ports, ports),
         router,
         completion_timeout=0.05,
         actor_host=actor_host,
@@ -97,7 +97,7 @@ def test_an_already_terminal_operation_returns_at_once(tmp_path: Path, actor_hos
     ports = _CompletionPorts(router)
     coordinator = LifecycleCoordinator(
         tmp_path / "coordinator.sqlite3",
-        LifecyclePorts(ports, ports, ports, ports),
+        LifecyclePorts(ports, ports, ports),
         router,
         completion_timeout=0.05,
         actor_host=actor_host,
@@ -128,7 +128,7 @@ def test_a_terminal_state_written_by_another_path_is_found_by_the_recheck(
     ports = _CompletionPorts(router, block_effect_token="blocked:forward:0")
     coordinator = LifecycleCoordinator(
         tmp_path / "coordinator.sqlite3",
-        LifecyclePorts(ports, ports, ports, ports),
+        LifecyclePorts(ports, ports, ports),
         router,
         completion_timeout=0.05,
         actor_host=actor_host,
@@ -163,7 +163,7 @@ def test_a_slow_read_is_not_followed_straight_away_by_another(
     ports = _CompletionPorts(router, block_effect_token="blocked:forward:0")
     coordinator = LifecycleCoordinator(
         tmp_path / "coordinator.sqlite3",
-        LifecyclePorts(ports, ports, ports, ports),
+        LifecyclePorts(ports, ports, ports),
         router,
         completion_timeout=0.05,
         actor_host=actor_host,

@@ -21,7 +21,6 @@ from mobe.core.runtime.agent.home.native_credential import (
     NativeCredentialError,
     install_native_credential_set,
     native_secrets_root,
-    remove_native_credentials,
 )
 from mobe.core.domain.cells.kinds.agent.runtime.context import _ensure_private_directory
 from mobe.kernel import ipc_errors
@@ -91,17 +90,6 @@ def test_login_refuses_a_symlinked_ancestor(tmp_path: Path) -> None:
     assert sorted(p.name for p in victim_file.parent.iterdir()) == [".credentials.json"]
 
 
-def test_logout_refuses_a_symlinked_ancestor(tmp_path: Path) -> None:
-    attacker, victim = _link_native_to_other_agent(tmp_path)
-    victim_file = native_secrets_root(victim, "claude") / ".credentials.json"
-
-    with pytest.raises(NativeCredentialError) as refused:
-        remove_native_credentials(attacker, "claude")
-
-    assert refused.value.code == ipc_errors.PROVIDER_UNSAFE_PATH
-    assert victim_file.read_bytes() == b"B-OWN"
-
-
 def test_symlinked_secrets_directory_is_refused_both_ways(tmp_path: Path) -> None:
     victim = _home(tmp_path, "agent-b")
     install_native_credential_set(victim, "codex", [("auth.json", b"B-OWN")])
@@ -111,26 +99,11 @@ def test_symlinked_secrets_directory_is_refused_both_ways(tmp_path: Path) -> Non
 
     for operation in (
         lambda: install_native_credential_set(attacker, "codex", [("auth.json", SECRET)], force=True),
-        lambda: remove_native_credentials(attacker, "codex"),
     ):
         with pytest.raises(NativeCredentialError) as refused:
             operation()
         assert refused.value.code == ipc_errors.PROVIDER_UNSAFE_PATH
     assert (native_secrets_root(victim, "codex") / "auth.json").read_bytes() == b"B-OWN"
-
-
-def test_logout_refuses_a_symlinked_harness_directory(tmp_path: Path) -> None:
-    victim = _home(tmp_path, "agent-b")
-    install_native_credential_set(victim, "claude", [(".credentials.json", b"B-OWN")])
-    attacker = _home(tmp_path, "agent-a")
-    (attacker / "secrets" / "native").mkdir(mode=0o700)
-    native_secrets_root(attacker, "claude").symlink_to(native_secrets_root(victim, "claude"))
-
-    with pytest.raises(NativeCredentialError) as refused:
-        remove_native_credentials(attacker, "claude")
-
-    assert refused.value.code == ipc_errors.PROVIDER_UNSAFE_PATH
-    assert (native_secrets_root(victim, "claude") / ".credentials.json").exists()
 
 
 def test_reparse_point_directory_in_chain_is_refused(
@@ -215,17 +188,6 @@ def test_a_leftover_staging_file_does_not_block_and_is_removed(tmp_path: Path) -
     assert sorted(p.name for p in root.iterdir()) == ["auth.json", "models-store.json"]
 
 
-def test_logout_also_removes_leftover_staging_files(tmp_path: Path) -> None:
-    home = _home(tmp_path)
-    install_native_credential_set(home, "pi", PI_SET)
-    root = native_secrets_root(home, "pi")
-    (root / "auth.json.incoming").write_bytes(b"stale plaintext")
-
-    remove_native_credentials(home, "pi")
-
-    assert list(root.iterdir()) == []
-
-
 def test_a_staging_write_failure_leaves_no_staging_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -303,11 +265,6 @@ def test_a_planted_staging_symlink_is_never_written_through(tmp_path: Path) -> N
     assert attacker_file.read_bytes() == SECRET
     assert not staging.is_symlink() and not staging.exists()
 
-    staging.symlink_to(victim_file)
-    remove_native_credentials(attacker, "claude")
-    assert victim_file.read_bytes() == b"B-OWN"
-    assert not staging.is_symlink()
-
 
 def test_an_agent_home_that_is_a_symlink_is_refused(tmp_path: Path) -> None:
     real = _home(tmp_path, "real-home")
@@ -316,7 +273,6 @@ def test_an_agent_home_that_is_a_symlink_is_refused(tmp_path: Path) -> None:
 
     for operation in (
         lambda: install_native_credential_set(linked, "codex", [("auth.json", SECRET)]),
-        lambda: remove_native_credentials(linked, "codex"),
     ):
         with pytest.raises(NativeCredentialError) as refused:
             operation()

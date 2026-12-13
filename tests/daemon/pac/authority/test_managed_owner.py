@@ -15,6 +15,7 @@ from mobe.core.domain.pac.storage.store import PacGraphStore
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from mobe.core.app.daemon_wiring import daemon_dependencies
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
 from tests.support.pac import load_authored_workflow
 
 
@@ -249,12 +250,15 @@ def test_managed_expansion_checks_live_identity_at_preflight_and_commit(world, m
               "limits": {"owners": ["user:owner-probe"]}}
     (world.app.mobe_home / "pac-expansion.json").write_text(json.dumps(policy))
     world.service.admit = world.app._workflow_admit
-    parent = world.service.start(
-        yaml_text=yaml.safe_dump({"version": 2, "name": "managed-expansion", "nodes": [
+    if fault is None:
+        pin_owner(world.app, monkeypatch, "owner-probe")
+    parent = world.app.handle("workflow.start", {
+        "yaml": yaml.safe_dump({"version": 2, "name": "managed-expansion", "nodes": [
             {"id": "planner", "role": "plan", "expands": "slot", "task": "plan"},
             {"id": "slot", "kind": "expansion", "task": "child", "after": ["planner"]},
-        ]}), sender="user:owner-probe", operation_key="expansion-owner-probe",
-    )["graphId"]
+        ]}), "actor": "user:owner-probe", "operationKey": "expansion-owner-probe",
+    }, _trusted_message_origin="ipc")["graphId"]
+    assert world.store.graph(parent)["created_by"] == (BOUND_TARGET if fault is None else "user:owner-probe")
     world.coordinator.reconcile_all()
     if world.app._pac_graph_authority is None:
         world.service._tick()

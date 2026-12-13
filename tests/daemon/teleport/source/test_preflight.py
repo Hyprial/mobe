@@ -84,6 +84,7 @@ def test_cwd_other_than_home_workspace_is_refused(tmp_path: Path, cwd) -> None:
     r = rig(tmp_path, agent=make_agent(home, cwd=cwd(home)))
     error = expect_failure(r.run)
     assert error.code == "TELEPORT_RUNTIME_UNSUPPORTED"
+    assert str(tmp_path) not in error.message
     _assert_untouched(r)
 
 

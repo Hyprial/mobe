@@ -26,10 +26,6 @@ from mobe.core.engine.teleport.source import SourceAgent, TeleportRunError
 from mobe.core.engine.teleport.wiring import source as wiring
 from mobe.core.engine.teleport.wiring.source_export import export_agent_stream
 from mobe.core.engine.transfer.archive.bundle import export_bundle
-from mobe.core.engine.transfer.archive.envelope import (
-    ensure_recipient_key,
-    recipient_key_path,
-)
 from mobe.core.engine.transfer.landing.registry import land_bundle_into_registry
 from mobe.identity import AgentHomeError, AgentRegistry
 from mobe.kernel import HarnessLaunchSpec, canonical_user_uri
@@ -307,6 +303,62 @@ def test_routine_adapter_without_a_routine_runtime_lists_nothing(tmp_path: Path)
     assert wiring.AppSourceRoutines(app_for(tmp_path)).executed_by(URI) == []
 
 
+def test_export_agent_stream_leaves_credentials_at_source(tmp_path):
+    home = tmp_path / "agent"
+    home.mkdir(mode=0o700)
+    (home / "state").mkdir(mode=0o700)
+    credentials = {
+        "secrets/native/codex/auth.json": b'{"fixture":"native-marker"}',
+        "secrets/service-entry": b"private-entry-marker",
+        "state/credential-backups/codex/auth.json.1": b"backup-marker",
+        "secrets/transfer/envelope.json": b"old-envelope-marker",
+        "model-launch/older/agent/models.json": b"old-local-projection",
+    }
+    state = {
+        "state/sessions/claude/project/sess-1.jsonl": b'{"session":"sess-1"}\n',
+        "workspace/secrets/README.md": b"project documentation",
+    }
+    for relative, content in (credentials | state).items():
+        path = home / relative
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.write_bytes(content)
+        path.chmod(0o600)
+    resolutions = []
+
+    def record_resolution(*args, **kwargs):
+        resolutions.append(True)
+        return ()
+
+    app = app_for(tmp_path, home=home)
+    app._agent_registry.secret_inventory = record_resolution
+    app.mobe_home = tmp_path
+    app.agents.require = lambda name: record(agent_id="a." + "c" * 26, to_json=lambda: {})
+    exported = export_agent_stream(app, source_agent(home), spec=SPEC, binding=None, workdir=tmp_path / "out")
+    unpacked = tmp_path / "unpacked"
+    unpack_stream(exported.path, unpacked, total=exported.total)
+    manifest = json.loads((unpacked / "manifest.json").read_bytes())
+    payload = unpacked / "payload"
+    assert manifest["session_refs"] == ["sess-1"]
+    for name, data in state.items():
+        assert (payload / name).read_bytes() == data
+    for name, data in credentials.items():
+        assert (home / name).read_bytes() == data
+    archived = exported.path.read_bytes()
+    assert {
+        "credential resolutions": len(resolutions),
+        "manifest envelope": "credential_envelope" in manifest,
+        "packed envelope": (payload / "secrets/transfer/envelope.json").exists(),
+        "packed credential files": [name for name in credentials if (payload / name).exists()],
+        "plaintext in stream": [name for name, data in credentials.items() if data in archived],
+    } == {
+        "credential resolutions": 0,
+        "manifest envelope": False,
+        "packed envelope": False,
+        "packed credential files": [],
+        "plaintext in stream": [],
+    }
+
+
 def test_export_agent_stream_reexports_after_preserved_carried_exclusions(
     tmp_path: Path,
 ) -> None:
@@ -400,7 +452,6 @@ def test_export_agent_stream_reexports_after_preserved_carried_exclusions(
 
         mid_row_a = mid_reg_a.require("worker-a")
         OrgAgentExclusionStore(mid_home_a).exclude(mid_row_a.agent_id, "space-222")
-        _priv_a, dst_pub_a = ensure_recipient_key(recipient_key_path(dst_home_a))
         mid_app_a = SimpleNamespace(
             owner="owner-1",
             node_id="node-mid",
@@ -421,14 +472,7 @@ def test_export_agent_stream_reexports_after_preserved_carried_exclusions(
                 cwd=str(landed_mid_a.destination / "workspace"),
                 adapter_bindings=(),
             ),
-            {
-                "name": "worker-a",
-                "harness": "codex",
-                "cwd": str(landed_mid_a.destination / "workspace"),
-                "args": [],
-                "headless": True,
-            },
-            recipient_public_key=dst_pub_a,
+            spec=HarnessLaunchSpec("codex", "worker-a", True), binding=None,
             workdir=tmp_path / "reexport-a",
         )
         unpacked_a = tmp_path / "unpacked-a"
@@ -466,7 +510,6 @@ def test_export_agent_stream_reexports_after_preserved_carried_exclusions(
 
         mid_row_b = mid_reg_b.require("worker-b")
         OrgAgentExclusionStore(mid_home_b).exclude(mid_row_b.agent_id, "space-333")
-        _priv_b, dst_pub_b = ensure_recipient_key(recipient_key_path(dst_home_b))
         mid_app_b = SimpleNamespace(
             owner="owner-1",
             node_id="node-mid",
@@ -487,14 +530,7 @@ def test_export_agent_stream_reexports_after_preserved_carried_exclusions(
                 cwd=str(landed_mid_b.destination / "workspace"),
                 adapter_bindings=(),
             ),
-            {
-                "name": "worker-b",
-                "harness": "codex",
-                "cwd": str(landed_mid_b.destination / "workspace"),
-                "args": [],
-                "headless": True,
-            },
-            recipient_public_key=dst_pub_b,
+            spec=HarnessLaunchSpec("codex", "worker-b", True), binding=None,
             workdir=tmp_path / "reexport-b",
         )
         unpacked_b = tmp_path / "unpacked-b"

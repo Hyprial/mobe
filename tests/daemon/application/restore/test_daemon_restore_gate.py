@@ -282,13 +282,33 @@ def test_shutdown_is_served_while_restore_is_blocked(
     """
 
     app, blocked, daemon = _running_app(monkeypatch, state_root)
-    response = _ipc_call(app.socket_path, "shutdown", timeout=0.5)
-    assert response["result"]["stopping"] is True
+    try:
+        response = _ipc_call(app.socket_path, "shutdown", timeout=0.5)
+        assert response["result"]["stopping"] is True
 
-    daemon.join(timeout=10.0)
-    assert not daemon.is_alive(), "restore thread kept the daemon alive"
-    assert blocked.finished.is_set(), "restore never observed stop_event"
-    assert not app._restore_done.is_set(), "gate opened for a stopped daemon"
+        daemon.join(timeout=10.0)
+        assert not daemon.is_alive(), "restore thread kept the daemon alive"
+        assert blocked.finished.is_set(), "restore never observed stop_event"
+        assert not app._restore_done.is_set(), "gate opened for a stopped daemon"
+    except TimeoutError:
+        write(
+            "daemon-restore-gate-shutdown",
+            {
+                "kind": "shutdown-response-timeout",
+                "daemonStack": thread_stack_locations(daemon),
+                "stopRequested": app.stop_event.is_set(),
+                "restoreFinished": blocked.finished.is_set(),
+                "ipcThreads": [
+                    {"name": thread.name, "stack": thread_stack_locations(thread)}
+                    for thread in threading.enumerate()
+                    if thread.name.startswith("mobe-daemon-ipc-")
+                ],
+            },
+        )
+        raise
+    finally:
+        if daemon.is_alive():
+            _stop(app, daemon, blocked)
 
 
 def test_restore_failure_still_fails_the_daemon(

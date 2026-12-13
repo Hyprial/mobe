@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, TextReadSnapshot
 from mobe.core.edge.services.service_connect import ServiceManager
 from mobe.core.domain.cells.service_grants import ServiceGrantService
 from mobe.core.domain.cells.service_grants.consumer import GrantConsumer, has_effective_grant
@@ -185,17 +185,24 @@ def test_unchanged_ticks_read_no_document(world: dict[str, Any]) -> None:
     facade = world["runtime"].facade
     reads: list[str] = []
     original = facade.read_text
+    original_snapshot = facade.read_text_snapshot
 
     def counting(space_id: str, ref: str) -> tuple[str, str]:
         reads.append(ref)
         return original(space_id, ref)
 
+    def counting_snapshot(space_id: str, ref: str, **options: bool) -> TextReadSnapshot:
+        reads.append(ref)
+        return original_snapshot(space_id, ref, **options)
+
     object.__setattr__(facade, "read_text", counting)
+    object.__setattr__(facade, "read_text_snapshot", counting_snapshot)
     try:
         for _ in range(4):
             tick(source, service)
     finally:
         object.__setattr__(facade, "read_text", original)
+        object.__setattr__(facade, "read_text_snapshot", original_snapshot)
 
     service.handle("service.connect", {"name": "magpie"})
     assert names(service) == ["magpie"]
@@ -221,6 +228,7 @@ def test_a_changed_directory_reloads_and_reads_only_what_exists(
     log: list[str] = []
     original_listdir = facade.listdir
     original_read = facade.read_text
+    original_snapshot = facade.read_text_snapshot
 
     def counting_listdir(space_id: str, ref: str, **_: object) -> tuple[object, ...]:
         log.append(f"listdir {ref}")
@@ -230,21 +238,27 @@ def test_a_changed_directory_reloads_and_reads_only_what_exists(
         log.append(f"read {ref}")
         return original_read(space_id, ref)
 
+    def counting_snapshot(space_id: str, ref: str, **options: bool) -> TextReadSnapshot:
+        log.append(f"snapshot {ref}")
+        return original_snapshot(space_id, ref, **options)
+
     object.__setattr__(facade, "listdir", counting_listdir)
     object.__setattr__(facade, "read_text", counting_read)
+    object.__setattr__(facade, "read_text_snapshot", counting_snapshot)
     try:
-        log.clear()
         source.refresh()
     finally:
         object.__setattr__(facade, "listdir", original_listdir)
         object.__setattr__(facade, "read_text", original_read)
+        object.__setattr__(facade, "read_text_snapshot", original_snapshot)
 
     assert sorted(item.name for item in source.entries())[-1] == "svc-new"
     assert len(source.entries()) == 13
     first_entry = next(item.entry for item in source.entries() if item.name == "svc-8500")
     assert first_id in first_entry.guide
     device_rows = len(world["store"].list_devices(ORG))
-    assert sum(line.startswith("read id:") for line in log) == 13 + device_rows
+    assert sum(line.startswith("snapshot id:") for line in log) == 13
+    assert sum(line.startswith("read id:") for line in log) == device_rows
     assert sum(line.startswith("listdir ") for line in log) <= 16
 
 
@@ -336,19 +350,19 @@ def test_the_startup_check_gives_up_once_its_budget_is_spent(world: dict[str, An
     alice(world, OTHER_PORT).grant(org=ORG, port=OTHER_PORT, device="@members", name="relay")
     reads: list[str] = []
     facade = world["runtime"].facade
-    original = facade.read_text
+    original = facade.read_text_snapshot
 
-    def counting(space_id: str, ref: str) -> tuple[str, str]:
+    def counting(space_id: str, ref: str, **options: bool) -> TextReadSnapshot:
         reads.append(ref)
-        return original(space_id, ref)
+        return original(space_id, ref, **options)
 
-    object.__setattr__(facade, "read_text", counting)
+    object.__setattr__(facade, "read_text_snapshot", counting)
     try:
         assert ask(world, [500.0, 500.1]) is True
         assert len(reads) == 1
         assert ask(world, [500.0, 500.0 + GRANT_QUERY_BUDGET_SECONDS + 1.0]) is False
     finally:
-        object.__setattr__(facade, "read_text", original)
+        object.__setattr__(facade, "read_text_snapshot", original)
 
     assert len(reads) == 1
 
@@ -399,21 +413,21 @@ def test_the_fingerprint_watches_the_tree_the_store_writes_grants_into(world: di
     source.refresh()
     facade = world["runtime"].facade
     reads: list[str] = []
-    original = facade.read_text
+    original = facade.read_text_snapshot
 
-    def counting(space_id: str, ref: str) -> tuple[str, str]:
+    def counting(space_id: str, ref: str, **options: bool) -> TextReadSnapshot:
         reads.append(ref)
-        return original(space_id, ref)
+        return original(space_id, ref, **options)
 
     with as_author(world["runtime"], "alice"):
         world["store"].put_service_grant(
             ORG, "alice", "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa", {"schemaVersion": 1}
         )
-    object.__setattr__(facade, "read_text", counting)
+    object.__setattr__(facade, "read_text_snapshot", counting)
     try:
         source.refresh()
     finally:
-        object.__setattr__(facade, "read_text", original)
+        object.__setattr__(facade, "read_text_snapshot", original)
 
     assert reads
     assert [item.name for item in source.entries()] == ["magpie"]
@@ -456,3 +470,27 @@ def test_withdrawn_events_name_the_grant_without_private_material(world: dict[st
         "service.grant.withdrawn",
     }
     assert [row["reason"] for row in world["events"].of("service.grant.withdrawn")] == ["revoked"]
+
+
+@pytest.mark.parametrize("read_step", ["fingerprint", "documents"])
+def test_directory_read_failure_still_expires_only_the_lapsed_grant(world, monkeypatch, read_step):
+    from mobe.core.domain.cells.service_grants.consumer import maintenance
+
+    deadline = world["clock"]() + 1000
+    grants = alice(world)
+    grants.grant(org=ORG, port=PORT, device="bob/device-b", name="short", expires_at_ms=deadline)
+    grants.grant(org=ORG, port=OTHER_PORT, device="bob/device-b", name="lasting")
+    source = consumer(world)
+    source.refresh()
+    assert {row.name for row in source.entries()} == {"short", "lasting"}
+
+    def unavailable(*_args):
+        raise OrgFsError("unavailable", {})
+
+    if read_step == "fingerprint":
+        monkeypatch.setattr(maintenance, "_fingerprint", unavailable)
+    else:
+        monkeypatch.setattr(source, "_load", unavailable)
+    world["clock"].value = deadline
+    source.refresh()
+    assert {row.name for row in source.entries()} == {"lasting"}

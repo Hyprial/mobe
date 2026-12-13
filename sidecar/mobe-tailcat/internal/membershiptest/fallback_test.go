@@ -170,9 +170,9 @@ func TestReviewProxyFallbackChild(t *testing.T) {
 	}
 	initNode(t, a, a, "fallback-tn", []membership.Member{a.row})
 	var created struct {
-		Invite membership.InviteV2 `json:"invite"`
+		Invite membership.InviteV3 `json:"invite"`
 	}
-	json.Unmarshal(call(t, a, "invite-create", membership.CreateParams{OperationID: "fallback-invite", TailnetID: "fallback-tn", Owner: b.row.Owner, ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()}), &created)
+	json.Unmarshal(call(t, a, "invite-create", membership.CreateParams{OperationID: "fallback-invite", TailnetID: "fallback-tn", SpaceID: "fallback-tn", ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()}), &created)
 	if scenario == "fourth-region-budget" {
 		redeemWithExchangeMargin(t, b, created.Invite)
 		return

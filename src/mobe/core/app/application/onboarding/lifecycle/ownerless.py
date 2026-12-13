@@ -48,7 +48,17 @@
 #   first-login controller: the initialize receipt is completed only when the
 #   device is registered and the run is then ``serving``.  Whatever ends the phase
 #   (``stop``, ``reopen``, a failed construction, an unacknowledged initialize)
-#   ends the runs ``stopped`` in ``host.close``.  An explicit
+#   ends the runs ``stopped`` in ``host.close``.  When ``runtime.run_daemon``
+#   raises an exception carrying a non-empty ``.code`` during promotion,
+#   ``_run_phase`` calls ``run.stop(code)`` on the latest ``FirstLoginRun``
+#   before ``host.close()`` drains parked ``auth.operation.get`` waiters, so
+#   ``completion.failure`` carries the authored error for that code instead of
+#   leaving ``failure`` empty; an already-terminal run ignores ``stop`` and an
+#   uncoded error leaves ``completion.failure`` unset.  Recording runs in
+#   ``_record_launch_failure`` inside a ``try`` so a recording exception never
+#   replaces the launch error: it attaches a fixed note naming only the
+#   recording exception's type via ``error.add_note(...)`` and lets the
+#   original launch error propagate unchanged.  An explicit
 #   ``onboarding.initialize`` has no run, so its completion is the one it always
 #   had.
 # - Native actor loading is checked before bootstrap admission.  The loader is
@@ -208,17 +218,21 @@ def _run_phase(
         outcome = host.serve()
         if outcome == PROMOTE:
             runtime = host.dispatcher.runtime
-            reason = runtime.run_daemon(
-                lambda: _construct_promoted_application(
-                    runtime,
-                    host,
-                    application_factory,
-                    bind_epoch,
-                    signals,
-                ),
-                owns_process_exit=owns_process_exit,
-                exit_unless_logout=exit_unless_logout,
-            )
+            try:
+                reason = runtime.run_daemon(
+                    lambda: _construct_promoted_application(
+                        runtime,
+                        host,
+                        application_factory,
+                        bind_epoch,
+                        signals,
+                    ),
+                    owns_process_exit=owns_process_exit,
+                    exit_unless_logout=exit_unless_logout,
+                )
+            except Exception as error:
+                _record_launch_failure(host, error)
+                raise
             again = reason == STOP_LOGOUT and not signals.requested
         elif outcome == REOPEN:
             again = not signals.requested
@@ -247,6 +261,24 @@ def _run_phase(
         if not again:
             _remove_bootstrap_ready(state_dir, launch_id)
     return again
+
+
+def _record_launch_failure(host: BootstrapWireHost, error: Exception) -> None:
+    try:
+        code = getattr(error, "code", None)
+        if not isinstance(code, str) or not code:
+            return
+        controller = host.dispatcher.first_login
+        if controller is None:
+            return
+        run = controller.latest()
+        if run is not None:
+            run.stop(code)
+    except Exception as recording_error:
+        error.add_note(
+            "the launch failure code was not recorded on the first-login run: "
+            f"{type(recording_error).__name__}"
+        )
 
 
 def _publish_bootstrap_ready(

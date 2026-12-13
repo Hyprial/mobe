@@ -16,7 +16,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from mobe.core.app.composition.cells import cell_runtime, close_cell_runtime
+from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.identity import org_space_name
 from mobe.core.domain.cells.kinds.agent import Agent
@@ -27,7 +30,7 @@ from tests.daemon.acceptance.acceptance_support import (
 )
 from tests.support.golden.app import (
     ALPHA,
-    OWNER_USER,
+    OWNER_TARGET,
     golden_daemon as golden_daemon,
 )
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
@@ -70,8 +73,11 @@ class _Agents:
 
     def create(self, agent: Agent) -> None:
         self.items.append(agent)
+        self.mutated(agent.actor)
+
+    def mutated(self, actor: str | None) -> None:
         for listener in tuple(self.listeners):
-            listener()
+            listener(actor)
 
 
 def _app(tmp_path: Path, agents: _Agents) -> Any:
@@ -131,6 +137,79 @@ def test_an_agent_created_after_composition_is_registered(tmp_path: Path) -> Non
     assert agents.listeners == [], "close detaches the agent listener"
 
 
+def test_one_agent_mutation_reads_launch_facts_for_that_agent_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KP-235: the cost of one mutation must not grow with the number of agents.
+
+    The mutation listener runs on the agent actor thread. Reading launch facts
+    for every agent on every mutation made each one cost time in proportion to
+    the agent count, so a 64-member daemon spent most of each ``agent start``
+    in that listener. Calls made by the cell runtime thread are not counted.
+    """
+
+    calls: list[tuple[threading.Thread, str]] = []
+    original = AppLocalMemberFacts.facts_for
+
+    def counting(self: AppLocalMemberFacts, agent_id: str, member: str) -> Any:
+        calls.append((threading.current_thread(), agent_id))
+        return original(self, agent_id, member)
+
+    monkeypatch.setattr(AppLocalMemberFacts, "facts_for", counting)
+    seen: dict[int, list[str]] = {}
+    expected: dict[int, list[str]] = {}
+    for size in (4, 32):
+        agents = _Agents(*(_agent(f"worker-{index}") for index in range(size)))
+        app = _app(tmp_path / f"size-{size}", agents)
+        try:
+            runtime = cell_runtime(app)
+            assert runtime is not None
+            assert all(
+                runtime.lookup(agent.cell_id) is not None for agent in agents.items
+            )
+            changed = agents.items[1]
+            expected[size] = [changed.agent_id]
+            calls.clear()
+            agents.mutated(changed.actor)
+            seen[size] = [
+                agent_id
+                for thread, agent_id in calls
+                if thread is threading.current_thread()
+            ]
+        finally:
+            close_cell_runtime(app)
+    assert seen == expected, {size: len(ids) for size, ids in seen.items()}
+
+
+def test_a_mutation_that_names_no_agent_still_reconciles_every_agent(
+    tmp_path: Path,
+) -> None:
+    agents = _Agents(_agent("worker"))
+    app = _app(tmp_path, agents)
+    try:
+        runtime = cell_runtime(app)
+        assert runtime is not None
+        quiet = _agent("quiet")
+        agents.items.append(quiet)
+        agents.mutated(None)
+        assert runtime.lookup(quiet.cell_id) is not None
+    finally:
+        close_cell_runtime(app)
+
+
+def test_a_mutation_naming_an_agent_that_is_gone_changes_nothing(
+    tmp_path: Path,
+) -> None:
+    agents = _Agents(_agent("worker"))
+    app = _app(tmp_path, agents)
+    try:
+        assert cell_runtime(app) is not None
+        agents.mutated("deleted-meanwhile")
+        assert not _events(app, "cell.agent_registration_failed")
+    finally:
+        close_cell_runtime(app)
+
+
 def test_a_failing_agent_directory_never_fails_composition(tmp_path: Path) -> None:
     agents = _Agents(_agent("worker"))
     agents.failing = True
@@ -149,13 +228,13 @@ def test_a_failing_agent_directory_never_fails_composition(tmp_path: Path) -> No
 def test_the_daemon_registers_its_agents_and_new_ones_with_orgfs_down(
     golden_daemon, monkeypatch
 ) -> None:
-    """The owner's user agent is on this node, so a send to ``user:op`` is queued."""
+    """Agent registration and the bound owner's inbox remain available during the outage."""
 
     daemon, recorder = boot_like_services(
-        golden_daemon(bypass=False, links=False, user_agent=True), monkeypatch
+        golden_daemon(bypass=False, links=False, bound_owner=True), monkeypatch
     )
     app = daemon.app
-    send(app, OWNER_USER, ALPHA, "compose")
+    send(app, OWNER_TARGET, ALPHA, "compose")
     assert recorder.run_once().failed is False
     runtime = app._cell_runtime
     assert runtime is not None, "the recorder did not compose the cell runtime"
@@ -171,5 +250,5 @@ def test_the_daemon_registers_its_agents_and_new_ones_with_orgfs_down(
     assert created["agent"]["actor"] == "delta"
     delta = app.agents.get("delta")
     assert delta is not None and runtime.lookup(delta.cell_id) is not None
-    assert send(app, ALPHA, OWNER_USER, "while-down")["deliveries"][0]["accepted"]
+    assert send(app, ALPHA, OWNER_TARGET, "while-down")["deliveries"][0]["accepted"]
     outage.up()

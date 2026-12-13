@@ -8,7 +8,7 @@ from functools import partial
 from mobe.identity import ProviderKeys, SecretResolutionError, SecretResolver
 from mobe.kernel import DaemonRequestError, ipc_errors
 from ..agent import _legacy_agent_call
-from .specs import SECRET_PROVIDER_WRITE_SPEC, SECRET_GRANT_SPEC, SECRET_WRITE_EXAMPLES as SECRET_WRITE_EXAMPLES, SECRET_PROVIDER_WRITE as SECRET_PROVIDER_WRITE, SECRET_GRANT as SECRET_GRANT
+from .specs import SECRET_GRANT_SPEC, SECRET_WRITE_EXAMPLES as SECRET_WRITE_EXAMPLES, SECRET_GRANT as SECRET_GRANT
 from .specs import SECRET_PROVIDER_LIST_SPEC, SECRET_REVOKE_SPEC
 
 
@@ -49,7 +49,7 @@ def secret_catalog(app: Any, params: Mapping[str, Any], *,
 
 SETUP_BINDINGS = tuple(
     (spec, partial(secret_write, method=spec.name))
-    for spec in (SECRET_PROVIDER_WRITE_SPEC, SECRET_GRANT_SPEC, SECRET_REVOKE_SPEC)
+    for spec in (SECRET_GRANT_SPEC, SECRET_REVOKE_SPEC)
 ) + ((SECRET_PROVIDER_LIST_SPEC, secret_catalog),)
 
 SETUP_EXAMPLES = SECRET_WRITE_EXAMPLES

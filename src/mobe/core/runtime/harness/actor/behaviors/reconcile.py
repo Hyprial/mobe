@@ -1,3 +1,22 @@
+# Decision record (KP-281, t1rd ruling 2026-12-07, fix A):
+# - A member confirmation joins one fresh facts poll of that member's
+#   process owner on the I/O port worker, never inside a Harness turn.
+#   On completion the projection is published and only then is the caller
+#   answered: rows read the owner's facts when published, so a status()
+#   read after the answer sees the joined poll. The actor's own publish
+#   after a handled command comes after the answer and is not enough.
+# - The completion does not apply the facts itself. The owner's
+#   ProcessFactsObserved for the same poll still reaches the actor and
+#   owns the exit's lifecycle consequences (mutations M2/M4, 2026-12-08:
+#   apply and publish together were redundant; t1rd: no defensive code).
+# - A completion whose record has moved on (that ProcessFactsObserved won
+#   the race and the exit was handled) still confirms: the actor
+#   published the newer state when it moved the record. Treating it as
+#   stale refused 5 of 11 real windows in 600 pinned T1 runs. An I/O
+#   error is still a failure, refused as before.
+# - A member without a record or process has no poll to join and is
+#   answered at once. A process without observe_facts fails on the I/O
+#   worker, so the turn never inspects the process type.
 """Reconcile / desired-state / readiness behaviour for the actor."""
 
 from __future__ import annotations
@@ -11,8 +30,10 @@ from mobe.core.app.state_persistence.impl.desired_state_io  import (
     DesiredStateOperation,
 )
 from mobe.core.runtime.harness.runtime.ports  import (
+    ConfirmHarnessMemberObservationCommand,
     HarnessAdapterRegistrationProjection,
     HarnessDesiredStateManaged,
+    HarnessMemberObservationConfirmed,
     HarnessReadyObserved,
     HarnessProjectionsRefreshed,
     ObserveHarnessRuntimeFactsCommand,
@@ -544,6 +565,51 @@ class _ReconcileBehavior:
                 restored is not None,
                 adapter,
             ),
+        )
+
+
+    def _on_confirm_member_observation(
+        self, command: ConfirmHarnessMemberObservationCommand
+    ) -> None:
+        harness_id = f"{command.harness}:{command.member or command.name}"
+        record = self._records.get(harness_id)
+        process = record.process if record is not None else None
+        if record is None or process is None:
+            self._publish()
+            self._emit_event(
+                HarnessMemberObservationConfirmed(
+                    command.correlation_id,
+                    self._handler_generation,
+                    self._version,
+                    harness_id,
+                )
+            )
+            return
+        correlation = self._register_call(
+            f"{command.correlation_id}:confirm:{uuid.uuid4().hex}",
+            record.generation,
+            operation="confirm_observation",
+            harness_id=harness_id,
+            reply_correlation_id=command.correlation_id,
+        )
+
+        def observe() -> None:
+            process.observe_facts()
+
+        assert self._io is not None
+        self._io.call(correlation, record.generation, self._version, observe)
+
+
+    def _settle_member_observation(self, event, pending) -> None:
+        harness_id = pending.harness_id or ""
+        self._publish()
+        self._emit_event(
+            HarnessMemberObservationConfirmed(
+                event.correlation_id,
+                self._handler_generation,
+                self._version,
+                harness_id,
+            )
         )
 
 

@@ -22,7 +22,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, Mapping, Protocol
+import ssl
+from typing import Any, Callable, Literal, Mapping, Protocol
+import urllib.request
+
+from mobe.error.codes import IDENTITY_SOURCE_UNAVAILABLE
+
+from ..identity_mode import OIDC_IDENTITY_MODE as OIDC_IDENTITY_MODE
 
 SECRETS_DIRNAME = "secrets"
 LOGIN_FILENAME = "login.json"
@@ -106,6 +112,15 @@ class IdentityRecordError(IdentityError):
     """Strict settings-record admission failed with a stable code."""
 
 
+def require_supported_identity_mode(mode: object) -> None:
+    if mode == "casdoor":
+        raise IdentityRecordError(
+            IDENTITY_SOURCE_UNAVAILABLE,
+            "Casdoor identity is retired. Initialize a new home and sign in again.",
+            {"reason": "casdoor-retired", "guide": "docs/guides/migration-casdoor-to-oidc.md"},
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class AuthProfile:
     """The read-only issuer/client data trusted assembly passes to identity."""
@@ -122,6 +137,13 @@ class IdentitySnapshot:
     mode: str | None = None
     issuer: str | None = None
     user_id: str | None = None
+
+    @property
+    def is_oidc(self) -> bool:
+        return self.mode == OIDC_IDENTITY_MODE
+
+    def require_supported_mode(self) -> None:
+        require_supported_identity_mode(self.mode)
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +229,28 @@ class HttpTransport:
 
     proxy: str | None = None
     ca_bundle: str | None = None
+    proxy_handler_factory: Callable[[ssl.SSLContext | None], urllib.request.BaseHandler] | None = field(
+        default=None, repr=False
+    )
+
+    def build_opener(
+        self, *handlers: urllib.request.BaseHandler
+    ) -> urllib.request.OpenerDirector:
+        """Build a stdlib urllib opener from this transport's proxy and CA."""
+
+        context = ssl.create_default_context(cafile=self.ca_bundle) if self.ca_bundle else None
+        if self.proxy_handler_factory is not None:
+            return urllib.request.build_opener(self.proxy_handler_factory(context), *handlers)
+        opener_handlers = list(handlers)
+        if self.proxy:
+            opener_handlers.append(
+                urllib.request.ProxyHandler(
+                    {"http": self.proxy, "https": self.proxy}
+                )
+            )
+        if context is not None:
+            opener_handlers.append(urllib.request.HTTPSHandler(context=context))
+        return urllib.request.build_opener(*opener_handlers)
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,6 +304,75 @@ class IdentityCredentialPort(Protocol):
     def cancel(self, operation_id: str) -> IdentityPublicState: ...
 
     def close(self) -> None: ...
+
+    def mint_org_join_proof(
+        self,
+        home: Path,
+        *,
+        issuer: str,
+        uid: str,
+        keys: Callable[[str], Mapping[str, object]],
+        transport: HttpTransport,
+        timeout: float = 30.0,
+    ) -> Any:
+        """A single-use org-join proof (``JoinProof``) minted from this home's login.
+
+        The service takes the identity lock itself and spends the stored
+        refresh token once; the result only writes its bytes to a sink, once.
+        """
+        ...
+
+    def revoke_refresh_token(
+        self,
+        home: Path,
+        *,
+        issuer: str,
+        client_id: str,
+        transport: HttpTransport,
+        timeout: float = 30.0,
+        lock_held: bool = False,
+    ) -> str:
+        """Revoke this home's refresh token at the issuer, at most once.
+
+        Answers ``revoked``, ``refused``, ``unreachable`` or ``skipped`` and
+        never raises for an issuer outcome; logout continues whatever it is.
+        ``timeout`` bounds the lock wait and both issuer requests (discovery
+        and the RFC 7009 POST) together; its default is the issuer round-trip
+        deadline the login side grants, so a distant issuer is still revoked.
+        """
+        ...
+
+    def create_org_request_mailbox(
+        self,
+        home: Path,
+        *,
+        resolve_principal: Callable[[], Any],
+        transport: HttpTransport,
+        wire_contract: Any = None,
+    ) -> Any:
+        """Build a secret-free ``OrgRequestMailboxPort`` bound to ``home`` and ``transport``."""
+        ...
+
+    def with_access_token(
+        self,
+        home: Path,
+        *,
+        issuer: str,
+        client_id: str,
+        transport: HttpTransport,
+        action: Callable[
+            [Callable[[str, Mapping[str, object]], tuple[int, Any]], Callable[[str], Any]],
+            Any,
+        ],
+        timeout: float = 30.0,
+        lock_held: bool = False,
+    ) -> Any:
+        """Refresh once and run ``action(post_json, get_json)`` without exposing the token.
+
+        The action receives a JSON POST carrying the bearer credential and a
+        public JSON GET; the access token stays inside the credential service.
+        """
+        ...
 
 
 __all__ = [

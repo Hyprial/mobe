@@ -1,3 +1,5 @@
+# S9 layer F (2026-12-09) deleted the SessionActor, so its desired-state
+# receipt case is removed; Agent and Harness receipt custody stay pinned.
 from __future__ import annotations
 
 import threading
@@ -8,7 +10,7 @@ from pathlib import Path
 from mobe.core.domain.cells.kinds.agent import AgentActor, AgentRegistry
 from mobe.core.domain.cells.kinds.agent.actor.ports import BindAgentCommand, CreateAgentCommand, ReleaseAgentCommand
 from mobe.kernel.impl.contracts.ports import PortAdmission, PortCommandRejected
-from mobe.core.runtime.agent.desired_state import DesiredStateStore, InteractiveSession
+from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app.lifecycle.atomic_lifecycle_ports import AtomicLifecycleDomainPort
 from mobe.core.app.composition import CorrelatedDomainEvents
@@ -18,8 +20,6 @@ import mobe.core.runtime.harness.actor as harness_actor_module
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection, HarnessTimerCompleted, HarnessTimerElapsedCommand, RemoveHarnessCommand
 from mobe.kernel import LifecycleMutationCompleted
 from mobe.kernel import LifecycleMutationRequest
-from mobe.core.runtime.harness.session_actor import SessionActor
-from mobe.core.app.operations.session_ports import RegisterSessionCommand, UnregisterSessionCommand
 
 from ..support import (
     DOMAIN_EVENT_WAIT_SECONDS,
@@ -182,101 +182,6 @@ def test_legacy_agent_resource_key_migrates_with_receipt_fence(tmp_path: Path) -
     assert replay.provenance.resource_token == first.provenance.resource_token
     assert rebuilt.drain(TERMINAL_WAIT_SECONDS).complete
     rebuilt_registry.close()
-
-
-def test_session_receipt_and_token_live_in_desired_state(tmp_path: Path) -> None:
-    from mobe.core.app.lifecycle.lifecycle_receipts import (
-        ConfirmLifecycleReceiptCommand, LifecycleReceiptCompleted,
-        RetireLifecycleReceiptCommand,
-    )
-
-    store = DesiredStateStore(tmp_path / "desired.json")
-    events = _Events()
-    actor = SessionActor(store, daemon_epoch="epoch", event_sink=events)
-    correlation = "lifecycle:session-create:forward:0"
-    register = _request(
-        "session-create",
-        0,
-        RegisterSessionCommand(
-            correlation,
-            "agent:owner:node:foo",
-            "/tmp",
-            ("codex",),
-            "codex-carrier",
-            "session-a",
-            manage_agent=False,
-        ),
-    )
-    assert actor.submit(register) is PortAdmission.ACCEPTED
-    created = events.wait(correlation, DOMAIN_EVENT_WAIT_SECONDS)
-    token = created.provenance.resource_token
-    state = store.load()
-    assert state.interactive_sessions[0].session_ref == "session-a"
-    assert state.lifecycle_receipts[0].provenance.resource_token == token
-    retire = RetireLifecycleReceiptCommand("session-retire", register.attempt_token, token)
-    assert actor.submit(retire) is PortAdmission.ACCEPTED
-    retired = events.wait_event(LifecycleReceiptCompleted, "session-retire")
-    assert retired.domain == "session" and retired.matched
-    confirm = ConfirmLifecycleReceiptCommand("session-confirm", register.attempt_token, token)
-    assert actor.submit(confirm) is PortAdmission.ACCEPTED
-    assert events.wait_event(LifecycleReceiptCompleted, "session-confirm").matched
-    assert not store.load().lifecycle_receipts
-
-    unregister = _request(
-        "session-remove",
-        0,
-        UnregisterSessionCommand(
-            "lifecycle:session-remove:forward:0",
-            "agent:owner:node:foo",
-            "session-a",
-            manage_agent=False,
-        ),
-    )
-    assert actor.submit(unregister) is PortAdmission.ACCEPTED
-    removed = events.wait(unregister.correlation_id, DOMAIN_EVENT_WAIT_SECONDS)
-    assert removed.provenance.resource_token == token
-    assert not store.load().interactive_sessions
-
-    restore = _request(
-        "session-restore",
-        0,
-        RegisterSessionCommand(
-            "lifecycle:session-restore:forward:0",
-            "agent:owner:node:foo",
-            "/tmp",
-            ("codex",),
-            "codex-carrier",
-            "session-a",
-            manage_agent=False,
-        ),
-        expected=token,
-    )
-    assert actor.submit(restore) is PortAdmission.ACCEPTED
-    assert events.wait(restore.correlation_id, DOMAIN_EVENT_WAIT_SECONDS).provenance.resource_token == token
-    store.claim_interactive(
-        InteractiveSession(
-            actor="agent:owner:node:foo",
-            cwd="/external",
-            command=("codex", "resume"),
-            source="codex-carrier",
-            session_ref="session-external",
-        )
-    )
-    stale = _request(
-        "session-stale-remove",
-        0,
-        UnregisterSessionCommand(
-            "lifecycle:session-stale-remove:forward:0",
-            "agent:owner:node:foo",
-            "session-external",
-            manage_agent=False,
-        ),
-        expected=token,
-    )
-    assert actor.submit(stale) is PortAdmission.ACCEPTED
-    assert not events.wait(stale.correlation_id, DOMAIN_EVENT_WAIT_SECONDS).provenance.changed
-    assert store.load().interactive_sessions[0].session_ref == "session-external"
-    assert actor.drain(TERMINAL_WAIT_SECONDS).complete
 
 
 def test_harness_actor_commits_desired_resource_and_receipt_together(

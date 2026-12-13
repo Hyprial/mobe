@@ -26,12 +26,10 @@ from mobe.core.engine.transfer.execution.container import (
     CONTAINER_SDK_WORKER,
     ContainerError,
     DockerRunner,
-    credential_bundle,
     docker_run_argv,
     prepare_worker,
     prune_worker,
     session_mount,
-    staging_dir,
     volume_name,
     worker_home,
     wrap_worker_launch)
@@ -39,54 +37,10 @@ from mobe.core.engine.transfer.execution.container import (
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
-# -- credential bundle -------------------------------------------------------
-
-
-def _make_home(tmp_path: Path, files: dict[str, str]) -> Path:
-    for relative, content in files.items():
-        path = tmp_path / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
-    return tmp_path
-
-
-def test_credential_bundle_claude(tmp_path: Path) -> None:
-    home = _make_home(tmp_path, {".claude/.credentials.json": "{}"})
-    bundle = credential_bundle("claude", home)
-    assert bundle == {".claude/.credentials.json": home / ".claude/.credentials.json"}
-
-
-def test_credential_bundle_codex_optional_file(tmp_path: Path) -> None:
-    home = _make_home(tmp_path, {".codex/auth.json": "{}"})
-    assert set(credential_bundle("codex", home)) == {".codex/auth.json"}
-    _make_home(tmp_path, {".codex/.credentials.json": "{}"})
-    assert set(credential_bundle("codex", home)) == {
-        ".codex/auth.json",
-        ".codex/.credentials.json",
-    }
-
-
-def test_credential_bundle_missing_required_fails_loud(tmp_path: Path) -> None:
-    with pytest.raises(ContainerError) as caught:
-        credential_bundle("claude", tmp_path)
-    assert caught.value.code == "TRANSFER_CREDENTIALS"
-    assert "Keychain" in str(caught.value)  # macOS export guidance
-
-
-def test_credential_bundle_unknown_harness(tmp_path: Path) -> None:
-    with pytest.raises(ContainerError):
-        credential_bundle("dsh", tmp_path)
-
-
-# -- path derivation ----------------------------------------------------------
-
-
 def test_path_derivation(tmp_path: Path) -> None:
     assert volume_name("wk").startswith("mobe-xfer-cred-")
     assert volume_name("wk") == volume_name("wk")
     assert volume_name("wk") != volume_name("wk2")
-    staging = staging_dir(tmp_path, "wk")
-    assert staging.parent == tmp_path / "xfer-cred"
     home = worker_home(tmp_path, "claude", "wk")
     assert home == tmp_path / "container-workers" / "claude-wk" / "home"
     host, container_path = session_mount("claude", home)
@@ -109,7 +63,6 @@ def _argv(**overrides: Any) -> tuple[str, ...]:
         "state_dir": Path("/state"),
         "cwd": "/work/proj",
         "home": Path("/state/container-workers/claude-wk/home"),
-        "cred_volume": "mobe-xfer-cred-abc",
         "uid": 501,
         "gid": 20,
         "environ": {
@@ -131,12 +84,11 @@ def test_docker_run_argv_mounts_and_env() -> None:
     # worktree and state dir bind at their SAME absolute paths
     assert "-v /work/proj:/work/proj" in joined
     assert "-v /state:/state" in joined
-    # session dir rw from the worker home; cred volume read-only
     assert (
         f"-v /state/container-workers/claude-wk/home/.claude/projects:"
         f"{CONTAINER_HOME}/.claude/projects" in joined
     )
-    assert "-v mobe-xfer-cred-abc:/mobe-cred:ro" in joined
+    assert "/mobe-cred" not in joined
     assert f"--tmpfs {CONTAINER_HOME}:rw,uid=501,gid=20" in joined
     # proxy whitelisted; API keys and host HOME never enter the container
     assert "-e HTTP_PROXY" in joined
@@ -149,11 +101,6 @@ def test_docker_run_argv_mounts_and_env() -> None:
     assert "-e MOBE_WORKER_ACTOR" in joined
     assert "agent:o:m:wk" not in joined
     assert argv[-3:] == ("mobe-worker:test", "claude-worker", "--flag")
-
-
-def test_docker_run_argv_without_credentials_mounts_nothing(tmp_path: Path) -> None:
-    argv = _argv(cred_volume=None)
-    assert "/mobe-cred" not in " ".join(argv)
 
 
 def test_wrap_worker_launch_uses_spec_fields(tmp_path: Path) -> None:
@@ -172,7 +119,8 @@ def test_wrap_worker_launch_uses_spec_fields(tmp_path: Path) -> None:
     assert "mobe-worker:custom" in joined
     assert f"-v {tmp_path}:{tmp_path}" in joined
     assert f"{CONTAINER_HOME}/.pi/agent/sessions" in joined
-    assert volume_name("wk") in joined
+    assert volume_name("wk") not in joined
+    assert "/mobe-cred" not in joined
 
 
 # -- argv[0] rewrite (review §A: #259's resolved_command pins HOST paths) -------
@@ -295,47 +243,18 @@ class FakeDocker(DockerRunner):
         return self.present
 
 
-def test_prepare_worker_loads_image_and_shreds_staging(tmp_path: Path) -> None:
-    staging = staging_dir(tmp_path, "wk")
-    (staging / ".claude").mkdir(parents=True)
-    (staging / ".claude" / ".credentials.json").write_text("{}")
-    (staging / "image.tar").write_bytes(b"tar")
+def test_prepare_worker_loads_only_the_image_and_creates_session_storage(tmp_path: Path) -> None:
+    image_tar = tmp_path / "image.tar"
+    image_tar.write_bytes(b"tar")
     docker = FakeDocker(image_present=False)
-    volume = prepare_worker(
-        docker,
-        image="mobe-worker:test",
-        name="wk",
-        staging=staging,
-        state_dir=tmp_path,
-        harness="claude",
+    prepare_worker(
+        docker, image="mobe-worker:test", name="wk", image_tar=image_tar,
+        state_dir=tmp_path, harness="claude",
     )
-    assert volume == volume_name("wk")
-    joined = [" ".join(call) for call in docker.calls]
-    assert any(call.startswith("load -i") for call in joined)
-    assert any(call.startswith("volume create") for call in joined)
-    populate = next(call for call in joined if "/cred" in call and "run" in call)
-    assert "image.tar" in populate  # excluded from the volume copy
-    assert not staging.exists()  # shredded: no credential residue on host
+    assert docker.calls == [["load", "-i", str(image_tar)]]
     home = worker_home(tmp_path, "claude", "wk")
     assert (home / ".claude" / "projects").is_dir()
     assert stat.S_IMODE(home.stat().st_mode) == 0o700
-
-
-def test_prepare_worker_no_credentials_skips_volume(tmp_path: Path) -> None:
-    staging = staging_dir(tmp_path, "wk")
-    staging.mkdir(parents=True)
-    docker = FakeDocker()
-    prepare_worker(
-        docker,
-        image="mobe-worker:test",
-        name="wk",
-        staging=staging,
-        state_dir=tmp_path,
-        harness="pi",
-        credentials=False,
-    )
-    joined = [" ".join(call) for call in docker.calls]
-    assert not any("volume create" in call for call in joined)
 
 
 def test_prune_worker_removes_everything(tmp_path: Path) -> None:

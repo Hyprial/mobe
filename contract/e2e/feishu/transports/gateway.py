@@ -1,5 +1,11 @@
 """E2E-004 transports / gateway; explicit callbacks keep entrypoint seams live."""
 
+# Decisions:
+# - 2026-12-09: LarkAdapter takes an injected actor host and alarm factory
+#   (2026-12-08 product change). The gateway child mirrors the worker entry in
+#   core/app/composition/platform_workers/lark.py: its own standalone
+#   ActorHostCustody and LARK_WORKER_ALARMS, so the child stays self-contained.
+
 from __future__ import annotations
 
 import argparse
@@ -16,6 +22,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 import lark_oapi as lark
+from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 from mobe.core.edge.adapters.platform.lark import (
     ActorTarget,
     HarnessDelivery,
@@ -103,12 +111,15 @@ def gateway_child(
     state = LarkStateStore(Path(arguments.state))
     harness = ChildHarness(evidence, arguments.nonce)
     sdk_gateway = LarkSdkGateway.from_credentials(app_id, app_secret)
+    hosts =ActorHostCustody(None, owner="lark-e2e-gateway")
     adapter = LarkAdapter(
         state=state,
         lark=sdk_gateway,
         harness=harness,
         routes=_ports.ChildRoutes(chat_id, arguments.dm_chat),
         channel_actor_id=f"adapter:e2e:lark:{_ports.APP_NAME}",
+        actor_host=hosts.host,
+        alarms=LARK_WORKER_ALARMS,
     )
     captured: dict[str, LarkInboundMessage] = {}
     captured_lock = threading.Lock()

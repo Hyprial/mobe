@@ -23,6 +23,12 @@ contract-diff tool calls the in-place change to the ``oneOf`` variant BREAKING
 reshaping the schema around it.  ``waitSeconds`` is honoured only on the daemon's
 own wire: it is ``x-mobe-http-forbidden``, so the HTTP projection (and the GUI
 forwarding host, which holds its own lock while it forwards) cannot send it.
+
+Decision (device id length, 2026-12-11): ``DEVICE_ID`` takes ``maxLength`` and
+``pattern`` from the shared device-id rule in ``mobe.kernel`` and sets
+``minLength`` to 1.  The device id equals the node id in ``<home>/node-id``,
+which existing installs wrote from host names that can be shorter than 8
+characters.
 """
 
 from __future__ import annotations
@@ -36,6 +42,7 @@ from mobe.identity import (
     DIFFERENT_ACCOUNT_REASON,
     LEGACY_UNBOUND_REASON,
 )
+from mobe.kernel import DEVICE_ID_MAX_LENGTH, DEVICE_ID_PATTERN
 
 AUTH_STATES = (
     "pending",
@@ -89,6 +96,30 @@ LOGOUT_REMOVED_LABELS = (
     "settings.username",
 )
 LOGOUT_NEXT_ACTIONS = ("poll", "login", "inspect")
+ISSUER_REVOCATION_RESULTS = (
+    "not-attempted",
+    "revoked",
+    "refused",
+    "unreachable",
+    "skipped",
+)
+ISSUER_REVOCATION_RULE = (
+    "revoked = the issuer confirmed (HTTP 200); refused = the issuer answered "
+    "4xx; unreachable = we tried to reach the issuer but got no confirmation "
+    "(discovery failed, timeout, 3xx, or the POST was sent and the answer was "
+    "5xx or unknown), so the login on the server may still be valid; skipped = "
+    "we deliberately sent nothing (no credential, no revocation endpoint, or "
+    "withheld for safety: a pending refresh intent, the identity lock busy, or "
+    "the lock_held check failing); not-attempted stays for a logout that never "
+    "asked."
+)
+LOGOUT_REPLAY_RULE = (
+    "A logout operationKey whose record is terminal, or whose issuer "
+    "revocation was already attempted, returns that same receipt from any "
+    "later daemon generation instead of STALE_DAEMON_GENERATION; it never "
+    "starts a second logout or revocation (KP-274).  Other operations keep "
+    "their generation-bounded refusal."
+)
 LOGOUT_FAILURE_REASONS = (
     "removal-failed",
     "identity-changed",
@@ -148,9 +179,9 @@ USERNAME = {
 }
 DEVICE_ID = {
     "type": "string",
-    "minLength": 8,
-    "maxLength": 200,
-    "pattern": r"^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+    "minLength": 1,
+    "maxLength": DEVICE_ID_MAX_LENGTH,
+    "pattern": DEVICE_ID_PATTERN,
 }
 
 
@@ -465,87 +496,6 @@ NULL_FIRST_RUN_ATTEMPT = {
     "oneOf": [FIRST_RUN_ATTEMPT_STATUS, {"type": "null"}]
 }
 
-FIRST_RUN_BEGIN_PARAMS = record(
-    {
-        "operationKey": OPERATION_KEY,
-        "agentUri": NONEMPTY,
-    },
-    ("operationKey", "agentUri"),
-)
-
-FIRST_RUN_BIND_PARAMS = record(
-    {
-        "attemptId": OPAQUE_ID,
-        "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 2**31 - 1},
-        "operationKey": OPERATION_KEY,
-        "conversationId": OPAQUE_ID,
-        "requestMessageId": OPAQUE_ID,
-    },
-    (
-        "attemptId",
-        "expectedRevision",
-        "operationKey",
-        "conversationId",
-        "requestMessageId",
-    ),
-)
-
-FIRST_RUN_CONFIRM_PARAMS = record(
-    {
-        "attemptId": OPAQUE_ID,
-        "expectedAttemptRevision": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 2**31 - 1,
-        },
-        "expectedReceiptRevision": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 2**31 - 1,
-        },
-        "operationKey": OPERATION_KEY,
-    },
-    ("attemptId", "expectedAttemptRevision", "expectedReceiptRevision", "operationKey"),
-)
-
-FIRST_RUN_CANCEL_PARAMS = record(
-    {
-        "attemptId": OPAQUE_ID,
-        "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 2**31 - 1},
-        "operationKey": OPERATION_KEY,
-    },
-    ("attemptId", "expectedRevision", "operationKey"),
-)
-
-FIRST_RUN_SKIP_PARAMS = record(
-    {
-        "expectedRevision": {"type": "integer", "minimum": 0, "maximum": 2**31 - 1},
-        "operationKey": OPERATION_KEY,
-    },
-    ("expectedRevision", "operationKey"),
-)
-
-FIRST_RUN_ATTEMPT_RESULT = record(
-    {"ok": {"const": True}, "attempt": FIRST_RUN_ATTEMPT_STATUS},
-    ("ok", "attempt"),
-)
-
-FIRST_RUN_CONFIRM_RESULT = record(
-    {
-        "ok": {"const": True},
-        "attempt": FIRST_RUN_ATTEMPT_STATUS,
-        "firstRun": FIRST_RUN_STATUS,
-        "requestMessageId": OPAQUE_ID,
-        "replyMessageId": OPAQUE_ID,
-    },
-    ("ok", "attempt", "firstRun", "requestMessageId", "replyMessageId"),
-)
-
-FIRST_RUN_SKIP_RESULT = record(
-    {"ok": {"const": True}, "firstRun": FIRST_RUN_STATUS},
-    ("ok", "firstRun"),
-)
-
 STATUS_RESULT = {
     **record(
         {
@@ -569,6 +519,14 @@ STATUS_RESULT = {
             },
             "firstRun": FIRST_RUN_STATUS,
             "firstRunAttempt": NULL_FIRST_RUN_ATTEMPT,
+            "userCell": record(
+                {
+                    "cellId": {"type": "string", "pattern": "^c[.][a-z2-7]{26}$"},
+                    "localRevision": {"type": "integer", "minimum": 1},
+                    "replication": {"type": "string", "enum": ["pending", "confirmed"]},
+                },
+                ("cellId", "localRevision", "replication"),
+            ),
         },
         (
             "ok",
@@ -627,6 +585,7 @@ RELOGIN_RESULT = {
 }
 
 LOGOUT_RESULT = {
+    "description": LOGOUT_REPLAY_RULE,
     **record(
         {
             "ok": {"const": True},
@@ -635,8 +594,11 @@ LOGOUT_RESULT = {
             "state": {"type": "string", "enum": list(LOGOUT_STATES)},
             "loggedOut": {"type": "boolean"},
             "removed": REMOVED_LABELS,
-            # Account logout deliberately does not claim issuer-wide revocation.
-            "issuerRevocation": {"const": "not-attempted"},
+            "issuerRevocation": {
+                "type": "string",
+                "enum": list(ISSUER_REVOCATION_RESULTS),
+                "description": ISSUER_REVOCATION_RULE,
+            },
             "nextAction": {"type": "string", "enum": list(LOGOUT_NEXT_ACTIONS)},
         },
         (
@@ -699,6 +661,14 @@ LOGOUT_ERROR_DATA = record(
         "daemonStopped",
         "reason",
     ),
+)
+
+RETIRED_IDENTITY_ERROR_DATA = record(
+    {
+        "reason": {"const": "casdoor-retired"},
+        "guide": {"const": "docs/guides/migration-casdoor-to-oidc.md"},
+    },
+    ("reason", "guide"),
 )
 
 AUTH_GET_RESULT = record(

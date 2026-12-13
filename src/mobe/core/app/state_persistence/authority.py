@@ -154,6 +154,9 @@ class StatePersistenceAuthority:
     ) -> HarnessLaunchSpec | None:
         return self._projection.harness_spec(name, excluding=excluding)
 
+    def interactive_member_specs(self) -> tuple[HarnessLaunchSpec, ...]:
+        return self._projection.interactive_member_specs()
+
     def read_harness_restore_settlement(
         self, operation_id: str
     ) -> tuple[int, int, int, int] | None:
@@ -215,6 +218,7 @@ class StatePersistenceAuthority:
             JournalQuery.RUNTIME_RECEIPTS: 0,
             JournalQuery.START_FAILURES: 0,
             JournalQuery.LOAD: 1,
+            JournalQuery.LOAD_RESERVATION: 1,
             JournalQuery.STATE: 1,
             JournalQuery.RESULT: 1,
             JournalQuery.COMPLETED_FORWARD: 1,

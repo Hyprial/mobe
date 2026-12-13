@@ -7,9 +7,10 @@ import httpx
 import pytest
 
 from mobe.core.edge.adapters.platform.common.transport import (
-    ResourceCloseState,
+    HttpxTransportEffects,
     SealedNativeMediaAuthority,
 )
+from mobe.core.runtime.ports import ResourceCloseState
 from mobe.core.edge.adapters.platform.telegram import TelegramCredentials
 from mobe.core.edge.adapters.platform.telegram.components import build_default_components
 from mobe.core.edge.adapters.platform.telegram.errors import TelegramPollRetry
@@ -29,6 +30,7 @@ def test_component_bundle_shares_one_hardened_client_and_borrowed_stays_open(
         )
         borrowed = httpx.AsyncClient(trust_env=False, follow_redirects=False)
         bundle = build_default_components(
+            effects=HttpxTransportEffects(),
             authority=authority,
             scope_resolver=_Scopes(),
             credentials=_Credentials(),
@@ -59,6 +61,7 @@ def test_terminal_close_cancels_long_poll_and_owned_client_once() -> None:
 
         async with LocalHttpServer(handler) as server:
             transport = HttpxTelegramTransport(
+                effects=HttpxTransportEffects(),
                 api_base_url=server.base_url, owns_client=True
             )
             poll = asyncio.create_task(
@@ -86,7 +89,11 @@ def test_close_deadline_reports_unknown_without_closing_borrowed_client() -> Non
 
     async def scenario() -> None:
         client = SlowClient(trust_env=False, follow_redirects=False)
-        transport = HttpxTelegramTransport(client=client, owns_client=True)
+        transport = HttpxTelegramTransport(
+            effects=HttpxTransportEffects(),
+            client=client,
+            owns_client=True,
+        )
         outcome = await transport.aclose(1)
         assert outcome.state is ResourceCloseState.UNKNOWN
         assert outcome.reason_code == "telegram-close-deadline"

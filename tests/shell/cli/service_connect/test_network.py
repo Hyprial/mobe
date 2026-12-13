@@ -72,12 +72,72 @@ def test_expose_uses_exact_rpc_and_returns_the_exposure(
     ]
 
 
-def test_unexpose_calls_the_network_unexpose_rpc(monkeypatch: pytest.MonkeyPatch) -> None:
-    result, services = _invoke(monkeypatch, {"port": 8443, "removed": True}, ["unexpose", "8443", "--json"])
+def test_expose_sends_the_kind_only_when_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    exposure = {"port": 8443, "target": "tcp:127.0.0.1:9443", "proxyProtocol": "none",
+                "kind": "model-gateway"}
+    result, services = _invoke(
+        monkeypatch,
+        {"exposure": exposure},
+        ["expose", "8443", "--target", "tcp:127.0.0.1:9443", "--proxy-protocol", "none",
+         "--kind", "model-gateway", "--json"],
+    )
 
     assert result.exit_code == 0, result.stderr
-    assert _json(result) == {"ok": True, "port": 8443, "removed": True}
+    assert _json(result) == {"ok": True, "exposure": exposure}
+    assert services.requests == [("network.expose", exposure)]
+
+
+def test_exposures_text_names_the_kind_of_a_model_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    general = {"port": 8443, "target": "tcp:127.0.0.1:9443", "proxyProtocol": "v2"}
+    gateway = {"port": 8444, "target": "tcp:127.0.0.1:3425", "proxyProtocol": "none",
+               "kind": "model-gateway"}
+    result, _ = _invoke(monkeypatch, {"exposures": [general, gateway], "rejected": []}, ["exposures"])
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "8443\ttcp:127.0.0.1:9443\tproxy=v2",
+        "8444\ttcp:127.0.0.1:3425\tproxy=none\tkind=model-gateway",
+    ]
+
+
+def test_unexpose_calls_the_network_unexpose_rpc(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = {"port": 8443, "removed": True, "unrevoked": []}
+    result, services = _invoke(monkeypatch, response, ["unexpose", "8443", "--json"])
+
+    assert result.exit_code == 0, result.stderr
+    assert _json(result) == {"ok": True, **response}
     assert services.requests == [("network.unexpose", {"port": 8443})]
+
+
+def test_unexpose_lists_the_grants_it_could_not_revoke(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = {
+        "port": 8443,
+        "removed": True,
+        "unrevoked": [
+            {"org": "group-acme", "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa", "code": "SERVICE_UNAVAILABLE"},
+            {"org": "*", "grantId": None, "code": "OSError"},
+        ],
+    }
+    result, _services = _invoke(monkeypatch, response, ["unexpose", "8443"])
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "Port 8443 is no longer exposed.",
+        "NOT REVOKED\torg=group-acme\tgrant=sg.aaaaaaaaaaaaaaaaaaaaaaaaaa\tSERVICE_UNAVAILABLE",
+        "NOT REVOKED\torg=*\tgrant=-\tOSError",
+        "These grants may still be effective. List them with "
+        "`mobe org service grants --port 8443` and revoke each with "
+        "`mobe org service revoke <grantId> --org <org>`.",
+    ]
+
+
+def test_unexpose_with_nothing_left_prints_one_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    result, _services = _invoke(
+        monkeypatch, {"port": 8443, "removed": True, "unrevoked": []}, ["unexpose", "8443"]
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.splitlines() == ["Port 8443 is no longer exposed."]
 
 
 def test_exposures_json_contract(monkeypatch: pytest.MonkeyPatch) -> None:

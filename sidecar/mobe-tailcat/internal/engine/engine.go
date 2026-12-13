@@ -93,8 +93,10 @@ var (
 	ErrAlreadyUp    = errors.New("engine is already up")
 	ErrPeerUnknown  = errors.New("unknown peer")
 	ErrPortInUse    = errors.New("port already in use")
-	ErrBadInput     = errors.New("bad input")
-	ErrInsecureDERP = errors.New("DERP map must not set InsecureForTests")
+	ErrBadInput          = errors.New("bad input")
+	ErrInsecureDERP      = errors.New("DERP map must not set InsecureForTests")
+	ErrMailboxBoxInvalid = keys.ErrMailboxBoxInvalid
+	ErrMailboxBoxExpired = keys.ErrMailboxBoxExpired
 )
 
 type connPair struct {
@@ -143,6 +145,7 @@ type Engine struct {
 	derpMapURL    string
 	derpMapSource string
 	material      keys.Material
+	owner         string
 	allowKeys     *tailcat.KeySet
 	allowAny      atomic.Bool
 
@@ -163,10 +166,16 @@ type Engine struct {
 	disconnected atomic.Int64
 	wg           sync.WaitGroup
 
-	membership        *membership.Manager
-	control           net.Listener
-	controlPairs      map[net.Conn]struct{}
-	MembershipChanged membership.Changed
+	mobileExposed map[int]*exposedPort
+	peerPort      int
+	controlPort   int
+
+	membership           *membership.Manager
+	control              net.Listener
+	controlPairs         map[net.Conn]struct{}
+	MembershipChanged    membership.Changed
+	AdmissionDescription membership.AdmissionDescriptionProvider
+	MemberAdmit          membership.MemberAdmitProvider
 
 	serviceDialStartedForTest func(string)
 }
@@ -292,6 +301,7 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 		e.derpMapSource = "default"
 	}
 	e.material = material
+	e.owner = cfg.Owner
 	e.ctx = engineCtx
 	e.cancel = cancel
 	e.inboundPairs = make(map[*connPair]struct{})
@@ -301,6 +311,9 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 	e.clients = make(map[string]*pooledClient)
 	e.regionHints.Clear()
 	e.exposed = make(map[int]*exposedPort)
+	e.mobileExposed = make(map[int]*exposedPort)
+	e.peerPort = cfg.PeerPort
+	e.controlPort = cfg.ControlPort
 	e.mu.Unlock()
 
 	hold := cfg.SlotHold
@@ -371,6 +384,37 @@ func (e *Engine) DeriveClientPublic(serverPublic string) (string, error) {
 		return "", err
 	}
 	return derived.Public().String(), nil
+}
+
+func (e *Engine) MailboxSeal(binding keys.MailboxSealBinding, payload string) (string, string, error) {
+	e.mu.Lock()
+	if !e.up {
+		e.mu.Unlock()
+		return "", "", ErrNotUp
+	}
+	serverPrivate := e.material.ServerPrivate
+	e.mu.Unlock()
+	authPub, ciphertext, err := keys.SealMailbox(serverPrivate, binding, payload, time.Now().UnixMilli())
+	if errors.Is(err, keys.ErrMailboxBadInput) {
+		return "", "", ErrBadInput
+	}
+	return authPub, ciphertext, err
+}
+
+func (e *Engine) MailboxOpen(authorityServerPublic string, binding keys.MailboxOpenBinding, ciphertext string) (string, int64, error) {
+	e.mu.Lock()
+	if !e.up {
+		e.mu.Unlock()
+		return "", 0, ErrNotUp
+	}
+	clientPrivate := e.material.ClientPrivate
+	expectedOwner := e.owner
+	e.mu.Unlock()
+	payload, expiresAtMs, err := keys.OpenMailbox(clientPrivate, authorityServerPublic, binding, expectedOwner, ciphertext, time.Now().UnixMilli())
+	if errors.Is(err, keys.ErrMailboxBadInput) {
+		return "", 0, ErrBadInput
+	}
+	return payload, expiresAtMs, err
 }
 
 func parseAllowList(list []string) (*tailcat.KeySet, error) {
@@ -614,6 +658,16 @@ func (e *Engine) Down() {
 			pair.close()
 		}
 	}
+	for port, exposed := range e.mobileExposed {
+		delete(e.mobileExposed, port)
+		exposed.cancel()
+		_ = exposed.listener.Close()
+		for pair := range exposed.pairs {
+			pair.close()
+		}
+	}
+	e.peerPort = 0
+	e.controlPort = 0
 	server := e.server
 	e.server = nil
 	e.mu.Unlock()
@@ -736,4 +790,8 @@ func splitTarget(target string) (network, address string) {
 		return "unix", strings.TrimPrefix(target, "unix:")
 	}
 	return "tcp", strings.TrimPrefix(target, "tcp:")
+}
+
+func validatePrivateProxyTarget(target string) error {
+	return privatefs.ProxyTarget(target, os.Lstat)
 }

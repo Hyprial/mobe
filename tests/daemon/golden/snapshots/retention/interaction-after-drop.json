@@ -281,120 +281,6 @@
   },
   {
    "step": 12,
-   "method": "message.history",
-   "label": "pre-drop:alpha",
-   "origin": "ipc",
-   "params": {
-    "from": "agent:op:node-1:alpha",
-    "sessionRef": "session-alpha",
-    "conversationId": "conv-retention"
-   },
-   "result": {
-    "ok": true,
-    "conversationId": "conv-retention",
-    "entries": [
-     {
-      "kind": "message",
-      "messageId": "815fbba9-eafa-58d3-ab0c-868ab39f1cac",
-      "conversationId": "conv-retention",
-      "from": "agent:op:node-1:alpha",
-      "to": "agent:op:node-1:beta",
-      "intent": "request",
-      "createdAtMs": 1800000000000,
-      "message": "what is the answer? ☃",
-      "origin": {
-       "via": "session"
-      }
-     },
-     {
-      "kind": "message",
-      "messageId": "f21d1e25-3658-58c0-93db-c0fef8b53c0a",
-      "conversationId": "conv-retention",
-      "from": "agent:op:node-1:beta",
-      "to": "agent:op:node-1:alpha",
-      "intent": "reply",
-      "createdAtMs": 1800000000000,
-      "message": "42 ☃",
-      "origin": {
-       "via": "session"
-      }
-     },
-     {
-      "kind": "message",
-      "messageId": "5b53731f-377a-5afb-a4d0-1154aaec190b",
-      "conversationId": "conv-retention",
-      "from": "agent:op:node-1:alpha",
-      "to": "agent:op:node-1:beta",
-      "intent": "request",
-      "createdAtMs": 1800691200000,
-      "message": "still pending",
-      "origin": {
-       "via": "session"
-      }
-     }
-    ],
-    "nextCursor": null
-   }
-  },
-  {
-   "step": 13,
-   "method": "message.history",
-   "label": "pre-drop:beta",
-   "origin": "ipc",
-   "params": {
-    "from": "agent:op:node-1:beta",
-    "sessionRef": "session-beta",
-    "conversationId": "conv-retention"
-   },
-   "result": {
-    "ok": true,
-    "conversationId": "conv-retention",
-    "entries": [
-     {
-      "kind": "message",
-      "messageId": "815fbba9-eafa-58d3-ab0c-868ab39f1cac",
-      "conversationId": "conv-retention",
-      "from": "agent:op:node-1:alpha",
-      "to": "agent:op:node-1:beta",
-      "intent": "request",
-      "createdAtMs": 1800000000000,
-      "message": "what is the answer? ☃",
-      "origin": {
-       "via": "session"
-      }
-     },
-     {
-      "kind": "message",
-      "messageId": "f21d1e25-3658-58c0-93db-c0fef8b53c0a",
-      "conversationId": "conv-retention",
-      "from": "agent:op:node-1:beta",
-      "to": "agent:op:node-1:alpha",
-      "intent": "reply",
-      "createdAtMs": 1800000000000,
-      "message": "42 ☃",
-      "origin": {
-       "via": "session"
-      }
-     },
-     {
-      "kind": "message",
-      "messageId": "5b53731f-377a-5afb-a4d0-1154aaec190b",
-      "conversationId": "conv-retention",
-      "from": "agent:op:node-1:alpha",
-      "to": "agent:op:node-1:beta",
-      "intent": "request",
-      "createdAtMs": 1800691200000,
-      "message": "still pending",
-      "origin": {
-       "via": "session"
-      }
-     }
-    ],
-    "nextCursor": null
-   }
-  },
-  {
-   "step": 14,
    "method": "message.pending.list",
    "label": "pre-drop:beta",
    "origin": "ipc",
@@ -424,7 +310,7 @@
    }
   },
   {
-   "step": 15,
+   "step": 13,
    "method": "message.pending.batch",
    "label": "pre-drop:beta",
    "origin": "ipc",
@@ -472,7 +358,7 @@
    }
   },
   {
-   "step": 16,
+   "step": 14,
    "method": "message.pending.wait",
    "label": "pre-drop:beta",
    "origin": "ipc",
@@ -490,7 +376,7 @@
    }
   },
   {
-   "step": 17,
+   "step": 15,
    "method": "message.pending.list",
    "label": "pre-drop:alpha",
    "origin": "ipc",
@@ -505,7 +391,7 @@
    }
   },
   {
-   "step": 18,
+   "step": 16,
    "observe": "queue-after-sweep",
    "value": {
     "inbox": [
@@ -551,7 +437,7 @@
    }
   },
   {
-   "step": 19,
+   "step": 17,
    "method": "message.read_body",
    "label": "post-drop:request",
    "origin": "ipc",
@@ -578,7 +464,7 @@
    }
   },
   {
-   "step": 20,
+   "step": 18,
    "method": "message.read_body",
    "label": "post-drop:reply",
    "origin": "ipc",
@@ -605,121 +491,7 @@
    }
   },
   {
-   "step": 21,
-   "method": "message.history",
-   "label": "post-drop:alpha",
-   "origin": "ipc",
-   "params": {
-    "from": "agent:op:node-1:alpha",
-    "sessionRef": "session-alpha",
-    "conversationId": "conv-retention"
-   },
-   "result": {
-    "ok": true,
-    "conversationId": "conv-retention",
-    "entries": [
-     {
-      "kind": "message",
-      "messageId": "815fbba9-eafa-58d3-ab0c-868ab39f1cac",
-      "conversationId": "conv-retention",
-      "from": "agent:op:node-1:alpha",
-      "to": "agent:op:node-1:beta",
-      "intent": "request",
-      "createdAtMs": 1800000000000,
-      "message": "what is the answer? ☃",
-      "origin": {
-       "via": "session"
-      }
-     },
-     {
-      "kind": "message",
-      "messageId": "f21d1e25-3658-58c0-93db-c0fef8b53c0a",
-      "conversationId": "conv-retention",
-      "from": "agent:op:node-1:beta",
-      "to": "agent:op:node-1:alpha",
-      "intent": "reply",
-      "createdAtMs": 1800000000000,
-      "message": "42 ☃",
-      "origin": {
-       "via": "session"
-      }
-     },
-     {
-      "kind": "message",
-      "messageId": "5b53731f-377a-5afb-a4d0-1154aaec190b",
-      "conversationId": "conv-retention",
-      "from": "agent:op:node-1:alpha",
-      "to": "agent:op:node-1:beta",
-      "intent": "request",
-      "createdAtMs": 1800691200000,
-      "message": "still pending",
-      "origin": {
-       "via": "session"
-      }
-     }
-    ],
-    "nextCursor": null
-   }
-  },
-  {
-   "step": 22,
-   "method": "message.history",
-   "label": "post-drop:beta",
-   "origin": "ipc",
-   "params": {
-    "from": "agent:op:node-1:beta",
-    "sessionRef": "session-beta",
-    "conversationId": "conv-retention"
-   },
-   "result": {
-    "ok": true,
-    "conversationId": "conv-retention",
-    "entries": [
-     {
-      "kind": "message",
-      "messageId": "815fbba9-eafa-58d3-ab0c-868ab39f1cac",
-      "conversationId": "conv-retention",
-      "from": "agent:op:node-1:alpha",
-      "to": "agent:op:node-1:beta",
-      "intent": "request",
-      "createdAtMs": 1800000000000,
-      "message": "what is the answer? ☃",
-      "origin": {
-       "via": "session"
-      }
-     },
-     {
-      "kind": "message",
-      "messageId": "f21d1e25-3658-58c0-93db-c0fef8b53c0a",
-      "conversationId": "conv-retention",
-      "from": "agent:op:node-1:beta",
-      "to": "agent:op:node-1:alpha",
-      "intent": "reply",
-      "createdAtMs": 1800000000000,
-      "message": "42 ☃",
-      "origin": {
-       "via": "session"
-      }
-     },
-     {
-      "kind": "message",
-      "messageId": "5b53731f-377a-5afb-a4d0-1154aaec190b",
-      "conversationId": "conv-retention",
-      "from": "agent:op:node-1:alpha",
-      "to": "agent:op:node-1:beta",
-      "intent": "request",
-      "createdAtMs": 1800691200000,
-      "message": "still pending",
-      "origin": {
-       "via": "session"
-      }
-     }
-    ],
-    "nextCursor": null
-   }
-  },
-  {
-   "step": 23,
+   "step": 19,
    "method": "message.pending.list",
    "label": "post-drop:beta",
    "origin": "ipc",
@@ -749,7 +521,7 @@
    }
   },
   {
-   "step": 24,
+   "step": 20,
    "method": "message.pending.batch",
    "label": "post-drop:beta",
    "origin": "ipc",
@@ -797,7 +569,7 @@
    }
   },
   {
-   "step": 25,
+   "step": 21,
    "method": "message.pending.wait",
    "label": "post-drop:beta",
    "origin": "ipc",
@@ -815,7 +587,7 @@
    }
   },
   {
-   "step": 26,
+   "step": 22,
    "method": "message.pending.list",
    "label": "post-drop:alpha",
    "origin": "ipc",

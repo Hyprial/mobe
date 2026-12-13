@@ -100,6 +100,7 @@ async def _run_stdio_client(_entry: dict[str, Any], /, *, command, args, child_e
     successful_calls = 0
     last_tool_error_kind: str | None = None
     last_readiness_shape: tuple[bool, bool, bool, bool] | None = None
+    last_answer: dict[str, object] | None = None
     try:
         print("channel-probe-stage stdio-enter", file=_entry['sys'].stderr, flush=True)
         async with (
@@ -158,7 +159,17 @@ async def _run_stdio_client(_entry: dict[str, Any], /, *, command, args, child_e
                             flush=True,
                         )
                         last_readiness_shape = readiness_shape
+                    answered_epoch = content.get("daemonEpoch")
+                    answer = {
+                        "toolOk": readiness_shape[0],
+                        "sessionRegistered": content.get("sessionRegistered") is True,
+                        "daemonEpoch": answered_epoch if isinstance(answered_epoch, str) else None,
+                    }
+                    if not all(readiness_shape) and answer != last_answer:
+                        _entry['_merge_probe_state'](ready, {"lastToolAnswer": answer})
+                        last_answer = answer
                     if all(readiness_shape):
+                        last_answer = None
                         successful_calls += 1
                         _entry['_write_probe_state'](
                             ready,
@@ -336,47 +347,6 @@ def channel_client_mode(_entry: dict[str, Any], /, argv):
             ready=_entry['Path'](ready_raw),
             stop=_entry['Path'](stop_raw),
             phase=_entry['Path'](phase_raw),
-        )
-    )
-    return 0
-
-
-def fake_claude_mode(_entry: dict[str, Any], /, argv):
-    """Exercise the generated MCP config while keeping all traffic isolated."""
-
-    import anyio
-
-    config_path = _entry['Path'](argv[argv.index("--mcp-config") + 1])
-    config = _entry['json'].loads(config_path.read_text(encoding="utf-8"))
-    server = config["mcpServers"]["mobe"]
-    args = list(server["args"])
-    actor = args[args.index("--actor") + 1]
-    owner_pid = args[args.index("--owner-pid") + 1]
-    facts_path = _entry['Path'](_entry['os'].environ["MOBE_E2E_CHANNEL_FACTS"])
-    facts = {
-        "actor": actor,
-        # #362 F1: the launch persists the BARE name; the daemon mints the
-        # canonical agent:<owner>:<node>:<name> from the current owner and node
-        # at every connect, so an owner migration can never strand a running
-        # session on a frozen URI.  The stability this fence guards therefore
-        # lives daemon-side now; the config must carry the bare name and no
-        # `agent:` prefix (the golden test on #362 asserts the same).
-        "bareActor": actor == _entry['CHANNEL_NAME'] and not actor.startswith("agent:"),
-        "ownerPidPresent": bool(owner_pid),
-        "ownerPidMatchesLauncher": owner_pid == str(_entry['os'].getppid()),
-        "ownerIdentityPresent": bool(args[args.index("--owner-identity") + 1]),
-    }
-    child_env = {**_entry['os'].environ, **server.get("env", {})}
-    anyio.run(
-        _entry['partial'](
-            _entry['_run_stdio_client'],
-            command=str(server["command"]),
-            args=args,
-            child_env=child_env,
-            ready=facts_path,
-            stop=None,
-            phase=_entry['Path'](_entry['os'].environ["MOBE_E2E_CHANNEL_PHASE"]),
-            facts=facts,
         )
     )
     return 0
@@ -561,6 +531,59 @@ def _channel_diagnostic(_entry: dict[str, Any], /, path):
     return " ".join(text.replace("\x00", "").split()) or "empty"
 
 
+def wait_for_channel_rejected(_entry: dict[str, Any], /, path, error_log, *, log_offset, daemon_epoch, process, stage, timeout):
+    """Prove the upgraded daemon refuses the held-open old Channel.
+
+    The old child must stay up, log at least one METHOD_NOT_FOUND refusal of
+    its own daemon calls after ``log_offset``, have its whoami answered with
+    ``sessionRegistered`` false under ``daemon_epoch``, and never record a
+    current-generation tool call under ``daemon_epoch``.  Calls it made
+    against the old daemon before the upgrade are legitimate and not counted.
+    """
+
+    deadline = _entry['time'].monotonic() + timeout
+    refused: list[str] = []
+    answer: object = None
+    document: dict[str, object] = {}
+    while _entry['time'].monotonic() < deadline:
+        if process.poll() is not None:
+            raise AssertionError(
+                f"old Channel probe exited during {stage} "
+                f"(pid={process.pid}, code={process.returncode}, "
+                f"diagnostic={_entry['_channel_diagnostic'](error_log)})"
+            )
+        loaded = _entry['json'].loads(path.read_text(encoding="utf-8"))
+        document = loaded if isinstance(loaded, dict) else {}
+        if daemon_epoch in (document.get("daemonEpoch"), document.get("channelCurrentEpoch")):
+            raise AssertionError(
+                f"old Channel made a current-generation call under the upgraded "
+                f"epoch {daemon_epoch} during {stage}: {document}"
+            )
+        with error_log.open("rb") as stream:
+            stream.seek(log_offset)
+            tail = stream.read().decode("utf-8", errors="replace")
+        refused = sorted(set(_entry['re'].findall(
+            r"daemon contact failed \(attempt \d+\)[^\n]*?: METHOD_NOT_FOUND: (\S+) refused",
+            tail,
+        )))
+        answer = document.get("lastToolAnswer")
+        if (
+            refused
+            and isinstance(answer, dict)
+            and answer.get("toolOk") is True
+            and answer.get("sessionRegistered") is False
+            and answer.get("daemonEpoch") == daemon_epoch
+        ):
+            return {"refused": refused, "answer": answer}
+        _entry['time'].sleep(0.1)
+    raise AssertionError(
+        f"old Channel was not refused as expected during {stage} "
+        f"(daemonEpoch={daemon_epoch}, refused={refused}, answer={answer}, "
+        f"pid={process.pid}, code={process.poll()}, document={document}, "
+        f"diagnostic={_entry['_channel_diagnostic'](error_log)})"
+    )
+
+
 def wait_for_new_tool_call(_entry: dict[str, Any], /, path, previous, *, daemon_epoch, process, error_log, stage, timeout):
     """Prove the same held-open MCP client reached the current daemon."""
 
@@ -588,14 +611,3 @@ def wait_for_new_tool_call(_entry: dict[str, Any], /, path, previous, *, daemon_
         f"code={process.poll()}, document={document}, "
         f"diagnostic={_entry['_channel_diagnostic'](error_log)})"
     )
-
-
-def write_fake_claude_launcher(_entry: dict[str, Any], /, path, *, facts, phase):
-    path.write_text(
-        "#!/bin/sh\n"
-        f"export MOBE_E2E_CHANNEL_FACTS='{facts}'\n"
-        f"export MOBE_E2E_CHANNEL_PHASE='{phase}'\n"
-        f'exec "{_entry['sys'].executable}" "{_entry['Path'](_entry['__file__']).resolve()}" --fake-claude "$@"\n',
-        encoding="utf-8",
-    )
-    path.chmod(0o700)

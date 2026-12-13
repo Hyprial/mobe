@@ -22,7 +22,7 @@ from ..support import (
     _close_application_domains as _close_application_domains,
     application,
     pending_message,
-    register,
+    register_member,
 )
 
 TARGET = "agent:op:node-1:bob"
@@ -44,7 +44,7 @@ def _send(app, **extra: object) -> object:  # type: ignore[no-untyped-def]
 def test_an_over_budget_summary_is_refused_with_exact_data(tmp_path: Path) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
     before = tuple(app._dispatch_gate_conversations)
 
     with pytest.raises(DaemonRequestError) as error:
@@ -59,7 +59,7 @@ def test_an_over_budget_summary_is_refused_with_exact_data(tmp_path: Path) -> No
 def test_a_blank_summary_is_refused_as_empty(tmp_path: Path) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     with pytest.raises(DaemonRequestError) as error:
         _send(app, summary="  \n")
@@ -72,7 +72,7 @@ def test_a_blank_summary_is_refused_as_empty(tmp_path: Path) -> None:
 def test_a_non_string_summary_is_refused(tmp_path: Path) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     with pytest.raises(DaemonRequestError) as error:
         _send(app, summary=["not", "a", "string"])
@@ -85,7 +85,7 @@ def test_a_non_string_summary_is_refused(tmp_path: Path) -> None:
 def test_a_legal_summary_reaches_the_outbox(tmp_path: Path) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     result = _send(app, summary="a summary")
 
@@ -96,7 +96,7 @@ def test_a_legal_summary_reaches_the_outbox(tmp_path: Path) -> None:
 def test_a_summary_equal_to_the_body_is_legal(tmp_path: Path) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     result = _send(app, message="same text", summary="same text")
 
@@ -113,7 +113,7 @@ def test_a_reply_to_must_be_a_non_empty_string(
 ) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     with pytest.raises(DaemonRequestError) as error:
         _send(app, summary="S", replyTo=reply_to)
@@ -127,7 +127,7 @@ def test_a_send_with_reply_to_saves_the_original_id_and_is_not_acked(
 ) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     result = _send(app, summary="S", replyTo="message-1")
 
@@ -146,7 +146,7 @@ def test_a_send_with_reply_to_saves_the_original_id_and_is_not_acked(
 def test_a_refused_reply_send_does_not_ack_the_original(tmp_path: Path) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     with pytest.raises(DaemonRequestError) as error:
         _send(app, summary="a" * 513, replyTo="message-1")
@@ -168,7 +168,7 @@ def test_a_plain_send_in_the_same_conversation_is_not_a_reply(
 ) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     result = _send(app, summary="S", conversationId="conversation-1")
 
@@ -191,7 +191,7 @@ def test_a_send_without_a_summary_is_refused_before_any_side_effect(
 ) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
     before = tuple(app._dispatch_gate_conversations)
 
     with pytest.raises(DaemonRequestError) as error:
@@ -216,7 +216,7 @@ def test_authentication_is_refused_before_a_missing_summary(tmp_path: Path) -> N
 
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
     app._sender_auth_enforced = True
 
     with pytest.raises(DaemonRequestError) as error:
@@ -246,7 +246,7 @@ def test_a_reply_without_a_summary_is_refused_and_leaves_the_request_pending(
         )
     )
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     with pytest.raises(DaemonRequestError) as error:
         app.handle(

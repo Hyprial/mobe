@@ -15,7 +15,9 @@
 # - Factory building is wrapped once per actor or pool worker for CPU
 #   accounting and completion translation. Accounting samples thread CPU at
 #   the handler choke point the EffectLane uses; a failure in accounting never
-#   changes the outcome.
+#   changes the outcome. The built handler then passes through
+#   turn_observer.observe, which returns it unchanged unless test or CI
+#   tooling installed a turn observer (KP-213 actor turn waits gate).
 # - ABI v1 accepts a jitter_seed, not a per-sample random_source. The port
 #   configuration has no seed field, so this backend passes None and the
 #   engine draws its own entropy; jitter_ratio=0 remains exact. Extending the
@@ -64,6 +66,7 @@ from mobe.core.engine.contracts import (
     ExpectedActorError,
     trace_admission,
 )
+from mobe.core.engine import turn_observer
 from mobe.core.engine.effects import EffectCompleted
 from mobe.core.engine.policies import (
     SupervisionPolicy,
@@ -553,7 +556,7 @@ class AbiEngine:
                         except Exception:
                             pass
 
-            return handler
+            return turn_observer.observe(name, handler)
 
         return build
 

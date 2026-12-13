@@ -179,12 +179,12 @@ def start(
             if tier is not None or model_provider is not None or model is not None:
                 raise services.CliError(
                     codes.INVALID_ARGUMENT,
-                    "jev model selection belongs to each request; --tier, --provider, and --model are not accepted",
+                    "configure the Jev model with mobe agent model configure; --tier, --provider, and --model are not accepted",
                 )
             if resume is not None:
                 raise services.CliError(
                     codes.INVALID_ARGUMENT,
-                    "jev has no persistent session; model selection is per request",
+                    "jev has no persistent session; start with its saved binding",
                 )
             headless = True
         if harness_kind == "claude":
@@ -215,7 +215,7 @@ def start(
                     json_output=json_output,
                 )
         try:
-            encoded_args = validate_model_selection(
+            validate_model_selection(
                 harness_kind, model_provider, model,
                 context=f"mobe agent start --name {name}",
                 effort=effort,
@@ -223,8 +223,38 @@ def start(
             )
         except ModelProviderError as error:
             raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
+        attach_mechanism = None
         if not headless:
-            runtime_args = encoded_args
+            from mobe.daemon import declare
+            from mobe.kernel import Capability, SupportLevel
+
+            attach = declare(harness_kind, headless=False).get(Capability.INTERACTIVE_ATTACH)
+            if attach is not None and attach.level is SupportLevel.NATIVE:
+                attach_mechanism = attach.mechanism
+        daemon_interactive = attach_mechanism in {"channel", "extension", "app_server"}
+        plugin_warnings = []
+        if attach_mechanism == "channel":
+            from mobe.cli.commands.agent.runtime.claude import (
+                _interactive_claude_plugin_plan,
+                _reject_claude_session_identity_args,
+            )
+            from mobe.cli.commands.agent.runtime.interactive import _interactive_actor_name
+
+            _interactive_actor_name(name)
+            _reject_claude_session_identity_args(runtime_args)
+            _interactive_claude_plugin_plan()
+        elif attach_mechanism in {"extension", "app_server"}:
+            from mobe.cli.commands.agent.runtime.interactive import _announce_plugin_skips, _plugin_skip_warnings
+            from mobe.cli.commands.agent.runtime import sessions
+
+            if attach_mechanism == "extension":
+                sessions._reject_pi_session_identity_args(runtime_args)
+                plan = sessions._interactive_pi_plugin_plan()
+            else:
+                sessions._interactive_codex_runtime_args(runtime_args)
+                plan = sessions._interactive_codex_plugin_plan(member_terminal=True)
+            plugin_warnings = _plugin_skip_warnings(plan.skipped)
+            _announce_plugin_skips(plugin_warnings)
         for option, explicit in (("--provider", model_provider), ("--model", model)):
             if explicit is not None and any(
                 value == option or value.startswith(f"{option}=")
@@ -247,74 +277,19 @@ def start(
                 raise services.CliError(
                     codes.INVALID_ARGUMENT, "--resume requires a session id"
                 )
-            if harness_kind in {"pi", "codex"} and not headless:
+            if attach_mechanism == "app_server" and cwd is not None:
                 resolved_cwd = _resolved_interactive_resume_cwd(name, cwd)
-        if not headless:
-            if member not in (None, name):
-                raise services.CliError(codes.UNSUPPORTED_CAPABILITY, "The interactive CLI connector cannot select a separate member yet.")
-            from mobe.daemon import (
-                declare,
-            )
-            from mobe.kernel import SupportLevel
-            from mobe.kernel import Capability
-
-            attach = declare(harness_kind, headless=False).get(
-                Capability.INTERACTIVE_ATTACH
-            )
-            if (
-                attach is not None
-                and attach.level is SupportLevel.NATIVE
-                and attach.mechanism == "channel"
-            ):
-                return services._start_interactive_claude(
-                    name=name,
-                    nickname=nickname,
-                    cwd=resolved_cwd,
-                    resume=resume,
-                    runtime_args=runtime_args,
-                    model_provider=model_provider,
-                    model=model,
-                    json_output=json_output,
-                    ignore_stored_args=ignore_stored_args,
-                )
-            if (
-                attach is not None
-                and attach.level is SupportLevel.NATIVE
-                and attach.mechanism == "extension"
-                and harness_kind == "pi"
-            ):
-                return services._start_interactive_pi(
-                    name=name,
-                    nickname=nickname,
-                    cwd=resolved_cwd,
-                    resume=resume,
-                    runtime_args=runtime_args,
-                    model_provider=model_provider,
-                    model=model,
-                    json_output=json_output,
-                )
-            if (
-                attach is not None
-                and attach.level is SupportLevel.NATIVE
-                and attach.mechanism == "app_server"
-                and harness_kind == "codex"
-            ):
-                return services._start_interactive_codex(
-                    name=name,
-                    nickname=nickname,
-                    cwd=resolved_cwd,
-                    resume=resume,
-                    runtime_args=runtime_args,
-                    model_provider=model_provider,
-                    model=model,
-                    json_output=json_output,
-                )
+        if not headless and not daemon_interactive:
             raise services.CliError(
                 codes.UNSUPPORTED_CAPABILITY,
                 f"{harness_kind} does not support interactive_attach; "
                 "use --headless or start an interactive claude session instead",
             )
-        params: JsonObject = {"name": name, "harness": harness_kind, "mode": "headless"}
+        params: JsonObject = {
+            "name": name,
+            "harness": harness_kind,
+            "mode": "interactive" if daemon_interactive else "headless",
+        }
         for key, value in (("member", member), ("nickname", nickname), ("provider", model_provider),
                            ("model", model), ("effort", effort)):
             if value is not None:
@@ -333,6 +308,16 @@ def start(
             for warning in started.get("warnings", ()):
                 if isinstance(warning, str):
                     warn(warning, json_output=json_output)
+        if daemon_interactive:
+            from mobe.cli.commands.agent.tui import member_terminal
+
+            if not isinstance(started, dict):
+                raise services.CliError(codes.INVALID_RESPONSE, "Invalid agent start receipt.")
+            if plugin_warnings:
+                from mobe.cli.commands.agent.runtime.interactive import _with_plugin_warnings
+
+                started = _with_plugin_warnings(dict(started), plugin_warnings)
+            return member_terminal(name, member, json_output=json_output, started=started)
         return started
 
     services.runtime.execute(operation, json_output=json_output)

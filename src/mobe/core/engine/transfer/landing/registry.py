@@ -42,23 +42,11 @@ import stat
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Protocol, Sequence, runtime_checkable
+from typing import Protocol, Sequence, runtime_checkable
 
-from mobe.identity import HomePayloadFile, SecretSource, snapshot_home_payload
+from mobe.identity import HomePayloadFile, snapshot_home_payload
 from mobe.kernel import harden_private_path, path_is_reparse
 from mobe.core.engine.transfer.archive.bundle import validate_bundle
-from mobe.core.engine.transfer.archive.envelope import (
-    RecipientKeyError,
-    read_recipient_key,
-    recipient_key_path,
-)
-from mobe.core.engine.transfer.landing.credentials import (
-    CredentialApplyResult,
-    CredentialBinding,
-    CredentialLanding,
-    apply_credential_landing,
-    plan_credential_landing,
-)
 from mobe.core.engine.transfer.landing.receive import receive_bundle
 from mobe.core.engine.transfer.manifest_reading import load_sealed_manifest
 
@@ -123,14 +111,6 @@ class LandingResult:
     grants: tuple[str, ...]
     identity_rebound: bool
     dry_run: bool
-    credential_policy: str = ""
-    credentials: tuple[CredentialLanding, ...] = ()
-
-    @property
-    def needs_reauth(self) -> tuple[str, ...]:
-        """Credentials the target must re-authenticate before it can use them."""
-
-        return tuple(item.name for item in self.credentials)
 
     def as_dict(self) -> dict[str, object]:
         """A serialisable receipt without incarnation authority tokens."""
@@ -145,8 +125,6 @@ class LandingResult:
             "grants": list(self.grants),
             "identityRebound": self.identity_rebound,
             "dryRun": self.dry_run,
-            "credentialPolicy": self.credential_policy,
-            "credentials": [item.as_dict() for item in self.credentials],
         }
 
 
@@ -204,21 +182,6 @@ class RegistryPort(Protocol):
     def revoke_capability(
         self, actor: str, grant_id: str, *, revoked_by: str, expected_entity_token: str,
     ) -> bool: ...
-
-    def grant_secret(
-        self,
-        actor: str,
-        *,
-        grant_id: str,
-        source: SecretSource,
-        entry_id: str,
-        field_name: str | None,
-        environment_names: Iterable[str],
-        revision: int,
-        prevalidated_home_token: str | None = None,
-    ) -> object: ...
-
-    def revoke_secret_grant(self, actor: str, grant_id: str) -> bool: ...
 
 
 class RegistryLandingAuthority:
@@ -343,30 +306,6 @@ class RegistryLandingAuthority:
                 expected_entity_token=self._owned_token(actor),
             )
 
-    def bind_secret(self, actor: str, binding: CredentialBinding) -> str:
-        """Record one restored env credential on the incarnation this landing minted."""
-
-        grant_id = uuid.uuid4().hex
-        self.registry.grant_secret(
-            actor,
-            grant_id=grant_id,
-            source=SecretSource.AGENT_PRIVATE,
-            entry_id=binding.entry_id,
-            field_name=binding.field,
-            environment_names=binding.environment,
-            revision=1,
-            # The token undo, grants and the home receipt all speak: the one
-            # this attempt minted, never a caller-supplied token.
-            prevalidated_home_token=self._owned_token(actor),
-        )
-        return grant_id
-
-    def revoke_secret_grants(self, actor: str, grant_ids: Sequence[str]) -> None:
-        for grant_id in grant_ids:
-            self.registry.revoke_secret_grant(actor, grant_id)
-
-    # -- filesystem -------------------------------------------------------
-
     def _materialise(self, staged_root: Path, home: Path) -> None:
         """Give the frozen payload to the existing home FS owner."""
         if self._adopted is None:
@@ -449,11 +388,7 @@ def land_bundle_into_registry(
     bundle stamped for another harness is refused before anything is written,
     so one harness's provider/model can never be bound to another's row.
 
-    ``machine_home`` is this daemon's own home: its X25519 recipient key (when
-    one exists) is what opens the bundle's sealed credential envelope, and the
-    restored credentials are installed and bound only after the home is
-    confirmed ready.  Without it the envelope's public header is still read
-    and policed, and every credential stops at ``reauth-required``.
+    ``machine_home`` supplies the target organization exclusion store.
     """
 
     reading = load_sealed_manifest(bundle_dir)
@@ -479,9 +414,6 @@ def land_bundle_into_registry(
             f"this target speaks for owner {registry.owner!r}; the bundle "
             f"carries {manifest.owner!r}"
         )
-    credential_plan = plan_credential_landing(
-        manifest, bundle_dir, recipient_key=_machine_recipient_key(machine_home)
-    )
     dest = authority.home_root / manifest.actor
     if authority.agent_exists(manifest.actor):
         raise LandingNameTaken(
@@ -508,8 +440,6 @@ def land_bundle_into_registry(
             grants=(),
             identity_rebound=False,
             dry_run=True,
-            credential_policy=credential_plan.policy.strategy,
-            credentials=credential_plan.credentials,
         )
 
     if _manifest_carries_exclusions(manifest):
@@ -529,9 +459,7 @@ def land_bundle_into_registry(
         bundle_dir, staging, expect_actor=manifest.actor, sealed=reading,
     )
     grants: list[str] = []
-    secret_grants: list[str] = []
     adopted_exclusions: list[_ExclusionUndoHandle] = []
-    applied: CredentialApplyResult | None = None
     adopted = False
     try:
         if _manifest_carries_exclusions(manifest):
@@ -558,9 +486,6 @@ def land_bundle_into_registry(
                 grants.append(grant_id)
         _prune(staged.destination)
         authority.confirm_landing(manifest.actor)
-        applied = apply_credential_landing(dest, credential_plan)
-        for binding in applied.bindings:
-            secret_grants.append(authority.bind_secret(manifest.actor, binding))
         _adopt_carried_org_exclusions(
             dest=dest,
             machine_home=machine_home,
@@ -574,7 +499,6 @@ def land_bundle_into_registry(
             manifest.actor,
             staged.destination,
             grants,
-            secret_grants,
             adopted_exclusions,
         )
         if isinstance(error, (KeyboardInterrupt, SystemExit)):
@@ -594,12 +518,6 @@ def land_bundle_into_registry(
         grants=tuple(grants),
         identity_rebound=adopted,
         dry_run=False,
-        credential_policy=credential_plan.policy.strategy,
-        credentials=(
-            applied.plan.credentials
-            if applied is not None
-            else credential_plan.credentials
-        ),
     )
 
 
@@ -614,7 +532,6 @@ def _undo(
     actor: str,
     staging: os.PathLike[str] | str,
     grants: Sequence[str],
-    secret_grants: Sequence[str] = (),
     adopted_exclusions: Sequence[_ExclusionUndoHandle] = (),
 ) -> list[str]:
     """Take back, in reverse, whatever the attempt already did."""
@@ -627,11 +544,6 @@ def _undo(
             problems.append(
                 f"rollback org exclusions for {handle.agent_id!r}: {error}"
             )
-    if secret_grants:
-        try:
-            authority.revoke_secret_grants(actor, list(secret_grants))
-        except Exception as error:  # noqa: BLE001 - reported, never masked
-            problems.append(f"revoke secret grants: {error}")
     if grants:
         try:
             authority.revoke_grants(actor, list(grants))
@@ -792,26 +704,3 @@ def _parse_grant(grant: str) -> tuple[str, str]:
             f"grant {grant!r} must be an object with string 'capability' and 'scope'"
         )
     return str(value["capability"]), str(value["scope"])
-
-
-def _machine_recipient_key(
-    machine_home: os.PathLike[str] | str | None,
-) -> bytes | None:
-    """The private half this machine holds, or ``None`` when it holds none.
-
-    Landing never mints: the key is minted by ``transfer-recipient-key`` when
-    a source asks for the public half before sealing.  A machine with no key,
-    or a key that cannot be read, lands with every sealed credential reported
-    ``reauth-required`` -- an unreadable envelope must not fail the landing.
-    """
-
-    if machine_home is None:
-        return None
-    path = recipient_key_path(machine_home)
-    if not path.exists():
-        return None
-    try:
-        private, _public = read_recipient_key(path)
-    except RecipientKeyError:
-        return None
-    return private

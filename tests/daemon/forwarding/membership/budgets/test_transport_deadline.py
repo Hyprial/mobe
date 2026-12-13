@@ -30,9 +30,8 @@ def dispatch_at(monkeypatch, method, ready_at, response):
     return outcome, clock[0]
 
 
-@pytest.mark.parametrize("method", ["org.join", "org.execute"])
 @pytest.mark.parametrize("ready_at", [100.0, 105.0])
-def test_transport_preserves_join_result_and_domain_timeout(monkeypatch, method, ready_at):
+def test_transport_preserves_join_result_and_domain_timeout(monkeypatch, ready_at):
     response = {"version": 1, "id": "review"}
     if ready_at == 100:
         response["result"] = {"joined": True}
@@ -42,22 +41,21 @@ def test_transport_preserves_join_result_and_domain_timeout(monkeypatch, method,
             "message": "Org join leg bootstrap exhausted the 105s join budget.",
             "data": {"operation": "join", "leg": "bootstrap", "budgetSeconds": 105},
         }
-    outcome, elapsed = dispatch_at(monkeypatch, method, ready_at, response)
+    outcome, elapsed = dispatch_at(monkeypatch, "org.join", ready_at, response)
     assert outcome == response
     assert ready_at <= elapsed < ready_at + 0.11
 
 
-@pytest.mark.parametrize("method", ["org.join", "org.execute", "org.list", None])
+@pytest.mark.parametrize("method", ["org.join", "org.list", None])
 def test_transport_deadline_remains_finite_and_method_specific(monkeypatch, method):
     outcome, elapsed = dispatch_at(monkeypatch, method, float("inf"), {})
-    expected = MEMBERSHIP_BUDGETS["join-ipc"].seconds if method in {"org.join", "org.execute"} else 90
+    expected = MEMBERSHIP_BUDGETS["join-ipc"].seconds if method == "org.join" else 90
     assert outcome["error"]["code"] == "IPC_TIMEOUT"
     assert elapsed == expected
 
 
-@pytest.mark.parametrize("method", ["org.join", "org.execute"])
 @pytest.mark.parametrize("override", [None, "1"])
-def test_explicit_join_wait_reaches_socket_without_default_cap(monkeypatch, tmp_path, method, override):
+def test_explicit_join_wait_reaches_socket_without_default_cap(monkeypatch, tmp_path, override):
     """The join-CLI budget reaches the transport socket's settimeout.
 
     The client delegates to the seam's POSIX backend, so the fake socket is
@@ -100,9 +98,9 @@ def test_explicit_join_wait_reaches_socket_without_default_cap(monkeypatch, tmp_
         method, params, socket_path=tmp_path / "isolated.sock", **kwargs,
     ))
     assert request_join(
-        runtime, method, {"link": "test-invite"}, announce=join_progress(json_output=False)
+        runtime, "org.join", {"link": "test-invite"}, announce=join_progress(json_output=False)
     ) == {"joined": True}
-    assert frames[0]["method"] == method
+    assert frames[0]["method"] == "org.join"
     assert waits == [MEMBERSHIP_BUDGETS["join-cli"].seconds]
 
 

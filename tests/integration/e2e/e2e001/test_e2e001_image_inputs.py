@@ -182,7 +182,7 @@ def test_runtime_build_inputs_change_the_image_identity(image_inputs, repo, chan
         (repo / "sidecar/mobe-tailcat/main.go").write_text("package main\nfunc main() {}\n")
     elif changed == "go-toolchain":
         dockerfile = repo / "contract/e2e/docker/Dockerfile"
-        dockerfile.write_text(dockerfile.read_text().replace("golang:1.27.1", "golang:1.27.2"))
+        dockerfile.write_text(dockerfile.read_text().replace("golang:1.27.4", "golang:1.27.5"))
     else:
         helper = repo / "contract/e2e/docker/machine_identity.py"
         helper.write_text(helper.read_text() + "\nCHANGED = True\n")

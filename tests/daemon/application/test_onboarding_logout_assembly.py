@@ -35,7 +35,7 @@ KEY = "logout-key-0000001"
 
 _LOGIN_FIELDS = {
     "identityIssuer": ISSUER,
-    "identityMode": "casdoor",
+    "identityMode": "oidc",
     "owner": "alice",
     "userId": "subject-1",
     "username": "alice",
@@ -87,7 +87,7 @@ def test_the_assembled_serving_port_completes_logout_and_requests_stop(
     assert result["state"] == "completed"
     assert result["loggedOut"] is True
     assert result["nextAction"] == "login"
-    assert result["issuerRevocation"] == "not-attempted"
+    assert result["issuerRevocation"] == "skipped"
     assert result["removed"] == [
         "secrets/login.json",
         "settings.identityIssuer",
@@ -107,6 +107,23 @@ def test_the_assembled_serving_port_completes_logout_and_requests_stop(
         record.state for record in state.snapshot.records if record.kind == "logout"
     ] == ["completed"]
     assert app.stop_requests == ["auth-logout"]
+
+
+def test_the_assembly_injects_the_issuer_dependencies(tmp_path: Path) -> None:
+    from mobe.core.app.application.onboarding.service import default_profile_resolver
+    from mobe.identity import HttpTransport, IdentityCredentialService
+
+    home = tmp_path / "home"
+    _seed_login(home)
+    app = _AssemblyApp(home)
+
+    app._assemble_onboarding()
+
+    port = app._onboarding_port
+    assert isinstance(port, ServingOnboardingGateway)
+    assert isinstance(port._transport, HttpTransport)
+    assert port._identity_factory is IdentityCredentialService
+    assert port._profile_resolver is default_profile_resolver
 
 
 def test_the_assembled_logout_replays_one_receipt_per_view(tmp_path: Path) -> None:
@@ -146,14 +163,14 @@ def test_an_ownerless_home_assembles_no_port_and_stays_not_ready(
 def test_known_problem_kp120_env_owner_without_login_is_not_ready(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Registered known problem KP-120, pinned as it is today, not as desired.
+    """Registered known problem KP-120a, pinned as it is today, not as desired.
 
     With ``MOBE_OWNER`` set the daemon serves an owner from the environment,
     but a home with no login has no owner in its identity snapshot, so the
     serving assembly installs no account port and a repeated
     ``mobe logout`` (one ``auth.logout``) is refused with DAEMON_NOT_READY
     instead of an idempotent not-logged-in.  Change this test together with
-    the KP-120 entry when the owner decides the behaviour.
+    the KP-120a entry when the owner decides the behaviour.
     """
 
     monkeypatch.setenv("MOBE_OWNER", "alice")
@@ -212,7 +229,7 @@ def test_preinstalled_promoted_gateway_gets_reply_service_without_reopening_jour
     _seed_login(home)
     app = _AssemblyApp(home)
     operations = OperationService.open(tmp_path / "bootstrap-onboarding")
-    gateway = ServingOnboardingGateway(operations=operations, home=home)
+    gateway = ServingOnboardingGateway(operations=operations, home=home, state_dir=tmp_path)
     app.install_onboarding(gateway)
     app._onboarding_serving = True
 

@@ -135,6 +135,54 @@ def verify_restart_identity(
     return new_epoch
 
 
+ISOLATION_SUPERVISION_REASON = "service-account-home-mismatch"
+
+
+def restart_blocked_by_isolation(
+    upgrade: dict[str, Any], *, old_pid: int, old_epoch: str, old_version: str,
+) -> dict[str, Any] | None:
+    """None when the old CLI restarted; its facts only for the isolated-HOME refusal.
+
+    The supervisor contract refuses any real supervisor command when HOME is
+    not the account home, so an isolated run cannot see the automatic restart.
+    Exactly that refusal, after a completed upgrade that left the old daemon
+    untouched, is returned; every other failure raises.
+    """
+    if upgrade.get("ok") is True:
+        return None
+    data = upgrade.get("data")
+    restart = data.get("restart") if isinstance(data, dict) else None
+    if (
+        upgrade.get("code") != "UPGRADE_RESTART_FAILED"
+        or not isinstance(restart, dict)
+        or data.get("upgradeCompleted") is not True
+        or data.get("upgraded") is not True
+        or restart.get("supervisionReason") != ISOLATION_SUPERVISION_REASON
+        or restart.get("attempted") is not True
+        or restart.get("restarted") is not False
+        or "after" in restart
+        or restart.get("before") != {"pid": old_pid, "epoch": old_epoch, "version": old_version}
+    ):
+        raise AssertionError(f"mobe upgrade did not report success: {upgrade}")
+    return data
+
+
+def verify_runner_restart(
+    live: dict[str, Any], *, old_pid: int, old_epoch: str, new_version: str,
+) -> tuple[int, str]:
+    """The daemon the runner started after an isolation block is a fresh serving one."""
+    pid, epoch = live.get("pid"), live.get("epoch")
+    if (
+        live.get("running") is not True
+        or live.get("phase") not in {"serving", "reconciled"}
+        or not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0 or pid == old_pid
+        or live.get("version") != new_version
+        or not isinstance(epoch, str) or not epoch or epoch == old_epoch
+    ):
+        raise AssertionError(f"runner restart did not yield a fresh serving daemon: {live}")
+    return pid, epoch
+
+
 def daemon_ps(_entry: dict[str, Any], /, state_dir, *, timeout: float = 30.0):
     """Wait on light readiness before a strict full-state read after restart."""
     deadline = _entry['time'].monotonic() + timeout

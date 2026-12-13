@@ -91,7 +91,6 @@ class ReceiveResult:
             "files": self.files,
             "bytes": self.bytes,
             "dry_run": self.dry_run,
-            "credential_envelope": self.manifest.credential_envelope or None,
             "target_must_provide": [
                 dict(item) for item in self.manifest.target_must_provide()
             ],

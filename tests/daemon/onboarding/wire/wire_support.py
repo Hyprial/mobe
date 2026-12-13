@@ -45,7 +45,7 @@ class ControlledIdentity:
     def poll_public(self, operation_id):
         (self.home / "settings.json").write_text(
             json.dumps(
-                {"owner": OWNER, "identityMode": "casdoor", "identityIssuer": ISSUER}
+                {"owner": OWNER, "identityMode": "oidc", "identityIssuer": ISSUER}
             )
         )
         return IdentityPublicState(
@@ -121,3 +121,25 @@ def assert_home_released(home: "OwnerlessHome") -> None:
     finally:
         fence.close()
     assert not (home.state / "bootstrap.json").exists()
+
+
+def commit_test_account(home, *, owner, issuer, user_id, username=None, pin=None):
+    """Commit a controlled login's public binding and advance its private test generation."""
+    from mobe.identity import (
+        OIDC_IDENTITY_MODE, IdentityCredential, identity_credential_path, read_login_generation,
+        write_identity_credential,
+    )
+
+    record = {
+        "owner": owner, "identityMode": OIDC_IDENTITY_MODE, "identityIssuer": issuer, "userId": user_id,
+        "homeAccount": pin if pin is not None else {"issuer": issuer, "owner": owner, "userId": user_id},
+    }
+    if username is not None:
+        record["username"] = username
+    home.mkdir(exist_ok=True)
+    (home / "settings.json").write_text(json.dumps(record))
+    generation = (read_login_generation(home) or 0) + 1
+    write_identity_credential(
+        IdentityCredential(1, issuer, "controlled-test-value", "2026-01-01T00:00:00Z", generation),
+        identity_credential_path(mobe_home=home),
+    )

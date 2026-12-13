@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+import json
+from dataclasses import asdict, dataclass, replace
 from typing import Protocol, runtime_checkable
 
 from mobe.kernel import AdmissionResult, canonical_user_uri, parse_user_uri
@@ -40,6 +42,20 @@ class UserDeliveryRequest:
     conversation_id: str
     attempt_id: str | None = None
 
+    @property
+    def operation_key(self) -> str:
+        return _digest([self.owner, self.sender, self.idempotency_key])
+
+    @property
+    def fingerprint(self) -> str:
+        """The immutable request content stored by the handoff journal across transport retries."""
+        return _digest(asdict(replace(self, attempt_id=None)))
+
+
+def _digest(value: object) -> str:
+    wire = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(wire.encode()).hexdigest()
+
 
 @dataclass(frozen=True, slots=True)
 class UserDeliveryResult:
@@ -50,6 +66,29 @@ class UserDeliveryResult:
     code: str | None = None
     message: str | None = None
     definitely_not_sent: bool = False
+
+
+class HandoffError(ValueError):
+    """A selection, operation or local journal cannot be used as requested."""
+
+
+class FencedBeforeAdmission(HandoffError):
+    """The original receiver fenced this selection before admitting the operation."""
+
+
+class ReceivingJournal(Protocol):
+    def vote(self, proposal: str, *, evidence: str | None = None, resume: bool = False) -> None: ...
+    def permits_local_copy(self, policy: dict, key_id: str) -> bool: ...
+    def holds_local_copy(self, policy: dict, key_id: str, *, pairing_fingerprint: str | None = None,
+                         accepting: bool = True) -> bool: ...
+    def receiving_lineage(self, policy: dict, key_id: str, fingerprint: str) -> list: ...
+    def admit(self, policy: dict, operation: str, fingerprint: str, *, local_key_id: str | None = None) -> bool: ...
+    def receipt(self, operation: str, fingerprint: str, *, original: dict | None = None) -> dict | None: ...
+    def settle(self, operation: str, fingerprint: str, reply: dict) -> None: ...
+    def release(self, policy: dict, successor: dict, *, pairing_fingerprint: str | None = None,
+                successor_key_id: str | None = None) -> list[list[str]]: ...
+    def install(self, policy: dict, rows: list[list[str]], *, local_key_id: str | None = None,
+                pairing_fingerprint: str | None = None, lineage=()) -> None: ...
 
 
 @runtime_checkable
@@ -71,7 +110,7 @@ class UserDeliveryReceipts(Protocol):
 
 class UserDeliveryIngress(Protocol):
     def admit(self, request: UserDeliveryRequest) -> AdmissionResult: ...
-    def receipt(self, attempt: str) -> UserDeliveryResult | None: ...
+    def receipt(self, attempt: str, *, sender: str) -> UserDeliveryResult | None: ...
     def close(self) -> bool: ...
 
 
@@ -81,6 +120,6 @@ def optional_receipt_text(value: object) -> str | None:
     return value
 
 __all__ = [
-    "Registration", "UserDeliveryIngress", "UserDeliveryPort", "UserDeliveryReceipts", "UserDeliveryRequest",
+    "HandoffError", "ReceivingJournal", "Registration", "UserDeliveryIngress", "UserDeliveryPort", "UserDeliveryReceipts", "UserDeliveryRequest",
     "UserDeliveryResult", "UserDeliveryTarget", "is_user_target", "optional_receipt_text",
 ]

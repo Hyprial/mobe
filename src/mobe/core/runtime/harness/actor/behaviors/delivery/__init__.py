@@ -382,9 +382,12 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                 )
                 record.explicit_correlation_id = None
             if record.process is not None:
-                self._stop_retry_processes.setdefault(
-                    harness_id, (record.process, record.identity)
-                )
+                if record.spec.headless:
+                    self._stop_retry_processes.setdefault(
+                        harness_id, (record.process, record.identity)
+                    )
+                else:
+                    self._release_unclaimed_for(harness_id)
                 record.process = None
                 record.identity = None
             if record.liveness_binding is not None:
@@ -584,6 +587,9 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             # change may require another observation for the same caller;
             # only the reply/retry uses that caller's public correlation.
             event = replace(event, correlation_id=pending.reply_correlation_id)
+        if pending.operation == "confirm_observation" and event.error is None:
+            self._settle_member_observation(event, pending)
+            return
         if event.generation != pending.expected_generation:
             if pending.operation == "dispatch" and pending.delivery_id is not None:
                 self._release_unclaimed_delivery(pending.delivery_id)
@@ -806,7 +812,10 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                     drain_complete=(
                         not outcome.errors
                         and not remaining
-                        and (self._io is None or self._io.in_flight <= 1)
+                        and (
+                            self._io is None
+                            or not self._io.has_other_unprocessed(event.processed_receipt)
+                        )
                     ),
                 )
             )

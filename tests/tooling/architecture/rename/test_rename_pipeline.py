@@ -80,7 +80,7 @@ CODE_FILES: tuple[tuple[str, bool], ...] = (
     ("src/mobe/__init__.py", True),
     ("src/mobe/config.json", True),
     ("gui/package.json", True),
-    ("edge/model-gateway/wrangler.toml", True),
+    ("edge/mobe-dl/wrangler.toml", True),
     ("src/mobe/x.ts", True),
     ("src/mobe/x.tsx", True),
     ("sidecar/mobe-tailcat/x.go", True),

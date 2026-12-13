@@ -42,6 +42,8 @@ def snapshot(binding):
 
 
 def connection_provider(configuration):
+    if isinstance(configuration, LogicalConfiguration):
+        return None
     from mobe.core.edge.adapters.harness.pi.bindings import connection_provider_id
 
     return connection_provider_id(
@@ -97,7 +99,17 @@ def select(app, spec, *, allow_unpinned=False):
         refuse(codes.MODEL_CONFIGURATION_CONFLICT, "bind", "revision-mismatch")
     config = binding.configuration
     if isinstance(config, LogicalConfiguration):
-        refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
+        if config.harness == "agy":
+            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
+        if config.mode != ("headless" if spec.headless else "interactive"):
+            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "mode")
+        if config.harness != spec.harness or spec.model_provider is not None:
+            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
+        if spec.model is not None and spec.model != config.model:
+            refuse(codes.MODEL_RESUME_MISMATCH if spec.model_binding else codes.MODEL_COMBINATION_UNSUPPORTED,
+                   "admission", "model-mismatch")
+        validate_cell(app, agent, member, binding)
+        return binding
     if not spec.headless and config.auth_kind == "connection":
         raise ModelLaunchAdmissionError(codes.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
                                         "Interactive launches require native authentication.")
@@ -116,6 +128,17 @@ def select(app, spec, *, allow_unpinned=False):
         refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
     validate_cell(app, agent, member, binding)
     return binding
+
+
+def saved_session_model(rows, spec):
+    if spec.session_ref is None:
+        return None
+    matches = [row for row in rows if row.name == spec.name and row.harness == spec.harness
+               and (row.member or row.name) == (spec.member or spec.name) and row.session_ref == spec.session_ref]
+    if (len(matches) != 1 or matches[0].model_binding is None or spec.model_binding is None
+            or matches[0].model_binding['bindingRef'] != spec.model_binding['bindingRef'] or not matches[0].model):
+        refuse(codes.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
+    return matches[0].model
 
 
 def pin(app, spec):

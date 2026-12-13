@@ -1,0 +1,77 @@
+# Decisions (owner 2026-12-07; rules in docs/guides/release-rules.md, section 2):
+# - This workflow implements tracks.internal = validated-dev-push of
+#   .github/git-flow.json, which until now was a declaration without a job.
+#   After the gate for a push to dev completes successfully it fast-forwards
+#   refs/tags/internal to that run's head SHA. It writes no other ref and
+#   publishes nothing: the R2 wheel and the GitHub internal Release are not
+#   refreshed here.
+# - It is not a job of gate.yml. gate.yml also serves pull requests, and a pull
+#   request run must never hold the release App's private key. The job also
+#   needs only completed, successful runs, whereas gate.yml's dev push group
+#   cancels a run in progress when a newer commit arrives; a cancelled run has
+#   no verdict to act on.
+# - The trigger is workflow_run on gate, completed. Such a workflow runs with
+#   the definition on the default branch (dev), so a pull request cannot
+#   change what this job does. The job condition requires all four of: the
+#   gate run succeeded, its event was a push, its branch was dev, and its
+#   repository is this one. A cancelled, failed or skipped gate run, and a
+#   gate run of a pull request, never reach the mover.
+# - The App token is minted in one step from RELEASE_APP_CLIENT_ID and
+#   RELEASE_APP_PRIVATE_KEY, the same release App release-tag.yml uses, which
+#   is the integration allowed past the track-tags ruleset. The workflow's own
+#   token stays contents: read; the checkout keeps no credential.
+# - The candidate SHA reaches the script through HEAD_SHA in env, never by
+#   interpolating an expression into the script.
+# - One mover runs at a time (group internal-track, cancel-in-progress: false,
+#   queue: max, as the release workflows do). The mover only fast-forwards,
+#   so a queued run for an older commit cannot move the track back.
+# - The three actions are pinned to the same commit SHAs as release-tag.yml.
+# - Not measured before merge, UNKNOWN until the first real run: the
+#   workflow_run trigger on this repository, and the App's push being allowed
+#   past the ruleset for refs/tags/internal.
+name: internal-track
+
+on:
+  workflow_run:
+    workflows: [gate]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: internal-track
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  move:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'dev' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Fast-forward the internal track to the validated dev commit
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git --hostname github.com
+          uv run --no-project --python 3.12 python scripts/ci/internal_track.py "$HEAD_SHA"

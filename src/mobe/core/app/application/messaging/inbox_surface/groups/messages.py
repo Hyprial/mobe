@@ -13,8 +13,8 @@ brief GC3):
   subset.  The fields that only mean something for a 1:1 delivery
   (``_DIRECT_ONLY``: attachments, dispatch role and gates, relay, topic and
   an adapter's metadata) are refused with a group id rather than dropped.  ``mentions`` is accepted only with a group id.
-- The author is ``member_id_for`` of the caller's stored sender, the rule a
-  direct send stores: ``onBehalfOf`` does not move it, so the owner acting
+- The author is the group member id of the authenticated sender.
+  The bound local UID maps to the owner member and ``onBehalfOf`` does not move it, so the owner acting
   for an agent writes as ``user:<owner>``.  The author must be a current
   member (``CONVERSATION_NOT_MEMBER``); a ``g.`` id whose document holds no
   ``created`` entry is ``CONVERSATION_NOT_FOUND``.
@@ -72,12 +72,12 @@ from mobe.core.domain.messaging.conversations.groups import (
     GroupLog,
     GroupState,
     ReplyTo,
-    member_id_for,
 )
-from mobe.core.domain.messaging.conversations.record.segments import ENTRY_MAX_BYTES
+from mobe.core.domain.messaging.interface import ENTRY_MAX_BYTES
 from mobe.kernel import DaemonRequestError, ipc_errors, reply_message_id
 
 from .delivery import ROW_GROUP_MESSAGE, deliver_written
+from .members import member_id_of
 from .requests import _existing, _not_member, _stamp, _write, _writer, group_log
 
 EXCERPT_CHARS = 120
@@ -87,13 +87,6 @@ _DIRECT_ONLY = ("resourcePaths", "role", "relay", "topic", "providerMetadata",
 
 def _invalid(message: str) -> DaemonRequestError:
     return DaemonRequestError(ipc_errors.INVALID_ARGUMENT, message)
-
-
-def _author(sender: str) -> str | None:
-    try:
-        return member_id_for(sender)[0]
-    except ValueError:
-        return None
 
 
 def _mentions(value: object, state: GroupState) -> tuple[str, ...]:
@@ -134,10 +127,13 @@ def append_message(app: Any, log: GroupLog, entry: GroupEntry) -> GroupEntry:
 
 def _message(app: Any, entries: tuple[GroupEntry, ...], *, group_id: str, entry_id: str,
              author: str, sender: str, text: str, summary: str,
-             reply_to: GroupEntry | None, mentions: tuple[str, ...]) -> GroupEntry:
+             reply_to: GroupEntry | None, mentions: tuple[str, ...],
+             kind: str = "message", tags: tuple[str, ...] = ()) -> GroupEntry:
     body = text.encode("utf-8")
     return GroupEntry(
         entry_id=entry_id,
+        kind=kind,
+        tags=tags,
         conversation_id=group_id,
         message_class=CLASS_INTERACTION,
         sender=author,
@@ -173,8 +169,13 @@ def _send_answer(sender: str, operation_id: str, group_id: str, message_id: str,
     }
 
 
+def require_group_sender(group_id: str, author: str | None, member) -> None:
+    if author is None or member(author) is None:
+        raise _not_member(group_id)
+
+
 def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
-                  summary: str) -> dict[str, Any]:
+                  summary: str, block: dict[str, Any], recorded_message_id: str | None = None) -> dict[str, Any]:
     """``message.send`` to a group: one entry in its document."""
 
     group_id = str(params["conversationId"])
@@ -188,18 +189,17 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
     text = params.get("message")
     if not isinstance(text, str) or not text:
         raise _invalid("message is required")
-    author = _author(sender)
+    author = member_id_of(app, sender)
     log = group_log(app)
     entries, state = _existing(log, group_id)
     operation_id = str(params.get("idempotencyKey") or uuid4())
-    entry_id = str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{group_id}:0"))
+    entry_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{group_id}:0"))
     stored = next((entry for entry in entries if entry.entry_id == entry_id), None)
     if stored is not None:
         if stored.sender != author:
             raise _invalid("idempotencyKey already names another sender's message")
         return _send_answer(sender, operation_id, group_id, entry_id, duplicate=True)
-    if author is None or state.member(author) is None:
-        raise _not_member(group_id)
+    require_group_sender(group_id, author, state.member)
     mentions = _mentions(params.get("mentions"), state)
     reply_to = None
     if params.get("replyTo") is not None:
@@ -208,7 +208,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
             raise _invalid("replyTo must name a message of this group")
     entry = _message(app, entries, group_id=group_id, entry_id=entry_id, author=author,
                      sender=sender, text=text, summary=summary, reply_to=reply_to,
-                     mentions=mentions)
+                     mentions=mentions, kind=block.get("kind", "message"), tags=tuple(block.get("tags", ())))
     append_message(app, log, entry)
     return _send_answer(sender, operation_id, group_id, entry_id, duplicate=False)
 
@@ -270,14 +270,13 @@ def reply_in_group(
     log = group_log(app)
     entries, state = _existing(log, group_id)
     entry_id = reply_message_id(row.message_id)
-    author = _author(sender)
+    author = member_id_of(app, sender)
     stored = next((entry for entry in entries if entry.entry_id == entry_id), None)
     if stored is not None and stored.sender == author:
         return stored
     if not pending:
         raise _unanswerable("pending message was not found")
-    if author is None or state.member(author) is None:
-        raise _not_member(group_id)
+    require_group_sender(group_id, author, state.member)
     group_message = _row_group_message(row)
     replied = None if group_message is None else _replied(entries, group_message)
     if replied is None:

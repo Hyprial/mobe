@@ -10,12 +10,13 @@ digests do not depend on the phase; a method the phase cannot call is
 from __future__ import annotations
 
 from mobe.daemon import daemon_catalog
-from mobe.core.app.application.onboarding import gui_host
+from mobe.kernel.impl.ipc import gui_host
 from mobe.core.app.application.onboarding.bootstrap.dispatcher import ACCOUNT_REQUIRED
+from mobe.core.edge.api.request_catalog.daemon.declared import DECLARED_ONLY_REASON, declared_only_names
 from mobe.kernel import DaemonRequestError
-from mobe.core.edge.api.request_http import catalog as request_catalog
-from mobe.core.edge.api.request_http.catalog import build_view
-from mobe.core.edge.api.request_http.server import RequestHttpServer
+from mobe.gui.request.request_http import catalog as request_catalog
+from mobe.gui.request.request_http.catalog import build_view
+from mobe.gui.request.request_http.server import RequestHttpServer
 
 from .support import OWNER, gui_config, get, install_daemon, new_host, post, write_home
 
@@ -25,6 +26,9 @@ BOOTSTRAP_CALLABLE = {
     "auth.operation.cancel",
     "auth.operation.get",
     "auth.relogin",
+    "daemon.proxy.get",
+    "daemon.proxy.set",
+    "daemon.proxy.test",
     "onboarding.device.ensure",
     "onboarding.initialize",
     "onboarding.status",
@@ -56,12 +60,19 @@ def test_the_route_set_and_both_digests_do_not_depend_on_the_phase(tmp_path, mon
     assert len(bootstrap.routes) > len(BOOTSTRAP_CALLABLE)
     assert bootstrap.http_contract_digest == serving.http_contract_digest
     assert bootstrap.declaration_digest == serving.declaration_digest
+    declared = {name: DECLARED_ONLY_REASON for name in declared_only_names()}
+    for view in (bootstrap, serving):
+        assert declared.keys().isdisjoint(view.routes)
+        assert {name: view.skipped.get(name) for name in declared} == declared
 
     for name, route in bootstrap.routes.items():
         if name in BOOTSTRAP_CALLABLE:
             assert (route.state, route.callable, route.reason) == ("available", True, None), name
         else:
             assert (route.state, route.callable, route.reason) == ("not-ready", False, "ACCOUNT_REQUIRED"), name
+    for name in ("daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"):
+        route = serving.routes[name]
+        assert (route.state, route.callable, route.reason) == ("available", True, None), name
     for name in ("onboarding.device.ensure", "onboarding.initialize"):
         route = serving.routes[name]
         assert (route.state, route.callable, route.reason) == ("not-ready", False, "BOOTSTRAP_ONLY"), name
@@ -131,8 +142,10 @@ def test_a_business_method_without_an_account_is_not_ready_and_never_dispatched(
         assert by_name["agent.list"]["state"] == "not-ready"
         assert by_name["agent.list"]["callable"] is False
         assert by_name["agent.list"]["reason"] == "ACCOUNT_REQUIRED"
-        status, unknown = post(server, "no.such.method")
-        assert status == 404 and unknown["code"] == "METHOD_NOT_FOUND"
+        for name in ("no.such.method", "agent.ensure-home", "agent.runtime-context"):
+            assert name not in by_name
+            status, unknown = post(server, name)
+            assert status == 404 and unknown["code"] == "METHOD_NOT_FOUND"
     finally:
         server.shutdown()
         host.close()

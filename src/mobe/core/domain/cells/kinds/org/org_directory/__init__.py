@@ -14,7 +14,6 @@ from mobe.core.domain.cells.kinds.org.org_directory.invite import (
     decode_invite,
     encode_invite,
     invite_deep_link,
-    invite_https_url,
 )
 from mobe.core.domain.cells.kinds.org.org_directory.invite import (
     JoinIdentityError,
@@ -22,10 +21,12 @@ from mobe.core.domain.cells.kinds.org.org_directory.invite import (
     validate_oidc_join,
 )
 from mobe.core.domain.cells.kinds.org.org_directory.models import (
+    DECLARABLE_SECTION_ROOTS,
     DIRECTORY_DIR,
     INVITES_DIR,
     LEAVES_DIR,
     PEOPLE_DIR,
+    SERVICE_GRANTS_ROOT,
     ORG_META_DOC,
     ORG_SPACE_PREFIX,
     DirectoryDevice,
@@ -81,6 +82,8 @@ __all__ = [
     "INVITES_DIR",
     "LEAVES_DIR",
     "PEOPLE_DIR",
+    "SERVICE_GRANTS_ROOT",
+    "DECLARABLE_SECTION_ROOTS",
     "ORG_META_DOC",
     "BootstrapStep",
     "DirectoryDevice",
@@ -101,7 +104,6 @@ __all__ = [
     "default_role_grants_document",
     "encode_invite",
     "invite_deep_link",
-    "invite_https_url",
     "validate_oidc_join",
     "is_org_acl_space",
     "is_org_directory_space",

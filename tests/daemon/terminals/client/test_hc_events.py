@@ -103,6 +103,7 @@ def test_missed_replaces_snapshot_and_updates_watermark(tmp_path: Path) -> None:
             assert event.seq == 42
             assert event.snapshot is not None
             assert event.snapshot.seq == 42
+            server.emit_missed([], seq=35)
             server.emit_event("finished", terminal.address, {"reason": "exited"}, seq=43)
             assert subscription.next_event().seq == 43
         finally:

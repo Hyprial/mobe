@@ -6,13 +6,35 @@ forward 基线见同文档 [§3.3](../../docs/design/tailnet-cutover-architectur
 service-connect-v1 扩展以 [service-connect baseline-C contract](../service-connect/README.md)
 及其 `fixtures.json` 为准。
 
+## 一次性组织邀请
+
+`invite-create` 接受 `operationId`、`tailnetId`、目标目录 `spaceId` 和 `expiresAtMs`。返回的 v3 邀请最多有效一小时。子组织使用根组织的 `tailnetId` 和自己的 `spaceId`。签发时只在 authority 的 membership store 中登记邀请。
+
+v7 的本机 authority 可用 `invite-withdraw` 撤回尚未过期、无人认领的 v3 邀请。签发方传 `operationId`、`tailnetId`、`inviteId` 和 `generation`，其中 `generation` 是原 `invite-create` 的 `operationId`。成功的 `membership-result` 返回原网络、空间、邀请和代次，`state=withdrawn`、`withdrawn=true`、`consumed=false`，五个消费身份字段为空。撤回与认领在同一把锁下串行。撤回写入 v7 已有的 `revoked` 状态，按原邀请和签发代次重试可重复得到成功结果，不新增操作回执。此后兑换该邀请返回 `INVITE_INVALID`，不进入准入回调。
+
+非 authority 返回 `AUTHORITY_REQUIRED`。找不到邀请返回 `INVITE_INVALID`，签发回执不匹配返回 `INVITE_GENERATION_MISMATCH`，过期返回 `INVITE_EXPIRED`。已认领或已兑换返回 `INVITE_CONSUMED`，原认领方仍可重试。撤回不删除现有成员，不开放对端控制命令。
+
+兑换时，边车用认证连接上的派生公钥识别 `peer`，从签发记录读取 `spaceId`，再通过 stdio 发出 `org-member-admit`。事件携带 `requestId`、`tailnetId`、`spaceId`、`inviteId`、`owner`、`deviceId` 和 `peer`。daemon 校验目标组织后为目录写入 `rw`、为 ACL 写入 `ro`，用相同 `requestId` 回复 `org-member-admitted`。`code` 为空表示成功。等待回调期间，daemon 直接读取本地组织状态。
+
+成功后，同一设备的 authority 兑换重试可读取原收据，另一 `peer` 会收到 `INVITE_CONSUMED`。回调超时或写入结果未知时，边车保留该 `peer` 的绑定以便重启后继续。旧版邀请保留在存储中，升级操作见 [v3 迁移指南](../../docs/guides/migration-org-invite-v3.md)。
+
 ## HTTP proxy underlay (0.5.5.4)
 
-The daemon passes an immutable launch snapshot of `HTTP_PROXY`, `HTTPS_PROXY`,
-`http_proxy`, `https_proxy`, `NO_PROXY`, and `no_proxy`. Uppercase wins over
-lowercase; HTTPS falls back to HTTP proxy when neither HTTPS variable is set.
-`ALL_PROXY`/`all_proxy` and ambient `TS_*` remain excluded. Restart with a new
-launch snapshot to change proxy settings. No URL or credential is logged.
+At launch the daemon resolves `MOBE_PROXY` for the selected home. The sidecar
+receives an immutable snapshot of `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`
+in both cases. Direct mode omits the scheme variables. Tailcat checks that
+the route and scheme values agree. An unavailable policy or inconsistent
+snapshot fails the launch within the existing restart budget.
+
+On managed launches a bare exclusion matches just that host and a leading
+dot matches subdomains. Loopback and localhost names stay direct. Saving a
+setting leaves the running sidecar and its streams alone. The next launch
+reads the updated setting.
+
+Offline maintenance uses its own proxy environment without the daemon
+marker. Standalone launches retain uppercase precedence and HTTPS falls back
+to HTTP when unset. The daemon still excludes `ALL_PROXY`, `all_proxy` and
+ambient `TS_*` from the child. Proxy addresses and credentials stay out of logs.
 
 DERP map HTTPS and DERP TCP use this policy. DERP CONNECT targets use the map's
 hostname, never its IPv4/IPv6 hint; the port defaults to 443. NO_PROXY applies
@@ -106,7 +128,9 @@ invite credential, proxy URL or remote prose is included in the diagnostic.
 
 - `golden/commands.jsonl`：合法命令（daemon → 边车，每行一个 JSON 对象，`{"v":7,"op":…}`）。
 - `golden/events.jsonl`：合法事件（边车 → daemon，`{"v":7,"event":…}`）。
-- `golden/invalid-commands.jsonl`：必须被解析器拒绝（`BAD_REQUEST`）的命令行。
+- `golden/invalid-commands.jsonl` 收录必须被解析器拒绝（`BAD_REQUEST`）的命令行。
+  在仓库根目录运行 `uv run python -I scripts/verify/generate_tailcat_invalid_commands.py` 核对内容，
+  修改生成器后加 `--write` 重新生成。
 
 ## PROXY v2 target admission (2026-10-30)
 
@@ -274,14 +298,27 @@ v4 引入固定槽位池（design-stable-zenoh-session-slots-2026-10-08 §4）�
   内核分配的端口并组装 connect set。
 - `allow` 不变：入站准入与出站槽位是两件事。
 
+## OrgFS admission description（协议 v7）
+
+`org-admission-fetch` 通过固定 Tailcat authority 读取已提交的整空间准入描述。请求、应答、私有 provider 回调以及成员副本的安装条件见 [固定 authority 取描述](../tailcat-admission/README.md#固定-authority-取整空间准入描述)。
+
 ## expose key-set admission（协议 v7）
 
 v7 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"keys"`；缺省直接拒绝并返回 `BAD_REQUEST`，不再默认 `"allow"`），并在 `admission: "keys"` 时新增 `keys` 数组：
 
-- `keys` 编码与上限：仅在 `admission: "keys"` 时出现且不得为 `null`；每项必须是规范写法（小写 `nodekey:` 前缀 + 64 位小写十六进制非零公钥，与成员表公钥写法一致），拒绝大写十六进制、无前缀写法、零值公钥与重复项；数组上限为 **4096** 项，超限时返回带 `requestId` 的 `BAD_REQUEST` 且边车不退出。
+- `keys` 编码与上限：仅在 `admission: "keys"` 时出现且不得为 `null`；每项必须是规范写法（小写 `nodekey:` 前缀 + 64 位小写十六进制非零公钥，与成员表公钥写法一致），拒绝大写十六进制、无前缀写法、零值公钥与重复项；数组上限为 **4096** 项，超限时返回带 `requestId` 的 `BAD_REQUEST` 且边车不退出。4097 项超限用例不在 `golden/invalid-commands.jsonl` 存字面大行，而由 `sidecar/mobe-tailcat/internal/contracttest/golden_test.go` 确定性重建并校验 4096/4097 边界。
 - 准入语义：对端必须先通过 tailnet 成员准入，且其连接本机 server 时出示的每 server 派生客户端公钥（本边车成员名册中该成员的 `clientPublicByServer[本机 serverPublic]`，daemon 经 `membership-status` 读取；不取自目录设备行）必须命中该端口的 `keys` 集合；未命中的连接在 accept 或入池复查阶段直接关闭并计入 `deniedCount`，不触达本地后端。
 - 空集合（`"keys": []`）拒绝所有对端（包括在册成员），不回退到 `allow`。
 - 对同一端口、同一 `target` 与 `proxyProtocol` 再次发送 `expose` 时，在原监听上就地替换准入规则（支持 `keys` 集合增删以及 `keys` ↔ `allow` 切换），并关闭已建连接中不再被新规则放行的连接；仍被放行的连接不受影响。
 - `exposed` 事件回显 `admission`（`"allow"` 或 `"keys"`），仅在 `keys` 模式下附带整型 `keyCount`（`0..4096`），永不回显完整 `keys` 数组（含 `keys`、或 `keys` 模式缺 `keyCount`、或 `allow` 模式带 `keyCount` 的事件均在 `invalid-events.jsonl` 中被拒绝）。
 - daemon 对用户暴露端口只下发 `admission: "keys"`：集合由服务授权推导（含 `@members` 授权，展开为该 org 成员设备的公钥），没有授权时为空集合；`"allow"` 仍是协议的合法值，但 daemon 不再对用户暴露使用它。推导规则与日志事件见 [service-grants 契约](../service-grants/README.md)。
 - 协议为封闭格式，v6 及更早版本一律返回 `SIDECAR_PROTOCOL_MISMATCH`；升级步骤见 [migration-sidecar-protocol-v7.md](../../docs/guides/migration-sidecar-protocol-v7.md)。
+
+## mobile-expose-v1
+
+`hello.capabilities` 增加 `mobile-expose-v1`，用于将移动端专属端口（默认 `7449`，避开 `7447` `peerPort` 与 `7448` `controlPort`）转发到本机 `0700` 私有目录内的 daemon 移动接入 Unix socket（`<MOBE_HOME>/state/mobile-ingress/mobile.sock`）：
+
+- `mobile-expose` 命令严格接受键 `v`、`op`、`requestId`、`port`（`1024..=65535`）、`target`（必须为清洁绝对 `unix:` 路径且其直接父目录经 `privatefs.ProxyTarget` 校验为本用户 `0700` 非符号链接目录；严禁 `tcp:` target）。
+- `mobile-unexpose` 命令严格接受键 `v`、`op`、`requestId`、`port`（`1024..=65535`）。
+- 响应事件为 `mobile-exposed`（携带 `v`、`event`、`requestId`、`port`、`target`、`proxyProtocol: "v2"`）与 `mobile-unexposed`（携带 `v`、`event`、`requestId`、`port`）。
+- 准入语义：允许在启用 `membership` 时独立运行；拒绝与 `peerPort`、`controlPort` 或普通 `expose` 端口冲突（返回 `PORT_IN_USE`）。对每条已完成 Tailcat PSK WireGuard 握手的入站连接，通过 `inboundPeerKey` 实测对端公钥（失败即 fail-closed 关闭连接），强制写入带 TLV `0xE0` 对端 `nodekey:` 的 PROXY v2 头再转发给本机 Unix socket，由 daemon 移动准入层执行配对与 Bearer 鉴权。`mobile-unexpose` 与 `down` 立即关闭监听及所有已建立连接对。

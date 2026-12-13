@@ -36,6 +36,8 @@ class ReconcileWaiter:
         self.code: str | None = None
         #: Diagnostic text for the message (``Type: detail``); never a code.
         self.detail: str | None = None
+        self.result: Any = None
+        self.exception: BaseException | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +46,7 @@ class ReconcileRequest:
     fields: Mapping[str, Any]
     requested_at_ms: int
     waiter: ReconcileWaiter | None = None
+    action: Callable[[], Any] | None = None
 
     @property
     def event(self) -> str:
@@ -89,18 +92,28 @@ class ForwardingReconcileRequests:
         return self._last_observation_ms
 
     def record(
-        self, reason: str, *, waiter: ReconcileWaiter | None = None, **fields: Any
+        self,
+        reason: str,
+        *,
+        waiter: ReconcileWaiter | None = None,
+        action: Callable[[], Any] | None = None,
+        **fields: Any,
     ) -> int:
         """Record one request; returns the observation time to submit the tick with."""
 
         dropped: ReconcileRequest | None = None
         with self._lock:
             request = ReconcileRequest(
-                reason, dict(fields), self._next_observation_locked(), waiter
+                reason, dict(fields), self._next_observation_locked(), waiter, action
             )
             self._requests.append(request)
             if len(self._requests) > self._capacity:
-                dropped = self._requests.pop(0)
+                drop_index = next(
+                    (index for index, item in enumerate(self._requests) if item.action is None),
+                    None,
+                )
+                if drop_index is not None:
+                    dropped = self._requests.pop(drop_index)
         if dropped is not None:
             # The reconcile still happens on the next tick; only the
             # attribution of the oldest request is lost, and loudly.
@@ -110,6 +123,26 @@ class ForwardingReconcileRequests:
                 dropped={"reason": dropped.reason, **dropped.fields},
             )
         return request.requested_at_ms
+
+    def take_actions(self) -> tuple[ReconcileRequest, ...]:
+        """Remove and return queued serialized cadence actions under the existing lock."""
+
+        with self._lock:
+            actions = tuple(item for item in self._requests if item.action is not None)
+            if actions:
+                self._requests = [item for item in self._requests if item.action is None]
+            return actions
+
+    def fail_actions(self, error: BaseException) -> tuple[ReconcileRequest, ...]:
+        """Drain queued cadence actions and fail every waiting caller promptly."""
+
+        actions = self.take_actions()
+        for item in actions:
+            if item.waiter is not None:
+                item.waiter.ok = False
+                item.waiter.exception = error
+                item.waiter.done.set()
+        return actions
 
     def pending(self) -> int:
         with self._lock:
@@ -121,12 +154,12 @@ class ForwardingReconcileRequests:
         with self._lock:
             covered = tuple(
                 item for item in self._requests
-                if item.requested_at_ms <= completion.observed_at_ms
+                if item.action is None and item.requested_at_ms <= completion.observed_at_ms
             )
             if covered:
                 self._requests = [
                     item for item in self._requests
-                    if item.requested_at_ms > completion.observed_at_ms
+                    if item.action is not None or item.requested_at_ms > completion.observed_at_ms
                 ]
         ok = completion.error is None
         code = None if ok else (completion.code or completion.error)

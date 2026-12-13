@@ -23,6 +23,13 @@ import textwrap
 
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / "scripts/ci/check_network_reachability.py"
+CATALOG = "mobe.core.edge.api.request_catalog"
+REGISTRY_INVOKE = f"{CATALOG}.registry.MethodRegistry.invoke"
+WORKFLOW_CONTROL = f"{CATALOG}.workflow.control"
+WORKFLOW_PRODUCERS = "mobe.core.app.application.workflows._WorkflowSurfaceMixin"
+IPC_HANDLE = "mobe.core.edge.api.ipc.router._IpcDispatchMixin.handle"
+REMOTE_WORKFLOW = "mobe.core.domain.messaging.dispatch.remote"
+REMOTE_WIRE_CALL = f"{REMOTE_WORKFLOW}.wire.RemoteWire.call"
 SPEC = importlib.util.spec_from_file_location("network_reachability", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 GATE = importlib.util.module_from_spec(SPEC)
@@ -108,6 +115,34 @@ def test_transitive_ipc_to_transport_path_is_reported(tmp_path: Path) -> None:
     assert violation["path"][-1] == violation["boundary"]
 
 
+def test_injected_orgfs_reaches_storage_implementations_with_a_common_method_name(tmp_path: Path) -> None:
+    _fixture(tmp_path)
+    _write(tmp_path, "src/mobe/core/edge/api/ipc/router.py", """
+        class _IpcDispatchMixin:
+            def handle(self):
+                return self._ipc_org_spaces()
+        """)
+    _write(tmp_path, "src/mobe/core/domain/cells/kinds/org/network/service.py", """
+        class OrgNetworkService:
+            def _ipc_org_spaces(self):
+                return self._fs.spaces()
+        """)
+    _write(tmp_path, "src/mobe/core/edge/adapters/storage/replicated_spaces/extra.py", """
+        class ExtraStorage:
+            def spaces(self):
+                return self._session.put("key", b"value")
+        """)
+    unrelated = "\n".join(f"class Other{i}:\n    def spaces(self): return ()" for i in range(9))
+    _write(tmp_path, "src/mobe/core/app/other_spaces.py", unrelated)
+
+    report = GATE.scan(tmp_path, baseline=frozenset())
+
+    assert any(
+        any(step.endswith("extra.ExtraStorage.spaces") for step in finding["path"])
+        for finding in report["violations"]
+    )
+
+
 def test_baseline_suppresses_only_the_exact_known_path(tmp_path: Path) -> None:
     _fixture(tmp_path)
     first = GATE.scan(tmp_path, baseline=frozenset())
@@ -132,6 +167,116 @@ def test_stale_baseline_entry_fails_until_review_removes_it(tmp_path: Path) -> N
     assert {row["kind"] for row in report["violations"]} == {"stale-baseline"}
 
 
+def _typed_fixture(root: Path, *, entry: str, owner: str, extra: str = "") -> None:
+    _write(root, "src/mobe/core/edge/api/ipc/router.py", """
+        class _IpcDispatchMixin:
+            def handle(self):
+                return self._ipc_release()
+        """)
+    _write(root, "src/mobe/core/app/owner.py", "from typing import Protocol\n\n" + textwrap.dedent(owner) + extra)
+    _write(root, "src/mobe/core/app/release.py", f"""
+        from dataclasses import dataclass
+        from mobe.core.app.owner import Owner
+
+        @dataclass
+        class Holder:
+            owner: Owner | None = None
+
+            def release(self):
+                self.owner.unbind("target")
+
+        def by_parameter(owner: "Owner"):
+            owner.unbind("target")
+
+        class ReleaseMixin:
+            def _ipc_release(self):
+                return {entry}
+        """)
+    _write(root, "src/mobe/core/app/endpoints.py", """
+        class Endpoints:
+            def unbind(self, peer):
+                return self._session.put("key", b"value")
+        """)
+    _write(root, "src/mobe/core/edge/adapters/transport/transport/zenoh/transport.py", """
+        class ZenohTransport:
+            def put(self, key, payload):
+                return None
+        """)
+
+
+CONCRETE_OWNER = """
+class Owner:
+    def unbind(self, target):
+        return None
+"""
+
+
+def test_annotated_receivers_resolve_to_their_class_instead_of_every_same_named_method(
+    tmp_path: Path,
+) -> None:
+    for entry in ("by_parameter(None)", "self._holder.release()"):
+        _typed_fixture(tmp_path, entry=entry, owner=CONCRETE_OWNER)
+
+        report = GATE.scan(tmp_path, baseline=frozenset())
+
+        assert report["status"] == "PASS", (entry, report["violations"])
+
+
+def test_annotated_receivers_stay_conservative_when_the_class_may_dispatch_elsewhere(
+    tmp_path: Path,
+) -> None:
+    owners = {
+        "protocol": "class Owner(Protocol):\n    def unbind(self, target):\n        ...\n",
+        "subclassed": CONCRETE_OWNER + "\n\nclass Special(Owner):\n    def unbind(self, target):\n        return 1\n",
+        "inherited": "class Owner(Base):\n    def other(self):\n        return None\n",
+        "abstract": "class Owner:\n    def unbind(self, target):\n        raise NotImplementedError\n",
+    }
+    for label, owner in owners.items():
+        for entry in ("by_parameter(None)", "self._holder.release()"):
+            _typed_fixture(tmp_path, entry=entry, owner=owner)
+
+            report = GATE.scan(tmp_path, baseline=frozenset())
+
+            boundaries = {row.get("boundary", "") for row in report["violations"]}
+            assert any(name.endswith("ZenohTransport.put") for name in boundaries), (label, entry)
+
+
+def test_annotations_follow_package_reexports_to_the_defining_class(tmp_path: Path) -> None:
+    for label, extra, expected in (
+        ("concrete", "", "PASS"),
+        ("subclassed", "\nfrom mobe.core.app.owner import Owner\n\n\nclass Special(Owner):\n"
+                       "    def unbind(self, target):\n        return 1\n", "FAIL"),
+    ):
+        case = tmp_path / label
+        for entry in ("by_parameter(None)", "self._holder.release()"):
+            _typed_fixture(case, entry=entry, owner="")
+            (case / "src/mobe/core/app/owner.py").unlink()
+            _write(case, "src/mobe/core/app/owner/__init__.py", "from .ports import Owner as Owner\n")
+            _write(case, "src/mobe/core/app/owner/ports.py", CONCRETE_OWNER)
+            _write(case, "src/mobe/core/app/special.py", extra)
+
+            report = GATE.scan(case, baseline=frozenset())
+
+            assert report["status"] == expected, (label, entry, report["violations"])
+
+
+def test_configured_boundary_without_a_definition_fails(tmp_path: Path, monkeypatch) -> None:
+    _fixture(tmp_path)
+    present = "mobe.core.edge.adapters.transport.transport.zenoh.transport.ZenohTransport.put"
+    retired = "mobe.core.domain.retired.client.RetiredClient.call"
+    monkeypatch.setattr(GATE, "BOUNDARIES", frozenset({present, retired}))
+    known = frozenset(row["fingerprint"] for row in GATE.scan(tmp_path, baseline=frozenset())["violations"])
+
+    report = GATE.scan(tmp_path, baseline=known, require_boundaries=True)
+
+    assert report["status"] == "FAIL"
+    assert report["missingBoundaryCount"] == 1
+    assert report["violations"] == [{"kind": "missing-boundary", "boundary": retired}]
+    assert GATE.scan(tmp_path, baseline=known)["status"] == "PASS"
+    monkeypatch.setattr(GATE, "BOUNDARIES", frozenset({present}))
+    assert GATE.scan(tmp_path, baseline=known, require_boundaries=True)["status"] == "PASS"
+
+
 def test_checked_in_baseline_keeps_repository_gate_green() -> None:
     completed = subprocess.run(
         [sys.executable, str(SCRIPT), "--root", str(ROOT)],
@@ -143,13 +288,32 @@ def test_checked_in_baseline_keeps_repository_gate_green() -> None:
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert report["status"] == "PASS"
     assert report["ipcRoots"] == ["mobe.core.edge.api.ipc.router._IpcDispatchMixin.handle"]
-    assert report["configuredBoundaryCount"] >= 47
+    functions, _, errors = GATE._load(ROOT)
+    assert not errors
+    assert RETIRED_CASDOOR_BOUNDARIES.isdisjoint(functions.keys() | GATE.BOUNDARIES)
+    assert report["missingBoundaryCount"] == 0
+    assert report["configuredBoundaryCount"] == len(GATE.BOUNDARIES) >= 47 - len(RETIRED_CASDOOR_BOUNDARIES)
+    assert "mobe.core.edge.services.forwarding.authority.ForwardingControllerAuthority._call" in GATE.BOUNDARIES
     baseline = json.loads(BASELINE.read_text())["violations"]
     assert report["knownViolationCount"] == len(baseline) > 0
 
     applied = {row["fingerprint"]: row for row in GATE.scan(ROOT)["knownViolations"]}
+    assert applied.keys() == {row["fingerprint"] for row in baseline}
     for row in baseline:
-        assert row["boundarySite"] == applied[row["fingerprint"]]["boundarySite"]
+        assert row == {key: applied[row["fingerprint"]][key] for key in row}
+
+    remote_paths = {row["caller"]: row["path"] for row in applied.values() if row["boundary"] == REMOTE_WIRE_CALL}
+    for operation, tail in (
+        ("remote_current", [f"{REMOTE_WORKFLOW}.RemoteWorkflow.delivery_current"]),
+        ("expansion_plan", [
+            f"{REMOTE_WORKFLOW}.RemoteWorkflow.preview_expansion",
+            f"{REMOTE_WORKFLOW}.expansion.forward_expansion_preview",
+        ]),
+    ):
+        assert remote_paths[tail[-1]] == [
+            IPC_HANDLE, REGISTRY_INVOKE, f"{WORKFLOW_CONTROL}._handle_workflow_{operation}",
+            f"{WORKFLOW_PRODUCERS}._ipc_workflow_{operation}", *tail, REMOTE_WIRE_CALL,
+        ]
 
 
 def test_retired_discord_heartbeat_alias_is_not_baselined() -> None:
@@ -224,6 +388,154 @@ def test_send_and_lookup_remain_visible_to_network_gate() -> None:
         assert targets and targets <= edges, f"registered {method} handler hides {short_name}"
 
 
+def _repository_edges(*names: str) -> dict[str, set[str]]:
+    functions, imports, errors = GATE._load(ROOT)
+    assert not errors
+    by_short_name: dict[str, set[str]] = defaultdict(set)
+    for name in functions:
+        by_short_name[name.rsplit(".", 1)[-1]].add(name)
+    classes = GATE._class_index(functions, imports)
+    return {
+        name: GATE._resolve_calls(
+            functions[name], functions=functions, imports=imports, by_short_name=by_short_name, classes=classes,
+        )
+        for name in names
+    }
+
+
+def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> None:
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+    from mobe.core.edge.api.request_catalog.maintenance.controls import BINDINGS as MAINTENANCE_BINDINGS
+    from mobe.core.edge.api.request_catalog.maintenance.process_status import PS_BINDING
+    from mobe.core.edge.api.request_catalog.pac_control import BINDINGS as PAC_BINDINGS
+    from mobe.core.edge.api.request_catalog.restore_light import RESTORE_LIGHT_BINDINGS
+    from mobe.core.edge.api.request_catalog.worker_relay import _handle_worker_channel_request
+    from mobe.core.edge.api.request_catalog.workflow.control import BINDINGS as CONTROL_BINDINGS
+    from mobe.core.edge.api.request_catalog.workflow.state import BINDINGS as STATE_BINDINGS
+
+    bindings = (
+        *CONTROL_BINDINGS, *STATE_BINDINGS, *PAC_BINDINGS, *MAINTENANCE_BINDINGS,
+        PS_BINDING, *RESTORE_LIGHT_BINDINGS,
+        (METHOD_REGISTRY.get("worker.channel.request").spec, _handle_worker_channel_request),
+    )
+    producers = {
+        "dispatch.matrix.resolve": "_ipc_dispatch_matrix_resolve",
+        "workflow.remote.current": "_ipc_workflow_remote_current",
+        "workflow.worker.stop": "_ipc_workflow_worker_control",
+        "workflow.worker.restart": "_ipc_workflow_worker_control",
+        "workflow.start": "_ipc_workflow_start",
+        "workflow.plan": "_ipc_workflow_plan",
+        "workflow.expansion.plan": "_ipc_workflow_expansion_plan",
+        "workflow.complete": "_ipc_workflow_complete_or_fail",
+        "workflow.fail": "_ipc_workflow_complete_or_fail",
+        "workflow.status": "_ipc_workflow_status_group",
+        "workflow.node.inspect": "_ipc_workflow_status_group",
+        "workflow.cancel": "_ipc_workflow_status_group",
+        "workflow.history.status": "_ipc_workflow_status_group",
+        "pac.flag.set": "_ipc_pac_write",
+        "pac.flag.reset": "_ipc_pac_write",
+        "pac.graph.activate": "_ipc_pac_write",
+        "pac.graph.close": "_ipc_pac_write",
+        "pac.actor.stop": "_ipc_pac_write",
+    }
+    producers = {method: f"{WORKFLOW_PRODUCERS}.{name}" for method, name in producers.items()}
+    producers["autoupdate.trigger"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_autoupdate_trigger"
+    producers["down"] = "mobe.core.app.application.actors.lifecycle_ops._LifecycleOpsMixin._ipc_down"
+    producers["ps"] = "mobe.core.app.application.messaging.status.views._StatusViewsMixin._ipc_ps"
+    producers["ping"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_ping"
+    producers["shutdown"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_shutdown"
+    producers["worker.channel.request"] = IPC_HANDLE.rpartition(".")[0] + "._ipc_worker_channel_request"
+    assert {spec.name for spec, _ in bindings} == producers.keys()
+    callbacks = {}
+    for spec, handler in bindings:
+        binding = METHOD_REGISTRY.get(spec.name)
+        assert binding is not None and binding.handler is handler
+        callbacks[spec.name] = handler.__module__ + "." + handler.__qualname__.replace(".<locals>.", ".")
+    graph = _repository_edges(IPC_HANDLE, REGISTRY_INVOKE, *callbacks.values())
+    assert REGISTRY_INVOKE in graph[IPC_HANDLE]
+    assert GATE.REGISTRY_HANDLERS == set(callbacks.values())
+    assert GATE.REGISTRY_HANDLERS <= graph[REGISTRY_INVOKE]
+    assert len(set(callbacks.values())) == len(producers)
+    for method, callback in callbacks.items():
+        assert {target for target in graph[callback] if target.rsplit(".", 1)[-1].startswith("_ipc_")} == {
+            producers[method]
+        }
+
+
+def test_member_report_keeps_its_registry_edge() -> None:
+    report_entry = "mobe.core.edge.api.invoke_member_report"
+    assert REGISTRY_INVOKE in _repository_edges(report_entry)[report_entry]
+
+
+def test_registry_callback_paths_remain_auditable(tmp_path: Path, monkeypatch) -> None:
+    callback = f"{WORKFLOW_CONTROL}._handle_workflow_remote_current"
+    monkeypatch.setattr(GATE, "REGISTRY_HANDLERS", frozenset({callback}))
+    registry_path = "src/mobe/core/edge/api/request_catalog/registry.py"
+    callback_path = "src/mobe/core/edge/api/request_catalog/workflow/control.py"
+    _write(tmp_path, "src/mobe/core/edge/api/ipc/router.py", """
+        from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+        class _IpcDispatchMixin:
+            def handle(self):
+                return METHOD_REGISTRY.invoke()
+        """)
+    registry = """
+        class MethodRegistry:
+            def invoke(self):
+                return binding.handler()
+        """
+    _write(tmp_path, registry_path, registry)
+    _write(tmp_path, callback_path, """
+        def _handle_workflow_remote_current(app):
+            return app._ipc_workflow_remote_current()
+        """)
+    producer_path = "src/mobe/core/app/application/workflows.py"
+    producer = """
+        class WorkflowSurface:
+            def _ipc_workflow_remote_current(self):
+                return self._wire.call()
+        """
+    _write(tmp_path, producer_path, producer)
+    _write(tmp_path, "src/mobe/core/app/unrelated.py", """
+        def _handle_workflow_remote_current(wire):
+            return wire.call()
+        """)
+    _write(tmp_path, "src/mobe/core/domain/messaging/dispatch/remote/wire.py", """
+        class RemoteWire:
+            def call(self):
+                return None
+        """)
+
+    report = GATE.scan(tmp_path, baseline=frozenset())
+    assert [row["path"] for row in report["violations"]] == [[
+        IPC_HANDLE, REGISTRY_INVOKE, callback,
+        "mobe.core.app.application.workflows.WorkflowSurface._ipc_workflow_remote_current", REMOTE_WIRE_CALL,
+    ]]
+    known = frozenset({report["violations"][0]["fingerprint"]})
+    assert GATE.scan(tmp_path, baseline=known)["status"] == "PASS"
+
+    _write(tmp_path, producer_path, producer.replace(
+        "return self._wire.call()", "additional_caller(self._wire)\n                return self._wire.call()",
+    ) + "\n        def additional_caller(wire):\n            return wire.call()\n")
+    changed = GATE.scan(tmp_path, baseline=known)
+    assert changed["status"] == "FAIL"
+    assert changed["knownViolationCount"] == 1
+    assert changed["newViolationCount"] == 1
+    assert changed["staleBaselineCount"] == 0
+    assert changed["violations"][0]["caller"] == "mobe.core.app.application.workflows.additional_caller"
+
+    _write(tmp_path, producer_path, producer)
+    for old, new in (("binding.handler", "other_binding.handler"), ("MethodRegistry", "UnrelatedRegistry")):
+        _write(tmp_path, registry_path, registry.replace(old, new))
+        removed = GATE.scan(tmp_path, baseline=known)
+        assert removed["violations"] == [{"kind": "stale-baseline", "fingerprint": next(iter(known))}]
+
+    _write(tmp_path, registry_path, registry)
+    (tmp_path / callback_path).unlink()
+    missing = GATE.scan(tmp_path, baseline=frozenset())
+    assert missing["violations"] == [{"kind": "missing-registry-handler", "handler": callback}]
+
+
 def test_owned_attribute_named_after_its_class_survives_many_same_named_methods(
     tmp_path: Path,
 ) -> None:
@@ -292,6 +604,36 @@ PRE_RENAME_FINGERPRINTS = (
     "244b6f583a0b1274fceeb0e2e11a0aae19a6339f45defce1849db5f31511bace",
     "cb408e0789015247e6657da953e3d5b98fbde7fdf9db89821ae67787ace9edfc",
 )
+RETIRED_CASDOOR_BOUNDARIES = frozenset(
+    f"mobe.core.domain.cells.kinds.org.network.casdoor.client.HttpCasdoorGroups.{method}"
+    for method in ("_bearer", "_call", "member_state", "require_member", "add_member", "remove_member")
+)
+RETIRED_CASDOOR_ACL_REMOVAL = "6ec349eddb74f8b0df7a275fcf70f068d5289a403e818b2f80d571280ff65cbf"
+RETIRED_CASDOOR_ORGFS_REMOVAL = "a58f96979e553b634cb01d7c2eedb5151a86ef7a0b7db7850205b29371423438"
+REVIEWED_CORE_LAYOUT_FINGERPRINTS = (
+    "d56501ff9e37fe57f618f2c9cc7f67bd6e645181df2a13e9f942ca6848e62352",
+    "6e1622f1e90fd0cc370e5684b053a2c8f0390546f905fe09eb768ad9f9389cd8",
+    "2ff2828478f2a09a973c2bb3cad54f35ac5ec535653d42c35344aef5c37aa73b",
+    "f968f4d4933db5b0406c01c88a97989f686416f1bbacb9af92620c605cedaebe",
+    "669f2c61d4fa4e3a11905af7eaea20f751cd21c6c1be3175fb3c4c2c3d32545b",
+    "9618b42a0c77a12dcb4628c5f3db59ae3ca4667a88c5390653eeaa94f0a0af0b",
+    "7f03a354eb75535d33b4285af325888ad9004a51f2e6f92c09110c015dbdb424",
+    RETIRED_CASDOOR_ACL_REMOVAL,
+    RETIRED_CASDOOR_ORGFS_REMOVAL,
+    "e7f18c84dcc55a6989e5115fa9dce8fddc90aa7e6dc3101670b408e109f1ced9",
+    "0bcc526d721635be566cd0db2d4e1a8ac81ccc3622364935d65e33c85fe08e28",
+    "f4aa8acafdc3c96f317f1a8301655f9c5f4bf1039755decb05744fbbf36e059f",
+    "b64ffa1519c722bc5e57f1a7cc13bb71ee05c682d67769c5fa7114a028061f07",
+    "4d5a633b09ae2d508ad74b1a208f6b9152217ae591891dee1be723696802d8c8",
+    "79d864e864b7d94f9d34b808f5d59a1d718983ad5dc4c76ed69e7c6b0940a17a",
+    "fe1c1a3e1e585a0622f50218b09014024627743cb6e234ade27d48a17cee7b76",
+    "e71eecdb24730a9096de961f36a74f3510ced6371cff5c9c64867baea5181d64",
+)
+RETIRED_TYPED_RECEIVER_ALIASES = frozenset({
+    "7f03a354eb75535d33b4285af325888ad9004a51f2e6f92c09110c015dbdb424",
+    "b64ffa1519c722bc5e57f1a7cc13bb71ee05c682d67769c5fa7114a028061f07",
+    "e71eecdb24730a9096de961f36a74f3510ced6371cff5c9c64867baea5181d64",
+})
 BASELINE = ROOT / "scripts/ci/network-reachability-baseline.json"
 PRE_RENAME_REFS = ("HEAD^1", "origin/dev", "0ca475467e")
 
@@ -316,19 +658,28 @@ def _moved_name(name: str, layout: dict[str, str]) -> str:
 
 
 def test_the_baseline_fingerprints_follow_the_reviewed_renames() -> None:
-    """Keep the 17 anchors through the product rename and #163 core layout move.
+    """Keep all 17 reviewed identities through the product rename and #163 layout move.
 
-    The fingerprints in ``96196fd1d8`` were recomputed without review.  Where
-    pre-rename history is available, apply both mappings to each original
-    identity in order.  Shallow runners still check the count and digests,
-    and the live repository test checks that each identity is reachable.
+    The pre-rename anchors predate the recomputation in ``96196fd1d8``.
+    PR #166 retired the two Casdoor membership removal paths. Typed receiver
+    resolution retired three same-name aliases: the CellMount ``owner.unbind``
+    route to the forwarding sidecar and the teleport ``receiver.abort`` route
+    to ``TeleportLink._ask``. Shallow runners verify the ordered fingerprints of
+    the 12 surviving identities. With pre-rename history, both mappings must
+    reproduce all 17 reviewed fingerprints.
     """
 
     rules = _rename_rules()
     current = json.loads(BASELINE.read_text())["violations"]
     current_fingerprints = tuple(row["fingerprint"] for row in current)
+    retired = {RETIRED_CASDOOR_ACL_REMOVAL, RETIRED_CASDOOR_ORGFS_REMOVAL, *RETIRED_TYPED_RECEIVER_ALIASES}
+    assert RETIRED_TYPED_RECEIVER_ALIASES <= set(REVIEWED_CORE_LAYOUT_FINGERPRINTS)
 
-    assert len(current) == len(PRE_RENAME_FINGERPRINTS) == 17
+    assert len(PRE_RENAME_FINGERPRINTS) == len(REVIEWED_CORE_LAYOUT_FINGERPRINTS) == 17
+    assert current_fingerprints == tuple(
+        fingerprint for fingerprint in REVIEWED_CORE_LAYOUT_FINGERPRINTS
+        if fingerprint not in retired
+    )
     assert not set(current_fingerprints) & set(PRE_RENAME_FINGERPRINTS)
     for row in current:
         assert row["fingerprint"] == GATE._fingerprint(row["root"], row["caller"], row["boundary"])
@@ -350,6 +701,11 @@ def test_the_baseline_fingerprints_follow_the_reviewed_renames() -> None:
         return
     assert tuple(row["fingerprint"] for row in pre_renamed) == PRE_RENAME_FINGERPRINTS
     layout = json.loads((ROOT / "scripts/rename/core_layout.json").read_text())
-    for old, new in zip(pre_renamed, current, strict=True):
-        for key in ("root", "caller", "boundary"):
-            assert _moved_name(rules.apply_rules(old[key])[0], layout) == new[key]
+    renamed_fingerprints = []
+    for row in pre_renamed:
+        root, caller, boundary = (
+            _moved_name(rules.apply_rules(row[key])[0], layout)
+            for key in ("root", "caller", "boundary")
+        )
+        renamed_fingerprints.append(GATE._fingerprint(root, caller, boundary))
+    assert tuple(renamed_fingerprints) == REVIEWED_CORE_LAYOUT_FINGERPRINTS

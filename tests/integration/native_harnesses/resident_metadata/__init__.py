@@ -42,15 +42,44 @@ retired by I6-5b (member allow/deny moved into cell member reconcile).
 request_catalog/adapter/routes/compat.py and compat_examples.py were retired with the
 adapter.route-config.* twin (F1a, 2026-11-23).
 inbox_surface/send_targets/route.py was retired with the route: send front door (I4b, 2026-11-24).
+The Casdoor group sync, account invite pickup, and superseded membership catalog modules were
+retired in #166. Explicit OrgFS invite and join retain their live declarations.
+actors/sessions/route_retry.py and actors/sessions/coverage.py were retired with the
+interactive-session routes and producer coverage (S9 layer F, 2026-12-09).
+The SessionActor package daemon/impl/session_actor/ was retired with the interactive
+session domain (S9 layer F, 2026-12-09).
+daemon/impl/desired_state/sessions.py was retired with the interactive_sessions table
+(S9 layer F3, 2026-12-09); its registration helpers moved to registrations.py.
+request_catalog/session.py and actors/sessions/turns.py were retired with the published
+session.turn.refresh (S9 layer B, 2026-12-09); members refresh through agent.member.turn.refresh.
+The seven daemon/impl/adapters/contracts modules and common/transport/types.py were retired
+when the platform adapter contracts and transport value types moved to
+core/runtime/ports/platform (boundary slices S1 and A, 2026-12-08); the moved rows keep their
+original attribution.
+daemon/impl/adapters/worker/control.py was retired when its callback lane moved into
+daemon_link.py to free a file slot for the worker face (boundary slice B2, 2026-12-08).
+daemon/impl/updates/resolution.py was retired with the git-tag upgrade path when upgrades
+moved to the install-script channel (2026-12-10).
 """
 HISTORICAL_ROWS = frozenset(
     {
+        "daemon/impl/conversations/record/segments.py",
+        "daemon/impl/model_probe/__init__.py",
+        "daemon/impl/model_probe/network.py",
+        "daemon/impl/model_probe/request.py",
+        "daemon/impl/request_catalog/agent/provider_auth/__init__.py",
+        "daemon/impl/request_catalog/message/history.py",
+        "daemon/impl/request_catalog/onboarding/first_run_examples/__init__.py",
+        "daemon/impl/request_catalog/setup/probe.py",
+        "daemon/impl/request_catalog/setup/routes.py",
         "daemon/impl/adapters/user_delivery/actor.py",
         "daemon/impl/adapters/user_delivery/ledger_actor.py",
         "daemon/impl/adapters/user_delivery/receiver.py",
         "daemon/impl/application/actors/transfer.py",
         "daemon/impl/application/actors/transfer_p2.py",
         "daemon/impl/application/messaging/inbox_surface/link_send.py",
+        "daemon/impl/application/onboarding/errors.py",
+        "daemon/impl/application/onboarding/gui_host.py",
         "daemon/impl/application/onboarding/http.py",
         "daemon/impl/harnesses/smolvm_runtime/__init__.py",
         "daemon/impl/inbox/relay/__init__.py",
@@ -64,6 +93,7 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/owner_migration/planning.py",
         "daemon/impl/owner_migration/user_agent.py",
         "daemon/impl/owner_migration/vocabulary.py",
+        "daemon/impl/provider_keys/examples/__init__.py",
         "daemon/impl/harnesses/python_worker/_user_proxy_worker.py",
         "daemon/impl/application/messaging/inbox_surface/send_targets/route.py",
         "daemon/impl/harnesses/actor/behaviors/transfer.py",
@@ -73,6 +103,9 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/transfer/admission.py",
         "daemon/impl/transfer/agent_home_chain.py",
         "daemon/impl/transfer/archive/attribution.py",
+        "daemon/impl/transfer/archive/env_credentials.py",
+        "daemon/impl/transfer/archive/envelope.py",
+        "daemon/impl/transfer/landing/credentials.py",
         "daemon/impl/transfer/archive/signature.py",
         "daemon/impl/transfer/archive/trust.py",
         "daemon/impl/transfer/cleanup.py",
@@ -263,6 +296,46 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/orgfs/storage/store/snapshots.py",
         "daemon/impl/orgfs/storage/store/vocabulary.py",
         "daemon/impl/orgfs/document/structured.py",
+        "daemon/impl/org/membership/invites/__init__.py",
+        "daemon/impl/org/membership/invites/account.py",
+        "daemon/impl/org/membership/invites/flight.py",
+        "daemon/impl/org/membership/invites/journal.py",
+        "daemon/impl/org/membership/invites/recovery.py",
+        "daemon/impl/org/membership/invites/service.py",
+        "daemon/impl/org/network/casdoor/__init__.py",
+        "daemon/impl/org/network/casdoor/client.py",
+        "daemon/impl/org/network/casdoor/membership.py",
+        "daemon/impl/org/network/casdoor/sync.py",
+        "daemon/impl/org/network/casdoor/webhook.py",
+        "daemon/impl/request_catalog/org/membership/examples.py",
+        "daemon/impl/request_catalog/org/membership/invites.py",
+        "daemon/impl/request_catalog/org/membership/join.py",
+        "daemon/impl/application/actors/sessions/route_retry.py",
+        "daemon/impl/application/actors/sessions/coverage.py",
+        "daemon/impl/session_actor/__init__.py",
+        "daemon/impl/session_actor/actor.py",
+        "daemon/impl/session_actor/generation.py",
+        "daemon/impl/session_actor/internals.py",
+        "daemon/impl/session_actor/lifecycle.py",
+        "daemon/impl/session_actor/process_observation.py",
+        "daemon/impl/session_actor/worker.py",
+        "daemon/impl/desired_state/sessions.py",
+        "daemon/impl/request_catalog/session.py",
+        "daemon/impl/application/actors/sessions/turns.py",
+        'daemon/impl/adapters/contracts/__init__.py',
+        'daemon/impl/adapters/contracts/content.py',
+        'daemon/impl/adapters/contracts/driver.py',
+        'daemon/impl/adapters/contracts/intents.py',
+        'daemon/impl/adapters/contracts/provenance.py',
+        'daemon/impl/adapters/contracts/receipts.py',
+        'daemon/impl/adapters/contracts/values.py',
+        'daemon/impl/adapters/common/transport/types.py',
+        'daemon/impl/adapters/worker/control.py',
+        'daemon/impl/updates/resolution.py',
+        "daemon/impl/forwarding/membership/projection.py",
+        "core/edge/api/request_catalog/conversations/recap/__init__.py",
+        "core/edge/api/request_catalog/conversations/recap/examples.py",
+        "core/edge/api/request_catalog/feed/examples.py",
     }
 )
 

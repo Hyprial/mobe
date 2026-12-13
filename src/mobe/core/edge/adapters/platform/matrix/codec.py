@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 
-from ..contracts import (
+from mobe.core.runtime.ports import (
     AdapterInstanceRef,
     AttachmentBlock,
     AttachmentHandle,

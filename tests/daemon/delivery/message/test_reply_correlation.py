@@ -108,6 +108,20 @@ def test_current_reply_remains_provable_after_ack_and_is_read_only(store):
     assert _dump(path) == before
 
 
+def test_bound_request_id_recovers_the_original_sender_only_for_its_accepted_operation(store):
+    service, path, read = store
+    assert service.submit(_request(), now_ms=1000, defer_direct=True).accepted
+    other = _request(message_id="other-request", idempotency_key=f"other-key:{AGENT}:0")
+    assert service.submit(other, now_ms=1001, defer_direct=True).accepted
+    before = _dump(path)
+    selectors = dict(request_message_id=REQUEST, recipient=AGENT, operation_key=OPERATION)
+    assert read.correlated_request(**(selectors | {"operation_key": "other-key"})) is None
+    assert read.correlated_request(**selectors) == _request_read(read)
+    for field in selectors:
+        assert read.correlated_request(**(selectors | {field: "unrelated"})) is None
+    assert _dump(path) == before
+
+
 @pytest.mark.parametrize("overrides", [
     {"sender": "user:someone-else"}, {"recipient": "agent:owner@example.test:node:other"},
     {"operation_key": "frs-another-operation"},

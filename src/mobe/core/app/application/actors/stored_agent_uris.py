@@ -27,8 +27,9 @@
 # - Covered here: Lark reply routes (adapters.sqlite3), PAC authorization
 #   owners (pac-graph.sqlite3), org ACL entry grants.  The routine store is a
 #   biz store: the mapping travels to it through RoutineRuntimeDeps.
-#   Desired-state interactive sessions belong to
-#   _normalize_persisted_interactive_sessions (integration ruling D6).
+#   Desired-state interactive sessions were normalized by
+#   _normalize_persisted_interactive_sessions (integration ruling D6) until
+#   S9 deleted the interactive_sessions table (2026-12-09).
 #   Message rows (inbox, custody, delivery status, dead letters, PAC
 #   notifications) are never rewritten (ruling X).
 """Stored URI migration and receipt-proven routine publication addresses.

@@ -29,7 +29,6 @@ from mobe.core.app.lifecycle_manager import (
     LifecyclePorts,
     LifecycleProcessManager,
     LifecycleSpec,
-    SessionLifecycleSpec,
 )
 from mobe.core.edge.adapters.transport.network.route_ports import (
     DropRouteCommand,
@@ -37,10 +36,6 @@ from mobe.core.edge.adapters.transport.network.route_ports import (
     RouteMutationCompleted,
     RouteMutationFailed,
     RouteSpec,
-)
-from mobe.core.app.operations.session_ports import (
-    SessionMutationCompleted,
-    SessionMutationProjection,
 )
 
 
@@ -423,21 +418,6 @@ def _completion(
             correlation, 1, 1, type(payload_command).__name__, changed
         )
         domain = "agent"
-    elif module.endswith("session_ports"):
-        registered = type(payload_command).__name__ == "RegisterSessionCommand"
-        payload = SessionMutationCompleted(
-            correlation,
-            1,
-            1,
-            SessionMutationProjection(
-                "agent:o:n:a",
-                "s1",
-                "epoch",
-                registered=registered and changed,
-                unregistered=not registered and changed,
-            ),
-        )
-        domain = "session"
     else:
         payload = HarnessMutationCompleted(correlation, 1, 1, "codex:worker", changed)
         domain = "harness"
@@ -459,9 +439,6 @@ def _spec(name: str = "worker") -> LifecycleSpec:
         actor=actor,
         harness=HarnessLaunchProjection("codex", name, True),
         route=RouteSpec(actor, f"live/{actor}", f"inbox/{actor}"),
-        session=SessionLifecycleSpec(
-            "/tmp", ("/bin/worker",), "test", f"session-{name}"
-        ),
     )
 
 
@@ -512,7 +489,7 @@ def _manager(
 ) -> LifecycleProcessManager:
     manager = LifecycleProcessManager(
         path,
-        LifecyclePorts(ports, ports, ports, ports),
+        LifecyclePorts(ports, ports, ports),
         router,
         completion_timeout=completion_timeout,
         **kwargs,  # type: ignore[arg-type]

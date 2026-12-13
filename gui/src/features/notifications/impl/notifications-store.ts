@@ -1,0 +1,209 @@
+/**
+ * Decision record (GUI rework P5, 2026-12-09; P5-plan §1.1, §1.10, §2 store):
+ * - One store per port object (WeakMap), read through `useSyncExternalStore`, so the bell badge, the popover and
+ *   the page show the same list and the same count.
+ * - The badge is `notifications.status.unseenCount`. It polls every 15 s while the document is visible and a badge
+ *   is subscribed, and reads at once when the document becomes visible again; hidden, it stops.
+ * - Opening the popover loads the first page and marks everything loaded as seen with
+ *   `notifications.seen { throughSeq: <highest seq> }`; the answer's `unseenCount` becomes the badge. After a
+ *   failed or unknown `seen` the status is read again; nothing is resent.
+ * - A refused method or a failure leaves the badge at 0; the list shows its error with 「重试」.
+ * - `load` answers whether it produced the current list, so the popover marks seen only what a successful load
+ *   showed; `markSeen` also needs a ready list, never stale rows behind an error.
+ * - Status reads carry a generation and a `seen` answer starts a new one: a poll sent before it and answered after
+ *   it would put the old count back on the badge.
+ * - `loadMore` answers the outcome of the next page so the controller can say a failure or report a refusal.
+ */
+import { useCallback, useSyncExternalStore } from 'react';
+import type { NoticeItem, NotificationsOutcome, NotificationsPort } from './notifications-api';
+import type { NotificationsStatus } from './notifications-view-model';
+
+export const NOTIFICATIONS_POLL_MS = 15_000;
+export const NOTIFICATIONS_PAGE_SIZE = 20;
+
+export interface NotificationsState {
+  readonly status: NotificationsStatus;
+  readonly items: readonly NoticeItem[];
+  readonly nextCursor: string | null;
+  readonly loadingMore: boolean;
+  readonly unseenCount: number;
+  readonly refusal: { readonly code: string; readonly source: string } | null;
+}
+
+export interface NotificationsStore {
+  readonly get: () => NotificationsState;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly load: () => Promise<boolean>;
+  readonly loadMore: () => Promise<NotificationsOutcome<unknown> | null>;
+  readonly markSeen: () => Promise<void>;
+  readonly refreshStatus: () => Promise<void>;
+  readonly watchBadge: () => () => void;
+}
+
+const INITIAL: NotificationsState = {
+  status: 'loading',
+  items: [],
+  nextCursor: null,
+  loadingMore: false,
+  unseenCount: 0,
+  refusal: null,
+};
+
+const stores = new WeakMap<NotificationsPort, NotificationsStore>();
+
+function hidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+function highestSeq(items: readonly NoticeItem[]): number {
+  return items.reduce((max, item) => Math.max(max, item.seq), 0);
+}
+
+function createStore(port: NotificationsPort): NotificationsStore {
+  let state = INITIAL;
+  let listGeneration = 0;
+  let statusGeneration = 0;
+  let badgeWatchers = 0;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const listeners = new Set<() => void>();
+
+  const set = (next: Partial<NotificationsState>) => {
+    state = { ...state, ...next };
+    for (const listener of listeners) listener();
+  };
+
+  const refreshStatus = async () => {
+    const generation = ++statusGeneration;
+    const outcome = await port.status();
+    if (generation !== statusGeneration) return;
+    set({ unseenCount: outcome.status === 'ok' ? outcome.value.unseenCount : 0 });
+  };
+
+  const load = async () => {
+    const generation = ++listGeneration;
+    set({ status: 'loading', refusal: null });
+    const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE });
+    if (generation !== listGeneration) return false;
+    if (outcome.status === 'method-refused') {
+      set({ status: 'unavailable', items: [], nextCursor: null, refusal: { code: outcome.code, source: outcome.source } });
+      return false;
+    }
+    if (outcome.status === 'error') {
+      set({ status: 'error' });
+      return false;
+    }
+    const { items, nextCursor } = outcome.value;
+    set({ status: items.length === 0 ? 'empty' : 'ready', items, nextCursor });
+    return true;
+  };
+
+  const loadMore = async (): Promise<NotificationsOutcome<unknown> | null> => {
+    if (state.nextCursor === null || state.loadingMore) return null;
+    const generation = listGeneration;
+    set({ loadingMore: true });
+    const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, cursor: state.nextCursor });
+    if (generation !== listGeneration) return null;
+    if (outcome.status !== 'ok') {
+      set({ loadingMore: false });
+      return outcome;
+    }
+    const known = new Set(state.items.map((item) => item.id));
+    const added = outcome.value.items.filter((item) => !known.has(item.id));
+    set({ loadingMore: false, items: [...state.items, ...added], nextCursor: outcome.value.nextCursor });
+    return outcome;
+  };
+
+  const markSeen = async () => {
+    if (state.status !== 'ready') return;
+    const throughSeq = highestSeq(state.items);
+    if (throughSeq < 1 || !state.items.some((item) => item.unseen)) return;
+    const outcome = await port.seen(throughSeq);
+    if (outcome.status !== 'ok') {
+      await refreshStatus();
+      return;
+    }
+    statusGeneration += 1;
+    set({
+      unseenCount: outcome.value.unseenCount,
+      items: state.items.map((item) => (item.seq <= throughSeq && item.unseen ? { ...item, unseen: false } : item)),
+    });
+  };
+
+  const startTimer = () => {
+    if (timer !== null || hidden() || badgeWatchers === 0) return;
+    timer = setInterval(() => { void refreshStatus(); }, NOTIFICATIONS_POLL_MS);
+  };
+  const stopTimer = () => {
+    if (timer !== null) clearInterval(timer);
+    timer = null;
+  };
+  const onVisibility = () => {
+    if (hidden()) {
+      stopTimer();
+      return;
+    }
+    void refreshStatus();
+    startTimer();
+  };
+
+  return {
+    get: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    load,
+    loadMore,
+    markSeen,
+    refreshStatus,
+    watchBadge() {
+      badgeWatchers += 1;
+      if (badgeWatchers === 1) {
+        document.addEventListener('visibilitychange', onVisibility);
+        void refreshStatus();
+        startTimer();
+      }
+      return () => {
+        badgeWatchers -= 1;
+        if (badgeWatchers === 0) {
+          document.removeEventListener('visibilitychange', onVisibility);
+          stopTimer();
+        }
+      };
+    },
+  };
+}
+
+export function notificationsStoreFor(port: NotificationsPort): NotificationsStore {
+  let store = stores.get(port);
+  if (!store) {
+    store = createStore(port);
+    stores.set(port, store);
+  }
+  return store;
+}
+
+export function useNotificationsState(port: NotificationsPort | undefined): NotificationsState {
+  const subscribe = useCallback(
+    (listener: () => void) => (port ? notificationsStoreFor(port).subscribe(listener) : () => {}),
+    [port],
+  );
+  const snapshot = useCallback(() => (port ? notificationsStoreFor(port).get() : INITIAL), [port]);
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+/** The bell badge: the unseen count, polled while visible. */
+export function useNotificationsBadge(port: NotificationsPort | undefined): number {
+  const subscribe = useCallback((listener: () => void) => {
+    if (!port) return () => {};
+    const store = notificationsStoreFor(port);
+    const unsubscribe = store.subscribe(listener);
+    const unwatch = store.watchBadge();
+    return () => {
+      unwatch();
+      unsubscribe();
+    };
+  }, [port]);
+  const snapshot = useCallback(() => (port ? notificationsStoreFor(port).get().unseenCount : 0), [port]);
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}

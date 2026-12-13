@@ -1,15 +1,27 @@
-"""Private authenticated socket link shared by daemon and worker endpoints."""
+"""Private authenticated socket link shared by daemon and worker endpoints.
+
+The bounded single-actor lane for native callbacks lives here too.
+
+Decision block — callback lane merged into this module (boundary slice B2, 2026-12-08).
+``AdapterControlIoOwner`` and ``CallbackDelivery`` moved here byte for byte from the former
+``control.py``, whose only importers were this module, ``entry.py`` and the package
+``__init__``. The move frees a file slot in this package for its ``interface`` face
+(the directory limit is seven files); behaviour is unchanged.
+"""
 
 from __future__ import annotations
 
+import json
 import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Callable
 from uuid import uuid4
 
-from .control import AdapterControlIoOwner
+from mobe.core.runtime.ports import canonical_json_v1, freeze_json_v1
+from mobe.kernel import ActorSpec, AdmissionResult
+
 from .wire import (
     CONTROL_SCHEMA,
     WorkerIdentity,
@@ -22,6 +34,83 @@ from .wire import (
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost
+
+
+@dataclass(frozen=True, slots=True)
+class CallbackDelivery:
+    payload_bytes: bytes
+
+
+class AdapterControlIoOwner:
+    """Marshal arbitrary callback threads onto one bounded actor mailbox."""
+
+    def __init__(
+        self,
+        handler: Callable[[object], object],
+        *,
+        capacity: int = 32,
+        name: str = "adapter-worker-callbacks",
+        actor_host: ActorHost,
+    ) -> None:
+        if capacity < 1:
+            raise ValueError("capacity must be positive")
+        self._handler = handler
+        self._guard = threading.Lock()
+        self._idle = threading.Event()
+        self._idle.set()
+        self._pending = 0
+        self._closed = False
+        self._cell = actor_host.spawn(
+            ActorSpec(
+                name=name,
+                handler_factory=lambda: self._receive,
+                mailbox_capacity=capacity,
+                supervision_profile="external_io",
+            )
+        )
+
+    def submit(self, payload: object) -> bool:
+        copied = bytes(canonical_json_v1(freeze_json_v1(payload)))
+        delivery = CallbackDelivery(copied)
+        with self._guard:
+            if self._closed:
+                return False
+            self._pending += 1
+            self._idle.clear()
+            admitted = self._cell.tell(delivery)
+            if admitted is not AdmissionResult.ACCEPTED:
+                self._pending -= 1
+                if self._pending == 0:
+                    self._idle.set()
+                return False
+        return True
+
+    def _receive(self, command: object) -> None:
+        if not isinstance(command, CallbackDelivery):
+            raise TypeError("unsupported callback command")
+        try:
+            payload: Any = json.loads(command.payload_bytes)
+            self._handler(payload)
+        finally:
+            with self._guard:
+                self._pending -= 1
+                if self._pending == 0:
+                    self._idle.set()
+
+    def close_admission(self) -> None:
+        with self._guard:
+            self._closed = True
+
+    def drain(self, timeout: float) -> bool:
+        return self._idle.wait(max(0.0, timeout))
+
+    def close(self, timeout: float = 2.0) -> bool:
+        self.close_admission()
+        drained = self.drain(timeout)
+        stopped = self._cell.drain(timeout).complete
+        return drained and stopped
+
+
 
 
 class WorkerDisconnected(ConnectionError):
@@ -48,7 +137,7 @@ class AdapterDaemonLink:
         request_handler=None,
         closed_callback=None,
         callback_capacity: int = 32,
-        actor_host: ActorHost | None = None,
+        actor_host: ActorHost,
     ) -> None:
         self._socket = control_socket
         self._token = bytes(token)
@@ -219,4 +308,4 @@ class AdapterDaemonLink:
         return callbacks_closed and not self._reader.is_alive()
 
 
-__all__ = ["AdapterDaemonLink", "WorkerDisconnected"]
+__all__ = ["AdapterControlIoOwner", "AdapterDaemonLink", "CallbackDelivery", "WorkerDisconnected"]

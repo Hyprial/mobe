@@ -19,6 +19,7 @@ from jsonschema import Draft202012Validator
 from mobe.core.app.application import DaemonApplication
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY, MIGRATED_FAMILIES
 from mobe.core.edge.api.request_catalog import agent as agent_catalog
+from mobe.core.edge.api.request_catalog.daemon.declared import declared_only_names
 from mobe.identity import SecretSource
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.app.daemon_wiring import daemon_dependencies
@@ -89,6 +90,19 @@ def test_the_two_reads_are_declared_by_exact_name_and_the_family_stays_open() ->
             "agent.harness-args.clear",
             "agent.cell.get",
             "agent.cell.update",
+            "agent.tui.attach",
+            "agent.get",
+            "agent.readiness",
+            "agent.grant",
+            "agent.grants",
+            "agent.revoke",
+            "agent.unblock",
+            "agent.restore-policy",
+            "agent.restore-threshold",
+            "agent.config.rebind",
+            "agent.migrate.preflight",
+            "agent.migrate.execute",
+            "agent.migrate.rollback",
         }
     )
     assert "agent" not in MIGRATED_FAMILIES
@@ -99,11 +113,8 @@ def test_the_two_reads_are_declared_by_exact_name_and_the_family_stays_open() ->
         "agent.model.configure", "agent.model.status", "agent.model.cancel",
         "agent.grant.check",
         "agent.grant.visibility",
-        "agent.provider.allow",
-        "agent.provider.auth.list",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
         "agent.attach",
         "agent.detach",
         "agent.create",
@@ -112,17 +123,20 @@ def test_the_two_reads_are_declared_by_exact_name_and_the_family_stays_open() ->
         "agent.stop",
         "agent.start",
         "agent.secret.grant",
-        "agent.secret.provider-write",
         "agent.secret.provider-list",
-        "agent.secret.provider-configure",
-        "agent.secret.provider-test",
         "agent.secret.revoke",
         "agent.rename",
-        "agent.provider.revoke",
-        "agent.provider.status",
-    }
-    assert METHOD_REGISTRY.get("agent.get") is None
-    for name in ("agent.secret.grant", "agent.secret.provider-write"):
+        "agent.get",
+        "agent.readiness",
+        "agent.grant",
+        "agent.grants",
+        "agent.revoke",
+        "agent.unblock",
+        "agent.restore-policy",
+        "agent.restore-threshold",
+    } | {name for name in declared_only_names() if name.startswith("agent.")}
+    assert METHOD_REGISTRY.get("agent.get") is not None
+    for name in ("agent.secret.grant", ):
         assert METHOD_REGISTRY.get(name).spec.mutates is True
 
 
@@ -168,8 +182,9 @@ def test_agent_secret_list_targets_one_agent_and_never_a_caller_identity() -> No
     assert set(agent_catalog.AGENT_LIST_SPEC.params_schema["properties"]) == {
         "inactiveSince",
         "excludeWf",
-        "includeUserAgent",
     }
+    listed_row = agent_catalog.AGENT_LIST_SPEC.result_schema["properties"]["agents"]["items"]
+    assert {"userAgent", "userActor"}.isdisjoint(listed_row["properties"])
 
 
 def test_the_real_legacy_and_registry_results_agree(app: DaemonApplication) -> None:
@@ -340,6 +355,16 @@ def test_the_declared_audience_matches_the_legacy_router_gate(
     with pytest.raises(DaemonRequestError) as refused:
         app.handle("agent.config.rebind", {}, _trusted_message_origin="worker")
     assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+
+
+@pytest.mark.parametrize("method", [
+    "agent.member.carrier.hello", "agent.member.turn.started",
+    "agent.member.turn.ended", "agent.member.turn.refresh",
+])
+def test_member_reports_are_unknown_to_the_serving_daemon(app, method):
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle(method, {}, _trusted_message_origin="ipc")
+    assert refused.value.code == ipc_errors.METHOD_NOT_FOUND
 
 
 def test_an_unmigrated_agent_method_still_routes_through_the_legacy_branch(

@@ -26,6 +26,13 @@ Auto-compact itself is left alone.  Claude Code enables it by default
 (``autoCompactEnabled: true``; only ``DISABLE_COMPACT``/``DISABLE_AUTO_COMPACT``
 turn it off), so the launch states a window and does not force the switch --
 a user who disabled auto-compaction keeps that choice.
+
+Decision (t1rd 2026-12-08): the managed SDK client merges the host
+environment, so a test process that inherited either variable (an agent shell
+started by Claude Code does) saw that value as an operator choice and three
+tests went red locally while CI stayed green.  Every test in this module starts
+with both names removed from the process environment; a test that wants an
+operator value passes it in the launch environment it builds.
 """
 
 from __future__ import annotations
@@ -37,7 +44,6 @@ from mobe.core.edge.adapters.harness.codex import CodexAppServerClient
 from mobe.core.runtime.harness.model_provider import (
     DEEPSEEK_API_KEY_ENV,
     DEEPSEEK_MODEL,
-    MOBE_API_KEY_ENV,
     claude_provider_environment,
     codex_provider_configuration,
 )
@@ -72,6 +78,14 @@ def spec(
         model_provider=provider,
         model=model,
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove the two window variables the test process may have inherited."""
+
+    monkeypatch.delenv(MAX_CONTEXT_ENV, raising=False)
+    monkeypatch.delenv(WINDOW_ENV, raising=False)
 
 
 def environment(**extra: str) -> dict[str, str]:
@@ -204,22 +218,6 @@ def test_native_anthropic_claude_is_untouched() -> None:
 
     assert claude_provider_environment(spec(provider=None), {}) == {}
     assert claude_provider_environment(spec(provider="anthropic"), {}) == {}
-
-
-def test_the_gateway_provider_is_untouched() -> None:
-    """``mobe`` models are Anthropic ids the gateway routes; not sized here.
-
-    The gateway's windows are the vendor's, not this table's: guessing one
-    here would silently compact a 1M model at 200k, or the reverse.
-    """
-
-    result = claude_provider_environment(
-        spec(provider="mobe", model="anthropic/claude-sonnet-4-6"),
-        {MOBE_API_KEY_ENV: "member-key-never-log"},
-    )
-
-    assert MAX_CONTEXT_ENV not in result
-    assert WINDOW_ENV not in result
 
 
 def test_a_model_without_a_known_window_is_not_guessed() -> None:

@@ -1,0 +1,133 @@
+"""Org kind public face for consumers outside the org domain.
+
+Decisions recorded here instead of inline:
+
+* Opened for the org-join proof port (port v2.2): the app-side principal
+  readers and the authority-side redemption entry take the verifier, its
+  typed errors and ``VerifiedPrincipal`` from here instead of reaching into
+  ``network.join.proof``.
+* Step 2 of the org-join mint adds the member-side check
+  ``verify_minted_org_join_proof`` (no ``iat`` judgement) and
+  ``CLIENT_AUDIENCE``, the client the member requests the token as.
+* P2 BetterAuth mailbox (2026-12-09): public address codec, injected ports,
+  policy helpers and worker lifecycle hooks are exposed through this face
+  from ``network.request``.  The ``org.address`` / ``org.request_policy.set``
+  handlers, ``join_approved_request`` and the app-bound credential issuer
+  live in the ``network.request.operations`` face: this
+  face is imported by the user credential mint on the agent_sdk launch
+  policy's import chain, which must not reach ``network.ipc`` and the
+  edge adapters behind it.
+"""
+
+from .impl import AdmissionSeats
+from .network.join.proof import (
+    CLIENT_AUDIENCE,
+    IAT_CLOCK_SKEW_S,
+    IAT_MAX_AGE_S,
+    MAX_TOKEN_BYTES,
+    IssuerUnavailable,
+    KeysProvider,
+    NotLoggedIn,
+    OrgJoinProofError,
+    PrincipalMismatch,
+    ProofConsumed,
+    ProofExpired,
+    ProofInvalid,
+    VerifiedPrincipal,
+    verify_minted_org_join_proof,
+    verify_org_join_proof,
+)
+from .network.request import (
+    ADDRESS_SCHEME,
+    AdmissionPrecheckPort,
+    CredentialIssuerPort,
+    IssuedCredentialReply,
+    MailboxClosed,
+    MailboxCreated,
+    MailboxReplyReceipt,
+    MailboxRequestInvalid,
+    MailboxRequestItem,
+    MailboxRequestPage,
+    MailboxRequestReceipt,
+    MailboxRequestView,
+    MailboxVerifierUnavailable,
+    OrgAddress,
+    OrgCredentialIssuer,
+    OrgRequestMailboxPort,
+    OrgRequestMailboxWorker,
+    RequestMailboxPorts,
+    RequestVerifierPort,
+    VerifiedMailboxRequest,
+    build_org_credential_issuer,
+    decode_address,
+    encode_address,
+    matches_invitation_issuance,
+    notify_org_request_policy_changed_for_app,
+    org_accept_requests,
+    org_address,
+    process_org_mailbox_once,
+    read_accept_requests,
+    set_request_policy,
+    start_org_request_mailbox_worker_for_app,
+    stop_org_request_mailbox_worker_for_app,
+)
+
+from .network.request.requester import (
+    CallBudget, MailboxRequester, call_budget_seconds, step_caps,
+)
+
+
+__all__ = [
+    "AdmissionSeats",
+    "CallBudget",
+    "MailboxRequester",
+    "call_budget_seconds",
+    "step_caps",
+    "ADDRESS_SCHEME",
+    "AdmissionPrecheckPort",
+    "CLIENT_AUDIENCE",
+    "CredentialIssuerPort",
+    "IAT_CLOCK_SKEW_S",
+    "IAT_MAX_AGE_S",
+    "IssuedCredentialReply",
+    "IssuerUnavailable",
+    "KeysProvider",
+    "MAX_TOKEN_BYTES",
+    "MailboxClosed",
+    "MailboxCreated",
+    "MailboxReplyReceipt",
+    "MailboxRequestInvalid",
+    "MailboxRequestItem",
+    "MailboxRequestPage",
+    "MailboxRequestReceipt",
+    "MailboxRequestView",
+    "MailboxVerifierUnavailable",
+    "NotLoggedIn",
+    "OrgAddress",
+    "OrgCredentialIssuer",
+    "OrgJoinProofError",
+    "OrgRequestMailboxPort",
+    "OrgRequestMailboxWorker",
+    "PrincipalMismatch",
+    "ProofConsumed",
+    "ProofExpired",
+    "ProofInvalid",
+    "RequestMailboxPorts",
+    "RequestVerifierPort",
+    "VerifiedMailboxRequest",
+    "VerifiedPrincipal",
+    "build_org_credential_issuer",
+    "decode_address",
+    "encode_address",
+    "matches_invitation_issuance",
+    "notify_org_request_policy_changed_for_app",
+    "org_accept_requests",
+    "org_address",
+    "process_org_mailbox_once",
+    "read_accept_requests",
+    "set_request_policy",
+    "start_org_request_mailbox_worker_for_app",
+    "stop_org_request_mailbox_worker_for_app",
+    "verify_minted_org_join_proof",
+    "verify_org_join_proof",
+]

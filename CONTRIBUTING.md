@@ -54,7 +54,7 @@ CI planner 实际读取它；流程说明见 [dev-first PR 规则](docs/guides/d
 | 分支 | 用途 | 接受的 PR 来源 |
 | --- | --- | --- |
 | `dev` | 唯一集成主线；从已验证的固定 SHA 选择发布候选 | 完成的功能、修复、文档、CI 与集成 PR |
-| `intg/<主题>` | 可选的临时组件集成线；完成后进入 dev | 该主题的功能分支 |
+| `intg/<主题>` | 一条工作线的集成分支，由线主维护；层在本地门通过后直接合入，只在里程碑、别的线依赖或发版切点开节点 PR 进 dev | 不逐层收 PR；节点 PR 以 dev 为目标，跑完整 CI 后由协调者合入 |
 | `release/v<版本>` | 历史发布线保留祖先；新建时仅承载发布准备 WIP，回流 dev | 不继续接收功能 PR |
 | `main` | 保留历史发布祖先；push 不再触发正式发布 | 按发布维护需要处理 |
 
@@ -75,8 +75,8 @@ CI planner 实际读取它；流程说明见 [dev-first PR 规则](docs/guides/d
    按 PR 自身增量逐字判定（scripts/verify/check_contract_impact.py）。
 5. 不自行绕过分支保护，不把 PR 绿等同于合并后目标分支也绿。
 
-Forgejo 的认证、SSH transport、PR 和 CI 操作遵循
-[.agents/skills/forgejo-ops/SKILL.md](.agents/skills/forgejo-ops/SKILL.md)；PAC 派单工作流
+GitHub 上的 PR、评审和 CI 操作用 `gh` CLI（`gh pr create`、`gh pr view`、`gh run watch` 等），
+分支规则见 [docs/guides/github-branch-rules.md](docs/guides/github-branch-rules.md)；PAC 派单工作流
 遵循 [.agents/skills/mobe-workflow/SKILL.md](.agents/skills/mobe-workflow/SKILL.md)。
 
 ## 报告安全问题

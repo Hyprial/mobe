@@ -193,6 +193,7 @@ receipt.parent.mkdir(parents=True, exist_ok=True)
 mappings: dict[str, str] = {}
 addresses: dict[str, str] = {}
 exposures: dict[int, dict[str, object]] = {}
+mobile_exposures: dict[int, str] = {}
 _keys: dict[int, list[str]] = {}
 allow_keys: list[str] = []
 allow_any = False
@@ -211,26 +212,49 @@ def resolve_slot_spec(spec: str) -> str:
         return f"tcp:127.0.0.1:{next_tcp_slot_port}"
     return spec
 
-emit(
-    event="hello",
-    sidecar="dev",
-    tailcat="b4dc28e8aa8936f0a90a41ad8293a64e3d6b645f",
-    capabilities=[
-        "map-peer",
-        "unmap-peer",
-        "tailnet-membership-v1",
-        "tailnet-control-v1",
-        "unix-inbound-v1",
-        "expose",
-        "unexpose",
-        "peer-key",
-        "forwarding-request-id-v1",
-        "peer-slots-v1",
-        "connection-telemetry-v1",
-        "client-key-derivation-v1",
-        "derive",
-    ],
-)
+if os.environ.get("FAKE_FORWARD_NO_MOBILE_EXPOSE") != "1":
+    emit(
+        event="hello",
+        sidecar="dev",
+        tailcat="b4dc28e8aa8936f0a90a41ad8293a64e3d6b645f",
+        capabilities=[
+            "map-peer",
+            "unmap-peer",
+            "tailnet-membership-v1",
+            "tailnet-control-v1",
+            "unix-inbound-v1",
+            "expose",
+            "unexpose",
+            "peer-key",
+            "forwarding-request-id-v1",
+            "peer-slots-v1",
+            "connection-telemetry-v1",
+            "client-key-derivation-v1",
+            "mobile-expose-v1",
+            "derive",
+        ],
+    )
+else:
+    emit(
+        event="hello",
+        sidecar="dev",
+        tailcat="b4dc28e8aa8936f0a90a41ad8293a64e3d6b645f",
+        capabilities=[
+            "map-peer",
+            "unmap-peer",
+            "tailnet-membership-v1",
+            "tailnet-control-v1",
+            "unix-inbound-v1",
+            "expose",
+            "unexpose",
+            "peer-key",
+            "forwarding-request-id-v1",
+            "peer-slots-v1",
+            "connection-telemetry-v1",
+            "client-key-derivation-v1",
+            "derive",
+        ],
+    )
 
 # The real sidecar writes its failure explanation to stderr. Modelling that is
 # the point: the daemon used to read this stream and discard every chunk.
@@ -439,6 +463,61 @@ for raw in sys.stdin:
         _keys.pop(port, None)
         _established.pop(port, None)
         emit(command, event="unexposed", port=port)
+    elif op == "mobile-expose":
+        port = command.get("port")
+        target = command.get("target")
+        if (
+            type(port) is not int
+            or not 1024 <= port <= 65535
+            or not isinstance(target, str)
+            or not target.startswith("unix:")
+            or not os.path.isabs(target[5:])
+        ):
+            emit(
+                command,
+                event="error",
+                code="BAD_REQUEST",
+                message="Invalid mobile-expose request.",
+            )
+            continue
+        if port in {7447, 7448} or port in exposures or (
+            port in mobile_exposures and mobile_exposures[port] != target
+        ):
+            emit(
+                command,
+                event="error",
+                code="PORT_IN_USE",
+                message="port already in use",
+            )
+            continue
+        mobile_exposures[port] = target
+        emit(
+            command,
+            event="mobile-exposed",
+            port=port,
+            target=target,
+            proxyProtocol="v2",
+        )
+    elif op == "mobile-unexpose":
+        port = command.get("port")
+        if type(port) is not int or not 1024 <= port <= 65535:
+            emit(
+                command,
+                event="error",
+                code="BAD_REQUEST",
+                message="Invalid mobile-unexpose request.",
+            )
+            continue
+        if port not in mobile_exposures:
+            emit(
+                command,
+                event="error",
+                code="PORT_IN_USE",
+                message="port not exposed",
+            )
+            continue
+        mobile_exposures.pop(port, None)
+        emit(command, event="mobile-unexposed", port=port)
     elif op == "fixture-reload-roster":
         _roster[0] = _load_roster()
         for port, exposure in exposures.items():

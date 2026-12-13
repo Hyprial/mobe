@@ -95,7 +95,7 @@ def test_a_successful_signed_run_collects_exactly_the_verified_files(tmp_path: P
     assert SHA1 not in result.stdout and "identity <identity> (given, not printed)" in result.stdout
 
 
-@pytest.mark.parametrize("failing", ["sign_preflight", "wheel", "build_app", "verify_bundle", "sign", "verify_signed", "smoke_sigterm", "smoke_kill9", "verified_mismatch"])
+@pytest.mark.parametrize("failing", ["sign_preflight", "stage", "build_app", "verify_bundle", "sign", "verify_signed", "smoke_sigterm", "smoke_kill9", "verified_mismatch"])
 def test_a_failed_signed_run_leaves_only_text_and_evidence(tmp_path: Path, failing: str) -> None:
     repo, head, path = _setup(tmp_path)
     result = run_script(repo, _signed(head), path, {"FAKE_FAIL": failing})
@@ -129,6 +129,21 @@ def test_a_run_killed_with_sigkill_leaves_a_truthful_text_only_output(tmp_path: 
     assert "no dmg was collected" in not_signed
 
 
+def _interrupt_state(process, marker: Path, sent: str) -> str:
+    signals = marker.with_suffix(".signals")
+    received = signals.read_text().splitlines() if signals.exists() else []
+    ready = marker.read_text().strip() if marker.exists() else "absent"
+    try:
+        rows = subprocess.check_output(
+            ["ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,comm="], text=True, timeout=2,
+        ).splitlines()
+        members = [row.strip() for row in rows if row.split(None, 4)[2] == str(process.pid)]
+    except (OSError, subprocess.SubprocessError) as error:
+        members = [f"ps unavailable ({error})"]
+    return (f"package pid={process.pid} returncode={process.poll()} ready={ready!r} "
+            f"sent={sent} smoke_received={received} group(pid ppid pgid stat comm)={members}")
+
+
 def test_an_interrupt_during_a_smoke_leaves_the_signed_work_marked_unfinished(tmp_path: Path) -> None:
     repo, head, path = _setup(tmp_path)
     marker = tmp_path / "smoking"
@@ -138,14 +153,22 @@ def test_an_interrupt_during_a_smoke_leaves_the_signed_work_marked_unfinished(tm
     process = subprocess.Popen([BASH, "--noprofile", "--norc", "-e", "-o", "pipefail", str(repo / "scripts" / "build" / SCRIPT.name), *_signed(head)], cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         deadline = time.monotonic() + 60
-        while not marker.exists() and time.monotonic() < deadline:
+        while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert marker.exists()
+        assert marker.exists(), _interrupt_state(process, marker, "none")
         os.killpg(process.pid, signal.SIGINT)
-        assert process.wait(timeout=30) != 0
+        try:
+            returncode = process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            pytest.fail(_interrupt_state(process, marker, "SIGINT"))
+        assert returncode != 0
+        received = marker.with_suffix(".signals")
+        assert received.exists(), _interrupt_state(process, marker, "SIGINT")
+        assert received.read_text().splitlines() == ["SIGINT"]
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=5)
     signed = repo / "dist" / "shell-macos-work" / "signed"
     assert (signed / "mobe_0.0.0_aarch64-signed.dmg").is_file()
     assert "NOT a release" in (signed / "UNFINISHED.txt").read_text(encoding="utf-8")
@@ -236,3 +259,14 @@ def test_without_the_switch_verify_bundle_runs_the_archive_scan_and_fails_with_i
     failed = run_script(repo, [], path, {"FAKE_FAIL": "archives"})
     assert failed.returncode == 1
     assert _summary(failed.stdout)["verify_bundle"] == "FAILED"
+
+
+@pytest.mark.parametrize("key", ["seed_verified_mismatch", "verified_seed_mismatch"])
+def test_seed_evidence_mismatch_prevents_collection(tmp_path: Path, key: str) -> None:
+    repo, head, path = _setup(tmp_path)
+    result = run_script(repo, _signed(head), path, {"FAKE_FAIL": key})
+    assert result.returncode == 1
+    assert _summary(result.stdout)["collect"] == "FAILED"
+    assert "seedSha256" in result.stdout
+    assert not list(_out(repo).glob("*.dmg"))
+    assert not (_out(repo) / "SHA256SUMS").exists()

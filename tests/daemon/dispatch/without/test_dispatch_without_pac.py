@@ -33,6 +33,7 @@ from tests.support.runtime._owned_applications import owned_applications as owne
 import json
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 
@@ -54,6 +55,7 @@ from mobe.core.domain.messaging.inbox.links.io import (
 )
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.support.actor_hosts import new_actor_host
+from tests.support.runtime._tmp import mobe_test_tmp_root
 
 NODE = "gate-node"
 PI_NAME = "pi-worker"
@@ -131,8 +133,9 @@ class StatusOnlySupervisor:
         return ()
 
 
-def _application(tmp_path: Path, inbox: InboxService) -> DaemonApplication:
+def _application(tmp_path: Path, inbox: InboxService, home: Path) -> DaemonApplication:
     app = DaemonApplication(
+        mobe_home=home,
         state_dir=tmp_path / "state",
         socket_path=tmp_path / "daemon.sock",
         node_id=NODE,
@@ -146,14 +149,16 @@ def _application(tmp_path: Path, inbox: InboxService) -> DaemonApplication:
 
 
 @pytest.fixture
-def harness(tmp_path: Path):
-    """The daemon app and its daemon.jsonl reader, wired the standard way."""
+def harness(tmp_path: Path, request: pytest.FixtureRequest):
+    """Keep the hc socket in a short private home and the daemon logs under tmp_path."""
 
+    home = TemporaryDirectory(prefix="disp-", dir=mobe_test_tmp_root())
+    request.addfinalizer(home.cleanup)
     transport = LoopbackTransport()
     service = InboxService(tmp_path / "inbox.sqlite3", transport)
     transport.bind(service)
     transport.online.update({NODE, PI_URI, DRIVER_URI})
-    app = _application(tmp_path, service)
+    app = _application(tmp_path, service, Path(home.name))
 
     def events() -> list[dict]:
         deadline = time.monotonic() + 2

@@ -242,3 +242,90 @@ def test_existing_directory_without_manifest_is_never_replaced(inputs: dict[str,
     with pytest.raises(stage.StageError, match="runtime-manifest.json"):
         _stage(inputs, out)
     assert (out / "precious.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_windows_target_stages_pbs_windows_layout_and_prunes(tmp_path: Path) -> None:
+    stage = load("stage_runtime")
+    source = tmp_path / "win-inputs"
+    source.mkdir()
+    archive = source / "cpython-win.tar.gz"
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for directory in ("python", "python/DLLs", "python/Lib", "python/Scripts", "python/include", "python/libs", "python/tcl"):
+            _member(tar, directory, kind=tarfile.DIRTYPE, mode=0o755)
+        _member(tar, "python/python.exe", data=b"MZfake-python-exe", mode=0o755)
+        _member(tar, "python/python312.dll", data=b"MZfake-dll", mode=0o755)
+        _member(tar, "python/pythonw.exe", data=b"MZfake-pythonw", mode=0o755)
+        _member(tar, "python/DLLs/_ssl.pyd", data=b"MZssl", mode=0o755)
+        _member(tar, "python/DLLs/_tkinter.pyd", data=b"MZtk", mode=0o755)
+        _member(tar, "python/DLLs/tcl86t.dll", data=b"MZtcl", mode=0o755)
+        _member(tar, "python/DLLs/_testcapi.pyd", data=b"MZtest", mode=0o755)
+        _member(tar, "python/Lib/os.py", data=b"VALUE = {'a', 'b'}\n")
+        _member(tar, "python/Lib/__pycache__/os.cpython-312.pyc", data=b"stale")
+        _member(tar, "python/Lib/site-packages/pip/__init__.py", data=b"")
+        for pruned in ("test", "idlelib", "tkinter", "turtledemo", "ensurepip"):
+            _member(tar, f"python/Lib/{pruned}/__init__.py", data=b"")
+        _member(tar, "python/Scripts/pip.exe", data=b"MZpip", mode=0o755)
+        _member(tar, "python/include/Python.h", data=b"")
+        _member(tar, "python/libs/python312.lib", data=b"")
+        _member(tar, "python/tcl/tcl8.6/init.tcl", data=b"")
+    data = buffer.getvalue()
+    archive.write_bytes(data)
+
+    release = json.dumps({"sourceCommit": COMMIT}).encode()
+    wheel = _wheel(
+        source,
+        "mobe",
+        WHEEL_VERSION,
+        {
+            "mobe/__init__.py": b"NAMES = {'w', 'x'}\n",
+            "mobe/_gui/release.json": release,
+            f"mobe-{WHEEL_VERSION}.dist-info/entry_points.txt": b"[console_scripts]\nmobe = mobe:main\n",
+        },
+        tag="cp312-cp312-win_amd64",
+    )
+    dependency = _wheel(source, "fakedep", "1.0", {"fakedep/__init__.py": b"X = 1\n"})
+    requirements = source / "requirements.txt"
+    requirements.write_text(f"fakedep @ {dependency.as_uri()} --hash=sha256:{_sha(dependency.read_bytes())}\n", encoding="utf-8")
+
+    win_target = "x86_64-pc-windows-msvc"
+    lock = json.loads(LOCK.read_text(encoding="utf-8"))
+    lock["targets"][win_target]["sha256"] = _sha(data)
+    lock["targets"][win_target]["size"] = len(data)
+    lock_path = source / "runtime-lock.json"
+    lock_path.write_text(json.dumps(lock), encoding="utf-8")
+
+    out = tmp_path / "win-runtime"
+    manifest = stage.stage(
+        target=win_target,
+        wheel=wheel,
+        out=out,
+        lock_path=lock_path,
+        archive=archive,
+        requirements=requirements,
+        offline=True,
+    )
+    assert manifest["target"] == win_target
+    assert (out / "python.exe").is_file()
+    assert (out / "python312.dll").is_file()
+    assert (out / "DLLs" / "_ssl.pyd").is_file()
+    assert (out / "Lib" / "site-packages" / "mobe" / "__init__.py").is_file()
+    assert list((out / "Lib" / "site-packages" / "mobe" / "__pycache__").glob("__init__.cpython-312.pyc"))
+    for pruned in (
+        "pythonw.exe",
+        "Scripts",
+        "include",
+        "libs",
+        "tcl",
+        "DLLs/_tkinter.pyd",
+        "DLLs/tcl86t.dll",
+        "DLLs/_testcapi.pyd",
+        "Lib/test",
+        "Lib/idlelib",
+        "Lib/tkinter",
+        "Lib/ensurepip",
+        "Lib/site-packages/pip",
+        "Lib/site-packages/Scripts",
+    ):
+        assert not (out / pruned).exists(), pruned
+    assert b"stale" not in b"".join(path.read_bytes() for path in out.rglob("*.pyc"))

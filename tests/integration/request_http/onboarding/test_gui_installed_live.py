@@ -9,6 +9,10 @@ plus ``ps`` state), not a ``/proc`` read, so a zombie counts as gone on macOS to
 Decision (2026-11-26): a frontend left after the run is killed through its
 process group where ``os.killpg`` exists and by pid otherwise (on Windows
 ``os.kill`` with 9 is ``TerminateProcess``), so the teardown is not POSIX-only.
+Decision (KP-299, 2026-12-08): the plan asks for port 0 and the test takes the
+port the host bound from the session's plan. A number picked by binding port 0
+in the test and closing it again could be taken before the host bound it, which
+failed the launch with ``GUI_PORT_IN_USE``.
 """
 
 from __future__ import annotations
@@ -57,12 +61,6 @@ def _assets(root: Path) -> Path:
     )
     resources.write_manifest(directory, manifest)
     return directory
-
-
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
 
 
 def _wait_for_socket(daemon: subprocess.Popen[bytes], socket_path: Path, log: Path) -> None:
@@ -131,11 +129,12 @@ def test_installed_launch_serves_the_real_daemon_through_the_python_host(
             monkeypatch.setattr(
                 target_launch, "installed_asset_root", lambda: _assets(root).resolve()
             )
-            port = _free_port()
-            plan = launcher.build_plan("", port=port, no_open=True, environ=env, cwd=root)
+            plan = launcher.build_plan("", port=0, no_open=True, environ=env, cwd=root)
             assert plan.driver == "daemon"
             assert plan.admission is not None and plan.admission.principal == f"user:{OWNER}"
             session = launcher.start_session(plan, json_output=True)
+            port = session.plan.port
+            assert isinstance(port, int) and port > 0
             assert session.handoff_path is not None
             launch = session.handoff_path.read_text(encoding="utf-8").strip()
             origin, _, fragment = launch.partition("#grant=")

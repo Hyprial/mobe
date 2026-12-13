@@ -1,4 +1,14 @@
-"""MethodSpec declarations for ``agent.cell.get`` and ``agent.cell.update`` (I6-3)."""
+"""MethodSpec declarations for ``agent.cell.get`` and ``agent.cell.update`` (I6-3).
+
+Decision (GUI rework C3, 2026-12-08, revised after review): cell params stay
+free-form, but ``agent.cell.update`` declares the ``responsibility`` key as a
+string of 1-500 characters, so an over-long or non-string value is refused
+with ``INVALID_ARGUMENT`` before the cell runtime is called.  The
+``agent.cell.get`` result leaves the key open: a cell written before the
+bound, or replicated from another node, may hold any JSON there, and a bound
+on the result would fail the whole read with ``DAEMON_ERROR``.  The GUI shows
+the key only when it is a string.  No daemon code reads the key.
+"""
 
 from __future__ import annotations
 
@@ -39,6 +49,13 @@ _CELL_MEMBER_ITEM = {
     "additionalProperties": False,
 }
 
+_RESPONSIBILITY = {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 500,
+    "description": "What the agent is responsible for, in the owner's words; shown on its card.",
+}
+
 _PARAMS_MAP = {
     "type": "object",
     "propertyNames": _STRING,
@@ -47,6 +64,7 @@ _PARAMS_MAP = {
 
 _AGENT_PARAMS_MAP = {
     "type": "object",
+    "properties": {"responsibility": _RESPONSIBILITY},
     "additionalProperties": _ANY_JSON,
 }
 
@@ -74,6 +92,17 @@ _SNAPSHOT_MEMBER = {
         "lastError": {"type": ["string", "null"]},
         "policyRevision": {"type": ["integer", "null"], "minimum": 0},
         "policyDigest": {"type": ["string", "null"]},
+        "terminal": {
+            "type": "object",
+            "properties": {
+                "status": {"enum": ["idle", "working", "done", "blocked", "error", None]},
+                "statusKind": {"enum": ["permission", "question", "auth", None]},
+                "statusSinceMs": {"type": ["integer", "null"], "minimum": 0},
+                "waitingForTurnEnd": {"type": "boolean"},
+            },
+            "required": ["status", "statusKind", "statusSinceMs", "waitingForTurnEnd"],
+            "additionalProperties": False,
+        },
     },
     "required": [
         "name",
@@ -243,13 +272,6 @@ AGENT_CELL_GET_SPEC = MethodSpec(
             ipc_errors.AGENT_NOT_FOUND,
             description="No agent with that name is registered on this machine.",
         ),
-        MethodError(
-            ipc_errors.USER_AGENT_IMMUTABLE,
-            description=(
-                "The named agent is the owner's user agent and the caller is not the "
-                "host local operator, who alone reads its cell."
-            ),
-        ),
         _AGENT_ERROR,
         MethodError(
             ipc_errors.DAEMON_ERROR,
@@ -281,10 +303,6 @@ AGENT_CELL_UPDATE_SPEC = MethodSpec(
                 "their adapter and user connections, "
                 "or expectedRevision conflicts with current revision (data carries expected/current)."
             ),
-        ),
-        MethodError(
-            ipc_errors.CALLER_NOT_AUTHORIZED,
-            description="Only the host local operator may update an agent cell.",
         ),
         MethodError(
             ipc_errors.AGENT_NOT_FOUND,

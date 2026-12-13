@@ -176,7 +176,7 @@
 # the roundtrip budget (0.5.5.1 hotfix, 2026-10-28).
 #
 # >>> FORWARDING_RECONCILE_TIMEOUT
-# A join/execute bootstrap step waits (bounded by the request path) for the
+# A join bootstrap step waits (bounded by the request path) for the
 # forwarding reconcile it requested; the cadence did not finish one in time,
 # or the run it waited on failed without a code of its own.
 #
@@ -188,6 +188,12 @@
 # >>> ORGFS_ACL_SPACE_EXTERNAL_MUTATION
 # Every external ACL-space mutation is refused at the shared orgfs.* bridge;
 # only daemon-internal org lifecycle code may write the space.
+#
+# >>> ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG
+# Cell permission boundary (2026-12-09): ``orgfs.invite`` and
+# ``orgfs.remove_member`` refuse an org directory space, sub-orgs included;
+# its members change only through ``org.invite`` / ``org.remove``, named in
+# the ``use`` detail.  ACL spaces keep ORGFS_ACL_SPACE_EXTERNAL_MUTATION.
 #
 # >>> ORGFS_LAYOUT_UNSUPPORTED
 # OrgFS minimal (design 2026-11-25 §2.7, phase D P0): a space directory in the
@@ -226,8 +232,9 @@
 # sees one stable surface.
 #
 # >>> TRANSFER_CREDENTIALS
-# Minted by transfer.receive when the credential staging/bundle is absent
-# or incomplete (daemon IPC error channel).
+# Retired, no producer. transfer.receive minted it when the credential
+# staging/bundle was absent or incomplete; #352 (D5, credential-free teleport)
+# removed that staging path. Kept because the registry is grow-only.
 #
 # >>> TRANSFER_CONTAINER
 # Minted by the container pipeline (docker run/volume/load failures),
@@ -245,6 +252,9 @@
 # its policy would fall back to the host key without the host owner's grant.
 # The target refuses before anything is written; it never opens the envelope
 # and never touches the host's own credentials behind the operator's back.
+# Retired, no producer, and CREDENTIAL_ENVELOPE_INVALID likewise: neither had a
+# producer before #352, which then removed the credential envelope module.
+# Both are kept because the registry is grow-only.
 #
 # >>> SANDBOX_SMOKE_FAILED
 # Minted by transfer.receive when the mapping-time sandbox smoke exercises
@@ -288,6 +298,18 @@
 # 2026-12-03 A8 (owner approved): PI_P2_LAUNCH_UNTRUSTED (formerly a class
 # attribute of the Pi adapter's trust error) becomes this code, with the same
 # `data.harness`.
+#
+# >>> MODEL_GATEWAY_PROXY_UNSUPPORTED
+# t1rd ruling 2026-12-08 (KP-223 gap B); frozen-set membership: owner
+# 2026-12-08 批准.  network.expose refuses kind
+# model-gateway with proxyProtocol v2, the default included, before the sidecar
+# is called.  Magpie answers a connection that opens with a PROXY v2 header
+# with 400, so such an exposure would admit a grant and then fail every call.
+#
+# >>> PROXY_REVISION_CONFLICT
+# N2 daemon proxy settings (2026-12-12): daemon.proxy.set requires optimistic
+# concurrency via expectedRevision; a stale revision is refused with HTTP 409
+# and data containing currentRevision only so the caller reloads before retrying.
 #
 # >>> ALL_CODES
 #: Every registered proto-facing code.  Membership is frozen by test; a
@@ -335,6 +357,13 @@ Rules:
   a group conversation (``g.`` id) that no readable chat space holds, and
   a caller that is not a current member of the group it names.  Both were
   approved by the repository owner on 2026-11-19.
+- ``BLOCK_NOT_FOUND`` and ``BLOCK_NOT_PUBLISHABLE`` (feed/recap #746, Slice 3,
+  2026-12-13): raised by ``conversations.block.edit`` and ``feed.blocks.publish``
+  when a conversation has no block with the given id or when a non-recap block
+  is targeted for publication.
+- ``FEED_REF_INVALID`` (feed/recap #746, Slice 4c, 2026-12-13): raised by
+  ``feed.blocks.ref.resolve`` when ``ref`` does not match the
+  ``mobe://feed/<conversationId>/<blockId>`` grammar.
 """
 
 USER_KEY_ABSENT = "USER_KEY_ABSENT"
@@ -344,6 +373,11 @@ USER_KEY_QUARANTINED = "USER_KEY_QUARANTINED"
 PURPOSE_UNKNOWN = "PURPOSE_UNKNOWN"
 PAYLOAD_INVALID = "PAYLOAD_INVALID"
 RATE_LIMITED = "RATE_LIMITED"
+ORG_REQUESTS_CLOSED = "ORG_REQUESTS_CLOSED"
+ORG_REQUEST_OWNER_UNSUPPORTED = "ORG_REQUEST_OWNER_UNSUPPORTED"
+ORG_REQUEST_AUTHORITY_CHANGED = "ORG_REQUEST_AUTHORITY_CHANGED"
+REQUEST_EXPIRED = "REQUEST_EXPIRED"
+REQUEST_PENDING = "REQUEST_PENDING"
 DAEMON_ERROR = "DAEMON_ERROR"
 INVALID_REQUEST = "INVALID_REQUEST"
 INVALID_ARGUMENT = "INVALID_ARGUMENT"
@@ -402,6 +436,9 @@ INVALID_AGENT_NAME = "INVALID_AGENT_NAME"
 USER_AGENT_IMMUTABLE = "USER_AGENT_IMMUTABLE"
 CONVERSATION_NOT_FOUND = "CONVERSATION_NOT_FOUND"
 CONVERSATION_NOT_MEMBER = "CONVERSATION_NOT_MEMBER"
+BLOCK_NOT_FOUND = "BLOCK_NOT_FOUND"
+BLOCK_NOT_PUBLISHABLE = "BLOCK_NOT_PUBLISHABLE"
+FEED_REF_INVALID = "FEED_REF_INVALID"
 AGENT_ADDRESS_RETIRED = "AGENT_ADDRESS_RETIRED"
 AGENT_CREATE_COMMIT_FAILED = "AGENT_CREATE_COMMIT_FAILED"
 AGENT_CREATE_ROLLBACK_PENDING = "AGENT_CREATE_ROLLBACK_PENDING"
@@ -466,8 +503,10 @@ SERVICE_REGISTRY_INVALID = "SERVICE_REGISTRY_INVALID"
 SERVICE_DEVICE_UNAVAILABLE = "SERVICE_DEVICE_UNAVAILABLE"
 SERVICE_NOT_AUTHORIZED = "SERVICE_NOT_AUTHORIZED"
 MEMBERSHIP_SIDECAR_TIMEOUT = "MEMBERSHIP_SIDECAR_TIMEOUT"
+ORG_ACTOR_TIMEOUT = "ORG_ACTOR_TIMEOUT"
 FORWARDING_RECONCILE_TIMEOUT = "FORWARDING_RECONCILE_TIMEOUT"
 FORWARDING_RECONCILE_FAILED = "FORWARDING_RECONCILE_FAILED"
+MODEL_GATEWAY_PROXY_UNSUPPORTED = "MODEL_GATEWAY_PROXY_UNSUPPORTED"
 ROUTINE_SCHEMA_ERROR = "ROUTINE_SCHEMA_ERROR"
 ENFORCEMENT_ERROR = "ENFORCEMENT_ERROR"
 ENFORCEMENT_SCOPE_INVALID = "ENFORCEMENT_SCOPE_INVALID"
@@ -491,6 +530,7 @@ ORGFS_LAYOUT_UNSUPPORTED = "ORGFS_LAYOUT_UNSUPPORTED"
 ORGFS_INVALID_URI = "invalid-uri"
 ORGFS_CROSS_SPACE_URI = "cross-space-uri"
 ORGFS_ACL_SPACE_EXTERNAL_MUTATION = "ORGFS_ACL_SPACE_EXTERNAL_MUTATION"
+ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG = "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG"
 ORG_ACL_WRITE_DENIED = "ORG_ACL_WRITE_DENIED"
 ORG_ACL_GRANT_FORBIDDEN = "ORG_ACL_GRANT_FORBIDDEN"
 ORG_ACL_GRANT_NOT_OWNED = "ORG_ACL_GRANT_NOT_OWNED"
@@ -535,7 +575,6 @@ TRANSFER_CUSTODY_UNAVAILABLE = "TRANSFER_CUSTODY_UNAVAILABLE"
 TRANSFER_PIN_CONFLICT = "TRANSFER_PIN_CONFLICT"
 TRANSFER_START_FAILED = "TRANSFER_START_FAILED"
 STRICT_RESUME_FAILED = "STRICT_RESUME_FAILED"
-INTERACTIVE_CARRIER_STOP_FAILED = "INTERACTIVE_CARRIER_STOP_FAILED"
 RESUME_SESSION_NOT_FOUND = "RESUME_SESSION_NOT_FOUND"
 TRANSFER_PREREQUISITE = "TRANSFER_PREREQUISITE"
 TRANSFER_CREDENTIALS = "TRANSFER_CREDENTIALS"
@@ -580,6 +619,7 @@ INTERACTIVE_KEY_CONNECTION_UNSUPPORTED = "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
 TERMINAL_STILL_FINISHING = "TERMINAL_STILL_FINISHING"
 TERMINAL_HOST_UNAVAILABLE = "TERMINAL_HOST_UNAVAILABLE"
 TERMINAL_SOCKET_PATH_TOO_LONG = "TERMINAL_SOCKET_PATH_TOO_LONG"
+PROXY_REVISION_CONFLICT = "PROXY_REVISION_CONFLICT"
 
 
 ALL_CODES: frozenset[str] = frozenset(

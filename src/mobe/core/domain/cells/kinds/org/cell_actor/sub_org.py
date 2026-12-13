@@ -10,17 +10,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 import json
 from pathlib import Path
 from typing import Any
 
 from mobe.core.domain.cells.ports import CellRuntimePort
 from mobe.core.edge.services.forwarding.membership.hardening.left_orgs import read_left_orgs
-from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.domain.cells.kinds.org.network.state import org_create_intent
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.identity import ORG_META_DOC, org_from_space_name, org_space_name
+from mobe.core.runtime.ports import AllLocal, SubSpace, TailnetError
 from mobe.kernel import canonical_user_uri, is_user_id_segment, keyed_cell_id
 
 
@@ -387,68 +387,63 @@ def resolve_org_parent_param(
             f"sub-org {org!r} tailnet hint {tailnet_hint!r} mismatches root tailnet {root_tailnet!r}",
         )
     effective_tailnet = root_tailnet
-    if effective_tailnet == space_id:
+    tailnet = getattr(app, "_tailnet_service", None)
+    if tailnet is not None:
+        try:
+            tailnet.bind(
+                SubSpace(
+                    space_id=space_id,
+                    root_space_id=effective_tailnet,
+                    parent_space_id=immediate_space_id,
+                )
+            )
+        except ValueError as error:
+            raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", str(error)) from error
+    elif effective_tailnet == space_id:
         raise OrgNetworkError(
             "ORG_ACTION_NOT_AUTHORIZED",
             f"sub-org {org!r} cannot use its own directorySpace as org.tailnet",
         )
     if not getattr(app, "network_isolated", False):
-        supervisor = getattr(app, "_forwarding_supervisor", None)
-        if supervisor is None:
-            starter = getattr(app, "_start_forwarding_supervisor", None)
-            if callable(starter):
-                starter()
-                supervisor = getattr(app, "_forwarding_supervisor", None)
-        membership_req = (
-            getattr(supervisor, "membership_request", None)
-            if supervisor is not None
-            else None
-        )
-        if not callable(membership_req):
-            raise OrgNetworkError(
-                "MEMBERSHIP_NOT_INITIALIZED",
-                f"tailnet sidecar unavailable for root org tailnet {effective_tailnet!r}",
-            )
-        try:
-            status = membership_req("membership-status", {})
-        except ForwardingSidecarError as error:
-            raise OrgNetworkError(error.code, str(error), error.details) from error
-        tailnets = status.get("tailnets", ()) if isinstance(status, Mapping) else ()
-        if any(
-            isinstance(item, Mapping) and item.get("tailnetId") == space_id
-            for item in tailnets
-        ):
-            raise OrgNetworkError(
-                "ORG_ACTION_NOT_AUTHORIZED",
-                f"org {org!r} space {space_id!r} already has its own initialized tailnet and cannot be bound as a sub-org",
-            )
-        matched = next(
-            (
-                item
-                for item in tailnets
-                if isinstance(item, Mapping) and item.get("tailnetId") == effective_tailnet
-            ),
-            None,
-        )
-        if matched is None:
-            raise OrgNetworkError(
-                "MEMBERSHIP_NOT_INITIALIZED",
-                f"root org tailnet {effective_tailnet!r} is not initialized in sidecar",
-            )
-        local_node_id = getattr(app, "node_id", None)
-        authority_device_id = matched.get("authorityDeviceId")
-        if (
-            not isinstance(local_node_id, str)
-            or not local_node_id
-            or matched.get("role") != "authority"
-            or not isinstance(authority_device_id, str)
-            or authority_device_id != local_node_id
-            or matched.get("memberReady") is False
-        ):
-            raise OrgNetworkError(
-                "AUTHORITY_REQUIRED",
-                f"this device {local_node_id!r} is not the active authority for root org tailnet {effective_tailnet!r}",
-            )
+        if tailnet is not None:
+            try:
+                if getattr(app, "_forwarding_supervisor", None) is None:
+                    app._start_forwarding_supervisor()
+                snapshot = tailnet.status(AllLocal())
+            except TailnetError as error:
+                raise OrgNetworkError(error.code, str(error), error.details) from error
+            if snapshot.source == "unavailable":
+                raise OrgNetworkError(
+                    "MEMBERSHIP_NOT_INITIALIZED",
+                    f"tailnet sidecar unavailable for root org tailnet {effective_tailnet!r}",
+                )
+            if snapshot.tailnet(space_id) is not None:
+                raise OrgNetworkError(
+                    "ORG_ACTION_NOT_AUTHORIZED",
+                    f"org {org!r} space {space_id!r} already has its own initialized tailnet and cannot be bound as a sub-org",
+                )
+            matched_row = snapshot.tailnet(effective_tailnet)
+            if matched_row is None:
+                raise OrgNetworkError(
+                    "MEMBERSHIP_NOT_INITIALIZED",
+                    f"root org tailnet {effective_tailnet!r} is not initialized in sidecar",
+                )
+            local_node_id = getattr(app, "node_id", None)
+            authority_device_id = matched_row.authority_device_id
+            if (
+                not isinstance(local_node_id, str)
+                or not local_node_id
+                or matched_row.role != "authority"
+                or not isinstance(authority_device_id, str)
+                or authority_device_id != local_node_id
+                or matched_row.member_ready is False
+            ):
+                raise OrgNetworkError(
+                    "AUTHORITY_REQUIRED",
+                    f"this device {local_node_id!r} is not the active authority for root org tailnet {effective_tailnet!r}",
+                )
+        else:
+            raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable.")
     return (
         {
             "cellId": immediate_cell_id,
@@ -586,11 +581,15 @@ def snapshot_sub_org_status(
     space_id: str | None,
     writable: bool,
 ) -> tuple[str | None, str | None, bool, tuple[str, ...]]:
-    """Compute lightweight sub-org snapshot convergence fields from cell/OrgFS."""
+    """Project sub-org snapshot diagnostics from current directory membership."""
 
     if space_id is None:
         return None, None, False, ()
-    from mobe.core.domain.cells.kinds.org.network.policy import roles_from_orgfs
+    from mobe.core.domain.cells.kinds.org.cell_actor.sync import (
+        _directory_roles,
+        _local_authority,
+        _local_legacy_binding,
+    )
 
     runtime: CellRuntimePort | None = getattr(app, "_cell_runtime", None)
     if runtime is None and writable:
@@ -603,29 +602,24 @@ def snapshot_sub_org_status(
     if parent_org is None:
         return None, tailnet_id, False, ()
 
-    member_usernames: dict[str, str] = {}
-    if writable and runtime is not None:
-        cell = _lookup_parent_cell(runtime, space_id)
-        if cell is not None:
-            raw_members = cell.param("org.members") or {}
-            member_usernames = {
-                m.ref: str((raw_members.get(m.ref) or {}).get("username") or m.ref)
-                for m in cell.members
-            }
-    if not member_usernames:
-        fs = _orgfs_facade(app)
-        if fs is not None:
-            try:
-                member_usernames = {name: name for name in roles_from_orgfs(fs, org)}
-            except (OrgFsError, ValueError):
-                member_usernames = {}
-    return compute_sub_org_roster_status(
-        app,
-        runtime=runtime,
-        org=org,
-        space_id=space_id,
-        member_usernames=member_usernames,
-    )
+    fs = _orgfs_facade(app)
+    _, space = _find_org_by_space_id(fs, space_id)
+    bindings = _local_legacy_binding(app, _local_authority(app))
+    try:
+        roles = _directory_roles(fs, space_id, space.owner) if space is not None else {}
+    except (OrgFsError, ValueError):
+        roles = {}
+    try:
+        return compute_sub_org_roster_status(
+            app,
+            runtime=runtime,
+            org=org,
+            space_id=space_id,
+            member_refs={bindings.get(principal, principal) for principal in roles},
+            bindings=bindings,
+        )
+    except (OrgFsError, ValueError):
+        return parent_org, tailnet_id, False, ()
 
 
 def compute_sub_org_roster_status(
@@ -633,10 +627,13 @@ def compute_sub_org_roster_status(
     *,
     runtime: CellRuntimePort | None,
     org: str,
-    space_id: str | None,
-    member_usernames: Mapping[str, str],
+    space_id: str,
+    member_refs: Collection[str],
+    bindings: Mapping[str, str],
 ) -> tuple[str | None, str | None, bool, tuple[str, ...]]:
-    """Compute parent link, inherited tailnet, parent_missing, and out_of_parent_members."""
+    """Compare child seats with the active seats of each ancestor directory."""
+
+    from mobe.core.domain.cells.kinds.org.cell_actor.sync import _directory_roles
 
     parent_org, tailnet_id = read_sub_org_cell_binding(
         app, runtime=runtime, org=org, space_id=space_id
@@ -645,51 +642,39 @@ def compute_sub_org_roster_status(
         return None, tailnet_id, False, ()
 
     fs = _orgfs_facade(app)
+    spaces = fs.spaces() if fs is not None else ()
     left = _left_orgs(app)
-    ancestors: list[Any] = []
+    ancestors = []
     seen = {org_space_name(org)}
     curr = org_space_name(parent_org)
-    parent_missing = False
+    expected_space_id = _read_meta(fs, space_id).get("parentSpaceId")
 
     while True:
         if curr in seen or curr in left:
-            parent_missing = True
-            break
+            return parent_org, tailnet_id, True, tuple(sorted(member_refs))
         seen.add(curr)
-        curr_space = _find_space_by_org(fs, curr)
-        if curr_space is None or _is_meta_deleted(_read_meta(fs, curr_space.space_id)):
-            parent_missing = True
-            break
-        ancestors.append(curr_space)
+        matches = [
+            space for space in spaces
+            if space.name == curr
+            and (expected_space_id is None or space.space_id == expected_space_id)
+        ]
+        if len(matches) != 1:
+            return parent_org, tailnet_id, True, tuple(sorted(member_refs))
+        ancestor = matches[0]
+        meta = _read_meta(fs, ancestor.space_id)
+        if _is_meta_deleted(meta):
+            return parent_org, tailnet_id, True, tuple(sorted(member_refs))
+        ancestors.append(ancestor)
         next_parent, _ = read_sub_org_cell_binding(
-            app, runtime=runtime, org=curr, space_id=curr_space.space_id
+            app, runtime=runtime, org=curr, space_id=ancestor.space_id
         )
         if next_parent is None:
             break
         curr = org_space_name(next_parent)
+        expected_space_id = meta.get("parentSpaceId")
 
-    if parent_missing:
-        return (
-            parent_org,
-            tailnet_id,
-            True,
-            tuple(sorted(member_usernames)),
-        )
-
-    out_of_parent: list[str] = []
-    for key, uname in sorted(member_usernames.items()):
-        uid_ref = key if is_user_id_segment(key) else None
-        confirmed = all(
-            _is_member_confirmed_in_space(
-                app,
-                fs=fs,
-                runtime=runtime,
-                space_id=anc_space.space_id,
-                uid_ref=uid_ref,
-                username=uname,
-            )
-            for anc_space in ancestors
-        )
-        if not confirmed:
-            out_of_parent.append(key)
-    return parent_org, tailnet_id, False, tuple(out_of_parent)
+    in_parent = set(member_refs)
+    for ancestor in ancestors:
+        roles = _directory_roles(fs, ancestor.space_id, ancestor.owner)
+        in_parent.intersection_update(bindings.get(principal, principal) for principal in roles)
+    return parent_org, tailnet_id, False, tuple(sorted(set(member_refs) - in_parent))

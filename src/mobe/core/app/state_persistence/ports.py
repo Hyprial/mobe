@@ -14,8 +14,7 @@ from typing import Any, Literal
 from uuid import uuid4
 from mobe.kernel import CallCostCounters
 from mobe.core.runtime.agent.desired_state  import (
-    DesiredState, DesiredStateStore, InteractiveSession,
-    PendingSessionAgentEffect,
+    DesiredState, DesiredStateStore,
 )
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app.lifecycle_manager  import (
@@ -39,32 +38,28 @@ if TYPE_CHECKING:
     from .authority import StatePersistenceAuthority
 from .commands import (
     ApplyHarnessLifecycle,
-    ApplySessionLifecycle,
     BackfillDomainAttestedEffects,
-    ClaimInteractiveSession,
-    ClaimInteractiveWithAgentEffects,
     CompareAndSaveDesired,
     CompleteHarnessLifecycle,
     CompleteLifecycleEffect,
-    CompleteSessionAgentEffect,
     ConfirmDomainReceipt,
     ConfirmHarnessLifecycle,
+    ConfirmMemberHandover,
     DesiredQuery,
     ExpireInterruptedReceipts,
     FailHarnessRemoval,
     InterruptRunningLifecycle,
     JournalQuery,
     MarkHarnessFailed,
+    ShelveTerminalLaunch,
     MarkLifecycleEffectDispatched,
     MarkLifecycleReceiptRetired,
     NextLifecycleGeneration,
-    NormalizeInteractiveSessions,
     PrepareLifecycleEffect,
     ReadDesiredQuery,
     ReadJournalQuery,
     RecordHarnessLifecycleFailure,
     RecordHarnessRestoreSettlement,
-    RecordSessionAgentEffects,
     RemoveAdapterRegistration, SetAdapterIntent,
     RemoveHarness,
     ReserveLifecycle,
@@ -75,13 +70,11 @@ from .commands import (
     SetLifecycleState,
     SetMailboxRole,
     StateCommand,
-    StateCostOrigin,
     StateProjection,
     SetServiceConnection,
     RemoveServiceConnection,
     SetServiceRegistry,
     SyncHarnessSessionRefs,
-    UnregisterInteractiveSession,
     UpdateZenohEndpoints,
     UpsertHarness,
     _snapshot_payload,
@@ -158,6 +151,15 @@ class _Projection:
             spec = worker_spec(self._snapshot.desired.harnesses, name, excluding=excluding)
             return replace(spec) if spec is not None else None
 
+    def interactive_member_specs(self) -> tuple[HarnessLaunchSpec, ...]:
+        """Copy the running interactive member rows, not the whole state."""
+
+        from mobe.core.runtime.harness import running_interactive_members
+
+        with self._lock:
+            rows = running_interactive_members(self._snapshot.desired.harnesses)
+            return tuple(replace(spec) for spec in rows)
+
     def publish(self, desired: DesiredState) -> None:
         with self._lock:
             if desired == self._snapshot.desired:
@@ -181,6 +183,8 @@ def run_journal_query(journal: _LifecycleStore, command: ReadJournalQuery) -> An
         assert op_id is not None
         if command.operation is JournalQuery.LOAD:
             result = journal.load(op_id)
+        elif command.operation is JournalQuery.LOAD_RESERVATION:
+            result = journal.load_reservation(op_id)
         elif command.operation is JournalQuery.STATE:
             result = journal.state(op_id)
         elif command.operation is JournalQuery.RESULT:
@@ -248,11 +252,6 @@ class _Generation:
                     raise TypeError("unsupported desired query")
             elif isinstance(command, ReadJournalQuery):
                 result = run_journal_query(self.journal, command)
-            elif isinstance(command, NormalizeInteractiveSessions):
-                result = self.desired.normalize_interactive_sessions(
-                    rewrites=command.rewrites
-                )
-                self.projection.publish(self.desired.published_state())
             elif isinstance(command, CompareAndSaveDesired):
                 if command.expected_version != self.projection.read().version:
                     raise StatePersistenceVersionConflict(
@@ -260,9 +259,6 @@ class _Generation:
                     )
                 self.desired.save(command.desired)
                 result = command.desired
-                self.projection.publish(self.desired.published_state())
-            elif isinstance(command, ApplySessionLifecycle):
-                result = self.desired.apply_session_lifecycle(command.request)
                 self.projection.publish(self.desired.published_state())
             elif isinstance(command, ApplyHarnessLifecycle):
                 result = self.desired.apply_harness_lifecycle(
@@ -285,34 +281,16 @@ class _Generation:
                     command.domain, command.attempt_token, command.resource_token
                 )
                 self.projection.publish(self.desired.published_state())
-            elif isinstance(command, ClaimInteractiveSession):
-                result = self.desired.claim_interactive_with_effects(
-                    command.session, command.effects
-                )
-                self.projection.publish(self.desired.published_state())
-            elif isinstance(command, ClaimInteractiveWithAgentEffects):
-                result = self.desired.claim_interactive_with_agent_effects(
-                    command.session, command.bind_effect
-                )
-                self.projection.publish(self.desired.published_state())
-            elif isinstance(command, UnregisterInteractiveSession):
-                if command.session_ref is None:
-                    result = self.desired.unregister_interactive(command.actor)
-                else:
-                    result = self.desired.unregister_interactive_if_current(
-                        command.actor, command.session_ref, command.effects
-                    )
-                self.projection.publish(self.desired.published_state())
-            elif isinstance(command, RecordSessionAgentEffects):
-                result = self.desired.record_session_agent_effects(command.effects)
-                self.projection.publish(self.desired.published_state())
-            elif isinstance(command, CompleteSessionAgentEffect):
-                result = self.desired.complete_session_agent_effect(command.effect_id)
-                self.projection.publish(self.desired.published_state())
             elif isinstance(command, ConfirmHarnessLifecycle):
                 result = self.desired.confirm_harness_lifecycle(
                     command.attempt_token, command.resource_token, command.spec,
-                    generation=command.generation, version=command.version,
+                    generation=command.generation, version=command.version, defer_handover=command.defer_handover,
+                )
+                self.projection.publish(self.desired.published_state())
+            elif isinstance(command, ConfirmMemberHandover):
+                result = self.desired.confirm_member_handover(
+                    command.name, command.member, command.harness,
+                    command.attempt_token, command.resource_token, command.sources,
                 )
                 self.projection.publish(self.desired.published_state())
             elif isinstance(command, CompleteHarnessLifecycle):
@@ -339,8 +317,14 @@ class _Generation:
             elif isinstance(command, MarkHarnessFailed):
                 result = self.desired.mark_harness_failed(command.harness, command.name, command.member)
                 self.projection.publish(self.desired.published_state())
+            elif isinstance(command, ShelveTerminalLaunch):
+                result = self.desired.shelve_terminal_launch(command.spec, command.resource_token)
+                self.projection.publish(self.desired.published_state())
             elif isinstance(command, UpsertHarness):
-                result = self.desired.upsert_harness(command.spec)
+                if command.require_absent:
+                    result = self.desired.upsert_harness(command.spec, require_absent=True)
+                else:
+                    result = self.desired.upsert_harness(command.spec)
                 self.projection.publish(self.desired.published_state())
             elif isinstance(command, RemoveHarness):
                 result = self.desired.remove_harness(command.harness, command.name, command.member)
@@ -466,17 +450,14 @@ class _Generation:
             else:
                 raise TypeError("unsupported state persistence command")
         except Exception as error:
-            if isinstance(command, (*MODEL_BINDING_COMMANDS, NormalizeInteractiveSessions, CompareAndSaveDesired,
-                                    ApplySessionLifecycle, ApplyHarnessLifecycle,
+            if isinstance(command, (*MODEL_BINDING_COMMANDS, CompareAndSaveDesired,
+                                    ApplyHarnessLifecycle,
                                     RetireDomainReceipt, ConfirmDomainReceipt,
-                                    ClaimInteractiveSession, ClaimInteractiveWithAgentEffects,
-                                    UnregisterInteractiveSession, RecordSessionAgentEffects,
-                                    CompleteSessionAgentEffect,
-                                    ConfirmHarnessLifecycle,
+                                    ConfirmHarnessLifecycle, ConfirmMemberHandover,
                                     CompleteHarnessLifecycle,
                                     RecordHarnessLifecycleFailure,
                                     RollbackHarnessLifecycle, FailHarnessRemoval,
-                                    MarkHarnessFailed, UpsertHarness, RemoveHarness,
+                                    MarkHarnessFailed, ShelveTerminalLaunch, UpsertHarness, RemoveHarness,
                                     ExpireInterruptedReceipts, RemoveAdapterRegistration,
                                     RestoreAdapterRegistration, SetAdapterIntent, SyncHarnessSessionRefs,
                                     SetMailboxRole, UpdateZenohEndpoints,
@@ -528,11 +509,6 @@ class _SettlementWaitingOwner:
 
 
 class _DesiredPort(ServiceDesiredPortMixin):
-    # DesiredStateIoPort also accepts a raw DesiredStateStore for isolated
-    # ownership tests.  Only this typed port can transfer the immutable origin
-    # into the StateCommand without changing the raw store API.
-    supports_state_cost_origin = True
-
     def __init__(
         self, owner: StatePersistenceAuthority | _SettlementWaitingOwner
     ) -> None:
@@ -552,6 +528,9 @@ class _DesiredPort(ServiceDesiredPortMixin):
         self, name: str, *, excluding: str | None = None
     ) -> HarnessLaunchSpec | None:
         return self._owner.harness_spec(name, excluding=excluding)
+
+    def interactive_member_specs(self) -> tuple[HarnessLaunchSpec, ...]:
+        return self._owner.interactive_member_specs()
 
     def config_rebind_fence(self) -> AbstractContextManager[object]:
         """Reserve the desired-state write authority for one rebind CAS.
@@ -576,28 +555,6 @@ class _DesiredPort(ServiceDesiredPortMixin):
             CompareAndSaveDesired(
                 f"state-compare-{uuid4().hex}", expected_version,
                 _snapshot_payload(state),  # type: ignore[arg-type]
-            )
-        )
-
-    def normalize_interactive_sessions(
-        self, *, rewrites: tuple[tuple[str, str | None, str], ...]
-    ) -> DesiredState:
-        command = NormalizeInteractiveSessions(
-            f"state-sessions-{uuid4().hex}", tuple(rewrites)
-        )
-        return self._owner._call(command)
-
-    def apply_session_lifecycle(
-        self,
-        request: LifecycleMutationRequest,
-        *,
-        _cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND,
-    ) -> object:
-        return self._owner._call(
-            ApplySessionLifecycle(
-                f"state-session-{uuid4().hex}",
-                _snapshot_payload(request),  # type: ignore[arg-type]
-                _cost_origin,
             )
         )
 
@@ -633,104 +590,22 @@ class _DesiredPort(ServiceDesiredPortMixin):
             )
         )
 
-    def register_interactive(self, session: InteractiveSession) -> DesiredState:
-        return self.claim_interactive(session)[0]
-
-    def claim_interactive(
-        self,
-        session: InteractiveSession,
-        *,
-        _cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND,
-    ) -> object:
-        return self.claim_interactive_with_effects(
-            session, (), _cost_origin=_cost_origin
-        )
-
-    def claim_interactive_with_effects(
-        self, session: InteractiveSession,
-        effects: tuple[PendingSessionAgentEffect, ...],
-        *,
-        _cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND,
-    ) -> object:
-        return self._owner._call(
-            ClaimInteractiveSession(
-                f"state-claim-{uuid4().hex}",
-                _snapshot_payload(session),  # type: ignore[arg-type]
-                _snapshot_payload(effects),  # type: ignore[arg-type]
-                _cost_origin,
-            )
-        )
-
-    def claim_interactive_with_agent_effects(
-        self, session: InteractiveSession, bind_effect: PendingSessionAgentEffect,
-        *,
-        _cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND,
-    ) -> object:
-        return self._owner._call(
-            ClaimInteractiveWithAgentEffects(
-                f"state-bind-{uuid4().hex}",
-                _snapshot_payload(session),  # type: ignore[arg-type]
-                _snapshot_payload(bind_effect),  # type: ignore[arg-type]
-                _cost_origin,
-            )
-        )
-
-    def unregister_interactive(self, actor: str) -> DesiredState:
-        return self._owner._call(
-            UnregisterInteractiveSession(f"state-unregister-{uuid4().hex}", actor)
-        )
-
-    def unregister_interactive_if_current(
-        self, actor: str, session_ref: str,
-        effects: tuple[PendingSessionAgentEffect, ...] = (),
-        *,
-        _cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND,
-    ) -> object:
-        return self._owner._call(
-            UnregisterInteractiveSession(
-                f"state-unregister-{uuid4().hex}", actor, session_ref,
-                _snapshot_payload(effects),  # type: ignore[arg-type]
-                _cost_origin,
-            )
-        )
-
-    def record_session_agent_effects(
-        self,
-        effects: tuple[PendingSessionAgentEffect, ...],
-        *,
-        _cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND,
-    ) -> DesiredState:
-        return self._owner._call(
-            RecordSessionAgentEffects(
-                f"state-agent-effects-{uuid4().hex}",
-                _snapshot_payload(effects),  # type: ignore[arg-type]
-                _cost_origin,
-            )
-        )
-
-    def complete_session_agent_effect(
-        self,
-        effect_id: str,
-        *,
-        _cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND,
-    ) -> bool:
-        return self._owner._call(
-            CompleteSessionAgentEffect(
-                f"state-effect-done-{uuid4().hex}", effect_id, _cost_origin
-            )
-        )
-
     def confirm_harness_lifecycle(
         self, attempt_token: str, resource_token: str, spec: HarnessLaunchSpec,
-        *, generation: int | None = None, version: int | None = None,
+        defer_handover: bool = False, *, generation: int | None = None, version: int | None = None,
     ) -> bool:
         return self._owner._call(
             ConfirmHarnessLifecycle(
                 f"state-harness-confirm-{uuid4().hex}", attempt_token,
                 resource_token, _snapshot_payload(spec),  # type: ignore[arg-type]
-                generation, version,
+                generation, version, defer_handover,
             )
         )
+
+    def confirm_member_handover(self, name, member, harness, attempt_token, resource_token, sources) -> bool:
+        return self._owner._call(ConfirmMemberHandover(
+            f'state-handover-{uuid4().hex}', name, member, harness, attempt_token, resource_token, sources,
+        ))
 
     def complete_harness_lifecycle(
         self, attempt_token: str, resource_token: str,
@@ -780,11 +655,16 @@ class _DesiredPort(ServiceDesiredPortMixin):
             )
         )
 
-    def upsert_harness(self, spec: HarnessLaunchSpec) -> DesiredState:
+    def shelve_terminal_launch(self, spec: HarnessLaunchSpec, resource_token: str) -> bool:
+        return self._owner._call(ShelveTerminalLaunch(
+            f"state-terminal-ended-{uuid4().hex}", _snapshot_payload(spec), resource_token,
+        ))
+
+    def upsert_harness(self, spec: HarnessLaunchSpec, *, require_absent: bool = False) -> DesiredState:
         return self._owner._call(
             UpsertHarness(
                 f"state-harness-upsert-{uuid4().hex}",
-                _snapshot_payload(spec),  # type: ignore[arg-type]
+                _snapshot_payload(spec), require_absent,  # type: ignore[arg-type]
             )
         )
 
@@ -933,7 +813,7 @@ class _JournalPort:
         )
 
     def retire_shared_receipt(
-        self, domain: Literal["session", "harness"], operation_id: str,
+        self, domain: Literal["harness"], operation_id: str,
         effect_name: str, direction: str, attempt_token: str,
         resource_token: str,
     ) -> bool:

@@ -25,20 +25,22 @@
  *   记录没有发布，界面不得显示“创建成功”。dispatch=unknown 只报结果未知，不自动重试。
  *   2026-11-08：显式 tailnetInitialized=false 且两个发布标志为 null 时，只确认本地
  *   组织创建；发布未尝试，不改写标志，也不将它误报为响应格式未知或引导重复创建。
- * - createInvite 直接返回链接/命令/本地过期时间；链接是凭据，只存在调用方与对话框
+ * - createInvite 直接返回链接/命令/本地过期时间；链接是凭据，只存在调用方与对话框。
+ * - dev 同步期间隐藏旧账号邀请入口；旧表单传入账号时拒绝发出无绑定邀请。
  *   的临时状态里，不写 URL、localStorage、sessionStorage、日志或遥测。
  * - joinByLink 只在 org.join 成功返回后，按真实 steps 顺序回调 onStep，然后 refresh()
  *   让新成员身份进入列表；失败不回调任何步骤，也不把未知结果改写成成功。写操作从不
  *   自动重试。
  *
  * 决策（org 全方法接线，2026-11-02）
- * - refresh 除 org.list 外读取当前组织的 org.network/hosts/orgfs.spaces/members/status/ls/trash；
+ * - refresh 除 org.list 外读取当前组织的 org.network/hosts/orgfs.spaces/members/status/ls；
  *   单项失败保持 null/空，页面显示“状态未确认”，不把详情读取失败说成组织列表失败。
  * - 成员页的人来自 orgfs.members：space owner 标 owner，其余标 member；isMe 用
  *   org.network.self.owner 比较，machineIds 用 directory.owner 关联。读不到成员或
  *   无法确定 space owner 时 people 保持 null，不显示猜测的成员列表。
- * - leave/remove 先预览并保存 daemon 的 operationId/deviceIds/expectedRevision；确认时
- *   原样提交，过期统一返回 failed.code='stale'，不自动重放。
+ * - leave/remove 先预览并保存 daemon 的 operationId/deviceIds（remove 另存 expectedRevision，
+ *   leave 是本机离开、没有修订号，以 operationId 防过期）；确认时原样提交，过期统一返回
+ *   failed.code='stale'，不自动重放。
  * - repair/delete/publish 直接走 org.repair/org.delete/org.publish；publish 失败不显示
  *   “已重试成功”，delete 被 daemon 拒绝时如实显示错误。
  * - delete 是 org.delete 预览加确认两步（OC7），两步是两个用户动作：对话框打开时 previewDelete 发一次
@@ -49,11 +51,7 @@
  *   complete 时，删除可能已部分执行：先刷新列表，再提示“可能已部分执行、再次删除并确认会继续”；
  *   OPERATION_CONFLICT（子组织）在写入前拒绝，提示未删除。REMOVAL_CONFIRMATION_STALE 与
  *   AUTHORITY_REQUIRED 不断言删除结果：竞争或续删时组织可能已经删除，只提示列表已刷新、仍在列表中再删。
- * - OrgFS 文件动作走 orgfs.write/mkdir/move/remove/stat/restore（内容清除 2026-11-25 D4a 退场）；
- *   保存使用 orgfs.ls 学到的原始版本串，版本未知或已变化时拒绝保存。
- * - 2026-11-25（orgfs-minimal G）：恢复只发一次 `orgfs.restore(spaceId, node)`，文件与文件夹相同；
- *   文件夹的后代由 daemon 按删除批次带回（设计 §6），更早单独删除的子项留在回收站。
- *   回收站快照只记录节点 id，用来在发请求前拒绝已不在列表里的条目（ORG_TRASH_UNKNOWN）。
+ * - 文件页只读空间和目录元数据；不读取正文、原始编辑版本或回收站。
  * - 2026-11-22（G1）：移除 link.*（link.add/link.drop/link.list）调用及 addLink/revokeLink 网关成员。
  * - claimInvite / renameOrg / 模板 / 配置采信 / 迁移 / Agent-org 等
  *   没有 daemon 方法的动作不在网关里定义，对应控件不渲染。
@@ -71,6 +69,21 @@
  * - 不增加“在本机”的设备规则：拓扑页签在 live 数据源不提供（method-access.ts 的
  *   LIVE_UNPROVIDED_TABS），且发送 link（link.*）正由另一条线从产品中移除；
  *   为隐藏且将被删除的功能建设设备规则不值得，所以 mine 只按用户判定。
+ *
+ * 决策（组织与通讯录重做，2026-12-09）
+ * - org.list 的 `parent` / `tailnetId` 映射为 `OrgSummary.parentId` / `tailnetId`，缺省为
+ *   null；组织树、子组织与根组织都由 selectors 按 parentId 求出，不另读。
+ * - createOrg 带可选 parent 新建子组织；名字规则与根组织相同。
+ * - `currentOrgId` 只取 daemon 标记的行，缺省取第一行；指定刷新目标只决定读取哪个组织的明细。
+ * - 明细重读与列表刷新共享每个组织的读取代次，过期结果与过期失败都不再生效。
+ *
+ * 决策（组织地址、申请加入与接受申请开关，2026-12-09）
+ * - `org.network` 的 `acceptRequests[org]` 映射到 `OrgDetail.acceptRequests`；
+ *   键缺失或读取失败且无已确认值时保持 `null`（状态未知）。
+ * - `getOrgAddress` / `requestJoin` / `setRequestPolicy` 分别调用 `org.address` /
+ *   `org.request` / `org.request_policy.set`；`DomainError.data` 中的 `requestId` 与
+ *   `retryAfterMs` 透传到失败结果供 `REQUEST_PENDING` 与 `RATE_LIMITED` 展示。
+ * - `setRequestPolicy` 以返回的 `accept` 更新策略；在途明细仍发布，策略字段保留更新后的值。
  */
 import {
   ClientError,
@@ -94,12 +107,10 @@ import type {
   OrgGateway,
   OrgLifecycle,
   OrgMachineRecord,
-  OrgRepairApplied,
   OrgResult,
   OrgRole,
   OrgSpace,
   OrgSummary,
-  TrashEntry,
 } from './types';
 import type { OrgNetworkResult } from '../../../../client/generated/types';
 import { networkViewFor } from './network/network-view';
@@ -118,6 +129,11 @@ import {
   type OrgJoinOutcome,
 } from '../api/org-request-api';
 import type { OrgBackendClient } from '../api/backend';
+import {
+  createOrgRequestActions,
+  errorMetadata,
+  readAcceptRequests,
+} from '../request/request-actions';
 
 function roleOf(value: string | null): OrgRole | null {
   return value === 'owner' || value === 'member' ? value : null;
@@ -178,6 +194,7 @@ function failed(error: unknown): OrgFailure {
     message: reasonFor(error),
     ...(code === undefined ? {} : { code }),
     ...(unknown ? { unknown: true as const } : {}),
+    ...errorMetadata(error),
   };
 }
 
@@ -248,12 +265,7 @@ function fileVersion(version: string): number {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 }
 
-interface LoadedContent {
-  readonly text: string;
-  readonly version: string;
-}
-
-function fileEntry(node: OrgfsNodeView, loaded?: LoadedContent): OrgFileEntry {
+function fileEntry(node: OrgfsNodeView): OrgFileEntry {
   return {
     path: node.path,
     name: node.name,
@@ -261,26 +273,6 @@ function fileEntry(node: OrgfsNodeView, loaded?: LoadedContent): OrgFileEntry {
     modifiedBy: node.modified_by,
     modifiedAt: '',
     version: fileVersion(node.version),
-    ...(loaded === undefined
-      ? {}
-      : { content: loaded.text, versionKey: loaded.version }),
-  };
-}
-
-function trashEntry(node: OrgfsNodeView, trash: readonly OrgfsNodeView[]): TrashEntry {
-  return {
-    id: node.node_id,
-    path: node.path,
-    deletedBy: node.modified_by,
-    deletedAt: '',
-    kind: fileKind(node.kind),
-    ...(node.kind === 'dir'
-      ? {
-          childCount: trash.filter(
-            (candidate) => candidate.path.startsWith(`${node.path}/`),
-          ).length,
-        }
-      : {}),
   };
 }
 
@@ -305,11 +297,9 @@ function detailFor(
   members: readonly OrgfsMemberView[] | null,
   agents: readonly OrgAgentRecord[] | null,
   nodes: readonly OrgfsNodeView[],
-  contents: ReadonlyMap<string, LoadedContent>,
-  trash: readonly OrgfsNodeView[],
   filesStatus: 'ready' | 'error',
-  trashStatus: 'ready' | 'error',
   healthy: boolean,
+  acceptRequests: boolean | null,
 ): OrgDetail {
   const hostStatus = new Map(hosts.map((host) => [host.nodeId, host.status]));
   const rows = network?.directory?.[org] ?? [];
@@ -358,17 +348,14 @@ function detailFor(
     agents: placedAgents,
     machines,
     network: networkViewFor(org, network),
+    acceptRequests,
     spaces: orgSpace === null ? [] : [orgSpace],
     files:
       spaceId === null || filesStatus === 'error'
         ? {}
-        : { [spaceId]: nodes.map((node) => fileEntry(node, contents.get(node.path))) },
-    trash:
-      spaceId === null || trashStatus === 'error'
-        ? {}
-        : { [spaceId]: trash.map((node) => trashEntry(node, trash)) },
+        : { [spaceId]: nodes.map(fileEntry) },
+    trash: {},
     filesStatus,
-    trashStatus,
     config: null,
     routes: null,
     stats: null,
@@ -387,36 +374,31 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       const api = createOrgRequestApi(client);
       const orgfs = createOrgfsRequestApi(client);
       const spaceByOrg = new Map<string, string>();
-      const rawVersions = new Map<string, string>();
-      const trashKeys = new Set<string>();
       const agentsByOrg = new Map<string, readonly OrgAgentRecord[] | null>();
-      // Per-org generation for switch-triggered detail reads; a late response
-      // from an older selection must not overwrite a newer one.
-      const detailLoadGeneration = new Map<string, number>();
+      const detailLoadGeneration = new Map<string, symbol>();
+      const confirmedPolicyByOrg = new Map<string, { accept: boolean; write: symbol | undefined }>();
+      type DetailRead = { detail: OrgDetail; policyWrite: symbol | undefined };
 
-      interface DetailRead {
-        readonly detail: OrgDetail;
-        readonly versions: ReadonlyMap<string, string>;
-        readonly trash: ReadonlySet<string>;
+      function beginDetailRead(orgId: string): symbol {
+        const generation = Symbol();
+        detailLoadGeneration.set(orgId, generation);
+        return generation;
       }
 
-      /** 只提交被接受的那次读取，避免旧响应污染版本/回收站元数据。 */
-      function commitAux(spaceId: string | null, read: DetailRead): void {
-        if (spaceId !== null) {
-          for (const key of [...trashKeys]) {
-            if (key.startsWith(`${spaceId}:`)) trashKeys.delete(key);
-          }
-          for (const key of read.trash) trashKeys.add(key);
-        }
-        for (const [key, value] of read.versions) rawVersions.set(key, value);
+      function withConfirmedPolicy(orgId: string, read: DetailRead): OrgDetail {
+        const confirmed = confirmedPolicyByOrg.get(orgId);
+        const write = confirmed?.write;
+        const readValue = read.policyWrite === write ? read.detail.acceptRequests : null;
+        const acceptRequests = readValue ?? confirmed?.accept ?? null;
+        if (acceptRequests !== null) confirmedPolicyByOrg.set(orgId, { accept: acceptRequests, write });
+        return { ...read.detail, acceptRequests };
       }
 
       /** 当前组织的只读明细；单项失败保持 null/空，由页面显示“状态未确认”。 */
       async function loadDetail(org: string, agents: readonly OrgAgentRecord[] | null): Promise<DetailRead> {
+        const policyWrite = confirmedPolicyByOrg.get(org)?.write;
         const spaceId = spaceByOrg.get(org) ?? null;
-        const versions = new Map<string, string>();
-        const trashEntries = new Set<string>();
-        const [networkR, hostsR, spacesR, membersR, statusR, nodesR, trashR] =
+        const [networkR, hostsR, spacesR, membersR, statusR, nodesR] =
           await Promise.allSettled([
             api.network(org),
             api.hosts(),
@@ -424,67 +406,24 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             spaceId === null ? Promise.resolve(null) : orgfs.members(spaceId),
             spaceId === null ? Promise.resolve(null) : orgfs.status(spaceId),
             spaceId === null ? Promise.resolve([]) : orgfs.listNodes(spaceId),
-            spaceId === null ? Promise.resolve([]) : orgfs.listTrash(spaceId),
           ]);
+        const healthy = statusR.status === 'fulfilled' && statusR.value !== null &&
+          spacesR.status === 'fulfilled' && nodesR.status === 'fulfilled';
         const network = networkR.status === 'fulfilled' ? networkR.value : null;
-        const hosts = hostsR.status === 'fulfilled' ? hostsR.value.hosts : [];
-        const spaces = spacesR.status === 'fulfilled' ? spacesR.value : [];
-        const members = membersR.status === 'fulfilled' ? membersR.value : null;
-        const nodes = nodesR.status === 'fulfilled' ? nodesR.value : [];
-        const trash = trashR.status === 'fulfilled' ? trashR.value : [];
-        const contents = new Map<string, LoadedContent>();
-        if (spaceId !== null) {
-          for (const node of nodes) {
-            versions.set(`${spaceId}:${node.path}`, node.version);
-          }
-          for (const node of trash) trashEntries.add(`${spaceId}:${node.node_id}`);
-          // Bound the eager text load; later entries stay unloaded and the
-          // editor refuses to save them until a refresh/read succeeds.
-          await Promise.all(
-            nodes
-              .filter(
-                (node) =>
-                  node.kind !== 'dir' && (node.size === null || node.size <= 262_144),
-              )
-              .slice(0, 50)
-              .map(async (node) => {
-                try {
-                  const read = await orgfs.read(spaceId, node.path);
-                  versions.set(`${spaceId}:${node.path}`, read.version);
-                  if (read.text !== null) {
-                    contents.set(node.path, { text: read.text, version: read.version });
-                  }
-                } catch {
-                  // Content stays unknown; the editor refuses to save it.
-                }
-              }),
-          );
-        }
-        const healthy =
-          statusR.status === 'fulfilled' &&
-          statusR.value !== null &&
-          spacesR.status === 'fulfilled' &&
-          nodesR.status === 'fulfilled' &&
-          trashR.status === 'fulfilled';
-        return {
-          detail: detailFor(
-            org,
-            spaceId,
-            network,
-            hosts,
-            spaces,
-            members,
-            agents,
-            nodes,
-            contents,
-            trash,
-            nodesR.status === 'fulfilled' ? 'ready' : 'error',
-            trashR.status === 'fulfilled' ? 'ready' : 'error',
-            healthy,
-          ),
-          versions,
-          trash: trashEntries,
-        };
+        const detail = detailFor(
+          org,
+          spaceId,
+          network,
+          hostsR.status === 'fulfilled' ? hostsR.value.hosts : [],
+          spacesR.status === 'fulfilled' ? spacesR.value : [],
+          membersR.status === 'fulfilled' ? membersR.value : null,
+          agents,
+          nodesR.status === 'fulfilled' ? nodesR.value : [],
+          nodesR.status === 'fulfilled' ? 'ready' : 'error',
+          healthy,
+          readAcceptRequests(org, network),
+        );
+        return { detail, policyWrite };
       }
 
       async function refresh(orgId: string | null): Promise<OrgResult> {
@@ -510,6 +449,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             ownerLabel: null,
             authorityDevice: row.authorityDevice ?? null,
             deviceCount: row.devices,
+            parentId: row.parent ?? null,
+            tailnetId: row.tailnetId ?? null,
           }));
           const networkTargets = await client.targets({ kind: 'agent' }).catch(() => null);
           const sharedTargets = networkTargets?.targets ?? [];
@@ -530,6 +471,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
                   machineLabel: parts[2] ?? ORG_COPY.unknown,
                   runState: 'unknown' as const,
                   orgIds: [org.id],
+                  chatTargetId: row.targetUri,
                 };
               }));
               directoryStatus[org.id] = networkTargets.orgDirectoryStatus?.[org.id] ?? 'partial';
@@ -538,34 +480,27 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
               directoryStatus[org.id] = 'unavailable';
             }
           }
-          const current = store.get();
-          const keep = current.currentOrgId && orgs.some((org) => org.id === current.currentOrgId);
-          const target =
-            orgId !== null && orgs.some((org) => org.id === orgId)
-              ? orgId
-              : keep
-                ? current.currentOrgId
-                : (rows.find((row) => row.current === true)?.org ?? orgs[0]?.id ?? null);
-          // A refresh and a switch-triggered detail read share one generation
-          // per org.  Only the newest read may land, including its version
-          // and trash metadata; a late older response is dropped whole.
+          const listed = new Set(orgs.map((org) => org.id));
+          const currentOrgId = rows.find((row) => row.current === true)?.org ?? orgs[0]?.id ?? null;
+          const target = orgId !== null && listed.has(orgId) ? orgId : currentOrgId;
+          for (const id of detailLoadGeneration.keys()) {
+            if (!listed.has(id)) detailLoadGeneration.delete(id);
+          }
+          for (const id of confirmedPolicyByOrg.keys()) {
+            if (!listed.has(id)) confirmedPolicyByOrg.delete(id);
+          }
           let accepted: DetailRead | null = null;
           if (target !== null) {
-            const generation = (detailLoadGeneration.get(target) ?? 0) + 1;
-            detailLoadGeneration.set(target, generation);
+            const generation = beginDetailRead(target);
             const read = await loadDetail(target, agentsByOrg.get(target) ?? null);
             if (detailLoadGeneration.get(target) === generation) accepted = read;
           }
-          if (accepted !== null && target !== null) {
-            commitAux(spaceByOrg.get(target) ?? null, accepted);
-          }
           store.update((state) => {
             const details = { ...state.details };
-            const listed = new Set(orgs.map((org) => org.id));
             for (const key of Object.keys(details)) {
               if (!listed.has(key)) delete details[key];
             }
-            if (accepted !== null && target !== null) details[target] = accepted.detail;
+            if (accepted !== null && target !== null) details[target] = withConfirmedPolicy(target, accepted);
             return {
               ...state,
               status: 'ready',
@@ -574,7 +509,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
               agentOrgs: networkTargets !== null ? agentOrgs : null,
               orgAgentDirectory: Object.fromEntries(agentsByOrg),
               orgAgentDirectoryStatus: directoryStatus,
-              currentOrgId: target,
+              currentOrgId,
               details,
             };
           });
@@ -601,12 +536,6 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         return store.get().orgs?.find((org) => org.id === fallback.id) ?? fallback;
       }
 
-      function nodeRef(nodeId: string): string {
-        return nodeId.startsWith('id:') || nodeId.startsWith('orgfs:')
-          ? nodeId
-          : `id:${nodeId}`;
-      }
-
       /** 写动作返回后的结果校验失败按 unknown 处理；预览过期统一 stale。 */
       function writeFailure(error: unknown): OrgResult<never> {
         if (isStale(error)) return staleFailure();
@@ -631,56 +560,50 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         }
       }
 
+      const requestActions = createOrgRequestActions({
+        api,
+        commitPolicy(orgId, accept) {
+          confirmedPolicyByOrg.set(orgId, { accept, write: Symbol() });
+          store.update((state) => {
+            const detail = state.details[orgId];
+            if (!detail) return state;
+            return {
+              ...state,
+              details: { ...state.details, [orgId]: { ...detail, acceptRequests: accept } },
+            };
+          });
+        },
+        failed,
+        unknownOutcome,
+        unknownFailure,
+        refresh,
+        listedOrg,
+      });
+
       return {
         refresh,
-        async setCurrentOrg(orgId) {
-          const current = store.get();
-          if (!current.orgs?.some((org) => org.id === orgId)) {
-            return { kind: 'failed', message: '组织不在当前列表中，请刷新后重试。' };
-          }
-          store.update((state) => ({ ...state, currentOrgId: orgId }));
-          return { kind: 'ok', value: undefined };
-        },
+        ...requestActions,
         async loadOrgDetail(orgId) {
-          const generation = (detailLoadGeneration.get(orgId) ?? 0) + 1;
-          detailLoadGeneration.set(orgId, generation);
+          const generation = beginDetailRead(orgId);
           try {
             const read = await loadDetail(orgId, agentsByOrg.get(orgId) ?? null);
             if (detailLoadGeneration.get(orgId) !== generation) {
               return { kind: 'ok', value: undefined };
             }
-            commitAux(spaceByOrg.get(orgId) ?? null, read);
             store.update((state) => ({
               ...state,
-              details: { ...state.details, [orgId]: read.detail },
+              details: { ...state.details, [orgId]: withConfirmedPolicy(orgId, read) },
             }));
             return { kind: 'ok', value: undefined };
           } catch (error) {
+            if (detailLoadGeneration.get(orgId) !== generation) return { kind: 'ok', value: undefined };
             return withMessage(failed(error), ORG_COPY.refreshFailed(reasonFor(error)));
           }
         },
-        async syncContext() {
-          try {
-            const value = await api.fetchContext({ timeoutSeconds: 2, requestMode: 'neighbors' });
-            return { kind: 'ok', value };
-          } catch (error) {
-            if (methodRefusal(error) !== null) return failed(error);
-            if (unknownOutcome(error)) {
-              const code = errorCode(error);
-              return {
-                kind: 'failed',
-                ...(code === undefined ? {} : { code }),
-                message: ORG_COPY.syncConfigUnknown,
-                unknown: true,
-              };
-            }
-            return withMessage(failed(error), ORG_COPY.syncConfigFailed(reasonFor(error)));
-          }
-        },
-        async createOrg(name) {
+        async createOrg(name, parent) {
           let outcome: OrgCreateOutcome;
           try {
-            outcome = await api.createOrg(orgIdFromName(name));
+            outcome = await api.createOrg(orgIdFromName(name), parent);
           } catch (error) {
             if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.createUnknown);
             return failed(error);
@@ -717,28 +640,9 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           await refresh(null);
           return { kind: 'ok', value: undefined };
         },
-        async previewRepair(orgId) {
+        async createInvite(orgId) {
           try {
-            return { kind: 'ok', value: await api.previewRepair(orgId) };
-          } catch (error) {
-            return writeFailure(error);
-          }
-        },
-        async repairOrg(orgId) {
-          let repaired: readonly OrgRepairApplied[];
-          try {
-            repaired = await api.repair(orgId);
-          } catch (error) {
-            return writeFailure(error);
-          }
-          await refresh(orgId);
-          // An empty list means the daemon executed no automatic repair; the
-          // dialog must not turn that into "修复已完成".
-          return { kind: 'ok', value: repaired };
-        },
-        async createInvite(orgId, account) {
-          try {
-            return { kind: 'ok', value: await api.invite(orgId, account) };
+            return { kind: 'ok', value: await api.invite(orgId) };
           } catch (error) {
             if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.inviteUnknown);
             return failed(error);
@@ -763,8 +667,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             return writeFailure(error);
           }
         },
-        async leaveOrg(orgId, revision) {
-          return applyRemoval(() => api.leave(orgId, revision), orgId);
+        async leaveOrg(orgId, operationId) {
+          return applyRemoval(() => api.leave(orgId, operationId), orgId);
         },
         async previewRemoveMember(orgId, personId) {
           try {
@@ -775,93 +679,6 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         },
         async removeMember(orgId, personId, revision) {
           return applyRemoval(() => api.remove(orgId, personId, revision), orgId);
-        },
-        async retryMachine(orgId) {
-          let result: { readonly published: boolean; readonly orgfsPublished: boolean };
-          try {
-            result = await api.publish();
-          } catch (error) {
-            return writeFailure(error);
-          }
-          await refresh(orgId);
-          if (!result.published || !result.orgfsPublished) {
-            return {
-              kind: 'failed',
-              message: '本机组织记录未全部发布，请查看本机服务状态后重试。',
-            };
-          }
-          return { kind: 'ok', value: undefined };
-        },
-        async saveFile(orgId, spaceId, path, content, _baseVersion, versionKey) {
-          if (versionKey === undefined || versionKey.length === 0) {
-            return {
-              kind: 'failed',
-              code: 'ORG_VERSION_UNKNOWN',
-              message: '当前文件内容没有绑定原始版本，请刷新后再保存。',
-            };
-          }
-          const bound = rawVersions.get(`${spaceId}:${path}`);
-          if (bound !== versionKey) {
-            return {
-              kind: 'failed',
-              code: 'ORG_VERSION_STALE',
-              message: '文件版本已变化，请刷新后再保存。',
-            };
-          }
-          try {
-            const node = await orgfs.write(spaceId, path, content, versionKey);
-            await refresh(orgId);
-            return {
-              kind: 'ok',
-              value: { version: fileVersion(node.version), versionKey: node.version },
-            };
-          } catch (error) {
-            return writeFailure(error);
-          }
-        },
-        async createEntry(orgId, spaceId, path, kind) {
-          try {
-            if (kind === 'folder') await orgfs.mkdir(spaceId, path);
-            else await orgfs.write(spaceId, path, '', undefined, true);
-          } catch (error) {
-            return writeFailure(error);
-          }
-          await refresh(orgId);
-          return { kind: 'ok', value: undefined };
-        },
-        async moveEntry(orgId, spaceId, from, to) {
-          try {
-            await orgfs.move(spaceId, from, to);
-          } catch (error) {
-            return writeFailure(error);
-          }
-          await refresh(orgId);
-          return { kind: 'ok', value: undefined };
-        },
-        async deleteEntry(orgId, spaceId, path) {
-          try {
-            await orgfs.remove(spaceId, path);
-          } catch (error) {
-            return writeFailure(error);
-          }
-          await refresh(orgId);
-          return { kind: 'ok', value: undefined };
-        },
-        async restoreEntry(orgId, spaceId, trashId) {
-          if (!trashKeys.has(`${spaceId}:${trashId}`)) {
-            return {
-              kind: 'failed',
-              code: 'ORG_TRASH_UNKNOWN',
-              message: '回收站信息已变化，请刷新后再恢复。',
-            };
-          }
-          try {
-            await orgfs.restore(spaceId, nodeRef(trashId));
-          } catch (error) {
-            return writeFailure(error);
-          }
-          await refresh(orgId);
-          return { kind: 'ok', value: undefined };
         },
       };
     },

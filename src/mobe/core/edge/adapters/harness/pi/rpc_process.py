@@ -105,7 +105,10 @@ class PiRpcProcess(StreamingTurnProcess):
         # launch with no grant refuses here instead of running secretless and
         # being blocked credential-invalid after its first failed turns.
         proof = getattr(complete_launch, "native_auth_launch", None)
-        self._provider_environment = {KEY_ENV: model_binding.key} if model_binding is not None else pi_provider_environment(
+        self._gateway_launch = getattr(complete_launch, 'model_execution', None) is not None
+        if self._gateway_launch and runtime_context is None:
+            raise ValueError('Pi gateway execution requires a managed runtime context')
+        self._provider_environment = {} if self._gateway_launch else {KEY_ENV: model_binding.key} if model_binding is not None else pi_provider_environment(
             spec,
             (
                 complete_launch.environment.for_exec()
@@ -202,7 +205,7 @@ class PiRpcProcess(StreamingTurnProcess):
         last = self._last_client
         if (
             self._persisted_ref is not None
-            and self._model_binding is None
+            and self._model_binding is None and not self._gateway_launch
             and ref == self._persisted_ref
             and last is not None
             and not last.reached_ready
@@ -229,7 +232,8 @@ class PiRpcProcess(StreamingTurnProcess):
             trust_receipt=self._p2_trust,
             provider_environment=self._provider_environment,
             model_binding=self._model_binding,
-            require_existing_session=self._model_binding is not None and self._persisted_ref is not None,
+            require_existing_session=(self._model_binding is not None or self._gateway_launch)
+            and (self._persisted_ref is not None or (last is not None and last.reached_ready)),
         )
         self._last_client = client
         return client

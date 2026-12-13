@@ -26,14 +26,13 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from mobe.core.edge.adapters.platform.common.transport import (
+from mobe.core.runtime.ports import (
     HttpAccepted,
     HttpEffectObservation,
+    PlatformTransportEffects,
     ResourceCloseOutcome,
-    TransportResourceOwner,
+    TransportResourcePort,
     WebSocketLocalClose,
-    execute_http_effect,
-    open_websocket_once,
 )
 
 from .errors import QQProtocolError, QQTokenUnavailable
@@ -314,6 +313,7 @@ class QQRestWire:
         self,
         client: httpx.AsyncClient,
         *,
+        effects: PlatformTransportEffects,
         api_base: str,
         token: QQTokenManager,
         allowed_presigned_hosts: frozenset[str] | None = None,
@@ -321,6 +321,7 @@ class QQRestWire:
         upload_timeout: float = 120.0,
     ) -> None:
         self._client = client
+        self._effects = effects
         self._api_base = api_base.rstrip("/")
         self._token = token
         self._allowed_presigned_hosts = allowed_presigned_hosts
@@ -367,7 +368,7 @@ class QQRestWire:
             attempt.mark_response_received()
             return response
 
-        observation = await execute_http_effect(
+        observation = await self._effects.execute_http_effect(
             operation, effecting=effecting, parse_success=parse_success
         )
         response = holder.get("response")
@@ -466,13 +467,15 @@ class QQGatewaySocket:
 
     def __init__(
         self,
-        owner: TransportResourceOwner,
+        owner: TransportResourcePort,
         *,
+        effects: PlatformTransportEffects,
         open_timeout: float = 15.0,
         close_timeout: float = 10.0,
         max_frame_bytes: int = 1_048_576,
     ) -> None:
         self._owner = owner
+        self._effects = effects
         self._open_timeout = open_timeout
         self._close_timeout = close_timeout
         self._max_frame_bytes = max_frame_bytes
@@ -485,7 +488,7 @@ class QQGatewaySocket:
 
     async def connect(self, url: str) -> None:
         self._generation += 1
-        socket = await open_websocket_once(
+        socket = await self._effects.open_websocket_once(
             url,
             generation=self._generation,
             open_timeout=self._open_timeout,

@@ -6,6 +6,13 @@ server, dispatch, startup/shutdown, restore, lifecycle ops, routines, agents
 admin, orgfs bridge, delivery, maintenance, ...) live in the ``application``
 subpackages and ``mobe.core.edge.api.ipc``; every method has exactly one
 owner module and reads application state only through ``self``.
+
+The local-operator topology guard in ``mobe.core.edge.api.ipc.router`` reads
+whether this home's private hc core hosts a peer through the
+``_private_core_hosts_peer`` port, bound here to
+``terminals.private_core_hosts_peer``; the router does not import the
+application layer for it and refuses when the port is unbound (coordinator
+2026-12-09, #511 architecture review).
 """
 from __future__ import annotations
 import os
@@ -15,11 +22,14 @@ import time
 import weakref
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from mobe.core.runtime.ports.interface import Registration, UserDeliveryPort
 from mobe.core.app.composition.actors import ActorHostRegistry, create_generation_scheduler
+from mobe.core.app.configuration.daemon_proxy import DaemonProxy
+from mobe.core.app.configuration.daemon_proxy.requests import DaemonProxyRequests
+from mobe.core.app.terminals import private_core_hosts_peer
 from mobe.core.app.correlation.bounded_cadence  import BoundedCadence
 from mobe.core.edge.services.service_connect  import CatalogEntry
 from mobe.core.app.state_persistence  import StatePersistenceAuthority
@@ -30,7 +40,6 @@ from mobe.core.edge.adapters.transport.network.routing.session_route_coordinator
 )
 from mobe.core.edge.adapters.platform.lark.outbound.gateway import GatewayIoAuthority
 from mobe.core.app.autoupdate.actor import AutoUpdateAuthority as InProcessAutoUpdateScheduler
-from mobe.identity import Agent
 from mobe.identity import (
     BlockingFailureAuthority,
     RestorePolicyAuthority,
@@ -41,6 +50,7 @@ from mobe.core.edge.adapters.platform.lark.runtime.runtime import (
 )
 from mobe.kernel import DaemonRequestError as DaemonRequestError
 from mobe.kernel import ReadinessReport
+from mobe.kernel import release_off_turn
 from mobe.kernel import resolve_node_id
 from mobe.core.domain.messaging.inbox import (
     DeliveryCustodyCoordinator,
@@ -129,15 +139,16 @@ from mobe.core.app.route_registration  import (
     RouteRegistrationIo,
 )
 from mobe.core.app.configuration.identity import (
+    bound_user_uid,
     read_settings_identity_metadata,
     resolve_node_owner,
     resolve_user_identity,
 )
+from mobe.core.edge.api import open_mobile_access_store
 from mobe.kernel  import CallCostCounters
 from mobe.core.app.configuration.home_guard  import keepalive_duration_from_environment
 from mobe.core.app.configuration.home_lease_actor  import HomeLeaseAuthority as ActiveDaemonHeartbeat
 from mobe.core.app.runtime  import DaemonEventBridge, ReconcileSummary
-from mobe.core.app.operations.top  import InteractiveTurnStats
 from mobe.core.app.application.startup import _StartupMixin
 from mobe.core.app.application.shutdown import _ShutdownMixin
 from mobe.core.app.application.onboarding import _OnboardingAssemblyMixin
@@ -158,7 +169,6 @@ from mobe.core.app.application.actors.agents_admin.readiness import _AgentReadin
 from mobe.core.app.application.actors.agents_registry import _AgentsRegistryMixin
 from mobe.core.app.application.actors.sessions.routes import _SessionRoutesMixin
 from mobe.core.app.application.actors.sessions.registry import _SessionRegistryMixin
-from mobe.core.app.application.actors.sessions.turns import _SessionTurnsMixin
 from mobe.core.app.application.actors.resume_support import _ResumeSupportMixin
 from mobe.core.app.application.actors.lifecycle_ops import _LifecycleOpsMixin
 from mobe.core.app.application.actors.routines import _RoutinesMixin
@@ -173,6 +183,7 @@ from mobe.core.app.state_persistence.alarm import (
 )
 from mobe.core.app.application.messaging.operator_alarm import OperatorAlarmDelivery
 from mobe.core.app.application.messaging.inbox_surface.history import _MessageHistoryMixin
+from mobe.core.app.application.messaging.feed import _FeedMixin
 from mobe.core.app.application.messaging.inbox_surface.queries import (
     _MessageQueriesMixin,
     new_message_wait_slots,
@@ -217,6 +228,10 @@ from mobe.core.app.application.netendpoints.endpoints import _endpoint_list, _is
 from mobe.core.edge.api.ipc.params import JsonObject
 from mobe.core.edge.api.ipc.server import _IPC_MAX_CLIENTS, _IpcListener, _IpcStream
 
+if TYPE_CHECKING:
+    from mobe.core.app.session_plugins import ConversationBlockPort, RecapGenerator, SessionPluginHost
+
+
 class DaemonApplication(
     _OnboardingAssemblyMixin,
     _InitializationMixin,
@@ -238,7 +253,6 @@ class DaemonApplication(
     _AgentsRegistryMixin,
     _SessionRoutesMixin,
     _SessionRegistryMixin,
-    _SessionTurnsMixin,
     _ResumeSupportMixin,
     _LifecycleOpsMixin,
     _RoutinesMixin,
@@ -249,6 +263,7 @@ class DaemonApplication(
     _MessageReplyMixin,
     _MessageQueriesMixin,
     _MessageHistoryMixin,
+    _FeedMixin,
     _StatusViewsMixin,
     _WorkerSnapshotMixin,
     _OrgFsBridgeMixin,
@@ -258,6 +273,28 @@ class DaemonApplication(
     _IpcServerMixin,
 ):
     """Own the real runtime graph and expose it through newline-delimited IPC."""
+
+    _private_core_hosts_peer = private_core_hosts_peer
+
+    def model_catalog_report(self):
+        from .model_binding.diagnostics import model_catalog_report
+
+        return model_catalog_report(self, self.model_provider.list_models)
+
+    def is_restore_complete(self) -> bool:
+        return self._restore_done.is_set()
+
+    def mobile_access_store(self) -> Any:
+        return self._mobile_access_store
+
+    def mobile_ingress_target(self) -> str | None:
+        server = self._mobile_admission_server
+        return None if server is None else f"unix:{server.socket_path}"
+
+    def trusted_owner_uid(self) -> str | None:
+        if not self.owner:
+            return None
+        return bound_user_uid(self.mobe_home, self.owner, self.user_id, self.user_issuer)
 
     def __init__(
         self,
@@ -283,13 +320,25 @@ class DaemonApplication(
         forwarding_automatic: AutomaticForwarding | None = None,
         forwarding_unavailable: str | None = None,
         hook_consumers: HookConsumersFactory | None = None,
+        session_conversation_port: ConversationBlockPort | None = None,
+        recap_generator: RecapGenerator | None = None,
         service_discovery: Callable[[], tuple[CatalogEntry, ...]] | None = None,
+        org_request_admission_factory: Callable[[Any], Any] | None = None,
         legacy_timer_home: Path | None = None,
     ) -> None:
         self.state_dir = Path(state_dir)
         self.model_provider = build_model_provider(self.state_dir)
         self.provider_accounts = build_provider_accounts(self.state_dir)
         self._exposure_store = ExposureStore(self.state_dir / "network-exposures.json")
+        self._mobile_access_store = open_mobile_access_store(
+            self.state_dir / "mobile-access.json", log=self._log
+        )
+        try:
+            self._mobile_access_store.bump_generation()
+        except OSError as error:
+            self._log(
+                "warn", "daemon", "mobile.access_store.bump_failed", reason=type(error).__name__
+            )
         self.socket_path = Path(socket_path)
         self.node_id = node_id
         # The seam that makes leaving testable without ending the test runner.
@@ -329,6 +378,9 @@ class DaemonApplication(
         #: Set by from_environment when MOBE_NETWORK_ISOLATED is on: no
         #: path off this machine (see _isolated_endpoints for the inventory).
         self.network_isolated = False
+        self.daemon_proxy = DaemonProxyRequests(
+            DaemonProxy.for_home(self.mobe_home), network_isolated=lambda: self.network_isolated
+        )
         #: What startup ACTUALLY did on the network paths the switch governs,
         #: recorded where each decision is made -- so `ps` reports the
         #: effective state, not an echo of the environment variable.
@@ -364,6 +416,7 @@ class DaemonApplication(
         self._forwarding_effective: tuple[str, ...] = ()
         self._forwarding_start_attempted = forwarding_discovery is not None
         self._forwarding_supervisor: ForwardingSidecarSupervisor | None = None
+        self._tailnet_service = self._require_tailnet_service()
         self._service_admission_lock = threading.Lock()
         self._service_manager_lock = threading.Lock()
         self._service_manager: Any | None = None
@@ -428,6 +481,8 @@ class DaemonApplication(
         self._routine_text_loader = routine_text_loader
         self._hook_consumers_factory = hook_consumers
         self._hook_consumers: Mapping[str, Any] | None = None
+        self._session_conversation_port = session_conversation_port
+        self._recap_generator = recap_generator
         self._service_discovery = service_discovery
         self._routine_coordinator: Any | None = None
         self._routine_legacy_lock = threading.RLock()
@@ -443,10 +498,13 @@ class DaemonApplication(
         self._runtime: DaemonEventBridge | None = None
         self._cell_delivery: Any | None = None
         self._dispatch_cadence: BoundedCadence[ReconcileSummary] | None = None
+        self._member_turn_cadence: BoundedCadence[None] | None = None
         self._forwarding_cadence: BoundedCadence[None] | None = None
+        self._org_maintenance_cadence: BoundedCadence[None] | None = None
         self._forwarding_reconcile_requests = self._new_forwarding_reconcile_requests()
         self._session_route_coordinator: SessionRouteCoordinator | None = None
         self._hook_bus: Any | None = None
+        self._session_plugins: SessionPluginHost | None = None
         self._daemon_hooks: Any | None = None
         self._delivery_hooks: Any | None = None
         self._transport: TransportSessionAuthority | None = None
@@ -454,10 +512,11 @@ class DaemonApplication(
         self._remote_workflow = None
         self._degraded_workflow_handles: list[Any] = []
         self._presence: _LocalPresence | None = None
-        self._interactive_route_actor_versions: dict[str, int] = {}
-        self._interactive_route_versions: dict[tuple[str, str | None], int] = {}
         self._directory: LivelinessDirectory | None = None
         self._inbox: DeliveryCustodyFacade | None = None
+        self._local_delivery = None
+        self._owner_device_installation = None
+        self._owner_device_endpoint = None
         self._outbox_recipient_wakes = _BoundedRecipientWakes()
         self._inbox_coordinator: DeliveryCustodyCoordinator | None = None
         self._recipient_wakes: RecipientWakeCoordinator | None = None
@@ -487,20 +546,9 @@ class DaemonApplication(
         self._route_gateway_cache = _RouteGatewayCache()
         self._outbound_gateway_owners: set[GatewayIoAuthority] = set()
         self._interactive_route_lock = threading.RLock()
-        self._interactive_route_actor_versions: dict[str, int] = {}
-        self._interactive_route_versions: dict[tuple[str, str | None], int] = {}
         self._interactive_route_effect_gates: dict[
             str, _InteractiveRouteEffectGate
         ] = {}
-        self._resume_agent_restore_guards: dict[
-            str, tuple[Agent | None, Agent]
-        ] = {}
-        self._interactive_route_resource_tokens: dict[tuple[str, str], str] = {}
-        self._interactive_turn_stats_lock = threading.Lock()
-        self._interactive_turn_stats: dict[str, InteractiveTurnStats] = {}
-        #: Per ``(actor, sessionRef)`` started/ended report receipts (WP5-A §4.2).
-        self._carrier_turn_ledgers: dict[tuple[str, str], object] = {}
-        self._carrier_run_ledgers: dict[str, object] = {}
         self._clock: Callable[[], float] = time.monotonic
         self._maintenance_scheduler = create_generation_scheduler()
         self._status_refresh = self._construct_or_rollback(CoalescedRefreshAuthority)
@@ -515,6 +563,9 @@ class DaemonApplication(
         ))
         self._database_health = None
         self._maintenance_generation = 0
+        self._org_request_mailbox_worker = None
+        self.org_request_admission = org_request_admission_factory(self) if org_request_admission_factory else None
+        self._request_mailbox_ports = self.org_request_admission.authority_ports if self.org_request_admission else None
         self._owns_process_exit = False
         self._exit_unless_logout = False
         # The daemon.readiness projection (phase ③): one entry per connector
@@ -557,15 +608,9 @@ class DaemonApplication(
             desired_state=self.desired_state,
             owner=self.owner,
             node_id=self.node_id,
-            daemon_epoch=self.epoch,
             mobe_home=self.mobe_home,
             worker_running=actor_worker_running,
-            interactive_process_alive=self._interactive_process_alive,
             clock=actor_clock,
-            persistence_late_result=self._state_persistence.result,
-            session_desired_state=getattr(
-                self._state_persistence, "settled_desired", self.desired_state
-            ),
             agent_runtime_notice_reporter=self._report_agent_runtime_notices,
         ))
         self.agents = self._agent_session_domains.agents
@@ -657,10 +702,10 @@ class DaemonApplication(
             )
         )
         self._restore_policy_finalizer = weakref.finalize(
-            self, self._restore_policy.close
+            self, release_off_turn, self._restore_policy.close
         )
         self._blocking_failures_finalizer = weakref.finalize(
-            self, self._blocking_failures.close
+            self, release_off_turn, self._blocking_failures.close
         )
         # Preserve the authority constructed above; the legacy standalone store
         # must not overwrite the object whose close finalizer is registered.
@@ -668,9 +713,10 @@ class DaemonApplication(
         self._restore_activity_unknown: set[str] = set()
         self._agent_activity_queue: queue.SimpleQueue[str] = queue.SimpleQueue()
         self._agent_domains_finalizer = weakref.finalize(
-            self, self._agent_session_domains.close
+            self, release_off_turn, self._agent_session_domains.close
         )
         self._server: _IpcListener | None = None
+        self._mobile_admission_server: Any | None = None
         self._accept_reserve_fd: int | None = None
         self._ipc_client_slots = threading.BoundedSemaphore(_IPC_MAX_CLIENTS)
         self._ipc_request_owner: IpcRequestOwner | None = None
@@ -702,15 +748,7 @@ class DaemonApplication(
         self._provider_auth: Any = None
         self._restore_thread: threading.Thread | None = None
         self._restore_error: BaseException | None = None
-        # One startup-only diagnostic per interactive session whose binding
-        # could not be restored beside an already-live connector.  Desired
-        # state remains the authority and is never edited here: the operator
-        # needs both conflicting records intact to decide which one to stop.
-        self._agent_recovery_failures: dict[str, JsonObject] = {}
-        # A persisted session is removed only when its PID plus birth identity
-        # proves that exact carrier process is gone.  Keep the startup decision
-        # visible in ps after the row itself has been retired.
-        self._agent_recovery_cleanups: dict[str, JsonObject] = {}
+        self._member_terminal_bindings = {}
         self._lock_stream: Any | None = None
         self._logger = self._construct_or_rollback(lambda: Logger.daemon(
             self.state_dir, name=self.node_id, asynchronous=True, capacity=4096,
@@ -744,8 +782,6 @@ class DaemonApplication(
         self._agent_runtime_notice_log = (threading.Lock(), set[tuple[str, str, str]]())
         self._orgfs_runtime: OrgFsRuntime | None = None
         self._org_directory_quarantine = InvalidDeviceQuarantine()
-        self._casdoor_membership_sync: Any | None = None
-        self._casdoor_webhook: Any | None = None
         self._org_context_bridge: Any | None = None
         # A3 dispatch gate (design-dispatch-always-pac-2026-09-03 §三②): the
         # live numerator of the PAC bypass rate, surfaced on ps/top.  The
@@ -874,6 +910,29 @@ class DaemonApplication(
             scheduler=self._maintenance_scheduler,
         ))
 
+    def _on_org_request_policy_changed(self, org: str, space_id: str, accept: bool) -> None:
+        from mobe.core.domain.cells.kinds.org.interface import notify_org_request_policy_changed_for_app
+
+        notify_org_request_policy_changed_for_app(self, org, space_id, accept)
+
+    def _bound_grantor(self, owner: str) -> tuple[str, str, int] | None:
+        """Identify this grantor from the serving daemon and the committed login only."""
+        from mobe.identity import read_login_generation
+
+        if self.owner != owner:
+            return None
+        generation = read_login_generation(self.mobe_home)
+        issuer = self.user_issuer
+        uid = bound_user_uid(self.mobe_home, owner, self.user_id, issuer)
+        if uid is None or generation is None or read_login_generation(self.mobe_home) != generation:
+            return None
+        return issuer, uid, generation
+
+    def bind_session_conversation_port(self, port: ConversationBlockPort) -> None:
+        self._session_conversation_port = port
+        if self._session_plugins is not None:
+            self._session_plugins.bind_conversation_port(port)
+
     @classmethod
     def from_environment(
         cls,
@@ -887,7 +946,10 @@ class DaemonApplication(
         quota_hook_consumer_factory: QuotaHookConsumerFactory | None = None,
         reply_reminder_consumer_factory: ReplyReminderConsumerFactory | None = None,
         hook_consumers: HookConsumersFactory | None = None,
+        session_conversation_port: ConversationBlockPort | None = None,
+        recap_generator: RecapGenerator | None = None,
         service_discovery: Callable[[], tuple[CatalogEntry, ...]] | None = None,
+        org_request_admission_factory: Callable[[Any], Any] | None = None,
     ) -> DaemonApplication:
         node_id = resolve_node_id()
         zenoh_listen = _endpoint_list("MOBE_ZENOH_LISTEN")
@@ -922,7 +984,9 @@ class DaemonApplication(
             quota_hook_consumer_factory=quota_hook_consumer_factory,
             reply_reminder_consumer_factory=reply_reminder_consumer_factory,
             hook_consumers=hook_consumers,
+            session_conversation_port=session_conversation_port, recap_generator=recap_generator,
             service_discovery=service_discovery,
+            org_request_admission_factory=org_request_admission_factory,
             routine_runtime_factory=routine_runtime_factory,
             routine_text_loader=routine_text_loader,
             keepalive_duration=keepalive_duration_from_environment(),

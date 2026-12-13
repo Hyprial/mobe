@@ -11,6 +11,10 @@
 #   and taught _verify_codex_native_inventory to validate the sessions reparse
 #   point without traversing into session_root or admitting unauthorized
 #   junctions.
+# - 2026-12-09: codex-cli 0.171 writes session_index.jsonl (thread id, title
+#   and update time) plus its .lock at the native root after the first turn.
+#   Both are runtime state like history.jsonl, so they are admitted by exact
+#   name; without them every relaunch after one turn was refused.
 """Codex agent-home projection, native-load validation, thread config
 and turn-result parsing helpers."""
 from __future__ import annotations
@@ -32,11 +36,13 @@ from mobe.identity import (
     AgentRuntimeNotice,
     whitelist_replacement_environment,
 )
-from mobe.kernel import PrivateAccessUnsupported, harden_private_path, manysys
+from mobe.kernel import PrivateAccessUnsupported, harden_private_path, manysys, read_private_file
 from mobe.identity import ConfigProjectionReceipt, verify_native_projection
 from mobe.identity import (
     AgentRuntimeContext,
     SharedCredentialBinding,
+    native_secrets_root,
+    preflight_codex_credential,
     validate_shared_credential_binding,
 )
 
@@ -68,7 +74,9 @@ _CODEX_MUTABLE_ROOT_FILE = re.compile(
 # one regular .lock file plus alias symlinks that resolve to the executable
 # this daemon launches. Linux adds ``codex-linux-sandbox`` on top of the three
 # aliases seen on macOS. Anything else under tmp/ stays refused.
-_CODEX_ARG0_ENTRY = re.compile(r"tmp/arg0/codex-arg0[A-Za-z0-9]+/(?P<name>[^/]+)\Z")
+_CODEX_ARG0_ENTRY = re.compile(r"tmp/(?:arg0/codex-arg0[A-Za-z0-9]+|arg0-linux/codex-arg0[A-Za-z0-9]{6})/(?P<name>[^/]+)\Z")
+_CODEX_TUI_BOOT_CONFIG = b'[tui]\nscreen_reader_detection_done = true\n'
+_CODEX_TUI_REFERENCE = re.compile(r'tui-thread-reference-capabilities/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\Z', re.ASCII)
 _CODEX_ARG0_ALIASES = frozenset(
     {"apply_patch", "applypatch", "codex-execve-wrapper", "codex-linux-sandbox"}
 )
@@ -87,6 +95,8 @@ _CODEX_MUTABLE_FILES = frozenset(
         # Codex refreshes this account/version-scoped model catalog after boot.
         # It is codex runtime state, not an agent-authored personality item.
         "models_cache.json",
+        "session_index.jsonl",
+        "session_index.jsonl.lock",
         "version.json",
     }
 )
@@ -104,6 +114,17 @@ _CODEX_MUTABLE_PREFIXES = (
     "skills/.system/",
     "thread-writer-locks/",
 )
+
+def preflight_member_credential(spec, agent, receipt):
+    if agent is None or agent.config is None or receipt is None:
+        return
+    root = native_secrets_root(Path(receipt.path), spec.harness)
+    target = agent.config.shared_credential_path(spec.harness)
+    binding = None if target is None else SharedCredentialBinding(
+        actor=agent.actor, harness=spec.harness, native_path=root / 'auth.json', target_path=Path(target), agent_cwd=None,
+    )
+    preflight_codex_credential(native_root=root, actor=agent.actor, model_provider=spec.model_provider, shared_credential=binding)
+
 
 def _allowed_codex_mutable_file(relative: str) -> bool:
     return (
@@ -203,9 +224,18 @@ def _verify_codex_native_inventory(
                 raise CodexAgentHomeError(
                     f"Codex native item {relative} is not a regular file"
                 )
+            if _CODEX_TUI_REFERENCE.fullmatch(relative) and metadata.st_size == 0 and metadata.st_nlink == 1:
+                continue
             if arg0 is not None and arg0.group("name") == ".lock":
                 continue
             if relative not in expected and not _allowed_codex_mutable_file(relative):
+                if relative == 'config.toml' and metadata.st_size == len(_CODEX_TUI_BOOT_CONFIG):
+                    try:
+                        body, _ = read_private_file(candidate, max_bytes=len(_CODEX_TUI_BOOT_CONFIG))
+                    except (OSError, PrivateAccessUnsupported) as error:
+                        raise CodexAgentHomeError('Codex native TUI boot config is not private') from error
+                    if body == _CODEX_TUI_BOOT_CONFIG:
+                        continue
                 raise CodexAgentHomeError(
                     f"Codex native root contains unprojected personality item {relative}"
                 )

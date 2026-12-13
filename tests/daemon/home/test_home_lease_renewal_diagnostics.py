@@ -1,13 +1,14 @@
 """A fenced renewal records which stage still owns work, without relaxing TTL."""
 
 import threading
+import time
 
 from mobe.core.app.configuration.home_guard import ActiveDaemonHeartbeat
 from mobe.core.app.configuration.home_lease_actor import HomeLeaseAuthority
 
 
 def test_stalled_file_renewal_reports_io_stage_at_original_fence(
-    tmp_path, monkeypatch, actor_host, generation_scheduler
+    tmp_path, monkeypatch, actor_host, manual_schedulers
 ):
     entered, release, lost = threading.Event(), threading.Event(), threading.Event()
     original = ActiveDaemonHeartbeat._renew_record
@@ -18,15 +19,23 @@ def test_stalled_file_renewal_reports_io_stage_at_original_fence(
         return original(self)
 
     monkeypatch.setattr(ActiveDaemonHeartbeat, "_renew_record", held)
+    scheduler = manual_schedulers()
+    keepalive = 0.03
     owner = HomeLeaseAuthority(
-        tmp_path, keepalive_duration=0.03,
+        tmp_path, keepalive_duration=keepalive, monotonic_clock=lambda: 100.0,
         self_fence_on_expiry=True,
         identity_reader=lambda _pid: "synthetic-identity", ownership_lost=lost.set,
-        actor_host=actor_host, scheduler=generation_scheduler,
+        actor_host=actor_host, scheduler=scheduler,
     )
     try:
         owner.claim()
-        assert entered.wait(1)
+        renew = scheduler._entries["renew"][1]
+        expiry = scheduler._entries["expiry"][1]
+        assert (renew.delay, expiry.delay) == (keepalive, 2 * keepalive)
+        time.sleep(renew.delay)
+        renew.fire()
+        assert entered.wait(3)
+        expiry.fire()
         assert lost.wait(1)
         status = owner.status()
         assert status["fenceReason"] == "heartbeat-deadline"

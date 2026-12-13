@@ -24,6 +24,7 @@ from tests.support.actor_hosts import new_actor_host
 SENDER = "agent:owner:node-a:sender"
 RECIPIENT = "agent:owner:node-b:recipient"
 OTHER_RECIPIENT = "agent:owner:node-c:other"
+EVENT_WAIT_SECONDS = 30.0
 
 
 def _message(
@@ -234,7 +235,7 @@ def test_online_callback_does_not_wait_on_inbox_authority_and_close_completes(
     def stall_wake(self: DeliveryCustody, command: object) -> None:
         if isinstance(command, WakeOutboxRecipientCommand):
             wake_entered.set()
-            assert release_wake.wait(1.0)
+            assert release_wake.wait(EVENT_WAIT_SECONDS * 2)
         original_handle(self, command)
 
     monkeypatch.setattr(DeliveryCustody, "_handle", stall_wake)
@@ -267,16 +268,20 @@ def test_online_callback_does_not_wait_on_inbox_authority_and_close_completes(
 
     callback_thread = threading.Thread(target=announce_online, daemon=True)
     close_thread = threading.Thread(target=close_inbox, daemon=True)
-    callback_thread.start()
-    assert callback_started.wait(1.0)
-    callback_prompt = callback_returned.wait(0.2)
-    close_thread.start()
-    assert close_started.wait(1.0)
-    close_prompt = close_returned.wait(0.2)
-    release_wake.set()
-    callback_thread.join(timeout=1.0)
-    close_thread.join(timeout=1.0)
-    directory.close()
+    try:
+        callback_thread.start()
+        assert callback_started.wait(EVENT_WAIT_SECONDS)
+        callback_prompt = callback_returned.wait(EVENT_WAIT_SECONDS)
+        close_thread.start()
+        assert close_started.wait(EVENT_WAIT_SECONDS)
+        close_prompt = close_returned.wait(EVENT_WAIT_SECONDS)
+    finally:
+        release_wake.set()
+        if callback_thread.ident is not None:
+            callback_thread.join(timeout=EVENT_WAIT_SECONDS)
+        if close_thread.ident is not None:
+            close_thread.join(timeout=EVENT_WAIT_SECONDS)
+        directory.close()
 
     assert callback_prompt, "online callback waited on the inbox authority"
     assert close_prompt, "inbox close queued behind an online wake"

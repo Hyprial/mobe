@@ -112,6 +112,10 @@ class LinkedReplicas:
         return self._nodes[id(fs)][1]
 
     def join(self, fs: Any, space_id: str) -> SpaceInfo:
+        existing = next((space for space in fs.spaces() if space.space_id == space_id), None)
+        if existing is not None:
+            self._guarded(lambda: self.settle(space_id))
+            return existing
         peer, peer_node = self._peer(fs)
         if not _holds(peer, space_id):
             raise OrgFsError("no-holder-online", {"spaceId": space_id})
@@ -172,3 +176,10 @@ def link_replicas(owner_app: Any, member_app: Any) -> LinkedReplicas:
         (owner_app._require_orgfs_runtime().facade, owner_app.node_id),
         (member_app._require_orgfs_runtime().facade, member_app.node_id),
     )
+
+
+def seat_orgfs_member(fs: Any, space_id: str, acl_space_id: str, user: str) -> None:
+    """Explicitly establish an existing OrgFS member seat as a test precondition."""
+
+    fs.invite(space_id, user, "rw")
+    fs.invite(acl_space_id, user, "ro")

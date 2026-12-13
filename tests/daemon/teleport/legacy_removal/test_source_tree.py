@@ -26,8 +26,6 @@ KEPT_FUNCTIONS = frozenset(
         "export_bundle",
         "validate_bundle",
         "land_bundle_into_registry",
-        "seal_credential_envelope",
-        "ensure_recipient_key",
         "quiesce_agent",
     }
 )
@@ -68,3 +66,4 @@ def test_teleport_still_reaches_the_kept_capabilities() -> None:
     for name in import_closure(TELEPORT_SEEDS):
         defined |= modules[name].functions
     assert KEPT_FUNCTIONS <= defined, sorted(KEPT_FUNCTIONS - defined)
+    assert defined.isdisjoint({"ensure_recipient_key", "seal_credential_envelope"})

@@ -29,7 +29,7 @@ def test_org_create_succeeds_on_an_isolated_daemon() -> None:
             )
             status = daemon.ps()
             invited = daemon.command(
-                "org", "invite", created["org"], "--user", "bob@example", "--json",
+                "org", "invite", created["org"], "--json",
                 exits=(0, 1), timeout=60,
             )
         finally:

@@ -11,7 +11,6 @@ from mobe.core.edge.adapters.transport.transport import KeySpace
 from ..support import teleport
 from .support import (
     NODE,
-    PUBLIC_KEY,
     TARGET_URI,
     RecordingSession,
     chunks,
@@ -49,7 +48,6 @@ def test_all_five_ops_are_served(tmp_path: Path) -> None:
         _single(service.handle_query(k + "?x=1", p.encode_prepare_request(prepare_request("op-1"))), k)
     )
     assert prepared.target_node == NODE
-    assert prepared.recipient_public_key == PUBLIC_KEY
 
     k = key("chunk", "op-1")
     for request in chunks("op-1", packed):
@@ -77,7 +75,7 @@ def test_all_five_ops_are_served(tmp_path: Path) -> None:
         _single(service.handle_query(k, p.encode_abort_request(p.AbortRequest(operation_id="op-9"))), k)
     )
     assert aborted.operation_id == "op-9"
-    assert host.calls == ["land", "activate", "start"]
+    assert host.calls == ["land", "activate", "save_stopped"]
     service.close()
 
 

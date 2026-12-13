@@ -1,0 +1,149 @@
+# Decisions (2026-12-08):
+# - The evidence check is run as the workflow runs it: a subprocess of
+#   scripts/ci/check_e2e_evidence.py with literal values only in the
+#   environment.  Every case also asserts that no value reaches the output.
+"""scripts/ci/check_e2e_evidence.py: refuse configured values and token shapes."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[4]
+SCRIPT = ROOT / "scripts" / "ci" / "check_e2e_evidence.py"
+SECRET = "stub-app-secret-9f8e7d6c5b4a"
+CHAT = "oc_stubchat0123456789abcdef"
+TENANT_TOKEN = "t-g1044stubTOKENabcdefghijklmnopqrstuvwxyz0123"
+USER_TOKEN = "u-stubUSERtoken.abcdefghijklmnopqrstuvwxyz_01234"
+
+
+def run_check(directory: Path, *, secret: str = SECRET, chat: str = CHAT) -> subprocess.CompletedProcess[str]:
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "MOBE_E2E_LARK_APP_SECRET": secret,
+        "MOBE_E2E_LARK_CHAT_ID": chat,
+    }
+    return subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            str(SCRIPT),
+            str(directory),
+            "--literal-env",
+            "MOBE_E2E_LARK_APP_SECRET",
+            "--literal-env",
+            "MOBE_E2E_LARK_CHAT_ID",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+def assert_no_value_printed(result: subprocess.CompletedProcess[str]) -> None:
+    output = result.stdout + result.stderr
+    for value in (SECRET, CHAT, TENANT_TOKEN, USER_TOKEN):
+        assert value not in output
+
+
+def evidence(tmp_path: Path, files: dict[str, str]) -> Path:
+    root = tmp_path / "evidence"
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    root.mkdir(exist_ok=True)
+    return root
+
+
+CLEAN_LOG = (
+    "ASSERT PASS E2E-004.A1-preflight app=mobe-e2e route=py-test chat=chat#0a1b2c3d4e5f\n"
+    "RESULT PASS E2E-004 feishu-roundtrip verified=16/16\n"
+)
+CLEAN_NDJSON = '{"kind": "gateway.ready", "app_id": "cli_aaf9ea19d4b8dbe4", "app_name": "mobe-e2e"}\n'
+
+
+def test_clean_evidence_passes(tmp_path: Path) -> None:
+    root = evidence(tmp_path, {"E2E-004.log": CLEAN_LOG, "preserved/evidence.ndjson": CLEAN_NDJSON})
+    result = run_check(root)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "EVIDENCE CHECK OK: 2 file(s), 2 literal(s), 3 token shape(s)" in result.stdout
+    assert_no_value_printed(result)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f"leaked {SECRET} here\n", "E2E-004.log: contains the value of MOBE_E2E_LARK_APP_SECRET"),
+        (f"chat {CHAT}\n", "E2E-004.log: contains the value of MOBE_E2E_LARK_CHAT_ID"),
+        (f"token={TENANT_TOKEN}\n", "E2E-004.log: matches token shape feishu-access-token"),
+        (f"user {USER_TOKEN} end\n", "E2E-004.log: matches token shape feishu-access-token"),
+        ("Authorization: Bearer abcdefghijklmnopqrstuvwx\n", "E2E-004.log: matches token shape bearer-header"),
+        ('{"tenant_access_token": "short-but-real"}\n', "E2E-004.log: matches token shape token-field"),
+    ],
+)
+def test_a_hit_fails_and_names_only_the_file_and_the_kind(
+    tmp_path: Path, text: str, expected: str
+) -> None:
+    root = evidence(tmp_path, {"E2E-004.log": CLEAN_LOG + text})
+    result = run_check(root)
+    assert result.returncode == 1
+    assert f"EVIDENCE HIT {expected}" in result.stdout
+    assert "EVIDENCE CHECK FAIL" in result.stdout
+    assert_no_value_printed(result)
+
+
+def test_a_hit_in_a_nested_preserved_file_is_found(tmp_path: Path) -> None:
+    root = evidence(
+        tmp_path,
+        {"E2E-004.log": CLEAN_LOG, "preserved/gateway-1.stderr": f"secret={SECRET}\n"},
+    )
+    result = run_check(root)
+    assert result.returncode == 1
+    assert "preserved/gateway-1.stderr: contains the value of MOBE_E2E_LARK_APP_SECRET" in result.stdout
+    assert_no_value_printed(result)
+
+
+def test_ordinary_hyphenated_words_are_not_token_shapes(tmp_path: Path) -> None:
+    text = (
+        "mobe-feishu-e2e-004-abcdefgh outbound-t-file e2e004-outbound-file-route-roundtrip\n"
+        "/private/tmp/mobe-feishu-e2e-004-x1y2z3/outbound-daemon/home/state\n"
+    )
+    root = evidence(tmp_path, {"E2E-004.log": text})
+    result = run_check(root)
+    assert result.returncode == 0, result.stdout
+
+
+def test_an_empty_evidence_directory_is_a_failure(tmp_path: Path) -> None:
+    root = evidence(tmp_path, {})
+    result = run_check(root)
+    assert result.returncode == 1
+    assert "EVIDENCE CHECK FAIL: no evidence file to check" in result.stdout
+
+
+def test_an_empty_literal_is_reported_and_the_rest_still_checked(tmp_path: Path) -> None:
+    root = evidence(tmp_path, {"E2E-004.log": CLEAN_LOG + f"{TENANT_TOKEN}\n"})
+    result = run_check(root, chat="")
+    assert result.returncode == 1
+    assert "note: MOBE_E2E_LARK_CHAT_ID is empty; its literal is not checked" in result.stdout
+    assert "matches token shape feishu-access-token" in result.stdout
+
+
+def test_usage_errors_exit_two(tmp_path: Path) -> None:
+    missing = run_check(tmp_path / "absent")
+    assert missing.returncode == 2
+    no_literal = subprocess.run(
+        [sys.executable, "-I", "-B", str(SCRIPT), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert no_literal.returncode == 2

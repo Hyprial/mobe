@@ -14,6 +14,15 @@ worker. A real Lark leg proves an inbound DM reaches the *pinned agent*
 regardless of which harness currently embodies it, and that the agent can
 proactively deliver an image and a file to the user during that same turn.
 
+## Headless Jev binding
+
+Run the supplemental check with a private daemon, disposable Magpie and synthetic TypeSafe upstream.
+It counts binding probes and worker turns, including same-instance and rejected overrides.
+
+```sh
+uv run --no-sync python -B contract/e2e/run-bound-jev.py --magpie "$(command -v magpie)" --mobe .venv/bin/mobe
+```
+
 ## Config-load assertions (2026-08-15)
 
 Coverage gap named by Allen: everywhere else the scenario proves config is
@@ -92,13 +101,13 @@ sending only text is forbidden.
   sonnet alias that DeepSeek's Anthropic endpoint maps back to
   `deepseek-flash`, so it exercises configuration replacement without
   consuming Anthropic quota.
-- [REAL ENV] Lark leg only: `lark-cli` at `/opt/homebrew/bin/lark-cli` with a
-  verified *user* identity, and the dedicated test App `allenwoods-mobe-e2e`
+- [REAL ENV] Lark leg only: `lark-cli` at `/opt/homebrew/bin/lark-cli` (or the
+  path in `MOBE_E2E_LARK_CLI`) with a verified *user* identity, and the dedicated test App `mobe-e2e`
   (`cli_aaf9ea19d4b8dbe4`) with its local credential file
-  `~/.mobe/secrets/lark-allenwoods-mobe-e2e.json` readable. The runner copies
+  `~/.mobe/secrets/lark-mobe-e2e.json` readable. The runner copies
   only this test-App credential into its disposable home and never prints a
   secret byte. The caller must have an existing p2p DM with the App's bot
-  (resolved live by name; DM chat ids are never committed). **The production
+  (resolved live by the bot's open_id; DM chat ids are never committed). **The production
   Apps — `hq-adjutant-feishu`, `mobe-kanban`, `mac-studio-feishu`,
   `allen-squire` — are a red line and are never touched.** No other consumer
   of the test App's event stream may be online during the run (the
@@ -119,7 +128,7 @@ sending only text is forbidden.
 1. Preflight: verify the three harness binaries (and Codex auth), then start
    a real Python daemon in a temporary state root. Before `mobe init`, write
    the disposable `channels.json`: the never-started `e2e013-pin-probe`
-   gateway, plus (when the Lark prerequisites hold) the `allenwoods-mobe-e2e`
+   gateway, plus (when the Lark prerequisites hold) the `mobe-e2e`
    gateway with the copied test-App credential and one direct outbound route
    whose `nativeId` is the caller's p2p DM resolved live during preflight (the
    private chat id is never committed or printed raw). Also generate the disposable
@@ -172,9 +181,8 @@ sending only text is forbidden.
    2. [REAL ENV] Seed conversation context: a roundtrip that hands the agent
       an unguessable token `CTX<nonce>` and demands a fixed marker reply.
    3. Snapshot the agent record: `uri`, `createdAtMs`,
-      `lastHarness == "claude"`, `lastSessionId` (the managed headless path
-      records no session id today, so this clue may be null; an interactive
-      leg would record one — the assertion pins whatever was recorded).
+      `lastHarness == "claude"`, and `lastSessionId`. A confirmed default member
+      that reports a native session ref records that ref on the agent.
    4. `mobe agent stop claude e2e013-morph`, then `mobe agent start pi --name e2e013-morph
       --headless -- --provider <vendor> --model <model>` — same name, new
       harness.
@@ -210,10 +218,10 @@ sending only text is forbidden.
       window with a **fresh** child PID.
    4. [REAL ENV] Assert the recovered worker completes a correlated
       roundtrip.
-8. [REAL ENV] Lark leg (test App `allenwoods-mobe-e2e`):
-   1. `mobe adapter start allenwoods-mobe-e2e` — the real worker connects the
+8. [REAL ENV] Lark leg (test App `mobe-e2e`):
+   1. `mobe adapter start mobe-e2e` — the real worker connects the
       WebSocket event stream and reports `online`.
-   2. Bind `allenwoods-mobe-e2e` to the pi-embodied agent's cell
+   2. Bind `mobe-e2e` to the pi-embodied agent's cell
       (`mobe agent cell apply e2e013-pi …`) — inbound DMs route to
       the pi-embodied agent.
    3. Resolve the caller's p2p DM with the bot live by App name. Create a
@@ -304,8 +312,8 @@ sending only text is forbidden.
   unchanged, exactly one record throughout.
 - The switch emits `harnessHandover` exactly once (absent on first start and
   on a same-harness restart): `previousHarness` names the harness being left,
-  `previousSessionId` equals the recorded clue (null on today's managed
-  headless path), `contextCarriedOver` is `false`, and the notice text names
+  `previousSessionId` equals the recorded native session ref,
+  `contextCarriedOver` is `false`, and the notice text names
   both harnesses.
 - `lastHarness` tracks the new binding after the switch.
 - [REAL ENV] Conversation context does not carry across the switch: a token

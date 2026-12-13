@@ -69,7 +69,9 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     break_cycles as break_cycles,
     materialize_tree,
 )
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import load_snapshot
 from mobe.core.edge.adapters.storage.replicated_spaces.state import StateStore
+from mobe.core.runtime.ports import SpaceAdmissionSnapshot
 
 CONTENT_CAPACITY = 256
 BASE_TEXT_ENTRIES = 256
@@ -195,6 +197,7 @@ class DocRegistry:
             raise ValueError("content capacity must be positive")
         self.space_id = space_id
         self.store = store
+        self.admission_snapshot: SpaceAdmissionSnapshot | None = None
         self.client_id = client_id or new_client_id()
         self.capacity = capacity
         self.meta = Doc(client_id=self.client_id)
@@ -222,6 +225,7 @@ class DocRegistry:
     def load_directory(self) -> None:
         """(Re)load meta and tree from the store and rebuild both staged copies."""
 
+        self.admission_snapshot = load_snapshot(self.store, self.space_id)
         meta = Doc(client_id=self.client_id)
         meta_state = self.store.load("meta")
         if meta_state:

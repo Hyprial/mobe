@@ -4,44 +4,19 @@
   newly created Agent renders its channel state in the same commit that adds it.
 - Chat replies here are development simulation data; they never claim a real
   host acknowledged a message.
+- Retired projections (GUI rework F-d1, 2026-12-08): the first-run state and the
+  organization, machine and topology view models are no longer projected. Those
+  pages read their models from other sources; the session keeps only the slices
+  that Agent, chat and message-connection previews still read.
  */
 import type { ChatSeed } from '../../state/types';
-import type { FirstRunState } from '../../state/types';
 import type { AgentSeed } from '../../state/agent-selectors';
 import type { SessionAgent } from '../../state/gui-view-model';
 import type { ConnectionSummary } from '../../state/gui-view-model';
-import type { OrgViewModel } from '../../pages/org/org-view-model';
-import type { MachineSectionModel, TopologyModel } from '../../features/network';
 import type { LinkedSession } from './session-types';
-import { sessionStepId } from './session-reducer';
 
 const SQUIRE_ID = 'agent-squire';
 export const FEISHU_CHANNEL_ID = 'channel-feishu';
-
-function firstRunStatus(session: LinkedSession): FirstRunState['status'] {
-  if (session.firstRun.status === 'completed') {
-    return 'complete';
-  }
-  if (session.firstRun.error) {
-    return 'failed';
-  }
-  if (session.firstRun.pending) {
-    return 'pending';
-  }
-  return 'idle';
-}
-
-export function selectFirstRunState(session: LinkedSession): FirstRunState {
-  return {
-    mode: session.firstRun.mode,
-    step: sessionStepId(session.firstRun.step),
-    status: firstRunStatus(session),
-    provider: session.firstRun.provider,
-    modelMethod: session.firstRun.modelMethod,
-    progress: session.firstRun.progress,
-    error: session.firstRun.error,
-  };
-}
 
 const CHANNEL_OPEN_ID = 'channel-linked-open';
 
@@ -124,140 +99,6 @@ export function selectChatSeed(session: LinkedSession): ChatSeed {
         delivery: 'sent' as const,
       })),
     },
-  };
-}
-
-function hasJoined(session: LinkedSession): boolean {
-  return session.members.some(
-    (member) => member.identity === session.activeViewer,
-  );
-}
-
-function ownerIsOwner(session: LinkedSession): boolean {
-  return session.members.some(
-    (member) => member.identity === 'owner' && member.role === 'owner',
-  );
-}
-
-export function selectOrgModel(session: LinkedSession): OrgViewModel {
-  const joined = hasJoined(session);
-  const isOwner = session.activeViewer === 'owner';
-  const org = session.org;
-  const pendingInvite = session.invites.find(
-    (invite) => invite.state === 'pending',
-  );
-
-  const showCreate = org === null && isOwner;
-  const showJoin = !joined;
-  const showInvite = org !== null && isOwner && ownerIsOwner(session);
-  const showMembers = org !== null && session.members.length > 0;
-
-  return {
-    scene: org ? 'member-joined' : 'created-empty',
-    createEnabled: showCreate,
-    inviteEnabled: showInvite,
-    joinEnabled: showJoin,
-    members: session.members.map((member) => ({
-      id: member.id,
-      name: member.name,
-      status: 'joined' as const,
-    })),
-    membersEmptyText: showMembers ? '还没有其他成员' : null,
-    showMembers,
-    showCreate,
-    showInvite,
-    showJoin,
-    invitation: pendingInvite
-      ? {
-          state: 'pending',
-          label: '待领取',
-          note: '已加入后自动更新',
-          link: pendingInvite.code,
-          code: pendingInvite.code,
-        }
-      : { state: 'none' },
-    join:
-      session.firstRun.error === '邀请码无效'
-        ? { state: 'failed', message: '邀请码无效', draft: '' }
-        : { state: 'idle', draft: '' },
-    actions: {
-      create: showCreate ? 'success' : 'unavailable',
-      invite: showInvite ? 'success' : 'unavailable',
-      join: showJoin ? 'success' : 'unavailable',
-    },
-  };
-}
-
-export function selectMachineModel(session: LinkedSession): MachineSectionModel {
-  return {
-    scene: session.org ? 'linked' : 'hidden',
-    title: '机器',
-    machines: session.machines.map((machine) => ({
-      id: machine.id,
-      hostname: machine.label,
-      system: machine.os,
-      joinedAt: machine.joinedAt,
-      connection: 'online' as const,
-      current: machine.isThisComputer,
-    })),
-    emptyText: session.org && session.machines.length === 0 ? '还没有机器记录' : null,
-    currentLabel: '这台电脑',
-  };
-}
-
-export function selectTopologyModel(session: LinkedSession): TopologyModel {
-  const nodes = [
-    ...session.members.map((member) => ({
-      id: `member-${member.id}`,
-      kind: 'member' as const,
-      label: member.name,
-      meta: '成员 · 已加入',
-    })),
-    ...session.machines.map((machine) => ({
-      id: `machine-${machine.id}`,
-      kind: 'machine' as const,
-      label: machine.label,
-      meta: `${machine.os} · 在线`,
-    })),
-  ];
-  const available = session.communication === 'available' && nodes.length > 0;
-  const member = nodes.find((node) => node.kind === 'member');
-  const machine = nodes.find((node) => node.kind === 'machine');
-  const edge =
-    available && member && machine
-      ? {
-          id: 'edge-1',
-          fromId: member.id,
-          toId: machine.id,
-          status: 'completed' as const,
-        }
-      : null;
-
-  return {
-    dataMode: available ? 'full' : 'structure-only',
-    nodes,
-    edges: edge ? [edge] : [],
-    emptyMessage: null,
-    unavailableMessage: null,
-    monitor: available
-      ? {
-          mode: 'linked',
-          title: '最近通信记录',
-          sample:
-            member && machine
-              ? {
-                  fromLabel: member.label,
-                  toLabel: machine.label,
-                  status: 'completed' as const,
-                  observedAt: '2026-10-20 09:35',
-                }
-              : null,
-        }
-      : {
-          mode: 'unavailable',
-          title: '最近通信记录',
-          sample: null,
-        },
   };
 }
 

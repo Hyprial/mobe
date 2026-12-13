@@ -1,0 +1,145 @@
+/* Shared avatar (D4, D11, D12).
+   Decisions:
+   - No circle behind a single mobé; group chats sit on a rounded square tile of --ui-surface-muted.
+   - Motion runs only under prefers-reduced-motion: no-preference; otherwise every state is still.
+   - Idle blinks now and then; thinking looks left and right with a swaying bud; working bobs and squashes;
+     stopped greys out (via tokens) with line eyes and a slow breathing doze. */
+
+.ui-avatar {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  color: var(--ui-ink-1);
+}
+
+.ui-avatar > svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.ui-avatar--group:not(.ui-avatar--initial) {
+  border-radius: 30%;
+  background: var(--ui-surface-muted);
+  box-shadow: inset 0 0 0 1px var(--ui-border);
+  padding: 8%;
+}
+
+.ui-avatar--initial {
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-muted);
+  font-weight: var(--ui-weight-semibold);
+}
+
+.ui-avatar--group.ui-avatar--initial {
+  border-radius: 30%;
+}
+
+.ui-avatar__image {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--ui-radius-pill);
+  object-fit: cover;
+}
+
+.ui-avatar--group .ui-avatar__image {
+  border-radius: 30%;
+}
+
+.ui-avatar__badge {
+  position: absolute;
+  right: -2%;
+  bottom: -2%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-accent);
+  box-shadow: 0 0 0 1.5px var(--ui-ground);
+}
+
+.ui-avatar__badge svg {
+  width: 70%;
+  height: 70%;
+  fill: var(--ui-on-accent);
+}
+
+.ui-avatar .mobe-f,
+.ui-avatar .mobe-e,
+.ui-avatar .mobe-u {
+  transform-box: fill-box;
+}
+
+.ui-avatar .mobe-f {
+  transform-origin: 50% 100%;
+}
+
+.ui-avatar .mobe-e {
+  transform-origin: 50% 50%;
+}
+
+.ui-avatar .mobe-u {
+  transform-origin: 15% 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ui-avatar[data-activity="idle"] .mobe-e {
+    animation: ui-mobe-blink 4.6s infinite;
+  }
+
+  .ui-avatar[data-activity="thinking"] .mobe-e {
+    animation: ui-mobe-look 2.4s ease-in-out infinite;
+  }
+
+  .ui-avatar[data-activity="thinking"] .mobe-u {
+    animation: ui-mobe-sway 1.7s ease-in-out infinite;
+  }
+
+  .ui-avatar[data-activity="working"] .mobe-f {
+    animation: ui-mobe-bob 0.9s ease-in-out infinite;
+  }
+
+  .ui-avatar[data-activity="working"] .mobe-u {
+    animation: ui-mobe-sway 0.9s ease-in-out infinite;
+  }
+
+  .ui-avatar[data-activity="stopped"] .mobe-f {
+    animation: ui-mobe-doze 3.2s ease-in-out infinite;
+  }
+}
+
+@keyframes ui-mobe-blink {
+  0%, 93%, 100% { transform: scaleY(1); }
+  96% { transform: scaleY(0.12); }
+}
+
+@keyframes ui-mobe-look {
+  0%, 100% { transform: translate(0, 0); }
+  30% { transform: translate(-4px, -3px); }
+  65% { transform: translate(4px, -3px); }
+}
+
+@keyframes ui-mobe-sway {
+  0%, 100% { transform: rotate(-9deg); }
+  50% { transform: rotate(11deg); }
+}
+
+@keyframes ui-mobe-bob {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  35% { transform: translateY(-7px) scale(0.96, 1.04); }
+  70% { transform: translateY(0) scale(1.05, 0.95); }
+}
+
+@keyframes ui-mobe-doze {
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.02, 0.97); }
+}
+
+.ui-avatar--org {
+  border-radius: 28%;
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+}

@@ -121,7 +121,7 @@ class AgentRegistry(DefaultCredentialMixin, _RegistryHarnessArgsMixin, _Registry
             for row in self._db.execute("SELECT * FROM agent_blocks")
             if (item := self._agent_block_row(row)) is not None
         }
-        self._last_activity_write: dict[str, int] = {}
+        self._last_activity_write: dict[str, tuple[str, int]] = {}
         self._home = (
             None
             if mobe_home is None

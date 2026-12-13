@@ -58,7 +58,9 @@ _TURN_HOOK_CLOSE_TIMEOUT = TURN_HOOK_CLOSE_TIMEOUT_SECONDS
 
 _CLOSE_UNBUDGETED_STEPS = (
     ("ipc-server", "closes a listening socket"),
+    ("mobile-admission", "closes the mobile admission listener, joins worker threads (2s), and unlinks mobile.sock"),
     ("reserve-fd", "a single os.close"),
+    ("owner-device-endpoint", "query registration drains for up to 5s, then undeclares the native listener without a shared deadline"),
     ("ipc-clients", "closes accepted sockets already marked closing"),
     ("socket-file", "one unlink"),
     ("daemon-json", "one unlink"),
@@ -100,11 +102,6 @@ _CLOSE_UNBUDGETED_STEPS = (
     ("inbox", "flushes a sqlite handle"),
     ("inbox-store", "closes that handle"),
     ("usage-cache", "stops a daemon thread"),
-    (
-        "org-casdoor-sync",
-        "closes the loopback webhook listener (2s join) and drains the membership "
-        "actor (2s); one in-flight Casdoor read is bounded by its 15s request timeout",
-    ),
     (
         "org-peer-access",
         "closes its OrgFS watches and drains the peer-access actor (2s default); "
@@ -416,6 +413,9 @@ class _ShutdownMixin:
         # From here on a missing user transport is teardown, not configuration:
         # workflow alerts drained during shutdown retry after restart.
         self._user_delivery_settled = False
+        if endpoint := getattr(self, "_owner_device_endpoint", None):
+            self._owner_device_endpoint = None
+            attempt(endpoint.close, "owner-device-endpoint")
         if self._teleport_target is not None:
             teleport_target = self._teleport_target
             self._teleport_target = None
@@ -444,6 +444,10 @@ class _ShutdownMixin:
             server = self._server
             self._server = None
             attempt(server.close, "ipc-server")
+        mobile_admission = getattr(self, "_mobile_admission_server", None)
+        if mobile_admission is not None:
+            self._mobile_admission_server = None
+            attempt(mobile_admission.close, "mobile-admission")
         if self._accept_reserve_fd is not None:
             reserve_fd = self._accept_reserve_fd
             self._accept_reserve_fd = None
@@ -500,6 +504,13 @@ class _ShutdownMixin:
         attempt(lambda: self.socket_path.unlink(missing_ok=True), "socket-file")
         attempt(lambda: (self.state_dir / "daemon.json").unlink(missing_ok=True), "daemon-json")
         self._maintenance_generation += 1
+        from mobe.core.domain.cells.kinds.org.interface import stop_org_request_mailbox_worker_for_app
+
+        mailbox_timeout = dict(_CLOSE_STEP_BUDGETS)["org-request-mailbox-worker"]
+        attempt(
+            lambda: stop_org_request_mailbox_worker_for_app(self, timeout=mailbox_timeout),
+            "org-request-mailbox-worker",
+        )
         if not self._maintenance_scheduler.shutdown(5.0):
             raise RuntimeError(
                 "maintenance callback did not stop; refusing unsafe domain teardown"
@@ -508,6 +519,10 @@ class _ShutdownMixin:
             stop_recipient_wake_observer = self._stop_recipient_wake_observer
             self._stop_recipient_wake_observer = None
             attempt(stop_recipient_wake_observer, "recipient-wake-observer")
+        if self._member_turn_cadence is not None:
+            if not self._member_turn_cadence.close(5.0):
+                raise RuntimeError("member turn recovery did not drain before inbox teardown")
+            self._member_turn_cadence = None
         if self._dispatch_cadence is not None:
             cadence = self._dispatch_cadence
             if not cadence.close(5.0):
@@ -515,12 +530,14 @@ class _ShutdownMixin:
                     "dispatch runtime did not drain; refusing unsafe domain teardown"
                 )
             self._dispatch_cadence = None
+        org_maintenance = getattr(self, "_org_maintenance_cadence", None)
+        if org_maintenance is not None:
+            if not org_maintenance.close(5.0):
+                raise RuntimeError("org maintenance did not drain; refusing unsafe sidecar teardown")
+            self._org_maintenance_cadence = None
         if self._forwarding_cadence is not None:
-            cadence = self._forwarding_cadence
-            if not cadence.close(5.0):
-                raise RuntimeError(
-                    "forwarding effects did not drain; refusing unsafe sidecar teardown"
-                )
+            if not self._forwarding_cadence.close(5.0):
+                raise RuntimeError("forwarding effects did not drain; refusing unsafe sidecar teardown")
             self._forwarding_cadence = None
         admission_cadence = getattr(self, "_service_admission_cadence", None)
         if admission_cadence is not None:
@@ -660,28 +677,30 @@ class _ShutdownMixin:
 
             attempt(close_delivery_hooks, "delivery-hooks")
         if self._hook_bus is not None:
-            hook_bus = self._hook_bus
-            self._hook_bus = None
-            self._daemon_hooks = None
+            hook_bus, self._hook_bus, self._daemon_hooks = self._hook_bus, None, None
 
             def close_hook_bus() -> None:
-                timeout = dict(_CLOSE_STEP_BUDGETS)["hook-bus"]
-                if not hook_bus.close(timeout):
+                if not hook_bus.close(dict(_CLOSE_STEP_BUDGETS)["hook-bus"]):
                     raise RuntimeError("hook bus did not drain")
 
             attempt(close_hook_bus, "hook-bus")
-        if self._hook_consumers is not None:
-            hook_consumers = self._hook_consumers
+        session_host = self._session_plugins
+        if self._hook_consumers is not None or session_host is not None:
+            hook_consumers = self._hook_consumers or {}
             self._hook_consumers = None
+            self._session_plugins = None
 
             def close_hook_consumers() -> None:
-                for name in sorted(hook_consumers):
-                    consumer = hook_consumers[name]
-                    close = getattr(consumer, "close", None)
-                    if not callable(close):
-                        continue
-                    if not close(_TURN_HOOK_CLOSE_TIMEOUT):
-                        raise RuntimeError(f"hook consumer {name!r} did not drain")
+                from mobe.core.app.session_plugins import close_app_session_plugins
+
+                try:
+                    if session_host is not None:
+                        close_app_session_plugins(session_host, timeout=_TURN_HOOK_CLOSE_TIMEOUT)
+                finally:
+                    for name in sorted(hook_consumers):
+                        close = getattr(hook_consumers[name], "close", None)
+                        if callable(close) and not close(_TURN_HOOK_CLOSE_TIMEOUT):
+                            raise RuntimeError(f"hook consumer {name!r} did not drain")
 
             attempt(close_hook_consumers, "hooks-consumers")
         attempt(self._close_adapter_operations, "adapter-operations")
@@ -721,10 +740,6 @@ class _ShutdownMixin:
             self._usage_cache = None
             if usage_cache.stop(timeout=2.0) is False:
                 errors.append(RuntimeError("usage authority did not drain"))
-        if getattr(self, "_casdoor_membership_sync", None) is not None:
-            from mobe.core.domain.cells.kinds.org.network import stop_casdoor_membership_sync
-
-            attempt(lambda: stop_casdoor_membership_sync(self), "org-casdoor-sync")
         if self._orgfs_runtime is not None:
             orgfs_runtime = self._orgfs_runtime
             self._orgfs_runtime = None
@@ -823,6 +838,13 @@ class _ShutdownMixin:
             if getattr(harnesses, "drain_complete", True) is False:
                 raise RuntimeError("harness domain did not drain before deadline")
             self._harnesses = None
+        supervisor = getattr(self, "_member_terminal_supervisor", None)
+        if supervisor is not None:
+            supervisor.close_for_daemon_shutdown()
+        connector = getattr(self, "_member_terminal_connector", None)
+        if connector is not None:
+            connector.close()
+            self._member_terminal_connector = None
         provider_auth = getattr(self, "_provider_auth", None)
         if provider_auth is not None:
             if not provider_auth.close(5.0):

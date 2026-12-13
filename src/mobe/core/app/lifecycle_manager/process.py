@@ -709,7 +709,7 @@ class LifecycleProcessManager:
         retirement = self._store.receipt_retirement(operation_id, step.name, direction)
         port = getattr(self._ports, step.domain)
         if retirement is not None:
-            if self._combined_shared_receipts and step.domain in {"session", "harness"}:
+            if self._combined_shared_receipts and step.domain == "harness":
                 combined = getattr(self._store, "retire_shared_receipt", None)
                 if not callable(combined):
                     raise RuntimeError("shared receipt authority is unavailable")

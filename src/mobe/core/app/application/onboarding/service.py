@@ -21,6 +21,11 @@ Frozen rules implemented here:
 - initialize prepares a missing device through the typed Tailcat port; a stable
   derived key and serialized writes never replay pending/unknown device work.
 
+Decision: logout revocation (t1rd and t257 rulings 2026-12-08).  The bootstrap
+logout revokes the refresh token through the runtime's identity factory with
+``lock_held=True``: the runtime holds the identity lock from admission on, so
+the service only verifies it instead of acquiring it again.
+
 Decision: daemon-first-z5-first-login-20261118.  ``begin_auth`` takes an optional
 ``until``.  Absent (or ``authenticated``) it is byte-for-byte what it was: the
 client's own ``get`` polls are the clock of the flow.  ``until == "serving"`` asks
@@ -59,10 +64,11 @@ from mobe.identity import (
     AuthProfile,
     HttpTransport,
     IdentityBegin,
+    IdentityCredentialPort,
     IdentityError,
     read_device_record,
 )
-from mobe.kernel import ipc_errors
+from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 from mobe.core.app.onboarding.operations.journal import OperationReceiptError
 from mobe.core.app.onboarding.runtime import (
@@ -98,9 +104,12 @@ from .account_lifecycle import (
 )
 from mobe.core.app.user_key.login_key import ensure_login_user_key
 
-from .errors import OnboardingGatewayError
 from .first_login import FirstLogin
-from .lifecycle.logout import _logout_operation, _logout_result
+from .lifecycle.logout import (
+    _logout_operation,
+    _logout_result,
+    logout_issuer_revocation,
+)
 from .provisioning import DeviceProvisioner, DeviceProvisioningError
 
 TrustedPhase = Literal["bootstrap", "serving"]
@@ -277,8 +286,9 @@ def _translated(*, unavailable_code: str) -> Iterator[None]:
             ipc_errors.DAEMON_ERROR, str(error)
         ) from error
     except IdentityError as error:
+        data = error.data if error.code == ipc_errors.IDENTITY_SOURCE_UNAVAILABLE else None
         raise OnboardingGatewayError(
-            ipc_errors.IDENTITY_SOURCE_UNAVAILABLE, str(error)
+            ipc_errors.IDENTITY_SOURCE_UNAVAILABLE, str(error), data
         ) from error
 
 
@@ -334,6 +344,7 @@ class BootstrapOnboardingGateway:
         profile_resolver: Callable[[Path], AuthProfile] | None = None,
         provisioner: DeviceProvisioner | None = None,
         transport: HttpTransport | None = None,
+        identity_factory: Callable[[], IdentityCredentialPort] | None = None,
         user_key: Callable[[Path, Path, str, Any], dict[str, Any]] | None = None,
     ) -> None:
         self._runtime = runtime
@@ -341,7 +352,20 @@ class BootstrapOnboardingGateway:
         self._profile_resolver = profile_resolver or default_profile_resolver
         self._provisioner = provisioner
         self._transport = transport
-        self._user_key = user_key or ensure_login_user_key
+        self._identity_factory = identity_factory
+        if user_key is not None:
+            self._user_key = user_key
+        elif identity_factory is not None and transport is not None:
+            from mobe.core.app.user_key.issuer.bridge import login_user_key_step
+
+            self._user_key = login_user_key_step(
+                identity_factory=identity_factory,
+                profile_resolver=self._profile_resolver,
+                transport=transport,
+                lock_held=True,
+            )
+        else:
+            self._user_key = ensure_login_user_key
         self._first_login: FirstLogin | None = None
         self._begin_by_key: dict[str, tuple[str, IdentityBegin]] = {}
         self._begin_by_id: dict[str, IdentityBegin] = {}
@@ -651,6 +675,13 @@ class BootstrapOnboardingGateway:
                 operation_key=operation_key,
                 confirm=confirm,
                 expected_epoch=expected_epoch,
+                revoke=lambda factory: logout_issuer_revocation(
+                    factory,
+                    home=self._runtime.home,
+                    profile_resolver=self._profile_resolver,
+                    transport=self._transport,
+                    lock_held=True,
+                ),
             )
         return _logout_result(record)
 

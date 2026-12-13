@@ -12,6 +12,7 @@ Decision record (web-auth-r3-p3-20261118):
   It re-reads the current epoch/configuration/credential, requires them to
   equal the begin snapshot, proves the reply by the exact Agent sender,
   trusted recipient, conversation and ``replyTo`` naming the bound request,
+  using the original accepted sender for an already bound pre-UID request,
   then writes the receipt and marks the attempt.  A repeat after a
   partial two-file commit reads the receipt first and completes idempotently;
   a read never repairs or resends.
@@ -31,7 +32,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 import threading
-from typing import Iterator, Protocol
+from typing import Callable, Iterator, Protocol
 
 from mobe.core.app.onboarding.first_run import (
     FIRST_RUN_CONFIGURATION_CHANGED,
@@ -55,6 +56,7 @@ from mobe.core.app.onboarding.first_run_attempt import (
 )
 from mobe.core.edge.api.request_catalog.onboarding import FirstRunSnapshot
 from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock, OnboardingSubject
+from mobe.kernel import canonical_user_uri, is_user_id_segment, parse_user_uri
 
 CONFIRMED_STEPS = ("configuration", "reply")
 
@@ -134,6 +136,7 @@ class FirstRunAttemptService:
         select_agent: AgentSelectionReader,
         send_binding: SendBindingReader,
         reply_for: ReplyReader,
+        original_sender: Callable[[FirstRunAttemptSnapshot], str | None],
     ) -> None:
         self._guard = threading.RLock()
         self._home = Path(home)
@@ -144,6 +147,7 @@ class FirstRunAttemptService:
         self._select_agent = select_agent
         self._send_binding = send_binding
         self._reply_for = reply_for
+        self._original_sender = original_sender
 
     def begin(
         self,
@@ -194,6 +198,7 @@ class FirstRunAttemptService:
         operation_key: str,
         conversation_id: str,
         request_message_id: str,
+        legacy_sender: str | None = None,
     ) -> FirstRunAttemptSnapshot:
         with self._guard:
             attempt = self._require_attempt(subject)
@@ -202,6 +207,8 @@ class FirstRunAttemptService:
             binding = self._send_binding(
                 trusted_sender, attempt.agent_uri, conversation_id, attempt.send_key,
             )
+            if binding is None and legacy_sender is not None and legacy_sender != trusted_sender:
+                binding = self._send_binding(legacy_sender, attempt.agent_uri, conversation_id, attempt.send_key)
             if (
                 binding is None
                 or binding.message_id != request_message_id
@@ -235,6 +242,15 @@ class FirstRunAttemptService:
             attempt = self._require_attempt(subject)
             if attempt.attempt_id != attempt_id or attempt.operation_key != operation_key:
                 raise FirstRunStoreError(FIRST_RUN_ATTEMPT_CONFLICT, "the attempt does not match")
+            if attempt.request_message_id is not None:
+                original = self._original_sender(attempt)
+                if original is not None and original != trusted_sender:
+                    uid = f"u.{subject.user_id}" if subject is not None else ""
+                    previous = parse_user_uri(original)
+                    if (not is_user_id_segment(uid) or trusted_sender != canonical_user_uri(uid)
+                            or previous is None or is_user_id_segment(previous)):
+                        raise FirstRunAuthorityError(FIRST_RUN_REPLY_UNVERIFIED, "the request sender differs")
+                    trusted_sender = original
             receipt, last_operation_key = self._receipts.read_internal(subject)
             if all(step in receipt.confirmed for step in CONFIRMED_STEPS):
                 return self._complete_existing(

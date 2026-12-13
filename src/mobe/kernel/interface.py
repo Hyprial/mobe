@@ -4,12 +4,27 @@
 #   host_machine_identifier, open_descriptor_count, posix_runtime_bus_dir,
 #   probe_process_group_or_pid, process_cpu_sample, process_parent_pid,
 #   scoped_process_birth_marker, terminate_fenced_process).
+# - OrgFS admission section roots (2026-12-07): re-exports SERVICE_GRANTS_ROOT
+#   and DECLARABLE_SECTION_ROOTS from contracts/section_roots.py, their only
+#   definition.
+# - Daemon Request declarations (boundary-gui-host move-A, 2026-12-08):
+#   re-exports daemon_request_declarations and daemon_request_examples, the
+#   packaged projection of the Daemon Request contract that the HTTP request
+#   entry and GUI admission read instead of the daemon's method registry.
+#   They are lazy entries of _ENGINE_AND_HOOK_EXPORTS, not module-level
+#   imports: an eager import adds the projection reader to every kernel import
+#   and grows the committed post-install import surface (2026-12-08).
+# - JSON Schema validator (2026-12-11): lazily re-exports SchemaValidator from
+#   contracts/json_schema.py so every layer shares ECMA-262 ``$`` end-anchor
+#   semantics without adding to the eager post-install import surface.
 """Explicit shared contracts and primitives for the five-domain architecture."""
 
 from typing import TYPE_CHECKING
 
 import mobe.kernel.impl.contracts.channels.worker_channel as _worker_channel
 import mobe.kernel.impl.manysys.interface as manysys
+
+from mobe.kernel.impl.contracts.section_roots import DECLARABLE_SECTION_ROOTS, SERVICE_GRANTS_ROOT
 
 from mobe.kernel.impl.configuration.home import (
     child_state_environment,
@@ -18,6 +33,7 @@ from mobe.kernel.impl.configuration.home import (
     default_mobe_home,
     MOBEHomeNotInitialized,
     initialize_mobe_home,
+    node_owner_or_none,
     require_initialized_mobe_home,
 )
 from mobe.kernel.impl.configuration.persistent_config import (
@@ -38,13 +54,16 @@ from mobe.kernel.impl.contracts.channels.channel import (
 )
 from mobe.kernel.impl.contracts.channels.forwarding import (
     DEFAULT_PEER_PORT,
+    EXPOSURE_KINDS,
     FORWARDING_COMMAND_ENV,
     FORWARDING_UP_ENV,
     MEMBERSHIP_BUDGETS,
     MEMBERSHIP_REPLY_MARGIN_SECONDS,
+    MODEL_GATEWAY_KIND,
     SERVICE_CONTROL_TIMEOUT_SECONDS,
     SERVICE_RECONCILE_INTERVAL_SECONDS,
     SERVICE_REGISTRY_READ_TIMEOUT_SECONDS,
+    UNREVOKED_CODES,
 )
 from mobe.kernel.impl.contracts.channels.teleport_budget import (
     TELEPORT_BUDGET,
@@ -54,6 +73,7 @@ from mobe.kernel.impl.contracts.channels.lark import (
     lark_recovery_coverage,
 )
 from mobe.kernel.impl.contracts.channels.worker_channel import (
+    WORKER_CHANNEL_METHODS,
     bound_request,
     GUEST_WORKER_STATE,
     MAX_FRAME_BYTES,
@@ -80,8 +100,10 @@ from mobe.kernel.impl.contracts.daemon.daemon_teardown import (
     TURN_HOOK_CLOSE_TIMEOUT_SECONDS,
 )
 from mobe.kernel.impl.contracts.daemon.ipc_errors import (
+    DaemonOwnershipBusy,
     DaemonRequestError,
     ORGFS_CONTENT_PENDING,
+    OnboardingGatewayError,
 )
 from mobe.kernel.impl.contracts.daemon.legacy_error_codes import (
     LEGACY_KEBAB_CODES,
@@ -188,6 +210,9 @@ from mobe.kernel.impl.facts.launch_spec import (
     normalize_harness_args,
     redact_harness_args,
     RedactedHarnessArgs,
+    interactive_codex_runtime_args,
+    parse_codex_config_args,
+    validate_codex_member_plugins,
     validate_harness_launch_args,
 )
 from mobe.kernel.impl.facts.member_launch import MemberLaunchKey
@@ -204,11 +229,7 @@ from mobe.kernel.impl.facts.tier_vocab import (
     tier_for_model,
     TIERS,
 )
-from mobe.kernel.impl.facts.update_source import (
-    DEFAULT_GIT_URL,
-    FORGEJO_GIT_URL,
-    OFFICIAL_GIT_URL,
-)
+from mobe.kernel.impl.facts.update_source import FORGEJO_GIT_URL
 from mobe.kernel.impl.log.paging import LogPager, LogCursorInvalid
 from mobe.kernel.impl.log import (
     Logger,
@@ -330,7 +351,12 @@ from mobe.kernel.impl.primitives.managed_harness import (
     managed_harness_root,
     managed_harness_version_root,
 )
-from mobe.kernel.impl.primitives.node_identity import resolve_node_id
+from mobe.kernel.impl.primitives.node_identity import (
+    DEVICE_ID_MAX_LENGTH,
+    DEVICE_ID_PATTERN,
+    is_valid_device_id,
+    resolve_node_id,
+)
 from mobe.kernel.impl.primitives.outbound import (
     user_agent,
     with_user_agent,
@@ -378,6 +404,8 @@ from mobe.kernel.impl.primitives.uri import (
 
 
 __all__ = [
+    "DECLARABLE_SECTION_ROOTS",
+    "SERVICE_GRANTS_ROOT",
     "StdinStopWatcher",
     "apply_private_umask",
     "bind_current_process_to_parent",
@@ -461,17 +489,19 @@ __all__ = [
     "DaemonLaunchResult",
     "SERVICE_MANAGED_ENV",
     "DAEMON_LAUNCH_ID_ENV",
+    "DaemonOwnershipBusy",
     "DaemonRequestError",
     "DaemonStartupPhase",
     "daemon_request",
     "daemon_request_once",
+    "daemon_request_declarations",
+    "daemon_request_examples",
     "RequestCancellation",
     "current_request_cancellation",
     "request_cancellation",
     "daemon_socket_absent",
     "daemon_socket_path",
     "DangerousArg",
-    "DEFAULT_GIT_URL",
     "default_mobe_home",
     "darwin_group_has_live_members",
     "DEFAULT_PEER_PORT",
@@ -480,6 +510,7 @@ __all__ = [
     "DISPATCH_MESSAGE_PREFIX",
     "DISPATCH_SERVICE_ACTOR_NAME",
     "export_catalog",
+    "EXPOSURE_KINDS",
     "export_openapi",
     "example_to_json",
     "ExampleKind",
@@ -520,6 +551,8 @@ __all__ = [
     "FORWARDING_COMMAND_ENV",
     "FORWARDING_UP_ENV",
     "MEMBERSHIP_BUDGETS",
+    "MODEL_GATEWAY_KIND",
+    "UNREVOKED_CODES",
     "TELEPORT_BUDGET",
     "TeleportBudget",
     "MEMBERSHIP_REPLY_MARGIN_SECONDS",
@@ -540,6 +573,7 @@ __all__ = [
     "InterceptDecision",
     "InterceptRequest",
     "GUEST_WORKER_STATE",
+    "GuiRuntimeHost",
     "IPC_MESSAGE_READ_BODY",
     "IPC_MESSAGE_SETTLE_HINT",
     "DECLARED_HARNESSES",
@@ -570,6 +604,9 @@ __all__ = [
     "normalize_harness_args",
     "redact_harness_args",
     "RedactedHarnessArgs",
+    "interactive_codex_runtime_args",
+    "parse_codex_config_args",
+    "validate_codex_member_plugins",
     "validate_harness_launch_args",
     "IDENTITY_BINDING_JWKS_TTL_SECONDS",
     "USER_KEY_REVOCATION_MAX_AGE",
@@ -591,6 +628,7 @@ __all__ = [
     "mint_group_id",
     "mint_thread_id",
     "native_profile_environment",
+    "node_owner_or_none",
     "subject_cell_id",
     "LIFECYCLE_IPC_MARGIN_SECONDS",
     "LIFECYCLE_OPERATION_DEADLINE_SECONDS",
@@ -619,9 +657,9 @@ __all__ = [
     "MessageClass",
     "migrate_pre_trajectory_logs",
     "MutationProvenance",
-    "OFFICIAL_GIT_URL",
     "ObserverHook",
     "ORGFS_CONTENT_PENDING",
+    "OnboardingGatewayError",
     "ORGFS_URI_PREFIX",
     "orgfs_web_url",
     "OrgfsWebNetwork",
@@ -638,6 +676,9 @@ __all__ = [
     "parse_orgfs_uri",
     "parse_user_uri",
     "is_own_user_uri",
+    "DEVICE_ID_MAX_LENGTH",
+    "DEVICE_ID_PATTERN",
+    "is_valid_device_id",
     "resolve_node_id",
     "PersistentConfigError",
     "PersistentConfigStore",
@@ -682,6 +723,7 @@ __all__ = [
     "delivery_event_payload",
     "redact_turn_excerpt",
     "redact",
+    "release_off_turn",
     "reply_message_id",
     "require_initialized_mobe_home",
     "RESERVED_AGENT_ACTOR_NAMES",
@@ -689,6 +731,7 @@ __all__ = [
     "safe_channel_build_version",
     "safe_turn_identifier",
     "safe_turn_tool_names",
+    "SchemaValidator",
     "SESSION_CARRIER_SOURCES",
     "StreamSpec",
     "SERVICE_CONTROL_TIMEOUT_SECONDS",
@@ -721,6 +764,7 @@ __all__ = [
     "validate_method_example_set",
     "validate_method_example_sets",
     "windows_process_identity",
+    "WORKER_CHANNEL_METHODS",
     "WorkerBinding",
     "WorkerChannelError",
     "worker_cleanup_complete_event_payload",
@@ -765,6 +809,7 @@ if TYPE_CHECKING:
     from mobe.core.engine import DrainReport as DrainReport
     from mobe.core.engine import ExpectedActorError as ExpectedActorError
     from mobe.core.engine import STATE_AUTHORITY as STATE_AUTHORITY
+    from mobe.core.engine import release_off_turn as release_off_turn
     from mobe.core.engine.contracts import ActorSpec as ActorSpec
     from mobe.core.engine.contracts import AdmissionResult as AdmissionResult
     from mobe.core.engine.effects import EffectCompleted as EffectCompleted
@@ -809,6 +854,10 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.hooks import turn_event_payload as turn_event_payload
     from mobe.kernel.impl.hooks import usage_refreshed_payload as usage_refreshed_payload
     from mobe.kernel.impl.hooks import worker_cleanup_complete_event_payload as worker_cleanup_complete_event_payload
+    from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_declarations as daemon_request_declarations
+    from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_examples as daemon_request_examples
+    from mobe.kernel.impl.contracts.json_schema import SchemaValidator as SchemaValidator
+    from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost as GuiRuntimeHost
 
 _ENGINE_AND_HOOK_EXPORTS = {
     'ActorEvent': ('mobe.core.engine', 'ActorEvent'),
@@ -818,6 +867,7 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'DrainReport': ('mobe.core.engine', 'DrainReport'),
     'ExpectedActorError': ('mobe.core.engine', 'ExpectedActorError'),
     'STATE_AUTHORITY': ('mobe.core.engine', 'STATE_AUTHORITY'),
+    'release_off_turn': ('mobe.core.engine', 'release_off_turn'),
     'ActorSpec': ('mobe.core.engine.contracts', 'ActorSpec'),
     'AdmissionResult': ('mobe.core.engine.contracts', 'AdmissionResult'),
     'EffectCompleted': ('mobe.core.engine.effects', 'EffectCompleted'),
@@ -862,6 +912,10 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'turn_event_payload': ('mobe.kernel.impl.hooks', 'turn_event_payload'),
     'usage_refreshed_payload': ('mobe.kernel.impl.hooks', 'usage_refreshed_payload'),
     'worker_cleanup_complete_event_payload': ('mobe.kernel.impl.hooks', 'worker_cleanup_complete_event_payload'),
+    'daemon_request_declarations': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_declarations'),
+    'daemon_request_examples': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_examples'),
+    'SchemaValidator': ('mobe.kernel.impl.contracts.json_schema', 'SchemaValidator'),
+    'GuiRuntimeHost': ('mobe.kernel.impl.ipc.gui_host', 'GuiRuntimeHost'),
 }
 
 

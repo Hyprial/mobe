@@ -25,6 +25,7 @@ from mobe.core.domain.messaging.inbox import (
 )
 from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.members import bring_member_online
 from mobe.cli.commands.common.root import app as _cli_root_app
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
@@ -289,16 +290,8 @@ def test_alias_and_canonical_forms_keep_operator_and_session_boundaries(
             "canonical-history-message",
         ]
 
-    app.handle(
-        "session.register",
-        {
-            "actor": "alice",
-            "sessionRef": "session-alice",
-            "cwd": str(tmp_path),
-            "command": ["test"],
-            "source": "codex-app-server",
-            "runtime": "codex_interactive",
-        },
+    bring_member_online(
+        app, "alice", "session-alice", harness="codex", cwd=tmp_path
     )
     for actor in ("alice", canonical):
         result = app.handle(

@@ -27,12 +27,13 @@ from mobe.identity import (
     read_login_generation,
 )
 
-from mobe.core.app.onboarding.first_run import FirstRunReply
+from mobe.core.app.onboarding.first_run import FIRST_RUN_REPLY_UNVERIFIED, FirstRunReply
 from mobe.core.app.onboarding.first_run_attempt import (
+    FirstRunAttemptSnapshot,
     FirstRunCredentialBinding,
 )
 
-from .service import AgentSelection, RequestBinding
+from .service import AgentSelection, FirstRunAuthorityError, RequestBinding
 
 
 def login_epoch_reader(home: Path) -> int:
@@ -156,6 +157,21 @@ def send_binding_reader(inbox: Any) -> Callable[..., RequestBinding | None]:
     return read
 
 
+def bound_request_sender(inbox: Any, attempt: FirstRunAttemptSnapshot) -> str | None:
+    """Read the original sender of this already bound request from its exact accepted operation."""
+    if inbox is None or attempt.request_message_id is None or attempt.conversation_id is None:
+        return None
+    try:
+        request = inbox.correlated_request(
+            request_message_id=attempt.request_message_id, recipient=attempt.agent_uri, operation_key=attempt.send_key,
+        )
+    except Exception as error:
+        raise FirstRunAuthorityError(FIRST_RUN_REPLY_UNVERIFIED, "the bound request is unavailable") from error
+    if request is None or request.conversation_id != attempt.conversation_id:
+        return None
+    return request.sender
+
+
 def reply_reader(inbox: Any) -> Callable[..., FirstRunReply | None]:
     """Read the one retained reply to the request from its exact sender."""
 
@@ -223,6 +239,7 @@ def current_attempt_reader(
 
 __all__ = [
     "agent_selection_reader",
+    "bound_request_sender",
     "current_attempt_reader",
     "login_epoch_reader",
     "reply_reader",

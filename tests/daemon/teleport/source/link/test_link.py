@@ -45,7 +45,6 @@ from ..fakes import source
 
 NODE = "node-b"
 OP = "op-link"
-KEY = bytes(range(32))
 
 
 def _key(op: str) -> str:
@@ -99,7 +98,7 @@ def _receive_request(strict: float = 60.0) -> ReceiveRequest:
 
 
 PREPARE_REPLY = PrepareReply(
-    operation_id=OP, target_node=NODE, recipient_public_key=KEY, dry_run=False
+    operation_id=OP, target_node=NODE, dry_run=False
 )
 RECEIVE_REPLY = ReceiveReply(
     operation_id=OP, agent_uri="agent://owner-1/node-b/w1", session_ref="sess-1", routines=()

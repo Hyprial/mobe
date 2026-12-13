@@ -54,6 +54,7 @@ from .requests import (
     CompleteEffectCommand,
     FinishWorkCommand,
     RebuildCommand,
+    RecheckTurnsCommand,
     ReconcileDocCommand,
     ReconcileRequest,
     ReconcileRequests,
@@ -120,6 +121,9 @@ class _CellReconcileHandler:
             snap = self._core.complete_effect(command.completion)
             self._publish(self._core.cell_id, snap or self._core.snapshot())
             return snap
+        if isinstance(command, RecheckTurnsCommand) and command.epoch == self._core.epoch:
+            self._publish(self._core.cell_id, self._core.recheck_turns())
+            return None
         if isinstance(command, BeginWorkCommand):
             accepted = self._core.begin_work(command.member, command.work_id)
             self._publish(self._core.cell_id, self._core.snapshot())
@@ -152,6 +156,7 @@ class CellReconcileCoordinator:
         self._rejected: dict[str, _RejectedOverlay] = {}
         self._snapshots: dict[str, CellReconcileSnapshot] = {}
         self._actors: dict[str, ActorCell] = {}
+        self._turn_rechecks: dict[str, threading.Timer] = {}
         self._closed = False
 
     def reconcile_cell(
@@ -191,7 +196,7 @@ class CellReconcileCoordinator:
                 if core.last_cell is cell:
                     self._remember_cell(cell)
                 self._set_rejected(cell.cell_id, core.last_rejected)
-                self._snapshots[cell.cell_id] = snap
+                self._publish_snapshot(cell.cell_id, snap)
             return snap
 
     def on_index(self, cells: Iterable[Cell], *, recheck: Iterable[str] = ()) -> None:
@@ -231,7 +236,7 @@ class CellReconcileCoordinator:
                 return None
             snap = core.complete_effect(completion)
             if snap is not None:
-                self._snapshots[cell_id] = snap
+                self._publish_snapshot(cell_id, snap)
             return snap
 
     def can_admit_work(self, cell_id: str, member: str) -> bool:
@@ -262,7 +267,7 @@ class CellReconcileCoordinator:
             if core is None:
                 return False
             accepted = core.begin_work(member, work_id)
-            self._snapshots[cell_id] = core.snapshot()
+            self._publish_snapshot(cell_id, core.snapshot())
             return accepted
 
     def finish_work(self, cell_id: str, member: str, work_id: str) -> bool:
@@ -284,7 +289,7 @@ class CellReconcileCoordinator:
             if core is None:
                 return False
             finished = core.finish_work(member, work_id)
-            self._snapshots[cell_id] = core.snapshot()
+            self._publish_snapshot(cell_id, core.snapshot())
             return finished
 
     def snapshot(self, cell_id: str) -> CellReconcileSnapshot | None:
@@ -312,7 +317,7 @@ class CellReconcileCoordinator:
                 core.apply_document(last_cell)
                 core.apply_rejected_overlay(self._get_rejected(cell_id))
                 snap = core.snapshot()
-                self._snapshots[cell_id] = snap
+                self._publish_snapshot(cell_id, snap)
                 return snap
         with self._lock:
             if self._closed:
@@ -335,6 +340,9 @@ class CellReconcileCoordinator:
             if self._closed:
                 return
             self._closed = True
+            for timer in self._turn_rechecks.values():
+                timer.cancel()
+            self._turn_rechecks.clear()
             actors = list(self._actors.values())
             self._actors.clear()
         self._requests.close()
@@ -429,6 +437,30 @@ class CellReconcileCoordinator:
     def _publish_snapshot(self, cell_id: str, snapshot: CellReconcileSnapshot) -> None:
         with self._lock:
             self._snapshots[cell_id] = snapshot
+            self._schedule_turn_recheck(cell_id, snapshot)
+
+    def _schedule_turn_recheck(self, cell_id: str, snapshot: CellReconcileSnapshot) -> None:
+        if self._closed or cell_id in self._turn_rechecks or not any(
+            m.waiting_for_restart_turn and m.in_flight_work_id is None for m in snapshot.members
+        ):
+            return
+        timer = threading.Timer(0.5, self._recheck_turns, args=(cell_id,))
+        timer.daemon = True
+        self._turn_rechecks[cell_id] = timer
+        timer.start()
+
+    def _recheck_turns(self, cell_id: str) -> None:
+        with self._lock:
+            self._turn_rechecks.pop(cell_id, None)
+            if self._closed:
+                return
+            snapshot = self._snapshots[cell_id]
+            if self._host is None:
+                self._publish_snapshot(cell_id, self._cores[cell_id].recheck_turns())
+            else:
+                actor = self._actors.get(cell_id)
+                if actor is None or actor.tell(RecheckTurnsCommand(snapshot.epoch)) is not AdmissionResult.ACCEPTED:
+                    self._schedule_turn_recheck(cell_id, snapshot)
 
 
 __all__ = [

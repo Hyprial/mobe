@@ -23,7 +23,7 @@
    - 「添加 provider → OpenAI → 开始登录 → 打开登录网址」，应走到「已登录」。
    - 「DeepSeek → 查看 → 删除 deepseek-1 → 删除 Key」，应出现「最后一把 Key」冲突。
    - 勾选「显示接线说明」，查看每个动作对应的方法。
-4. 仓库内三份 v4 副本的 SHA-256 与 [README.md §1](README.md#1-原件) 一致：`sha256sum prototype/mobe-prototype-v4*.html`。
+4. 用 `sha256sum prototype/mobe-prototype-v4*.html` 核对三份 v4 仓库稿的 SHA-256，参照 [README.md §1 的仓库稿摘要](README.md#1-原-zip-与仓库稿)。
 
 ## 无秘密声明
 

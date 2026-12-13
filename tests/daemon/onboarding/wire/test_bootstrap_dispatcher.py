@@ -25,7 +25,7 @@ from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
     WIRE_POLICY,
     BootstrapDispatcher,
 )
-from mobe.core.edge.api.request_catalog.migration import ROUTER_ONLY_METHODS
+from mobe.core.edge.api.request_catalog.daemon.declared import DECLARED_ONLY_REASON, declared_only_names
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from wire_support import BUSY, ControlledIdentity, assert_home_released, gateway_options
@@ -109,28 +109,28 @@ def test_ping_reports_the_bootstrap_phase_without_an_owner(dispatcher, ownerless
     assert ping["restorePending"] is False
 
 
-def test_methods_outside_the_callable_set_are_refused_as_account_required(dispatcher):
+@pytest.mark.parametrize("method", ["agent.list", "agent.tui.attach"])
+def test_methods_outside_the_callable_set_are_refused_as_account_required(dispatcher, method):
     with pytest.raises(DaemonRequestError) as refused:
-        dispatcher.call("agent.list", {})
+        dispatcher.call(method, {})
     assert refused.value.code == ACCOUNT_REQUIRED == "ACCOUNT_REQUIRED"
     assert refused.value.data == {
         "reason": "ACCOUNT_REQUIRED",
         "phase": "bootstrap",
-        "method": "agent.list",
+        "method": method,
     }
 
 
-def test_undeclared_names_are_unknown_methods(dispatcher):
+@pytest.mark.parametrize("method", ["no.such.method", "shutdown"])
+def test_dispatcher_refuses_unknown_and_wire_host_owned_methods(dispatcher, method):
     with pytest.raises(DaemonRequestError) as refused:
-        dispatcher.call("no.such.method", {})
+        dispatcher.call(method, {})
     assert refused.value.code == ipc_errors.METHOD_NOT_FOUND
     assert refused.value.data is None
 
 
-@pytest.mark.parametrize("method", sorted(ROUTER_ONLY_METHODS))
-def test_every_router_only_name_is_refused_with_account_required_on_the_wire(
-    ownerless, method
-):
+def test_worker_relay_requires_an_account_during_bootstrap(ownerless):
+    method = "worker.channel.request"
     admitted = _admit(ownerless, WIRE_POLICY)
     try:
         with pytest.raises(DaemonRequestError) as refused:
@@ -150,6 +150,10 @@ def test_every_router_only_name_is_refused_with_account_required_on_the_wire(
     [
         "no.such.method",
         "agent.bogus",
+        "agent.member.carrier.hello",
+        "agent.member.turn.started",
+        "agent.member.turn.ended",
+        "agent.member.turn.refresh",
         "agent.migrate.bogus",
         "workflow.bogus",
         "routine.bogus",
@@ -183,8 +187,11 @@ def test_initialize_is_refused_until_a_foreground_owner_enables_promotion(dispat
         dispatcher.enable_promotion(wake.set)
 
 
-def test_callable_set_is_the_seven_onboarding_methods():
+def test_callable_set_includes_onboarding_and_local_proxy_settings():
     assert BOOTSTRAP_CALLABLE_METHODS == {
+        "daemon.proxy.get",
+        "daemon.proxy.set",
+        "daemon.proxy.test",
         "onboarding.status",
         "auth.login.begin",
         "auth.operation.get",
@@ -207,16 +214,19 @@ def test_catalog_projects_unavailable_methods_as_not_ready(dispatcher):
         assert entries[name]["reason"] is None
     others = [entry for name, entry in entries.items() if name not in callable_now]
     assert others
+    declared_only = declared_only_names()
     for entry in others:
         assert entry["declared"] is True
         assert entry["callable"] is False
-        if entry["httpExposed"]:
+        if entry["name"] in declared_only:
+            assert (entry["state"], entry["reason"]) == ("unsupported", DECLARED_ONLY_REASON)
+        elif entry["httpExposed"]:
             assert (entry["state"], entry["reason"]) == ("not-ready", "ACCOUNT_REQUIRED")
         else:
             assert (entry["state"], entry["reason"]) == ("disabled", None)
 
 
-def test_wire_projection_keeps_every_http_exposed_method_routable(ownerless):
+def test_wire_projection_keeps_implemented_http_methods_routable(ownerless):
     admitted = _admit(ownerless, WIRE_POLICY)
     try:
         before = admitted.call("daemon.catalog")["methods"]
@@ -233,7 +243,8 @@ def test_wire_projection_keeps_every_http_exposed_method_routable(ownerless):
         }
 
     exposed = {entry["name"] for entry in before if entry["httpExposed"]}
-    assert routes(before) == exposed == routes(after)
+    implemented = exposed - declared_only_names()
+    assert routes(before) == implemented == routes(after)
 
 
 def test_onboarding_methods_reach_the_real_gateway(dispatcher):

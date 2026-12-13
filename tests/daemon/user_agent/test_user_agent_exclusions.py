@@ -20,12 +20,8 @@ from mobe.core.engine.transfer.landing.registry import (
     LandingError,
     RegistryLandingAuthority,
 )
-from mobe.core.domain.cells.user_agent import (
-    CREATED,
-    USER_AGENT_NAME,
-    local_user_agent,
-    run_user_agent_ensure,
-)
+from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, local_user_agent
+from tests.support.user_cell.retained import install_retained_user_agent
 from mobe.kernel import DaemonRequestError
 from tests.daemon.org_membership.storage.support import FakeFacade
 from tests.identity.agents.registry.entity.support import (
@@ -41,7 +37,7 @@ REMOTE_ID_FORM = f"agent:{OWNER}:node-2:a.aaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 def _ensured(tmp_path: Path):  # type: ignore[no-untyped-def]
     app = application(tmp_path)
-    assert run_user_agent_ensure(app) == CREATED
+    install_retained_user_agent(app)
     agent = local_user_agent(app.agents.list(), OWNER)
     assert agent is not None
     return app, agent
@@ -108,21 +104,19 @@ def test_targets_never_list_a_local_or_remote_user_agent(
     assert REMOTE_ID_FORM in rows, "pending merge: an id-form remote address is an ordinary agent"
 
 
-def test_the_opt_in_agent_list_shows_the_marker_and_never_offers_a_routine(
-    tmp_path: Path,
-) -> None:
+def test_agent_list_hides_the_retained_user_agent(tmp_path: Path) -> None:
     app, agent = _ensured(tmp_path)
     app.handle("agent.create", {"name": "plain"})
 
-    listed = app.handle("agent.list", {"includeUserAgent": True})
-    rows = {row["actor"]: row for row in listed["agents"]}
-
-    assert rows[USER_AGENT_NAME]["capabilities"] == {"template": "user"}
-    assert rows[USER_AGENT_NAME]["userAgent"] is True
-    assert rows[USER_AGENT_NAME]["userActor"] == f"user:{OWNER}"
-    assert "role" not in rows[USER_AGENT_NAME]
+    listed = app.handle("agent.list", {})
+    assert [row["actor"] for row in listed["agents"]] == ["plain"]
     assert agent.uri not in listed["agentsWithoutRoutine"]
-    assert "userAgent" not in rows["plain"] and "userActor" not in rows["plain"]
+    retained = app.handle("agent.get", {"name": agent.uri})["agent"]
+    assert retained["capabilities"] == {"template": "user"}
+    assert retained["userAgent"] is True
+    assert retained["userActor"] == f"user:{OWNER}"
+    assert "role" not in retained
+    assert "userAgent" not in listed["agents"][0] and "userActor" not in listed["agents"][0]
 
 
 def test_the_restore_wake_scan_never_starts_it(tmp_path: Path) -> None:

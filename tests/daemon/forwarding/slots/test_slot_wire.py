@@ -1,6 +1,6 @@
 """The Python wire client speaks the v5 slot protocol end to end.
 
-Runs the protocol-v7 fixture sidecar (pinned to sidecar/mobe-tailcat's
+Runs the fixture sidecar (pinned to sidecar/mobe-tailcat's
 stdio JSON lines) as a real subprocess: ``map-peer`` names a slot by its
 wire id and the answer echoes it, growth binds lazily beyond the ``up``
 list, ``unmap-peer`` returns the slot to hold, and the tcp transport
@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.edge.services.forwarding import ForwardingSidecarController
+from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.core.edge.services.forwarding.slots import (
     TCP_SLOT_GROW_SPEC,
     slot_socket_paths,
@@ -30,7 +31,7 @@ _FIXTURE = (
 
 def _controller(home: Path, slots: list[str]) -> ForwardingSidecarController:
     up = {
-        "v": 7, "requestId": "up-fixture",
+        "v": FORWARD_PROTOCOL_VERSION, "requestId": "up-fixture",
         "op": "up",
         "keyFile": str(home / "secrets/tailcat/device-key.json"),
         "membershipStore": str(home / 'membership.json'),

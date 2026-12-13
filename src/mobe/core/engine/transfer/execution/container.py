@@ -1,31 +1,4 @@
-"""Container runtime for containerized worker transfer (design: docs/design-transfer-container.md).
-
-A containerized worker runs its harness process inside a docker container
-that carries the ORIGINAL owner's credentials, so the landed worker keeps
-working under the original owner's identity and quota.  This module owns
-everything about that runtime:
-
-- the image reference (built from the repo, shipped as a ``docker save``
-  tar through the existing transfer pipeline -- decision D-C);
-- the credential bundle manifest per harness and the staging -> volume ->
-  tmpfs-HOME pipeline (decision D-A: credentials live in a per-worker
-  docker volume during adoption, are shredded from staging right after
-  receive, and the volume is removed when the worker retires);
-- the ``docker run`` argv that wraps a harness launch command, keeping the
-  three worker<->daemon channels (pi stdio + bridge socket, codex
-  app-server stdio, claude MCP agent-channel) alive through same-path
-  bind mounts;
-- retire/prune helpers used by down/destroy/transfer cleanup.
-
-Security invariants asserted by tests:
-
-- credentials NEVER enter the image (built identity-less) and NEVER travel
-  in argv/env -- they move scp -> staging (0700/0600) -> named volume and
-  are mounted read-only;
-- the container sees NO host HOME and NO API-key environment, so a worker
-  whose credential mount is removed MUST fail authentication instead of
-  silently falling back to host credentials (the mutation criterion).
-"""
+"""Container worker launch, image setup, persistent sessions and retirement."""
 
 from __future__ import annotations
 
@@ -41,7 +14,6 @@ from mobe.kernel import current_uid, ipc_errors
 
 #: Fixed paths INSIDE the worker image (scripts/build/docker/Dockerfile.mobe-worker).
 CONTAINER_HOME = "/home/mobe"
-CRED_MOUNT = "/mobe-cred"
 CONTAINER_PYTHON = "/opt/mobe/venv/bin/python"
 #: The image's persistent claude Agent SDK environment: isolation is
 #: inherent inside a container, so no runtime `uv run --isolated` (and no
@@ -80,24 +52,6 @@ CONTAINER_ENV_PREFIXES = ("MOBE_", "HARNESS_")
 #: passthrough whitelist -- the full legal key set for any -e flag.
 CONTAINER_ENV_FIXED = ("HOME", "USER", "LANG")
 
-#: Credential files per harness, as home-relative archive names.  Verified
-#: 2026-08-24 against claude 2.1.241 / codex 0.147.0 / pi 0.83.0 (paths and
-#: permission bits only; contents never read).  claude on macOS ALSO keeps
-#: its primary credential in the login Keychain -- exporting that is an
-#: explicit, operator-authorized source-side step that lands the same file.
-CREDENTIAL_FILES: dict[str, tuple[tuple[str, bool], ...]] = {
-    "claude": ((".claude/.credentials.json", True),),
-    "codex": (
-        (".codex/auth.json", True),
-        (".codex/.credentials.json", False),
-    ),
-    "pi": ((".pi/agent/auth.json", True),),
-}
-
-#: Session state dirs per harness, home-relative.  These are bind-mounted
-#: read-write from the per-worker host home so transcripts persist across
-#: container restarts while the tmpfs HOME (and the credentials the
-#: entrypoint copies into it) never touches host storage.
 SESSION_DIRS: dict[str, str] = {
     "claude": ".claude/projects",
     "codex": ".codex/sessions",
@@ -133,12 +87,6 @@ def volume_name(name: str) -> str:
     return f"mobe-xfer-cred-{_digest(name)}"
 
 
-def staging_dir(state_dir: Path, name: str) -> Path:
-    """Where credential bundles (and the image tar) stage on the target."""
-
-    return Path(state_dir) / "xfer-cred" / _digest(name)
-
-
 def worker_home(state_dir: Path, harness: str, name: str) -> Path:
     """The per-worker host home holding session dirs (never credentials)."""
 
@@ -159,42 +107,6 @@ def session_mount(harness: str, home: Path) -> tuple[Path, str]:
     return Path(home) / relative, f"{CONTAINER_HOME}/{relative}"
 
 
-def credential_bundle(harness: str, home: Path) -> dict[str, Path]:
-    """The source credential files to ship, arcname -> local path.
-
-    Fails loud when a REQUIRED file is missing: a containerized transfer
-    without the owner's credentials would land a worker that cannot act as
-    the owner -- worse than refusing.  Reads nothing; paths and existence
-    only.
-    """
-
-    try:
-        manifest = CREDENTIAL_FILES[harness]
-    except KeyError as error:
-        raise ContainerError(
-            ipc_errors.TRANSFER_UNSUPPORTED_HARNESS,
-            f"{harness} has no credential bundle manifest",
-        ) from error
-    bundle: dict[str, Path] = {}
-    missing: list[str] = []
-    for arcname, required in manifest:
-        candidate = Path(home) / arcname
-        if candidate.is_file():
-            bundle[arcname] = candidate
-        elif required:
-            missing.append(arcname)
-    if missing:
-        raise ContainerError(
-            ipc_errors.TRANSFER_CREDENTIALS,
-            f"missing required {harness} credential file(s) under {home}: "
-            + ", ".join(missing)
-            + "; on macOS claude's primary credential lives in the login "
-            "Keychain -- export it explicitly (operator-authorized) to "
-            ".claude/.credentials.json first",
-        )
-    return bundle
-
-
 def docker_run_argv(
     *,
     harness: str,
@@ -205,7 +117,6 @@ def docker_run_argv(
     state_dir: Path,
     cwd: str,
     home: Path,
-    cred_volume: str | None,
     uid: int,
     gid: int,
     docker: str = "docker",
@@ -215,9 +126,7 @@ def docker_run_argv(
 
     Mount contract (see module docstring): worktree and daemon state dir at
     their SAME absolute paths (keeps every unix-socket channel working),
-    the harness session dir read-write from the worker home, the credential
-    volume read-only, a tmpfs HOME the entrypoint populates and then drops
-    privileges into.  Environment enters only through explicit ``-e``
+    the harness session dir read-write from the worker home and a tmpfs HOME.  Environment enters only through explicit ``-e``
     flags: the worker/channel delta, HOME/USER/LANG, the entrypoint's
     uid/gid, and the proxy whitelist.
     """
@@ -252,8 +161,6 @@ def docker_run_argv(
         "-e",
         f"MOBE_CONTAINER_GID={gid}",
     ]
-    if cred_volume is not None:
-        argv += ["-v", f"{cred_volume}:{CRED_MOUNT}:ro"]
     for key in PASSTHROUGH_ENV:
         value = environ.get(key)
         if value:
@@ -320,7 +227,6 @@ def wrap_worker_launch(
         state_dir=Path(state_dir),
         cwd=str(cwd),
         home=worker_home(state_dir, harness, name),
-        cred_volume=volume_name(name),
         uid=current_uid(),
         gid=os.getgid(),
     )
@@ -387,24 +293,15 @@ def prepare_worker(
     *,
     image: str,
     name: str,
-    staging: Path,
+    image_tar: Path | None = None,
     state_dir: Path,
     harness: str,
-    credentials: bool = True,
-) -> str:
-    """Receive-side container setup; returns the credential volume name.
-
-    Loads the image tar when one staged along, creates the per-worker
-    volume, copies the staged bundle in through a short-lived helper
-    container, then SHREDS the staging dir -- the staging residual window
-    is the receive call itself.  Worker home/session dirs are created with
-    owner-only permissions.
-    """
+) -> None:
+    """Load the supplied worker image when needed and prepare session storage."""
 
     if not runner.image_present(image):
-        tar = Path(staging) / "image.tar"
-        if tar.is_file():
-            runner.run(["load", "-i", str(tar)], timeout=600.0)
+        if image_tar is not None and image_tar.is_file():
+            runner.run(["load", "-i", str(image_tar)], timeout=600.0)
         if not runner.image_present(image):
             raise ContainerError(
                 ipc_errors.TRANSFER_PREREQUISITE,
@@ -415,29 +312,6 @@ def prepare_worker(
     session_host.mkdir(parents=True, exist_ok=True)
     os.chmod(Path(home).parent, 0o700)
     os.chmod(home, 0o700)
-    volume = volume_name(name)
-    if credentials:
-        runner.run(["volume", "create", volume])
-        runner.run(
-            [
-                "run",
-                "--rm",
-                "--entrypoint",
-                "sh",
-                "-v",
-                f"{staging}:/staging:ro",
-                "-v",
-                f"{volume}:/cred",
-                image,
-                "-c",
-                # Everything EXCEPT the image tar: the bundle alone is the
-                # credential volume's content.
-                "cd /staging && tar -cf - --exclude=./image.tar . | "
-                "tar -C /cred -xf - && chmod -R go-rwx /cred",
-            ]
-        )
-    shutil.rmtree(staging, ignore_errors=True)
-    return volume
 
 
 def prune_worker(
@@ -476,9 +350,3 @@ def prune_worker(
         except OSError as error:
             problems.append(f"worker home {home}: {error}")
     return problems
-
-
-def shred_tree(path: Path) -> None:
-    """Remove a staging tree (credentials must not linger on the host)."""
-
-    shutil.rmtree(path, ignore_errors=True)

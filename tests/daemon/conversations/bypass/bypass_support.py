@@ -190,9 +190,9 @@ def recorded(app: Any) -> list[dict[str, Any]]:
     assert space is not None, "no owner-home space was created"
     return [
         line
-        for cell in fs.listdir(space, "cells/conversation")
-        if cell.kind == "dir"
-        for line in record_lines(fs, space, cell.name)
+        for cell in fs.listdir(space, "conversations")
+        if cell.kind == "doc" and cell.name.startswith("c.") and cell.name.endswith(".blocks")
+        for line in record_lines(fs, space, cell.name.removesuffix(".blocks"))
     ]
 
 

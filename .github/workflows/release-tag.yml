@@ -1,0 +1,173 @@
+name: release-tag
+run-name: release-tag ${{ inputs.tag }} ${{ inputs.sha }} dry_run=${{ inputs.dry_run }}
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Immutable version tag
+        required: true
+        type: string
+      sha:
+        description: Full candidate commit from dev history
+        required: true
+        type: string
+      dry_run:
+        description: Check candidate without moving tags or publishing
+        type: boolean
+        default: true
+      staged_run_id:
+        description: Stable wheel stage run used for the candidate rehearsal
+        type: string
+      staged_run_attempt:
+        description: Attempt of that stable wheel stage run
+        type: string
+      staged_manifest_sha256:
+        description: SHA-256 of the exact rehearsed SHA256SUMS file
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobe-formal-release
+  cancel-in-progress: false
+  queue: max
+
+env:
+  TAG: ${{ inputs.tag }}
+  CANDIDATE: ${{ inputs.sha }}
+  STAGED_RUN_ID: ${{ inputs.staged_run_id }}
+  STAGED_RUN_ATTEMPT: ${{ inputs.staged_run_attempt }}
+  STAGED_MANIFEST_SHA256: ${{ inputs.staged_manifest_sha256 }}
+
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - run: uv run --no-project --python 3.12 python scripts/ci/release_candidate.py "$TAG" "$CANDIDATE" --notes "$RUNNER_TEMP/release-notes.md"
+      - if: ${{ !inputs.dry_run }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
+          overwrite: true
+
+  tags:
+    needs: candidate
+    if: github.ref == 'refs/heads/dev' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SOURCE_SHA: ${{ inputs.sha }}
+      MOBE_RELEASE_TRACK: stable
+    outputs:
+      staged_artifact_id: ${{ steps.staged.outputs.artifact_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - id: staged
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project --python 3.12 python scripts/ci/wheel_release_run.py admit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.staged_run_id }}
+          artifact-ids: ${{ steps.staged.outputs.artifact_id }}
+          path: ${{ runner.temp }}/wheels
+      - name: Verify the rehearsed wheel bytes before changing refs
+        env:
+          MOBE_TAILCAT_WHEEL_VERSION: ${{ steps.staged.outputs.version }}
+          STAGED_ARTIFACT_ID: ${{ steps.staged.outputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/wheel_release_run.py check-bound-manifest "$RUNNER_TEMP/wheels"
+          printf 'Wheel stage run %s, attempt %s, artifact %s, SHA256SUMS SHA-256 `%s`\n\n' \
+            "$STAGED_RUN_ID" "$STAGED_RUN_ATTEMPT" "$STAGED_ARTIFACT_ID" "$STAGED_MANIFEST_SHA256" >> "$GITHUB_STEP_SUMMARY"
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git --hostname github.com
+          resume=()
+          if (( GITHUB_RUN_ATTEMPT > 1 )); then resume+=(--resume); fi
+          uv run --no-project --python 3.12 python scripts/ci/release_candidate.py "$TAG" "$CANDIDATE" --create "${resume[@]}"
+
+  releases:
+    needs: tags
+    if: github.ref == 'refs/heads/dev' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - &fresh-tags
+        name: Recheck the version and stable refs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ref in "refs/tags/$TAG" refs/tags/stable; do
+            current=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$ref" "$ref^{}" | sort -k2 | tail -1 | cut -f1)
+            test "$current" = "$CANDIDATE"
+          done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-notes
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for tag in "$TAG" stable; do
+            title="$tag"
+            latest=false
+            if [[ "$tag" == "$TAG" ]]; then latest=true; else title="stable ($TAG)"; fi
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+              gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" --notes-file release-notes.md --latest="$latest"
+            else
+              gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$title" --notes-file release-notes.md --latest="$latest"
+            fi
+          done
+
+  dispatch:
+    needs: [tags, releases]
+    if: github.ref == 'refs/heads/dev' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - *fresh-tags
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          STAGED_ARTIFACT_ID: ${{ needs.tags.outputs.staged_artifact_id }}
+        run: |
+          set -euo pipefail
+          [[ "$STAGED_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          id=$(gh api --method POST -H 'X-GitHub-Api-Version: 2022-11-28' "repos/$GITHUB_REPOSITORY/actions/workflows/wheel-release.yml/dispatches" \
+            -f ref=dev -F return_run_details=true -f 'inputs[track]=stable' -f "inputs[sha]=$CANDIDATE" -f 'inputs[dry_run]=false' \
+            -f "inputs[staged_run_id]=$STAGED_RUN_ID" -f "inputs[staged_run_attempt]=$STAGED_RUN_ATTEMPT" \
+            -f "inputs[staged_manifest_sha256]=$STAGED_MANIFEST_SHA256" -f "inputs[staged_artifact_id]=$STAGED_ARTIFACT_ID" --jq .workflow_run_id)
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh run view "$id" --repo "$GITHUB_REPOSITORY" --json databaseId,event,workflowName,url
+          echo "Wheel publication: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id" >> "$GITHUB_STEP_SUMMARY"

@@ -15,6 +15,8 @@ review 1344 Q1/Q2, Q1 rule revised per R&D lead addendum):
 - The sweep window anchors to ``chat_reconciliations`` (last cleanly swept
   point) in addition to ``chat_observations``, so a same-epoch gap older than
   the lookback survives later live messages advancing the observation mark.
+- A known history permission denial blocks the sweep for that chat. Live
+  admission can continue in degraded mode without advancing its checkpoint.
 """
 
 from __future__ import annotations
@@ -25,9 +27,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any
-
-from mobe.daemon import Alarm
+from typing import TYPE_CHECKING, Any
 
 from mobe.core.edge.adapters.platform.lark.contracts.messages import (
     canonical_lark_message_type,
@@ -45,6 +45,10 @@ from mobe.core.edge.adapters.platform.lark.state.records import (
     DeadLetter,
 )
 from mobe.core.edge.adapters.platform.lark.state.recovery import PENDING_RECOVERY_MAX_FAILURES
+
+if TYPE_CHECKING:
+    from mobe.core.edge.adapters.platform.lark.inbound.adapter import LarkAlarmRecord
+
 # Feishu returns either code when an app without broad group-history access
 # attempts to list a chat's messages. Keep this allowlist specific to that one
 # endpoint: any other Lark API failure must remain reconciliation-fatal.
@@ -93,14 +97,7 @@ def _permanent_chat_failure_code(error: BaseException) -> int | None:
 
 
 def _reconcile_error_category(error: BaseException) -> str:
-    """Name the failure class from *structured* fields only.
-
-    ``history-permission-unavailable`` is the one incomplete outcome that must
-    NOT restart the adapter: a mention-only Feishu app cannot replay messages it
-    was never permitted to read, but its websocket subscription still receives
-    new @-mentions (worker.py's probe predicate keys off this exact suffix).
-    Everything else stays ``history-unavailable`` and keeps failing closed.
-    """
+    """Classify a history failure using only structured platform fields."""
     permission_denied = parse_permission_violation(error) is not None
     # Feishu's message-list endpoint can return a history-scope denial without a
     # structured ``permission_violations`` payload.
@@ -493,13 +490,18 @@ class _ReconcileDeadLetterMixin:
                     self._retire_chat(chat_id, code=error.code)
                     retired.append(chat_id)
                     continue
+                category = _reconcile_error_category(error)
+                if category == "history-permission-unavailable":
+                    blocked.append(f"{chat_id}: {category}")
+                    self._log_blocked_chat(chat_id, error)
+                    continue
                 # Still fails closed: an unrecognised code may well be
                 # transient, and a sweep that might have missed messages must
                 # not report health.  But say which code it was, or the only
                 # way to learn that this one is permanent is to watch an
                 # adapter quarantine itself and have nothing name the cause.
                 self._log_unreadable_chat(chat_id, error.code)
-                errors.append(f"{chat_id}: {_reconcile_error_category(error)}")
+                errors.append(f"{chat_id}: {category}")
                 continue
             except Exception as error:  # noqa: BLE001 - per-chat isolation
                 # A scope/permission/rate failure for one chat must not
@@ -801,7 +803,7 @@ class _ReconcileDeadLetterMixin:
                 and (not unconfirmed or self._state.claim_pending_inbound_notice(letter.message_id))
                 and not self._closing.is_set()):
             self._alarm.emit(
-                Alarm(
+                self._alarms.record(
                     correlation_id=letter.message_id,
                     message_id=letter.message_id,
                     conversation_id=letter.conversation_id,
@@ -820,7 +822,7 @@ class _ReconcileDeadLetterMixin:
             self._maybe_notify_dead_letter_backlog(now=now)
         return True
 
-    def _deliver_native_alarm(self, alarm: Alarm, text: str) -> bool:
+    def _deliver_native_alarm(self, alarm: LarkAlarmRecord, text: str) -> bool:
         self._lark.reply(
             alarm.message_id,
             text,
@@ -860,7 +862,7 @@ class _ReconcileDeadLetterMixin:
                 sent = notifier(text, correlation_id)
             else:
                 outcome = self._alarm.emit(
-                    Alarm(
+                    self._alarms.record(
                         correlation_id=correlation_id,
                         message_id=correlation_id,
                         conversation_id=f"operator:{self._adapter_name}",

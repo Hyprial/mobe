@@ -17,7 +17,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
-from uuid import uuid4
 
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 
@@ -173,7 +172,6 @@ class OfflineManagementLease:
                 desired_state=desired,
                 owner=self.owner,
                 node_id=self.machine,
-                daemon_epoch=f"offline-management:{uuid4().hex}",
                 mobe_home=self.mobe_home,
                 worker_running=lambda _actor: None,
                 clock=time.monotonic,

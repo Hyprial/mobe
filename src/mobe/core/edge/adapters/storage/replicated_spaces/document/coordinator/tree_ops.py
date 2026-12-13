@@ -85,6 +85,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     LocalWrite,
     check_local_write,
     decode_vector,
+    document_authors,
     encode_vector,
     row_author,
     row_deleted_batch,
@@ -288,8 +289,10 @@ class StateTreeOps:
         return space, item, content
 
     @_facade_locked
-    def read_text_snapshot(self, space_id: str, node: NodeRef) -> TextReadSnapshot:
-        """Text, version and the content vector digest (design §1.1)."""
+    def read_text_snapshot(
+        self, space_id: str, node: NodeRef, *, include_recorded_authors: bool = False
+    ) -> TextReadSnapshot:
+        """Read text, its revision and any requested author records under one lock."""
 
         space, item, content = self._read_text_value(space_id, node)
         document = self._content_doc(space, item.doc_id or "")
@@ -298,6 +301,7 @@ class StateTreeOps:
             version=item.version,
             node=self._node_info(space, item.node_id),
             content_revision=vector_digest(document.doc.get_state()),
+            recorded_authors=document_authors(document.doc) if include_recorded_authors else (),
         )
 
     def _content_doc(

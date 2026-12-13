@@ -20,12 +20,6 @@ import pytest
 from mobe.core.domain.cells.kinds.agent.registry._core import AgentRegistry
 from mobe.core.app.application import DaemonApplication
 from mobe.core.engine.transfer.archive.bundle import export_bundle
-from mobe.core.engine.transfer.archive.envelope import (
-    CredentialPolicy,
-    CredentialRecord,
-    generate_keypair,
-    seal_envelope)
-from mobe.core.engine.transfer.landing.credentials import CredentialHostKeyRefused
 from mobe.core.engine.transfer.landing.registry import (
     CUSTODY_RECEIPT,
     LandingActorMismatch,
@@ -37,7 +31,6 @@ from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daem
 from tests.support.transfer.daemon_land import (
     LANDING_REFUSALS,
     land_in_daemon,
-    staging_root as daemon_staging_root,
 )
 
 OWNER = "alice"
@@ -68,7 +61,6 @@ def _bundle(
     actor: str = ACTOR,
     owner: str = OWNER,
     grants=(),
-    credential_envelope: str = "",
 ) -> Path:
     bundle_dir = tmp_path / "bundle"
     export_bundle(
@@ -79,26 +71,8 @@ def _bundle(
         source_machine="laptop",
         created_at=CREATED_AT,
         grants=grants,
-        credential_envelope=credential_envelope,
     )
     return bundle_dir
-
-
-def _sealed(
-    records, *, policy: CredentialPolicy | None = None
-) -> dict[str, object]:
-    """A sealed envelope as ``transfer-credential-seal`` would write it."""
-
-    _sender_private, recipient_public = generate_keypair()
-    return seal_envelope(
-        {"github": "secret-that-must-stay-sealed"},
-        recipient_public_key=recipient_public,
-        actor=ACTOR,
-        owner=OWNER,
-        created_at=CREATED_AT,
-        records=records,
-        policy=policy,
-    )
 
 
 def _registry(tmp_path: Path) -> AgentRegistry:
@@ -150,8 +124,8 @@ def test_landing_moves_the_payload_under_a_fresh_incarnation(tmp_path: Path) -> 
         assert result.destination == landed
         assert (landed / "state" / "sessions.json").read_text() == '{"session": 1}\n'
         assert (landed / "config" / "agent.json").read_text() == '{"model": "x"}\n'
-        assert (landed / "secrets" / "token.txt").read_text() == "s3cret\n"
-        assert result.files == 4
+        assert not (landed / "secrets" / "token.txt").exists()
+        assert result.files == 3
         assert result.identity_rebound is True
         # The staging tree is empty and pruned: nothing of the attempt is
         # left behind (the parent is the daemon's own state directory).
@@ -339,7 +313,7 @@ def test_dry_run_touches_neither_registry_nor_disk(tmp_path: Path) -> None:
 
         assert result.dry_run is True
         assert result.identity_rebound is False
-        assert result.files == 4
+        assert result.files == 3
         assert registry.exists(ACTOR) is False
         assert not (tmp_path / "agents" / ACTOR).exists()
         assert not (tmp_path / "staging" / "landing-1").exists()
@@ -404,72 +378,6 @@ def test_daemon_landing_reports_a_name_conflict(tmp_path: Path) -> None:
 
         with pytest.raises(LandingNameTaken):
             land_in_daemon(app, str(bundle_dir))
-    finally:
-        app.agents.close()
-
-
-def test_daemon_landing_refuses_a_host_key_policy_without_a_grant(
-    tmp_path: Path,
-) -> None:
-    """Card 356 item 2 on the production entry point, not just the unit one."""
-
-    home = _source_home(tmp_path)
-    envelope = _sealed(
-        [CredentialRecord(name="github")],
-        policy=CredentialPolicy(strategy="host"),
-    )
-    (home / "config" / "credential-envelope.json").write_text(
-        json.dumps(envelope) + "\n"
-    )
-    bundle_dir = _bundle(
-        tmp_path,
-        home,
-        credential_envelope="config/credential-envelope.json",
-    )
-    app = _daemon(tmp_path)
-    staging_root = daemon_staging_root(app)
-    try:
-        with pytest.raises(CredentialHostKeyRefused):
-            land_in_daemon(app, str(bundle_dir))
-
-        # Refused in the pre-write phase: no row, no home, no staging tree.
-        assert app.agents.exists(ACTOR) is False
-        assert not (tmp_path / "agents" / ACTOR).exists()
-        assert not staging_root.exists()
-    finally:
-        app.agents.close()
-
-
-def test_daemon_landing_reports_credentials_as_reauth_required(
-    tmp_path: Path,
-) -> None:
-    """The receipt, not the log, is what an operator reads after a landing."""
-
-    home = _source_home(tmp_path)
-    envelope = _sealed(
-        [
-            CredentialRecord(name="github", machine_bound=True),
-            CredentialRecord(name="lark", requires_reauth=True, refreshable=True),
-        ]
-    )
-    (home / "config" / "credential-envelope.json").write_text(
-        json.dumps(envelope) + "\n"
-    )
-    bundle_dir = _bundle(
-        tmp_path,
-        home,
-        credential_envelope="config/credential-envelope.json",
-    )
-    app = _daemon(tmp_path)
-    try:
-        result = land_in_daemon(app, str(bundle_dir))
-
-        assert result["credentialPolicy"] == "original-user"
-        by_name = {item["name"]: item for item in result["credentials"]}
-        assert by_name["github"]["disposition"] == "reauth-required"
-        assert by_name["lark"]["requiresReauth"] is True
-        # The sealed plaintext never travels into a receipt.
-        assert "secret-that-must-stay-sealed" not in json.dumps(result)
     finally:
         app.agents.close()
 

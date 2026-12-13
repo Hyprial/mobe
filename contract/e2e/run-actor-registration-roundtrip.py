@@ -1,11 +1,24 @@
 #!/usr/bin/env python3
+# S8b (2026-12-07, t1rd ruling A): members come from the product
+# ``agent.attach`` entry, which records an external identity without launching
+# a harness, instead of the retired ``session.register``; the local operator
+# reads, opens and acks on the attached member's behalf, and each member sends
+# under its own name because a node name is not a sender.  The internal agent
+# id is the only stable route: the canonical address is
+# ``agent:<owner>:<node>:<agentId>`` and a bare name resolves only against
+# local desired state and the local registry (agents_registry.py
+# ``_known_local_agent_alias``), so a remote bare name is refused
+# ``TARGET_IS_NODE`` without an outbox row, and cross-node bare ambiguity no
+# longer exists; local same-name ambiguity is covered by
+# tests/daemon/identity/aliases/test_alias_input_surfaces.py.  The org space
+# step is dropped: remote visibility and delivery hold before any org exists,
+# and its join now needs a device roster this proof does not exercise.
 """Isolated two-daemon proof for canonical actor registration compatibility."""
 
 from __future__ import annotations
 
 import json
 import tempfile
-import time
 from pathlib import Path
 from typing import Any
 
@@ -26,31 +39,31 @@ from _daemon_runner import (
 )
 
 OWNER = "regfix-owner"
+OPERATOR = f"user:{OWNER}"
 LEFT_ACTOR = "left-adjutant"
-LEFT_URI = f"agent:{OWNER}:regfix-left:{LEFT_ACTOR}"
 RIGHT_ACTOR = "hq-adjutant"
-RIGHT_URI = f"agent:{OWNER}:regfix-right:{RIGHT_ACTOR}"
 
 
-def register(daemon: IsolatedDaemon, actor: str, session_ref: str) -> dict[str, Any]:
-    return daemon.request(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": session_ref,
-            "cwd": str(daemon.root),
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
+def attach(daemon: IsolatedDaemon, name: str, node: str) -> dict[str, Any]:
+    attached = daemon.request("agent.attach", {"name": name})
+    expected = f"agent:{OWNER}:{node}:{attached.get('agentId')}"
+    if (
+        attached.get("actor") != expected
+        or attached.get("name") != name
+        or attached.get("custody") != "external"
+        or attached.get("attached") is not True
+        or attached.get("created") is not True
+    ):
+        raise AssertionError(f"attach of {name} was not canonical: {attached}")
+    return attached
 
 
-def pending(daemon: IsolatedDaemon, actor: str, session_ref: str) -> dict[str, Any]:
-    return daemon.request(
-        "message.pending.list",
-        {"actor": actor, "sessionRef": session_ref},
-    )
+def on_behalf(actor: str) -> dict[str, str]:
+    return {"from": OPERATOR, "onBehalfOf": actor}
+
+
+def pending(daemon: IsolatedDaemon, actor: str) -> dict[str, Any]:
+    return daemon.request("message.pending.list", on_behalf(actor))
 
 
 def message_ids(value: dict[str, Any]) -> list[str]:
@@ -62,41 +75,54 @@ def message_ids(value: dict[str, Any]) -> list[str]:
     ]
 
 
-def read_body(
-    daemon: IsolatedDaemon, actor: str, session_ref: str, message_id: str
-) -> dict[str, Any]:
+def read_body(daemon: IsolatedDaemon, actor: str, message_id: str) -> dict[str, Any]:
     """The message body: pending rows no longer carry it (C07)."""
 
     return daemon.request(
-        "message.read_body",
-        {"actor": actor, "sessionRef": session_ref, "messageId": message_id},
+        "message.read_body", {**on_behalf(actor), "messageId": message_id}
     )
 
 
-def join_space(daemon: IsolatedDaemon, space_id: str) -> dict[str, Any]:
-    deadline = time.monotonic() + 30
-    last: dict[str, Any] = {}
-    while time.monotonic() < deadline:
-        last = daemon.command(
-            "org", "fs", "space", "join", space_id, "--json", exits=(0, 1)
-        )
-        if last.get("ok") is True:
-            return last
-        time.sleep(0.25)
-    raise AssertionError(f"org space {space_id} never joined: {last}")
-
-
-def ack(daemon: IsolatedDaemon, actor: str, session_ref: str, message_id: str) -> None:
+def ack(daemon: IsolatedDaemon, actor: str, message_id: str) -> None:
     result = daemon.request(
-        "message.ack",
-        {
-            "actor": actor,
-            "sessionRef": session_ref,
-            "messageId": message_id,
-        },
+        "message.ack", {**on_behalf(actor), "messageId": message_id}
     )
     if result.get("acknowledged") is not True:
         raise AssertionError(f"message acknowledgement failed: {result}")
+
+
+def visible(daemon: IsolatedDaemon, actor: str) -> None:
+    daemon.wait(
+        lambda: daemon.command("message", "targets", "--json"),
+        lambda value: any(
+            isinstance(item, dict) and item.get("actor") == actor
+            for item in value.get("targets", [])
+        ),
+    )
+
+
+def send(daemon: IsolatedDaemon, sender: str, target: str, text: str) -> dict[str, Any]:
+    return daemon.command(
+        "message", "send", "--from", sender, "--to", target,
+        "--summary", text, text, "--json",
+    )
+
+
+def receive(daemon: IsolatedDaemon, actor: str, sent: dict[str, Any], text: str) -> None:
+    message_id = str(sent["messageId"])
+    listed = daemon.wait(
+        lambda: pending(daemon, actor),
+        lambda value: message_ids(value) == [message_id],
+    )
+    (row,) = listed["messages"]
+    if row.get("summary") != text:
+        raise AssertionError(f"delivered summary mismatch: {listed}")
+    body = read_body(daemon, actor, message_id)
+    if body.get("message") != text:
+        raise AssertionError(f"delivered body mismatch: {body}")
+    ack(daemon, actor, message_id)
+    if message_ids(pending(daemon, actor)):
+        raise AssertionError(f"acknowledged message is still pending for {actor}")
 
 
 def main() -> int:
@@ -114,136 +140,38 @@ def main() -> int:
             left.start()
             right.start()
 
-            registration = register(right, RIGHT_ACTOR, "right-session")
-            if registration.get("actor") != RIGHT_URI:
-                raise AssertionError(
-                    f"MCP registration was not canonical: {registration}"
-                )
-            left_registration = register(left, LEFT_ACTOR, "left-session")
-            if left_registration.get("actor") != LEFT_URI:
-                raise AssertionError(
-                    f"left MCP registration was not canonical: {left_registration}"
-                )
-            left.wait(
-                lambda: left.command("message", "targets", "--json"),
-                lambda value: any(
-                    isinstance(item, dict) and item.get("actor") == RIGHT_URI
-                    for item in value.get("targets", [])
-                ),
-            )
+            registration = attach(right, RIGHT_ACTOR, "regfix-right")
+            right_uri = str(registration["actor"])
+            left_registration = attach(left, LEFT_ACTOR, "regfix-left")
+            left_uri = str(left_registration["actor"])
+            visible(left, right_uri)
+            visible(right, left_uri)
 
-            org = left.command(
-                "org", "create", "group-regfix-shared", "--json", exits=(0, 1)
-            )
-            org_id = org.get("space_id", org.get("spaceId"))
-            if not isinstance(org_id, str) or not org_id:
-                raise AssertionError(f"org create returned no space id: {org}")
-            left.command(
-                "org", "acl", "grant", "group-regfix-shared", LEFT_URI, "--json"
-            )
-            join_space(right, org_id)
+            direct = send(left, LEFT_ACTOR, right_uri, "canonical-direct")
+            receive(right, right_uri, direct, "canonical-direct")
+            reverse = send(right, RIGHT_ACTOR, left_uri, "canonical-reverse")
+            receive(left, left_uri, reverse, "canonical-reverse")
 
-            direct = left.command(
+            before = left.ps()["outboxCount"]
+            remote_bare = left.command(
                 "message",
                 "send",
                 "--from",
-                "regfix-left",
-                "--to",
-                RIGHT_URI,
-                "--summary",
-                "canonical-direct",
-                "canonical-direct",
-                "--json",
-            )
-            direct_id = str(direct["messageId"])
-            right.wait(
-                lambda: pending(right, RIGHT_ACTOR, "right-session"),
-                lambda value: message_ids(value) == [direct_id],
-            )
-            ack(right, RIGHT_ACTOR, "right-session", direct_id)
-
-            reverse = right.command(
-                "message",
-                "send",
-                "--from",
-                "regfix-right",
-                "--to",
-                LEFT_URI,
-                "--summary",
-                "canonical-reverse",
-                "canonical-reverse",
-                "--json",
-            )
-            reverse_id = str(reverse["messageId"])
-            left.wait(
-                lambda: pending(left, LEFT_ACTOR, "left-session"),
-                lambda value: message_ids(value) == [reverse_id],
-            )
-            ack(left, LEFT_ACTOR, "left-session", reverse_id)
-
-            compatible = left.command(
-                "message",
-                "send",
-                "--from",
-                "regfix-left",
+                LEFT_ACTOR,
                 "--to",
                 RIGHT_ACTOR,
                 "--summary",
-                "bare-compatible",
-                "bare-compatible",
-                "--json",
-            )
-            compatible_id = str(compatible["messageId"])
-            compatible_pending = right.wait(
-                lambda: pending(right, RIGHT_ACTOR, "right-session"),
-                lambda value: message_ids(value) == [compatible_id],
-            )
-            (compatible_message,) = compatible_pending["messages"]
-            if compatible_message.get("summary") != "bare-compatible":
-                raise AssertionError(
-                    f"bare delivery summary mismatch: {compatible_pending}"
-                )
-            body = read_body(right, RIGHT_ACTOR, "right-session", compatible_id)
-            if body.get("message") != "bare-compatible":
-                raise AssertionError(
-                    f"bare delivery body mismatch: {body}"
-                )
-            ack(right, RIGHT_ACTOR, "right-session", compatible_id)
-
-            left_shared = register(left, "shared", "left-shared-session")
-            right_shared = register(right, "shared", "right-shared-session")
-            shared_uris = {
-                str(left_shared["actor"]),
-                str(right_shared["actor"]),
-            }
-            left.wait(
-                lambda: left.command("message", "targets", "--json"),
-                lambda value: shared_uris.issubset(
-                    {
-                        str(item.get("actor"))
-                        for item in value.get("targets", [])
-                        if isinstance(item, dict)
-                    }
-                ),
-            )
-            before = left.ps()["outboxCount"]
-            bounced = left.command(
-                "message",
-                "send",
-                "--from",
-                "regfix-left",
-                "--to",
-                "shared",
-                "--summary",
-                "ambiguous-must-bounce",
-                "ambiguous-must-bounce",
+                "remote-bare",
+                "remote-bare",
                 "--json",
                 exits=(1,),
             )
-            if bounced.get("code") != "AMBIGUOUS_TARGET":
-                raise AssertionError(f"ambiguous bare send did not bounce: {bounced}")
+            if remote_bare.get("code") != "TARGET_IS_NODE":
+                raise AssertionError(f"remote bare name was not refused: {remote_bare}")
             if left.ps()["outboxCount"] != before:
-                raise AssertionError("ambiguous bare send created an outbox row")
+                raise AssertionError("refused remote bare send created an outbox row")
+            if message_ids(pending(right, right_uri)):
+                raise AssertionError("refused remote bare send reached the remote inbox")
 
             print(
                 "EVIDENCE "
@@ -253,11 +181,7 @@ def main() -> int:
                         "reverseRegistration": left_registration["actor"],
                         "canonicalTarget": direct["deliveries"][0]["target"],
                         "reverseCanonicalTarget": reverse["deliveries"][0]["target"],
-                        "bareResolvedTarget": compatible["deliveries"][0]["target"],
-                        "ambiguousCode": bounced["code"],
-                        "ambiguousCandidates": bounced.get("data", {}).get(
-                            "candidates"
-                        ),
+                        "remoteBareCode": remote_bare["code"],
                         "outboxUnchanged": True,
                     },
                     separators=(",", ":"),
@@ -265,8 +189,8 @@ def main() -> int:
                 )
             )
     print(
-        "RESULT PASS actor-registration canonical=1 direct-bidirectional=1 "
-        "bare-unique=1 ambiguous-bounce=1 cleanup=1"
+        "RESULT PASS actor-registration canonical=1 remote-visible=1 "
+        "direct-bidirectional=1 remote-bare-refused=1 cleanup=1"
     )
     return 0
 

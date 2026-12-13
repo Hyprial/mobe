@@ -38,6 +38,14 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
     BoolMutationCompleted,
     ClaimOriginCommand,
     CloseInboxCommand,
+    AckMemberTurnCommand,
+    CompleteMemberTurnsCommand,
+    ConfirmMemberDelivery,
+    MemberDeliveryResult,
+    ReserveMemberDelivery,
+    RetryMemberDelivery,
+    CompleteReplyReminderCommand,
+    MemberTurnsCompleted,
     DismissSystemNoticeCommand,
     DrainSystemNoticesCommand,
     EmitAlarmCommand,
@@ -77,12 +85,16 @@ from mobe.core.domain.messaging.inbox.service.state  import ConsumptionState
 from mobe.core.domain.messaging.inbox.history import (
     ConversationGroup,
     conversation_groups as _conversation_groups,
+    history_cutover_floors as _history_cutover_floors,
+    interaction_after_floor,
+    interaction_position_cutover,
 )
 from mobe.core.domain.messaging.inbox.authority.read import (
     InboxReadProjection,
     _REPLY_COMPLETION_HANDOFF_GRACE_SECONDS,
 )
 from mobe.core.domain.messaging.inbox.authority.status import DeliveryStatusProjection
+from mobe.core.domain.messaging.inbox.authority.turns import TurnRoute, turn_routes
 from mobe.core.domain.messaging.inbox.authority.emitter import ActorAlarmEmitter
 from mobe.core.domain.messaging.inbox.authority.errors import InboxSubmissionOutcomeUnknown
 from mobe.core.domain.messaging.inbox.envelope.columns import stored_message
@@ -137,6 +149,69 @@ class DeliveryCustodyFacade:
             expected,
             timeout=self._timeout,
         )
+
+    def reserve_member_delivery(
+        self, actor: str, member: str, launch_id: str, delivery_id: str, message_ids: tuple[str, ...], *,
+        batch_cursor: str | None = None, recipient_keys: tuple[str, ...] | None = None, expected_attempt: int = 0,
+    ) -> dict[str, object]:
+        """Only the winning caller receives permission. Read keys come from the bound daemon port."""
+        event = self._call(ReserveMemberDelivery(
+            self._correlation("member-reserve"), actor, member, launch_id, delivery_id, tuple(message_ids),
+            (actor,) if recipient_keys is None else tuple(recipient_keys), batch_cursor, expected_attempt,
+        ), MemberDeliveryResult)
+        assert isinstance(event, MemberDeliveryResult)
+        return event.result
+
+    def confirm_member_delivery(self, actor: str, member: str, launch_id: str, delivery_id: str,
+                                attempt: int, turn_id: str) -> bool:
+        return self._bool(ConfirmMemberDelivery(
+            self._correlation("member-confirm"), actor, member, launch_id, delivery_id, attempt, turn_id,
+        ))
+
+    def retry_member_delivery(self, actor: str, member: str, delivery_id: str, expected_attempt: int) -> dict[str, object]:
+        event = self._call(RetryMemberDelivery(
+            self._correlation("member-retry"), actor, member, delivery_id, expected_attempt,
+        ), MemberDeliveryResult)
+        assert isinstance(event, MemberDeliveryResult)
+        return event.result
+
+    def member_deliveries(self, actor: str, member: str | None = None, *, after: int = 0, limit: int = 100):
+        return self._reads.member_deliveries(actor, member, after=after, limit=limit)
+
+    def turn_routes(
+        self, actor: str, delivery_id: str, *, turn_id: str | None, member: str | None,
+    ) -> tuple[TurnRoute, ...]:
+        return turn_routes(self._reads, actor, delivery_id, turn_id=turn_id, member=member)
+
+    def member_delivery(self, actor: str, member: str, delivery_id: str) -> dict[str, object] | None:
+        rows = self._reads.member_deliveries(actor, member, delivery_id=delivery_id, limit=1)
+        return rows[0] if rows else None
+
+    def complete_member_turns(
+        self, actor: str, member: str, launch_id: str, report_ids, *, status: str,
+        at_ms: int, starts: dict[str, int], delivery_id: str, with_recorded: bool = False,
+    ):
+        reports = tuple((report, starts.get(report)) for report in dict.fromkeys(report_ids))
+        if not reports or status not in {"completed", "failed"}:
+            raise ValueError("member completion requires reports and a terminal status")
+        event = self._call(CompleteMemberTurnsCommand(
+            self._correlation("member-turns"), actor, member, launch_id, reports, status, at_ms, delivery_id,
+        ), MemberTurnsCompleted)
+        assert isinstance(event, MemberTurnsCompleted)
+        wire = {"ok": True, "endedAtMs": event.ended_at_ms, "turnCount": event.turn_count}
+        return (wire, dict(event.recorded)) if with_recorded else wire
+
+    def pending_member_turns(self) -> list[dict[str, object]]:
+        return self._reads.pending_member_turns()
+
+    def member_completed_start_times(self, actor, member, launch_id, report_ids) -> dict[str, int]:
+        return self._reads.member_completed_start_times(actor, member, launch_id, tuple(report_ids))
+
+    def ack_member_turn(self, event_id: str) -> bool:
+        return self._bool(AckMemberTurnCommand(self._correlation("ack-member-turn"), event_id))
+
+    def complete_reply_reminder(self, event_id: str, notice: InboxMessage | None) -> bool:
+        return self._bool(CompleteReplyReminderCommand(self._correlation("reply-reminder"), event_id, notice))
 
     @staticmethod
     def _submission(value: SubmissionProjection) -> SubmissionResult:
@@ -790,20 +865,28 @@ class DeliveryCustodyFacade:
         assert isinstance(event, BoolMutationCompleted)
         return event.result
 
+    def history_cutover_floors(self) -> dict[str, int]:
+        """The persisted per-source history cutover floors."""
+
+        return self._reads.read(_history_cutover_floors)
+
     def interaction_rows_after(
         self, source: str, after: int, *, limit: int = 64
     ) -> InteractionPage:
         return self._reads.read(
             lambda connection: self.bodies.interaction_rows_after(
-                connection, source, after, limit=limit
+                connection,
+                source,
+                interaction_after_floor(connection, source, after),
+                limit=limit,
             )
         )
 
     def interaction_row_at(self, source: str, position: int) -> InteractionRow | None:
         return self._reads.read(
-            lambda connection: self.bodies.interaction_row_at(
-                connection, source, position
-            )
+            lambda connection: None
+            if interaction_position_cutover(connection, source, position)
+            else self.bodies.interaction_row_at(connection, source, position)
         )
 
     def retained_body(self, message_id: str) -> InboxMessage | None:

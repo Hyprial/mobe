@@ -10,8 +10,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from enum import StrEnum
 from typing import Literal, get_args
 from mobe.core.runtime.agent.desired_state  import (
-    DesiredState, InteractiveSession,
-    PendingSessionAgentEffect,
+    DesiredState,
     ServiceGrantOrigin,
     ServiceRegistry,
 )
@@ -41,6 +40,7 @@ class JournalQuery(StrEnum):
     RUNTIME_RECEIPTS = "read_runtime_receipts"
     START_FAILURES = "read_start_failures"
     LOAD = "load"
+    LOAD_RESERVATION = "load_reservation"
     STATE = "state"
     EFFECT_DONE = "effect_done"
     EFFECT_RECEIPT = "effect_receipt"
@@ -80,23 +80,10 @@ class ReadJournalQuery:
 
 
 @dataclass(frozen=True, slots=True)
-class NormalizeInteractiveSessions:
-    correlation_id: str
-    rewrites: tuple[tuple[str, str | None, str], ...]
-
-
-@dataclass(frozen=True, slots=True)
 class CompareAndSaveDesired:
     correlation_id: str
     expected_version: int
     desired: DesiredState
-
-
-@dataclass(frozen=True, slots=True)
-class ApplySessionLifecycle:
-    correlation_id: str
-    request: LifecycleMutationRequest
-    cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,45 +121,6 @@ class ConfirmDomainReceipt:
 
 
 @dataclass(frozen=True, slots=True)
-class ClaimInteractiveSession:
-    correlation_id: str
-    session: InteractiveSession
-    effects: tuple[PendingSessionAgentEffect, ...] = ()
-    cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND
-
-
-@dataclass(frozen=True, slots=True)
-class ClaimInteractiveWithAgentEffects:
-    correlation_id: str
-    session: InteractiveSession
-    bind_effect: PendingSessionAgentEffect
-    cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND
-
-
-@dataclass(frozen=True, slots=True)
-class UnregisterInteractiveSession:
-    correlation_id: str
-    actor: str
-    session_ref: str | None = None
-    effects: tuple[PendingSessionAgentEffect, ...] = ()
-    cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND
-
-
-@dataclass(frozen=True, slots=True)
-class RecordSessionAgentEffects:
-    correlation_id: str
-    effects: tuple[PendingSessionAgentEffect, ...]
-    cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND
-
-
-@dataclass(frozen=True, slots=True)
-class CompleteSessionAgentEffect:
-    correlation_id: str
-    effect_id: str
-    cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND
-
-
-@dataclass(frozen=True, slots=True)
 class ConfirmHarnessLifecycle:
     correlation_id: str
     attempt_token: str
@@ -180,6 +128,18 @@ class ConfirmHarnessLifecycle:
     spec: HarnessLaunchSpec
     generation: int | None = None
     version: int | None = None
+    defer_handover: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ConfirmMemberHandover:
+    correlation_id: str
+    name: str
+    member: str
+    harness: str
+    attempt_token: str
+    resource_token: str
+    sources: tuple[tuple[str, str | None], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,9 +181,17 @@ class MarkHarnessFailed:
 
 
 @dataclass(frozen=True, slots=True)
+class ShelveTerminalLaunch:
+    correlation_id: str
+    spec: HarnessLaunchSpec
+    resource_token: str
+
+
+@dataclass(frozen=True, slots=True)
 class UpsertHarness:
     correlation_id: str
     spec: HarnessLaunchSpec
+    require_absent: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,7 +305,7 @@ class MarkLifecycleReceiptRetired:
 @dataclass(frozen=True, slots=True)
 class RetireSharedDomainReceipt:
     correlation_id: str
-    domain: Literal["session", "harness"]
+    domain: Literal["harness"]
     operation_id: str
     effect_name: str
     direction: str
@@ -384,24 +352,19 @@ StateCommand = (
     ModelBindingCommand
     | ReadDesiredQuery
     | ReadJournalQuery
-    | NormalizeInteractiveSessions
     | CompareAndSaveDesired
-    | ApplySessionLifecycle
     | ApplyHarnessLifecycle
     | RecordHarnessRestoreSettlement
     | RetireDomainReceipt
     | ConfirmDomainReceipt
-    | ClaimInteractiveSession
-    | ClaimInteractiveWithAgentEffects
-    | UnregisterInteractiveSession
-    | RecordSessionAgentEffects
-    | CompleteSessionAgentEffect
     | ConfirmHarnessLifecycle
+    | ConfirmMemberHandover
     | CompleteHarnessLifecycle
     | RecordHarnessLifecycleFailure
     | RollbackHarnessLifecycle
     | FailHarnessRemoval
     | MarkHarnessFailed
+    | ShelveTerminalLaunch
     | UpsertHarness
     | RemoveHarness
     | ExpireInterruptedReceipts

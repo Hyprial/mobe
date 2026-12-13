@@ -8,7 +8,6 @@ an unknown or mismatched ``op``, or attach a body.  Every one must raise
 
 from __future__ import annotations
 
-import base64
 import struct
 
 import pytest
@@ -25,13 +24,14 @@ REQUIRED = {
         "operationId",
         "sourceNode",
         "targetNode",
+        "landingMode",
         "owner",
         "agent",
         "sourceAgentUri",
         "harness",
         "routines",
     ),
-    "prepare_reply": ("ok", "operationId", "targetNode", "recipientPublicKey", "dryRun"),
+    "prepare_reply": ("ok", "operationId", "targetNode", "dryRun", "landingMode"),
     "receive_request": (
         "operationId",
         "manifestDigest",
@@ -53,8 +53,6 @@ MISSING_CASES = [
     for field in fields
 ]
 
-_SHORT_KEY = base64.b64encode(bytes(31)).decode("ascii")
-_LONG_KEY = base64.b64encode(bytes(33)).decode("ascii")
 _ROUTINE = {"name": "nightly", "yaml": "name: nightly\n", "enabled": True}
 
 WRONG_TYPES = [
@@ -78,11 +76,6 @@ WRONG_TYPES = [
     ("prepare_reply", "ok", "true"),
     ("prepare_reply", "targetNode", 7),
     ("prepare_reply", "targetNode", ""),
-    ("prepare_reply", "recipientPublicKey", "not base64!!"),
-    ("prepare_reply", "recipientPublicKey", _SHORT_KEY),
-    ("prepare_reply", "recipientPublicKey", _LONG_KEY),
-    ("prepare_reply", "recipientPublicKey", 123),
-    ("prepare_reply", "recipientPublicKey", None),
     ("prepare_reply", "dryRun", "false"),
     ("prepare_reply", "dryRun", 0),
     ("receive_request", "manifestDigest", "A1" * 32),

@@ -54,7 +54,6 @@ class PrepareRequest:
 class PrepareReply:
     operation_id: str
     target_node: str
-    recipient_public_key: bytes
     dry_run: bool
 
 

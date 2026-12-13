@@ -7,6 +7,10 @@ the legacy Pi and Codex recovery contracts below remain separate.
 
 Reduced fake-worker environments preserve an ambient SYSTEMROOT when present;
 all session and failure-injection variables retain their existing meanings.
+
+Decision (S9 layer C/E, 2026-12-09): the sibling-preserving compensation case
+pinned ``_compensate_replace`` of the deleted ``replaceInteractive`` switch and
+is deleted with it.
 """
 
 from __future__ import annotations
@@ -29,7 +33,6 @@ from mobe.core.app import (
     ManagedHarnessRuntime,
 )
 from mobe.core.app.api import HarnessDelivery, HarnessResultStatus
-from mobe.core.app.application.actors.lifecycle_ops import _LifecycleOpsMixin
 from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess, IsolatedAgentSdkClient
 from mobe.core.edge.adapters.harness.codex.client import CodexAppServerProcess
 from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
@@ -114,42 +117,6 @@ def test_operator_restart_clears_the_persisted_ref(tmp_path: Path) -> None:
     spec = store.load().harnesses[0]
     assert spec.session_ref is None
     assert spec.args == ("--model", "fresh")
-
-
-def test_failed_member_compensation_preserves_sibling_harness_and_resource(
-    tmp_path: Path,
-) -> None:
-    class _Liveness:
-        def release(self, actor_uri: str) -> None:
-            return None
-
-    app = object.__new__(_LifecycleOpsMixin)
-    app.desired_state = DesiredStateStore(tmp_path / "desired-state.json")
-    app._agent_liveness = _Liveness()
-    app._log = lambda *args, **kwargs: None
-    app.desired_state.upsert_harness(
-        _pi_spec(name="shared", member="member-a")
-    )
-    app.desired_state.upsert_harness(
-        _pi_spec(name="shared", member="member-b")
-    )
-
-    app._compensate_replace(
-        "agent:shared", _pi_spec(name="shared", member="member-a")
-    )
-
-    remaining = app.desired_state.load()
-    assert [(item.name, item.member) for item in remaining.harnesses] == [
-        ("shared", "member-b")
-    ]
-    assert {
-        item.resource_key: item.active
-        for item in remaining.lifecycle_resources
-        if item.domain == "harness"
-    } == {
-        "harness:pi:member-a": False,
-        "harness:pi:member-b": True,
-    }
 
 
 # --------------------------------------------------------------------------- #

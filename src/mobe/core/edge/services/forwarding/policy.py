@@ -25,7 +25,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from mobe.core.edge.adapters.transport.network.tailcat.binary import SIDECAR_PROTOCOL_VERSION
+from mobe.core.runtime.ports import TailnetError
 from mobe.kernel import (
+    EXPOSURE_KINDS,
     MEMBERSHIP_BUDGETS,
     loopback_inbound_supported,
     private_metadata_violation,
@@ -75,6 +77,29 @@ def _normalize_exposure(exposure: Mapping[str, object]) -> dict[str, object]:
         # Canonicalize the wire form "" back to the Python-side "none".
         "proxyProtocol": "none" if proxy_protocol == "" else proxy_protocol,
     }
+
+
+def sidecar_exposure(record: Mapping[str, object]) -> dict[str, object]:
+    """The part of an exposure record the sidecar is told: never its ``kind``."""
+
+    return {key: record[key] for key in ("port", "target", "proxyProtocol")}
+
+
+def normalize_exposure_record(record: Mapping[str, object]) -> dict[str, object]:
+    """Validate a stored exposure: the sidecar fields plus an optional ``kind``.
+
+    A record without ``kind`` is a general exposure. A present ``kind`` must
+    be one this daemon knows; anything else, ``null`` included, is refused so
+    that the entry takes part in neither grants nor forwarding.
+    """
+
+    normalized = _normalize_exposure(record)
+    if "kind" in record:
+        kind = record["kind"]
+        if not isinstance(kind, str) or kind not in EXPOSURE_KINDS:
+            raise ForwardingSidecarError("exposure kind must be model-gateway or omitted")
+        normalized["kind"] = kind
+    return normalized
 
 
 ADMISSION_ALLOW = "allow"
@@ -338,11 +363,9 @@ def parse_derp_map(event: dict[str, object]) -> tuple[str | None, str | None]:
     )
 
 
-class ForwardingSidecarError(RuntimeError):
+class ForwardingSidecarError(TailnetError):
     def __init__(self, message: str, *, code: str = "FORWARD_PROTOCOL", details: dict | None = None) -> None:
-        self.code = code
-        self.details = details or {}
-        super().__init__(message)
+        super().__init__(message, code=code, details=details)
 
 
 REQUEST_MEMBERSHIP_WAIT_SECONDS = MEMBERSHIP_BUDGETS["membership-status"].seconds

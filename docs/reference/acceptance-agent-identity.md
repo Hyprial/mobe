@@ -127,9 +127,15 @@ T-I03 是 docstring 的可执行含义，不是 grep 注释、不只是 `hasattr
 
 **目标锚点是身份落盘/域完成回执与受管启动副作用，不是一个总存在的 session 注册事件。**
 
+> **2026-12-09 状态更新（hc 终端后端 S9）**：下表与 T-O02、T-O03、T-O04 依据的是基点 D 的入口，其中三处已不是现行行为，按下列现状验收，表格本身保留为当时的核对记录：
+> - `session.register` 及整个自登记协议（`register_guarded`、`refresh`、`heartbeat`、`unregister`、`session.turn.*`）已删除，调用得到 `METHOD_NOT_FOUND`。「外部已运行会话直接接入」这一入口不再存在，T-O04 不适用；该入口的 `_ensure_agent` 补建随之消失。
+> - 交互 TUI（claude/pi/codex）不再由 CLI `Popen`：`mobe agent start` 只发 `agent.start`，daemon 在受管成员终端里启动，身份记录在 daemon 内先于终端启动建好。T-O03 的观测点改为 `agent.start` 应答与第二条 DB 连接读取，不再是 CLI 的 RPC/Popen seam。
+> - 受管 CREATE 计划只有 `agent.create → route.persona.ensure → agent.bind → harness.ensure → route.managed.ensure`，没有 session 步骤，`LifecycleSpec.session` 恒为空；日志里非空的 `session` 规格按已退役形状拒绝。T-O02 只剩 `session=None` 一例。
+> 见 `docs/guides/migration-interactive-sessions-retired.md`。
+
 | 入口 | D 的已核顺序 | session.register 是否存在 | 用来证明时序的观测点 |
 | --- | --- | --- | --- |
-| managed headless，经 CLI | CLI agent.create → lifecycle.start；saga create/bind → harness.ensure | `LifecycleSpec.session=None` 时不在计划中；不得等待它来证明完成 | CLI创建返回；第二连接读 Agent；launcher.start 进入 barrier；LifecycleMutationCompleted/operation effects |
+| managed headless，经 CLI | CLI agent.start（daemon 内 create → 启动漏斗）；saga create/bind → harness.ensure | `LifecycleSpec.session=None` 时不在计划中；不得等待它来证明完成 | CLI创建返回；第二连接读 Agent；launcher.start 进入 barrier；LifecycleMutationCompleted/operation effects |
 | managed CREATE，直接 daemon/typed lifecycle | `_create_steps` 第一项 agent.create；逐步等回执 | 仅 spec.session 非空才追加；两种输入分别验 | 真实 AgentActor DB commit与完成回执，HarnessRuntimeActor launcher调用，最终effect列表 |
 | CLI-managed TUI：claude/pi/codex | 创建请求返回后 Popen；随后会话接入 | TUI正常接入含 session.register；在进程启动前不可能用该注册当锚点 | CLI RPC/Popen seam和独立DB读取；真实TUI隔离演练确认注册属于同 actor |
 | 外部已运行会话直接接入 | 此次服务接入调用 `_ensure_agent` 补建或更新 | 请求本身是 session.register；可能已有记录，不必发生新增 | 接入前外部进程事实与记录存在性分开；接入接受/绑定前读实体；重复请求/错误身份拒绝 |

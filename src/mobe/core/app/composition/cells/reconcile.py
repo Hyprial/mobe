@@ -127,6 +127,7 @@ from mobe.core.domain.cells.reconcile import (
     MemberEffectIntent,
     MemberEffectPort,
 )
+from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.domain.cells.reconcile.policy import (
     LaunchPolicy,
     MemberLaunchPolicies,
@@ -284,6 +285,19 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
     def __init__(self, app: Any) -> None:
         self._app = app
 
+    def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet | None:
+        row = _desired_row(self._app, spec.key.agent_id, spec.key.member)
+        interactive = any(item is not None and item.harness in {'claude', 'pi', 'codex'} and not item.headless
+                          for item in (spec, row))
+        if not interactive:
+            return None
+        connector = getattr(self._app, '_member_terminal_connector', None)
+        if connector is None:
+            return MemberTurnSet()
+        if (row or spec).harness == 'codex':
+            return connector.open_turns(spec.key.agent_id, spec.launch_member_name, paired=True)
+        return connector.open_turns(spec.key.agent_id, spec.launch_member_name)
+
     def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None:
         agent = _agent_for_id(self._app, agent_id)
         if agent is None:
@@ -354,7 +368,6 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         self._coordinator: CellReconcileCoordinator | None = None
         self._started_specs: dict[tuple[str, str], DesiredMemberSpec] = {}
         self._own_specs: dict[tuple[str, str], Any] = {}
-        self._own_launching: set[str] = set()
         self._drift_stopped: set[tuple[str, str]] = set()
         self._drift_exhausted: dict[tuple[str, str], str] = {}
         self._ordinal_counter = 0
@@ -519,6 +532,8 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 if refusal is not None:
                     return self._completion(intent, None, "POLICY_NOT_ACKNOWLEDGED", refusal)
         live_digest = self._digest_of(intent, spec, live_spec, live_policy)
+        if live_digest is None:
+            return self._completion(intent, None, "MEMBER_NOT_READY", "Member terminal snapshot is unavailable")
         if adopted and live_digest != spec.config_digest:
             _log(
                 self._app,
@@ -707,7 +722,12 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         spec: DesiredMemberSpec,
         live_spec: Any,
         policy_digest: str | None,
-    ) -> str:
+    ) -> str | None:
+        if not live_spec.headless and live_spec.harness in {"claude", "pi", "codex"}:
+            from mobe.core.app.terminals.members import live_terminal_digest
+
+            return live_terminal_digest(self._app, intent.agent_id, live_spec.member or live_spec.name,
+                                        paired=live_spec.harness == 'codex')
         return live_member_digest(
             self._app,
             agent_id=intent.agent_id,

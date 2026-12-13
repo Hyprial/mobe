@@ -1,15 +1,33 @@
 # Decision record (W2B-1, 2026-11-21):
-# - Replaces raw os.kill(pid, SIGTERM) in _terminate_interactive_carrier with
-#   mobe.kernel.terminate_fenced_process so Windows verifies birth identity
-#   on the open process handle before TerminateProcess instead of calling
-#   unfenced os.kill.
+# - Replaced raw os.kill(pid, SIGTERM) in _terminate_interactive_carrier with
+#   mobe.kernel.terminate_fenced_process.
+# Decision record (S9 layer F, 2026-12-09):
+# - The interactive_sessions table is gone, so runtime stop no longer reads a
+#   fenced interactive carrier: _terminate_interactive_carrier and the
+#   unregister/close-route branch are deleted; only headless connectors stop.
+# Decision record (KP-298, t1rd ruling 2026-12-08, fix D):
+# - When an interactive member's program ends, the harness runtime writes
+#   its desired-state row as stopped and then releases the binding, and
+#   only afterwards publishes the projection. A refusal check that ran in
+#   between still read the member as running and answered
+#   AGENT_ALREADY_RUNNING. Same family as KP-281, reached through
+#   _refuse_if_running instead of the agent.start preflight.
+# - Only when the live binding is interactive and the harness status shows
+#   that member running does the check ask the harness runtime to confirm
+#   the member's observation (KP-281's confirm_member_observation), with a
+#   deadline of LIFECYCLE_WAIT_MARGIN_SECONDS, and then read the live
+#   binding again. Still live, a missed deadline, or any confirmation
+#   failure is refused as before. Every other case refuses or passes
+#   without a confirmation and without waiting.
+# - All four callers share _refuse_if_running and so get the same rule.
+#   None of them runs inside a worker-status snapshot, which would answer
+#   the re-read from the stale copy.
 """Agent destroy/stop operations with destroy reservations and runtime stop."""
 
 from __future__ import annotations
 
 import hashlib
 import os
-import time
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 from collections.abc import Callable
@@ -26,17 +44,14 @@ from mobe.identity import (
     AgentHomeError,
 )
 from mobe.kernel import (
+    LIFECYCLE_WAIT_MARGIN_SECONDS,
     DaemonRequestError,
     PortAdmission,
     canonical_agent_uri,
     ipc_errors,
-    terminate_fenced_process,
 )
 from mobe.core.app.lifecycle_manager  import (
     LifecycleOperation,
-)
-from mobe.core.app.operations.session_ports  import (
-    UnregisterSessionCommand,
 )
 if TYPE_CHECKING:
     pass
@@ -47,9 +62,6 @@ from mobe.core.app.application.actors.agents_admin.registry_ops import (
 from mobe.core.app.composition.cells import (
     agent_adapter_bindings,
     agent_adapter_bindings_or_unknown,
-)
-from mobe.core.app.application.actors.sessions.registry import (
-    _session_harness,
 )
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
@@ -158,11 +170,18 @@ class _AgentDestroyMixin:
         The same harness objects too, not just a different one: ``mobe agent start``
         does not attach to a running agent, full stop. Re-running it is an
         error that names the remedy rather than a silent no-op.
+
+        An interactive binding whose member the harness status still shows
+        running is re-read once its observation is confirmed (KP-298).
         """
 
         existing = self._agent_liveness.live_binding(actor)
         if existing is None or existing.runtime not in refuse_runtimes:
             return
+        if existing.runtime == RUNTIME_INTERACTIVE and self._confirm_running_member(actor):
+            existing = self._agent_liveness.live_binding(actor)
+            if existing is None or existing.runtime not in refuse_runtimes:
+                return
         raise DaemonRequestError(
             AgentAlreadyRunning.code,
             str(
@@ -178,43 +197,45 @@ class _AgentDestroyMixin:
             },
         )
 
+    def _confirm_running_member(self, actor: str) -> bool:
+        """Confirm the observation of ``actor``'s member when status shows it running."""
+
+        if self._managed_worker_running(actor) is not True:
+            return False
+        confirm = getattr(self._harnesses, "confirm_member_observation", None)
+        if not callable(confirm):
+            return False
+        spec = next(
+            (
+                spec for spec in self.desired_state.load().harnesses
+                if self._canonical_harness_uri(spec.name, spec) == actor
+            ),
+            None,
+        )
+        if spec is None:
+            return False
+        try:
+            confirm(spec.harness, spec.name, spec.member, timeout=LIFECYCLE_WAIT_MARGIN_SECONDS)
+        except Exception:
+            return False
+        return True
+
     def _stop_agent_runtime(
         self,
         actor: str,
         *,
         keep: tuple[str, str] | None,
-        terminate_interactive: bool = False,
     ) -> list[str]:
-        """Stop every connector speaking for ``actor`` except ``keep``.
+        """Stop every headless connector speaking for ``actor`` except ``keep``.
 
         ``keep`` is the ``(harness, runtime)`` about to take over, so a plain
         restart of the same connector is left alone. ``None`` keeps nothing,
         which is what destroy wants.
-
-        An explicit switch can terminate the fenced interactive carrier through
-        ``terminate_interactive``: the daemon signals the verified PID and waits
-        for it to exit.  Destroy keeps the non-signalling path: it unregisters
-        the route and retires the session ref instead.
         """
 
-        interactive = next(
-            (
-                item
-                for item in self._agent_session_domains.session.read_sessions()
-                if item.actor == actor
-            ),
-            None,
-        )
-        interactive_applies = interactive is not None and (
-            keep is None or keep != (_session_harness(interactive), RUNTIME_INTERACTIVE)
-        )
-        # Prove the fenced carrier is stopped BEFORE touching any desired-state
-        # row: a refusal must leave the actor exactly as the caller found it.
-        if interactive_applies and terminate_interactive:
-            self._terminate_interactive_carrier(interactive)
         state = self.desired_state.load()
         stopped: list[str] = []
-        for spec in state.harnesses:
+        for spec in state.harnesses_to_stop():
             if self._canonical_harness_uri(spec.name, spec) != actor:
                 continue
             if keep == (spec.harness, RUNTIME_HEADLESS):
@@ -226,65 +247,7 @@ class _AgentDestroyMixin:
                 )
             )
             stopped.append(f"{spec.harness}:{spec.name}")
-        if interactive_applies:
-            if interactive.session_ref is not None:
-                self._call_session_route(
-                    SessionRouteKind.UNREGISTER,
-                    actor=actor,
-                    session_ref=interactive.session_ref,
-                    command=UnregisterSessionCommand(
-                        correlation_id=f"session:stop-runtime:{uuid4().hex}",
-                        actor=actor,
-                        session_ref=interactive.session_ref,
-                        manage_agent=self.agents.get(actor) is not None,
-                    ),
-                )
-            else:
-                self._close_interactive_route(actor, None)
-            stopped.append(f"interactive:{actor}")
         return stopped
-
-    def _terminate_interactive_carrier(self, interactive: Any) -> None:
-        """Signal the fenced TUI process and wait for it to exit.
-
-        The PID/identity pair is the same birth fence used for liveness; a
-        reused PID is never signalled.  A carrier without a fence, or whose
-        process state is unknown, is refused; only proven exit is accepted.
-        """
-
-        pid = getattr(interactive, "process_pid", None)
-        identity = getattr(interactive, "process_identity", None)
-        if pid is None or identity is None:
-            raise DaemonRequestError(
-                ipc_errors.INTERACTIVE_CARRIER_STOP_FAILED,
-                "interactive carrier has no PID/birth fence; cannot prove it exited",
-                {"actor": interactive.actor},
-            )
-        from mobe.core.edge.api.mcp.channel.ownership import _owner_process_status
-
-        status = _owner_process_status(pid, identity)
-        if status.value in {"pid-missing", "identity-mismatch"}:
-            return
-        if status.value != "alive":
-            raise DaemonRequestError(
-                ipc_errors.INTERACTIVE_CARRIER_STOP_FAILED,
-                "interactive carrier state is unknown; cannot prove it exited",
-                {"actor": interactive.actor, "pid": pid, "state": status.value},
-            )
-        terminate_fenced_process(pid, birth_marker=identity)
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline:
-            if _owner_process_status(pid, identity).value in {
-                "pid-missing",
-                "identity-mismatch",
-            }:
-                return
-            time.sleep(0.05)
-        raise DaemonRequestError(
-            ipc_errors.INTERACTIVE_CARRIER_STOP_FAILED,
-            "interactive carrier did not exit within 5s; refusing the switch",
-            {"actor": interactive.actor, "pid": pid},
-        )
 
     def _agent_adapter_bindings(self, agent: Agent) -> tuple[str, ...]:
         return agent_adapter_bindings(self, agent)

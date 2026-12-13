@@ -38,7 +38,7 @@ def _close_application(application: DaemonApplication) -> None:
 
 @pytest.fixture(autouse=True)
 def _isolated_environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actor_host
 ):
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "process-home"))
     monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "process-state"))
@@ -218,7 +218,7 @@ def _old_owner_state_with_live_grant(tmp_path: Path) -> Path:
     registry = _registry(tmp_path, owner="old-owner")
     resolver = SecretResolver(tmp_path / "home", registry)
     registry.create("worker")
-    resolver.write_user_provider("deepseek", {"apiKey": "sentinel"})
+    resolver.create_user_provider("deepseek", {"apiKey": "sentinel"})
     registry.grant_secret(
         "worker",
         grant_id="deepseek",

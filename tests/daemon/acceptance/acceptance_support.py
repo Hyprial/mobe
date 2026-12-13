@@ -54,6 +54,7 @@ __all__ = [
     "capture_logs",
     "pending_ids",
     "send",
+    "send_params",
     "session",
     "skip_compose_backoff",
 ]
@@ -199,7 +200,8 @@ class OrgCellDocs:
 
         The cell runtime registers every local agent's subject cell when it
         composes, so the owner's path is an edit of that stored document:
-        the next revision with *params*, written over the version read.
+        the next revision with *params* set over the params it holds,
+        written over the version read.
         """
 
         path = f"cells/agent/{agent.cell_id}.json"
@@ -212,10 +214,18 @@ class OrgCellDocs:
         return self.set_params(held, params)
 
     def set_params(self, cell: Cell, params: dict[str, Any]) -> Cell:
-        """Edit the stored document: the next revision with *params*."""
+        """Edit the stored document: the next revision with *params* set.
+
+        Keys the document already holds and *params* does not name stay, as
+        an owner editing one key leaves the others (for a claude member, the
+        ``cell.members`` rules the agent-cell registrar seeded).
+        """
 
         held = self._cells[cell.cell_id]
-        return self._write(held.revised(now_ms=self._tick(), params=params))
+        current = {key: held.param(key) for key in held.params}
+        return self._write(
+            held.revised(now_ms=self._tick(), params={**current, **params})
+        )
 
     def stored_params(self, cell: Cell) -> Any:
         """The ``params`` object of the document as it is stored on OrgFS."""
@@ -245,23 +255,22 @@ class OrgCellDocs:
         return cell
 
 
+def send_params(sender: str, key: str, text: str | None = None) -> dict[str, Any]:
+    principal = session(sender) if sender in NAMES else {"from": sender}
+    return {
+        **principal,
+        "summary": f"summary {key}",
+        "message": text if text is not None else f"body {key} ☃",
+        "conversationId": f"conv-{key}",
+        "idempotencyKey": f"key-{key}",
+    }
+
+
 def send(
     app: Any, sender: str, to: str, key: str, *, text: str | None = None
 ) -> dict[str, Any]:
-    """One ``message.send`` from *sender* (a golden agent or an operator) to *to*."""
-
-    params: dict[str, Any] = session(sender) if sender in NAMES else {"from": sender}
-    return app.handle(
-        "message.send",
-        {
-            **params,
-            "to": [to],
-            "summary": f"summary {key}",
-            "message": text if text is not None else f"body {key} ☃",
-            "conversationId": f"conv-{key}",
-            "idempotencyKey": f"key-{key}",
-        },
-    )
+    """Send to an explicit recipient through the public message method."""
+    return app.handle("message.send", {**send_params(sender, key, text), "to": [to]})
 
 
 def pending_ids(app: Any, actor: str) -> list[str]:

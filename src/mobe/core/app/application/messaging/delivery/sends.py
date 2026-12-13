@@ -54,9 +54,6 @@ from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import (
 )
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
-from mobe.kernel import (
-    SESSION_CARRIER_SOURCES,
-)
 from mobe.core.domain.messaging.inbox.contracts.summary import summary_from_text
 from mobe.core.app.application.messaging.delivery.wake import observe_user_wake
 from mobe.core.runtime.ports.interface import (
@@ -70,9 +67,6 @@ from mobe.core.domain.messaging.inbox.links.io import (
 from mobe.core.app.composition  import (
     DomainCommandError,
 )
-from mobe.core.app.operations.session_ports  import (
-    SessionMutationCompleted,
-)
 from mobe.core.app.configuration.identity import (
     classify_target_identity,
 )
@@ -82,6 +76,7 @@ from mobe.kernel import (
     TARGET_KIND_UNKNOWN,
     TARGET_KIND_USER,
     canonical_user_uri,
+    is_user_id_segment,
 )
 if TYPE_CHECKING:
     from mobe.core.app.operations.watchdog_actor import AlertDeliveryOutcome
@@ -178,15 +173,18 @@ class _UserDeliveryMixin:
         text: str,
         message_id: str,
         sender: str | None = None,
+        *,
+        preserve_message_id: bool = False,
     ) -> bool:
-        """Escalation delivery to a ``user:<owner>`` target.
+        """Deliver an escalation to the specified user's stable UID.
 
         This node's owner gets it from the owning agent
         (``_send_report_as_owning_agent``); another owner through the
         user-delivery transport.  True when accepted.  An outcome that may still change (a receipt that never
         arrived, a transport or inbox not wired yet, an unknown submit) is
         raised as a non-permanent ``InboxIoError`` so the report path can
-        retry; a definite refusal raises a permanent error with its code."""
+        retry; a definite refusal raises a permanent error with its code.
+        The receiving inbox observes a local report that retains its message ID."""
 
         try:
             user_target = UserDeliveryTarget.parse(recipient)
@@ -194,21 +192,30 @@ class _UserDeliveryMixin:
             raise InboxIoError(
                 str(error), permanent=True, code=ipc_errors.INVALID_ARGUMENT
             ) from error
+        if not is_user_id_segment(user_target.owner):
+            raise InboxIoError("a report recipient requires a stable uid", permanent=True,
+                               code=ipc_errors.TARGET_UNRESOLVED)
+        try:
+            local_owner = self._routine_owner_notification_target()
+        except DaemonRequestError as error:
+            raise InboxIoError(str(error), permanent=not preserve_message_id, code=error.code) from error
         request = UserDeliveryRequest(
             message_id=message_id,
             idempotency_key=f"workflow-escalate:{message_id}",
             owner=user_target.owner,
-            sender=sender or canonical_user_uri(self.owner),
+            sender=sender or local_owner,
             message=text,
             conversation_id="workflow",
         )
-        observe_user_wake(
-            self, "workflow", message_id=request.message_id, sender=request.sender,
-            recipient=recipient, text=text, conversation_id=request.conversation_id,
-            idempotency_key=request.idempotency_key,
-        )
-        if user_target.owner == self.owner:
-            return self._send_report_as_owning_agent(request, sender)
+        local = user_target.uri == local_owner
+        if not (local and preserve_message_id):
+            observe_user_wake(
+                self, "workflow", message_id=request.message_id, sender=request.sender,
+                recipient=recipient, text=text, conversation_id=request.conversation_id,
+                idempotency_key=request.idempotency_key,
+            )
+        if local:
+            return self._send_report_as_owning_agent(request, sender, preserve_message_id=preserve_message_id)
         if self._user_delivery is None:
             raise InboxIoError(
                 "user delivery transport is unavailable",
@@ -237,14 +244,14 @@ class _UserDeliveryMixin:
         message_id: str,
         sender: str,
     ) -> bool:
-        """Delivery-layer ``user:<owner>`` split for run/PAC reports.
+        """Select local inbox or remote transport for run/PAC reports.
 
         Wired into ``InboxDeliveryIoAdapter`` so every report consumer — run
         reports, PAC notifications, legacy workflow effects — shares the one
         ``_workflow_deliver_user`` path.
         """
 
-        return self._workflow_deliver_user(recipient, text, message_id, sender)
+        return self._workflow_deliver_user(recipient, text, message_id, sender, preserve_message_id=True)
 
     def _quota_watchdog_deliver(
         self, idempotency_key: str, text: str
@@ -295,10 +302,11 @@ class _UserDeliveryMixin:
         return _notice_logged(request)
 
     def _send_report_as_owning_agent(
-        self, request: UserDeliveryRequest, sender: str | None
+        self, request: UserDeliveryRequest, sender: str | None, *, preserve_message_id: bool = False,
     ) -> bool:
         """Send one report to this node's owner as its owning agent, else log it."""
 
+        recorded_uid_report = preserve_message_id and is_user_id_segment(request.owner)
         try:
             agent = self.agents.get(sender) if sender else None
         except Exception:  # noqa: BLE001 - an unknown sender owns no report
@@ -307,7 +315,10 @@ class _UserDeliveryMixin:
             agent is None
             or agent.owner != self.owner
             or agent.machine != self.node_id
+            or (recorded_uid_report and agent.uri != sender)
         ):
+            if recorded_uid_report:
+                raise InboxIoError("the recorded report sender is no longer registered", permanent=False)
             self._log(
                 "warn", "daemon", "workflow.user_report.unsent", **_notice_fields(request)
             )
@@ -319,21 +330,22 @@ class _UserDeliveryMixin:
                 code=ipc_errors.USER_DELIVERY_UNAVAILABLE,
             )
         try:
-            sent = self.handle(
-                "message.send",
-                {
-                    "from": agent.uri,
-                    "to": [canonical_user_uri(self.owner)],
-                    "message": request.message,
-                    "summary": summary_from_text(request.message),
-                    "idempotencyKey": request.idempotency_key,
-                },
-                _trusted_message_origin="daemon",
-            )
+            params = {
+                "from": agent.uri, "message": request.message, "summary": summary_from_text(request.message),
+                "idempotencyKey": request.idempotency_key,
+            }
+            target = canonical_user_uri(request.owner)
+            if preserve_message_id:
+                sent = self._send_local_user_message(target, params, recorded_message_id=request.message_id)
+            else:
+                sent = self.handle("message.send", {**params, "to": [target]}, _trusted_message_origin="daemon")
         except DaemonRequestError as error:
+            route_changed = recorded_uid_report and error.code in (
+                ipc_errors.SENDER_NOT_AUTHENTICATED, ipc_errors.TARGET_UNRESOLVED,
+            )
             raise InboxIoError(
                 str(error),
-                permanent=error.code not in _REPORT_RETRYABLE,
+                permanent=not route_changed and error.code not in _REPORT_RETRYABLE,
                 code=error.code,
             ) from error
         deliveries = sent.get("deliveries") if isinstance(sent, dict) else None
@@ -403,32 +415,3 @@ class _UserDeliveryMixin:
             )
         return blocked, changed, reason if block is None else block.reason
 
-    def _carrier_session(
-        self, actor: str, session_ref: str
-    ) -> Any | None:
-        """The persisted session one carrier-source caller owns.
-
-        The closed carrier source set (claude-channel, pi-extension,
-        codex-app-server -- mobe.contracts.session.SESSION_CARRIER_SOURCES)
-        shares the refresh/heartbeat protocol; only claude-channel sessions
-        additionally carry an operational liveness lease.
-        """
-
-        return next(
-            (
-                session
-                for session in self._agent_session_domains.session.read_sessions()
-                if session.actor == actor
-                and session.session_ref == session_ref
-                and session.source in SESSION_CARRIER_SOURCES
-            ),
-            None,
-        )
-
-    def _call_session(self, command: object) -> SessionMutationCompleted:
-        try:
-            return self._agent_session_domains.call_session(
-                command, SessionMutationCompleted
-            )
-        except DomainCommandError as error:
-            raise DaemonRequestError(error.code, error.detail) from error

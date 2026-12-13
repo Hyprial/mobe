@@ -33,6 +33,7 @@ brief GC2):
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import time
 import uuid
 from typing import Any
@@ -53,9 +54,14 @@ from mobe.core.domain.messaging.conversations.groups import (
     SystemEvent,
     fold_group,
 )
+from mobe.core.domain.messaging.interface import (
+    BlockOverlays,
+    EMPTY_OVERLAYS,
+    effective_can_publish,
+)
 from mobe.kernel import DaemonRequestError, ipc_errors, mint_group_id
 
-from ..history import _conversation_authority
+from ..history import conversation_authority
 from .members import Candidate, caller_member_id, owner_candidate, owner_member_id, resolve_member
 
 _ENTRY_NAMESPACE = uuid.UUID("6b1f3c58-2f0e-5d6a-9c41-3e8d7a0b5c21")
@@ -67,8 +73,8 @@ def group_log(app: Any) -> GroupLog:
     homes = getattr(app, "_conversation_placement", None)
     if homes is None:
         raise _unavailable()
-    placement = OwnerHomeGroupPlacement(homes, _conversation_authority(app))
-    return GroupLog(placement=placement, writer=_writer(app))
+    placement = OwnerHomeGroupPlacement(homes, conversation_authority(app))
+    return GroupLog(placement=placement)
 
 
 def _writer(app: Any) -> str:
@@ -88,12 +94,16 @@ def _read(log: GroupLog, group_id: str) -> GroupRead:
         raise _unavailable() from None
 
 
-def _write(log: GroupLog, group_id: str, entries: list[GroupEntry]) -> tuple[GroupEntry, ...]:
+def _write_read(log: GroupLog, group_id: str, entries: list[GroupEntry]) -> GroupRead:
     try:
         log.append(group_id, entries)
-        return log.read(group_id)
+        return log.read_status(group_id)
     except RecordUnavailable:
         raise _unavailable() from None
+
+
+def _write(log: GroupLog, group_id: str, entries: list[GroupEntry]) -> tuple[GroupEntry, ...]:
+    return _write_read(log, group_id, entries).entries
 
 
 def _existing_read(log: GroupLog, group_id: str) -> tuple[GroupRead, GroupState]:
@@ -104,6 +114,15 @@ def _existing_read(log: GroupLog, group_id: str) -> tuple[GroupRead, GroupState]
             ipc_errors.CONVERSATION_NOT_FOUND, "no such group conversation",
             {"conversationId": group_id},
         )
+    return read, state
+
+
+def read_group_for_blocks(app: Any, group_id: str) -> tuple[GroupRead, GroupState]:
+    """Return a complete group and its membership for block operations."""
+
+    read, state = _existing_read(group_log(app), group_id)
+    if read.pending:
+        raise _unavailable()
     return read, state
 
 
@@ -165,7 +184,21 @@ def _system(writer: str, group_id: str, entry_id: str, author: str, at: int,
     )
 
 
-def _group_json(group_id: str, state: GroupState) -> dict[str, Any]:
+def _member_json(member: GroupMember, overlays: BlockOverlays) -> dict[str, Any]:
+    return {
+        **member.to_json(),
+        "canPublish": effective_can_publish(
+            member.member_id,
+            is_owner=member.manager,
+            joined_at_ms=member.joined_at_ms,
+            overlays=overlays,
+        ),
+    }
+
+
+def _group_json(
+    group_id: str, state: GroupState, overlays: BlockOverlays = EMPTY_OVERLAYS
+) -> dict[str, Any]:
     return {
         "ok": True,
         "conversationId": group_id,
@@ -173,15 +206,20 @@ def _group_json(group_id: str, state: GroupState) -> dict[str, Any]:
         "title": state.title,
         "createdBy": state.created_by,
         "createdAtMs": state.created_at_ms,
-        "members": [member.to_json() for member in state.members],
+        "members": [_member_json(member, overlays) for member in state.members],
     }
 
 
-def _members_json(group_id: str, state: GroupState, entry_id: str | None) -> dict[str, Any]:
+def _members_json(
+    group_id: str,
+    state: GroupState,
+    entry_id: str | None,
+    overlays: BlockOverlays = EMPTY_OVERLAYS,
+) -> dict[str, Any]:
     return {
         "ok": True,
         "conversationId": group_id,
-        "members": [member.to_json() for member in state.members],
+        "members": [_member_json(member, overlays) for member in state.members],
         "entryId": entry_id,
     }
 
@@ -198,10 +236,11 @@ def create_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None
         raise _invalid("a group needs a non-empty title")
     log = group_log(app)
     group_id = mint_group_id(f"{owner}\0{params['idempotencyKey']}".encode())
-    entries = _read(log, group_id).entries
+    read = _read(log, group_id)
+    entries = read.entries
     state = fold_group(entries)
     if state.created_by is not None:
-        return _group_json(group_id, state)
+        return _group_json(group_id, state, read.overlays)
     candidates = [owner_candidate(app)]
     for reference in params["members"]:
         candidate = resolve_member(app, str(reference))
@@ -221,7 +260,8 @@ def create_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None
             SystemEvent(EVENT_MEMBER_ADDED, candidate.member_id,
                         _member(candidate, at=joined, added_by=owner)),
         ))
-    return _group_json(group_id, fold_group(_write(log, group_id, written)))
+    after = _write_read(log, group_id, written)
+    return _group_json(group_id, fold_group(after.entries), after.overlays)
 
 
 def get_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
@@ -233,7 +273,7 @@ def get_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -
     member = None if caller is None else state.member(caller, pending=read.pending)
     if member is None:
         raise _not_member(group_id)
-    return {**_group_json(group_id, state), "self": member.member_id,
+    return {**_group_json(group_id, state, read.overlays), "self": member.member_id,
             "canManageMembers": member.manager}
 
 
@@ -243,10 +283,11 @@ def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
     caller = caller_member_id(app, "conversations.members.add", params, trusted_origin)
     group_id = str(params["conversationId"])
     log = group_log(app)
-    entries, state = _existing(log, group_id)
+    read, state = _existing_read(log, group_id)
+    entries = read.entries
     entry_id = _entry_id(group_id, "add", str(caller), str(params["idempotencyKey"]))
     if any(entry.entry_id == entry_id for entry in entries):
-        return _members_json(group_id, state, entry_id)
+        return _members_json(group_id, state, entry_id, read.overlays)
     member = None if caller is None else state.member(caller)
     if member is None:
         raise _not_member(group_id)
@@ -254,12 +295,13 @@ def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
         raise _not_authorized()
     candidate = resolve_member(app, str(params["member"]))
     if state.member(candidate.member_id) is not None:
-        return _members_json(group_id, state, None)
+        return _members_json(group_id, state, None, read.overlays)
     at = _stamp(entries)
     added = _system(_writer(app), group_id, entry_id, member.member_id, at,
                     SystemEvent(EVENT_MEMBER_ADDED, candidate.member_id,
                                 _member(candidate, at=at, added_by=member.member_id)))
-    return _members_json(group_id, fold_group(_write(log, group_id, [added])), entry_id)
+    after = _write_read(log, group_id, [added])
+    return _members_json(group_id, fold_group(after.entries), entry_id, after.overlays)
 
 
 def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
@@ -269,10 +311,11 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
     group_id = str(params["conversationId"])
     target = str(params["memberId"])
     log = group_log(app)
-    entries, state = _existing(log, group_id)
+    read, state = _existing_read(log, group_id)
+    entries = read.entries
     entry_id = _entry_id(group_id, "remove", str(caller), str(params["idempotencyKey"]))
     if any(entry.entry_id == entry_id for entry in entries):
-        return _members_json(group_id, state, entry_id)
+        return _members_json(group_id, state, entry_id, read.overlays)
     member = None if caller is None else state.member(caller)
     if member is None:
         raise _not_member(group_id)
@@ -285,12 +328,27 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
             raise _not_authorized()
         removed = state.member(target)
         if removed is None:
-            return _members_json(group_id, state, None)
+            return _members_json(group_id, state, None, read.overlays)
         if removed.manager:
             raise _invalid("a manager is never removed from a group")
         event = SystemEvent(EVENT_MEMBER_REMOVED, target)
     entry = _system(_writer(app), group_id, entry_id, member.member_id, _stamp(entries), event)
-    return _members_json(group_id, fold_group(_write(log, group_id, [entry])), entry_id)
+    after = _write_read(log, group_id, [entry])
+    return _members_json(group_id, fold_group(after.entries), entry_id, after.overlays)
 
 
-__all__ = ["add_member", "create_group", "get_group", "group_log", "remove_member"]
+def fold_group_values(
+    group_id: str, values: Mapping[str, str], base_entries: tuple[GroupEntry, ...] = ()
+) -> tuple[tuple[GroupEntry, ...], GroupState]:
+    """Purely fold live group entries from a ``.blocks`` map and prior other-space entries."""
+
+    merged: dict[str, GroupEntry] = {entry.entry_id: entry for entry in base_entries}
+    for key, raw in values.items():
+        entry = GroupEntry.from_line(raw)
+        if entry is not None and entry.entry_id == key and entry.conversation_id == group_id:
+            merged[key] = entry
+    entries = tuple(merged.values())
+    return entries, fold_group(entries)
+
+
+__all__ = ["add_member", "create_group", "fold_group_values", "get_group", "group_log", "read_group_for_blocks", "remove_member"]

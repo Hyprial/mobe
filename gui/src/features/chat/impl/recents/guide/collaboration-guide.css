@@ -1,0 +1,133 @@
+/*
+ * Decision record (Collaboration guide, 2026-12-12):
+ * - Sidebar stack and collaboration guide card styles using `--ui-*` tokens only.
+ * - Keeps `.collab-guide-stack` responsive on both 300px desktop sidebar and 390x844 phone home
+ *   without horizontal overflow, overlapping recent rows, or trapping vertical scroll.
+ * - Honors `prefers-reduced-motion: reduce`.
+ */
+
+.collab-guide-stack {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  min-width: 0;
+  gap: var(--ui-space-3);
+}
+
+.collab-guide-stack__recents {
+  flex: 1 0 auto;
+  min-width: 0;
+}
+
+.collab-guide {
+  flex-shrink: 0;
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  min-width: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color: var(--ui-ink-1);
+}
+
+.collab-guide--swipeable {
+  touch-action: pan-y;
+}
+
+.collab-guide--dismissed {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  align-items: flex-start;
+}
+
+.collab-guide__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.collab-guide__body {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
+  line-height: var(--ui-leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.collab-guide__close {
+  flex-shrink: 0;
+  color: var(--ui-ink-3);
+}
+
+.collab-guide__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.collab-guide__action {
+  max-width: 100%;
+}
+
+.collab-guide__dots {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  margin-left: auto;
+}
+
+.collab-guide .ui-button.collab-guide__dot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.collab-guide__dot::before {
+  content: '';
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-border-strong);
+  transition: width var(--ui-motion-fast) var(--ui-ease-standard),
+    background-color var(--ui-motion-fast) var(--ui-ease-standard);
+}
+
+.collab-guide__dot.is-active::before {
+  width: 16px;
+  background: var(--ui-accent);
+}
+
+.collab-guide__dot:focus-visible {
+  outline: var(--ui-focus-width) solid var(--ui-focus);
+  outline-offset: 2px;
+  border-radius: var(--ui-radius-pill);
+}
+
+.collab-guide__reopen {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .collab-guide__dot::before {
+    transition: none;
+  }
+}

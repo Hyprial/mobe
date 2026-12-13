@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "8a74fc43e9bee6948079022fa1f2b58921209877",
+  "rules": [
+    {
+      "rule_id": "bgh-c.request_http.layout",
+      "kind": "layout_move",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 9,
+      "reason": "request_http moves out of core into the GUI client (M1, owner 2026-12-03 Q2).",
+      "moves": [
+        {
+          "from": "src/mobe/core/edge/api/request_http/__init__.py",
+          "to": "src/mobe/gui/request/request_http/__init__.py",
+          "from_sha256": "69df7f7ed52d4fdb2472d1e5192cad3391775e976575dd9a09a120b4f43d6af1"
+        },
+        {
+          "from": "src/mobe/core/edge/api/request_http/__main__.py",
+          "to": "src/mobe/gui/request/request_http/__main__.py",
+          "from_sha256": "268c88ef0ca3df4844c5f25be97ca8158d36081a9f5018017bc51b611250fde4"
+        },
+        {
+          "from": "src/mobe/core/edge/api/request_http/app.py",
+          "to": "src/mobe/gui/request/request_http/app.py",
+          "from_sha256": "b8d016f466b2a35632c9c3c487603f4b4442e6acc1d943bdef425dc8b2476d5d"
+        },
+        {
+          "from": "src/mobe/core/edge/api/request_http/bootstrap/__init__.py",
+          "to": "src/mobe/gui/request/request_http/bootstrap/__init__.py",
+          "from_sha256": "52cff1d64b0a65269c5449b8c93a9df697aaa8d10f89f9a155f36d12073df5db"
+        },
+        {
+          "from": "src/mobe/core/edge/api/request_http/bootstrap/gui.py",
+          "to": "src/mobe/gui/request/request_http/bootstrap/gui.py",
+          "from_sha256": "0ce545cfbb133531635343dcd9714f722a36172dde64fd27369ee6c264bb4812"
+        },
+        {
+          "from": "src/mobe/core/edge/api/request_http/catalog.py",
+          "to": "src/mobe/gui/request/request_http/catalog.py",
+          "from_sha256": "481d04bfc9c20738edb25c6371bd18ea85b0177f3c9f77d90c1afbc72bd80a39"
+        },
+        {
+          "from": "src/mobe/core/edge/api/request_http/config.py",
+          "to": "src/mobe/gui/request/request_http/config.py",
+          "from_sha256": "9e3fe50c3b3cddb6956d58465a015e9435dffdb65af6073e85d11c7815828a54"
+        },
+        {
+          "from": "src/mobe/core/edge/api/request_http/errors.py",
+          "to": "src/mobe/gui/request/request_http/errors.py",
+          "from_sha256": "743b017a91d524ca75b7769b515a654624f073fff5ff88369970b0356e3aa496"
+        },
+        {
+          "from": "src/mobe/core/edge/api/request_http/server.py",
+          "to": "src/mobe/gui/request/request_http/server.py",
+          "from_sha256": "2e8941c5079f1d1d6159f9fc404f66fc816d84989e63f83f87e05c5559d8b79a"
+        }
+      ],
+      "sync_imports": [
+        {
+          "old_module": "mobe.core.edge.api.request_http",
+          "new_module": "mobe.gui.request.request_http",
+          "expected_matches": 125
+        }
+      ]
+    },
+    {
+      "rule_id": "bgh-c.http_contract.layout",
+      "kind": "layout_move",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 6,
+      "reason": "http_contract moves out of core into the GUI client (M1, owner 2026-12-03 Q2).",
+      "moves": [
+        {
+          "from": "src/mobe/core/edge/api/http_contract/__init__.py",
+          "to": "src/mobe/gui/request/http_contract/__init__.py",
+          "from_sha256": "6c6cf9115e1ec621b359390a76c4444216abffe8ca3fe7c0b91290c5121f77be"
+        },
+        {
+          "from": "src/mobe/core/edge/api/http_contract/__main__.py",
+          "to": "src/mobe/gui/request/http_contract/__main__.py",
+          "from_sha256": "bc4fa06f915f18b867617582826274e07bff24336ea6aa3462ab83153ae4cb0b"
+        },
+        {
+          "from": "src/mobe/core/edge/api/http_contract/confirmation.py",
+          "to": "src/mobe/gui/request/http_contract/confirmation.py",
+          "from_sha256": "a9213a273bbcd1c29aa2c04d3732281ac3c2d82bf0f86d1d4f1bb6992095423b"
+        },
+        {
+          "from": "src/mobe/core/edge/api/http_contract/envelope.py",
+          "to": "src/mobe/gui/request/http_contract/envelope.py",
+          "from_sha256": "14e4945d5e23c15f3532de02d570458644d32cb7f974e18c910265c03f56646b"
+        },
+        {
+          "from": "src/mobe/core/edge/api/http_contract/projection.py",
+          "to": "src/mobe/gui/request/http_contract/projection.py",
+          "from_sha256": "8b7277c6e162e5732653d4393bd6147607cb395cf0743ee2061e96ca9fe280d5"
+        },
+        {
+          "from": "src/mobe/core/edge/api/http_contract/transport.py",
+          "to": "src/mobe/gui/request/http_contract/transport.py",
+          "from_sha256": "cb618ed62af4ec586d8cb7be1b7ea4d9220f1a22388e1538294cda463c065387"
+        }
+      ],
+      "sync_imports": [
+        {
+          "old_module": "mobe.core.edge.api.http_contract",
+          "new_module": "mobe.gui.request.http_contract",
+          "expected_matches": 16
+        }
+      ]
+    },
+    {
+      "rule_id": "bgh-c.request_http.package-imports",
+      "kind": "import_symbol",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 2,
+      "reason": "Two tests import request_http as a name of the edge api package; after the move it is a name of mobe.gui.request.",
+      "old_module": "mobe.core.edge.api",
+      "new_module": "mobe.gui.request",
+      "old_symbol": "request_http",
+      "new_symbol": "request_http"
+    }
+  ],
+  "evidence": {
+    "references_path": "docs/notes/boundary-gui-host-2026-12-11/references-before-move.json"
+  }
+}

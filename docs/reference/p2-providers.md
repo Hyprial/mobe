@@ -59,14 +59,17 @@ private state under
 numeric suffix if needed), hardens the backup to mode `0600`, and removes the
 active path before Codex starts. The runtime response emits the typed
 `CODEX_CUSTOM_PROVIDER_AUTH_BACKUP` notice with the agent and exact backup
-path. `mobe doctor --json` also reports retained backups under the
-`codex-credential-backups` finding. To restore one after changing the agent
+path. To restore one after changing the agent
 back to provider `openai`, run `mobe agent provider login codex --actor
 <agent> --force --source <absolute-backup-path>` and restart the agent; do not
 copy it into the projected native home. Retain the backup until that OpenAI
 launch is verified, then move it to an approved private archive or remove it
-according to the operator's credential-retention policy. Doctor continues to
-report files left in the backup directory.
+according to the operator's credential-retention policy.
+
+`mobe doctor --json` requests `doctor.model-catalog` from the running daemon.
+The check reads the model directory once and reports reachability and the
+availability of each owned harness member's saved logical selection, including
+members that have never started.
 
 An immediate child failure raises `HarnessStartError`. Its public stderr tail
 contains at most eight non-empty lines and 4 KiB, retains the newest output,

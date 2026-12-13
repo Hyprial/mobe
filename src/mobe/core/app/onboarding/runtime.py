@@ -155,6 +155,10 @@ class BootstrapRuntime:
             raise
 
     @property
+    def identity_factory(self) -> Callable[[], IdentityCredentialPort]:
+        return self._identity_factory
+
+    @property
     def home(self) -> Path:
         return self._admission.home
 
@@ -790,11 +794,15 @@ class BootstrapRuntime:
         operation_key: str,
         confirm: bool,
         expected_epoch: str | None = None,
+        revoke: Callable[[Callable[[], IdentityCredentialPort]], str] | None = None,
     ) -> OperationRecord:
         """Remove only login-owned identity under the continuous bootstrap locks.
 
         The journal accepts before removal.  Replays read that receipt until the
-        host drains and rotates the transport; they never repeat removal.
+        host drains and rotates the transport; they never repeat removal.  With
+        ``revoke``, the acceptance is marked ``attempted`` and the revocation
+        outcome is durable before removal; a key replayed from an earlier
+        generation returns that journal receipt (KP-274).
         """
         self._admission.locks.require_active()
         self._require_surface(context.surface)
@@ -831,13 +839,21 @@ class BootstrapRuntime:
                 ) from error
         owner = None if verified is None else verified.snapshot.owner
         effective = self._context(context.surface, owner=owner)
+        operation_id = secrets.token_hex(16)
         accepted = self._operations.begin_logout(
             effective,
             operation_key,
+            operation_id,
             secrets.token_hex(16),
-            secrets.token_hex(16),
+            issuer_revocation=None if verified is None or revoke is None else "attempted",
         )
+        if accepted.operation_id != operation_id:
+            return accepted
         self._logout_record = accepted
+        if revoke is not None and accepted.issuer_revocation is not None:
+            self._operations.record_logout_revocation(
+                effective, accepted.operation_id, revoke(self._identity_factory)
+            )
         removed: tuple[str, ...] = ()
         state = "completed"
         try:
@@ -862,6 +878,7 @@ class BootstrapRuntime:
         """Return the durable onboarding status for an already-verified caller."""
         return build_bootstrap_status(
             home=self.home,
+            state_dir=self.state_dir,
             operations=self._operations,
             context=context,
             verified=self._verified,

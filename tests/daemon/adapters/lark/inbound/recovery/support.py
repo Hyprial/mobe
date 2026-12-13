@@ -35,6 +35,7 @@ from mobe.core.edge.adapters.platform.lark import (
     LarkStateStore,
 )
 from mobe.kernel import Logger
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 
 NOW_MS = 1_720_000_005_000
 LOOKBACK_SECONDS = 900
@@ -243,7 +244,7 @@ def make_adapter(
     notify_operator=None,  # type: ignore[no-untyped-def]
     dead_letter_alert_threshold: int = 10,
     utcnow=None,  # type: ignore[no-untyped-def]
-    inline_backfill_budget: float | None = None,
+    inline_backfill_budget: float | None = None, actor_host,
 ):
     lark = FakeLark()
     harness = FakeHarness()
@@ -264,7 +265,7 @@ def make_adapter(
         dead_letter_alert_threshold=dead_letter_alert_threshold,
         utcnow=utcnow,
         **budget,
-    )
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     return adapter, lark, harness, routes
 
 
@@ -425,9 +426,9 @@ class RecordingLogger:
 
 
 def _sweep_with_history_error(
-    tmp_path: Path, actor: ActorTarget, error: Exception, *, logger=None
+    tmp_path: Path, actor: ActorTarget, error: Exception, *, logger=None, actor_host
 ):  # type: ignore[no-untyped-def]
-    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor, logger=logger)
+    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor, logger=logger, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_one")
     lark.history_errors["oc_dm"] = error
     return adapter.reconcile_recent(

@@ -26,7 +26,6 @@ from mobe.core.domain.cells.kinds.agent.runtime.context import (
     agent_home_mode,
     resolve_agent_runtime_context,
 )
-from mobe.core.domain.cells.kinds.agent.state.worker_proxy import model_vendor_family
 from mobe.core.domain.cells.kinds.user.users.runtime_capabilities import RUNTIME_HARNESSES, RuntimeCapability
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
 
@@ -137,7 +136,7 @@ def test_agy_p2_runtime_context_omits_native_root_env_and_captures_launch(
         registry.close()
 
 
-def test_agy_profile_capability_and_worker_proxy_vendor() -> None:
+def test_agy_profile_capability() -> None:
     assert "agy" in RUNTIME_HARNESSES
     parsed = RuntimeCapability.from_json(
         {
@@ -149,8 +148,6 @@ def test_agy_profile_capability_and_worker_proxy_vendor() -> None:
         "capability",
     )
     assert parsed.harness == "agy"
-    assert model_vendor_family("agy", None) == "google"
-    assert model_vendor_family("agy", "google") == "google"
 
 
 def test_agy_projection_loads_config_and_shared_skills(tmp_path: Path) -> None:

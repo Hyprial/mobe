@@ -3,14 +3,6 @@
 Decision record (A8, 2026-12-03)
 - Examples use neutral names instead of harness authentication variables.
 
-Decision record (UA1f, 2026-11-18)
-- ``agent.list`` gains a ``user-agent-opt-in`` case after the existing ones,
-  so the mock's first success (``one-agent``) and its empty case stay what
-  they were; the opt-in row lives in the alice world because it stands for
-  a user who created no agents.  ``_USER_AGENT_ROW`` is the shape of a real
-  ``includeUserAgent: true`` row: no harness, no cwd, the ``user`` template
-  fact, and the two user-agent markers.
-
 Decision record (S2 second-submission merge, 2026-11-02)
 - Merged infra-ops/gui-agents-relations-methods @ 5cae74f971: the relations
   example sets (agent.home-census, routine.list, routine.status,
@@ -66,14 +58,12 @@ from mobe.kernel import (
 
 from .relations import RELATIONS_EXAMPLES
 from ..destroy.examples import EXAMPLES as DESTROY_EXAMPLES
-from ..provider_auth import EXAMPLES as NATIVE_AUTH_EXAMPLES
 
 __all__ = ["REQUEST_EXAMPLES"]
 
 SYNTHETIC_CREDENTIAL = "example-not-a-credential"
 SYNTHETIC_CREDENTIAL_B64 = "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs"
 SYNTHETIC_AUTH_PATH = "/tmp/mobe-example/.credentials.json"
-SYNTHETIC_REMOVED_PATH = SYNTHETIC_AUTH_PATH
 _AGENT = "worker"
 _AGENT_URI = "agent:acme:node-1:worker"
 _PROVIDER = "claude"
@@ -106,27 +96,6 @@ _AGENT_ROW = {
     "runtime": None,
     "sessionId": None,
     "heartbeatAgeSeconds": None,
-}
-
-_USER_AGENT_URI = "agent:alice:node:a.jdabi7xber55h2fgqxbmhajhw4"
-
-_USER_AGENT_ROW = {
-    **_AGENT_ROW,
-    "uri": _USER_AGENT_URI,
-    "actor": "mobe-user",
-    "owner": "alice",
-    "machine": "node",
-    "cwd": None,
-    "provider": None,
-    "capabilities": {"template": "user"},
-    "preferredHarness": None,
-    "lastHarness": None,
-    "agentId": "a.jdabi7xber55h2fgqxbmhajhw4",
-    "displayName": None,
-    "status": "offline",
-    "harness": None,
-    "userAgent": True,
-    "userActor": "user:alice",
 }
 
 _CREATE_AGENT_ROW = {
@@ -189,20 +158,6 @@ _AGENT_LIST = MethodExampleSet(
             params={"inactiveSince": None},
             result={"ok": True, "agents": [], "agentsWithoutRoutine": []},
             reason="an empty agent registry is a legal successful read",
-        ),
-        MethodExample(
-            name="user-agent-opt-in",
-            kind="success",
-            description=(
-                "alice created no agents; includeUserAgent adds her user agent, "
-                "which is never offered a routine"
-            ),
-            params={"includeUserAgent": True},
-            result={
-                "ok": True,
-                "agents": [_USER_AGENT_ROW],
-                "agentsWithoutRoutine": [],
-            },
         ),
         MethodExample(
             name="boolean-duration",
@@ -377,62 +332,6 @@ _PROVIDER_LOGIN = MethodExampleSet(
                     {"filename": ".credentials.json", "contentBase64": SYNTHETIC_CREDENTIAL_B64}
                 ],
             },
-            error=MethodExampleError(
-                ipc_errors.TARGET_NOT_AUTHORIZED, "the target agent is not authorized"
-            ),
-        ),
-    ),
-)
-
-_PROVIDER_LOGOUT = MethodExampleSet(
-    method="agent.provider.logout",
-    cases=(
-        MethodExample(
-            name="removed",
-            kind="success",
-            description="the agent's synthetic provider file is removed",
-            params={"actor": _AGENT, "provider": _PROVIDER},
-            result={
-                "ok": True,
-                "actor": _AGENT,
-                "provider": _PROVIDER,
-                "removed": [SYNTHETIC_REMOVED_PATH],
-                "absent": [],
-            },
-        ),
-        MethodExample(
-            name="already-absent",
-            kind="empty",
-            description="the agent has no provider file to remove",
-            params={"actor": _AGENT, "provider": _PROVIDER},
-            result={
-                "ok": True,
-                "actor": _AGENT,
-                "provider": _PROVIDER,
-                "removed": [],
-                "absent": [SYNTHETIC_REMOVED_PATH],
-            },
-            reason="removing an already-absent credential is a legal empty removal",
-        ),
-        MethodExample(
-            name="actor-wrong-type",
-            kind="invalid-params",
-            description="the actor selector must be a string",
-            params={"actor": 5},
-            error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "actor must be a non-empty string"),
-        ),
-        MethodExample(
-            name="provider-missing",
-            kind="semantic-param-error",
-            description="the handler requires a provider after the actor",
-            params={"actor": _AGENT},
-            error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "provider must be a non-empty string"),
-        ),
-        MethodExample(
-            name="target-not-authorized",
-            kind="domain-error",
-            description="the caller may not revoke that agent's credential",
-            params={"actor": _AGENT, "provider": _PROVIDER},
             error=MethodExampleError(
                 ipc_errors.TARGET_NOT_AUTHORIZED, "the target agent is not authorized"
             ),
@@ -729,6 +628,6 @@ RESOLVE_EXAMPLES = MethodExampleSet(
 REQUEST_EXAMPLES: tuple[MethodExampleSet, ...] = (
     _AGENT_LIST, RESOLVE_EXAMPLES, _AGENT_SECRET_LIST, _AGENT_CREATE, _AGENT_STOP, _AGENT_START,
     *RELATIONS_EXAMPLES,
-    _PROVIDER_DEFAULT, _PROVIDER_LOGIN, _PROVIDER_LOGOUT, _AGENT_RENAME,
-    NATIVE_AUTH_EXAMPLES, *DESTROY_EXAMPLES,
+    _PROVIDER_DEFAULT, _PROVIDER_LOGIN, _AGENT_RENAME,
+    *DESTROY_EXAMPLES,
 )

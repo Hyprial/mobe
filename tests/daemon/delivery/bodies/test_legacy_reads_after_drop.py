@@ -1,6 +1,6 @@
 """Legacy reads answer byte-identically after a granted body is released.
 
-``message.read_body``, ``message.history``, ``message.pending.list`` and
+``message.read_body``, ``conversations.history``, ``message.pending.list`` and
 ``message.send.lookup`` are recorded before any drop, then the body is granted
 and released and every read is repeated: with the resolver bound the answers
 are equal, and ``message.send.lookup`` is equal even without a resolver
@@ -46,11 +46,17 @@ class _Resolver:
         return self.bodies.get(ref.ref)
 
 
+def _history(app) -> dict:
+    heads = app.handle("conversations.list", dict(SESSION))["conversations"]
+    cells = [head["conversationId"] for head in heads
+             if head["legacyConversationId"] == "conversation-1"]
+    assert len(cells) == 1, cells
+    return app.handle("conversations.history", {**SESSION, "conversationId": cells[0]})
+
+
 def _reads(app, message_id: str) -> dict:
     read = app.handle("message.read_body", {**SESSION, "messageId": message_id})
-    history = app.handle(
-        "message.history", {**SESSION, "conversationId": "conversation-1"}
-    )
+    history = _history(app)
     pending = app.handle("message.pending.list", dict(SESSION))
     return {"read": read, "history": history, "pending": pending}
 
@@ -103,9 +109,7 @@ def test_without_a_resolver_the_released_body_is_unavailable_not_wrong(app) -> N
         raise AssertionError("a residue body must not be served")
     pending = app.handle("message.pending.list", dict(SESSION))
     assert pending == before["pending"]
-    history = app.handle(
-        "message.history", {**SESSION, "conversationId": "conversation-1"}
-    )
+    history = _history(app)
     assert [entry["messageId"] for entry in history["entries"]] == [
         entry["messageId"] for entry in before["history"]["entries"]
     ]

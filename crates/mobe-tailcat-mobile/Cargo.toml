@@ -1,0 +1,20 @@
+[package]
+name = "mobe-tailcat-mobile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+native-abi = []
+abi-smoke = ["native-abi"]
+
+[[bin]]
+name = "mobe-tailcat-mobile-abi-smoke"
+path = "src/bin/abi_smoke.rs"
+required-features = ["abi-smoke"]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

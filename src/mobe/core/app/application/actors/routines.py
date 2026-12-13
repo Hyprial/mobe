@@ -15,6 +15,7 @@ from mobe.core.app.application.ports import (
     RoutineSchemaPortError,
 )
 from mobe.core.domain.messaging.dispatch.admission import dispatch_gate
+from mobe.core.app.configuration.identity import bound_user_uid
 from mobe.core.app.identity.impl.alias_resolver import AliasSurface
 from mobe.kernel import (
     canonical_agent_uri,
@@ -33,6 +34,13 @@ from mobe.core.edge.api.ipc.params import (
 
 class _RoutinesMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
+
+    def _routine_owner_notification_target(self) -> str:
+        """Return the current owner's verified destination for Routine and PAC reports."""
+        uid = bound_user_uid(self.mobe_home, self.owner, self.user_id, self.user_issuer)
+        if uid is None:
+            raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "routine owner has no trusted uid binding")
+        return canonical_user_uri(uid)
 
     def _migrate_stored_routine_address(self, name: str) -> str | None:
         """Resolve one bare actor name against THIS machine's agents registry.
@@ -360,6 +368,29 @@ class _RoutinesMixin:
                     **coordinator,
                 )
 
+    def _ensure_added_routine_coordinator(self, routine: dict[str, object]) -> dict[str, object] | None:
+        """Routine coordinator effect callback: ensure the produced actor for an added routine."""
+        return self._ensure_routine_coordinator(routine, recovering=False)
+
+    def _refuse_routine_launch_while_restoring(self) -> None:
+        """Refuse a coordinator launch inside the startup window.
+
+        Restore selects the running rows it owns after the runtime starts, so a
+        coordinator row launched before restore finishes would have a second
+        owner. The routine IPC path used to get this refusal from ``handle``;
+        the direct lifecycle funnel answers it here. Startup reconcile is
+        deferred until the gate opens, so it never meets this refusal.
+        """
+
+        done = getattr(self, "_restore_done", None)
+        barrier = getattr(self, "_cell_reconcile_barrier", None)
+        if (done is not None and not done.is_set()) or (
+            barrier is not None and not barrier.is_open
+        ):
+            raise ipc_errors.DaemonRestoringError(
+                "daemon is restoring; routine coordinators launch after restore completes"
+            )
+
     def _ensure_routine_coordinator(self, routine: dict[str, object], *, recovering: bool) -> dict[str, object] | None:
         state = self.desired_state.load()
         return self._ensure_routine_coordinator_from_specs(
@@ -403,7 +434,8 @@ class _RoutinesMixin:
             except (RuntimeError, ValueError) as error:
                 raise DaemonRequestError("ROUTINE_COORDINATOR_UNAVAILABLE", str(error)) from error
             launch = {"harness": choice.harness, "model": choice.model, "provider": choice.provider}
-        launched = self.handle("lifecycle.start", {
+        self._refuse_routine_launch_while_restoring()
+        launched = self._ipc_lifecycle_start("lifecycle.start", {
             "provider": launch["harness"], "name": actor_name, "headless": True,
             "nickname": marker, "model": launch.get("model"),
             **({"modelProvider": launch["provider"]} if launch.get("provider") is not None else {}),

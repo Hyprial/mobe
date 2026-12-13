@@ -177,8 +177,10 @@ def test_unchanged_digest_is_noop_and_changed_digest_drains_stops_starts_and_ver
     assert coordinator.can_admit_work(rev1.cell_id, "w1") is False
     assert effects.intents == []
     assert snap3.members[0].phase is ReconcileMemberPhase.STOPPING
+    assert snap3.members[0].waiting_for_restart_turn
 
     assert coordinator.finish_work(rev1.cell_id, "w1", "work-1") is True
+    assert not coordinator.snapshot(rev1.cell_id).members[0].waiting_for_restart_turn
     assert len(effects.intents) == 1
     stop_intent = effects.intents[0]
     assert stop_intent.action is MemberEffectAction.STOP

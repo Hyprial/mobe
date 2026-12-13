@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 import json
 import threading
@@ -228,6 +229,7 @@ class InboxDeliveryIoAdapter:
         text: str,
         summary: str,
         expires_at_ms: int | None = None,
+        bind_user_inbox: Callable[[str, str], AbstractContextManager | None] | None = None,
     ) -> DeliveredMessage:
         # Validate before the recipient split: both the durable inbox row and
         # the owner DM path must see a legal summary, and neither may write
@@ -236,34 +238,36 @@ class InboxDeliveryIoAdapter:
         summary = check_summary(summary, required=True)
         message_id = self.message_id(effect_id)
         recipient = str(self._resolve_target(target))
-        if recipient.startswith("user:"):
+        route = bind_user_inbox(recipient, sender) if bind_user_inbox is not None else None
+        if recipient.startswith("user:") and route is None:
             return self._deliver_to_user(
                 message_id=message_id,
                 recipient=recipient,
                 text=text,
                 sender=sender,
             )
-        message = InboxMessage(
-            message_id=message_id,
-            conversation_id=conversation_id,
-            sender=sender,
-            recipient=recipient,
-            payload=json.dumps(
-                {"message": text},
-                ensure_ascii=False,
-                separators=(",", ":"),
-            ).encode(),
-            intent="request",
-            lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
-            created_at_ms=int(self._clock_ms()),
-            idempotency_key=f"workflow:{effect_id}",
-            expires_at_ms=expires_at_ms,
-            summary=summary,
-        )
-        event = self._submit_and_wait(
-            effect_id,
-            SubmitMessageCommand(correlation_id=effect_id, message=message),
-        )
+        with route if route is not None else nullcontext():
+            message = InboxMessage(
+                message_id=message_id,
+                conversation_id=conversation_id,
+                sender=sender,
+                recipient=recipient,
+                payload=json.dumps(
+                    {"message": text},
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ).encode(),
+                intent="request",
+                lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+                created_at_ms=int(self._clock_ms()),
+                idempotency_key=f"workflow:{effect_id}",
+                expires_at_ms=expires_at_ms,
+                summary=summary,
+            )
+            event = self._submit_and_wait(
+                effect_id,
+                SubmitMessageCommand(correlation_id=effect_id, message=message),
+            )
         if not isinstance(event, SubmissionCompleted):
             raise InboxIoDeferred(f"delivery {effect_id} has no terminal event")
         if not event.result.accepted:

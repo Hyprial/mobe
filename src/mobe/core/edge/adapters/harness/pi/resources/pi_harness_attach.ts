@@ -1,14 +1,35 @@
 /**
  * mobe interactive attach carrier for pi TUI sessions.
  *
+ * Decision record (S9, docs/design/hc-terminal-backend-plan-2026-11-27.md):
+ * - Member mode is the only mode. The launch binding comes from
+ *   MOBE_PI_MEMBER_CONFIG (see readMemberConfig in pi_daemon_ipc.ts); a missing
+ *   or invalid configuration, or a missing worker identity, refuses at
+ *   extension load by throwing from the factory. There is no unmanaged
+ *   fallback and no legacy session protocol: the carrier never calls
+ *   session.register, session.register_guarded, session.refresh,
+ *   session.heartbeat, session.unregister or session.turn.*.
+ * - The private member relay carries the handshake
+ *   (agent.member.carrier.hello) and the turn reports
+ *   (agent.member.turn.started/ended/refresh). Inbox reads, settlement and
+ *   every harness_* tool call go through worker.channel.request on the
+ *   owning daemon, signed with the handshake's daemon epoch.
+ * - A live extension retains its outstanding batch during daemon recovery and
+ *   never replays an earlier cursor.
+ * - KP-300: a re-wake that frees kept messages also drops the successor
+ *   cursor. A successor capture never repeats a predecessor member, so only a
+ *   capture without a cursor can hand a kept message back; it is injected once
+ *   more and its settle hint decides again.
+ * - The inbox watch runs without long-poll waits: message.pending.wait is not
+ *   on the worker channel, so the poll lane paces by the interval.
+ *
  * The headless RPC connector owns pi's stdin/stdout, so the daemon can drive
  * turns directly; an interactive TUI owns its own terminal, and the ONLY way
  * a Harness message reaches the model is an in-process extension injecting a
  * real user message. This extension is that carrier. It:
  *
- *   1. registers the session with the daemon on `session_start`
- *      (source "pi-extension", runtime "pi_interactive") — the interactive
- *      session protocol shared with the Claude Channel carrier;
+ *   1. greets the member relay on `session_start` and on every
+ *      register/refresh/heartbeat step of the inbox watch;
  *   2. polls the daemon-owned durable inbox (observation reads: no `fetched`
  *      flag) on a ~1s cadence with failure backoff;
  *   3. on new pending messages, captures ONE daemon batch
@@ -18,29 +39,25 @@
  *      is ALWAYS passed: it is ignored when idle (message sends immediately)
  *      and queues safely while the user is mid-turn, so there is no
  *      idle/streaming check to race;
- *   4. reports the turn: `session.turn.started` before the fetched read,
- *      `session.turn.ended` when the run settles, both under one reportId,
- *      held and retried until the daemon confirms (an extension restart is a
- *      new session and drops unconfirmed reports). Registration and every
- *      daemon-generation refresh also publish `session.turn.refresh` -- the
- *      current open run with producer-local elapsed time and the negotiated
- *      coverage capabilities -- so a daemon that lost its receipt ledger
- *      recovers the run without any inbox traffic or extra model turn; a
- *      daemon without that method keeps its previous coverage;
+ *   4. reports the turn: `agent.member.turn.started` before the consuming
+ *      read, `agent.member.turn.ended` when the run settles, both under one
+ *      reportId, held and retried until the relay confirms (an extension
+ *      restart is a new producer and drops unconfirmed reports). The
+ *      handshake and every daemon-generation change also publish
+ *      `agent.member.turn.refresh` -- the current open run with
+ *      producer-local elapsed time and the negotiated coverage capabilities
+ *      -- so a daemon that lost its receipt ledger recovers the run without
+ *      any inbox traffic or extra model turn; a refused refresh stays owed;
  *   5. after the turn ends, asks `message.settle_hint` for every injected id
  *      and obeys it: "ack" -> `message.ack`, "keep" -> send nothing. The
  *      carrier never replies on anyone's behalf; the daemon-rendered batch
  *      already carries each inline body or the one spill-file path;
- *   6. unregisters on `session_shutdown`.
+ *   6. on `session_shutdown` stops both lanes and flushes its turn reports.
  *
- * Fence semantics inherited from the Claude Channel carrier:
- *   - SESSION_SUPERSEDED is terminal: go quiet, never re-register;
- *   - STALE_SESSION is transient: re-register (the daemon restart self-heal);
+ * Fence semantics:
+ *   - SESSION_SUPERSEDED is terminal: go quiet, never greet again;
+ *   - STALE_SESSION is transient: greet again (the daemon restart self-heal);
  *   - connection failures back off (1s base, 5s cap) and never crash the TUI.
- *
- * Identity arrives through the same injected environment as the headless
- * mobe (see pi_daemon_ipc.ts); without it the carrier stays
- * inert and only the harness_* toolset remains (fail-closed, as before).
  *
  * Test hook: MOBE_PI_ATTACH_POLL_MS overrides the poll cadence.
  */
@@ -52,21 +69,18 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import bridgeFactory from "./pi_mobe.ts";
 import {
   callDaemon,
+  readMemberConfig,
   DaemonIpcError,
   identityFromEnv,
-  processBirthIdentity,
 } from "./pi_daemon_ipc.ts";
 import {
-  Heartbeat,
   InboxWatch,
   ListInbox,
   Ok,
   Quiet,
-  Refresh,
   Register,
   Rejected,
   Sleep,
-  Wait,
 } from "./pi_inbox_watch.ts";
 import type {
   InboxChange,
@@ -74,13 +88,12 @@ import type {
   Request,
 } from "./pi_inbox_watch.ts";
 
-const CARRIER_SOURCE = "pi-extension";
-const CARRIER_RUNTIME = "pi_interactive";
-const CARRIER_COMMAND = ["pi"];
+const turnCapabilities = {
+  wholeSessionTurns: true, preparation: true, permissionWait: false, producerActivity: false,
+};
 
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const HEARTBEAT_INTERVAL_MS = 1000;
-const WAIT_HOLD_MS = 5000;
 const MAX_INJECT_RETRIES = 2;
 
 /** Daemon error codes produced by the fenced interactive-session calls. */
@@ -88,16 +101,6 @@ const CODE_SUPERSEDED = "SESSION_SUPERSEDED";
 const CODE_STALE = "STALE_SESSION";
 const CODE_ACK_UNAVAILABLE = "MESSAGE_ACK_UNAVAILABLE";
 const REPORT_RETRY_CAP_MS = 5000; // ceiling of the turn-report retry backoff
-
-/** Deterministic refusals of the current-run refresh: retrying cannot help in
- * this daemon generation, so the obligation is dropped instead of looping. */
-const UNSUPPORTED_TURN_REFRESH_CODES = new Set([
-  "METHOD_NOT_FOUND",
-  "INVALID_REQUEST",
-  "INVALID_ARGUMENT",
-  "INVALID_CHANNEL_LEASE",
-  "CHANNEL_LIVENESS_UNAVAILABLE",
-]);
 
 interface TurnReport {
   phase: "started" | "ended";
@@ -178,14 +181,9 @@ function parseBatch(result: Record<string, unknown>): CapturedBatch | null {
 }
 
 export default function (pi: ExtensionAPI) {
-  // The harness_* toolset is identical to the headless worker's; the attach
-  // carrier adds the interactive session lifecycle around it.
+  const member = readMemberConfig();
   const identity = identityFromEnv();
-  if (identity === null) {
-    // Unmanaged interactive session: no carrier, tools stay fail-closed.
-    bridgeFactory(pi);
-    return;
-  }
+  if (identity === null) throw new Error("Pi member identity is missing");
 
   const pollBaseMs = (() => {
     const override = Number(process.env.MOBE_PI_ATTACH_POLL_MS);
@@ -197,7 +195,7 @@ export default function (pi: ExtensionAPI) {
   const watch = new InboxWatch({
     pollIntervalMs: pollBaseMs,
     heartbeatIntervalMs: HEARTBEAT_INTERVAL_MS,
-    holdMs: WAIT_HOLD_MS,
+    useWait: false,
   });
   // A tool call's verdict on the session counts like a lane's (a new epoch
   // owes a refresh; SUPERSEDED silences both lanes).
@@ -207,7 +205,7 @@ export default function (pi: ExtensionAPI) {
       watch.observeRejection(errorCode(new Error(message)));
       if (watch.quiet) stopLaneTimers();
     },
-  });
+  }, businessRequest);
   let stopped = false;
   let injecting = false;
   let pollInFlight = false;
@@ -227,7 +225,6 @@ export default function (pi: ExtensionAPI) {
   const producerEpoch = randomUUID();
   let producerSeq = -1;
   let turnRefreshOwed = false;
-  let turnRefreshUnsupported = false;
   let turnRefreshEpoch: string | null = null;
   let turnRefreshInFlight = false;
   const reportQueue: TurnReport[] = [];
@@ -238,6 +235,37 @@ export default function (pi: ExtensionAPI) {
   let agentRunning = false;
   let lastUi: { notify(msg: string, type?: "info" | "warning" | "error"): void } | null = null;
   const queuedForInjection = new Set<string>();
+
+  let helloFlight: Promise<Record<string, unknown>> | null = null;
+
+  function businessRequest(method: string, params: Record<string, unknown>, mutation: boolean) {
+    if (!turnRefreshEpoch) throw new Error("STALE_SESSION: member handshake required");
+    const id = mutation ? randomUUID() : null;
+    return callDaemon("worker.channel.request", signed({
+      daemonEpoch: turnRefreshEpoch, request: {version: 1, id, method, params},
+    }), mutation, undefined, id);
+  }
+
+  function turnRequest(suffix: string, params: Record<string, unknown>, mutation: boolean) {
+    return callDaemon(`agent.member.turn.${suffix}`, signed({
+      ...params, member: member.member, reportToken: member.reportToken, producerEpoch, daemonEpoch: turnRefreshEpoch,
+    }), mutation, member.relay);
+  }
+
+  async function helloMember() {
+    const result = await callDaemon("agent.member.carrier.hello", signed({
+      member: member.member, reportToken: member.reportToken, producerEpoch,
+      channelBuildVersion: member.channelBuildVersion, channelProtocolVersion: member.channelProtocolVersion,
+      capabilities: turnCapabilities,
+    }), false, member.relay);
+    if (result.ready !== true || typeof result.daemonEpoch !== "string" || !result.daemonEpoch) {
+      throw new Error("Incompatible Pi member carrier");
+    }
+    confirmTurnRefreshEpoch(result);
+    if (result.refreshRequired === true) turnRefreshOwed = true;
+    if (turnRefreshOwed && !(await refreshTurns())) throw new Error("STALE_SESSION: refresh required");
+    return result;
+  }
 
   function signed(params: Record<string, unknown> = {}) {
     return { actor: identity.actor, sessionRef: identity.sessionRef, ...params };
@@ -285,16 +313,15 @@ export default function (pi: ExtensionAPI) {
     const head = reportQueue[0];
     try {
       const started = head.phase === "started";
-      await callDaemon(
-        started
-          ? "session.turn.started"
-          : "session.turn.ended",
-        signed(started ? { reportId: head.reportId } : { reportIds: [head.reportId], status: head.status }),
+      await turnRequest(
+        started ? "started" : "ended",
+        started ? { reportId: head.reportId } : { reportIds: [head.reportId], status: head.status },
         true,
       );
     } catch (error) {
       const code = errorCode(error);
-      if (code === CODE_SUPERSEDED || code === CODE_STALE) {
+      if (code === CODE_STALE) watch.observeRejection(code);
+      if (code === CODE_SUPERSEDED) {
         // Never acceptable for this session: drop, do not retry.
         reportQueue.length = 0;
         openTurn = null;
@@ -373,25 +400,17 @@ export default function (pi: ExtensionAPI) {
       daemonEpoch: turnRefreshEpoch,
       seq: producerSeq,
       openRuns: runs,
-      capabilities: {
-        wholeSessionTurns: true,
-        preparation: true,
-        permissionWait: false,
-        producerActivity: false,
-      },
+      capabilities: turnCapabilities,
     });
   }
 
   /**
-   * Best effort by contract: a refusal or a transient loss must never fail
-   * registration, polling or delivery. A transient failure leaves a bounded
-   * retry obligation that each successful ordinary contact services exactly
-   * once (the poll/heartbeat cadence paces it); a deterministic refusal is
-   * cached for this daemon generation instead of being retried in a loop, and
-   * registration or confirmed session refresh to a new epoch clears it.
+   * Any refusal or loss leaves the refresh owed; the next relay handshake or
+   * successful ordinary contact publishes it again. A handshake whose owed
+   * refresh is not applied fails as STALE_SESSION and is retried.
    */
   async function refreshTurns(): Promise<boolean> {
-    if (turnRefreshUnsupported || turnRefreshInFlight) return false;
+    if (turnRefreshInFlight) return false;
     turnRefreshInFlight = true;
     try {
       return await publishTurnRefresh();
@@ -404,22 +423,18 @@ export default function (pi: ExtensionAPI) {
     const epoch = turnRefreshEpoch;
     let answer: Record<string, unknown>;
     try {
-      answer = await callDaemon("session.turn.refresh", runStateParams(), false);
+      answer = await turnRequest("refresh", runStateParams(), false);
     } catch (error) {
       if (epoch !== turnRefreshEpoch) {
         turnRefreshOwed = true;
         return false;
       }
-      const code = errorCode(error);
-      if (UNSUPPORTED_TURN_REFRESH_CODES.has(code) || code === CODE_SUPERSEDED) {
-        if (code !== CODE_SUPERSEDED) turnRefreshUnsupported = true;
-        turnRefreshOwed = false;
-        return false;
-      }
       turnRefreshOwed = true;
+      watch.observeRejection(errorCode(error));
       return false;
     }
-    turnRefreshOwed = epoch !== turnRefreshEpoch || answer.rejectionReason === "stale_daemon_epoch";
+    turnRefreshOwed = epoch !== turnRefreshEpoch || answer.rejectionReason === "stale_daemon_epoch" ||
+      answer.applied !== true;
     return !turnRefreshOwed;
   }
 
@@ -427,71 +442,22 @@ export default function (pi: ExtensionAPI) {
     const epoch = result.daemonEpoch;
     if (typeof epoch === "string" && epoch && epoch !== turnRefreshEpoch) {
       turnRefreshEpoch = epoch;
-      turnRefreshUnsupported = false;
       turnRefreshOwed = true;
     }
   }
 
   async function serviceTurnRefresh(result: Record<string, unknown>): Promise<void> {
     if (result.observationGap === true) turnRefreshOwed = true;
-    if (!turnRefreshOwed || turnRefreshUnsupported) return;
+    if (!turnRefreshOwed) return;
     await refreshTurns();
   }
 
-  function registerParams(): Record<string, unknown> {
-    const processIdentity = processBirthIdentity(process.pid);
-    return signed({
-          cwd: process.cwd(),
-          command: CARRIER_COMMAND,
-          source: CARRIER_SOURCE,
-          runtime: CARRIER_RUNTIME,
-          ...(processIdentity
-            ? { processPid: process.pid, processIdentity }
-            : {}),
-    });
-  }
-
   async function perform(action: Request): Promise<Record<string, unknown>> {
-    if (action instanceof Register) {
-      // A resumed session registers guarded: the daemon must confirm it
-      // checked for a live incumbent, or registration fails and retries.
-      const guarded = process.env.MOBE_RESUME_GUARDED === "1";
-      const result = await callDaemon(
-        guarded ? "session.register_guarded" : "session.register",
-        registerParams(),
-        true,
-      );
-      if (guarded && result.liveIncumbentGuardApplied !== true) {
-        throw new Error(
-          "CODEX_RESUME_GUARD_UNCONFIRMED: daemon did not confirm guarded registration",
-        );
-      }
-      turnRefreshUnsupported = false;
-      confirmTurnRefreshEpoch(result);
-      await refreshTurns();
-      return result;
+    if (!(action instanceof ListInbox)) {
+      helloFlight ??= helloMember().finally(() => { helloFlight = null; });
+      return helloFlight;
     }
-    if (action instanceof Refresh) {
-      const result = await callDaemon("session.refresh", signed(), false);
-      confirmTurnRefreshEpoch(result);
-      await refreshTurns();
-      return result;
-    }
-    if (action instanceof Heartbeat) {
-      const result = await callDaemon("session.heartbeat", signed(), false);
-      await serviceTurnRefresh(result);
-      return result;
-    }
-    if (action instanceof ListInbox) {
-      const result = await callDaemon("message.pending.list", signed(), false);
-      await serviceTurnRefresh(result);
-      return result;
-    }
-    const params: Record<string, unknown> = {
-      knownMessageIds: [...action.knownMessageIds],
-    };
-    if (action.holdMs !== null) params.holdMs = action.holdMs;
-    const result = await callDaemon("message.pending.wait", signed(params), false);
+    const result = await businessRequest("message.pending.list", signed(), false);
     await serviceTurnRefresh(result);
     return result;
   }
@@ -500,7 +466,7 @@ export default function (pi: ExtensionAPI) {
   async function captureBatch(
     params: Record<string, unknown>,
   ): Promise<CapturedBatch | null> {
-    const result = await callDaemon(
+    const result = await businessRequest(
       "message.pending.batch",
       signed(params),
       false,
@@ -586,27 +552,6 @@ export default function (pi: ExtensionAPI) {
     inject(captured.text);
   }
 
-  /**
-   * A generation change re-announces the batch already in flight by replaying
-   * its exact cursor.  It never recaptures a changed count and never injects
-   * messages that were merely queued.
-   */
-  async function replayCursor(cursor: string): Promise<void> {
-    let captured: CapturedBatch | null;
-    try {
-      captured = await captureBatch({ cursor });
-    } catch (error) {
-      watch.observeRejection(errorCode(error));
-      if (watch.quiet) stopLaneTimers();
-      return;
-    }
-    if (captured === null) return;
-    if (outstanding !== null && outstanding.cursor === cursor) {
-      outstanding.injectedText = captured.text;
-    }
-    inject(captured.text);
-  }
-
   async function applyChange(change: InboxChange | null): Promise<void> {
     if (change !== null) applyChangeRows(change);
     await injectQueued();
@@ -614,7 +559,10 @@ export default function (pi: ExtensionAPI) {
 
   function applyChangeRows(change: InboxChange) {
     // A new daemon epoch allows exactly one more injection of what was kept.
-    if (change.rewakeReason !== null) kept.clear();
+    if (change.rewakeReason !== null) {
+      if (kept.size > 0) chainHead = null;
+      kept.clear();
+    }
     for (const messageId of change.completed) {
       completed.add(messageId);
       kept.delete(messageId);
@@ -625,13 +573,6 @@ export default function (pi: ExtensionAPI) {
       if (typeof messageId === "string" && !completed.has(messageId) && !kept.has(messageId)) {
         queuedForInjection.add(messageId);
       }
-    }
-    if (change.rewake.length > 0) {
-      // Only the batch this session already holds is re-announced, by
-      // replaying its cursor; messages merely queued are injected once when
-      // that batch completes.
-      const cursor = outstanding?.cursor ?? chainHead;
-      if (cursor !== null) void replayCursor(cursor);
     }
   }
 
@@ -652,10 +593,10 @@ export default function (pi: ExtensionAPI) {
     if (outstanding === null) return;
     for (const id of outstanding.members) {
       if (completed.has(id) || kept.has(id)) continue;
-      const answer = await callDaemon("message.settle_hint", signed({ messageId: id }), false);
+      const answer = await businessRequest("message.settle_hint", signed({ messageId: id }), false);
       if (answer.hint === "ack") {
         try {
-          const result = await callDaemon("message.ack", signed({ messageId: id }), true);
+          const result = await businessRequest("message.ack", signed({ messageId: id }), true);
           if (result.ok !== true && result.acknowledged !== true && result.code !== CODE_ACK_UNAVAILABLE) {
             throw new DaemonIpcError(
               String(result.code ?? "MESSAGE_SETTLEMENT_PENDING"),
@@ -689,14 +630,6 @@ export default function (pi: ExtensionAPI) {
     },
   ): Promise<void> {
     if (stopped || watch.quiet || pollInFlight) return;
-    // Busy (a batch in flight, or messages queued): a message arriving now
-    // is already "known" to the doorbell, so a hold would sit out its full
-    // length (review 849). The core then paces by the interval instead --
-    // no hold, and no fake "unheld" answer inflating wait.unheld.
-    watch.useWait =
-      outstanding === null &&
-      queuedForInjection.size === 0 &&
-      reportQueue.length === 0;
     const action = watch.pollNext(Date.now());
     if (action instanceof Quiet) return;
     if (action instanceof Sleep) {
@@ -860,11 +793,6 @@ export default function (pi: ExtensionAPI) {
       await flushReports(true);
     } catch {
       // Best effort: the daemon drops the session's reports with the session.
-    }
-    try {
-      await callDaemon("session.unregister", signed(), true);
-    } catch {
-      // Best effort: the daemon TTL reclaims a dead session's actor.
     }
   });
 }

@@ -5,13 +5,23 @@ edition = "2021"
 rust-version = "1.93"
 publish = false
 
+[lib]
+name = "mobe_native_shell"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [workspace]
 
 [build-dependencies]
 tauri-build = { version = "=2.7.4", features = [] }
 
 [dependencies]
+tauri = { version = "=2.12.3", features = [] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 mobe-shell-launcher = { path = "../launcher" }
 open = "5.3.2"
-tauri = { version = "=2.12.3", features = [] }
 tauri-plugin-single-instance = { version = "=2.5.2" }
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+mobe-mobile-bridge = { path = "../mobile-bridge", features = ["native-tailcat"] }
+serde_json = "1"

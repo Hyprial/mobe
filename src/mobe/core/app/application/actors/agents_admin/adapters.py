@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import sqlite3
+from pathlib import Path
 from typing import Any, TYPE_CHECKING
 from mobe.core.edge.adapters.platform.lark.contracts import lifecycle as lark_lifecycle
 from mobe.identity import (
@@ -73,9 +74,6 @@ class _AdapterAdminMixin:
     def _ipc_adapter_authorization_operation(self, params, *, action, trusted_message_origin=None):
         from mobe.core.edge.adapters.platform.lark.credentials.authorization.receipts import AuthorizationReceiptError
 
-        operator, _ = self._identity_binding_operator(params, trusted_message_origin=trusted_message_origin)
-        if not operator:
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "local operator required")
         if action == "begin":
             self._require_adapter(params.get("name"))
         try:
@@ -112,9 +110,6 @@ class _AdapterAdminMixin:
         }
 
     def _ipc_adapter_register(self, params, *, trusted_message_origin=None) -> Any:
-        operator, _ = self._identity_binding_operator(params, trusted_message_origin=trusted_message_origin)
-        if not operator:
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "local operator required")
         name = _required_string(params.get("name"), "name")
         return self._register_adapter_configuration(name, params["appId"], params["appSecret"])
 
@@ -152,19 +147,23 @@ class _AdapterAdminMixin:
     def _ipc_adapter_onboard(self, params, *, action, trusted_message_origin=None):
         from mobe.core.edge.adapters.platform.lark.credentials.onboard import LarkOnboardingService
         from mobe.core.edge.adapters.platform.lark.credentials.onboard.journal import OnboardingReceiptError
-        from mobe.core.app.bootstrap.adapter_registration import AdapterExistsError
+        from mobe.core.app.bootstrap.adapter_registration import (
+            AdapterExistsError,
+            ensure_lark_gateway_addable,
+        )
         from mobe.kernel import PersistentConfigError
 
-        operator, _ = self._identity_binding_operator(params, trusted_message_origin=trusted_message_origin)
-        if not operator:
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "local operator required")
         try:
             with self._registry_management_lock:
                 if self._lark_authorization_closed:
                     raise RuntimeError("adapter operations closed")
                 if self._lark_onboarding is None:
+                    home, state_dir = Path(self.mobe_home), Path(self.state_dir)
                     self._lark_onboarding = LarkOnboardingService(
-                        self.mobe_home, self.state_dir, register=self._register_adapter_configuration,
+                        home, state_dir, register=self._register_adapter_configuration,
+                        check_addable=lambda name: ensure_lark_gateway_addable(
+                            mobe_home=home, state_dir=state_dir, name=name,
+                        ),
                     )
                 service = self._lark_onboarding
             if action == "begin":
@@ -189,11 +188,6 @@ class _AdapterAdminMixin:
                 **({"expiresAt": int(result["expiresAt"] * 1000)} if "expiresAt" in result else {})}
 
     def _admit_configured_adapter(self, params, *, trusted_message_origin=None) -> str:
-        operator, _ = self._identity_binding_operator(
-            params, trusted_message_origin=trusted_message_origin
-        )
-        if not operator:
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "local operator required")
         return self._require_adapter(params.get("name"))
 
     def _ipc_adapter_routes(self, params, *, action, trusted_message_origin=None):
@@ -258,9 +252,6 @@ class _AdapterAdminMixin:
 
         from mobe.core.edge.adapters.transport.network.route_push import PushFailure, push_to_route_name
 
-        operator, _ = self._identity_binding_operator(params, trusted_message_origin=trusted_message_origin)
-        if not operator:
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "local operator required")
         route = _required_string(params.get("route"), "route")
         text = _required_string(params.get("message"), "message")
         sender = self._route_send_sender(_required_string(params.get("sender"), "sender"))

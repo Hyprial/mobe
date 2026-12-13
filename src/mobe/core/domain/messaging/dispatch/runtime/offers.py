@@ -6,6 +6,12 @@ per-worker active slot; the envelope's identity properties carry the
 delivery id, recipient and ordered settlement ids the outcome reports, so a
 bare delivery is not a valid payload of this coordinator's production
 seam (the bridge only offers what the composition builder stamped).
+Decision record (KP-214, 2026-12-09): _EffectLanes.acknowledge runs inside
+the dispatch-offers actor turn and therefore signals lane.stop() without
+joining when a worker lane drains, moving the retired lane into _retired so
+_EffectLanes.close() joins every remaining retired lane off-turn during
+shutdown; retired lanes are pruned from _retired once their threads have
+exited (lane.stopped()), keeping _retired bounded.
 """
 
 from __future__ import annotations
@@ -113,6 +119,7 @@ class _EffectLanes:
         self._workers = max(1, workers)
         self._guard = threading.Lock()
         self._lanes: dict[str, Any] = {}
+        self._retired: list[Any] = []
         self._closed = False
 
     def _lane(self, worker: str):
@@ -141,10 +148,14 @@ class _EffectLanes:
             return False
         acknowledged = lane.acknowledge(operation_id, generation)
         if acknowledged and lane.snapshot().outstanding == 0:
-            lane.close(0.05)
+            lane.stop()
             with self._guard:
                 if self._lanes.get(worker) is lane:
                     self._lanes.pop(worker, None)
+                    self._retired = [
+                        retired for retired in self._retired if not retired.stopped()
+                    ]
+                    self._retired.append(lane)
         return acknowledged
 
     def snapshot(self) -> _EffectLanesSnapshot:
@@ -162,12 +173,19 @@ class _EffectLanes:
         deadline = time.monotonic() + max(0.0, timeout)
         with self._guard:
             self._closed = True
-            lanes = tuple(self._lanes.values())
+            lanes = (*self._lanes.values(), *self._retired)
         results = [
             lane.close(max(0.0, deadline - time.monotonic())) for lane in lanes
         ]
         results.extend(lane.close(0.0) for lane in lanes)
-        return all(results)
+        closed = all(results)
+        if closed:
+            retired_set = set(lanes)
+            with self._guard:
+                self._retired = [
+                    lane for lane in self._retired if lane not in retired_set
+                ]
+        return closed
 
 
 class DispatchOfferCoordinator:

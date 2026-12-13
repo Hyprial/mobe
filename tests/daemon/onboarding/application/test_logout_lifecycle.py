@@ -23,9 +23,6 @@ import pytest
 from mobe.core.app.application.onboarding.account_lifecycle import (
     ServingOnboardingGateway,
 )
-from mobe.core.app.application.onboarding.errors import (
-    OnboardingGatewayError,
-)
 from mobe.core.app.onboarding.operations import OperationService
 from mobe.core.app.onboarding.operations import journal
 from mobe.core.app.onboarding.operations.journal import (
@@ -44,7 +41,7 @@ from mobe.identity import (
     inspect_logout_artifacts,
     remove_logout_artifacts,
 )
-from mobe.kernel import ipc_errors
+from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 ISSUER = "https://issuer.example.test"
 OWNER = "alice@example.test"
@@ -52,7 +49,7 @@ LOGOUT_KEY = "logout-key-0000001"
 
 _SETTINGS_FIELDS = {
     "identityIssuer": ISSUER,
-    "identityMode": "casdoor",
+    "identityMode": "oidc",
     "owner": "alice",
     "userId": "subject-1",
     "username": "alice",
@@ -128,11 +125,12 @@ class Harness:
             _seed_home(self.home)
         self.root = tmp_path / "operations"
         self.service = OperationService.open(self.root)
-        self.identity = IdentitySnapshot(owner=owner, mode="casdoor", issuer=ISSUER)
+        self.identity = IdentitySnapshot(owner=owner, mode="oidc", issuer=ISSUER)
         self.artifacts = RecordingArtifacts(self.calls)
         self.gateway = ServingOnboardingGateway(
             operations=self.service,
             home=self.home,
+            state_dir=tmp_path,
             identity_reader=lambda _home: self.identity,
             device_reader=lambda _home: None,
             journal_reader=journal.read_journal,
@@ -180,7 +178,7 @@ def test_a_logout_removes_login_artifacts_and_completes(tmp_path: Path) -> None:
         "settings.username",
     ]
     assert result["nextAction"] == "login"
-    assert result["issuerRevocation"] == "not-attempted"
+    assert result["issuerRevocation"] == "skipped"
     assert json.loads((harness.home / "settings.json").read_text(encoding="utf-8")) == {
         "unrelated": {"keep": True}
     }
@@ -313,9 +311,6 @@ def test_a_full_removal_failure_records_a_failed_receipt_with_no_labels(
     tmp_path: Path,
 ) -> None:
     harness = Harness(tmp_path)
-    # The login-owned credential becomes a directory, and the home carries no
-    # Casdoor identity, so the removal has no settings rewrite to report and
-    # fails with nothing removed.
     settings = json.loads((harness.home / "settings.json").read_text(encoding="utf-8"))
     settings["identityMode"] = "local-usage"
     (harness.home / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
@@ -386,6 +381,7 @@ def test_a_dead_writer_reconciles_to_unknown_and_is_not_replayed(
     gateway = ServingOnboardingGateway(
         operations=restarted,
         home=harness.home,
+        state_dir=tmp_path,
         identity_reader=lambda _home: harness.identity,
         device_reader=lambda _home: None,
         journal_reader=journal.read_journal,

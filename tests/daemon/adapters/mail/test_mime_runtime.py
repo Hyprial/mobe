@@ -6,7 +6,7 @@ import threading
 from email.message import EmailMessage
 from types import SimpleNamespace
 
-from mobe.core.edge.adapters.platform.contracts import AdapterInstanceRef, CustodyReceipt
+from mobe.core.runtime.ports.platform import AdapterInstanceRef, CustodyReceipt
 from mobe.core.edge.adapters.platform.mail import (
     MailCheckpoint,
     MailConnectionConfig,

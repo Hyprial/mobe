@@ -38,6 +38,7 @@ from mobe.core.app.application import DaemonApplication
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY, MIGRATED_FAMILIES
 from mobe.core.edge.api.request_catalog.agent import lifecycle as lifecycle_catalog
 from mobe.core.edge.api.request_catalog.agent.examples import REQUEST_EXAMPLES
+from mobe.core.edge.api.request_catalog.daemon.declared import declared_only_names
 from mobe.identity import (
     RUNTIME_HEADLESS,
     AgentAlreadyRunning,
@@ -53,7 +54,7 @@ from mobe.kernel import (
     validate_method_example_sets,
 )
 from mobe.core.app.daemon_wiring import daemon_dependencies
-from mobe.core.edge.api.request_http.catalog import _unsupported_reason
+from mobe.gui.request.request_http.catalog import _unsupported_reason
 
 OWNER = "lifecycle-owner"
 NODE = "lifecycle-node"
@@ -110,7 +111,7 @@ def test_the_registered_lifecycle_names_and_the_family_stays_open() -> None:
     )
     assert "agent.start" in METHOD_REGISTRY
     assert "agent" not in MIGRATED_FAMILIES
-    assert "agent.get" not in METHOD_REGISTRY
+    assert "agent.get" in METHOD_REGISTRY
     for name in METHOD_REGISTRY.names:
         if name in lifecycle_catalog.AGENT_LIFECYCLE_METHODS:
             binding = METHOD_REGISTRY.get(name)
@@ -336,9 +337,7 @@ def test_the_contract_examples_validate_against_the_declarations() -> None:
         "routine.status",
         "workflow.list",
         "agent.provider.default",
-        "agent.provider.auth.list",
         "agent.provider.login",
-        "agent.provider.logout",
         "agent.rename",
     }
     validated = validate_method_example_sets(METHOD_REGISTRY.specs, REQUEST_EXAMPLES)
@@ -835,19 +834,11 @@ def test_http_exposure_is_explicit() -> None:
         "agent.cell.update",
         "agent.home-census",
         "agent.list",
-        "agent.provider.auth.list",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
-        "agent.provider.allow",
-        "agent.provider.revoke",
-        "agent.provider.status",
         "agent.secret.list",
         "agent.secret.grant",
-        "agent.secret.provider-write",
         "agent.secret.provider-list",
-        "agent.secret.provider-configure",
-        "agent.secret.provider-test",
         "agent.secret.revoke",
         "agent.create",
         "agent.destroy.preview",
@@ -862,6 +853,7 @@ def test_http_exposure_is_explicit() -> None:
         "auth.relogin",
         "autoupdate.status",
         "daemon.status",
+        "doctor.model-catalog",
         "routine.list",
         "routine.status",
         "workflow.list",
@@ -872,31 +864,26 @@ def test_http_exposure_is_explicit() -> None:
         "message.send.lookup",
         "message.send",
         "message.send.key_lookup",
-        "message.history",
         "message.query",
         "progress.list",
         "targets",
         "onboarding.device.ensure",
-        "onboarding.firstRun.begin",
-        "onboarding.firstRun.bind",
-        "onboarding.firstRun.cancel",
-        "onboarding.firstRun.confirm",
-        "onboarding.firstRun.skip",
         "onboarding.initialize",
         "onboarding.status",
+        "org.address",
         "org.create",
         "org.delete",
-        "org.execute",
         "org.fetch",
         "org.invite",
         "org.join",
         "org.leave",
         "org.list",
-        "org.invites.list",
         "org.network",
         "org.publish",
         "org.remove",
         "org.repair",
+        "org.request",
+        "org.request_policy.set",
         "orgfs.checkout",
         "orgfs.create",
         "orgfs.export",
@@ -921,6 +908,11 @@ def test_http_exposure_is_explicit() -> None:
         "orgfs.write",
         "top.snapshot",
         "upgrade.steps.status",
+        "daemon.proxy.get",
+        "daemon.proxy.set",
+        "daemon.proxy.test",
+        "user.provider.setEnabled",
+        "user.provider.catalog",
         "user.provider.list",
         "user.provider.login",
         "user.provider.logout",
@@ -933,12 +925,23 @@ def test_http_exposure_is_explicit() -> None:
         "conversations.members.add",
         "conversations.members.remove",
         "conversations.post",
-    }
+        "conversations.block.edit",
+        "conversations.members.publish.set",
+        "feed.blocks.publish",
+        "feed.blocks.get",
+        "feed.blocks.list",
+        "feed.blocks.like.set",
+        "feed.blocks.save.set",
+        "feed.blocks.read",
+        "feed.blocks.ref.resolve",
+        "feed.blocks.related.list",
+        "feed.blocks.replies.list",
+        "feed.blocks.status",
+    } | declared_only_names()
     # Negative coverage: internal/owner-gated methods stay out of HTTP.
     assert {
         "daemon.catalog",
         "org.acl.grant",
         "org.acl.ls",
         "org.acl.revoke",
-        "session.turn.refresh",
     }.isdisjoint(exposed)

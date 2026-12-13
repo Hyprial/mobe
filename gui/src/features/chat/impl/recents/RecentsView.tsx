@@ -1,0 +1,93 @@
+/**
+ * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.1, §2.3, §2.7, layer D):
+ * - The recent list is the phone home and the desktop sidebar list. It renders the view model only; the connected
+ *   wrapper reads `useConversationDirectory` so the list, search popover and open chat share one directory read.
+ * - Each row shows avatar, name, time, optional preview subtitle (`名：文本` for groups, `还没有消息` when empty)
+ *   and optional unread badge (0 is hidden by `ListRow`). Without the `unread` port, neither preview nor badge is
+ *   drawn.
+ * - Opening a row navigates to `chat.conversationId`; the chat page follows the route.
+ * - Loading, failure (with retry) and empty states are explicit. Without the chat ports nothing is rendered.
+ * - 新对话 in the empty state appears only when the caller passes `onNew`, i.e. when the shell offers chat-new.
+ */
+import type { GuiCapabilities } from '../../../../app/capabilities';
+import { Avatar } from '../../../../components/avatar';
+import { EmptyState, ErrorState, ListRow, LoadingState } from '../../../../components/primitives';
+import type { ConversationPorts } from '../ports';
+import {
+  recentAvatarSubject,
+  recentTime,
+  type RecentsActions,
+  type RecentsViewModel,
+} from './recents-view-model';
+import { useConversationDirectory } from './use-conversation-directory';
+import './recents.css';
+
+export function RecentsView({ model, actions }: { readonly model: RecentsViewModel; readonly actions: RecentsActions }) {
+  if (model.status === 'unavailable') return null;
+  if (model.status === 'loading') {
+    return <div className="recents" data-recents="loading"><LoadingState title="正在读取对话" /></div>;
+  }
+  if (model.status === 'error' || model.status === 'unconfirmed') {
+    return (
+      <div className="recents" data-recents={model.status}>
+        <ErrorState title={model.status === 'unconfirmed' ? '对话列表尚未确认' : '对话列表读取失败'}
+          message={model.error ?? '对话目录暂时读不到。'}
+          retryable={actions.onRetry !== undefined} onRetry={actions.onRetry} />
+      </div>
+    );
+  }
+  if (model.status === 'empty') {
+    return (
+      <div className="recents" data-recents="empty">
+        <EmptyState title="还没有对话"
+          action={actions.onNew ? { label: '新对话', onClick: actions.onNew } : undefined} />
+      </div>
+    );
+  }
+  return (
+    <nav className="recents" data-recents="ready" aria-label="最近对话">
+      <p className="recents__heading">最近</p>
+      <ul className="recents__list">
+        {model.rows.map(row => (
+          <li key={row.conversationId} data-conversation-id={row.conversationId}>
+            <ListRow
+              title={row.title}
+              subtitle={row.preview ?? undefined}
+              meta={recentTime(row.lastMessageAtMs, model.now)}
+              badge={row.unread}
+              leading={<Avatar subject={recentAvatarSubject(row)} size={36} decorative />}
+              selected={row.conversationId === model.selectedId}
+              onClick={() => actions.onOpen(row.conversationId)}
+            />
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/** The recent list backed by the shared conversation directory; null without the chat ports. */
+export function ConnectedRecents({
+  capabilities,
+  ports,
+  selectedId,
+  onOpen,
+  onNew,
+}: {
+  readonly capabilities: GuiCapabilities;
+  readonly ports?: Pick<ConversationPorts, 'avatar' | 'unread'>;
+  readonly selectedId: string | null;
+  readonly onOpen: (conversationId: string) => void;
+  readonly onNew?: () => void;
+}) {
+  const directory = useConversationDirectory({ capabilities, ports });
+  if (directory.status === 'unavailable') return null;
+  const model: RecentsViewModel = {
+    status: directory.status,
+    rows: directory.rows,
+    selectedId,
+    error: directory.error,
+    now: Date.now(),
+  };
+  return <RecentsView model={model} actions={{ onOpen, onNew, onRetry: directory.retry }} />;
+}

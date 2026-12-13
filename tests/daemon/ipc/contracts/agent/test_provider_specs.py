@@ -21,7 +21,6 @@ from mobe.core.edge.api.request_catalog.agent.provider import (
     AGENT_PROVIDER_BINDINGS,
     AGENT_PROVIDER_DEFAULT_SPEC,
     AGENT_PROVIDER_LOGIN_SPEC,
-    AGENT_PROVIDER_LOGOUT_SPEC,
     AGENT_PROVIDER_SPECS,
 )
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, MethodRegistry
@@ -43,7 +42,6 @@ from tests.support.runtime._owned_applications import owned_applications as owne
 NAMES = (
     "agent.provider.default",
     "agent.provider.login",
-    "agent.provider.logout",
 )
 TOKEN = "synthetic-setup-token-not-a-real-credential"
 
@@ -103,7 +101,7 @@ def provider_registry() -> MethodRegistry:
     return MethodRegistry.from_bindings(AGENT_PROVIDER_BINDINGS)
 
 
-def test_the_three_provider_methods_are_declared_and_bound_one_to_one() -> None:
+def test_the_two_provider_methods_are_declared_and_bound_one_to_one() -> None:
     assert tuple(spec.name for spec in AGENT_PROVIDER_SPECS) == NAMES
     registry = MethodRegistry.from_bindings(AGENT_PROVIDER_BINDINGS)
     assert registry.names == tuple(sorted(NAMES))
@@ -142,15 +140,6 @@ def test_the_declared_errors_cover_the_provider_surface() -> None:
             ipc_errors.PROVIDER_UNSAFE_PATH,
             ipc_errors.UNSUPPORTED,
             "STALE_AGENT_SECRET_GRANT",
-            ipc_errors.USER_AGENT_IMMUTABLE,
-        }
-    )
-    assert {error.code for error in AGENT_PROVIDER_LOGOUT_SPEC.errors} == (
-        common
-        | {
-            ipc_errors.PROVIDER_UNSUPPORTED,
-            ipc_errors.PROVIDER_UNSAFE_PATH,
-            ipc_errors.UNSUPPORTED,
             ipc_errors.USER_AGENT_IMMUTABLE,
         }
     )
@@ -230,22 +219,6 @@ def test_login_params_keep_the_legacy_value_domain() -> None:
     ):
         assert _accepts(schema, params), params
     assert _rejects(schema, [])
-
-
-def test_logout_params_name_the_target_and_ignore_unknown_keys() -> None:
-    schema = AGENT_PROVIDER_LOGOUT_SPEC.params_schema
-    assert _accepts(schema, {"actor": ACTOR, "provider": "claude"})
-    assert _accepts(
-        schema, {"actor": ACTOR, "provider": "claude", "unknown": True}
-    )
-    assert _accepts(schema, {"actor": ACTOR})
-    for params in (
-        {"provider": "claude"},
-        {"actor": "", "provider": "claude"},
-        {"actor": None, "provider": "claude"},
-        {"actor": ACTOR, "provider": 5},
-    ):
-        assert _rejects(schema, params), params
 
 
 def test_missing_actor_and_empty_files_keep_the_legacy_messages(
@@ -540,56 +513,6 @@ def test_login_ignores_unknown_keys_like_the_old_handler(
     assert old["files"][0]["bytes"] == len(PAYLOAD)
 
 
-def test_logout_unknown_keys_and_field_errors_match_the_old_handler(
-    provider_app: Any, provider_registry: MethodRegistry, tmp_path: Path
-) -> None:
-    new_app = _fresh_app(tmp_path / "logout-equivalence")
-    params = {"actor": ACTOR, "provider": "claude", "unknown": True}
-    old = provider_app.handle("agent.provider.logout", params)
-    new = provider_registry.invoke(new_app, "agent.provider.logout", params)
-    assert old["ok"] == new["ok"] is True
-    assert old["actor"] == new["actor"]
-    assert old["provider"] == new["provider"]
-    assert old["removed"] == new["removed"] == []
-    assert [Path(path).name for path in old["absent"]] == [
-        Path(path).name for path in new["absent"]
-    ]
-
-    for invalid in (
-        {"provider": "claude"},
-        {"actor": ACTOR},
-        {"actor": "", "provider": "claude"},
-    ):
-        with pytest.raises(DaemonRequestError) as old_error:
-            provider_app.handle("agent.provider.logout", invalid)
-        with pytest.raises(DaemonRequestError) as new_error:
-            provider_registry.invoke(new_app, "agent.provider.logout", invalid)
-        assert old_error.value.code == new_error.value.code
-        assert str(old_error.value) == str(new_error.value)
-
-
-def test_logout_combined_invalid_fields_keep_the_old_error_order(
-    provider_app: Any, provider_registry: MethodRegistry, tmp_path: Path
-) -> None:
-    new_app = _fresh_app(tmp_path / "logout-errors")
-    for params in (
-        {"actor": 5},
-        {"actor": None},
-        {"actor": "", "provider": None},
-        {"actor": False, "provider": 5},
-        {"provider": 5},
-        {"actor": ACTOR},
-        {"actor": 5, "provider": "claude"},
-        {"actor": ACTOR, "provider": 5},
-    ):
-        with pytest.raises(DaemonRequestError) as old_error:
-            provider_app.handle("agent.provider.logout", params)
-        with pytest.raises(DaemonRequestError) as new_error:
-            provider_registry.invoke(new_app, "agent.provider.logout", params)
-        assert old_error.value.code == new_error.value.code, params
-        assert str(old_error.value) == str(new_error.value), params
-
-
 def test_native_login_binding_writes_through_the_old_handler(
     provider_app: Any, provider_registry: MethodRegistry
 ) -> None:
@@ -751,7 +674,6 @@ def test_unknown_and_hosted_targets_keep_the_registry_boundary(
 ) -> None:
     for method, params in (
         ("agent.provider.login", {"actor": "ghost", "provider": "claude", "files": _files((".credentials.json", PAYLOAD))}),
-        ("agent.provider.logout", {"actor": "ghost", "provider": "claude"}),
     ):
         with pytest.raises(DaemonRequestError) as missing:
             provider_registry.invoke(provider_app, method, params)
@@ -762,39 +684,10 @@ def test_unknown_and_hosted_targets_keep_the_registry_boundary(
     )
     for method, params in (
         ("agent.provider.login", {"actor": "guest", "provider": "claude", "files": _files((".credentials.json", PAYLOAD))}),
-        ("agent.provider.logout", {"actor": "guest", "provider": "claude"}),
     ):
         with pytest.raises(DaemonRequestError) as hosted:
             provider_registry.invoke(provider_app, method, params)
         assert hosted.value.code == ipc_errors.TARGET_NOT_AUTHORIZED
-
-
-def test_logout_binding_removes_the_files_the_login_installed(
-    provider_app: Any, provider_registry: MethodRegistry
-) -> None:
-    provider_registry.invoke(
-        provider_app,
-        "agent.provider.login",
-        {
-            "actor": ACTOR,
-            "provider": "claude",
-            "files": _files((".credentials.json", PAYLOAD)),
-        },
-    )
-    target = _target(provider_app, "claude", ".credentials.json")
-
-    result = provider_registry.invoke(
-        provider_app,
-        "agent.provider.logout",
-        {"actor": ACTOR, "provider": "claude"},
-    )
-
-    assert result["ok"] is True
-    assert result["actor"] == ACTOR
-    assert result["provider"] == "claude"
-    assert result["removed"] == [str(target)]
-    assert result["absent"] == []
-    assert not target.exists()
 
 
 def test_other_agent_methods_still_reach_the_legacy_handler(provider_app: Any) -> None:
@@ -849,9 +742,6 @@ def test_cli_requests_and_outputs_are_unchanged_through_the_binding(
     assert seeded.exit_code == 0, seeded.output
     seeded_payload = json.loads(seeded.stdout)
     assert seeded_payload["default"]["provider"] == "claude"
-    assert seeded_payload["revoke"] == (
-        f"mobe agent provider logout claude --actor {ACTOR}"
-    )
     assert "test-only" not in seeded.stdout + seeded.stderr
 
     shown = runner.invoke(cli.app, ["agent", "provider", "default", "--json"])
@@ -866,12 +756,6 @@ def test_cli_requests_and_outputs_are_unchanged_through_the_binding(
     assert cleared.exit_code == 0, cleared.output
     assert json.loads(cleared.stdout)["provider"] is None
 
-    logged_out = runner.invoke(
-        cli.app,
-        ["agent", "provider", "logout", "claude", "--actor", ACTOR, "--json"],
-    )
-    assert logged_out.exit_code == 0, logged_out.output
-    assert json.loads(logged_out.stdout)["removed"]
     assert calls == [
         ("agent.provider.login", {
             "actor": ACTOR,
@@ -887,7 +771,6 @@ def test_cli_requests_and_outputs_are_unchanged_through_the_binding(
         }),
         ("agent.provider.default", {}),
         ("agent.provider.default", {"clear": True}),
-        ("agent.provider.logout", {"actor": ACTOR, "provider": "claude"}),
     ]
 
     missing = runner.invoke(
@@ -905,7 +788,7 @@ def test_openapi_projection_carries_no_example_secret_values() -> None:
     assert "accessToken" not in document
 
 
-def test_published_login_and_logout_success_params_replay_through_the_real_handler(
+def test_published_login_success_params_replay_through_the_real_handler(
     provider_app: Any,
 ) -> None:
     from mobe.daemon import daemon_openapi
@@ -928,16 +811,3 @@ def test_published_login_and_logout_success_params_replay_through_the_real_handl
     assert target.read_bytes() == base64.b64decode(
         params["files"][0]["contentBase64"]
     )
-
-    logout_operation = declarations["agent.provider.logout"]
-    logout = next(
-        case
-        for case in logout_operation["x-mobe-examples"]
-        if case["kind"] == "success"
-    )
-    removed = METHOD_REGISTRY.invoke(
-        provider_app, "agent.provider.logout", logout["params"]
-    )
-    assert removed["ok"] is True
-    assert removed["removed"] == [str(target)]
-    assert not target.exists()

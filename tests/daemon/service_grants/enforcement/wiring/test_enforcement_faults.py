@@ -217,11 +217,11 @@ def _break(daemon: Daemon, failure: str) -> Any:
         return lambda: delattr(facade, "listdir")
     if failure == "content":
 
-        def pending(space_id: str, node: str) -> Any:
+        def pending(space_id: str, node: str, **_options: Any) -> Any:
             raise OrgFsError("content-pending", {"spaceId": space_id, "nodeId": node})
 
-        facade.read_text = pending
-        return lambda: delattr(facade, "read_text")
+        facade.read_text_snapshot = pending
+        return lambda: delattr(facade, "read_text_snapshot")
     facade.create_space(ORG)
     return lambda: None
 
@@ -560,7 +560,7 @@ def test_an_unexpose_during_a_maintenance_derivation_stuck_in_one_step_ends_with
 
     assert taken is not None, outcome
     assert taken < bound
-    assert outcome == [{"port": PORT, "removed": True}]
+    assert outcome == [{"port": PORT, "removed": True, "unrevoked": []}]
     assert daemon.wire_ops(PORT)[-1] == "unexpose"
     assert _after_its_unexpose(daemon, PORT) == []
     assert _exposed_ports(daemon) == {OTHER_PORT}
@@ -617,7 +617,7 @@ def test_a_second_unexpose_of_a_port_whose_first_is_waiting_fails_at_once_and_sa
     daemon.supervisor.expose = expose
     daemon.settle()
 
-    assert first_outcome == [{"port": PORT, "removed": True}]
+    assert first_outcome == [{"port": PORT, "removed": True, "unrevoked": []}]
     assert _exposed_ports(daemon) == set()
     assert _grants(daemon) == {}
 

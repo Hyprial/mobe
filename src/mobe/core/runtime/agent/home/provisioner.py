@@ -51,7 +51,8 @@ _RECEIPT_RELATIVE = Path("state") / "home-receipt.json"
 _AGENT_SUBDIRECTORIES = (Path("state"), Path("config"))
 _WORKSPACE_RELATIVE = Path("workspace")
 # Old secret files and harness-native credentials still require safe cleanup.
-_CLEANUP_DIRECTORIES = (*_AGENT_SUBDIRECTORIES, Path("secrets"), _WORKSPACE_RELATIVE)
+_PAYLOAD_DIRECTORIES = (*_AGENT_SUBDIRECTORIES, Path("secrets"), _WORKSPACE_RELATIVE)
+_CLEANUP_DIRECTORIES = (*_PAYLOAD_DIRECTORIES, Path("model-launch"))
 _SECRET_FILES = {
     "secrets.sqlite", "secrets.sqlite-journal", "secrets.sqlite-wal", "secrets.sqlite-shm",
     ".secret-hmac-key", "secret-metrics.jsonl",
@@ -382,7 +383,7 @@ class AgentHomeProvisioner:
     def ensure_secret_store(self, receipt: HomeReceipt) -> Path:
         """Materialise the empty per-agent secret store for one ready home.
 
-        ``agent ensure-home`` promises a home the credential commands can use
+        managed ``agent start --headless`` promises a home the credential commands can use
         immediately; the store is created here (0600, empty schema) instead
         of waiting for the first ``secret set``, so a ready receipt and a
         missing store cannot disagree.  Opening an existing store is
@@ -425,7 +426,7 @@ class AgentHomeProvisioner:
             or not stat.S_ISDIR(origin.st_mode)
         ):
             raise AgentHomeError("unsafe-payload", receipt.actor, "import-home")
-        allowed = {item.name for item in _CLEANUP_DIRECTORIES}
+        allowed = {item.name for item in _PAYLOAD_DIRECTORIES}
         ordered_expected = tuple(sorted(expected_files, key=lambda item: item.path))
         if snapshot_home_payload(staged_root) != ordered_expected:
             raise AgentHomeError("payload-changed", receipt.actor, "import-home")

@@ -24,6 +24,13 @@ a missing local identity.  Reauthentication is one narrow non-bootstrap permit
 bound to the observed snapshot and run under the home identity transaction lock;
 a different owner, mode or issuer is refused, and a failed attempt leaves the
 local identity in place.  Nothing here invents an owner.
+
+Decision: logout revocation (t1rd and t257 rulings 2026-12-08).  A logout that
+will remove login-owned artifacts is accepted with ``issuerRevocation``
+``attempted``; the identity service then revokes the refresh token, taking the
+identity lock itself, and the outcome is durable before the removal.  A logout
+``operationKey`` replayed from another generation returns its existing receipt
+without a second revocation, removal or stop request (KP-274).
 """
 
 from __future__ import annotations
@@ -54,7 +61,7 @@ from mobe.identity import (
     read_onboarding_subject,
     read_settings_username,
 )
-from mobe.kernel import ipc_errors
+from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 from mobe.core.app.onboarding.first_run import first_run_status
 from mobe.core.app.onboarding.lifecycle.identity import (
@@ -85,7 +92,6 @@ from mobe.core.edge.api.request_catalog.onboarding.state import (
     status_snapshot,
 )
 
-from .errors import OnboardingGatewayError
 from .lifecycle import (
     SERVING_PERMIT_SECONDS,
     LogoutArtifactPort,
@@ -98,6 +104,7 @@ from .lifecycle import (
     _cancel_result,
     _logout_operation,
     _logout_result,
+    logout_issuer_revocation,
 )
 from .lifecycle.relogin import (
     _DEFAULT_INTERVAL_SECONDS as _DEFAULT_INTERVAL_SECONDS,
@@ -142,14 +149,24 @@ def startup_decision(
 ) -> StartupDecision:
     """Classify one explicit home without admitting, locking or writing."""
 
+    return classify_startup(_read_account_identity(Path(home), identity_reader))
+
+
+def _read_account_identity(
+    home: Path, reader: Callable[[Path], IdentitySnapshot],
+) -> IdentitySnapshot:
     try:
-        identity = identity_reader(Path(home))
+        identity = reader(home)
+        if isinstance(identity, IdentitySnapshot):
+            identity.require_supported_mode()
+        return identity
     except Exception as error:
+        if isinstance(error, IdentityRecordError) and error.code == ipc_errors.IDENTITY_SOURCE_UNAVAILABLE:
+            raise OnboardingGatewayError(error.code, str(error), error.data) from error
         raise OnboardingGatewayError(
             ipc_errors.DAEMON_ERROR,
             "the public identity snapshot is unavailable",
         ) from error
-    return classify_startup(identity)
 
 
 def observe_account(
@@ -305,6 +322,7 @@ class ServingOnboardingGateway:
         *,
         operations: OperationService,
         home: Path,
+        state_dir: Path,
         complete_initialize: Callable[[], None] | None = None,
         promotion_operation_id: str | None = None,
         identity_reader: Callable[[Path], Any] = read_identity_snapshot,
@@ -319,7 +337,7 @@ class ServingOnboardingGateway:
         logout_artifacts: LogoutArtifactPort | None = None,
         request_stop: Callable[[], None] | None = None,
         provisioner: Any | None = None,
-        user_key: Callable[[Path, Path, str, Any], Any] = ensure_login_user_key,
+        user_key: Callable[[Path, Path, str, Any], Any] | None = None,
     ) -> None:
         if promotion_operation_id is not None and (
             not isinstance(promotion_operation_id, str) or not promotion_operation_id
@@ -332,11 +350,27 @@ class ServingOnboardingGateway:
             )
         self._operations = operations
         self._home = Path(home)
+        self._state_dir = Path(state_dir)
         self._promotion_operation_id = promotion_operation_id
         self._identity_reader = identity_reader
         self._device_reader = device_reader
         self._journal_reader = journal_reader
         self._transport = transport
+        self._profile_resolver = profile_resolver
+        if user_key is not None:
+            self._user_key = user_key
+        elif identity_factory is not None and profile_resolver is not None and transport is not None:
+            from mobe.core.app.user_key.issuer.bridge import login_user_key_step
+
+            self._user_key = login_user_key_step(
+                identity_factory=identity_factory,
+                profile_resolver=profile_resolver,
+                transport=transport,
+                lock_held=True,
+            )
+        else:
+            self._user_key = ensure_login_user_key
+        self._identity_factory = identity_factory
         self._credential = "unverified"
         self._logout_artifacts: LogoutArtifactPort = (
             logout_artifacts
@@ -348,6 +382,7 @@ class ServingOnboardingGateway:
         self._verification_by_id: dict[str, dict[str, Any]] = {}
         self._relogin = ServingRelogin(
             home=self._home,
+            state_dir=self._state_dir,
             profile_resolver=profile_resolver,
             identity_factory=identity_factory,
             identity_reader=identity_reader,
@@ -362,7 +397,7 @@ class ServingOnboardingGateway:
             device_reader=device_reader,
             journal_reader=journal_reader,
             provisioner=provisioner,
-            user_key=user_key,
+            user_key=self._user_key,
         )
         self._relogin_lock = threading.RLock()
         self._relogin_driver = ServingReloginDriver(
@@ -396,14 +431,8 @@ class ServingOnboardingGateway:
             owner=owner,
         )
 
-    def _identity(self) -> Any:
-        try:
-            return self._identity_reader(self._home)
-        except Exception as error:
-            raise OnboardingGatewayError(
-                ipc_errors.DAEMON_ERROR,
-                "the public identity snapshot is unavailable",
-            ) from error
+    def _identity(self) -> IdentitySnapshot:
+        return _read_account_identity(self._home, self._identity_reader)
 
     def _owner(self) -> str | None:
         return self._identity().owner
@@ -506,6 +535,10 @@ class ServingOnboardingGateway:
             account=account,
             first_run=self._first_run_for(trusted),
         )
+        from mobe.core.app.onboarding.lifecycle.user_cell import login_cell_status
+
+        if (status := login_cell_status(self._home, self._state_dir, trusted.snapshot)) is not None:
+            projected["userCell"] = status
         projected["operations"] = receipts["operations"]
         if (attempt := getattr(self, "first_run_attempt", None)) is not None:
             attempt.attach_status(projected, trusted.subject)
@@ -586,8 +619,14 @@ class ServingOnboardingGateway:
         operation_id = uuid4().hex
         with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
             accepted = self._operations.begin_logout(
-                effective, operation_key, operation_id, uuid4().hex
+                effective,
+                operation_key,
+                operation_id,
+                uuid4().hex,
+                issuer_revocation="attempted" if preview.present else None,
             )
+        if accepted.operation_id != operation_id:
+            return _logout_result(accepted)
         if not preview.present:
             # Nothing login-owned is left: complete without stopping or removing.
             with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
@@ -595,6 +634,17 @@ class ServingOnboardingGateway:
                     effective, accepted.operation_id, "completed", ()
                 )
             return _logout_result(completed)
+        revocation = logout_issuer_revocation(
+            self._identity_factory,
+            home=self._home,
+            profile_resolver=self._profile_resolver,
+            transport=self._transport,
+            lock_held=False,
+        )
+        with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
+            self._operations.record_logout_revocation(
+                effective, accepted.operation_id, revocation
+            )
         try:
             removed = tuple(self._logout_artifacts.remove(self._home))
         except LogoutPartialRemoval as error:
@@ -604,6 +654,10 @@ class ServingOnboardingGateway:
                 )
             self._request_daemon_stop()
             return _logout_result(failed)
+        except IdentityRecordError as error:
+            with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
+                self._operations.mark_logout(effective, accepted.operation_id, "failed", ())
+            raise OnboardingGatewayError(error.code, str(error), error.data) from error
         except LogoutError:
             with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
                 failed = self._operations.mark_logout(
@@ -675,6 +729,8 @@ class ServingOnboardingGateway:
 
         try:
             return self._logout_artifacts.inspect(self._home)
+        except IdentityRecordError as error:
+            raise OnboardingGatewayError(error.code, str(error), error.data) from error
         except LogoutError as error:
             # A preflight refusal happens before any acceptance write, so the
             # home is untouched and the caller can inspect and retry.

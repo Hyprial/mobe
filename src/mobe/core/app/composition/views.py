@@ -188,8 +188,8 @@ class AgentDirectoryFacade:
     def list(self) -> tuple[Agent, ...]:
         return tuple(_agent(item) for item in self._domains.agent.read_agents())
 
-    def on_mutation(self, listener: Callable[[], None]) -> Callable[[], None]:
-        """Run *listener* after each completed agent mutation; returns the unregister."""
+    def on_mutation(self, listener: Callable[[str | None], None]) -> Callable[[], None]:
+        """Run *listener* with the mutated actor after each agent mutation; returns the unregister."""
 
         return self._domains.on_agent_mutation(listener)
 
@@ -298,7 +298,6 @@ class AgentDirectoryFacade:
     def compare_and_swap(self, expected: Agent, replacement: Agent) -> bool:
         """Restore an exact durable snapshot without overwriting a later write."""
 
-        version = self._domains.agent.version
         current = self.get(expected.actor)
         if current is None:
             return False
@@ -327,8 +326,8 @@ class AgentDirectoryFacade:
             preferred_harness=replacement.preferred_harness,
             last_harness=replacement.last_harness,
             last_session_id=replacement.last_session_id,
-            expected_version=version,
             expected_entity_token=expected.entity_token,
+            expected_snapshot=expected,
         )
         try:
             event = self._domains.call_agent(command, AgentMutationCompleted)
@@ -363,11 +362,12 @@ class AgentDirectoryFacade:
         )
         return notice
 
-    def record_activity(self, actor: str) -> bool:
+    def record_activity(self, actor: str, *, expected_entity_token: str | None = None) -> bool:
         event = self._domains.call_agent(
             RecordAgentActivityCommand(
                 correlation_id=f"agent-command:activity:{uuid.uuid4().hex}",
                 actor=actor,
+                expected_entity_token=expected_entity_token,
             ),
             AgentMutationCompleted,
         )
@@ -621,6 +621,7 @@ class AgentDirectoryFacade:
         *,
         reason: str,
         destroy_attempt: str,
+        keep: str | None = None,
     ) -> bool:
         return self._domains.call_agent(
             RetireAgentSessionRefsCommand(
@@ -630,6 +631,7 @@ class AgentDirectoryFacade:
                 session_refs,
                 reason,
                 destroy_attempt,
+                keep,
             ),
             AgentMutationCompleted,
         ).changed
@@ -645,6 +647,12 @@ class AgentDirectoryFacade:
 
     def is_session_ref_retired(self, actor: str, session_ref: str) -> bool:
         return self._domains.agent.read_session_ref_retired(actor, session_ref)
+
+    def session_ref_history(self, actor: str, entity_token: str) -> tuple[str, ...]:
+        return self._domains.agent.read_session_ref_history(actor, entity_token)
+
+    def retired_session_ref_reason(self, actor: str, session_ref: str) -> str | None:
+        return self._domains.agent.read_retired_session_ref_reason(actor, session_ref)
 
     def settle_destroy(
         self,
@@ -758,15 +766,13 @@ class AgentLivenessProjectionFacade:
         assert event.binding is not None
         return _binding(event.binding)
 
-    def release(self, actor: str) -> AgentBinding | None:
+    def release(self, actor: str, *, expected_revision: int | None = None) -> AgentBinding | None:
         previous = self.binding(actor)
-        self._domains.call_agent(
-            ReleaseAgentCommand(
-                f"agent-command:release:{uuid.uuid4().hex}", actor
-            ),
+        event = self._domains.call_agent(
+            ReleaseAgentCommand(f"agent-command:release:{uuid.uuid4().hex}", actor, expected_revision),
             AgentMutationCompleted,
         )
-        return previous
+        return previous if event.changed else None
 
     def touch(self, actor: str) -> None:
         binding = self.binding(actor)
@@ -832,6 +838,7 @@ def _binding(value: object) -> AgentBinding:
         session_id=getattr(value, "session_id"),
         bound_at_ms=int(getattr(value, "bound_at_ms")),
         revision=int(getattr(value, "revision")),
+        operation_id=getattr(value, "operation_id", None),
     )
 
 

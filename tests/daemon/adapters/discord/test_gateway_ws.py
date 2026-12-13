@@ -7,10 +7,7 @@ import json
 
 import pytest
 
-from mobe.core.edge.adapters.platform.common.transport import (
-    WebSocketCloseObservation,
-    WebSocketCloseOrigin,
-)
+from mobe.core.runtime.ports import WebSocketCloseObservation, WebSocketCloseOrigin
 from mobe.core.edge.adapters.platform.discord import (
     DiscordConnectionClosed,
     DiscordEndpointPolicy,
@@ -21,6 +18,7 @@ from mobe.core.edge.adapters.platform.discord import (
     classify_gateway_close,
 )
 from mobe.core.edge.adapters.platform.discord.errors import DiscordProtocolError
+from mobe.core.edge.adapters.platform.common.transport import HttpxTransportEffects
 
 from .support import (
     Credentials,
@@ -65,6 +63,7 @@ class Harness:
             gateway_schemes=("ws",),
         )
         self.transport = DiscordGatewayTransport(
+            effects=HttpxTransportEffects(),
             policy=policy,
             request_timeout=2.0,
             ws_open_timeout=1.0,
@@ -645,7 +644,7 @@ def test_gateway_url_allowlist_rejects_untrusted_hosts(
     _loopback_env(monkeypatch)
 
     async def scenario() -> None:
-        production = DiscordGatewayTransport()
+        production = DiscordGatewayTransport(effects=HttpxTransportEffects())
         try:
             for url in (
                 "ws://gateway.discord.gg/?v=10&encoding=json",

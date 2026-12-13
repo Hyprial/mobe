@@ -8,7 +8,7 @@ a wrong identity, a probe signature that fails (a locked keychain) or a
 profile that does not answer is a refusal (2). The verification re-runs every check on the
 finished directory (signatures of the app, every inner item and the dmg,
 ``stapler validate`` of both, both Gatekeeper assessments, SHA256SUMS, the
-manifest, the Team ID in BUILD-INFO, the launch check), changes nothing, and
+bootstrap manifest and the Team ID in BUILD-INFO), changes nothing, and
 fails (1) when any of them fails. Both modes refuse the wrong arguments.
 """
 
@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.tooling.release.shell.signing.bundle.bundle_fakes import OTHER_SHA1, PROFILE, SHA1, Bench, tree
+from tests.tooling.release.shell.signing.bundle.bundle_fakes import INNER_MACHOS, OTHER_SHA1, PROFILE, SHA1, Bench, tree
 from tests.tooling.release.shell.support import load
 
 sign_bundle = load("sign_bundle")
@@ -141,15 +141,15 @@ def test_verify_only_rechecks_the_finished_output_and_changes_nothing(bench: Ben
     app = str(bench.out / "app" / "mobe.app")
     assert app in verified and any(item.endswith("-signed.dmg") for item in verified)
     shown = {call["argv"][-1] for call in bench.of("codesign-show")}
-    assert len(shown) >= 7
+    assert len(shown) == len(INNER_MACHOS) + 2
     evidence = bench.evidence_json()
     assert evidence["verdict"] == "PASS" and evidence["mode"] == "verify"
-    assert [step["step"] for step in evidence["steps"]] == ["verify-signatures", "stapler-validate", "gatekeeper", "checksums", "runtime-launch"]
+    assert [step["step"] for step in evidence["steps"]] == ["verify-signatures", "stapler-validate", "gatekeeper", "checksums"]
     assert evidence["verified"]["dmg"].endswith("_aarch64-signed.dmg")
 
 
-@pytest.mark.parametrize("damage", ["stapler-validate", "spctl", "codesign-verify", "sums", "manifest", "team", "source", "launch"])
-def test_verify_only_fails_when_any_check_fails(bench: Bench, monkeypatch: pytest.MonkeyPatch, damage: str) -> None:
+@pytest.mark.parametrize("damage", ["stapler-validate", "spctl", "codesign-verify", "sums", "manifest", "team", "source"])
+def test_verify_only_fails_when_any_check_fails(bench: Bench, damage: str) -> None:
     _signed(bench)
     if damage in {"stapler-validate", "spctl", "codesign-verify"}:
         bench.knob(FAKE_FAIL=damage)
@@ -158,12 +158,10 @@ def test_verify_only_fails_when_any_check_fails(bench: Bench, monkeypatch: pytes
     elif damage == "sums":
         (bench.out / "SHA256SUMS").write_text("0" * 64 + "  x.dmg\n", encoding="utf-8")
     elif damage == "manifest":
-        (bench.out / "runtime-manifest.json").write_text("{}\n", encoding="utf-8")
+        (bench.out / "bootstrap-manifest.json").write_text("{}\n", encoding="utf-8")
     elif damage == "team":
         info = bench.out / "BUILD-INFO.txt"
         info.write_text(info.read_text(encoding="utf-8").replace("team id: ", "team id: X"), encoding="utf-8")
-    else:
-        monkeypatch.setattr(sign_bundle, "runtime_check", lambda runtime, root_parent: (1, "FAIL launch", {}))
     assert _verify(bench) == 1
     assert bench.evidence_json()["verdict"] == "FAIL"
     assert bench.out.is_dir()
@@ -175,12 +173,75 @@ def test_verify_only_refuses_a_directory_that_is_not_a_signed_output(bench: Benc
     assert bench.evidence_json()["verdict"] == "REFUSED"
 
 
+def test_verify_only_works_without_identity_or_keychain_after_lock(bench: Bench) -> None:
+    _signed(bench)
+    bench.knob(FAKE_IDENTITIES="[]")
+    target = bench.tmp / "extracted"
+    code = sign_bundle.main([
+        "--verify-only",
+        "--out",
+        str(bench.out),
+        "--evidence",
+        str(bench.evidence),
+        "--root-parent",
+        str(bench.tmp),
+        "--extract-to",
+        str(target),
+        "--mark-unfinished",
+    ])
+    assert code == 0, bench.evidence_json()
+    assert "security" not in bench.names()
+    assert (target / "app" / "mobe.app").is_dir()
+    assert (target / "UNFINISHED.txt").is_file()
+    evidence = bench.evidence_json()
+    assert evidence["verdict"] == "PASS" and evidence["mode"] == "verify"
+    assert [step["step"] for step in evidence["steps"]] == [
+        "verify-signatures",
+        "stapler-validate",
+        "gatekeeper",
+        "checksums",
+        "final-copy",
+    ]
+
+
+def test_skip_prenotarize_launch_keeps_its_interface_without_a_runtime_launch(bench: Bench) -> None:
+    assert sign_bundle.main(bench.argv("--skip-prenotarize-launch")) == 0, bench.evidence_json()
+    sign_ev = bench.evidence_json()
+    assert sign_ev["verdict"] == "PASS"
+    assert sign_ev["prenotarizeLaunchSkipped"] is True
+    assert "runtime-launch" not in [step["step"] for step in sign_ev["steps"]]
+
+    bench.evidence.unlink()
+    bench.knob(FAKE_IDENTITIES="[]")
+    target = bench.tmp / "extracted-after-skip"
+    assert (
+        sign_bundle.main([
+            "--verify-only",
+            "--out",
+            str(bench.out),
+            "--evidence",
+            str(bench.evidence),
+            "--root-parent",
+            str(bench.tmp),
+            "--extract-to",
+            str(target),
+            "--mark-unfinished",
+        ])
+        == 0
+    ), bench.evidence_json()
+    assert "runtime-launch" not in [step["step"] for step in bench.evidence_json()["steps"]]
+
+
 @pytest.mark.parametrize("argv", [
     ["--verify-only", "--identity", SHA1, "--evidence", "e.json"],
     ["--verify-only", "--identity", SHA1, "--out", "o", "--app", "a.app", "--evidence", "e.json"],
     ["--identity", SHA1, "--notary-profile", PROFILE, "--out", "o", "--evidence", "e.json"],
     ["--identity", SHA1, "--app", "a.app", "--out", "o", "--evidence", "e.json"],
     ["--check-only", "--verify-only", "--identity", SHA1, "--notary-profile", PROFILE, "--evidence", "e.json"],
+    ["--check-only", "--notary-profile", PROFILE, "--evidence", "e.json"],
+    ["--app", "a.app", "--notary-profile", PROFILE, "--out", "o", "--evidence", "e.json"],
+    ["--check-only", "--identity", SHA1, "--notary-profile", PROFILE, "--evidence", "e.json", "--skip-prenotarize-launch"],
+    ["--verify-only", "--out", "o", "--evidence", "e.json", "--skip-prenotarize-launch"],
 ])
 def test_each_mode_refuses_the_arguments_of_another(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as raised:

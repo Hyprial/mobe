@@ -5,8 +5,17 @@ path segments (owner, grant document name) and the device ids inside it are
 checked by the rule the sealed envelope applies to its header owners,
 exported once from identity (``SealedEnvelope.service_grant_path_segment``);
 the domain models and the directory store both call it. The grant id pattern
-is identity's, the canonical nodekey pattern and the zero key are the
-forwarding policy's, and the grants directory is the directory store's.
+is identity's, and the canonical nodekey pattern and the zero key are the
+forwarding policy's.
+
+Decision (OrgFS admission section roots, 2026-12-07, PR of branch
+feat/orgfs-admission-snapshots; supersedes the 2026-11-27 decision that the
+grants directory is the directory store's): the grants directory belongs to
+the protected-directory layout. It is named once, as ``SERVICE_GRANTS_ROOT``
+in the kernel (``kernel/impl/contracts/section_roots.py``); the org directory
+re-exports it, and the directory store (``SERVICE_GRANTS_DIR``) and the
+admission policy's declarable section roots take it from the kernel, so all
+of them hold that one object.
 """
 
 from __future__ import annotations
@@ -15,8 +24,9 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.domain.cells.kinds.org.network.grant_docs import ServiceGrantDocuments
+from mobe.core.domain.cells.kinds.org.network.grant_docs import SERVICE_GRANTS_DIR, ServiceGrantDocuments
 from mobe.core.domain.cells.service_grants import models
+from mobe.core.edge.adapters.storage.replicated_spaces.membership import policy as admission_policy
 from mobe.identity import SealedEnvelope
 
 SRC = Path(__file__).resolve().parents[4] / "src" / "mobe"
@@ -79,4 +89,10 @@ def test_the_grants_directory_is_named_once() -> None:
         if '"directory/service-grants"' in path.read_text(encoding="utf-8")
     ]
 
-    assert named == [GRANT_DOCS / "__init__.py"]
+    assert named == [SRC / "kernel" / "impl" / "contracts" / "section_roots.py"]
+
+
+def test_the_admission_policy_declares_the_directory_stores_grants_root() -> None:
+    (root,) = admission_policy._DECLARABLE_SECTION_ROOTS
+
+    assert root is SERVICE_GRANTS_DIR

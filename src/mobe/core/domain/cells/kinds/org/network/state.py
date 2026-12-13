@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from mobe.identity import org_space_name
-from mobe.kernel import atomic_json_write
+from mobe.kernel import ProcessFileLock, atomic_json_write, fsync_directory
 
 __all__ = [
     "LEFT_ORGS_RELPATH",
@@ -61,32 +61,28 @@ ORG_CREATE_INTENTS_RELPATH = "state/org/create-intents.json"
 def add_left_org(home: Path, org: str) -> list[str]:
     """Record ``org`` as left (idempotent) and return the new list."""
 
-    org_space_name(org)  # the same name rule as every org-taking entry point
-    orgs = read_left_orgs(home)
-    if org in orgs:
-        return orgs
-    orgs = sorted([*orgs, org])
-    _write_left_orgs(home, orgs)
-    return orgs
+    org_space_name(org)
+    return _update_left_orgs(home, org, left=True)
 
 
 def clear_left_org(home: Path, org: str) -> list[str]:
     """Forget that ``org`` was left (an explicit rejoin); return the new list."""
 
-    orgs = read_left_orgs(home)
-    if org not in orgs:
-        return orgs
-    orgs = [name for name in orgs if name != org]
-    _write_left_orgs(home, orgs)
-    return orgs
+    return _update_left_orgs(home, org, left=False)
 
 
-def _write_left_orgs(home: Path, orgs: list[str]) -> None:
+def _update_left_orgs(home: Path, org: str, *, left: bool) -> list[str]:
     path = left_orgs_path(home)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(orgs, indent=2) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    with ProcessFileLock(path.with_suffix(".lock")) as lock:
+        lock.acquire(timeout=5.0)
+        orgs = read_left_orgs(home)
+        if (org in orgs) == left:
+            return orgs
+        updated = sorted([*orgs, org]) if left else [name for name in orgs if name != org]
+        atomic_json_write(path, updated)
+        fsync_directory(path.parent)
+        return updated
 
 
 def _org_create_intents_path(home: Path) -> Path:

@@ -9,6 +9,11 @@ cap, and errors that can NEVER succeed are never retried.  A missing `task`
 binary is permanent — zero retries, immediate pause+alarm.  Transient query
 failures count toward a consecutive-error cap (default 10); hitting it pauses
 the routine and alarms.  Nothing here ever retries forever.
+
+The PAC journal adapter snapshots only activated, not yet closed graphs
+(KP-410, 2026-12-09): ``query_pac_journal`` drops every other snapshot, and
+snapshotting the whole history held all four routine effect workers for
+minutes per call.
 """
 
 from __future__ import annotations
@@ -62,7 +67,7 @@ class FilePacJournal:
 
         store = PacGraphStore(self.database, read_only=True)
         try:
-            graph_ids = store.graph_ids()
+            graph_ids = store.active_graph_ids()
         finally:
             store.close()
         return [snapshot(self.database, graph_id) for graph_id in graph_ids]

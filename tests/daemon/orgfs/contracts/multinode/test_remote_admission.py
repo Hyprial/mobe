@@ -11,6 +11,12 @@
 # - Design §3.1 / §9 R18: a member demoted to read-only while apart still
 #   passes the node gate, so the writes it made before it learned of the
 #   demotion are accepted (known problem).  That contract stays a strict xfail.
+# - KP-218 (2026-12-08): the owner's resident space sync, which answers the
+#   member's holder query, is created asynchronously after ``invite`` (by the
+#   post-commit network effect).  ``_pair`` joins only after
+#   ``owner.runtime._mesh`` has returned that sync, as ``_joined`` does in
+#   members/test_members.py (KP-283).  Before it, a join that overtook the
+#   creation failed with ``no-holder-online``.
 """Remote-write admission contracts observed through the facade."""
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ def _pair(orgfs_impl, tmp_path, mode: str):
     connection = orgfs_impl.connect(owner, member)
     space = owner.facade.create_space("team")
     owner.facade.invite(space.space_id, "user:member", mode)
+    assert owner.runtime._mesh(space.space_id) is not None
     member.facade.join(space.space_id)
     owner.facade.write_text(space.space_id, "shared.md", "base")
     eventually(lambda: _assert_text(member.facade, space.space_id, "shared.md", "base"))

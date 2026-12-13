@@ -78,7 +78,7 @@ class Provisioner:
 
 
 class Home:
-    def __init__(self, tmp_path, *, owner=OWNER, mode="casdoor", device=None) -> None:
+    def __init__(self, tmp_path, *, owner=OWNER, mode="oidc", device=None) -> None:
         self.dir = tmp_path / "home"
         self.dir.mkdir()
         self.identity = IdentitySnapshot(owner, mode, ISSUER if owner else None)
@@ -107,6 +107,7 @@ class Home:
         return ServingOnboardingGateway(
             operations=self.service,
             home=self.dir,
+            state_dir=self.service.root.parent,
             identity_reader=self.read_identity,
             device_reader=lambda _home: self.device,
             journal_reader=lambda root: self.journal_reader(root),

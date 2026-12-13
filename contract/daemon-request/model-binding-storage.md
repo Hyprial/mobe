@@ -45,6 +45,8 @@ S1 adds a closed configuration record to the same SQLite tables and operation lo
 
 S2 can resolve an owned agent and member with `gateway_binding(app, params, supports=...)`. The daemon supplies the harness/mode capability predicate. Pass the closed selection to the returned coordinator's `configure_selection` method. Use `status` or `cancel` for the same member. New operations and prepared retries check the live directory. A terminal replay reads the original receipt while the gateway is offline. Before launch, `GatewayModels.prepare_launch` checks the pinned binding, pending and cleanup markers, and Cell intent on both sides of provider I/O. For session recovery, pass the session's saved logical model ID. A change to the resolved group member preserves that ID. A renamed or missing ID requires explicit reconfiguration.
 
+A saved session uses its original member, harness, session reference and logical model ID. Reconfiguring that same ID on the same binding preserves the private transcript root. Restore pins the current revision for the new launch and checks it before and after gateway preparation.
+
 ### Operator cutover
 
 At the S2 public cutover, create a new private home using `mobe init`, log in to that home, configure the provider in Magpie and explicitly select the harness, mode and current logical model. Keep the previous home intact. S1 exposes the new format internally for isolated fresh homes. The existing public configure and launch methods continue to use stage 4b until their coordinated switch. No automatic recovery step converts old connection or native references into a gateway selection.
@@ -117,6 +119,15 @@ the preview. Failed destroy and idempotent replay preserve
 MODEL_CONFIGURATION_INCOMPLETE / bind / destroy-cleanup-pending and entityDeleted
 (true, false, or null when registry outcome is unknown). No Key enters that result.
 
+## Agy and schemaVersion 2 logical model bindings
+
+Selecting an Agy logical model in headless or interactive mode returns
+`MODEL_COMBINATION_UNSUPPORTED` with `phase=admission` and `reason=runtime-option`
+before provider lookup, binding preparation or a Cell write. Starting or restoring
+an existing Agy logical binding returns the same error before worker launch. The
+result carries no gateway address or credentials. Native Agy launches without a
+logical binding continue to use the existing harness configuration.
+
 ## Public configuration (stage 4b)
 
 `agent.model.configure`, `agent.model.status` and `agent.model.cancel` require the
@@ -127,12 +138,26 @@ All three have module-level MethodSpecs, closed params/results/errors and HTTP P
 projections. There is no worker permission or caller-provided trusted identity.
 
 Configure requires `operationId`, `expectedBindingRevision` (zero for an initial
-binding), `expectedCellRevision` and `configuration`: `authKind=connection`,
-`harness=pi`, `mode=headless`, exact manually supplied `model`, `connectionRef`
-and `configRevision`. The server derives intentDigest. Other declared harness/mode
-combinations refuse `MODEL_COMBINATION_UNSUPPORTED`; no defaults or alternate Key
-are substituted. Secret/grant authorization precedes preparation and is repeated
-when a pending operation resumes. Saving does not start a process or call a model.
+binding), `expectedCellRevision` and one of these closed configurations.
+
+- A saved Pi connection uses `authKind=connection`, `harness=pi`, `mode=headless`,
+  `model`, `connectionRef` and `configRevision`. Grant authorization precedes
+  preparation and repeats when a pending operation resumes.
+- Pi, Claude and Codex accept a logical selection with `harness`, `mode` and the
+  exact `model` from the gateway catalog. Both `headless` and `interactive` are
+  supported. A missing model returns `TARGET_NOT_FOUND` with `phase=validate`
+  and `reason=model-not-found` before preparation. Status returns the saved
+  logical configuration with `schemaVersion=2` and the binding revision.
+- A Jev selection uses `harness=jev`, `mode=headless` and an instance-qualified
+  `model`. A single ordinary gateway inference to `/v1/systemone` validates the
+  selection before preparation. A gateway refusal returns `SERVICE_UNAVAILABLE`
+  with `phase=validate`, `reason=gateway-refused` and numeric `gatewayStatus`.
+  An operation replay after preparation reuses the probe. If the daemon stops
+  after sending the probe but before recording preparation, a retry can send
+  another probe. The saved logical configuration carries `schemaVersion=2`.
+
+The server derives `intentDigest`. A separate start reads the saved binding and
+checks its revision and Cell intent before handing execution inputs to the worker.
 
 Preparation atomically stores the candidate and the original Cell member's kind/model
 (including absent keys). Its immutable coordination plan contains schemaVersion=1,

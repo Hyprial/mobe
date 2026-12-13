@@ -1,7 +1,8 @@
 # E2E verifier protocol
 
-The `e2e-verifier` Forgejo identity is the release-gate reviewer for Harness
-Bridge. It is not an implementation author or a general automation account.
+The E2E verifier is the release-gate reviewer for mobe. It acts through its own
+GitHub account, which is neither the implementation author nor a general
+automation account.
 
 ## Responsibilities
 
@@ -52,67 +53,52 @@ a partial pass.
 
 ## API authentication
 
-Use only the verifier's repository-local token file. It must be ignored by
-Git, owned by the local user, and mode `600`:
+Use the `gh` CLI signed in as the verifier's own GitHub account. Check the
+login before every gate; it must differ from the pull request author:
 
 ```bash
 set +x
-REPO_ROOT="$(git rev-parse --show-toplevel)"
-VERIFIER_TOKEN_FILE="$REPO_ROOT/.agents/skills/forgejo-ops/.e2e-verifier-token"
-test -f "$VERIFIER_TOKEN_FILE"
-test "$(stat -f '%Lp' "$VERIFIER_TOKEN_FILE")" = "600"
-VERIFIER_TOKEN="$(cat "$VERIFIER_TOKEN_FILE")"
-test -n "$VERIFIER_TOKEN"
-FORGEJO_API="https://code.hyprial.com/api/v1"
-FORGEJO_OWNER="HyprialOS"
-FORGEJO_REPO="$(basename -s .git "$(git remote get-url origin)")"
+REPO="Hyprial/mobe"
+PR="<number>"
+gh auth status
+VERIFIER_LOGIN="$(gh api user --jq .login)"
+PR_AUTHOR="$(gh pr view "$PR" --repo "$REPO" --json author --jq .author.login)"
+test "$VERIFIER_LOGIN" != "$PR_AUTHOR"
 ```
 
-Deriving `FORGEJO_REPO` from the checkout's `origin` keeps the calls pointed
-at the repository actually under review. Never print the token, enable shell
-tracing, use verbose HTTP output, or commit the token file. Unset
-`VERIFIER_TOKEN` as soon as the calls are complete.
+Never print a token, enable shell tracing, use verbose HTTP output, or commit
+credentials. `gh` keeps its credential in its own store; do not copy it into
+the repository.
 
 ## Pull request and review templates
 
 Read the pull request and record its exact head SHA before running the gate:
 
 ```bash
-PR_INDEX="18"
-curl --fail-with-body --silent --show-error \
-  --header "Authorization: token ${VERIFIER_TOKEN}" \
-  "$FORGEJO_API/repos/$FORGEJO_OWNER/$FORGEJO_REPO/pulls/$PR_INDEX"
+gh pr view "$PR" --repo "$REPO" --json headRefOid,baseRefName,state,author
 ```
 
 Post a non-verdict evidence comment while a run is incomplete:
 
 ```bash
-REVIEW_BODY="E2E evidence matrix: <sanitized matrix and evidence references>"
-jq -n --arg body "$REVIEW_BODY" \
-  '{body: $body, event: "COMMENT"}' | \
-curl --fail-with-body --silent --show-error \
-  --request POST \
-  --header "Authorization: token ${VERIFIER_TOKEN}" \
-  --header "Content-Type: application/json" \
-  --data-binary @- \
-  "$FORGEJO_API/repos/$FORGEJO_OWNER/$FORGEJO_REPO/pulls/$PR_INDEX/reviews"
+gh pr review "$PR" --repo "$REPO" --comment --body-file <sanitized-matrix.md>
 ```
 
-After the evidence matrix is complete, use the same endpoint with event
-`APPROVED` for a passing gate or `REQUEST_CHANGES` for a failing or blocked
-gate. Include the tested head SHA and evidence matrix in `body`. Inspect the
-returned review state and URL before reporting success, then run:
+After the evidence matrix is complete, submit `--approve` for a passing gate or
+`--request-changes` for a failing or blocked gate, with the tested head SHA and
+evidence matrix in the body file. Read the review back before reporting
+success:
 
 ```bash
-unset VERIFIER_TOKEN
+gh pr view "$PR" --repo "$REPO" --json reviews --jq '.reviews[-1] | {author: .author.login, state, submittedAt}'
 ```
 
 ## Author and reviewer separation
 
-The implementation author must not authenticate as `e2e-verifier`, run the
+The implementation author must not authenticate as the verifier, run the
 verifier decision on their own behalf, or approve their own pull request. The
 verifier must independently read the PR head, execute or validate the gate,
-and publish its own evidence. If Forgejo identifies the verifier as the PR
+and publish its own evidence. If GitHub identifies the verifier as the PR
 author, or the evidence was produced only by the author without independent
 verifier execution, the verifier must not approve; report the separation
 failure as a blocked release gate.

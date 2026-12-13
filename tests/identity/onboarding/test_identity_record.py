@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 import mobe.identity as identity_face
+import mobe.kernel as kernel_face
 from mobe.core.app.configuration import identity as daemon_identity
 from mobe.core.domain.cells.kinds.user.onboarding import identity_record
 from mobe.core.domain.cells.kinds.user.onboarding.identity_record import (
@@ -30,6 +31,7 @@ from mobe.core.domain.cells.kinds.user.onboarding.identity_record import (
     write_settings_owner,
 )
 from mobe.core.domain.cells.kinds.user.onboarding.ports import IdentitySnapshot
+from mobe.kernel.impl.configuration import home as kernel_home
 
 
 def _home(tmp_path: Path) -> Path:
@@ -54,7 +56,7 @@ def test_record_round_trip_preserves_unrelated_settings(tmp_path: Path) -> None:
     )
     path = write_settings_identity(
         "allenwoods",
-        mode="casdoor",
+        mode="oidc",
         issuer="https://issuer.example",
         user_id="u-1",
         username="Allen",
@@ -65,18 +67,18 @@ def test_record_round_trip_preserves_unrelated_settings(tmp_path: Path) -> None:
     assert record["version"] == 3
     assert record["daemon"] == {"port": 4321}
     assert record["owner"] == "allenwoods"
-    assert record["identityMode"] == "casdoor"
+    assert record["identityMode"] == "oidc"
     assert record["identityIssuer"] == "https://issuer.example"
     assert record["userId"] == "u-1"
     assert record["username"] == "Allen"
     assert "identityClaims" not in record
     assert read_settings_identity(mobe_home=home) == (
         "allenwoods",
-        "casdoor",
+        "oidc",
         "https://issuer.example",
     )
     assert read_settings_identity_metadata(mobe_home=home) == (
-        "casdoor",
+        "oidc",
         "https://issuer.example",
     )
 
@@ -84,11 +86,11 @@ def test_record_round_trip_preserves_unrelated_settings(tmp_path: Path) -> None:
 def test_identical_write_is_byte_stable(tmp_path: Path) -> None:
     home = _home(tmp_path)
     first = write_settings_identity(
-        "allenwoods", mode="casdoor", issuer="https://issuer.example", mobe_home=home
+        "allenwoods", mode="oidc", issuer="https://issuer.example", mobe_home=home
     )
     before = first.read_bytes()
     second = write_settings_identity(
-        "allenwoods", mode="casdoor", issuer="https://issuer.example", mobe_home=home
+        "allenwoods", mode="oidc", issuer="https://issuer.example", mobe_home=home
     )
     assert second == first
     assert second.read_bytes() == before
@@ -100,7 +102,7 @@ def test_writers_do_not_accept_an_identity_binding(tmp_path: Path) -> None:
     with pytest.raises(TypeError):
         write_settings_identity(
             "allenwoods",
-            mode="casdoor",
+            mode="oidc",
             issuer="https://issuer.example",
             identity_binding=_binding(),
             mobe_home=home,
@@ -120,7 +122,7 @@ def test_writers_leave_a_stored_binding_untouched(tmp_path: Path) -> None:
     )
     write_settings_identity(
         "allenwoods",
-        mode="casdoor",
+        mode="oidc",
         issuer="https://issuer.example",
         mobe_home=home,
     )
@@ -133,12 +135,12 @@ def test_writers_leave_a_stored_binding_untouched(tmp_path: Path) -> None:
 def test_owner_only_write_keeps_identity_metadata(tmp_path: Path) -> None:
     home = _home(tmp_path)
     write_settings_identity(
-        "allenwoods", mode="casdoor", issuer="https://issuer.example", mobe_home=home
+        "allenwoods", mode="oidc", issuer="https://issuer.example", mobe_home=home
     )
     write_settings_owner("allenwoods", mobe_home=home)
     assert read_settings_identity(mobe_home=home) == (
         "allenwoods",
-        "casdoor",
+        "oidc",
         "https://issuer.example",
     )
 
@@ -146,9 +148,10 @@ def test_owner_only_write_keeps_identity_metadata(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("mode", "issuer", "message"),
     [
-        ("casdoor", None, "requires a non-empty issuer"),
-        ("casdoor", "   ", "requires a non-empty issuer"),
+        ("oidc", None, "requires a non-empty issuer"),
+        ("oidc", "   ", "requires a non-empty issuer"),
         ("local-usage", "https://issuer.example", "must not retain an issuer"),
+        ("casdoor", "https://issuer.example", "unsupported identity mode"),
         ("legacy", None, "unsupported identity mode"),
     ],
 )
@@ -170,7 +173,7 @@ def test_owner_grammar_matches_both_write_surfaces(tmp_path: Path) -> None:
         lambda: write_settings_owner(reserved, mobe_home=home),
         lambda: write_settings_identity(
             reserved,
-            mode="casdoor",
+            mode="oidc",
             issuer="https://issuer.example",
             mobe_home=home,
         ),
@@ -179,7 +182,7 @@ def test_owner_grammar_matches_both_write_surfaces(tmp_path: Path) -> None:
             writer()
     with pytest.raises(ValueError, match="contain no ':'"):
         write_settings_identity(
-            "bad:owner", mode="casdoor", issuer="https://issuer.example", mobe_home=home
+            "bad:owner", mode="oidc", issuer="https://issuer.example", mobe_home=home
         )
     assert not (home / "settings.json").exists()
 
@@ -211,7 +214,7 @@ def test_malformed_settings_never_rewrites_the_file(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="cannot parse"):
         write_settings_identity(
             "allenwoods",
-            mode="casdoor",
+            mode="oidc",
             issuer="https://issuer.example",
             mobe_home=home,
         )
@@ -228,11 +231,15 @@ def test_settings_path_prefers_explicit_home() -> None:
     assert identity_record._settings_path(environ, explicit) == settings_path(
         environ, explicit
     )
+    for home in (explicit, None):
+        assert kernel_home._settings_path(environ, home) == settings_path(
+            environ, home
+        )
 
 
 def test_daemon_public_aliases_are_the_identity_authority(tmp_path: Path) -> None:
     assert daemon_identity.resolve_node_owner is identity_face.resolve_node_owner
-    assert daemon_identity.node_owner_or_none is identity_face.node_owner_or_none
+    assert kernel_face.node_owner_or_none is identity_face.node_owner_or_none
     assert daemon_identity.read_settings_identity is identity_face.read_settings_identity
     assert daemon_identity.write_settings_identity is identity_face.write_settings_identity
     assert daemon_identity.write_settings_owner is identity_face.write_settings_owner
@@ -242,13 +249,13 @@ def test_daemon_public_aliases_are_the_identity_authority(tmp_path: Path) -> Non
     home = _home(tmp_path)
     daemon_identity.write_settings_identity(
         "allenwoods",
-        mode="casdoor",
+        mode="oidc",
         issuer="https://issuer.example",
         mobe_home=home,
     )
     assert identity_face.read_settings_identity(mobe_home=home) == (
         "allenwoods",
-        "casdoor",
+        "oidc",
         "https://issuer.example",
     )
 
@@ -270,7 +277,7 @@ def test_strict_admission_distinguishes_missing_empty_and_owned(
 
     write_settings_identity(
         "allenwoods",
-        mode="casdoor",
+        mode="oidc",
         issuer="https://issuer.example",
         mobe_home=home,
     )
@@ -278,7 +285,7 @@ def test_strict_admission_distinguishes_missing_empty_and_owned(
     assert owned.present is True
     assert owned.snapshot == IdentitySnapshot(
         owner="allenwoods",
-        mode="casdoor",
+        mode="oidc",
         issuer="https://issuer.example",
     )
     assert read_identity_snapshot(home) == owned.snapshot
@@ -307,13 +314,18 @@ def test_strict_admission_accepts_a_legacy_owner_only_record(tmp_path: Path) -> 
         ("{not-json", "IDENTITY_SETTINGS_CORRUPT", ()),
         ("[]", "IDENTITY_SETTINGS_NOT_OBJECT", ()),
         (
-            '{"identityMode": "casdoor", "identityIssuer": "https://issuer.example"}',
+            '{"identityMode": "oidc", "identityIssuer": "https://issuer.example"}',
             "IDENTITY_RESIDUE_PRESENT",
             ("identityIssuer", "identityMode"),
         ),
         ('{"owner": 7}', "IDENTITY_OWNER_INVALID", ()),
         ('{"owner": ""}', "IDENTITY_OWNER_INVALID", ()),
         ('{"owner": "bad:owner"}', "IDENTITY_OWNER_INVALID", ()),
+        (
+            '{"owner": "allenwoods", "identityMode": "casdoor", "identityIssuer": "https://issuer.example"}',
+            "IDENTITY_SOURCE_UNAVAILABLE",
+            (),
+        ),
         (
             '{"owner": "allenwoods", "identityMode": 7}',
             "IDENTITY_METADATA_INVALID",
@@ -362,7 +374,7 @@ def test_strict_admission_refuses_symlinked_settings_without_following(
     source = _home(tmp_path / "source")
     write_settings_identity(
         "allenwoods",
-        mode="casdoor",
+        mode="oidc",
         issuer="https://issuer.example",
         mobe_home=source,
     )
@@ -390,7 +402,7 @@ def test_strict_admission_reads_only_the_explicit_home(
     source = _home(tmp_path / "source")
     write_settings_identity(
         "allenwoods",
-        mode="casdoor",
+        mode="oidc",
         issuer="https://issuer.example",
         mobe_home=source,
     )
@@ -405,7 +417,7 @@ def test_strict_admission_reads_only_the_explicit_home(
 def test_legacy_lenient_reader_still_hides_strict_failures(tmp_path: Path) -> None:
     home = _home(tmp_path)
     path = home / "settings.json"
-    path.write_text('{"identityMode": "casdoor"}', encoding="utf-8")
+    path.write_text('{"identityMode": "oidc"}', encoding="utf-8")
     assert read_settings_identity(mobe_home=home) is None
     path.write_text("{not-json", encoding="utf-8")
     assert read_settings_identity(mobe_home=home) is None
@@ -448,7 +460,7 @@ def test_onboarding_subject_requires_issuer_user_and_device(tmp_path: Path) -> N
     home = _home(tmp_path)
     write_settings_identity(
         "allenwoods",
-        mode="casdoor",
+        mode="oidc",
         issuer="https://issuer.example",
         user_id="u-1",
         mobe_home=home,
@@ -469,7 +481,7 @@ def test_onboarding_subject_never_falls_back_to_owner_or_a_shared_partition(
     home = _home(tmp_path)
     write_settings_identity(
         "allenwoods",
-        mode="casdoor",
+        mode="oidc",
         issuer="https://issuer.example",
         mobe_home=home,
     )
@@ -479,7 +491,7 @@ def test_onboarding_subject_never_falls_back_to_owner_or_a_shared_partition(
     other = _home(tmp_path / "other")
     write_settings_identity(
         "allenwoods",
-        mode="casdoor",
+        mode="oidc",
         issuer="https://issuer.example",
         user_id="u-1",
         mobe_home=other,
@@ -498,7 +510,7 @@ def test_onboarding_subject_requires_the_device_owner_to_match(tmp_path: Path) -
     home = _home(tmp_path)
     write_settings_identity(
         "allenwoods",
-        mode="casdoor",
+        mode="oidc",
         issuer="https://issuer.example",
         user_id="u-1",
         mobe_home=home,
@@ -516,7 +528,7 @@ def test_onboarding_identity_returns_one_consistent_view(tmp_path: Path) -> None
     home = _home(tmp_path)
     write_settings_identity(
         "allenwoods",
-        mode="casdoor",
+        mode="oidc",
         issuer="https://issuer.example",
         user_id="u-1",
         mobe_home=home,
@@ -602,7 +614,7 @@ def test_the_serving_uid_pairs_with_an_explicit_owner_and_the_settings_issuer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = _home(tmp_path)
-    _settings(home, owner="alice", userId=UID, identityMode="casdoor",
+    _settings(home, owner="alice", userId=UID, identityMode="oidc",
               identityIssuer="https://id.example")
     resolve = daemon_identity.resolve_user_identity
     common = {"mobe_home": home, "settings_issuer": "https://id.example"}

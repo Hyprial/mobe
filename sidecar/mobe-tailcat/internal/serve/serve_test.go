@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -88,9 +89,12 @@ func (s *session) finish(t *testing.T) {
 		t.Fatal("shutdown timeout")
 	}
 }
+func vFrame(fields string) string {
+	return `{"v":` + strconv.Itoa(proto.Version) + `,` + fields + `}`
+}
 func upFields(dir, keyFile string) map[string]any {
 	_ = os.Chmod(dir, 0700)
-	return map[string]any{"v": 7, "op": "up", "requestId": "up", "keyFile": keyFile, "addressFile": filepath.Join(dir, "dev.addr"), "membershipStore": filepath.Join(dir, "tailnet", "membership.json"), "owner": "alice", "deviceId": "device", "inboundTarget": "unix:" + filepath.Join(dir, "zenoh.sock")}
+	return map[string]any{"v": proto.Version, "op": "up", "requestId": "up", "keyFile": keyFile, "addressFile": filepath.Join(dir, "dev.addr"), "membershipStore": filepath.Join(dir, "tailnet", "membership.json"), "owner": "alice", "deviceId": "device", "inboundTarget": "unix:" + filepath.Join(dir, "zenoh.sock")}
 }
 func sendMap(t *testing.T, s *session, p map[string]any) {
 	t.Helper()
@@ -106,7 +110,7 @@ func TestLifecycle(t *testing.T) {
 	}
 	s := startSession(t)
 	hello := s.expect(t, "hello")
-	if hello.Sidecar == "" || hello.Tailcat == "" || len(hello.Capabilities) != 14 {
+	if hello.Sidecar == "" || hello.Tailcat == "" || len(hello.Capabilities) != 15 {
 		t.Fatal("bad hello")
 	}
 	derp := relay.Config()
@@ -124,20 +128,20 @@ func TestLifecycle(t *testing.T) {
 	if !strings.HasPrefix(running.ServerPublic, "nodekey:") || !strings.HasPrefix(running.ClientPublic, "nodekey:") || running.Peers == nil || len(*running.Peers) != 0 || running.DERPMapSource != "override" {
 		t.Fatal("bad running projection")
 	}
-	sendMap(t, s, map[string]any{"v": 7, "op": "derive-client-key", "requestId": "derive-1", "serverPublic": running.ServerPublic})
+	sendMap(t, s, map[string]any{"v": proto.Version, "op": "derive-client-key", "requestId": "derive-1", "serverPublic": running.ServerPublic})
 	derived := s.expect(t, "client-key-derived")
 	if derived.RequestID != "derive-1" || derived.ServerPublic != running.ServerPublic || derived.ClientPublic == running.ClientPublic {
 		t.Fatal("bad derived key")
 	}
-	s.send(t, `{"v":7,"op":"status"}`)
+	s.send(t, vFrame(`"op":"status"`))
 	if status := s.expect(t, "state"); status.State != "Running" || status.ConnectionTelemetry == nil {
 		t.Fatal("bad status")
 	}
-	s.send(t, `{"v":7,"op":"membership-status","requestId":"members","params":{}}`)
+	s.send(t, vFrame(`"op":"membership-status","requestId":"members","params":{}`))
 	if e := s.expect(t, "membership-result"); e.RequestID != "members" {
 		t.Fatal("lost correlation")
 	}
-	s.send(t, `{"v":7,"op":"down"}`)
+	s.send(t, vFrame(`"op":"down"`))
 	s.finish(t)
 	address, err := os.ReadFile(filepath.Join(dir, "dev.addr"))
 	if err != nil {
@@ -169,7 +173,7 @@ func TestLifecycle(t *testing.T) {
 func TestBadRequests(t *testing.T) {
 	s := startSession(t)
 	s.expect(t, "hello")
-	for _, line := range []string{`{"v":7,"op":"unknown"}`, `{"v":7,"op":"status","mystery":1}`, `not json`} {
+	for _, line := range []string{vFrame(`"op":"unknown"`), vFrame(`"op":"status","mystery":1`), `not json`} {
 		s.send(t, line)
 		s.expectError(t, proto.CodeBadRequest)
 	}
@@ -177,7 +181,7 @@ func TestBadRequests(t *testing.T) {
 		s.send(t, line)
 		s.expectError(t, "SIDECAR_PROTOCOL_MISMATCH")
 	}
-	s.send(t, `{"v":7,"op":"status"}`)
+	s.send(t, vFrame(`"op":"status"`))
 	if s.expect(t, "state").State != "Down" {
 		t.Fatal("not down")
 	}
@@ -188,28 +192,34 @@ func TestParseErrorEchoesOnlyValidRequestID(t *testing.T) {
 	s := startSession(t)
 	s.expect(t, "hello")
 	for _, op := range []string{"allow", "map-service", "member-revoke"} {
-		sendMap(t, s, map[string]any{"v": 7, "op": op, "requestId": "bad"})
+		sendMap(t, s, map[string]any{"v": proto.Version, "op": op, "requestId": "bad"})
 		e := s.expect(t, "error")
 		if e.RequestID != "bad" || e.Code != proto.CodeBadRequest {
 			t.Fatal("lost error correlation")
 		}
 	}
-	sendMap(t, s, map[string]any{"v": 7, "op": "allow", "requestId": strings.Repeat("x", 129)})
+	sendMap(t, s, map[string]any{"v": proto.Version, "op": "allow", "requestId": strings.Repeat("x", 129)})
 	if s.expect(t, "error").RequestID != "" {
 		t.Fatal("oversized correlation echoed")
 	}
-	s.send(t, `{"v":7,"op":"down"}`)
+	s.send(t, vFrame(`"op":"down"`))
 	s.finish(t)
 }
 func TestNotUpErrors(t *testing.T) {
 	s := startSession(t)
 	s.expect(t, "hello")
-	for _, line := range []string{`{"v":7,"op":"map-peer","peer":"a","address":"tcPlaceholder","slot":"/a/s0"}`, `{"v":7,"op":"unmap-peer","peer":"a"}`, `{"v":7,"op":"expose","port":8447,"target":"tcp:127.0.0.1:80","proxyProtocol":"","admission":"allow"}`, `{"v":7,"op":"peer-key","addr":"[fd7a::1]:8447"}`, `{"v":7,"op":"membership-status","requestId":"r","params":{}}`} {
+	for _, line := range []string{
+		vFrame(`"op":"map-peer","peer":"a","address":"tcPlaceholder","slot":"/a/s0"`),
+		vFrame(`"op":"unmap-peer","peer":"a"`),
+		vFrame(`"op":"expose","port":8447,"target":"tcp:127.0.0.1:80","proxyProtocol":"","admission":"allow"`),
+		vFrame(`"op":"peer-key","addr":"[fd7a::1]:8447"`),
+		vFrame(`"op":"membership-status","requestId":"r","params":{}`),
+	} {
 		s.send(t, line)
 		s.expectError(t, proto.CodeNotUp)
 	}
 	for _, op := range []string{"unmap-service", "service-status"} {
-		p := map[string]any{"v": 7, "op": op, "requestId": "r"}
+		p := map[string]any{"v": proto.Version, "op": op, "requestId": "r"}
 		if op == "unmap-service" {
 			p["name"] = "api"
 		}
@@ -218,11 +228,11 @@ func TestNotUpErrors(t *testing.T) {
 			t.Fatal("bad service error")
 		}
 	}
-	s.send(t, `{"v":7,"op":"map-peer","requestId":"map","peer":"a","address":"tcPlaceholder","slot":"/a/s0"}`)
+	s.send(t, vFrame(`"op":"map-peer","requestId":"map","peer":"a","address":"tcPlaceholder","slot":"/a/s0"`))
 	if e := s.expect(t, "error"); e.RequestID != "map" || e.Code != proto.CodeNotUp {
 		t.Fatal("bad map error")
 	}
-	s.send(t, `{"v":7,"op":"down"}`)
+	s.send(t, vFrame(`"op":"down"`))
 	s.finish(t)
 }
 func TestKeyFileInvalid(t *testing.T) {
@@ -232,11 +242,11 @@ func TestKeyFileInvalid(t *testing.T) {
 	sendMap(t, s, upFields(dir, filepath.Join(dir, "absent.key")))
 	s.expect(t, "state")
 	s.expectError(t, proto.CodeKeyFileInvalid)
-	s.send(t, `{"v":7,"op":"status"}`)
+	s.send(t, vFrame(`"op":"status"`))
 	if s.expect(t, "state").State != "Down" {
 		t.Fatal("not down")
 	}
-	s.send(t, `{"v":7,"op":"down"}`)
+	s.send(t, vFrame(`"op":"down"`))
 	s.finish(t)
 }
 
@@ -251,7 +261,7 @@ func TestExposeKeysThroughServe(t *testing.T) {
 	s.expect(t, "hello")
 	derp := relay.Config()
 	up := upFields(dir, keyFile)
-	up["v"] = 7
+	up["v"] = proto.Version
 	up["derp"] = map[string]any{"host": derp.Host, "derpPort": derp.DERPPort, "stunPort": derp.STUNPort, "insecureForTests": true}
 	sendMap(t, s, up)
 	s.expect(t, "state")
@@ -262,7 +272,7 @@ func TestExposeKeysThroughServe(t *testing.T) {
 		<-s.raw
 	}
 	sendMap(t, s, map[string]any{
-		"v": 7, "op": "expose", "requestId": "exp-1",
+		"v": proto.Version, "op": "expose", "requestId": "exp-1",
 		"port": 8447, "target": "tcp:127.0.0.1:8080", "proxyProtocol": "",
 		"admission": "keys", "keys": []string{keyA},
 	})
@@ -276,7 +286,7 @@ func TestExposeKeysThroughServe(t *testing.T) {
 	}
 
 	sendMap(t, s, map[string]any{
-		"v": 7, "op": "expose", "requestId": "exp-2",
+		"v": proto.Version, "op": "expose", "requestId": "exp-2",
 		"port": 8447, "target": "tcp:127.0.0.1:8080", "proxyProtocol": "",
 		"admission": "keys", "keys": []string{},
 	})
@@ -287,7 +297,7 @@ func TestExposeKeysThroughServe(t *testing.T) {
 	<-s.raw
 
 	sendMap(t, s, map[string]any{
-		"v": 7, "op": "expose", "requestId": "exp-allow",
+		"v": proto.Version, "op": "expose", "requestId": "exp-allow",
 		"port": 8447, "target": "tcp:127.0.0.1:8080", "proxyProtocol": "",
 		"admission": "allow",
 	})
@@ -301,7 +311,7 @@ func TestExposeKeysThroughServe(t *testing.T) {
 	}
 
 	sendMap(t, s, map[string]any{
-		"v": 7, "op": "expose", "requestId": "exp-no-admission",
+		"v": proto.Version, "op": "expose", "requestId": "exp-no-admission",
 		"port": 8447, "target": "tcp:127.0.0.1:8080", "proxyProtocol": "",
 	})
 	missingAdmission := s.expect(t, "error")
@@ -310,7 +320,7 @@ func TestExposeKeysThroughServe(t *testing.T) {
 	}
 
 	sendMap(t, s, map[string]any{
-		"v": 7, "op": "expose", "requestId": "exp-bad",
+		"v": proto.Version, "op": "expose", "requestId": "exp-bad",
 		"port": 8447, "target": "tcp:127.0.0.1:8080", "proxyProtocol": "",
 		"admission": "keys",
 	})
@@ -324,7 +334,7 @@ func TestExposeKeysThroughServe(t *testing.T) {
 		overCap[i] = fmt.Sprintf("nodekey:%064x", i+1)
 	}
 	sendMap(t, s, map[string]any{
-		"v": 7, "op": "expose", "requestId": "exp-over-cap",
+		"v": proto.Version, "op": "expose", "requestId": "exp-over-cap",
 		"port": 8447, "target": "tcp:127.0.0.1:8080", "proxyProtocol": "",
 		"admission": "keys", "keys": overCap,
 	})
@@ -332,12 +342,92 @@ func TestExposeKeysThroughServe(t *testing.T) {
 	if tooMany.Code != proto.CodeBadRequest || tooMany.RequestID != "exp-over-cap" {
 		t.Fatalf("over-cap expose error = %+v", tooMany)
 	}
-	s.send(t, `{"v":7,"op":"status","requestId":"still-alive"}`)
+	s.send(t, vFrame(`"op":"status","requestId":"still-alive"`))
 	alive := s.expect(t, "state")
 	if alive.RequestID != "still-alive" || alive.State != "Running" {
 		t.Fatalf("sidecar did not stay alive after over-cap expose: %+v", alive)
 	}
 
-	s.send(t, `{"v":7,"op":"down"}`)
+	s.send(t, vFrame(`"op":"down"`))
+	s.finish(t)
+}
+
+func TestMobileExposeThroughServe(t *testing.T) {
+	relay := labrelay.Start(t)
+	dir := t.TempDir()
+	keyFile := filepath.Join(dir, "dev.key")
+	if _, err := keys.Generate(keyFile, false); err != nil {
+		t.Fatal(err)
+	}
+	ingressDir := filepath.Join(dir, "mobile-ingress")
+	if err := os.MkdirAll(ingressDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ingressDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := "unix:" + filepath.Join(ingressDir, "mobile.sock")
+
+	s := startSession(t)
+	hello := s.expect(t, "hello")
+	foundCap := false
+	for _, cap := range hello.Capabilities {
+		if cap == "mobile-expose-v1" {
+			foundCap = true
+			break
+		}
+	}
+	if !foundCap {
+		t.Fatalf("hello capabilities missing mobile-expose-v1: %v", hello.Capabilities)
+	}
+
+	derp := relay.Config()
+	up := upFields(dir, keyFile)
+	up["v"] = proto.Version
+	up["controlPort"] = 7448
+	up["peerPort"] = 7447
+	up["derp"] = map[string]any{"host": derp.Host, "derpPort": derp.DERPPort, "stunPort": derp.STUNPort, "insecureForTests": true}
+	sendMap(t, s, up)
+	s.expect(t, "state")
+	s.expect(t, "state")
+
+	sendMap(t, s, map[string]any{
+		"v": proto.Version, "op": "mobile-expose", "requestId": "mob-tcp",
+		"port": 7449, "target": "tcp:127.0.0.1:8080",
+	})
+	badTCP := s.expect(t, "error")
+	if badTCP.Code != proto.CodeBadRequest || badTCP.RequestID != "mob-tcp" {
+		t.Fatalf("tcp mobile-expose error = %+v", badTCP)
+	}
+
+	sendMap(t, s, map[string]any{
+		"v": proto.Version, "op": "mobile-expose", "requestId": "mob-7448",
+		"port": 7448, "target": target,
+	})
+	conflict := s.expect(t, "error")
+	if conflict.Code != proto.CodePortInUse || conflict.RequestID != "mob-7448" {
+		t.Fatalf("controlPort conflict error = %+v", conflict)
+	}
+
+	sendMap(t, s, map[string]any{
+		"v": proto.Version, "op": "mobile-expose", "requestId": "mob-1",
+		"port": 7449, "target": target,
+	})
+	exposed := s.expect(t, "mobile-exposed")
+	if exposed.RequestID != "mob-1" || exposed.Port != 7449 || exposed.Target != target ||
+		exposed.ProxyProtocol == nil || *exposed.ProxyProtocol != "v2" {
+		t.Fatalf("unexpected mobile-exposed event: %+v", exposed)
+	}
+
+	sendMap(t, s, map[string]any{
+		"v": proto.Version, "op": "mobile-unexpose", "requestId": "mob-2",
+		"port": 7449,
+	})
+	unexposed := s.expect(t, "mobile-unexposed")
+	if unexposed.RequestID != "mob-2" || unexposed.Port != 7449 {
+		t.Fatalf("unexpected mobile-unexposed event: %+v", unexposed)
+	}
+
+	s.send(t, vFrame(`"op":"down"`))
 	s.finish(t)
 }

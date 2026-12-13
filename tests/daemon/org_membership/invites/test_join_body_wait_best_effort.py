@@ -12,7 +12,7 @@
 #   the wait at once with an ``org.join.body-wait-ended`` log and the next
 #   steps give the baseline result.  Wire tests go through ``METHOD_REGISTRY``
 #   and a real ``ActorHostRegistry`` so the closed error schemas are checked;
-#   raising had turned all six ``org.join`` / ``org.execute`` cases into
+#   raising had turned the ``org.join`` early-exit cases into
 #   ``DAEMON_ERROR`` (F10b review).  A close is injected on a thread and the
 #   join is held at the wait's end until it finishes, as in the baseline where
 #   the close completes before the next step.  They are RED on F10b
@@ -36,7 +36,7 @@ import pytest
 from mobe.core.domain.cells.kinds.org.network import binding as org_binding
 from mobe.core.domain.cells.kinds.org.network.policy import ACL_POLICY_DOC
 from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
-from mobe.identity import ORG_META_DOC
+from mobe.identity import ORG_META_DOC, decode_invite
 from mobe.kernel import DaemonRequestError
 from tests.daemon.org_membership.invites.test_join_late_bodies import (
     INVITEE,
@@ -144,10 +144,17 @@ def _joined_with_held_bodies(
     tmp_path: Path, owner_org: OwnerOrg, gates: tuple[SyncGate, ...], **node: Any
 ) -> InviteeNode:
     invitee = InviteeNode(tmp_path, owner_org, gates=gates, **node)
-    invitee.runtime.facade.join(owner_org.directory_id)
-    invitee.runtime.facade.join(owner_org.acl_id)
-    for gate in gates:
-        assert gate.reached.wait(2.0)
+    try:
+        invitee.service._redeem_tailnet(decode_invite(owner_org.link))
+        invitee.runtime.facade.join(owner_org.directory_id)
+        invitee.runtime.facade.join(owner_org.acl_id)
+        for gate in gates:
+            assert gate.reached.wait(2.0)
+    except BaseException:
+        for gate in gates:
+            gate.open()
+        invitee.close()
+        raise
     return invitee
 
 
@@ -280,11 +287,10 @@ def test_wait_ends_quietly_on_early_exits(
         invitee.close()
 
 
-@pytest.mark.parametrize("method", ["org.join", "org.execute"])
 @pytest.mark.parametrize(("event", "code", "reason"), EARLY_EXITS)
 def test_join_rpc_keeps_baseline_outcome_when_wait_ends_early(
     tmp_path: Path, owner_org: OwnerOrg, monkeypatch: pytest.MonkeyPatch,
-    method: str, event: str, code: str, reason: str | None,
+    event: str, code: str, reason: str | None,
 ) -> None:
     """F10c: through ``METHOD_REGISTRY`` the outcome is the baseline's, never ``DAEMON_ERROR``.
 
@@ -298,7 +304,7 @@ def test_join_rpc_keeps_baseline_outcome_when_wait_ends_early(
     invitee = InviteeNode(tmp_path, owner_org, gates=(acl_gate,))
     try:
         box, log, elapsed = _ended_during_wait(
-            lambda: invitee.invoke(method, {"link": owner_org.link}),
+            lambda: invitee.invoke("org.join", {"link": owner_org.link}),
             event, invitee, owner_org, acl_gate,
         )
         assert elapsed < 5.0
@@ -317,39 +323,6 @@ def test_join_rpc_keeps_baseline_outcome_when_wait_ends_early(
                 "connect-inviter", "join-org", "register-device", "connect-members",
             ]
             assert invitee.own_device_rows() == [invitee.node]
-    finally:
-        acl_gate.open()
-        invitee.close()
-
-
-@pytest.mark.parametrize(("event", "code", "reason"), EARLY_EXITS)
-def test_accept_rpc_reports_declared_code_when_wait_ends_early(
-    tmp_path: Path, owner_org: OwnerOrg, monkeypatch: pytest.MonkeyPatch,
-    event: str, code: str, reason: str | None,
-) -> None:
-    """F10c: accept reports the declared ``no-holder-online`` from its read-back.
-
-    Same as baseline ``8a38c910a8`` with the ACL body held at the event (F10c
-    probe, ``base-gated``).  With the body already there the baseline gives
-    ``unavailable``/``register-device`` on close and success on detach; F10c
-    measures the same in that timing, where the wait has already returned.
-    """
-
-    monkeypatch.setattr(org_binding, "JOIN_BODY_WAIT_SECONDS", 20.0, raising=False)
-    acl_gate = SyncGate(owner_org.acl_id)
-    invitee = InviteeNode(tmp_path, owner_org, gates=(acl_gate,))
-    try:
-        box, log, elapsed = _ended_during_wait(invitee.accept, event, invitee, owner_org, acl_gate)
-        assert elapsed < 5.0
-        assert [(row["code"], row["reason"]) for row in log.named("org.join.body-wait-ended")] == [
-            (code, reason)
-        ]
-        error = box.get("error")
-        assert isinstance(error, DaemonRequestError), box
-        assert error.code == "no-holder-online"
-        assert error.data is not None
-        assert (error.data["missingStep"], error.data["status"]) == ("acl-applied", "partial")
-        assert invitee.own_device_rows() == []
     finally:
         acl_gate.open()
         invitee.close()

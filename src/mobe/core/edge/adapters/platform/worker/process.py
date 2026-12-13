@@ -10,6 +10,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .daemon_link import AdapterDaemonLink, WorkerDisconnected
 from .wire import (
@@ -21,6 +22,9 @@ from .wire import (
     recv_worker_frame,
     require_worker_identity,
 )
+
+if TYPE_CHECKING:
+    from mobe.kernel import ActorHost
 
 
 READY_FD_ENV_VAR = "MOBE_ADAPTER_READY_FD"
@@ -114,6 +118,7 @@ class AdapterWorkerProcess:
         callback_handler=None,
         request_handler=None,
         closed_callback=None,
+        actor_host: ActorHost,
     ) -> None:
         self._process = process
         self.spec = spec
@@ -125,6 +130,7 @@ class AdapterWorkerProcess:
         self._callback_handler = callback_handler
         self._request_handler = request_handler
         self._closed_callback = closed_callback
+        self._actor_host = actor_host
         self._guard = threading.Lock()
         self._state = STARTING
         self._error: str | None = None
@@ -208,6 +214,7 @@ class AdapterWorkerProcess:
                 callback_handler=self._callback_handler,
                 request_handler=self._request_handler,
                 closed_callback=self._closed_callback,
+                actor_host=self._actor_host,
             )
             with self._guard:
                 self._ready_frame = frame
@@ -313,6 +320,7 @@ class AdapterWorkerLauncher:
         callback_handler=None,
         request_handler=None,
         closed_callback=None,
+        actor_host: ActorHost,
     ) -> None:
         self.state_dir = Path(state_dir)
         self.command = tuple(command or ())
@@ -328,6 +336,7 @@ class AdapterWorkerLauncher:
         self.callback_handler = callback_handler
         self.request_handler = request_handler
         self.closed_callback = closed_callback
+        self.actor_host = actor_host
 
     def spawn(self, spec: WorkerLaunchSpec) -> AdapterWorkerProcess:
         listeners = {
@@ -408,6 +417,7 @@ class AdapterWorkerLauncher:
             callback_handler=self.callback_handler,
             request_handler=self.request_handler,
             closed_callback=self.closed_callback,
+            actor_host=self.actor_host,
         )
 
     def start(self, spec: WorkerLaunchSpec) -> AdapterWorkerProcess:

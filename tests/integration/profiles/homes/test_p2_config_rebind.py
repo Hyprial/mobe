@@ -149,7 +149,7 @@ def test_rebind_repairs_malformed_c_real_headless_start_and_exact_rollback(
         "cwd": str(home / "workspace"),
     }
     with pytest.raises(DaemonRequestError) as failed:
-        app.handle("lifecycle.start", start)
+        app._ipc_lifecycle_start("lifecycle.start", start)  # noqa: SLF001
     assert failed.value.code == "AGENT_HOME_ACCESS_FAILED"
     agent_before = app.agents.require("manager")
 
@@ -182,7 +182,7 @@ def test_rebind_repairs_malformed_c_real_headless_start_and_exact_rollback(
     )
     assert app._agent_registry.home_receipt("manager") == receipt_before
 
-    started = app.handle("lifecycle.start", start)
+    started = app._ipc_lifecycle_start("lifecycle.start", start)  # noqa: SLF001
     assert started["ok"] is True
     assert len(_StubPiProcess.instances) == 1
     context = _StubPiProcess.instances[0].worker_channel.runtime_context
@@ -695,26 +695,16 @@ def test_rebind_invalidates_a_prepared_runtime_context(
         "agent.config.rebind", {"name": "offered", "source": str(source)}
     )
     assert rebound["state"] == "complete"
-    failure: DaemonRequestError | None = None
-    acquired: dict[str, object] | None = None
+    acquired = None
     try:
-        acquired = app.handle(
-            "agent.runtime-launch.acquire",
-            {"launchToken": context.launch_token},
-        )
-    except DaemonRequestError as error:
-        failure = error
+        with pytest.raises(Exception) as caught:
+            acquired = app._acquire_agent_runtime_launch(context.launch_token)
     finally:
         if acquired is not None:
-            app.handle(
-                "agent.runtime-launch.release",
-                {
-                    "leaseToken": acquired["leaseToken"],
-                    "operationId": acquired["operationId"],
-                },
+            app._release_agent_runtime_launch(
+                acquired.lease_token, operation_id=acquired.correlation_id
             )
-    assert failure is not None
-    assert failure.code == "AGENT_RUNTIME_CONTEXT_STALE"
+    assert getattr(caught.value, "code", None) == "AGENT_RUNTIME_CONTEXT_STALE"
 
 
 def test_rebind_rechecks_durable_desired_before_binding_mutations(

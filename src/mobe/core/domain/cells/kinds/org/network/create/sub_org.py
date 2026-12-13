@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -25,11 +25,13 @@ import uuid
 from mobe.core.edge.services.forwarding.membership.hardening.left_orgs import read_left_orgs
 from mobe.core.domain.cells.kinds.org.network.binding import resolve_org_directory_space
 from mobe.core.domain.cells.kinds.org.network.lifecycle.authority import authority_devices
+from mobe.core.domain.cells.kinds.org.network.policy import roles_from_space
 from mobe.core.domain.cells.kinds.org.network.state import (
     inspect_org_create_intent,
     org_create_intent,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
+from mobe.core.runtime.ports import AllLocal, SubSpace
 from mobe.identity import ORG_META_DOC, org_from_space_name, org_space_name
 from mobe.kernel import canonical_user_uri, ipc_errors
 
@@ -727,42 +729,43 @@ def verify_inherited_tailnet_ready(
 ) -> None:
     """Confirm parent tailnet already exists on this device with active local authority."""
 
-    if getattr(service, "_network_isolated", False):
-        return
     from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 
-    status = service._tailnet_call("membership-status", {})
-    tailnets = status.get("tailnets", ()) if isinstance(status, Mapping) else ()
-    if existing_space_id is not None and any(
-        isinstance(item, Mapping) and item.get("tailnetId") == existing_space_id
-        for item in tailnets
-    ):
+    if existing_space_id is not None and getattr(service, "_tailnet", None) is not None:
+        try:
+            service._bind_scope(
+                SubSpace(space_id=existing_space_id, root_space_id=tailnet_id)
+            )
+        except ValueError as error:
+            raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", str(error)) from error
+    if getattr(service, "_network_isolated", False):
+        return
+    snapshot = service._tailnet_status(AllLocal())
+    if snapshot.source == "unavailable":
+        raise OrgNetworkError(
+            "MEMBERSHIP_NOT_INITIALIZED",
+            f"inherited parent tailnet {tailnet_id!r} is not initialized on this machine",
+        )
+    if existing_space_id is not None and snapshot.tailnet(existing_space_id) is not None:
         raise OrgNetworkError(
             "ORG_ACTION_NOT_AUTHORIZED",
             f"org space {existing_space_id!r} already has its own initialized tailnet and cannot be reparented",
         )
-    matched = next(
-        (
-            item
-            for item in tailnets
-            if isinstance(item, Mapping) and item.get("tailnetId") == tailnet_id
-        ),
-        None,
-    )
+    matched = snapshot.tailnet(tailnet_id)
     if matched is None:
         raise OrgNetworkError(
             "MEMBERSHIP_NOT_INITIALIZED",
             f"inherited parent tailnet {tailnet_id!r} is not initialized on this machine",
         )
     local_node_id = getattr(service, "_node_id", None)
-    authority_device_id = matched.get("authorityDeviceId")
+    authority_device_id = matched.authority_device_id
     if (
         not isinstance(local_node_id, str)
         or not local_node_id
-        or matched.get("role") != "authority"
+        or matched.role != "authority"
         or not isinstance(authority_device_id, str)
         or authority_device_id != local_node_id
-        or matched.get("memberReady") is False
+        or matched.member_ready is False
     ):
         raise OrgNetworkError(
             "AUTHORITY_REQUIRED",
@@ -816,10 +819,14 @@ def sub_org_removal(
     self_leave: bool,
     operation_id: str | None,
     device_ids: list[str] | None,
+    member_seat: Callable[[], dict] | None = None,
 ) -> dict[str, Any]:
     """Perform confirmed sub-org member removal or leave without revoking shared parent tailnet."""
 
     from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
+
+    if device_ids or (not confirmed and device_ids is not None):
+        raise OrgNetworkError(ipc_errors.INVALID_ARGUMENT, "Manage network devices in the root org.")
 
     target_owner = user.removeprefix("user:")
     op_dir = Path(home) / "state" / "sub-org-removal"
@@ -848,13 +855,16 @@ def sub_org_removal(
             "requiresConfirmation": True,
             "tailnetUnchanged": True,
         }
-        op_path.write_text(json.dumps(preview, sort_keys=True), encoding="utf-8")
+        stored = preview if member_seat is None else {**preview, "_memberSeat": member_seat()}
+        op_path.write_text(json.dumps(stored, sort_keys=True), encoding="utf-8")
         return preview
 
     if (
         saved is None
         or saved.get("phase") != "pending-confirmation"
+        or saved.get("deviceIds") != []
         or operation_id != saved.get("operationId")
+        or (member_seat is not None and saved.get("_memberSeat") != member_seat())
     ):
         raise OrgNetworkError(
             "REMOVAL_CONFIRMATION_STALE",
@@ -908,7 +918,16 @@ def list_orgs_payload(service: Any) -> dict[str, Any]:
         else {}
     )
     for org in orgs:
-        space = service._find_space(org_space_name(org))
+        space = service._require_space(org)
+        try:
+            roles = roles_from_space(
+                service._fs, space.space_id, space.owner, member_modes=("ro", "rw"),
+            )
+        except (OrgFsError, ValueError) as error:
+            raise OrgFsError(
+                "unavailable",
+                {"spaceId": space.space_id, "message": "directory membership unavailable"},
+            ) from error
         try:
             devices = len(service._store.list_devices(org))
         except (OrgFsError, ValueError) as error:
@@ -916,25 +935,19 @@ def list_orgs_payload(service: Any) -> dict[str, Any]:
                 "warn", "org", "org.list.directory-failed", org=org, detail=str(error)
             )
             devices = 0
-        tailnet_id = (
-            effective_tailnet_id(
-                service._fs, service._home, org, space_id=space.space_id
-            )
-            if space is not None
-            else None
+        tailnet_id = effective_tailnet_id(
+            service._fs, service._home, org, space_id=space.space_id
         )
         parent_org, _ = sub_org_binding(
-            service._fs, service._home, org, space_id=space.space_id if space else None
+            service._fs, service._home, org, space_id=space.space_id
         )
         row: dict[str, Any] = {
             "org": org,
-            "spaceId": space.space_id if space is not None else None,
-            "role": service._role_of(org),
+            "spaceId": space.space_id,
+            "role": roles.get(service._owner),
             "devices": devices,
             "state": service._org_state(org),
-            "authorityDevice": (
-                authority.get(tailnet_id) if tailnet_id is not None else None
-            ),
+            "authorityDevice": authority.get(tailnet_id),
         }
         if parent_org is not None:
             row["parent"] = parent_org

@@ -21,7 +21,7 @@ def admitted(tmp_path, monkeypatch):
 
 def write_identity(home, owner="alice@example.test", issuer="https://issuer.example.test"):
     (home / "settings.json").write_text(json.dumps({
-        "owner": owner, "identityMode": "casdoor", "identityIssuer": issuer,
+        "owner": owner, "identityMode": "oidc", "identityIssuer": issuer,
     }))
 
 
@@ -97,7 +97,8 @@ def test_real_isolated_worker_commit_reconciles_under_continuous_locks(admitted)
         AuthProfile, CommitPermit, IdentityCredentialService,
         IdentityTransactionBusy, IdentityTransactionLock,
     )
-    from mobe.core.app.configuration.ownership import DaemonOwnershipBusy, DaemonStateOwnershipFence
+    from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+    from mobe.kernel import DaemonOwnershipBusy
     from tests.fixtures.network.fake_oidc import FakeOidcConfig, fake_oidc
 
     with fake_oidc(FakeOidcConfig(pending_polls=0)) as server:

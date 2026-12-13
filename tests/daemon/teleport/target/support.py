@@ -93,7 +93,6 @@ OWNER = "owner-1"
 AGENT = "worker"
 SOURCE_URI = "agent://owner-1/node-a/worker"
 TARGET_URI = "agent://owner-1/node-b/worker"
-PUBLIC_KEY = bytes(range(32))
 SESSION = "sess-1"
 CHUNK = 4096
 
@@ -205,21 +204,19 @@ class FakeHost:
 
     node_id: str = NODE
     owner: str = OWNER
-    public_key: bytes = PUBLIC_KEY
     existing: set[str] = field(default_factory=set)
     supported: set[str] = field(default_factory=lambda: {"claude", "codex", "pi"})
     failures: dict[str, BaseException] = field(default_factory=dict)
     undo_failures: dict[str, BaseException] = field(default_factory=dict)
-    start_result: object = "echo"
-    start_gate: threading.Event | None = None
-    start_entered: threading.Event = field(default_factory=threading.Event)
+    save_gate: threading.Event | None = None
+    save_entered: threading.Event = field(default_factory=threading.Event)
     calls: list[str] = field(default_factory=list)
     threads: dict[str, int] = field(default_factory=dict)
     land_args: list[tuple[Path, str, str, str]] = field(default_factory=list)
-    start_args: list[tuple[tuple[str, ...], str | None, float]] = field(default_factory=list)
+    sessions: list[str | None] = field(default_factory=list)
     landed: set[str] = field(default_factory=set)
     active: set[str] = field(default_factory=set)
-    running: set[str] = field(default_factory=set)
+    stopped: set[str] = field(default_factory=set)
 
     def _enter(self, name: str) -> None:
         self.calls.append(name)
@@ -230,9 +227,6 @@ class FakeHost:
 
     def runtime_supported(self, harness: str) -> bool:
         return harness in self.supported
-
-    def recipient_public_key(self) -> bytes:
-        return self.public_key
 
     def land(self, bundle_dir: Path, *, name: str, harness: str):
         self._enter("land")
@@ -269,22 +263,15 @@ class FakeHost:
         if "deactivate" in self.undo_failures:
             raise self.undo_failures["deactivate"]
 
-    def start(
-        self, landed, *, args: Sequence[str], session_ref: str | None, timeout: float
-    ) -> str | None:
-        self._enter("start")
-        self.start_args.append((tuple(args), session_ref, timeout))
-        self.running.add(landed.name)
-        self.start_entered.set()
-        if self.start_gate is not None:
-            assert self.start_gate.wait(30.0)
-        if "start" in self.failures:
-            raise self.failures["start"]
-        return session_ref if self.start_result == "echo" else self.start_result
-
-    def stop(self, landed) -> None:
-        self._enter("stop")
-        self.running.discard(landed.name)
+    def save_stopped(self, landed, bundle_dir, request) -> None:
+        self._enter("save_stopped")
+        self.sessions.append(request.session_ref)
+        self.save_entered.set()
+        if self.save_gate is not None:
+            assert self.save_gate.wait(30.0)
+        if "save_stopped" in self.failures:
+            raise self.failures["save_stopped"]
+        self.stopped.add(landed.name)
 
 
 @dataclass

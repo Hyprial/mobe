@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Real PAC-journal source over managed workflow requests and a borrowed coordinator."""
+# S8b (2026-12-07, t1rd ruling A applied to the remaining runners): the
+# coordinator was a bare URI given a borrowed interactive binding through the
+# retired ``session.register``.  After S9 the only formal entry that mints a
+# write session is ``agent start``, so the coordinator is a created agent
+# started as a daemon-managed headless member on the fake codex in plain
+# ``complete`` mode (turns end, no flag is touched), using the E2E-016 member
+# helpers.  The template is still derived explicitly, the PAC-journal wake is
+# still read back by body (pending row, or turn the member took), and the
+# runner still makes the one explicit completion with the minted session.
+"""Real PAC-journal source over managed workflow requests and a started coordinator."""
 
 from __future__ import annotations
 
@@ -17,8 +26,7 @@ from mobe.kernel import TIERS
 from _daemon_runner import IsolatedDaemon, mobe_executable, short_temp_root
 
 ROUTINE = "pac-template-e2e"
-ACTOR = "agent:e2e:routine-template-pac-e2e:coordinator"
-SESSION = "pac-source-e2e"
+ACTOR_NAME = "coordinator"
 
 
 def main() -> int:
@@ -27,13 +35,20 @@ def main() -> int:
     ).resolve()
     daemon = IsolatedDaemon(mobe_executable(), root, "routine-template-pac-e2e")
     helpers = runpy.run_path(str(Path(__file__).with_name("run-selfdrive-routine.py")))
+    helpers["install_member_harness"](daemon)
     started = False
     try:
         started = True
         daemon.start()
-        actor = helpers["register"](daemon, ACTOR, SESSION)["actor"]
-        # Derive the packaged template explicitly for a borrowed interactive
-        # coordinator. The owned native coordinator is covered by E2E-015.
+        workspace = root / "workspace"
+        workspace.mkdir(mode=0o700)
+        actor = daemon.command(
+            "agent", "create", "--name", ACTOR_NAME,
+            "--config", str(helpers["personality"](daemon)),
+            "--cwd", str(workspace), "--json",
+        )["agent"]["uri"]
+        helpers["start_member"](daemon, ACTOR_NAME, workspace)
+        session = helpers["worker_session"](daemon, actor)
         document = yaml.safe_load(
             render_template(
                 "selfdrive",
@@ -80,10 +95,10 @@ def main() -> int:
             r["graphId"] for r in generated["runs"] if r["routineName"] == ROUTINE
         )
         def wake_body():
-            for item in helpers["pending"](daemon, actor, SESSION):
+            for item in helpers["pending"](daemon, actor, session):
                 if item.get("conversationId") != f"pac-{wake_graph}":
                     continue
-                body = helpers["body_text"](daemon, item["messageId"], actor, SESSION)
+                body = helpers["body_text"](daemon, item["messageId"], actor, session)
                 if graph in body and "你被 routine 唤醒:" in body:
                     return body
             return None
@@ -100,7 +115,7 @@ def main() -> int:
                 "requestId": node["requestId"],
                 "reasonRef": "e2e:journal-wake",
                 "actor": actor,
-                "sessionRef": SESSION,
+                "sessionRef": session,
             },
         )
         daemon.wait(

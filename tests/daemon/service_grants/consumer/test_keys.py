@@ -19,10 +19,11 @@ from typing import Any
 
 import pytest
 
-from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, TextReadSnapshot
 from mobe.core.domain.cells.service_grants.consumer import LEDGER_RELPATH, GrantConsumer, entry_id_for_grant
 from mobe.core.domain.cells.service_grants.consumer import keys as keys_module
-from mobe.identity import SecretResolver, read_user_provider_value
+from mobe.identity import read_user_provider_value
+from tests.support.identity.saved_models import seed_model_connection
 from tests.daemon.service_grants.consumer.support import (
     KEY_FIELD,
     ORG,
@@ -182,22 +183,22 @@ def test_content_pending_keeps_the_previous_key_until_the_body_arrives(
         )
     facade = world["runtime"].facade
     space_id = world["store"]._space_id(ORG)
-    original = facade.read_text
+    original = facade.read_text_snapshot
     path = f"directory/service-grants/alice/{grant_id}.json"
     grant_node = facade.stat(space_id, path).node_id
     calls: list[str] = []
 
-    def pending(space: str, node: str) -> tuple[str, str]:
+    def pending(space: str, node: str, *, include_recorded_authors: bool = False) -> TextReadSnapshot:
         if node == f"id:{grant_node}":
             calls.append(node)
             raise OrgFsError("content-pending")
-        return original(space, node)
+        return original(space, node, include_recorded_authors=include_recorded_authors)
 
-    object.__setattr__(facade, "read_text", pending)
+    object.__setattr__(facade, "read_text_snapshot", pending)
     try:
         source.refresh()
     finally:
-        object.__setattr__(facade, "read_text", original)
+        object.__setattr__(facade, "read_text_snapshot", original)
 
     assert calls
     assert provider_ids(world["bob_home"]) == [entry_id]
@@ -321,14 +322,15 @@ def test_entry_edited_by_the_user_is_not_deleted_on_withdrawal(world: dict[str, 
 
 
 def test_a_key_bound_to_a_model_connection_is_still_owned_and_taken_back(world: dict[str, Any]) -> None:
-    """The recipient's own third step rewrites the entry; the Key in it is still the granted one."""
+    """An entry rewritten into a saved model connection is still owned; the Key in it is still the granted one."""
 
     grant_id = grant_key(world)
     entry_id = entry_id_for_grant(ORG, "alice", grant_id)
     alice = grantor(world, world["clock"])
     source = consumer(world)
     source.refresh()
-    SecretResolver(world["bob_home"], None).configure_model_connection(  # type: ignore[arg-type]
+    seed_model_connection(
+        world["bob_home"],
         entry_id,
         field_name=KEY_FIELD,
         connection={
@@ -337,7 +339,6 @@ def test_a_key_bound_to_a_model_connection_is_still_owned_and_taken_back(world: 
             "protocol": "openai-completions",
             "profile": "openai-chat-completions/v1",
         },
-        expected_revision=0,
     )
     bound = (providers_dir(world["bob_home"]) / f"{entry_id}.json").read_bytes()
 

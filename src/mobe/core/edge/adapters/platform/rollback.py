@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from mobe.kernel import DesiredStateError
+from mobe.kernel import DaemonOwnershipBusy, DesiredStateError
 
 BACKUP_SCHEMA = """
 CREATE TABLE IF NOT EXISTS adapter_model_backup (
@@ -20,8 +20,6 @@ CREATE TABLE IF NOT EXISTS adapter_model_backup (
 
 def downgrade_adapter_state_result(state_dir: Path) -> dict[str, object]:
     """Offline downgrade result boundary; maps the two public refusals."""
-
-    from mobe.core.app.configuration.ownership import DaemonOwnershipBusy
 
     try:
         return {"ok": True, **downgrade_adapter_state(state_dir)}

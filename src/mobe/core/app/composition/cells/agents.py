@@ -79,6 +79,27 @@ Decision notes (I6-5a last step, ruling §13.1.5, coordinator decision A):
   if needed like any other consumer, seeds under the registrar's lock and
   waits at most ``SEED_WAIT_S`` on a daemon thread; a timeout or failure is
   logged and the start proceeds with the document as it is.  It never raises.
+
+Decision notes (KP-235, t1rd 2026-12-07):
+
+- A mutation reconciles only the agent it names (``reconcile_changed``).
+  The listener runs on the agent actor thread, and the full pass read launch
+  facts (desired state, model binding) for every agent, each read itself
+  linear in the agent count.  Measured on an isolated daemon with fake
+  codex members started one at a time: one mutation's reconcile took 16 ms
+  at 8 members and 534 ms at 64, about 8 mutations per ``agent start``, so
+  at 64 members 4.8 s of the 4.0 s CLI start and its create went to it, and
+  86 s of the 120 s spent in 64 starts.
+- A mutation that names no agent still runs the full pass, and so does any
+  mutation while a retry is pending: an earlier pass left agents behind, and
+  the next trigger has always been what catches them up.  Attach, the
+  cell runtime's ``on_index`` hook and the retry timer keep the full pass:
+  they are the catch-alls for changes that did not come through the agent
+  actor, and none of them runs on the agent actor thread.
+- A named agent that is gone is left alone: nothing is registered for it,
+  and the full passes still see the directory as it is.
+- A deferred outcome schedules the retry as before; a success does not reset
+  the retry backoff, because other agents may still be pending.
 """
 
 from __future__ import annotations
@@ -157,18 +178,48 @@ class AgentCellRegistrar:
             registered = 0
             pending = False
             for agent in agents:
-                try:
-                    if self._current(agent):
-                        continue
-                except Exception as error:  # noqa: BLE001 - a broken record is retried
-                    self.failed(agent, error)
-                    pending = True
-                    continue
-                outcome, cells = self._register(agent)
-                registered += len(cells)
-                pending = pending or outcome == DEFERRED
+                count, deferred = self._reconcile_one(agent)
+                registered += count
+                pending = pending or deferred
             self._after(pending=pending)
             return registered
+
+    def reconcile_changed(self, actor: str | None = None) -> int:
+        """Reconcile the agent a mutation names, or every agent when it names none.
+
+        While a retry is pending the full pass runs instead: an earlier pass
+        left agents behind, and the next trigger is what catches them up.
+        """
+
+        if actor is None:
+            return self.reconcile()
+        with self._lock:
+            catch_up = self._retry is not None
+        if catch_up:
+            return self.reconcile()
+        with self._lock:
+            try:
+                agent = self._read(actor)
+            except Exception as error:  # noqa: BLE001 - the directory never breaks cells
+                self.failed(None, error)
+                self._after(pending=True)
+                return 0
+            if agent is None:
+                return 0
+            registered, deferred = self._reconcile_one(agent)
+            if deferred:
+                self._after(pending=True)
+            return registered
+
+    def _reconcile_one(self, agent: Any) -> tuple[int, bool]:
+        try:
+            if self._current(agent):
+                return 0, False
+        except Exception as error:  # noqa: BLE001 - a broken record is retried
+            self.failed(agent, error)
+            return 0, True
+        outcome, cells = self._register(agent)
+        return len(cells), outcome == DEFERRED
 
     def settle(self, actor: str) -> dict[str, Any]:
         """Reconcile *actor*'s cell from a fresh read of its record; never raises."""
@@ -411,7 +462,7 @@ def attach_agent_cells(app: Any, runtime: CellRuntimePort) -> AgentCellRegistrar
     subscribe = getattr(agents, "on_mutation", None)
     try:
         if callable(subscribe):
-            registrar.track(subscribe(registrar.reconcile))
+            registrar.track(subscribe(registrar.reconcile_changed))
         registrar.track(runtime.on_index(registrar.reconcile))
     except Exception as error:  # noqa: BLE001 - attaching never fails composition
         registrar.failed(None, error)

@@ -80,6 +80,8 @@ from pycrdt import Map
 from mobe.kernel import ORGFS_CONTENT_PENDING
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import (
+    OWNER_HOME_KIND,
+    OWNER_HOME_NAME,
     MemberInfo,
     MemberMode,
     NodeRef,
@@ -104,10 +106,19 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     put_member,
     read_member_rows,
     read_space,
+    readded_at,
     vector_covers,
     write_space,
 )
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import (
+    AdmissionState,
+    encode_snapshot,
+    load_snapshot,
+    member_snapshot,
+    write_refusal,
+)
 from mobe.core.edge.adapters.storage.replicated_spaces.state import MemoryBacking, MemoryStateStore, StateStore
+from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember, SpaceMembersSnapshot
 
 
 def timestamp() -> str:
@@ -411,12 +422,18 @@ class StateSpaces:
         }
         space.removed_members = {user for user, row in rows.items() if not row.is_member}
 
-    @_facade_locked
-    def invite(self, space_id: str, user: str, mode: MemberMode = "rw") -> MemberInfo:
+    def _owner_invite_space(self, space_id: str, user: str, mode: MemberMode) -> _Space:
         space = self._space(space_id)
         require_space_owner(self.author, space.info)
         if mode not in ("ro", "rw") or not isinstance(user, str) or not user:
             raise OrgFsError("invalid-argument")
+        if self.space_meta(space_id).get("kind") == OWNER_HOME_KIND and user != space.info.owner:
+            raise OrgFsError("invalid-argument", {"message": "owner home admits only its owner"})
+        return space
+
+    @_facade_locked
+    def invite(self, space_id: str, user: str, mode: MemberMode = "rw") -> MemberInfo:
+        space = self._owner_invite_space(space_id, user, mode)
         written: list[Any] = []
 
         def operation() -> None:
@@ -427,6 +444,37 @@ class StateSpaces:
         self._commit(space, "meta", operation)
         row = written[0]
         return MemberInfo(space_id, user, row.mode, row.added_by, row.added_at)
+
+    @state_command
+    def invite_if_member_row(
+        self, space_id: str, user: str, mode: MemberMode, *, expected: SpaceMember | None, added_at: str,
+    ) -> SpaceMember:
+        """Compare the target's committed row and write an exact new membership generation."""
+        space = self._owner_invite_space(space_id, user, mode)
+        try:
+            proposed = datetime.fromisoformat(added_at.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise OrgFsError("invalid-argument", {"reason": "invalid-added-at"}) from error
+        if proposed.utcoffset() is None or (expected is not None and expected.principal != user):
+            raise OrgFsError("invalid-argument")
+
+        row = read_member_rows(space.meta).get(user)
+        current = None if row is None else SpaceMember(user, row.mode, row.added_by, row.added_at, row.removed_at)
+        if current != expected or (row is not None and row.is_member):
+            raise OrgFsError("stale-write", {"spaceId": space_id, "reason": "member-row-mismatch"})
+        if row is not None:
+            try:
+                later = readded_at(row.added_at, added_at)
+            except (ValueError, OverflowError):
+                later = None
+            if later != added_at:
+                raise OrgFsError("stale-write", {"spaceId": space_id, "reason": "member-generation-conflict"})
+
+        def operation() -> None:
+            put_member(space.meta, user, mode=mode, added_by=self.author, added_at=added_at)
+
+        self._commit(space, "meta", operation)
+        return SpaceMember(user, mode, self.author, added_at, None)
 
     @state_command
     def update_space_meta(
@@ -449,6 +497,15 @@ class StateSpaces:
                 "invalid-argument", {"message": "core space metadata is immutable"}
             )
 
+        if "kind" in values:
+            current = self.space_meta(space_id).get("kind")
+            if current == OWNER_HOME_KIND and values["kind"] != current:
+                raise OrgFsError("invalid-argument", {"message": "owner home kind is immutable"})
+            if values["kind"] == OWNER_HOME_KIND and (
+                space.info.name != OWNER_HOME_NAME or set(space.members) != {space.info.owner}
+            ):
+                raise OrgFsError("invalid-argument", {"message": "owner home needs a private space"})
+
         def operation() -> None:
             meta = space.meta.get("space", type=Map)
             for key, value in values.items():
@@ -458,11 +515,16 @@ class StateSpaces:
         return self.space_meta(space_id)
 
     @_facade_locked
-    def remove_member(self, space_id: str, user: str) -> None:
+    def remove_member(self, space_id: str, user: str, *, expected: SpaceMember | None = None) -> None:
         space = self._space(space_id)
         require_space_owner(self.author, space.info)
         if user == space.info.owner or user not in space.members:
             raise OrgFsError("invalid-argument")
+
+        if expected is not None:
+            row = read_member_rows(space.meta).get(user)
+            if row is None or SpaceMember(user, row.mode, row.added_by, row.added_at, row.removed_at) != expected:
+                raise OrgFsError("stale-write", {"spaceId": space_id, "reason": "member-row-mismatch"})
 
         def operation() -> None:
             mark_member_removed(space.meta, user, removed_at=timestamp())
@@ -474,6 +536,118 @@ class StateSpaces:
         return tuple(sorted(self._space(space_id).members.values(), key=lambda member: member.user))
 
     @_facade_locked
+    def read_space_members(self, space_id: str) -> SpaceMembersSnapshot:
+        space = self._space(space_id)
+        self._registry(space_id)
+        if space_id in self._joining:
+            raise OrgFsError("unavailable", {"reason": "joining", "spaceId": space_id})
+        return member_snapshot(space_id, space.info.owner, space.meta)
+
+    @_facade_locked
+    def read_admission_snapshot(self, space_id: str) -> SpaceAdmissionSnapshot | None:
+        return self._registry(space_id).admission_snapshot
+
+    @_facade_locked
+    def _admission_description(self, space_id: str, requester: str) -> bytes:
+        space = self._space(space_id)
+        require_space_owner(self.author, space.info)
+        members = self.read_space_members(space_id)
+        if not any(row.principal == requester and row.removed_at is None for row in members.rows):
+            raise OrgFsError("not-a-member", {"spaceId": space_id})
+        snapshot = self._registry(space_id).admission_snapshot
+        if snapshot is None or snapshot.member_revision != members.revision:
+            raise OrgFsError("unavailable", {"reason": "admission-description-unavailable"})
+        return encode_snapshot(snapshot)
+
+    @state_command
+    def install_admission_snapshot(
+        self, space_id: str, snapshot: SpaceAdmissionSnapshot, *, expected_version: int | None
+    ) -> SpaceAdmissionSnapshot:
+        space = self._space(space_id)
+        require_space_owner(self.author, space.info)
+        return self._replace_admission_snapshot(space_id, snapshot, expected_version, replica=False)
+
+    @state_command
+    def _install_replica_admission_snapshot(
+        self, space_id: str, snapshot: SpaceAdmissionSnapshot, *, expected_version: int | None
+    ) -> SpaceAdmissionSnapshot:
+        return self._replace_admission_snapshot(space_id, snapshot, expected_version, replica=True)
+
+    def _replace_admission_snapshot(
+        self, space_id: str, snapshot: SpaceAdmissionSnapshot, expected_version: int | None, *, replica: bool,
+    ) -> SpaceAdmissionSnapshot:
+        space = self._space(space_id)
+        registry = self._registry(space_id)
+        members = self.read_space_members(space_id)
+        current = registry.admission_snapshot
+        if snapshot.space_id != space_id:
+            raise OrgFsError("invalid-argument", {"reason": "admission-space-mismatch"})
+        if snapshot.owner != space.info.owner or (current is not None and current.owner != snapshot.owner):
+            raise OrgFsError("not-owner", {"spaceId": space_id})
+        version = current.version if current is not None else None
+        if version != expected_version or snapshot.member_revision != members.revision:
+            raise OrgFsError("stale-write", {"spaceId": space_id, "actualVersion": version})
+        if snapshot.version <= (version or 0):
+            raise OrgFsError("stale-write", {"spaceId": space_id, "actualVersion": version})
+        active = {row.principal: row.mode for row in members.rows if row.removed_at is None}
+        if replica and self.author not in active:
+            raise OrgFsError("not-a-member", {"spaceId": space_id})
+        if any(principal not in active or (mode == "rw" and active[principal] != "rw")
+               for principal, mode in snapshot.members):
+            raise OrgFsError("not-a-member", {"spaceId": space_id})
+        self._validate_admission_bindings(space, snapshot)
+        store = registry.store
+        if not isinstance(store, AdmissionState):
+            raise OrgFsError("unavailable", {"reason": "admission-store-unavailable"})
+        try:
+            store.replace_admission(encode_snapshot(snapshot))
+        except OSError as error:
+            try:
+                registry.admission_snapshot = load_snapshot(store, space_id)
+            except (OSError, TypeError, ValueError):
+                registry.broken = True
+            raise OrgFsError("unavailable", {"reason": "admission-commit-unknown"}) from error
+        registry.admission_snapshot = snapshot
+        self._notify_meta_watchers(space)
+        return snapshot
+
+    def _validate_admission_bindings(self, space: _Space, snapshot: SpaceAdmissionSnapshot) -> None:
+        if not snapshot.documents and not snapshot.sections:
+            return
+        legacy = ProtectionPolicy.from_view(AdmissionViewOf(self, space))
+        for binding in snapshot.sections:
+            path = binding.root_path
+            if not legacy.valid_section(binding):
+                raise OrgFsError("protected-path", {"path": path, "reason": "invalid-admission-binding"})
+            try:
+                root = self._one(space, path)
+            except OrgFsError as error:
+                if error.code != "unknown-doc":
+                    raise OrgFsError("protected-path", {"path": path, "reason": "invalid-admission-binding"}) from error
+            else:
+                if root.node_id != binding.root_node_id or root.kind != "dir":
+                    raise OrgFsError("protected-path", {"path": path, "reason": "invalid-admission-binding"})
+        for binding in snapshot.documents:
+            path = binding.path
+            node = space.nodes.get(binding.node_id)
+            rule = legacy.rule_for_path(path)
+            doc_rule = legacy.rule_for_doc(binding.doc_id)
+            if (
+                node is None or node.deleted or node.kind != "doc" or node.doc_id != binding.doc_id
+                or self._path(space, binding.node_id) != path
+                or rule is None or not rule.valid or doc_rule is None or not doc_rule.valid
+                or legacy.identity_error(binding.node_id, path, {"kind": "doc", "doc_id": binding.doc_id}) is not None
+                or any(not legacy.allows(rule, author) or not legacy.allows(doc_rule, author) for author in binding.authors)
+            ):
+                raise OrgFsError("protected-path", {"path": path, "reason": "invalid-admission-binding"})
+
+    def _admission_write_refusal(self, space: _Space, author: str) -> str | None:
+        installed = self._registry(space.info.space_id).admission_snapshot
+        if installed is None:
+            return None
+        return write_refusal(installed, member_snapshot(space.info.space_id, space.info.owner, space.meta), author)
+
+    @_facade_locked
     def document_authors(self, space_id: str, node: NodeRef) -> tuple[str, ...]:
         """The document's author set ``__orgfs_authors__`` (design §3.3)."""
 
@@ -482,6 +656,25 @@ class StateSpaces:
         if item.kind != "doc" or item.doc_id is None:
             raise OrgFsError("invalid-argument", {"message": "not a text document"})
         return document_authors(self._content_doc(space, item.doc_id).doc)
+
+    def document_replica(self, space_id: str, node_id: str, version: str, content: str) -> str | None:
+        """Probe peer frontiers outside the space lock for a verified local document."""
+        with self._space_lock(space_id):
+            space = self._space(space_id)
+            if space.info.owner != self.author or set(space.members) != {self.author}:
+                return None
+            if space.meta.get("space", type=Map).get("kind") != OWNER_HOME_KIND:
+                return None
+            with self._lock:
+                sync = self._syncs.get(space_id)
+            if sync is None:
+                return None
+            _, node, value = self._read_text_value(space_id, f"id:{node_id}")
+            if node.version != version or value != content or not node.doc_id:
+                return None
+            doc_id = node.doc_id
+            vectors = self._read_vectors_locked(space_id, ("meta", "tree", doc_id))
+        return sync.document_replica(doc_id, vectors)
 
     @_facade_locked
     def status(self, space_id: str) -> SpaceStatus:
@@ -525,14 +718,23 @@ class StateSpaces:
         member = space.members.get(self.author)
         if member is None or member.mode != "rw":
             raise OrgFsError("not-a-member", {"spaceId": space.info.space_id})
+        refusal = self._admission_write_refusal(space, self.author)
+        if refusal is not None:
+            raise OrgFsError(refusal, {"spaceId": space.info.space_id, "reason": "installed-admission"})
 
     def _write_view(self, space: _Space) -> tuple[AdmissionViewOf, ProtectionPolicy]:
         view = AdmissionViewOf(self, space)
-        return view, ProtectionPolicy.from_view(view)
+        snapshot = self._registry(space.info.space_id).admission_snapshot
+        if snapshot is None:
+            return view, ProtectionPolicy.from_view(view)
+        return view, ProtectionPolicy.from_view(view, documents=snapshot.documents, sections=snapshot.sections)
 
     def _check_row_write(self, space: _Space, node: _Node, extra_paths: tuple[str, ...] = ()) -> None:
         view, policy = self._write_view(space)
-        paths = tuple(path for path in (self._path(space, node.node_id), *extra_paths) if path)
+        current_path = self._path(space, node.node_id)
+        paths = tuple(path for path in (current_path, *extra_paths) if path)
+        if reason := policy.section_root_error(current_path, node.kind):
+            raise OrgFsError("protected-path", {"path": current_path, "reason": reason})
         check_local_write(
             self.author,
             LocalWrite("tree", paths=paths, node_ids=(node.node_id,), doc_id=node.doc_id),

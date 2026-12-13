@@ -25,10 +25,13 @@ import pytest
 import mobe.core.app.application.messaging.delivery.wake as wake_module
 from mobe.core.app.application.messaging.delivery.sends import _UserDeliveryMixin
 from mobe.core.domain.messaging.delivery import WOULD_SUPPRESS_EVENT
+from mobe.core.domain.messaging.inbox.links.io import InboxIoError
 from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult
 from mobe.kernel import DISPATCH_MESSAGE_PREFIX
+from tests.support.identity.cell_runtime import owner_authority
 
 OWNER = "op"
+OWNER_TARGET = owner_authority(OWNER)
 NODE = "node-1"
 DISPATCH_ID = f"{DISPATCH_MESSAGE_PREFIX}12345678-1234-4234-8234-123456789abc"
 
@@ -59,6 +62,9 @@ class _App(_UserDeliveryMixin):
     def _managed_worker_running(self, recipient: str, desired: object) -> bool:
         return True
 
+    def _routine_owner_notification_target(self) -> str:
+        return OWNER_TARGET
+
     def handle(self, method: str, params: dict[str, Any], **_: Any) -> dict[str, Any]:
         self.sent.append(params)
         return {"deliveries": [{"accepted": True, "messageId": "m-sent"}]}
@@ -70,7 +76,7 @@ class _App(_UserDeliveryMixin):
             fields for _level, _component, event, fields in self.logs
             if event.endswith(".notice") or event == "workflow.user_report.unsent"
         ]
-        return [params for params in self.sent if params["to"] == [f"user:{OWNER}"]] + logged
+        return [params for params in self.sent if params["to"] == [OWNER_TARGET]] + logged
 
     def would_suppress(self) -> list[dict[str, Any]]:
         return [
@@ -82,16 +88,19 @@ class _App(_UserDeliveryMixin):
 
 def test_workflow_user_delivery_observes_a_system_message_and_still_delivers() -> None:
     app = _App()
-    assert app._deliver_report_to_user(f"user:{OWNER}", "done", DISPATCH_ID, "pac:graph")
-    assert [params["idempotencyKey"] for params in app.notices()] == [
-        f"workflow-escalate:{DISPATCH_ID}"
-    ]
+    remote = owner_authority("other")
+    sender = app._dispatch_service_actor
+    assert app._deliver_report_to_user(remote, "done", DISPATCH_ID, sender)
+    request, = app._user_delivery.requests
+    assert (request.sender, request.owner, request.message_id, request.idempotency_key) == (
+        sender, remote.removeprefix("user:"), DISPATCH_ID, f"workflow-escalate:{DISPATCH_ID}",
+    )
     assert app.would_suppress() == [
         {
             "level": "info",
             "component": "delivery",
             "messageId": DISPATCH_ID,
-            "recipient": f"user:{OWNER}",
+            "recipient": remote,
             "path": "user.workflow",
             "messageClass": "system",
             "mode": "observe",
@@ -101,9 +110,18 @@ def test_workflow_user_delivery_observes_a_system_message_and_still_delivers() -
 
 def test_an_interaction_wake_logs_nothing() -> None:
     app = _App()
-    assert app._workflow_deliver_user(f"user:{OWNER}", "hi", "m-plain", f"user:{OWNER}")
+    assert app._workflow_deliver_user(OWNER_TARGET, "hi", "m-plain", OWNER_TARGET)
     assert len(app.notices()) == 1
     assert app.would_suppress() == []
+
+
+def test_recorded_local_report_with_an_unregistered_sender_stays_retryable() -> None:
+    app = _App()
+    app.agents = {}
+    with pytest.raises(InboxIoError) as error:
+        app._deliver_report_to_user(OWNER_TARGET, "done", DISPATCH_ID, "pac:graph")
+    assert not error.value.permanent
+    assert not app.sent and not app._user_delivery.requests
 
 
 def test_a_failing_gate_never_blocks_a_wake(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -112,7 +130,7 @@ def test_a_failing_gate_never_blocks_a_wake(monkeypatch: pytest.MonkeyPatch) -> 
 
     monkeypatch.setattr(wake_module, "message_class_of", broken)
     app = _App()
-    assert app._workflow_deliver_user(f"user:{OWNER}", "done", DISPATCH_ID, "pac:graph")
+    assert app._workflow_deliver_user(OWNER_TARGET, "done", DISPATCH_ID, "pac:graph")
     assert app._quota_watchdog_deliver("k", "t").delivered is True
     assert len(app.notices()) == 2
     assert app.would_suppress() == []
@@ -124,7 +142,7 @@ def test_a_failing_gate_is_logged_rate_limited(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(wake_module, "message_class_of", broken)
     app = _App()
-    assert app._workflow_deliver_user(f"user:{OWNER}", "done", DISPATCH_ID, "pac:graph")
+    assert app._workflow_deliver_user(OWNER_TARGET, "done", DISPATCH_ID, "pac:graph")
     assert app._quota_watchdog_deliver("k", "t").delivered is True
     failures = [
         (level, component, fields)

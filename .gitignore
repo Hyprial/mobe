@@ -29,6 +29,8 @@ clients/native/target/
 clients/native/src-tauri/target/
 clients/native/src-tauri/gen/
 clients/native/src-tauri/runtime/
+clients/native/src-tauri/offline-seed/
+clients/native/src-tauri/licenses/
 
 # Rendered videos are local exports.
 *.mp4

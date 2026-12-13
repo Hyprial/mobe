@@ -82,8 +82,9 @@ def manager(tmp_path: Path, runner: LaunchdSupervisor) -> ServiceManager:
         uid=501,
         sleep=lambda _seconds: None,
     )
-    value.unit_path.parent.mkdir(parents=True)
+    value.unit_path.parent.mkdir(parents=True, mode=0o700)
     value.unit_path.write_text(value.templates.render_launchd(config), encoding="utf-8")
+    value.unit_path.chmod(0o644)
     return value
 
 
@@ -246,10 +247,11 @@ def test_systemd_restart_rejects_a_direct_child_of_the_manager_job(
         parent_pid=lambda pid: job_pid[0] if pid == 6203 else None,
         sleep=lambda _seconds: None,
     )
-    service.unit_path.parent.mkdir(parents=True)
+    service.unit_path.parent.mkdir(parents=True, mode=0o700)
     service.unit_path.write_text(
         service.templates.render_systemd(config), encoding="utf-8"
     )
+    service.unit_path.chmod(0o644)
 
     observed = service.restart(lambda: 6203)
 
@@ -426,6 +428,7 @@ def test_a_foreign_labelled_launchd_job_is_found_and_restarted(
         "</dict></plist>\n",
         encoding="utf-8",
     )
+    foreign_plist.chmod(0o644)
 
     status = service.status()
 
@@ -842,10 +845,11 @@ def test_a_derived_home_addresses_its_own_unit_everywhere(tmp_path: Path) -> Non
         parent_pid=lambda pid: None,
         sleep=lambda _seconds: None,
     )
-    systemd_service.unit_path.parent.mkdir(parents=True, exist_ok=True)
+    systemd_service.unit_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     systemd_service.unit_path.write_text(
         systemd_service.templates.render_systemd(config), encoding="utf-8"
     )
+    systemd_service.unit_path.chmod(0o644)
 
     observed = systemd_service.restart(
         lambda: 6303 if state["job_pid"] == 6303 else 6203
@@ -892,10 +896,11 @@ def test_a_derived_home_addresses_its_own_unit_everywhere(tmp_path: Path) -> Non
         uid=501,
         sleep=lambda _seconds: None,
     )
-    launchd_service.unit_path.parent.mkdir(parents=True, exist_ok=True)
+    launchd_service.unit_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     launchd_service.unit_path.write_text(
         launchd_service.templates.render_launchd(config), encoding="utf-8"
     )
+    launchd_service.unit_path.chmod(0o644)
 
     loaded = launchd_service.status()
 

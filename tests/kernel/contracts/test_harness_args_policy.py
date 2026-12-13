@@ -45,6 +45,43 @@ def test_policy_types_and_functions_are_public_kernel_contracts():
     assert policy["RedactedHarnessArgs"]
 
 
+def test_interactive_codex_inputs_are_shared_kernel_contracts():
+    from mobe.kernel import interactive_codex_runtime_args, validate_codex_member_plugins
+
+    assert interactive_codex_runtime_args(()) == ('--ask-for-approval', 'on-request')
+    assert interactive_codex_runtime_args(('-a', 'untrusted')) == ('-a', 'untrusted')
+    with pytest.raises(ValueError, match='transport'):
+        interactive_codex_runtime_args(('--remote=elsewhere',))
+    with pytest.raises(ValueError, match='approvals'):
+        interactive_codex_runtime_args(('-anever',))
+    plugin = ('-c', 'mcp_servers.local.command="tool"', '-c', 'mcp_servers.local.args=[]')
+    assert validate_codex_member_plugins(plugin) == {'local'}
+    with pytest.raises(ValueError, match='without environment values'):
+        validate_codex_member_plugins((*plugin, '-c', 'mcp_servers.local.env.KEY="private"'))
+    with pytest.raises(ValueError, match='reserved'):
+        validate_codex_member_plugins(('-c', 'mcp_servers.mobe={command="tool",args=[]}'))
+
+
+@pytest.mark.parametrize(
+    'args',
+    [
+        ('-a', 'never'),
+        ('--ask-for-approval', 'never'),
+        ('--ask-for-approval=never',),
+        ('-a=never',),
+        ('-anever',),
+        ('--dangerously-bypass-approvals-and-sandbox',),
+        ('--yolo',),
+    ],
+)
+def test_interactive_codex_refuses_every_spelling_that_disables_harness_tools(args):
+    from mobe.kernel import interactive_codex_runtime_args
+
+    with pytest.raises(ValueError, match='approvals') as raised:
+        interactive_codex_runtime_args(args)
+    assert 'on-request' in str(raised.value)
+
+
 def test_normalize_drops_empty_groups_sorts_keys_and_preserves_argv_order():
     normalize = _policy()["normalize"]
     normalized = normalize(

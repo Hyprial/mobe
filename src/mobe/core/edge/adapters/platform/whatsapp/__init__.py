@@ -4,7 +4,6 @@ from .boundary import (
     ArtifactStatus,
     WhatsAppEffectFence,
     WhatsAppProviderError,
-    whatsapp_worker_command,
 )
 from .codec import WhatsAppCodec
 from .media import MEDIA_CHUNK_BYTES, WhatsAppMedia
@@ -22,5 +21,4 @@ __all__ = [
     "WhatsAppPairingStatus",
     "WhatsAppProviderError",
     "WhatsAppRuntime",
-    "whatsapp_worker_command",
 ]

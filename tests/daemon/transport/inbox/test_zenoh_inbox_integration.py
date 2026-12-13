@@ -6,11 +6,6 @@ import time
 import unittest
 from pathlib import Path
 
-from tests.support.runtime._tmp import mobe_test_tmp_root
-
-from mobe.core.app.application import DaemonApplication
-from mobe.core.app.correlation.correlation import CorrelationEventRouter
-from mobe.core.app.route_registration import RouteRegistrationClient, RouteRegistrationIo
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
     DeliveryCustodyCoordinator,
@@ -25,8 +20,7 @@ from mobe.core.domain.messaging.inbox import (
     publish_fetch_receipt,
 )
 from mobe.core.domain.messaging.inbox.tracking.progress import ProgressEvent, encode_progress_event
-from mobe.core.edge.adapters.transport.transport import LivelinessDirectory, ZenohConfig, ZenohTransport
-from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
 from tests.support.actor_hosts import new_actor_host
 
 
@@ -458,142 +452,6 @@ class ZenohInboxIntegrationTests(unittest.TestCase):
                 sender.close()
                 holder_transport.close()
                 sender_transport.close()
-
-    def test_registered_interactive_actor_gets_distinct_presence_and_inbox_route(
-        self,
-    ) -> None:
-        endpoint = f"tcp/127.0.0.1:{_port()}"
-        receiver_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-        sender_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-        with tempfile.TemporaryDirectory(dir=mobe_test_tmp_root()) as directory:
-            root = Path(directory)
-            receiver = InboxService(
-                root / "receiver.sqlite3", MemoryDeliveryTransport()
-            )
-            app = DaemonApplication(
-                state_dir=root / "state",
-                socket_path=root / "state" / "daemon.sock",
-                node_id="host",
-                owner="owner",
-            **_deep_module_daemon_dependencies())
-            app._transport = receiver_transport
-            app._inbox = receiver
-            app._harnesses = object()  # type: ignore[assignment]
-            app._presence = object()  # type: ignore[assignment]
-            app._endpoint = ZenohInboxEndpoint(
-                receiver_transport, receiver, app.node_id
-            )
-            router = CorrelationEventRouter()
-
-            def register_route(spec: object) -> tuple[object | None, object]:
-                advertise = bool(getattr(spec, "advertise"))
-                token = (
-                    receiver_transport.declare_liveliness(
-                        str(getattr(spec, "liveliness_key"))
-                    )
-                    if advertise
-                    else None
-                )
-                route_endpoint = ZenohInboxEndpoint(
-                    receiver_transport,
-                    receiver,
-                    str(getattr(spec, "route_id")),
-                    declare_receipts=False,
-                )
-                return token, route_endpoint
-
-            route_io = RouteRegistrationIo(
-                receiver_transport,
-                lambda _route: lambda _selector: b"ok",
-                router,
-                registration_factory=register_route,
-            )
-            app._route_registration = route_io
-            app._routes = RouteRegistrationClient(route_io, router)
-            app._lifecycle_router = router
-            directory_view = LivelinessDirectory(sender_transport)
-            sender = InboxService(
-                root / "sender.sqlite3",
-                ZenohDeliveryTransport(
-                    sender_transport, directory_view, receipt_timeout=2.0
-                ),
-            )
-            name_uri = "agent:owner:host:hq-adjutant"
-            try:
-                registration = app.handle(
-                    "session.register",
-                    {
-                        # A raw/old MCP child may still send the short name;
-                        # the daemon publishes only the canonical URI.
-                        "actor": "hq-adjutant",
-                        "sessionRef": "cc-session",
-                        "cwd": str(root),
-                        "command": ["claude"],
-                        "source": "claude-channel",
-                        "channelConfirmed": True,
-                    },
-                )
-                actor = app.agents.get("hq-adjutant").uri
-                self.assertNotEqual(actor, name_uri)
-                self.assertEqual(registration["actor"], actor)
-                deadline = time.monotonic() + 3.0
-                while not directory_view.actor_online(actor):
-                    if time.monotonic() >= deadline:
-                        self.fail("interactive actor presence was not published")
-                    time.sleep(0.05)
-                message = InboxMessage(
-                    message_id="msg-interactive-actor",
-                    conversation_id="dm:sender:worker",
-                    sender="agent:sender:host:test",
-                    recipient=actor,
-                    payload=b"channel wake",
-                    intent="request",
-                    lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
-                    created_at_ms=0,
-                )
-
-                result = sender.submit(message, now_ms=0)
-
-                self.assertTrue(result.accepted)
-                self.assertFalse(result.queued)
-                self.assertEqual(receiver.next(actor), message)
-
-                app._close_interactive_route(actor)
-                # The agent row registered by session.register carries a
-                # daemon-backed persona token (registration = deliverable),
-                # so raw presence outlives the interactive route.  Drop the
-                # persona route to exercise the interactive lifecycle below
-                # in isolation; production keeps both layers.
-                app._drop_persona_route(actor)  # type: ignore[attr-defined]
-                deadline = time.monotonic() + 3.0
-                while directory_view.actor_online(actor):
-                    if time.monotonic() >= deadline:
-                        self.fail("interactive actor presence did not withdraw")
-                    time.sleep(0.05)
-                app._restore_interactive_routes()
-                # Persisted Channel registration is recovery intent, not proof
-                # of a live stdio child. The route stays withdrawn until the
-                # surviving child performs its ref-guarded refresh (legacy
-                # protocol remains compatible, but never self-declares online
-                # from desired state alone).
-                time.sleep(0.1)
-                self.assertFalse(directory_view.actor_online(actor))
-                app.handle(
-                    "session.refresh",
-                    {"actor": actor, "sessionRef": "cc-session"},
-                )
-                deadline = time.monotonic() + 3.0
-                while not directory_view.actor_online(actor):
-                    if time.monotonic() >= deadline:
-                        self.fail("persisted interactive actor route was not restored")
-                    time.sleep(0.05)
-            finally:
-                sender.close()
-                directory_view.close()
-                app._close()
-                receiver.close()
-                sender_transport.close()
-                receiver_transport.close()
 
     def test_cross_node_fetch_receipt_retires_offline_sender_outbox(self) -> None:
         endpoint = f"tcp/127.0.0.1:{_port()}"

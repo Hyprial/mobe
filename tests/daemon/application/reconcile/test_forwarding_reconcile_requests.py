@@ -21,7 +21,9 @@ import pytest
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.application.netendpoints.reconcile_requests import (
     ForwardingReconcileRequests,
+    ReconcileWaiter,
 )
+from mobe.core.edge.services.forwarding import ForwardingSidecarError
 from mobe.core.app.correlation.bounded_cadence import CadenceCompleted
 from mobe.core.app.daemon_wiring import (
     daemon_dependencies as _deep_module_daemon_dependencies,
@@ -153,6 +155,36 @@ def application(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         app._close()
 
 
+@pytest.mark.parametrize("bad_address", [False, True], ids=["valid-address-state", "invalid-utf8"])
+def test_periodic_org_maintenance_retries_an_unowned_actor_after_its_borrow_ends(
+    application, bad_address: bool,
+) -> None:
+    from contextlib import nullcontext
+
+    from mobe.core.domain.cells.kinds.org.cell_actor import ensure_org_cell_actors
+    from mobe.identity import address_path
+
+    app, _ = application
+    app._forwarding_supervisor = None
+    registry = ensure_org_cell_actors(app)
+    org = "group-acme"
+    with registry.use_org(org):
+        app._run_org_maintenance()
+        assert org in registry.snapshots()
+        assert registry._actor_host.find("org-cell", org) is not None
+
+    app._org_leave_requests_checked_at = None
+    if bad_address:
+        path = address_path(app.mobe_home)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"\xff")
+    with pytest.raises(UnicodeDecodeError) if bad_address else nullcontext():
+        app._run_org_maintenance()
+
+    assert org not in registry.snapshots()
+    assert registry._actor_host.find("org-cell", org) is None
+
+
 def test_request_forwarding_reconcile_runs_off_the_request_thread_and_settles(
     application, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -226,3 +258,46 @@ def test_a_request_in_the_same_millisecond_as_an_inflight_tick_is_not_settled_by
     assert requests.settle(_completion(inflight)) == ()
     assert requests.pending() == 1
     assert [item.reason for item in requests.settle(_completion(recorded))] == ["org-invite"]
+
+
+def test_closed_cadence_detach_fails_other_queued_detach_waiters_promptly(application) -> None:
+    app, _log = application
+    cadence = app._ensure_forwarding_cadence(require_supervisor=False)
+    assert cadence is not None
+    assert cadence.close(2.0)
+
+    first_waiter = ReconcileWaiter()
+    app._forwarding_reconcile_requests.record(
+        "org-leave-detach", waiter=first_waiter, action=lambda: "first", tailnetId="tn-1"
+    )
+
+    started = time.monotonic()
+    with pytest.raises(ForwardingSidecarError) as exc_info:
+        app._run_forwarding_detach(lambda: "second", timeout=30.0, tailnetId="tn-2")
+
+    assert first_waiter.done.wait(0.2) is True
+    elapsed = time.monotonic() - started
+    assert elapsed < 1.0
+    assert exc_info.value.code == "FORWARDING_UNAVAILABLE"
+    assert first_waiter.ok is False
+    assert isinstance(first_waiter.exception, ForwardingSidecarError)
+    assert first_waiter.exception.code == "FORWARDING_UNAVAILABLE"
+
+
+def test_action_requests_are_not_silently_dropped_when_queue_exceeds_capacity() -> None:
+    log = _Log()
+    requests = ForwardingReconcileRequests(log, capacity=2)
+    waiters = [ReconcileWaiter(), ReconcileWaiter(), ReconcileWaiter()]
+    for index, waiter in enumerate(waiters, start=1):
+        requests.record(
+            "org-leave-detach",
+            waiter=waiter,
+            action=lambda idx=index: idx,
+            tailnetId=f"tn-{index}",
+        )
+
+    assert requests.pending() == 3
+    actions = requests.take_actions()
+    assert len(actions) == 3
+    assert [item.fields["tailnetId"] for item in actions] == ["tn-1", "tn-2", "tn-3"]
+    assert log.named("org.reconcile.requests_overflow") == []

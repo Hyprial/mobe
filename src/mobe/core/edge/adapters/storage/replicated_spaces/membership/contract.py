@@ -28,7 +28,7 @@ class Accepted:
 class Pending:
     """The update cannot be judged yet; it is neither applied nor stored."""
 
-    reason: Literal["dependency", "unknown-doc"]
+    reason: Literal["dependency", "unknown-doc", "authority"]
 
 
 @dataclass(frozen=True, slots=True)

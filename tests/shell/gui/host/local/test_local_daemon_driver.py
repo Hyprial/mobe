@@ -25,13 +25,13 @@ import httpx
 import pytest
 
 from mobe.daemon import DaemonOwnershipBusy
-from mobe.core.app.application.onboarding import gui_host
+from mobe.kernel.impl.ipc import gui_host
 from mobe.kernel import canonical_user_uri
 from mobe.gui.host.config import AuthorityUnavailable, Principal, read_local_config
 from mobe.gui.host.local import LocalDaemon
-from mobe.core.edge.api.request_http import StartupRefusal
-from mobe.core.edge.api.request_http.bootstrap import gui as bootstrap_gui
-from mobe.core.edge.api.request_http.server import RequestHttpServer
+from mobe.gui.request.request_http import StartupRefusal
+from mobe.gui.request.request_http.bootstrap import gui as bootstrap_gui
+from mobe.gui.request.request_http.server import RequestHttpServer
 from tests.shell.gui.host.local.support import (
     ENV,
     FAILURE_BOUND_SECONDS,

@@ -26,13 +26,11 @@ _EXPECTED = (
     "org.acl.grant",
     "org.acl.ls",
     "org.acl.revoke",
+    "org.address",
     "org.create",
     "org.delete",
-    "org.execute",
     "org.fetch",
     "org.invite",
-    "org.invites.accept",
-    "org.invites.list",
     "org.join",
     "org.leave",
     "org.list",
@@ -40,6 +38,8 @@ _EXPECTED = (
     "org.publish",
     "org.remove",
     "org.repair",
+    "org.request",
+    "org.request_policy.set",
     "org.resolve",
     "org.use",
     "orgfs.checkout",
@@ -186,8 +186,6 @@ def test_batch_two_declarations_keep_the_real_error_codes() -> None:
     } <= network
     repair = {error.code for error in specs["org.repair"].errors}
     assert {
-        "CASDOOR_GROUP_UNAVAILABLE",
-        "CASDOOR_ORG_QUOTA_EXCEEDED",
         "MEMBERSHIP_STORE_INVALID",
         ipc_errors.DAEMON_NOT_READY,
     } <= repair
@@ -200,7 +198,6 @@ def test_the_legacy_router_no_longer_shadows_batch_two() -> None:
         Path(__file__).resolve().parents[5]
         / "src/mobe/core/edge/api/ipc/router.py"
     ).read_text(encoding="utf-8")
-    assert 'if method == "routine.add":' in router
     assert '"org.network": "ipc_org_network"' not in router
     assert '"org.repair": "ipc_org_repair"' not in router
     assert 'if method == "org.publish"' not in router

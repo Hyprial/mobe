@@ -98,6 +98,20 @@
 #   reason) as the last derivation that reached its pushes saw it, logged
 #   only when it is not remembered, so it is said again after it went away
 #   or when its reason changed.
+# - A grant admits only to an exposure of its own kind (D4 slice 2, t1rd
+#   2026-12-07). The snapshot keeps each port's kind beside the three fields
+#   the sidecar is sent, and before the derivation a grant is dropped unless
+#   its port is exposed under the kind the grant records. A general grant an
+#   unexpose could not revoke therefore admits nobody to a model gateway
+#   exposed later on that port, and the other way round. The kind never
+#   reaches the sidecar.
+# - forget_port reports a revocation that failed as a whole with org "*" and
+#   grantId null, in the shape of revoke_all_for_port's failed entries, and
+#   logs each failure with its grantId, so the unexpose can return them.
+#   The code it returns is unrevoked_code(error), one of UNREVOKED_CODES
+#   (architecture review of #384, 2026-12-07): a failure that carries no such
+#   code is SERVICE_UNAVAILABLE on the wire, and its exception class name goes
+#   only to the log, as errorType.
 """Pushing each exposure's derived admission set to the sidecar."""
 
 from __future__ import annotations
@@ -113,11 +127,13 @@ from mobe.core.domain.cells.kinds.org.network.binding import resolve_org_directo
 from mobe.core.domain.cells.kinds.org.network.create.sub_org import effective_tailnet_id
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.state import read_left_orgs
+from mobe.core.runtime.ports import AllLocal, TailnetStatusPort
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs
 from mobe.core.domain.cells.service_grants import (
     ServiceGrantService,
     StoredServiceGrant,
     normalize_bare_owner,
+    unrevoked_code,
 )
 
 from .derive import derive_admission
@@ -171,17 +187,42 @@ class _Snapshot:
         self.backend = backend
         self.server_public = server_public
         self.changes = 0
+        listed = [
+            exposure
+            for exposure in exposures
+            if isinstance(exposure.get("port"), int) and not isinstance(exposure.get("port"), bool)
+        ]
         self._exposures = {
             exposure["port"]: {
                 key: exposure[key] for key in ("port", "target", "proxyProtocol")
             }
-            for exposure in exposures
-            if isinstance(exposure.get("port"), int) and not isinstance(exposure.get("port"), bool)
+            for exposure in listed
+        }
+        self._kinds = {
+            exposure["port"]: kind if isinstance(kind := exposure.get("kind"), str) else None
+            for exposure in listed
         }
         self.ports = tuple(self._exposures)
 
     def exposure(self, port: int) -> Mapping[str, object]:
         return self._exposures[port]
+
+    def admits(self, item: StoredServiceGrant) -> bool:
+        """Whether ``item`` targets a listed port exposed under the kind it records."""
+
+        service = item.grant.service
+        return (
+            service is not None
+            and service.port in self._kinds
+            and self._kinds[service.port] == service.kind
+        )
+
+    def same_kind(
+        self, grants: Mapping[str, Sequence[StoredServiceGrant]]
+    ) -> dict[str, tuple[StoredServiceGrant, ...]]:
+        """Each org's grants, keeping only those :meth:`admits` accepts."""
+
+        return {org: tuple(item for item in items if self.admits(item)) for org, items in grants.items()}
 
 
 class ServiceAdmissionEnforcer:
@@ -193,6 +234,7 @@ class ServiceAdmissionEnforcer:
         supervisor: Any,
         exposure_store: ExposureStore,
         grants_service: Callable[[], ServiceGrantService],
+        tailnet: TailnetStatusPort | None = None,
         inputs: Callable[[], EnforcementInputs] | None = None,
         store: OrgFsDirectoryStore | None = None,
         fs: OrgFs | None = None,
@@ -218,6 +260,7 @@ class ServiceAdmissionEnforcer:
                 return fixed
 
         self._supervisor = supervisor
+        self._tailnet = tailnet
         self._exposure_store = exposure_store
         self._inputs = inputs
         self._grants_service = grants_service
@@ -471,15 +514,28 @@ class ServiceAdmissionEnforcer:
         try:
             result = self._revoke(port)
         except Exception as error:  # noqa: BLE001
-            code = _error_code(error)
-            self._log("warn", UNEXPOSE_FAILED, port=port, org="*", code=code)
-            return {"port": port, "revoked": [], "failed": [{"org": "*", "code": code}]}
+            code = unrevoked_code(error)
+            self._log(
+                "warn",
+                UNEXPOSE_FAILED,
+                port=port,
+                org="*",
+                grantId=None,
+                code=code,
+                errorType=type(error).__name__,
+            )
+            return {
+                "port": port,
+                "revoked": [],
+                "failed": [{"org": "*", "grantId": None, "code": code}],
+            }
         for item in result.get("failed", []):
             self._log(
                 "warn",
                 UNEXPOSE_FAILED,
                 port=port,
                 org=item.get("org"),
+                grantId=item.get("grantId"),
                 code=item.get("code"),
             )
         return result
@@ -497,7 +553,7 @@ class ServiceAdmissionEnforcer:
         try:
             roster = self._read_roster()
             inputs = self._inputs()
-            grants = self._read_grants(inputs, unreadable)
+            grants = snapshot.same_kind(self._read_grants(inputs, unreadable))
             inherited: set[str] = set()
             tailnet_ids = self._tailnet_ids(inputs, grants, unreadable, inherited)
             org_devices = self._org_devices(inputs, inherited, unreadable)
@@ -617,9 +673,10 @@ class ServiceAdmissionEnforcer:
         try:
             if self._roster_reader is not None:
                 return self._roster_reader()
-            return self._supervisor.membership_request(
-                "membership-status", {}, timeout=self._membership_timeout
-            )
+            if self._tailnet is None:
+                return None
+            snapshot = self._tailnet.status(AllLocal(), deadline=self._membership_timeout)
+            return None if snapshot.source == "unavailable" else snapshot.to_dict()
         except Exception as error:  # noqa: BLE001
             self._log("warn", ROSTER_UNREADABLE, code=_error_code(error))
             return None

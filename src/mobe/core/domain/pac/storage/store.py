@@ -415,26 +415,29 @@ class PacGraphStore:
         ).fetchone()
         return row is not None
 
+    def active_graph_ids(self) -> list[str]:
+        """List the activated, not yet closed graphs, filtered in SQL.
+
+        Readers that only act on live graphs (the tick's clock jobs, the
+        routine PAC journal source) use this instead of ``graph_ids()`` so
+        their cost grows with the open set, not with the whole history.
+        """
+
+        return [str(row["graph_id"]) for row in self._db.execute(
+            "SELECT graph_id FROM graphs "
+            "WHERE activated_at IS NOT NULL AND closed_at IS NULL "
+            "ORDER BY graph_id"
+        )]
+
     def tick_clock_jobs(self) -> tuple[list[dict[str, Any]], list[str]]:
         """Return the graphs whose clocks the tick must consider, in SQL.
 
         Closed-graph cleanup runs its own query and never arrives through the
-        clock jobs, so the set is exactly "activated and not yet closed".  The
-        predicate belongs in SQL: the caller used to fetch every historical
-        graph and filter in Python, which grows with the whole history rather
-        than with the open set.  ``graph_ids()`` keeps the unfiltered listing
-        that the routine source needs.
+        clock jobs, so the set is exactly ``active_graph_ids()``.
         """
 
-        rows = [
-            dict(row)
-            for row in self._db.execute(
-                "SELECT graph_id FROM graphs "
-                "WHERE activated_at IS NOT NULL AND closed_at IS NULL "
-                "ORDER BY graph_id"
-            )
-        ]
-        return rows, [str(row["graph_id"]) for row in rows]
+        ids = self.active_graph_ids()
+        return [{"graph_id": graph_id} for graph_id in ids], ids
 
     def nodes(self, graph_id: str) -> list[NodeRow]:
         return [

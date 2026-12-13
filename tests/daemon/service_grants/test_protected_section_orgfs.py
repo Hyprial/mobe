@@ -159,3 +159,36 @@ def test_orgfs_refuses_member_writing_into_another_owners_service_grant_path(
         ("alice", GRANT_ID_A),
         ("bob", GRANT_ID_B),
     ]
+
+
+@pytest.mark.parametrize("listing", [False, True], ids=["read", "list"])
+def test_grant_reads_body_and_recorded_authors_from_one_snapshot(
+    orgfs_runtime: OrgFsRuntime, monkeypatch: pytest.MonkeyPatch, listing: bool
+) -> None:
+    fs = orgfs_runtime.facade
+    fs.create_space("group-acme")
+    store = OrgFsDirectoryStore(fs)
+    store.ensure_org_directory_roots("group-acme")
+    grant = _sample_record()
+    store.put_service_grant("group-acme", "alice", GRANT_ID_A, grant)
+    revoked = {**grant, "revokedAtMs": 1_700_000_001_000}
+    read_snapshot = fs.read_text_snapshot
+
+    def revoke_before_snapshot(space_id, node, **options):
+        monkeypatch.setattr(fs, "read_text_snapshot", read_snapshot)
+        store.put_service_grant("group-acme", "alice", GRANT_ID_A, revoked)
+        snapshot = read_snapshot(space_id, node, **options)
+        assert snapshot.recorded_authors == ("user:alice",)
+        return snapshot
+
+    def unexpected_author_lookup(*args):
+        pytest.fail("service grant authors must come from the same snapshot as the body")
+
+    monkeypatch.setattr(fs, "read_text_snapshot", revoke_before_snapshot)
+    monkeypatch.setattr(fs, "document_authors", unexpected_author_lookup)
+    if listing:
+        assert store.list_service_grants("group-acme", owner="alice") == [
+            ("alice", GRANT_ID_A, revoked)
+        ]
+    else:
+        assert store.read_service_grant("group-acme", "alice", GRANT_ID_A) == revoked

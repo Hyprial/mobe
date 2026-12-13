@@ -46,7 +46,7 @@ def test_create_registers_with_a_running_cell_runtime_before_mutation_delivery(
     app = application(tmp_path)
     assert app.handle("agent.create", {"name": "delta"})["created"]
     runtime = app._cell_runtime
-    monkeypatch.setattr(app._agent_session_domains, "_notify_mutation", lambda: None)
+    monkeypatch.setattr(app._agent_session_domains, "_notify_mutation", lambda _actor: None)
     assert app.handle("agent.create", {"name": "echo"})["created"]
     assert runtime.lookup(app.agents.require("echo").cell_id) is not None
 

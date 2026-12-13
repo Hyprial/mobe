@@ -74,6 +74,11 @@
 #   cannot prove who it is offers nothing and reports nothing.
 # - Received status (2026-11-27): grant_origins is a locked snapshot read. It
 #   never refreshes, opens a credential or persists anything.
+# - Model gateway view (D4 slice 5, 2026-12-08): gateway_view reads the last
+#   complete refresh only; before one (start, an inactive home, a refresh that
+#   failed whole) it is None, so nothing is withdrawn from an empty snapshot.
+#   held() keeps pending grants, unknown grantors and unknown orgs: a grant that
+#   is only unreadable now is not ended. Expiry is already applied by refresh.
 """The recipient side of service grants: derive, keep and withdraw what grants give this device."""
 
 from __future__ import annotations
@@ -83,7 +88,7 @@ import time
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine, OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.state import read_left_orgs
@@ -103,11 +108,12 @@ from mobe.core.domain.cells.service_grants.queries import (
     scan_org_service_grants,
 )
 from mobe.identity import DIRECTORY_DIR, ORG_META_DOC, org_space_name
-from mobe.kernel import canonical_user_uri
+from mobe.kernel import MODEL_GATEWAY_KIND, canonical_user_uri
 
 from .derive import (
     DEVICE_CONFLICT,
     DEVICE_UNKNOWN,
+    KEY_GATEWAY,
     KEY_GRANTED,
     KEY_NONE,
     KEY_UNAVAILABLE_STATE,
@@ -116,6 +122,7 @@ from .derive import (
     Rejection,
     assemble,
     derive_org,
+    takes_key,
 )
 from .keys import (
     CREDENTIAL_UNOPENABLE,
@@ -154,6 +161,7 @@ class Snapshot:
     pending_origins: frozenset[ServiceGrantOrigin] = frozenset()
     unknown_grantors: frozenset[tuple[str, str]] = frozenset()
     unknown_orgs: frozenset[str] = frozenset()
+    settled: bool = False
 
     def entries(self) -> tuple[DerivedEntry, ...]:
         return tuple(
@@ -162,6 +170,31 @@ class Snapshot:
                 grant.origin,
             )
             for grant in self.grants
+        )
+
+
+class GrantKey(Protocol):
+    org: str
+    grantor: str
+    grant_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayView:
+    """The model-gateway grants this device holds, and what it cannot read right now."""
+
+    origins: frozenset[ServiceGrantOrigin]
+    pending: frozenset[ServiceGrantOrigin]
+    unknown_grantors: frozenset[tuple[str, str]]
+    unknown_orgs: frozenset[str]
+
+    def held(self, origin: GrantKey) -> bool:
+        """Whether a grant missing from ``origins`` may only be unreadable now."""
+
+        return (
+            origin.org in self.unknown_orgs
+            or (origin.org, origin.grantor) in self.unknown_grantors
+            or ServiceGrantOrigin(origin.org, origin.grantor, origin.grant_id) in self.pending
         )
 
 
@@ -306,16 +339,20 @@ class GrantConsumer:
             unknown_orgs = frozenset(org for org, answer in answers.items() if answer.fingerprint is _UNKNOWN)
             unknown_grantors = frozenset((org, grantor) for org, answer in answers.items() for grantor in answer.unknown)
             pending = {origin: stored for answer in answers.values() for origin, stored in answer.pending.items()}
-            pending_keys = {origin for origin, stored in pending.items() if stored.grant.credential is not None}
+            pending_keys = {origin for origin, stored in pending.items() if takes_key(stored)}
             keys = self._pass_keys(items, not unknown_orgs, unknown_grantors, pending_keys)
             grants = tuple(
                 grant.with_key_state(*keys.states.get(grant.origin, (KEY_NONE, None)))
-                if grant.has_credential
+                if grant.takes_key
+                else grant.with_key_state(KEY_GATEWAY, None)
+                if grant.kind is not None
                 else grant
                 for grant in items
             )
             pending_origins = frozenset(pending)
-            self._snapshot = Snapshot(grants, tuple(devices.values()), pending_origins, unknown_grantors, unknown_orgs)
+            self._snapshot = Snapshot(
+                grants, tuple(devices.values()), pending_origins, unknown_grantors, unknown_orgs, settled=True,
+            )
             self._name_conflicts.intersection_update(grant.origin for grant in grants)
             withdrawn = self._withdrawals(items, keys.withdrawn, rejected, answers, left, set(known), pending_origins)
             self._report(sorted({*rejected, *keys.rejected}, key=_order), keys.received, withdrawn)
@@ -353,7 +390,7 @@ class GrantConsumer:
                 found = stopped[origin]
                 reason = GRANTOR_DEVICE_GONE if found == DEVICE_UNKNOWN else found
             elif origin in offered:
-                reason = CREDENTIAL_UNOPENABLE if offered[origin].has_credential else CREDENTIAL_CLEARED
+                reason = CREDENTIAL_UNOPENABLE if offered[origin].takes_key else CREDENTIAL_CLEARED
             else:
                 reason = GRANT_REMOVED
             withdrawn.append((org, grant_id, grantor, reason))
@@ -361,13 +398,14 @@ class GrantConsumer:
 
     def _answer_for(self, org: str) -> _OrgAnswer:
         previous = self._answers.get(org)
+        now = self._now()
+        kept = previous.unexpired(now) if previous is not None else _OrgAnswer()
         try:
             fingerprint = _fingerprint(self._fs, org)
         except Exception:
-            return previous if previous is not None else _OrgAnswer()
-        if previous is not None and previous.fingerprint == fingerprint and not previous.expired(self._now()):
+            return kept
+        if previous is not None and previous.fingerprint == fingerprint and not previous.expired(now):
             return previous
-        kept = previous.unexpired(self._now()) if previous is not None else _OrgAnswer()
         stopped = self._limited.get(org)
         if stopped is not None and stopped[0] == fingerprint:
             return kept
@@ -379,7 +417,7 @@ class GrantConsumer:
             self._limited[org] = (fingerprint, error.reason)
             return kept
         except Exception:
-            return previous if previous is not None else _OrgAnswer()
+            return kept
         self._limited.pop(org, None)
         self._note_grantor_limits(org, limited)
         return answer
@@ -472,7 +510,7 @@ class GrantConsumer:
         pending = self._ledger.recover_publications(self._home)
         openable: dict[ServiceGrantOrigin, DerivedGrant] = {}
         for item in items:
-            if not item.has_credential:
+            if not item.takes_key:
                 continue
             if can_open_grant_credential(
                 item.stored,
@@ -563,6 +601,20 @@ class GrantConsumer:
 
         with self._lock:
             return tuple(grant.origin for grant in self._snapshot.grants)
+
+    def gateway_view(self) -> GatewayView | None:
+        """The model-gateway grants of the last complete refresh; ``None`` before one."""
+
+        with self._lock:
+            snapshot = self._snapshot
+        if not snapshot.settled:
+            return None
+        return GatewayView(
+            frozenset(grant.origin for grant in snapshot.grants if grant.kind == MODEL_GATEWAY_KIND),
+            snapshot.pending_origins,
+            snapshot.unknown_grantors,
+            snapshot.unknown_orgs,
+        )
 
     def owns_entry(self, entry_id: str) -> bool:
         """Whether the ledger still claims this entry for some grant."""

@@ -46,6 +46,7 @@ class TurnCompletedObserver(Protocol):
         started_at_ms: int,
         ended_at_ms: int,
         tool_names: tuple[str, ...],
+        turn_id: str,
     ) -> None: ...
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +88,8 @@ class TurnClient(Protocol):
 
 TurnClientFactory = Callable[[], TurnClient]
 
-TurnStartedObserver = Callable[[HarnessDelivery, TurnClient], None]
+class TurnStartedObserver(Protocol):
+    def __call__(self, delivery: HarnessDelivery, client: TurnClient, *, turn_id: str) -> None: ...
 
 _STOP = object()
 

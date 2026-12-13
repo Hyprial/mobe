@@ -7,6 +7,7 @@ import time
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from mobe.kernel import (
@@ -17,6 +18,13 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from .mailbox import (
+    MAILBOX_CANCELLED,
+    MAILBOX_TIMEOUT,
+    _MailboxOpenSidecar,
+    _MailboxSealSidecar,
+    validate_bound_invite_params,
+)
 from .policy import ADMISSION_KEYS, ForwardingSidecarError, membership_wait_seconds
 from .services import (
     ServiceControlError,
@@ -64,6 +72,19 @@ class _UnexposeSidecar:
 
 
 @dataclass(frozen=True, slots=True)
+class _MobileExposeSidecar:
+    operation_id: str
+    port: int
+    target: str
+
+
+@dataclass(frozen=True, slots=True)
+class _MobileUnexposeSidecar:
+    operation_id: str
+    port: int
+
+
+@dataclass(frozen=True, slots=True)
 class _PeerKeySidecar:
     operation_id: str
     address: str
@@ -82,6 +103,9 @@ class _MembershipSidecar:
 class _DeriveClientKeySidecar:
     operation_id: str
     server_public: str
+    timeout: float | None = None
+    deadline: float | None = None
+    cancel: threading.Event | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,9 +226,33 @@ class ForwardingControllerAuthority:
     def server_public(self) -> str | None:
         return getattr(self._controller, "server_public", None)
 
+    def live_address(self) -> str | None:
+        fn = getattr(self._controller, "live_address", None)
+        if callable(fn):
+            val = fn()
+            return val.strip() or None if isinstance(val, str) else None
+        up = getattr(self._controller, "_up", None)
+        addr_file = up.get("addressFile") if isinstance(up, Mapping) else None
+        if isinstance(addr_file, str) and addr_file:
+            try:
+                return Path(addr_file).read_text(encoding="utf-8").strip() or None
+            except (OSError, UnicodeDecodeError):
+                return None
+        addr = getattr(self._controller, "address", None)
+        return addr.strip() or None if isinstance(addr, str) else None
+
     @property
     def supports_service_connect(self) -> bool:
         return getattr(self._controller, "supports_service_connect", False) is True
+
+    @property
+    def mobile_expose_capable(self) -> bool:
+        return getattr(self._controller, "mobile_expose_capable", False) is True
+
+    @property
+    def mobile_exposed_port(self) -> int | None:
+        value = getattr(self._controller, "mobile_exposed_port", None)
+        return value if type(value) is int else None
 
     def _require_service_capability(self) -> None:
         if not self.supports_service_connect:
@@ -242,7 +290,12 @@ class ForwardingControllerAuthority:
         if timeout is not None:
             wait_timeout = min(wait_timeout, timeout)
         membership = isinstance(command, _MembershipSidecar)
+        mailbox_cmd = isinstance(
+            command, (_MailboxSealSidecar, _MailboxOpenSidecar, _DeriveClientKeySidecar)
+        )
         if membership:
+            wait_timeout = max(0.0, command.deadline - time.monotonic()) + MEMBERSHIP_REPLY_MARGIN_SECONDS
+        elif mailbox_cmd and command.deadline is not None:
             wait_timeout = max(0.0, command.deadline - time.monotonic()) + MEMBERSHIP_REPLY_MARGIN_SECONDS
         if not reply.ready.wait(wait_timeout):
             if membership:
@@ -252,6 +305,16 @@ class ForwardingControllerAuthority:
                     code=ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
                     details={"operation": command.op, "leg": reply.leg,
                              "budgetSeconds": wait_timeout},
+                )
+            if mailbox_cmd:
+                if command.cancel is not None and command.cancel.is_set():
+                    raise ForwardingSidecarError(
+                        "Sidecar mailbox operation cancelled.",
+                        code=MAILBOX_CANCELLED,
+                    )
+                raise ForwardingSidecarError(
+                    "Sidecar mailbox operation timed out.",
+                    code=MAILBOX_TIMEOUT,
                 )
             raise TimeoutError(
                 f"forwarding sidecar command {operation_id} remains accepted"
@@ -283,6 +346,10 @@ class ForwardingControllerAuthority:
                 )
             elif isinstance(command, _UnexposeSidecar):
                 value = self._exposure_control.unexpose(command.port)
+            elif isinstance(command, _MobileExposeSidecar):
+                value = self._controller.mobile_expose(command.port, command.target)
+            elif isinstance(command, _MobileUnexposeSidecar):
+                value = self._controller.mobile_unexpose(command.port)
             elif isinstance(command, _PeerKeySidecar):
                 value = self._controller.peer_key(command.address)
             elif isinstance(command, _MembershipSidecar):
@@ -303,7 +370,72 @@ class ForwardingControllerAuthority:
                     command.op, command.params, timeout=remaining
                 )
             elif isinstance(command, _DeriveClientKeySidecar):
-                value = self._controller.derive_client_key(command.server_public)
+                if command.cancel is not None and command.cancel.is_set():
+                    raise ForwardingSidecarError(
+                        "Sidecar derive-client-key operation cancelled.",
+                        code=MAILBOX_CANCELLED,
+                    )
+                if command.deadline is not None:
+                    remaining = command.deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ForwardingSidecarError(
+                            "Sidecar derive-client-key operation timed out.",
+                            code=MAILBOX_TIMEOUT,
+                        )
+                    value = self._controller.derive_client_key(
+                        command.server_public, timeout=remaining, cancel=command.cancel
+                    )
+                elif command.cancel is not None:
+                    value = self._controller.derive_client_key(
+                        command.server_public, cancel=command.cancel
+                    )
+                else:
+                    value = self._controller.derive_client_key(command.server_public)
+            elif isinstance(command, _MailboxSealSidecar):
+                if command.cancel is not None and command.cancel.is_set():
+                    raise ForwardingSidecarError(
+                        "Sidecar mailbox-seal operation cancelled.",
+                        code=MAILBOX_CANCELLED,
+                    )
+                remaining = (
+                    command.deadline - time.monotonic()
+                    if command.deadline is not None
+                    else command.timeout
+                )
+                if remaining is not None and remaining <= 0:
+                    raise ForwardingSidecarError(
+                        "Sidecar mailbox-seal operation timed out.",
+                        code=MAILBOX_TIMEOUT,
+                    )
+                value = self._controller.mailbox_seal(
+                    binding=command.binding,
+                    payload=command.payload,
+                    timeout=remaining,
+                    cancel=command.cancel,
+                )
+            elif isinstance(command, _MailboxOpenSidecar):
+                if command.cancel is not None and command.cancel.is_set():
+                    raise ForwardingSidecarError(
+                        "Sidecar mailbox-open operation cancelled.",
+                        code=MAILBOX_CANCELLED,
+                    )
+                remaining = (
+                    command.deadline - time.monotonic()
+                    if command.deadline is not None
+                    else command.timeout
+                )
+                if remaining is not None and remaining <= 0:
+                    raise ForwardingSidecarError(
+                        "Sidecar mailbox-open operation timed out.",
+                        code=MAILBOX_TIMEOUT,
+                    )
+                value = self._controller.mailbox_open(
+                    authority_server_public=command.authority_server_public,
+                    binding=command.binding,
+                    ciphertext=command.ciphertext,
+                    timeout=remaining,
+                    cancel=command.cancel,
+                )
             elif isinstance(command, _MapServiceSidecar):
                 value = self._controller.map_service(
                     command.name,
@@ -370,6 +502,14 @@ class ForwardingControllerAuthority:
     def unexpose(self, port: int) -> None:
         self._call(_UnexposeSidecar(uuid.uuid4().hex, port))
 
+    def mobile_expose(self, port: int, target: str) -> dict[str, object]:
+        result = self._call(_MobileExposeSidecar(uuid.uuid4().hex, port, target))
+        assert isinstance(result, dict)
+        return result
+
+    def mobile_unexpose(self, port: int) -> None:
+        self._call(_MobileUnexposeSidecar(uuid.uuid4().hex, port))
+
     def peer_key(self, address: str) -> dict[str, object]:
         result = self._call(_PeerKeySidecar(uuid.uuid4().hex, address))
         assert isinstance(result, dict)
@@ -385,12 +525,118 @@ class ForwardingControllerAuthority:
         assert isinstance(result, dict)
         return result
 
-    def derive_client_key(self, server_public: str) -> str:
+    def derive_client_key(
+        self,
+        server_public: str,
+        *,
+        timeout: float | None = None,
+        cancel: threading.Event | None = None,
+    ) -> str:
+        if cancel is not None and cancel.is_set():
+            raise ForwardingSidecarError(
+                "Sidecar derive-client-key operation cancelled.",
+                code=MAILBOX_CANCELLED,
+            )
+        deadline = time.monotonic() + timeout if timeout is not None else None
         result = self._call(
-            _DeriveClientKeySidecar(uuid.uuid4().hex, server_public)
+            _DeriveClientKeySidecar(
+                uuid.uuid4().hex,
+                server_public,
+                timeout=timeout,
+                deadline=deadline,
+                cancel=cancel,
+            ),
+            timeout=timeout,
         )
         assert isinstance(result, str)
         return result
+
+    def mailbox_seal(
+        self,
+        *,
+        binding: Mapping[str, Any],
+        payload: str,
+        timeout: float | None = None,
+        cancel: threading.Event | None = None,
+    ) -> dict[str, str]:
+        if cancel is not None and cancel.is_set():
+            raise ForwardingSidecarError(
+                "Sidecar mailbox-seal operation cancelled.",
+                code=MAILBOX_CANCELLED,
+            )
+        deadline = time.monotonic() + timeout if timeout is not None else None
+        result = self._call(
+            _MailboxSealSidecar(
+                uuid.uuid4().hex,
+                dict(binding),
+                payload,
+                timeout=timeout,
+                deadline=deadline,
+                cancel=cancel,
+            ),
+            timeout=timeout,
+        )
+        assert isinstance(result, dict)
+        return result
+
+    def mailbox_open(
+        self,
+        *,
+        authority_server_public: str,
+        binding: Mapping[str, Any],
+        ciphertext: str,
+        timeout: float | None = None,
+        cancel: threading.Event | None = None,
+    ) -> dict[str, Any]:
+        if cancel is not None and cancel.is_set():
+            raise ForwardingSidecarError(
+                "Sidecar mailbox-open operation cancelled.",
+                code=MAILBOX_CANCELLED,
+            )
+        deadline = time.monotonic() + timeout if timeout is not None else None
+        result = self._call(
+            _MailboxOpenSidecar(
+                uuid.uuid4().hex,
+                authority_server_public,
+                dict(binding),
+                ciphertext,
+                timeout=timeout,
+                deadline=deadline,
+                cancel=cancel,
+            ),
+            timeout=timeout,
+        )
+        assert isinstance(result, dict)
+        return result
+
+    def create_bound_invite(
+        self,
+        *,
+        operation_id: str,
+        tailnet_id: str,
+        space_id: str,
+        expires_at_ms: int,
+        bound_owner: str,
+        bound_subject: str,
+        bound_client_public: str,
+        timeout: float | None = None,
+        cancel: threading.Event | None = None,
+    ) -> dict[str, Any]:
+        if cancel is not None and cancel.is_set():
+            raise ForwardingSidecarError(
+                "Sidecar create-bound-invite operation cancelled.",
+                code=MAILBOX_CANCELLED,
+            )
+        params = validate_bound_invite_params(
+            operation_id=operation_id,
+            tailnet_id=tailnet_id,
+            space_id=space_id,
+            expires_at_ms=expires_at_ms,
+            bound_owner=bound_owner,
+            bound_subject=bound_subject,
+            bound_client_public=bound_client_public,
+        )
+        return self.membership_request("invite-create", params, timeout=timeout)
 
     def map_service(
         self,

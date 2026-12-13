@@ -32,6 +32,8 @@ from typing import Any, Literal, Mapping
 
 from pycrdt import Array, Doc, Map, Text
 
+from mobe.core.edge.adapters.storage.replicated_spaces.document import blocks as block_map
+
 DocKind = Literal["meta", "tree", "content"]
 ORGFS_ROOT = "__orgfs__"
 CLOCK_KEY = "c"
@@ -39,6 +41,7 @@ AUTHORS_ROOT = "__orgfs_authors__"
 TEXT_ROOT = "text"
 TREE_NODES_ROOT = "nodes"
 TREE_MOVES_ROOT = "moves"
+_CONTENT_ROOTS = frozenset({TEXT_ROOT, block_map.ROOT, ORGFS_ROOT, AUTHORS_ROOT})
 
 
 def doc_kind(doc_id: str) -> DocKind:
@@ -185,6 +188,10 @@ class ContentValue:
     authors_valid: bool
     clock: int | None
     extra_roots: frozenset[str] = field(default_factory=frozenset)
+    is_block_map: bool = False
+    blocks_valid: bool = True
+    max_block_entry_bytes: int = 0
+    text_valid: bool = True
 
 
 def parse_tree_row(raw: object) -> dict[str, Any] | None:
@@ -336,10 +343,23 @@ def _tree_value(doc: Doc) -> TreeValue:
 
 
 def _content_value(doc: Doc) -> ContentValue:
+    extra_roots = frozenset(doc.keys()) - _CONTENT_ROOTS
+    text_valid = True
     try:
-        text = doc.get(TEXT_ROOT, type=Text).to_py() or ""
+        plain_text = doc.get(TEXT_ROOT, type=Text).to_py() or ""
     except (TypeError, ValueError):
-        text = ""
+        plain_text = ""
+        text_valid = False
+    is_block_map = block_map.ROOT in doc.keys()
+    if is_block_map:
+        values, max_bytes = block_map.inspect_doc(doc)
+        blocks_valid = text_valid and plain_text == "" and values is not None
+        text = block_map.encode(values) if blocks_valid and values is not None else ""
+        max_block_entry_bytes = max_bytes if blocks_valid else 0
+    else:
+        text = plain_text
+        blocks_valid = True
+        max_block_entry_bytes = 0
     orgfs = _root_dict(doc, ORGFS_ROOT)
     raw_authors = _root_dict(doc, AUTHORS_ROOT)
     authors = frozenset(str(key) for key, flag in raw_authors.items() if flag is True)
@@ -349,6 +369,11 @@ def _content_value(doc: Doc) -> ContentValue:
         authors=authors,
         authors_valid=valid,
         clock=read_clock_value(orgfs.get(CLOCK_KEY)),
+        extra_roots=extra_roots,
+        is_block_map=is_block_map,
+        blocks_valid=blocks_valid,
+        max_block_entry_bytes=max_block_entry_bytes,
+        text_valid=text_valid,
     )
 
 
@@ -413,10 +438,10 @@ class StagedDoc:
 
         return materialize_doc(self.kind, self._doc)
 
-    def export(self) -> bytes:
-        """The copy's full state as one update."""
+    def export(self, since: bytes | None = None) -> bytes:
+        """The copy's integrated state as one update, optionally since a vector."""
 
-        return self._doc.get_update()
+        return self._doc.get_update(since)
 
     def reset(self, state: bytes | None) -> None:
         """Rebuild the copy from the authoritative full state."""

@@ -238,6 +238,18 @@ def _daemon_launch_log_summary(
                     "code": codes.MOBE_HOME_IN_USE,
                     "data": {"path": data["path"], "pid": data["pid"]},
                 }
+        if (
+            entry.get("ok") is False
+            and entry.get("code") == codes.IDENTITY_SOURCE_UNAVAILABLE
+            and entry.get("data") == {
+                "reason": "casdoor-retired",
+                "guide": "docs/guides/migration-casdoor-to-oidc.md",
+            }
+        ):
+            startup_error = {
+                "code": codes.IDENTITY_SOURCE_UNAVAILABLE,
+                "data": entry["data"],
+            }
     summary: JsonObject = {
         "logAvailable": True,
         "daemonEvents": events,
@@ -646,13 +658,9 @@ def _launch_daemon_process_locked(
             # These markers select the scheduler child path only.  A restarted
             # daemon inherits every operator variable (especially PATH), but
             # must not mistake itself for the one-shot updater child.
-            from mobe.daemon import (
-                AUTOUPDATE_CHILD_ENV,
-                AUTOUPDATE_TRIGGER_ENV,
-            )
+            from mobe.cli.commands.common.pending_restart import clear_update_environment
 
-            environment.pop(AUTOUPDATE_CHILD_ENV, None)
-            environment.pop(AUTOUPDATE_TRIGGER_ENV, None)
+            clear_update_environment(environment)
             set_launch_generation(environment, expected_identity_generation)
             # This launch's identity for the readiness fence, on every
             # platform: ``Popen.pid`` is not the daemon's pid behind a venv /
@@ -726,6 +734,16 @@ def _launch_daemon_process_locked(
                     started_monotonic=started_monotonic,
                 )
                 startup_error = diagnostics.pop("startupError", None)
+                if (
+                    isinstance(startup_error, dict)
+                    and startup_error.get("code") == codes.IDENTITY_SOURCE_UNAVAILABLE
+                ):
+                    launch_error = services.CliError(
+                        codes.IDENTITY_SOURCE_UNAVAILABLE,
+                        "Casdoor identity is retired. Initialize a new home and sign in again.",
+                        startup_error["data"],
+                    )
+                    raise _launch_process_error(launch_error, process, process_identity) from error
                 if (
                     isinstance(startup_error, dict)
                     and startup_error.get("code") == codes.MOBE_HOME_IN_USE

@@ -23,6 +23,15 @@ def derive_run_state(facts: RunFacts, policy: RunPolicy, *, now_ms: int, monoton
         reason, health = "conflicting-facts", "resync-required"
     elif facts.resync_required:
         reason, health = "observation-gap", "resync-required"
+    elif facts.terminal_observed and facts.terminal_status == "blocked":
+        state, certainty = "blocked", "observed"
+        reason = {"permission": "permission-wait", "question": "question-wait", "auth": "auth-wait"}.get(
+            facts.terminal_status_kind, "terminal-blocked"
+        )
+        if not facts.open_count and (not facts.known or facts.scope != "whole-session"):
+            base = "unknown"
+        if facts.open_count and facts.since_monotonic_ms is not None:
+            age = max(0, monotonic_ms - facts.since_monotonic_ms)
     elif not facts.known or not facts.running:
         health = "unavailable"
     elif facts.scope != "whole-session":
@@ -40,6 +49,8 @@ def derive_run_state(facts: RunFacts, policy: RunPolicy, *, now_ms: int, monoton
                 suspicions.append("permission-wait-long")
         elif facts.provider_block:
             state, reason = "blocked", "provider-block"
+        elif facts.terminal_observed and facts.terminal_status is None and not facts.open_count:
+            certainty, health = "unknown", "unavailable"
         else:
             if age is not None and policy.turn_long_after_ms is not None and age >= policy.turn_long_after_ms:
                 suspicions.append("turn-over-budget")
@@ -51,10 +62,13 @@ def derive_run_state(facts: RunFacts, policy: RunPolicy, *, now_ms: int, monoton
                 certainty = "inferred"
     if state not in {"suspected-stuck", "blocked"}:
         base = state
+    since_ms = facts.since_ms if state in {"in-turn", "suspected-stuck", "blocked"} else None
+    if state == "blocked" and facts.terminal_observed and facts.terminal_status == "blocked":
+        since_ms = facts.terminal_status_since_ms
     return {
         "state": state, "baseState": base, "reason": reason, "certainty": certainty,
         "scope": facts.scope, "observedAtMs": now_ms,
-        "sinceMs": facts.since_ms if state in {"in-turn", "suspected-stuck", "blocked"} else None,
+        "sinceMs": since_ms,
         "turnAgeMs": age,
         "lastActivityAtMs": facts.last_activity_at_ms if facts.activity_supported and state != "unknown" else None,
         "coverage": {"turnBoundaries": facts.known, "permissionWait": facts.permission_supported,

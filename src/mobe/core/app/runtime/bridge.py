@@ -1,6 +1,10 @@
 # Decision record (W2B-2, 2026-11-21):
 # - _RunMarker.begin hardens the temporary run marker via
 #   mobe.kernel.harden_private_path before atomic replacement.
+# Decision record (S9 layer F, 2026-12-09):
+# - DaemonRecoverySummary.missing_interactive keeps its name and is always
+#   empty: the interactive_sessions table it read is deleted, and the owner
+#   deferred removing or renaming the field.
 """DaemonEventBridge core: construction, startup recovery, the reconcile timer and projection surface.
 
 Decision record (cell model I5-2 C, second review round 2026-11-20): the
@@ -33,7 +37,7 @@ from mobe.kernel import AdmissionResult, ReadinessReport, harden_private_path
 from mobe.core.app.api  import (
     HarnessResult,
 )
-from mobe.core.runtime.agent.desired_state  import DesiredStateStore, InteractiveSession
+from mobe.core.runtime.agent.desired_state  import DesiredStateStore
 from mobe.core.app.processes.supervisor  import ManagedHarnessRuntime
 from mobe.core.domain.messaging.dispatch.runtime.state  import (
     DispatchOwnedMap,
@@ -72,7 +76,7 @@ class DaemonRecoverySummary:
     restored: int
     failed: int
     previous_run_unclean: bool
-    missing_interactive: tuple[InteractiveSession, ...]
+    missing_interactive: tuple[()] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -456,12 +460,6 @@ class DaemonEventBridge(
             restored=0,
             failed=0,
             previous_run_unclean=previous_unclean,
-            missing_interactive=tuple(
-                session
-                for session in state.interactive_sessions
-                if self.presence is None
-                or not self.presence.actor_online(session.actor)
-            ),
         )
 
     def on_timer(self, observed_at_ms: int | None = None) -> ReconcileSummary:

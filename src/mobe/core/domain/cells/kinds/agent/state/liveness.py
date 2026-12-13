@@ -67,6 +67,7 @@ class AgentBinding:
     session_id: str | None
     bound_at_ms: int
     revision: int
+    operation_id: str | None = None
 
     @property
     def key(self) -> tuple[str, str]:
@@ -142,8 +143,6 @@ class AgentLiveness:
         *,
         node_id: str,
         worker_running: Callable[..., bool | None] | None = None,
-        interactive_actors: Callable[[], frozenset[str]] | None = None,
-        interactive_process_alive: Callable[[str], bool | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         ttl_seconds: float = AGENT_HEARTBEAT_TTL_SECONDS,
     ) -> None:
@@ -156,10 +155,6 @@ class AgentLiveness:
         # keep working unchanged.
         self._worker_running = worker_running or (
             lambda _actor, _desired_state=None: None
-        )
-        self._interactive_actors = interactive_actors or (lambda: frozenset())
-        self._interactive_process_alive = interactive_process_alive or (
-            lambda _actor: None
         )
         self._bindings: dict[str, AgentBinding] = {}
         self._binding_revisions: dict[str, int] = {}
@@ -226,8 +221,8 @@ class AgentLiveness:
         determined counts as alive: refusing with a message that names the
         remedy is recoverable, whereas letting a second connector onto the
         same URI reintroduces the silent message loss this change exists to
-        stop. ``mobe agent stop`` and ``session.unregister`` both release the
-        binding, so the remedy always works.
+        stop. ``mobe agent stop`` releases the binding, so the remedy always
+        works.
         """
 
         existing = self._bindings.get(actor)
@@ -266,6 +261,7 @@ class AgentLiveness:
         harness: str,
         runtime: str,
         session_id: str | None = None,
+        operation_id: str | None = None,
     ) -> AgentBinding:
         """Record which harness/session now speaks for ``actor``."""
 
@@ -278,13 +274,16 @@ class AgentLiveness:
                 session_id=session_id,
                 bound_at_ms=time.time_ns() // 1_000_000,
                 revision=revision,
+                operation_id=operation_id,
             )
             self._binding_revisions[actor] = revision
             self._bindings[actor] = binding
             return binding
 
-    def release(self, actor: str) -> AgentBinding | None:
+    def release(self, actor: str, *, expected_revision: int | None = None) -> AgentBinding | None:
         with self._binding_lock:
+            if expected_revision is not None and self._binding_revisions.get(actor) != expected_revision:
+                return None
             self._heartbeats.pop(actor, None)
             binding = self._bindings.pop(actor, None)
             if binding is not None:
@@ -311,12 +310,7 @@ class AgentLiveness:
         if running is not None:
             return running
         binding = self._bindings.get(actor)
-        if actor in self._interactive_actors() or (
-            binding is not None and binding.runtime == RUNTIME_INTERACTIVE
-        ):
-            alive = self._interactive_process_alive(actor)
-            if alive is False:
-                return False
+        if binding is not None and binding.runtime == RUNTIME_INTERACTIVE:
             return self.heartbeat_fresh(actor)
         return None
 

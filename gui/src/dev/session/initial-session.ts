@@ -2,9 +2,9 @@
  * Deterministic seed for one development session.
  *
  * The seed carries the generic baseline Squire (`agent-squire`, bound to the
- * `model-1` id first run produces) so the chat page and the message-connection
- * journey have a target before any first-run interaction. Availability stays
- * `needs-connection` until a real model service connects; the seed never
+ * `model-1` id a model step produces) so the chat page and the
+ * message-connection journey have a target before any interaction. Availability
+ * stays `needs-connection` until a real model service connects; the seed never
  * claims a connected backend.
  */
 import type { LinkedSession } from './session-types';
@@ -13,18 +13,7 @@ export function createInitialSession(): LinkedSession {
   return {
     revision: 0,
     activeViewer: 'owner',
-    firstRun: {
-      step: 1,
-      status: 'in_progress',
-      pending: false,
-      accountLabel: null,
-      modelServiceId: null,
-      provider: null,
-      modelMethod: null,
-      mode: 'simulate',
-      progress: 0,
-      error: null,
-    },
+    orgJoinError: null,
     modelServices: [],
     modelAddMode: 'ready',
     modelServiceSeed: 'default',

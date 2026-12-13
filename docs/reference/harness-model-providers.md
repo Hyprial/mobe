@@ -37,12 +37,12 @@ mobe agent start codex --name worker --resume <thread-id> --effort max
 mobe agent start claude --name worker --headless --provider deepseek --effort low
 ```
 
-| Harness | Accepted effort values | Omitted with DeepSeek or mobe provider | Omitted with native provider |
+| Harness | Accepted effort values | Omitted with DeepSeek | Omitted with native provider |
 | --- | --- | --- | --- |
 | Codex | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra` | `high` (unchanged) | No injected effort; native configuration applies (unchanged). |
 | Claude | `low`, `medium`, `high`, `xhigh`, `max` | `max` (unchanged) | No injected effort; native configuration applies (unchanged). |
 
-For `deepseek` and `mobe`, omission intentionally injects the provider default.
+For `deepseek`, omitting `--effort` selects the provider default.
 Codex receives `-c model_reasoning_effort="high"`, which takes precedence over
 `config.toml`; use `--effort max` when that launch must use `max`. Claude receives
 `CLAUDE_CODE_EFFORT_LEVEL=max`. With native OpenAI or Anthropic, omission injects
@@ -138,20 +138,19 @@ proxy variables; do not remove them from the daemon or worker environment.
 
 ## Interactive to headless switch
 
-An interactive connector blocks a headless start because two connectors may
-not speak for one agent. To move the same agent from an interactive session
-to a headless worker without killing the CLI parent, use the explicit switch:
+An interactive member blocks a headless start because two connectors may not
+speak for one agent. To move the same agent from an interactive session to a
+headless worker, stop the agent first, then start it headless on the same
+native session:
 
 ```sh
-mobe agent start pi --name worker --headless --resume <session-id> --replace-interactive
+mobe agent stop worker
+mobe agent start pi --name worker --headless --resume <session-id> --cwd <same-cwd>
 ```
 
-The daemon signals the interactive carrier process (PID plus birth identity),
-waits for it to exit with a timeout, then starts the worker with the exact
-`--resume` value. If the process does not exit, or has no PID/birth fence or an unknown
-process state, the switch is refused with `INTERACTIVE_CARRIER_STOP_FAILED`,
-not `STRICT_RESUME_FAILED`. Without `--replace-interactive` (and `--resume`),
-the start stays refused. The CLI never signals a process itself.
+The daemon has no in-place switch: `--replace-interactive` was removed, and the
+CLI rejects it with `INVALID_ARGUMENT`. A resume that does not continue the
+requested session still fails with `STRICT_RESUME_FAILED`.
 
 | Harness | Interactive | Headless |
 | --- | --- | --- |
@@ -159,7 +158,7 @@ the start stays refused. The CLI never signals a process itself.
 | Pi | Supported by exact native session lookup. | Supported by the RPC worker. |
 | Codex | Supported by exact `thread/resume` plus `thread/read`. | Supported by the app-server worker. |
 | DSH | No interactive TUI connector. | Not supported: each launch mints a fresh worker MCP identity that cannot attach an existing DSH session. |
-| Jev | No interactive runtime. | Not supported: requests are stateless and model selection is per request. |
+| Jev | No interactive runtime. | Not supported: requests are stateless and use the saved model unless overridden within its instance. |
 
 ## DeepSeek credential
 
@@ -216,9 +215,12 @@ wins over the default, and a blank one counts as unset — the same rule as
 the child-environment vocabulary, so an exported value reaches
 daemon-managed workers instead of being dropped during composition.
 
-Only ids whose window is known are sized. `--provider anthropic` launches are
-untouched, and `--provider mobe` models are Anthropic ids routed by the
-gateway, so MOBE states no window for them rather than guessing one.
+Only models with a known context window receive these defaults. Native Anthropic
+launches use the context window selected by the harness.
+
+The October member gateway has been retired. For an agent that previously used
+`--provider mobe`, configure the model in Magpie and select its exact logical ID
+in the agent's model binding.
 
 ## Model routing proposal (not implemented)
 

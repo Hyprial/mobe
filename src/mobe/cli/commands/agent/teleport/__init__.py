@@ -45,7 +45,7 @@ def _render(result: Mapping[str, Any]) -> str:
     else:
         lines = [
             f"Teleported agent {agent}: {source['node']} -> {target['node']}",
-            f"  now at {target['uri']}",
+            f"  stopped at {target['uri']}",
             f"  {result['bytes']} bytes sent",
         ]
     routines = result["routines"]
@@ -83,8 +83,8 @@ def agent_teleport(
 ) -> None:
     """Move an agent, its home and its session to another node.
 
-    The agent is stopped here, its home is sent to the target daemon, resumed
-    there on the same session, and then removed from this node.  The target
+    The target daemon saves the session and logical model selection in a
+    stopped agent. After confirmation the source copy is removed. The target
     must be a node id reachable through the daemon network.  If the outcome on
     the target cannot be confirmed the command fails with
     TELEPORT_UNRESOLVED, the source agent stays stopped, and the error lists

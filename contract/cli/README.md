@@ -55,7 +55,9 @@ stays exactly one JSON object.
   daemon and prints the launch result with `phase: "bootstrap"`, `owner: null`
   and `nextSteps: ["mobe login"]` (exit 0); it has no `identity`, `device`,
   `verificationUri` or `userCode`. A bootstrap daemon that is already running
-  gets the same `nextSteps`.
+  gets the same `nextSteps`. The macOS shell invokes the idempotent
+  `mobe init --service --json` for the selected home before each GUI launch. It
+  requires exit 0 and the JSON boolean `service.ok` to be `true`.
 - `mobe login` on a home with no owner (a bootstrap daemon answers, or no daemon
   answers and the home has no owner) is one daemon operation: one
   `auth.login.begin` with `until: "serving"`, the verification URL and user code
@@ -64,9 +66,28 @@ stays exactly one JSON object.
   the keys `ok, identity, device, daemon, migration, pending, verificationUri,
   userCode` (plus `nextSteps`); a device that cannot be registered is exit 0 with
   `device.ready: false` and `device.retry: "serving-start"`; Ctrl-C after the
-  identity is committed exits 130. A serving daemon on a home with no owner
+  identity is committed exits 130. A login that ends before the identity is
+  committed with a failure the daemon recorded on the auth operation returns that
+  operation's code and fixed message (for example `USER_ID_INVALID`), with
+  `data.state: "failed"`; nothing was written. When the daemon stops after the identity commit and before serving, the result
+  has `data.identityCommitted: true` and `data.nextSteps: ["mobe daemon start"]`;
+  its code is the code recorded in `completion.failure` on the parked
+  `auth.operation.get` reply (for example `FORWARDING_TARGET_INVALID` or
+  `IDENTITY_UNBOUND`), with one stage-neutral fixed message that names only the
+  code, and when no specific code was recorded (none, or generic `DAEMON_ERROR`)
+  the code is `SUBMIT_OUTCOME_UNKNOWN`. A serving daemon on a home with no owner
   refuses with the daemon's own `IDENTITY_CONFLICT`. `login --no-daemon` does not
   exist.
+- `mobe provider login <provider> --subscription` is one daemon operation in
+  the same way: one `user.provider.login` with
+  `kind: "subscription"`, then at most two `user.provider.login.status` calls with
+  `waitSeconds`, in order (one for the verification URL when the flow began
+  without it, one for the end). The URL and user code go to stderr once and no
+  browser opens. Ctrl-C sends one `user.provider.login.cancel`. `done` is exit 0
+  with `ok, provider, operationId, state`; `failed` and `canceled` are
+  `MODEL_AUTH_UNAVAILABLE`; a flow still open after the waits is
+  `SUBMIT_OUTCOME_UNKNOWN` with `nextSteps: ["mobe provider list"]` and is not
+  cancelled. `--stdin` with `--subscription` is `INVALID_ARGUMENT`.
 
 ## 0.5.5.2 group and migration behavior
 
@@ -100,6 +121,60 @@ Successful output retains the existing route configuration and reload receipt.
 Configuration-domain error codes and messages are preserved; unexpected local
 exceptions now cross the standard IPC error boundary and may receive a
 `DAEMON_ERROR` code.
+
+## Local member terminal
+
+`mobe agent start HARNESS --name AGENT [--member MEMBER]` sends `agent.start`
+with `mode: interactive` for Claude, Pi and Codex.
+With a local input and output TTY the CLI then runs the same
+attach operation as `mobe agent tui attach AGENT [--member MEMBER]`. Redirected
+I/O and `--json` return the start receipt with `attachCommand` for reconnection.
+Headless start continues to use `mode: headless`.
+
+When a managed member confirms readiness, the daemon records activity for the
+agent incarnation that started it. `agent list` reports this in `lastActiveAtMs`
+using the usual one-minute write interval. A failed, rolled-back or unconfirmed
+start leaves the timestamp unchanged.
+
+When the default member confirms startup and reports its native session ref,
+`agent.start` records the harness and ref in that agent incarnation's history.
+While the member is live, a harness-bound reuse returns `AGENT_ALREADY_RUNNING`.
+After `agent.stop`, or after reconciliation observes that the program ended,
+the same agent can move to another harness. Its `harnessHandover` includes
+`previousHarness`, `previousSessionId` and `contextCarriedOver: false`.
+A released named member starts fresh.
+
+The attach command queries `agent.tui.attach` through local operator IPC. It does
+not implicitly start a daemon. With redirected I/O or `--json` it reports the
+current `terminalState` and `attachCommand` without opening a viewer. On a TTY,
+the viewer uses the local terminal until it exits or the operator detaches with
+`Ctrl+\`. The member continues running. The next query carries the previous opaque terminal reference. The
+same reference finishes the command. A new reference opens its viewer. A run
+of 20 pending replies (250 ms between polls) returns `terminalState: pending`
+with the reconnection command. After Claude exits, explicitly resume its saved
+`sessionRef` with `mobe agent start claude --name AGENT --resume SESSION_REF`,
+adding `--member MEMBER` for a named member. Pi uses the same command with `pi`
+in place of `claude` and requires a unique saved native session for the requested
+working directory. An offline Pi session that exits before writing its first
+transcript may have a retained `sessionRef` with no native history to resume.
+
+Codex attaches only to the TUI; the daemon owns the companion app-server.
+Resume an existing Agent with `mobe agent start codex --name AGENT --resume THREAD_ID`
+(and `--member MEMBER` when applicable). The requested thread is not replaced
+with a fresh one. Interactive Codex declares `SESSION_LIFECYCLE` as `NATIVE`
+through `app_server`.
+
+- **Linux verified.** After an orderly daemon restart, the new daemon adopted
+  the live TUI and app-server on the same thread. The local PTY viewer detached,
+  restored terminal settings, and reconnected to the same pair.
+- **macOS UNKNOWN.** Verification requires the same restart, thread identity,
+  and viewer detach/reconnect checks on a native macOS PTY.
+- **Windows UNKNOWN.** Verification requires working local IPC for hc and Codex,
+  terminal handoff to a native Windows console, and the same restart, thread
+  identity, and viewer detach/reconnect checks there.
+
+The Linux verification ran offline. Authenticated model turns remain unverified.
+The CLI does not choose the remote endpoint or disable approvals.
 
 ## PAC launch validation
 
@@ -255,3 +330,83 @@ Windows absolute paths (2026-11-23, owner-approved) keeps version 1: no host
 changes what it writes. A Windows host already wrote these paths and the pattern
 now admits them; a POSIX host still writes `/...`. A consumer that validates
 with the old pattern refuses only records it already refused.
+
+## Installation upgrades
+
+The macOS shell uses the user-level install receipt at
+`${XDG_CONFIG_HOME:-~/.config}/mobe/install.json` as its sole installation
+record. The optional `install.tool_dir` field in a schema-1 wheel receipt is
+an absolute path to the uv tool root containing `mobe/`. The shell checks for
+an executable `mobe/bin/python` under that root. Older receipts may omit the
+field and use the documented legacy uv lookup.
+
+The Python and native readers accept a UTF-8 JSON object up to 64 KiB with
+integer `schema: 1` and an `install` object: `method` is `wheel`, `track` is
+`stable`, `nightly` or `internal`, `installed_version` and `wheel_asset_name`
+are 1–1,024 ASCII letters, digits or `.!+_-`, and `wheel_sha256` is 64 hex
+digits. When present, `tool_dir` is a non-empty platform-absolute string of at
+most 1,024 characters without NUL or `..` path components. Unknown fields are
+not used by the native shell. [Shared fixtures](install-receipt-fixtures.json)
+check receipt shape independently of executable resolution. See
+[macOS interpreter resolution](../../packaging/clients/README.md#interpreter-resolution).
+
+`mobe daemon upgrade` upgrades a script installation from the track recorded in
+`install.json`. The active distribution must identify a local wheel with the
+receipt's filename and installed version. A SHA-256 digest in the distribution's
+archive metadata must also match the receipt. `mobe config set updateTrack`
+changes the track for the installation.
+
+For a developer installation the command exits successfully, including before
+`mobe init`. The JSON result includes `ok: true`, `upgraded: false`,
+`skipped: true`, `installKind` and a human-readable `skipReason`. For package
+index installs the hint includes `uv tool upgrade mobe`.
+
+`mobe daemon upgrade status --json` reports `installKind` (`script`,
+`developer-index`, `developer-vcs` or `developer-local`), `track`,
+`currentVersion`, `availableVersion`, `autoUpgradeEnabled`, `pendingRestart`
+and `pendingRestartState`. Developer installs have null track and available
+version. For a script install, a manifest lookup failure leaves `availableVersion`
+null and supplies `availableError`. An available wheel adds `availableDecision`
+(`current`, `upgrade` or `downgrade`). A pending restart has state `waiting`,
+`applied` or `unverified`. An absent pending record has null state. A waiting or unverified restart sets
+`restartRequired: true` and `restartHint: "mobe daemon restart"`; otherwise
+these fields are false and null. A scheduled run that installed a wheel but
+has not activated it records `lastRun.wheelInstalled: true` and
+`lastRun.upgraded: false`. On startup, the daemon reconciles the pending record against its own serving generation and full package version (including the local build suffix). A match clears the marker and sets `upgraded: true, restartRequired: false` on the corresponding run. A new PID by itself or a matching CLI version does not confirm activation.
+If the service manager cannot run, installation is not undone and no
+unsupervised restart is attempted.
+
+## Daemon proxy
+
+The local operator can configure the selected home before login. The
+[operator guide](../../docs/guides/daemon-proxy.md) covers setup and troubleshooting. The
+[daemon proxy contract](../daemon-request/daemon-proxy.md) defines selection,
+saved exclusions, and revision handling. These commands use the same request
+path as the settings editor.
+
+| Command | Effect |
+| --- | --- |
+| `mobe daemon proxy show` | Read mode, saved address if Custom, exclusions, revision and source. |
+| `mobe daemon proxy set auto` | Use the daemon’s launch environment and supported system settings. |
+| `mobe daemon proxy set off` | Select direct transport for modules that use the setting. |
+| `mobe daemon proxy set custom --stdin` | Read a single credential-free HTTP proxy URL with port from a pipe. |
+| `mobe daemon proxy reset` | Save Auto with empty exclusions. |
+| `mobe daemon proxy test` | Check the saved revision against the public Cloudflare trace endpoint. Provides a separate direct comparison when a proxy is selected. |
+
+Use `--json` for a single machine-readable result. Repeat `--no-proxy` on
+a set command for each host, suffix or address to save. Each write replaces
+the full setting. Supply `--expected-revision` for a conditional write or
+let the command read the current revision. The CLI removes one final LF or
+CRLF from piped input. The daemon validates and normalizes the address and
+exclusions. The CLI displays the returned settings when the revision advances
+by one or stays unchanged for a no-op. A malformed result or any other
+revision gives `SUBMIT_OUTCOME_UNKNOWN`. On conflict or an uncertain outcome,
+run `mobe daemon proxy show` before deciding whether to submit another write.
+
+Running `mobe daemon proxy test` explicitly requests the public check, including
+the direct control. It sends no draft or caller-supplied destination.
+`--expected-revision` pins the test to a specific saved revision. The result
+names each attempted route and its status. A failed selected route exits
+with status 1 and `ok=false` even when the control succeeds. A bypass is
+reported separately. Observations are transient and may include public exit
+addresses, so avoid sharing the output without reviewing it first.

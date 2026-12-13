@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports.platform import (
     AudienceSnapshot,
     ChatRef,
     HydratedEvent,
@@ -221,7 +221,7 @@ def test_media_state_round_trips_across_restart(tmp_path: Path) -> None:
 
 
 def _hydrated(frame: dict) -> HydratedEvent:
-    from mobe.core.edge.adapters.platform.contracts import (
+    from mobe.core.runtime.ports.platform import (
         IngressObservation,
         NativeAlias,
         PlatformEventEnvelope,
@@ -328,7 +328,7 @@ def _reply_target(parent_id: str | None):
         content = ()
         attachments = ()
 
-    from mobe.core.edge.adapters.platform.contracts import AuthorizedChatTarget
+    from mobe.core.runtime.ports.platform import AuthorizedChatTarget
 
     return AuthorizedChatTarget("t-1", chat, audience, "reply", parent_id), _Message()
 
@@ -349,6 +349,6 @@ def test_codec_render_is_passive_only_and_carries_msg_id() -> None:
 
 
 def _resolved(target):
-    from mobe.core.edge.adapters.platform.contracts import NativeTargetResolution
+    from mobe.core.runtime.ports.platform import NativeTargetResolution
 
     return NativeTargetResolution(target, "resolved", "group-1", None, None)

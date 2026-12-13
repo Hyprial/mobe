@@ -1,0 +1,68 @@
+/**
+ * Behavior tests for DEV-UI-06 #522 F01/B01 signed-out welcome transition and
+ * unconfirmed account gate on LoginRequiredPage.
+ */
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { LoginRequiredPage } from '../../../src/app/LoginRequiredPage';
+
+describe('LoginRequiredPage welcoming transition (F01 / B01)', () => {
+  it('shows the mobe welcome hero and transitions to setup progress on 立即加入, with 重新开始 back to welcome', async () => {
+    const user = userEvent.setup();
+    const onLogin = vi.fn();
+    const onRefresh = vi.fn();
+
+    render(<LoginRequiredPage page="chat" confirmed onLogin={onLogin} onRefresh={onRefresh} />);
+
+    expect(screen.getByRole('heading', { name: '你好，我是 mobe' })).toBeInTheDocument();
+    expect(screen.getByText('欢迎加入新世纪的 agent 网络。')).toBeInTheDocument();
+    expect(screen.getByText('请先登录')).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: '首次设置进度' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: '立即加入' }));
+
+    expect(screen.getByRole('heading', { name: '登录 mobe 账号' })).toBeInTheDocument();
+    const stepper = screen.getByRole('navigation', { name: '首次设置进度' });
+    expect(within(stepper).getByText('账号登录')).toBeInTheDocument();
+    expect(within(stepper).getByText('设备准备')).toBeInTheDocument();
+    expect(within(stepper).getByText('接入引擎')).toBeInTheDocument();
+    expect(stepper.querySelector('[aria-current="step"]')).toHaveTextContent('账号登录');
+
+    await user.click(screen.getByRole('button', { name: '重新开始' }));
+    expect(screen.getByRole('heading', { name: '你好，我是 mobe' })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: '首次设置进度' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: '去登录' }));
+    expect(onLogin).toHaveBeenCalledTimes(1);
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
+  it('invokes onLogin from the login progress step as well', async () => {
+    const user = userEvent.setup();
+    const onLogin = vi.fn();
+
+    render(<LoginRequiredPage page="chat" confirmed onLogin={onLogin} onRefresh={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: '立即加入' }));
+    await user.click(screen.getByRole('button', { name: '去登录' }));
+
+    expect(onLogin).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the unconfirmed account path intact without welcome hero or setup progress', async () => {
+    const user = userEvent.setup();
+    const onLogin = vi.fn();
+    const onRefresh = vi.fn();
+
+    render(<LoginRequiredPage page="chat" confirmed={false} onLogin={onLogin} onRefresh={onRefresh} />);
+
+    expect(screen.getByText('账号状态未确认')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '你好，我是 mobe' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: '首次设置进度' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: '刷新账号状态' }));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: '去登录' }));
+    expect(onLogin).toHaveBeenCalledTimes(1);
+  });
+});

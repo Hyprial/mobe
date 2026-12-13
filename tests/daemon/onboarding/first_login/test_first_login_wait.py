@@ -320,3 +320,153 @@ def test_an_answer_never_pairs_a_pending_view_with_a_stopped_stage():
                 operation["state"] == "pending"
                 and operation["completion"]["stage"] == "stopped"
             )
+
+
+def test_short_host_name_device_id_completes_and_validates_against_catalog(open_driven):
+    from jsonschema import Draft202012Validator
+
+    from mobe.core.edge.api.request_catalog.onboarding.schemas import AUTH_GET_RESULT
+    from mobe.identity import DeviceRecord, write_device_record
+
+    class ShortNodeIdDevice:
+        def ensure(self, *, home, owner):
+            device = DeviceRecord(
+                "mbp",
+                owner,
+                "nodekey:test-server",
+                "nodekey:test-client",
+                key_generation=1,
+            )
+            write_device_record(home, device)
+            return device
+
+    identity = PendingIdentity()
+    running = open_driven(identity=identity, provisioner=ShortNodeIdDevice())
+    begun = begin_serving(running)
+    parked = _wait(running, begun)
+    wait_parked(running)
+
+    identity.release()
+    assert running.wait() == "promote"
+    running.host.dispatcher.first_login.promoted(complete=lambda: None)
+    answer = parked.wait(5)
+
+    Draft202012Validator(AUTH_GET_RESULT).validate(answer)
+    operation = answer["operation"]
+    assert operation["state"] == "authenticated"
+    assert operation["completion"]["stage"] == "serving"
+    assert operation["completion"]["device"]["ready"] is True
+    assert operation["completion"]["device"]["deviceId"] == "mbp"
+
+
+@pytest.mark.parametrize(
+    ("factory_error", "expected_code"),
+    [
+        (
+            "FORWARDING_TARGET_INVALID",
+            "FORWARDING_TARGET_INVALID",
+        ),
+        (None, None),
+    ],
+    ids=["coded-serving-start-error", "uncoded-serving-start-error"],
+)
+def test_serving_start_failure_records_error_code_on_parked_first_login_run(
+    ownerless, monkeypatch, factory_error, expected_code
+):
+    import json
+
+    from jsonschema import Draft202012Validator
+
+    from mobe.core.app.application.onboarding.bootstrap.wire import BootstrapWireHost
+    from mobe.core.app.application.onboarding.lifecycle import ownerless as ownerless_lifecycle
+    from mobe.core.app.configuration.impl.forwarding_config import ForwardingConfigurationError
+    from mobe.core.edge.api.request_catalog.onboarding.schemas import AUTH_GET_RESULT
+    from mobe.kernel import daemon_request_once
+    from tests.daemon.onboarding.first_login.first_login_support import driven_options
+
+    identity = PendingIdentity()
+    opened: list[BootstrapWireHost] = []
+    real_open = BootstrapWireHost.open
+
+    def open_controlled(home, *, state_dir=None, **kwargs):
+        host = real_open(
+            home,
+            state_dir=state_dir,
+            gateway_options=driven_options(),
+            **kwargs,
+        )
+        host.dispatcher.runtime._identity_factory = lambda: identity
+        opened.append(host)
+        return host
+
+    monkeypatch.setattr(ownerless_lifecycle.BootstrapWireHost, "open", staticmethod(open_controlled))
+
+    def failing_factory(_state_dir, _socket_path):
+        if factory_error is not None:
+            raise ForwardingConfigurationError(factory_error, "raw /secret/path text")
+        raise RuntimeError("untyped /secret/path text")
+
+    caught: list[BaseException] = []
+
+    def run_lifecycle() -> None:
+        try:
+            ownerless_lifecycle.launch_daemon_lifecycle(
+                home=ownerless.home,
+                state_dir=ownerless.state,
+                socket_path=ownerless.state / "daemon.sock",
+                application_factory=failing_factory,
+                native_loader=lambda: None,
+            )
+        except BaseException as error:
+            caught.append(error)
+
+    lifecycle_thread = threading.Thread(target=run_lifecycle, daemon=True)
+    lifecycle_thread.start()
+    socket_path = ownerless.state / "daemon.sock"
+    assert wait_for(lambda: bool(opened) and socket_path.exists(), 5)
+    begun = daemon_request_once(
+        "auth.login.begin",
+        {"intent": "login", "operationKey": "opkey-serving-fail-01", "until": "serving"},
+        socket_path=socket_path,
+        timeout=10.0,
+    )
+    parked_result: list[dict] = []
+    parked_error: list[BaseException] = []
+
+    def run_parked() -> None:
+        try:
+            parked_result.append(
+                daemon_request_once(
+                    "auth.operation.get",
+                    {"operationId": begun["operationId"], "waitSeconds": 30},
+                    socket_path=socket_path,
+                    timeout=30.0,
+                )
+            )
+        except BaseException as error:
+            parked_error.append(error)
+
+    waiter = threading.Thread(target=run_parked, daemon=True)
+    waiter.start()
+    assert wait_for(lambda: len(opened[0]._parked) >= 1, 5)
+    identity.release()
+    waiter.join(timeout=10)
+    lifecycle_thread.join(timeout=10)
+
+    assert not waiter.is_alive()
+    assert not lifecycle_thread.is_alive()
+    assert not parked_error
+    assert len(parked_result) == 1
+    assert len(caught) == 1
+    answer = parked_result[0]
+    Draft202012Validator(AUTH_GET_RESULT).validate(answer)
+    operation = answer["operation"]
+    assert operation["state"] == "authenticated"
+    assert operation["completion"]["stage"] == "stopped"
+    assert "/secret/path" not in json.dumps(answer)
+    if expected_code is None:
+        assert operation["completion"]["failure"] is None
+    else:
+        assert operation["completion"]["failure"]["code"] == expected_code
+        assert getattr(caught[0], "__notes__", []) == []
+        assert getattr(caught[0].__cause__, "__notes__", []) == []

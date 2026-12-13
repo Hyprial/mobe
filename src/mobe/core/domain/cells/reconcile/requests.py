@@ -65,6 +65,11 @@ class FinishWorkCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class RecheckTurnsCommand:
+    epoch: str
+
+
+@dataclass(frozen=True, slots=True)
 class RebuildCommand:
     pass
 

@@ -5,6 +5,10 @@ agents/routine/workflow/org families and http-exposes agent.start; the
 release/v0.5.5.4 line adds session.turn.refresh. The expectations below are
 the union of both parents on the merged registry; the release-side
 session family rows ride on the daemon/ declaration fold.
+
+S9 layer B (2026-12-09): ``session.turn.refresh`` is retired, so the
+``session`` family leaves the declared registry; members refresh through the
+private ``agent.member.turn.refresh`` on their member relay.
 """
 
 from __future__ import annotations
@@ -134,6 +138,12 @@ def test_the_link_group_is_retired_and_all_declared_methods_are_bound_one_to_one
             assert spec.retry == "safe"
 
 
+def test_account_invite_pickup_is_retired_but_explicit_links_remain() -> None:
+    names = set(METHOD_REGISTRY.names)
+    assert {"org.invite", "org.join"} <= names
+    assert {"org.invites.list", "org.invites.accept"}.isdisjoint(names)
+
+
 def test_every_declared_method_is_declared_and_bound_one_to_one() -> None:
     assert {
         "userKey.renew",
@@ -141,9 +151,6 @@ def test_every_declared_method_is_declared_and_bound_one_to_one() -> None:
         "userKey.rotate",
         "userKey.sign",
         "userKey.status",
-        "org.invites.list",
-        "org.invites.accept",
-        "session.turn.refresh",
     } <= set(METHOD_REGISTRY.names)
     for spec in METHOD_REGISTRY.specs:
         validate_method_spec(spec)
@@ -160,7 +167,6 @@ def test_every_declared_method_is_declared_and_bound_one_to_one() -> None:
 def test_legacy_backed_writes_are_registered_by_exact_name() -> None:
     names = {
         "agent.secret.grant",
-        "agent.secret.provider-write",
         "agent.secret.revoke",
         "identity.users.add",
         "message.send",
@@ -179,7 +185,6 @@ def test_registered_reads_have_no_legacy_dispatch_shadow() -> None:
     router = (Path(__file__).resolve().parents[4] / "src/mobe/core/edge/api/ipc/router.py").read_text()
     for name in (
         "message.query",
-        "message.history",
         "adapter.list",
         "adapter.status",
         "adapter.reload",
@@ -190,6 +195,9 @@ def test_registered_reads_have_no_legacy_dispatch_shadow() -> None:
 
 
 def test_agent_family_stays_partially_migrated() -> None:
+    assert len(METHOD_REGISTRY.names) == 257
+    assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 151
+    assert {"dispatch", "pac", "workflow"} <= MIGRATED_FAMILIES
     assert "agent" not in MIGRATED_FAMILIES
     assert "org" not in MIGRATED_FAMILIES
     assert "work" not in MIGRATED_FAMILIES
@@ -202,17 +210,13 @@ def test_agent_family_stays_partially_migrated() -> None:
     } == set(agent_catalog.PARTIAL_MIGRATED_METHODS) | {
         "agent.model.configure", "agent.model.status", "agent.model.cancel",
         "agent.grant.check", "agent.grant.visibility",
-        "agent.provider.allow", "agent.provider.auth.list",
+        "agent.library.list",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
         "agent.attach",
         "agent.detach",
         "agent.secret.grant",
-        "agent.secret.provider-write",
         "agent.secret.provider-list",
-        "agent.secret.provider-configure",
-        "agent.secret.provider-test",
         "agent.secret.revoke",
         "agent.create",
         "agent.destroy.preview",
@@ -220,8 +224,18 @@ def test_agent_family_stays_partially_migrated() -> None:
         "agent.stop",
         "agent.start",
         "agent.rename",
-        "agent.provider.revoke",
-        "agent.provider.status",
+        "agent.get",
+        "agent.readiness",
+        "agent.grant",
+        "agent.grants",
+        "agent.revoke",
+        "agent.unblock",
+        "agent.restore-policy",
+        "agent.restore-threshold",
+        "agent.config.rebind",
+        "agent.migrate.preflight",
+        "agent.migrate.execute",
+        "agent.migrate.rollback",
     }
     assert "message" not in MIGRATED_FAMILIES
 
@@ -229,46 +243,58 @@ def test_agent_family_stays_partially_migrated() -> None:
 def test_every_declared_name_is_served_before_any_legacy_fallback() -> None:
     """A declared name may live in a still-legacy family; it never falls back.
 
-    ``link`` is fully migrated (no legacy chain at all). ``session`` is not: its
-    boundary reports stay on the frozen legacy chain, so only the declared
-    ``session.turn.refresh`` is served here, before that chain, and the
-    legacy-method ledger still forbids the chain from growing.
+    ``link`` is fully migrated (no legacy chain at all). The ``session``
+    family has no declared method left: ``session.turn.refresh`` was retired
+    in S9 layer B, and the legacy-method ledger still forbids the chain from
+    growing.
     """
 
     families = {name.split(".", 1)[0] for name in METHOD_REGISTRY.names}
-    assert MIGRATED_FAMILIES == {"daemon", "identity", "orgfs", "user", "userKey"}
+    assert MIGRATED_FAMILIES == {
+        "autoupdate", "daemon", "dispatch", "identity", "orgfs", "pac",
+        "routine", "user", "userKey", "workflow",
+    }
     assert families == {
         'adapter',
         'agent',
         'auth',
         'autoupdate',
+        'avatar',
         'conversations',
         'daemon',
+        'dispatch',
+        'doctor',
+        'down',
+        'feed',
         'hosts',
         'identity',
         'log',
         'management',
         'message',
+        'mobile',
         'network',
+        'notifications',
         'onboarding',
         'org',
         'orgfs',
         'outbox', 'pac',
+        'ping',
         'progress',
+        'ps',
         'routine',
         'service',
-        'session',
+        'shutdown',
         'targets',
         'teleport',
         'top',
         'upgrade',
         'workflow',
+        'worker',
         'user',
         'userKey',
     }
-    assert "session.turn.refresh" in METHOD_REGISTRY
+    assert "session.turn.refresh" not in METHOD_REGISTRY
     assert not any(name.startswith("work.") for name in METHOD_REGISTRY.names)
-
 
 
 def test_empty_or_boolean_schemas_are_rejected() -> None:
@@ -703,7 +729,7 @@ def test_pure_catalog_import_does_not_load_composition_or_uvicorn() -> None:
         "names = {entry['name'] for entry in catalog['methods']}\n"
         "expected = {\n"
         "    'agent.list', 'agent.secret.list', 'agent.provider.default',\n"
-        "    'agent.provider.login', 'agent.provider.logout',\n"
+        "    'agent.provider.login',\n"
         "}\n"
         "assert expected <= names, expected - names\n"
         "daemon_openapi()\n"

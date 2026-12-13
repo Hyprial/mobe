@@ -1,4 +1,15 @@
 #!/usr/bin/env python3
+# S8b (2026-12-07, t1rd ruling A applied to the remaining runners): the
+# executor's ``manual`` actor gets its write identity from the formal
+# ``agent start`` entry, not the retired ``session.register`` +
+# ``session.heartbeat`` pair.  It is a second daemon-started headless member on
+# the same shim, but the wrapper runs the fixture in plain ``complete`` mode
+# for it (turns end, no flag is touched), so the runner still drives every
+# manual completion, set and reset.  The wrapper records the
+# ``MOBE_WORKER_ACTOR`` / ``MOBE_WORKER_SESSION_REF`` the daemon minted; the
+# PAC write fence accepts that pair and still refuses a forged ref.  Liveness
+# comes from the supervised worker, so no heartbeat is sent and nothing is
+# re-registered after the executor restarts.
 """Two real isolated daemons, native fixture, explicit delegated return custody."""
 
 from __future__ import annotations
@@ -13,11 +24,8 @@ import sqlite3
 import sys
 import tempfile
 import time
-from uuid import uuid4
 
 import yaml
-
-from mobe.kernel import CHANNEL_PROTOCOL_VERSION
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _daemon_runner import IsolatedDaemon, free_tcp_endpoint
@@ -30,6 +38,20 @@ gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
 wait, pid_gone, worker_pid = gate.wait, gate.pid_gone, gate.worker_pid
 agent_uri = gate.agent_uri
+
+
+def manual_session(root, actor, timeout=45.0):
+    """The daemon-minted session ref the member's carrier received."""
+
+    records = root / "worker-sessions"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for record in sorted(records.iterdir(), key=lambda item: item.stat().st_mtime):
+            owner, _, ref = record.read_text().strip().partition(" ")
+            if owner == actor and ref:
+                return ref
+        time.sleep(0.2)
+    raise AssertionError(f"no minted worker session for {actor}")
 
 
 def main():
@@ -47,8 +69,17 @@ def main():
         binary = daemon.root / "bin"
         binary.mkdir(parents=True)
         wrapper = binary / "codex"
+        records = daemon.root / "worker-sessions"
+        records.mkdir(mode=0o700)
         wrapper.write_text(
-            "#!/bin/sh\nexport FAKE_CODEX_MODE=pac-complete\nexport FAKE_CODEX_LOG="
+            "#!/bin/sh\nprintf '%s %s\\n' \"$MOBE_WORKER_ACTOR\" "
+            "\"$MOBE_WORKER_SESSION_REF\" > "
+            + shlex.quote(str(records))
+            + "/$$\nexport FAKE_CODEX_MODE=pac-complete\n"
+            "if grep -qxF -- \"$MOBE_WORKER_ACTOR\" "
+            + shlex.quote(str(daemon.root / "complete-actors"))
+            + " 2>/dev/null; then export FAKE_CODEX_MODE=complete; fi\n"
+            "export FAKE_CODEX_LOG="
             + shlex.quote(str(daemon.root / "protocol.jsonl"))
             + "\nexec "
             + shlex.quote(sys.executable)
@@ -64,9 +95,6 @@ def main():
             CODEX_HOME=str(daemon.root / "codex-home"),
             UV_CACHE_DIR=str(daemon.root / "uv-cache"),
         )
-    session = "cross-node-manual"
-    lease = uuid4().hex
-    manual_registered = False
     started = []
     owned_pids = []
     try:
@@ -99,10 +127,20 @@ def main():
         actor = agent_uri(executor, "borrowed")
         manual_workspace = root / "manual-workspace"
         manual_workspace.mkdir(mode=0o700)
-        executor.command("agent", "create", "--name", "manual", "--cwd", str(manual_workspace), "--json")
+        executor.command(
+            "agent", "create", "--name", "manual", "--config", str(personality),
+            "--cwd", str(manual_workspace), "--json",
+        )
         manual = agent_uri(executor, "manual")
+        (executor.root / "complete-actors").write_text(manual + "\n")
+        started_manual = executor.command(
+            "agent", "start", "codex", "--name", "manual",
+            "--cwd", str(manual_workspace), "--headless", "--json",
+        )
+        assert started_manual.get("ok") is True, started_manual
+        session = manual_session(executor.root, manual)
         worker = worker_pid(executor.root, "borrowed")
-        owned_pids.append(worker)
+        owned_pids.extend((worker, worker_pid(executor.root, "manual")))
 
         def dispatch(
             name, task="Do the requested work.", owner=actor, role="execute", **extra
@@ -126,10 +164,6 @@ def main():
             ]
 
         def status(graph):
-            if manual_registered:
-                executor.request("session.heartbeat", {
-                    "actor": manual, "sessionRef": session, "channelLeaseToken": lease,
-                })
             return origin.command("workflow", "inspect", graph, "--json")
 
         graph = dispatch("native")
@@ -158,19 +192,6 @@ def main():
         wait("remote failure policy", lambda: status(failed)["state"] == "failed")
         os.kill(worker, 0)
         print("PASS remote native failure return; no borrowed actor stop", flush=True)
-
-        manual_registration = {
-                "actor": manual,
-                "sessionRef": session,
-                "cwd": str(manual_workspace),
-                "command": ["claude"],
-                "source": "claude-channel",
-                "channelConfirmed": True,
-                "channelProtocolVersion": CHANNEL_PROTOCOL_VERSION,
-                "channelLeaseToken": lease,
-        }
-        executor.request("session.register", manual_registration)
-        manual_registered = True
 
         def binding(graph):
             row = wait(
@@ -320,7 +341,6 @@ def main():
         executor.stop()
         executor.wait_stopped()
         executor.start()
-        executor.request("session.register", manual_registration)
         origin.start()
         wait(
             "restart durable outcome returned",
@@ -369,7 +389,7 @@ def main():
         removed = origin.command("routine", "remove", "remote-routine", "--json")
         assert removed["removed"] is True, removed
         latest_worker = worker_pid(executor.root, "borrowed")
-        owned_pids.append(latest_worker)
+        owned_pids.extend((latest_worker, worker_pid(executor.root, "manual")))
         os.kill(latest_worker, 0)
         print(
             "PASS remote routine dispatch and removal leaves borrowed actor alive",

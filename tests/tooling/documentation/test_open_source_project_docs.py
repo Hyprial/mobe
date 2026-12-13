@@ -6,6 +6,8 @@ import re
 import tomllib
 from pathlib import Path
 
+from scripts.verify import check_mobe_merge_residuals as rename_gate
+
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -24,6 +26,7 @@ README_SECTIONS = [
     "## 🗺️ Status and roadmap",
     "## 🤝 Contributing",
     "## 🔒 Security",
+    "## 🙏 Acknowledgements",
     "## 📄 License",
 ]
 README_ZH = "docs/i18n/README.zh-CN.md"
@@ -32,6 +35,28 @@ PUBLIC_REPO = "https://github.com/Hyprial/mobe"
 
 def _section(readme: str, heading: str) -> str:
     return readme.split(heading + "\n", 1)[1].split("\n## ", 1)[0]
+
+
+def test_skills_add_keeps_existing_readme_ledger_counts(monkeypatch) -> None:
+    org = rename_gate.OLD_PRODUCT.capitalize()
+    readme = _text("README.md")
+    ledger = rename_gate.load_allowlist(_text(rename_gate.ALLOWLIST_RELATIVE_PATH))
+    spans = ledger["spans"]["README.md"]
+    count = spans[org]["count"]
+    readme_ledger = {"files": {}, "spans": {"README.md": spans}, "released": {}}
+    monkeypatch.setattr(rename_gate, "_tracked_scope", lambda tree: (["README.md"], "fixture"))
+    content = f"npx skills add {org}/mobe --skill mobe\n\n{readme}"
+    monkeypatch.setattr(rename_gate, "_read_bytes", lambda path, tree: content.encode())
+
+    findings, _ = rename_gate.scan(None, readme_ledger)
+    assert findings == []
+
+    content += f"\n{org}\n"
+    findings, _ = rename_gate.scan(None, readme_ledger)
+    assert [(finding.spelling, finding.reason) for finding in findings] == [
+        (org, f"above the allowed count of {count}"),
+        (org, f"spans: the allowlist records {count}, the file holds {count + 1}"),
+    ]
 
 
 def test_readme_has_the_public_project_entrypoint_sections() -> None:
@@ -80,8 +105,8 @@ def test_operator_details_are_preserved_in_the_linked_runbook() -> None:
     for heading in (
         "首次启动:放行 macOS 防火墙",
         "意外发现旧 TS 安装时：先删除旧版，再安装",
-        "tag-only 升级与排序规则",
-        "自动更新 loop(每天两次，按轨道或最新 tag)",
+        "升级与轨道（2026-12-10 起）",
+        "自动更新(每天两次，按安装轨道)",
         # 3d4ffa91 (2026-10-04) aligned the guide with Tailcat: the first two
         # were renamed, and the tsnet join section ("入网(mobe login
         # U3b:网络段)") was retired with tsnet itself -- its successor is
@@ -168,7 +193,7 @@ def test_contributing_reuses_repository_agent_guidance() -> None:
     for reference in (
         ".agents/hooks/README.md",
         ".agents/skills/mobe-e2e/SKILL.md",
-        ".agents/skills/forgejo-ops/SKILL.md",
+        "docs/guides/github-branch-rules.md",
         ".claude/settings.json",
     ):
         assert reference in contributing
@@ -179,3 +204,22 @@ def test_contributing_reuses_repository_agent_guidance() -> None:
     assert "npm --prefix src/gui" not in contributing
     assert "docs/design/gui-retirement-restore-ledger-2026-10-27.md" in contributing
     assert "uv run ruff check ." in contributing
+
+
+def test_live_operating_docs_point_to_github_not_the_retired_forgejo_skill() -> None:
+    live = [ROOT / path for path in ("AGENTS.md", "CONTRIBUTING.md", "ROADMAP.md", ".github/PULL_REQUEST_TEMPLATE.md")]
+    live += sorted((ROOT / ".agents/skills").rglob("*.md"))
+    offenders = [
+        f"{path.relative_to(ROOT)}: {pattern}"
+        for path in live
+        for pattern in ("forgejo-ops", ".forgejo/workflows", "tea pr ", "fj actions ")
+        if pattern in path.read_text(encoding="utf-8")
+    ]
+    offenders += [
+        f"{path.relative_to(ROOT)}:{number}: {match.group(0)}"
+        for path in live
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        for match in re.finditer(r"\b(?:tea|fj) [a-z]+", line)
+    ]
+    assert offenders == []
+    assert "gh pr create" in _text("AGENTS.md")

@@ -126,8 +126,8 @@ Restart=always
 RestartSec=5
 KillMode=control-group
 TimeoutStopSec=120
-StandardOutput=append:"{stdout_log}"
-StandardError=append:"{stderr_log}"
+StandardOutput=append:{stdout_log}
+StandardError=append:{stderr_log}
 
 [Install]
 WantedBy=default.target
@@ -410,12 +410,12 @@ def test_default_and_derived_homes_own_distinct_units_and_uninstall_removes_only
     )
 
     assert default.unit_path != derived.unit_path
-    default.unit_path.parent.mkdir(parents=True, exist_ok=True)
     for manager in (default, derived):
-        manager.unit_path.parent.mkdir(parents=True, exist_ok=True)
+        manager.unit_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         manager.unit_path.write_text(
             ServiceTemplates().render_systemd(manager.config), encoding="utf-8"
         )
+        manager.unit_path.chmod(0o644)
 
     removed = derived.uninstall()
 

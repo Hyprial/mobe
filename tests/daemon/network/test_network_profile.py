@@ -86,7 +86,7 @@ def test_d1_missing_file_is_the_default_profile(tmp_path: Path) -> None:
     # equal it verbatim, so the default's exact literal is contractual.
     assert resolved.issuer == "https://auth.hyprial.ai"
     assert resolved.org == "mobe"
-    assert resolved.client_id == "2cdd1defc1a0e219fafb"
+    assert resolved.client_id == "mobe"
 
 
 def test_t1_default_profile_object_matches_default_record(tmp_path: Path) -> None:
@@ -101,7 +101,7 @@ def test_t1_default_profile_object_matches_default_record(tmp_path: Path) -> Non
     assert resolved == NetworkProfile(
         org="mobe",
         issuer="https://auth.hyprial.ai",
-        client_id="2cdd1defc1a0e219fafb",
+        client_id="mobe",
     )
     assert resolved == DEFAULT_PROFILE
 
@@ -114,7 +114,7 @@ def test_t1_default_issuer_mutation_would_flip_the_assertion(tmp_path: Path) -> 
     other = NetworkProfile(
         org="mobe",
         issuer="https://auth.mobe.co",  # one character off the default
-        client_id="2cdd1defc1a0e219fafb",
+        client_id="mobe",
     )
     write_profile(other, mobe_home=home)
 
@@ -348,65 +348,48 @@ def test_t7_equal_profiles_compare_equal_regardless_of_write(tmp_path: Path) -> 
     assert reread != differing
 
 
-# -- inviteBaseUrl: the optional v2 invite landing-page host (§5.1) -----------
+
+def test_the_invite_base_url_setting_is_gone() -> None:
+    from mobe.core.app.configuration import network_profile
+
+    assert not hasattr(DEFAULT_PROFILE, "invite_base_url")
+    assert not hasattr(network_profile, "DEFAULT_INVITE_BASE_URL")
+    assert "DEFAULT_INVITE_BASE_URL" not in network_profile.__all__
 
 
-def test_invite_base_url_defaults_to_the_placeholder() -> None:
-    """The placeholder stands until operations delivers INVITE_HOST (§5.1)."""
-
-    assert DEFAULT_PROFILE.invite_base_url == "https://hyprial.ai"
-    assert NetworkProfile(
-        org="acme",
-        issuer="https://auth.acme.io",
-        client_id="test-client-id",
-    ).invite_base_url == "https://hyprial.ai"
-
-
-def test_v2_record_without_invite_base_url_reads_the_default(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "value",
+    ["https://invites.example", "https://invites.acme.io", "http://invites.acme.io", 42],
+)
+def test_v2_record_with_retired_invite_base_url_reads_without_it(
+    tmp_path: Path, value: object
+) -> None:
     home = _empty_home(tmp_path)
-    path = _write_record(home, _record())
+    path = _write_record(home, _record(inviteBaseUrl=value))
 
     profile = read_profile(path)
 
-    assert profile.invite_base_url == "https://hyprial.ai"
+    assert profile == NetworkProfile(
+        org="acme", issuer="https://auth.acme.io", client_id="test-client-id"
+    )
+    assert not hasattr(profile, "invite_base_url")
 
 
-def test_v2_invite_base_url_round_trips(tmp_path: Path) -> None:
+def test_as_record_and_written_file_carry_no_invite_base_url(tmp_path: Path) -> None:
     home = _empty_home(tmp_path)
     profile = NetworkProfile(
         org="acme",
         issuer="https://auth.acme.io",
         client_id="test-client-id",
-        invite_base_url="https://invites.acme.io",
     )
 
+    assert "inviteBaseUrl" not in profile.as_record()
     path = write_profile(profile, mobe_home=home)
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["inviteBaseUrl"] == "https://invites.acme.io"
-    assert read_profile(path) == profile
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "http://invites.acme.io",  # not https
-        "https://invites.acme.io?x=1",  # query
-        "https://invites.acme.io#top",  # fragment
-        "https://",  # empty host
-        42,  # not a string
-    ],
-)
-def test_v2_invite_base_url_validation(tmp_path: Path, value: object) -> None:
-    home = _empty_home(tmp_path)
-    path = _write_record(home, _record(inviteBaseUrl=value))
-
-    with pytest.raises(ValueError) as caught:
-        read_profile(path)
-    assert "inviteBaseUrl" in str(caught.value)
+    assert "inviteBaseUrl" not in json.loads(path.read_text(encoding="utf-8"))
 
 
 def test_v1_record_rejects_invite_base_url_as_unknown(tmp_path: Path) -> None:
-    """inviteBaseUrl is a v2 key; a v1 record never carried it."""
+    """inviteBaseUrl was only ever a v2 key; a v1 record never carried it."""
 
     home = _empty_home(tmp_path)
     path = _write_record(
@@ -418,27 +401,10 @@ def test_v1_record_rejects_invite_base_url_as_unknown(tmp_path: Path) -> None:
     assert "unknown top-level key" in str(caught.value)
 
 
-def test_write_profile_rejects_a_bad_invite_base_url(tmp_path: Path) -> None:
-    home = _empty_home(tmp_path)
-
-    with pytest.raises(ValueError):
-        write_profile(
-            NetworkProfile(
-                org="acme",
-                issuer="https://auth.acme.io",
-                client_id="test-client-id",
-                invite_base_url="http://invites.acme.io",
-            ),
-            mobe_home=home,
-        )
-    assert not (home / "profile.json").exists()
-
-
 # -- T9: configuration issuer and fixed protocol namespace each have one owner --
 
 
 _SRC_ROOT = Path(__file__).resolve().parents[3] / 'src'
-_SIGNUP_PAGE = "signup/app-mobe"
 
 
 def _host(url: str) -> str:
@@ -484,8 +450,8 @@ def _assert_issuer_literal_owners(
 
     The issuer host and the two namespace hosts are the same today.  They are
     checked one at a time so a reviewed change of either does not loosen this
-    guard: a host that is only a namespace has no default-profile or signup
-    owner, and a host that is only the issuer owns no namespace declaration.
+    guard: a namespace-only host has no default-profile owner, and an
+    issuer-only host owns no namespace declaration.
     """
 
     occurrences = _literal_occurrences(host, source_root)
@@ -501,15 +467,6 @@ def _assert_issuer_literal_owners(
         protocol_line = protocol_path.read_text(encoding="utf-8").splitlines()[protocol_lines[0] - 1]
         assert protocol_line.strip() == declaration, (
             "only the exact frozen assignment at its fixed path is a protocol owner"
-        )
-
-    signup_path = source_root / "mobe/cli/commands/common/support.py"
-    if signup_path in occurrences:
-        signup_lines = occurrences.pop(signup_path)
-        assert len(signup_lines) == 1, "signup page has exactly one fixed declaration"
-        signup_line = signup_path.read_text(encoding="utf-8").splitlines()[signup_lines[0] - 1]
-        assert signup_line.strip() == f'SIGNUP_URL = "https://{host}/{_SIGNUP_PAGE}"', (
-            "only the exact signup page declaration is a non-issuer URL"
         )
 
     if host != _ISSUER_HOST:
@@ -556,7 +513,7 @@ def test_t9_issuer_literal_only_in_default_profile() -> None:
 
 _BINDING_PROFILE_RELATIVE = Path("mobe/core/domain/cells/kinds/user/device/binding/profile.py")
 _BINDING_DECLARATION = (
-    'BINDING_URI_NAMESPACE = "https://auth.hyprial.com/transport/binding/"'
+    'BINDING_URI_NAMESPACE = "https://auth.hyprial.ai/transport/binding/"'
 )
 
 
@@ -631,7 +588,7 @@ def test_t9_default_profile_docstring_anchor_exists() -> None:
 
 _ASSOCIATION_PROFILE_RELATIVE = Path("mobe/core/domain/cells/kinds/user/device/tailnet/authority/profile.py")
 _ASSOCIATION_DECLARATION = (
-    'NAMESPACE = "https://auth.hyprial.com/transport/tailnet-association/v1/sha256/"'
+    'NAMESPACE = "https://auth.hyprial.ai/transport/tailnet-association/v1/sha256/"'
 )
 
 
@@ -666,29 +623,10 @@ def test_t9_rejects_unreviewed_tailnet_namespace_literals(tmp_path: Path, mutati
         _assert_all_literal_owners(source_root, default)
 
 
-def test_t9_signup_page_is_a_fixed_non_issuer_url(tmp_path: Path) -> None:
+def test_t9_rejects_a_fixed_cli_signup_url(tmp_path: Path) -> None:
     source_root, default, _ = _guard_source_tree(tmp_path)
-    signup = source_root / 'mobe/cli/commands/common/support.py'
+    signup = source_root / "mobe/cli/commands/common/support.py"
     signup.parent.mkdir(parents=True)
-    signup.write_text(f'SIGNUP_URL = "https://{_ISSUER_HOST}/{_SIGNUP_PAGE}"\n')
-    _assert_all_literal_owners(source_root, default)
-
-
-@pytest.mark.parametrize('mutation', ['issuer', 'symbol', 'path', 'duplicate'])
-def test_t9_signup_exception_cannot_hide_an_issuer(tmp_path: Path, mutation: str) -> None:
-    source_root, default, _ = _guard_source_tree(tmp_path)
-    relative = 'mobe/cli/commands/common/support.py'
-    if mutation == 'path':
-        relative = 'mobe/cli/commands/common/other.py'
-    signup = source_root / relative
-    signup.parent.mkdir(parents=True)
-    declaration = f'SIGNUP_URL = "https://{_ISSUER_HOST}/{_SIGNUP_PAGE}"\n'
-    if mutation == 'issuer':
-        declaration = f'issuer="https://{_ISSUER_HOST}"\n'
-    elif mutation == 'symbol':
-        declaration = declaration.replace('SIGNUP_URL', 'ISSUER')
-    elif mutation == 'duplicate':
-        declaration *= 2
-    signup.write_text(declaration)
+    signup.write_text(f'SIGNUP_URL = "https://{_ISSUER_HOST}/signup/app-mobe"\n')
     with pytest.raises(AssertionError):
         _assert_all_literal_owners(source_root, default)

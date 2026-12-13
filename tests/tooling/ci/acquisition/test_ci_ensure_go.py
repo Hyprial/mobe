@@ -140,30 +140,32 @@ def test_builtin_pin_is_selected_for_the_runner_arch(tmp_path: Path) -> None:
     assert f"does not match the pinned sha256 {OFFICIAL_PIN[ARCH]}" in result.stderr
 
 
-@pytest.mark.parametrize("go_os,arch,pin", [
-    ("linux", "amd64", "63d339f0da5ab53635a56f2490a7984dfe12dfcff22ad749f63edaf590168445"),
-    ("linux", "arm64", "3450b45a3f9ee8568792736a5c5e70a1f2e9b36c35a8f74958c03e51d7d92bec"),
-    ("darwin", "arm64", "ee215d57e0ec269c60cc9ceca68e6bda321ba9ee5afe24f4b0988703c2d87d12"),
+@pytest.mark.parametrize("version,go_os,arch,pin", [
+    ("1.27.1", "linux", "amd64", "63d339f0da5ab53635a56f2490a7984dfe12dfcff22ad749f63edaf590168445"),
+    ("1.27.1", "linux", "arm64", "3450b45a3f9ee8568792736a5c5e70a1f2e9b36c35a8f74958c03e51d7d92bec"),
+    ("1.27.1", "darwin", "arm64", "ee215d57e0ec269c60cc9ceca68e6bda321ba9ee5afe24f4b0988703c2d87d12"),
+    ("1.27.4", "linux", "amd64", "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"),
+    ("1.27.4", "linux", "arm64", "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92"),
+    ("1.27.4", "darwin", "arm64", "91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4"),
 ])
 def test_tailcat_go127_uses_official_pin_and_rejects_fake_archive(
-    tmp_path: Path, go_os: str, arch: str, pin: str
+    tmp_path: Path, version: str, go_os: str, arch: str, pin: str
 ) -> None:
-    """Exercise both runner branches offline; never install the fake bytes."""
-    # Published archive digests from go.dev's official JSON, 2026-10-03.
-    base, _digest = _fake_release(tmp_path, version="1.27.1", arch=arch, go_os=go_os)
+    """Select go.dev's published pin for each runner without installing fake bytes."""
+    base, _digest = _fake_release(tmp_path, version=version, arch=arch, go_os=go_os)
     commands = tmp_path / "commands"
     commands.mkdir()
     uname = commands / "uname"
     uname.write_text(f"#!/bin/sh\nif [ \"$1\" = -s ]; then echo {go_os.title()}; else echo {arch}; fi\n")
     uname.chmod(0o755)
     result = _run(
-        tmp_path, "tailcat", GO_VERSION="1.27.1",
+        tmp_path, "tailcat", GO_VERSION=version,
         PATH=f"{commands}{os.pathsep}{os.environ['PATH']}",
         GO_DOWNLOAD_BASES=f"file://{base}",
     )
     assert result.returncode != 0
     assert f"does not match the pinned sha256 {pin}" in result.stderr
     assert "no pinned digest" not in result.stderr
-    cached = tmp_path / "cache/go/1.27.1"
+    cached = tmp_path / "cache/go" / version
     assert cached.is_dir() and not any(cached.iterdir())
     assert not (tmp_path / "root-tailcat/go").exists()

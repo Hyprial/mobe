@@ -1,5 +1,5 @@
 # Decision record (provider-key contract freeze r3 §8, docs/design/provider-key-contract-freeze-2026-11-03.md)
-# - Single entry point for the four legacy agent.secret.* names; the router/registry
+# - Single entry point for the three legacy agent.secret.* names; the router/registry
 #   handler calls dispatch() first and runs the legacy code unchanged on NOT_HANDLED.
 # - Gate (§8.7): NOT_HANDLED is decided by the gate value alone, before any param is
 #   read: only an absent file/section/key or the exact value "legacy" stays legacy. A
@@ -7,9 +7,10 @@
 #   anchor or signer unavailable included), refuses through the per-method mapping, so
 #   an open gate never falls back to the plaintext files or agent_secret_grants. The
 #   gate is read only through the single reader storage.gate.authority, shared with the
-#   launch path and the seven methods. An injected test service counts as open.
+#   launch path. An injected test service counts as open.
 # - Routing: grant only for source=user-provider; revoke only when the slot has a
-#   new-authority record; provider-write and list always (§8.1, §8.6).
+#   new-authority record; list always (§8.1, §8.6). agent.secret.provider-write
+#   was retired on 2026-12-10 (coordinator ruling, Batch B inventory table 1).
 # - Single authority (§8.2): nothing is written to H/secrets/providers or to the
 #   agent_secret_grants table. A legacy row whose (agent, grantId) slot has any
 #   new-authority record is ignored in list (all sources, matching launch shadowing).
@@ -30,15 +31,15 @@
 #   Replay of equivalent content is idempotent; other content must raise the revision
 #   (legacy monotonic rule, AGENT_ERROR) unless the slot is revoked.
 # - Concurrency: IPC requests run on their own threads, so every check-then-act runs
-#   under an in-process lock: (entryId, fieldName) around find + login/rotate (legacyRef
+#   under an in-process lock: (entryId, fieldName) around the key lookup (legacyRef
 #   stays unique per owner), and (agent, grantId) around the revision/replay check and
 #   the slot write or revoke. grant takes the slot lock before the entry lock; nothing
 #   takes them in the other order. One daemon owns a home, so in-process is enough.
-# - Callers: owner-signed writes (provider-write, user-provider grant, revoke of a held
-#   slot) refuse an IPC peer matched to an interactive session, as §5 preauthorize does
-#   for the new methods; reads and legacy-routed calls keep the legacy caller rule.
+# - Callers: owner-signed writes (user-provider grant, revoke of a held slot) refuse
+#   an IPC peer matched to an interactive session, as §5 preauthorize does for the
+#   new methods; reads and legacy-routed calls keep the legacy caller rule.
 # - Errors (§8.5): new-authority failures become AGENT_SECRET_RESOLUTION_FAILED
-#   (provider-write, grant, revoke) or AGENT_ERROR (list) with fixed messages.
+#   (grant, revoke) or AGENT_ERROR (list) with fixed messages.
 #   INVALID_ARGUMENT, AGENT_NOT_FOUND, AGENT_INCARNATION_MISMATCH and AGENT_ERROR pass
 #   through; any other exception (raw OS/store errors included) gets the fixed message.
 """Legacy agent.secret.* adapter onto the owner-held provider-key authority (contract §8)."""
@@ -63,13 +64,12 @@ from .launch import slot_ids
 from .storage import gate
 
 LEGACY_SECRET_METHODS = frozenset({
-    "agent.secret.provider-write", "agent.secret.grant", "agent.secret.list", "agent.secret.revoke",
+    "agent.secret.grant", "agent.secret.list", "agent.secret.revoke",
 })
 
 USER_PROVIDER = "user-provider"
 AGENT_ERROR = AgentError.code
 MAX_ENVIRONMENT_NAMES = 8
-MAX_LABEL = 128
 REFUSED = "provider key authority refused the request"
 LIST_UNAVAILABLE = "provider key authority unavailable"
 
@@ -110,8 +110,6 @@ def dispatch(app: Any, method: str, params: Mapping[str, Any]) -> Any:
     service = _open_service(app)
     if service is None:
         return NOT_HANDLED
-    if method == "agent.secret.provider-write":
-        return _write(app, service, params)
     if method == "agent.secret.grant":
         return _grant(app, service, params)
     if method == "agent.secret.list":
@@ -226,28 +224,6 @@ def _legacy_row(grant: Any) -> JsonObject:
         "environmentNames": list(grant.environment_names), "revision": grant.revision,
         "ownerActor": grant.owner_actor, "ownerEntityToken": grant.owner_entity_token,
     }
-
-
-def _write(app: Any, service: Any, params: Mapping[str, Any]) -> JsonObject:
-    entry_id = _required_string(params.get("entryId"), "entryId")
-    field_name = _required_string(params.get("fieldName"), "fieldName")
-    value = params.get("value")
-    if not isinstance(value, str) or not value:
-        raise _invalid("secret model-vendor value must be non-empty")
-    if "\n" in value or "\r" in value:
-        raise _invalid("secret model-vendor value must contain one line")
-    _segment(entry_id, "secret entry id is not a safe segment")
-    _segment(field_name, "secret field name is not a safe key")
-    _refuse_interactive(app)
-    with _mapped(ipc_errors.AGENT_SECRET_RESOLUTION_FAILED, REFUSED), _serialized("entry", entry_id, field_name):
-        key = service.find_key_by_legacy_ref(entry_id=entry_id, field_name=field_name)
-        if key is None:
-            service.login(provider=entry_id, kind="api-key", secret=value,
-                          label=f"legacy:{entry_id}/{field_name}"[:MAX_LABEL],
-                          legacy_ref={"entryId": entry_id, "fieldName": field_name})
-        else:
-            service.rotate(key_id=key["keyId"], replace_secret=value)
-    return {"ok": True, "entryId": entry_id, "fieldNames": [field_name]}
 
 
 def _grant(app: Any, service: Any, params: Mapping[str, Any]) -> Any:

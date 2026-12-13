@@ -28,7 +28,8 @@ def _examples(method, params, result, *, empty=None, semantic=None, domain_code=
 
 NETWORK_EXAMPLES = (
     _examples("network.expose", _EXPOSURE, {"exposure": _EXPOSURE}, semantic="port must be between 1 and 65535"),
-    _examples("network.unexpose", {"port": 8443}, {"port": 8443, "removed": True}, semantic="port must be between 1 and 65535"),
+    _examples("network.unexpose", {"port": 8443}, {"port": 8443, "removed": True, "unrevoked": []},
+              semantic="port must be between 1 and 65535"),
     _examples("network.exposures", {}, {"exposures": [_EXPOSURE], "rejected": []},
               empty={"exposures": [], "rejected": []}, domain_code="FORWARD_PROTOCOL"),
     _examples("network.peerKey", {"addr": "192.0.2.8:54321"}, {"addr": "192.0.2.8:54321", "found": False},

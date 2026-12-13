@@ -8,11 +8,10 @@ import httpx
 import pytest
 
 from mobe.core.edge.adapters.platform.common.transport import (
-    HttpEffectState,
-    NativeMediaDenied,
-    NativeMediaScope,
+    HttpxTransportEffects,
     SealedNativeMediaAuthority,
 )
+from mobe.core.runtime.ports import HttpEffectState, NativeMediaDenied, NativeMediaScope
 from mobe.core.edge.adapters.platform.slack import SlackMedia
 from mobe.core.edge.adapters.platform.slack.errors import SlackProtocolError
 
@@ -140,6 +139,7 @@ def test_media_upload_alone_runs_external_three_phase_flow_and_consumes_stream(
             client,
             Credentials(),
             "receiver:slack",
+            effects=HttpxTransportEffects(),
             authority=None,
             scope_resolver=None,
             api_base_url=f"http://127.0.0.1:{port}/api",
@@ -234,6 +234,7 @@ def test_external_upload_phase_rate_limits_map_to_retryable_exact_milliseconds(
             client,
             Credentials(),
             "receiver:slack",
+            effects=HttpxTransportEffects(),
             authority=None,
             scope_resolver=None,
             api_base_url=f"http://127.0.0.1:{port}/api",
@@ -296,6 +297,7 @@ def test_media_post_body_timeout_settles_unknown_with_native_file_id(
             client,
             Credentials(),
             "receiver:slack",
+            effects=HttpxTransportEffects(),
             authority=None,
             scope_resolver=None,
             api_base_url=f"http://127.0.0.1:{port}/api",
@@ -335,6 +337,7 @@ def test_fetch_uses_exact_sealed_scope_and_rejects_substitution(tmp_path: Path) 
             client,
             Credentials(),
             "receiver:slack",
+            effects=HttpxTransportEffects(),
             authority=authority,
             scope_resolver=ScopeResolver(scope()),
         )
@@ -344,6 +347,7 @@ def test_fetch_uses_exact_sealed_scope_and_rejects_substitution(tmp_path: Path) 
             client,
             Credentials(),
             "receiver:slack",
+            effects=HttpxTransportEffects(),
             authority=authority,
             scope_resolver=ScopeResolver(scope(generation=3)),
         )
@@ -408,6 +412,7 @@ def test_inbound_capture_accepts_only_native_id_and_seals_url_free_metadata(
             client,
             Credentials(),
             "receiver:slack",
+            effects=HttpxTransportEffects(),
             authority=authority,
             scope_resolver=ScopeResolver(scope()),
             api_base_url=f"http://127.0.0.1:{port}/api",
@@ -461,6 +466,7 @@ def test_inbound_capture_aborts_stream_at_max_plus_one_without_sealing(
             client,
             Credentials(),
             "receiver:slack",
+            effects=HttpxTransportEffects(),
             authority=authority,
             scope_resolver=ScopeResolver(scope()),
         )
@@ -505,6 +511,7 @@ def test_inbound_capture_rejects_advertised_oversize_without_reading_body(
             client,
             Credentials(),
             "receiver:slack",
+            effects=HttpxTransportEffects(),
             authority=authority,
             scope_resolver=ScopeResolver(scope()),
         )
@@ -541,6 +548,7 @@ def test_inbound_capture_streams_exact_bound_and_seals_url_free_metadata(
             client,
             Credentials(),
             "receiver:slack",
+            effects=HttpxTransportEffects(),
             authority=authority,
             scope_resolver=ScopeResolver(scope()),
         )

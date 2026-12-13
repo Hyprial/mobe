@@ -37,7 +37,7 @@ def _finish_abandoned_close(runtime: ReactionEffectsRuntime) -> None:
 
 
 def test_blocking_ack_does_not_block_reply_and_late_ack_is_cleared(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     ack_entered = threading.Event()
     release_ack = threading.Event()
@@ -59,7 +59,7 @@ def test_blocking_ack_does_not_block_reply_and_late_ack_is_cleared(
         reply_effect=reply,
         ack_capacity=1,
         reply_capacity=1,
-    )
+    actor_host=actor_host)
     try:
         assert runtime.ack("om-blocked") is ReactionEffectAdmission.ACCEPTED
         assert ack_entered.wait(1.0)
@@ -80,14 +80,14 @@ def test_blocking_ack_does_not_block_reply_and_late_ack_is_cleared(
         runtime.close()
 
 
-def test_ack_arriving_after_reply_is_suppressed(tmp_path: Path) -> None:
+def test_ack_arriving_after_reply_is_suppressed(tmp_path: Path, actor_host) -> None:
     acks: list[str] = []
     replies: list[str] = []
     runtime = ReactionEffectsRuntime(
         tmp_path / "reaction-effects.sqlite3",
         ack_effect=acks.append,
         reply_effect=replies.append,
-    )
+    actor_host=actor_host)
     try:
         assert runtime.reply("om-late") is ReactionEffectAdmission.ACCEPTED
         assert runtime.wait_idle()
@@ -104,13 +104,13 @@ def test_ack_arriving_after_reply_is_suppressed(tmp_path: Path) -> None:
         runtime.close()
 
 
-def test_reply_intent_is_held_until_receipt_then_activated(tmp_path: Path) -> None:
+def test_reply_intent_is_held_until_receipt_then_activated(tmp_path: Path, actor_host) -> None:
     replies: list[str] = []
     runtime = ReactionEffectsRuntime(
         tmp_path / "reaction-effects.sqlite3",
         ack_effect=lambda _message_id: None,
         reply_effect=replies.append,
-    )
+    actor_host=actor_host)
     try:
         assert runtime.persist_reply("om-held") is ReactionEffectAdmission.ACCEPTED
         row = runtime.snapshot().effects[0]
@@ -126,14 +126,14 @@ def test_reply_intent_is_held_until_receipt_then_activated(tmp_path: Path) -> No
 
 
 def test_held_reply_intent_replays_if_worker_crashes_after_receipt(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     path = tmp_path / "reaction-effects.sqlite3"
     crashed = ReactionEffectsRuntime(
         path,
         ack_effect=lambda _message_id: None,
         reply_effect=lambda _message_id: None,
-    )
+    actor_host=actor_host)
     assert crashed.persist_reply("om-held-crash") is ReactionEffectAdmission.ACCEPTED
     before = crashed.snapshot().effects[0]
     assert before.status == "held"
@@ -144,7 +144,7 @@ def test_held_reply_intent_replays_if_worker_crashes_after_receipt(
         path,
         ack_effect=lambda _message_id: None,
         reply_effect=replies.append,
-    )
+    actor_host=actor_host)
     try:
         assert recovered.wait_idle()
         after = recovered.snapshot().effects[0]
@@ -158,7 +158,7 @@ def test_held_reply_intent_replays_if_worker_crashes_after_receipt(
 
 
 def test_persist_reply_conflict_stays_held_until_explicit_activation(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     replies: list[str] = []
 
@@ -169,7 +169,7 @@ def test_persist_reply_conflict_stays_held_until_explicit_activation(
         tmp_path / "reaction-effects.sqlite3",
         ack_effect=failed_ack,
         reply_effect=replies.append,
-    )
+    actor_host=actor_host)
     try:
         assert runtime.ack("om-conflict") is ReactionEffectAdmission.ACCEPTED
         assert runtime.wait_idle()
@@ -188,7 +188,7 @@ def test_persist_reply_conflict_stays_held_until_explicit_activation(
         runtime.close()
 
 
-def test_late_ack_compensation_cannot_activate_held_reply(tmp_path: Path) -> None:
+def test_late_ack_compensation_cannot_activate_held_reply(tmp_path: Path, actor_host) -> None:
     ack_entered = threading.Event()
     release_ack = threading.Event()
     replies: list[str] = []
@@ -201,7 +201,7 @@ def test_late_ack_compensation_cannot_activate_held_reply(tmp_path: Path) -> Non
         tmp_path / "reaction-effects.sqlite3",
         ack_effect=blocked_ack,
         reply_effect=replies.append,
-    )
+    actor_host=actor_host)
     try:
         assert runtime.ack("om-held-fence") is ReactionEffectAdmission.ACCEPTED
         assert ack_entered.wait(1.0)
@@ -225,7 +225,7 @@ def test_late_ack_compensation_cannot_activate_held_reply(tmp_path: Path) -> Non
         runtime.close()
 
 
-def test_running_effect_replays_after_worker_crash(tmp_path: Path) -> None:
+def test_running_effect_replays_after_worker_crash(tmp_path: Path, actor_host) -> None:
     path = tmp_path / "reaction-effects.sqlite3"
     entered = threading.Event()
     release = threading.Event()
@@ -238,7 +238,7 @@ def test_running_effect_replays_after_worker_crash(tmp_path: Path) -> None:
         path,
         ack_effect=crashed_ack,
         reply_effect=lambda _message_id: None,
-    )
+    actor_host=actor_host)
     assert crashed.ack("om-replay") is ReactionEffectAdmission.ACCEPTED
     assert entered.wait(1.0)
     before = crashed.snapshot().effects[0]
@@ -250,7 +250,7 @@ def test_running_effect_replays_after_worker_crash(tmp_path: Path) -> None:
         path,
         ack_effect=replayed.append,
         reply_effect=lambda _message_id: None,
-    )
+    actor_host=actor_host)
     try:
         assert recovered.wait_idle()
         after = recovered.snapshot().effects[0]
@@ -264,7 +264,7 @@ def test_running_effect_replays_after_worker_crash(tmp_path: Path) -> None:
         _finish_abandoned_close(crashed)
 
 
-def test_close_retries_store_cleanup_after_actor_stop_times_out(tmp_path: Path) -> None:
+def test_close_retries_store_cleanup_after_actor_stop_times_out(tmp_path: Path, actor_host) -> None:
     entered = threading.Event()
     release = threading.Event()
 
@@ -276,7 +276,7 @@ def test_close_retries_store_cleanup_after_actor_stop_times_out(tmp_path: Path) 
         tmp_path / "reaction-effects.sqlite3",
         ack_effect=blocked_ack,
         reply_effect=lambda _message_id: None,
-    )
+    actor_host=actor_host)
     try:
         assert runtime.ack("om-close-retry") is ReactionEffectAdmission.ACCEPTED
         assert entered.wait(1.0)
@@ -296,7 +296,7 @@ def test_close_retries_store_cleanup_after_actor_stop_times_out(tmp_path: Path) 
         runtime.close()
 
 
-def test_double_restart_replays_only_current_generation(tmp_path: Path) -> None:
+def test_double_restart_replays_only_current_generation(tmp_path: Path, actor_host) -> None:
     path = tmp_path / "reaction-effects.sqlite3"
     releases = [threading.Event(), threading.Event()]
     entered = [threading.Event(), threading.Event()]
@@ -310,7 +310,7 @@ def test_double_restart_replays_only_current_generation(tmp_path: Path) -> None:
 
     first = ReactionEffectsRuntime(
         path, ack_effect=blocker(0), reply_effect=lambda _message_id: None
-    )
+    , actor_host=actor_host)
     assert first.ack("om-double") is ReactionEffectAdmission.ACCEPTED
     assert entered[0].wait(1.0)
     generation_one = first.snapshot().effects[0].generation
@@ -318,7 +318,7 @@ def test_double_restart_replays_only_current_generation(tmp_path: Path) -> None:
 
     second = ReactionEffectsRuntime(
         path, ack_effect=blocker(1), reply_effect=lambda _message_id: None
-    )
+    , actor_host=actor_host)
     assert entered[1].wait(1.0)
     generation_two = second.snapshot().effects[0].generation
     second.close(0.0)
@@ -326,7 +326,7 @@ def test_double_restart_replays_only_current_generation(tmp_path: Path) -> None:
     calls: list[str] = []
     third = ReactionEffectsRuntime(
         path, ack_effect=calls.append, reply_effect=lambda _message_id: None
-    )
+    , actor_host=actor_host)
     try:
         assert third.wait_idle()
         generation_three = third.snapshot().effects[0].generation
@@ -340,7 +340,7 @@ def test_double_restart_replays_only_current_generation(tmp_path: Path) -> None:
         _finish_abandoned_close(second)
 
 
-def test_lane_overload_is_persisted_observable_and_drains(tmp_path: Path) -> None:
+def test_lane_overload_is_persisted_observable_and_drains(tmp_path: Path, actor_host) -> None:
     entered = threading.Event()
     release = threading.Event()
     calls: list[str] = []
@@ -358,7 +358,7 @@ def test_lane_overload_is_persisted_observable_and_drains(tmp_path: Path) -> Non
         reply_effect=lambda _message_id: None,
         ack_capacity=1,
         overflow_report=reports.append,
-    )
+    actor_host=actor_host)
     try:
         assert runtime.ack("om-one") is ReactionEffectAdmission.ACCEPTED
         assert entered.wait(1.0)
@@ -384,7 +384,7 @@ def test_lane_overload_is_persisted_observable_and_drains(tmp_path: Path) -> Non
         runtime.close()
 
 
-def test_capacity_and_ttl_gc_bound_effect_and_overflow_rows(tmp_path: Path) -> None:
+def test_capacity_and_ttl_gc_bound_effect_and_overflow_rows(tmp_path: Path, actor_host) -> None:
     now = [1_000.0]
     path = tmp_path / "reaction-effects.sqlite3"
     runtime = ReactionEffectsRuntime(
@@ -396,7 +396,7 @@ def test_capacity_and_ttl_gc_bound_effect_and_overflow_rows(tmp_path: Path) -> N
         effect_ttl=10.0,
         overflow_ttl=5.0,
         clock=lambda: now[0],
-    )
+    actor_host=actor_host)
     try:
         assert runtime.ack("om-a") is ReactionEffectAdmission.ACCEPTED
         assert runtime.ack("om-b") is ReactionEffectAdmission.ACCEPTED
@@ -415,7 +415,7 @@ def test_capacity_and_ttl_gc_bound_effect_and_overflow_rows(tmp_path: Path) -> N
         runtime.close()
 
 
-def test_live_capacity_overflow_is_bounded_and_ttl_collected(tmp_path: Path) -> None:
+def test_live_capacity_overflow_is_bounded_and_ttl_collected(tmp_path: Path, actor_host) -> None:
     now = [2_000.0]
     entered = threading.Event()
     release = threading.Event()
@@ -434,7 +434,7 @@ def test_live_capacity_overflow_is_bounded_and_ttl_collected(tmp_path: Path) -> 
         overflow_ttl=5.0,
         clock=lambda: now[0],
         overflow_report=reports.append,
-    )
+    actor_host=actor_host)
     try:
         assert runtime.ack("om-live") is ReactionEffectAdmission.ACCEPTED
         assert entered.wait(1.0)
@@ -452,7 +452,7 @@ def test_live_capacity_overflow_is_bounded_and_ttl_collected(tmp_path: Path) -> 
         runtime.close()
 
 
-def test_schema_and_failures_never_persist_body_or_credentials(tmp_path: Path) -> None:
+def test_schema_and_failures_never_persist_body_or_credentials(tmp_path: Path, actor_host) -> None:
     path = tmp_path / "reaction-effects.sqlite3"
 
     def fail(_message_id: str) -> None:
@@ -462,7 +462,7 @@ def test_schema_and_failures_never_persist_body_or_credentials(tmp_path: Path) -
         path,
         ack_effect=fail,
         reply_effect=lambda _message_id: None,
-    )
+    actor_host=actor_host)
     try:
         assert runtime.ack("om-safe-id") is ReactionEffectAdmission.ACCEPTED
         assert runtime.wait_idle()

@@ -24,10 +24,17 @@ CANCELLED = {**EMPTY, "operation": {**RECEIPT, "phase": "cancelled",
              "resultBindingRevision": 0, "coordinationPhase": "compensated", "observedCellRevision": 3}}
 
 
-def examples(method, params, result, *, empty=False):
+LOGICAL_SELECTION = {"harness": "pi", "mode": "headless", "model": "group/work"}
+LOGICAL_REQUEST = {**CONFIGURE, "configuration": LOGICAL_SELECTION}
+LOGICAL_SAVED = {**SAVED, "binding": {**SAVED["binding"], "configuration": {
+    **LOGICAL_SELECTION, "schemaVersion": 2, "intentDigest": _DIGEST,
+}}}
+
+
+def examples(method, params, result, *, empty=False, leading_cases=()):
     return MethodExampleSet(
         method=method, empty_not_applicable="" if empty else "An operation returns its durable receipt.",
-        cases=(
+        cases=(*leading_cases,
             MethodExample(name="read-back", kind="empty" if empty else "success",
                           description="Synthetic local receipt; process activation is unverified.",
                           params=params, result=result,
@@ -45,7 +52,13 @@ def examples(method, params, result, *, empty=False):
 
 
 EXAMPLES = (
-    examples("agent.model.configure", CONFIGURE, SAVED),
-    examples("agent.model.status", {"name": "worker"}, EMPTY, empty=True),
+    examples("agent.model.configure", CONFIGURE, SAVED, leading_cases=(
+        MethodExample(name="logical-selection", kind="success", description="A gateway catalog model is saved.",
+                      params=LOGICAL_REQUEST, result=LOGICAL_SAVED),
+    )),
+    examples("agent.model.status", {"name": "worker"}, EMPTY, empty=True, leading_cases=(
+        MethodExample(name="logical-bound", kind="success", description="Read back the saved logical binding.",
+                      params={"name": "worker"}, result=LOGICAL_SAVED),
+    )),
     examples("agent.model.cancel", CANCEL, CANCELLED),
 )

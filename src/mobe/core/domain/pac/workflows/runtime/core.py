@@ -245,6 +245,7 @@ class _GraphWorkflowServiceCore:
         yaml_text: str,
         sender: str,
         operation_key: str | None = None,
+        prior_sender: str | None = None,
         routine_name: str | None = None,
         task_key: str | None = None,
     ) -> dict[str, Any]:
@@ -281,7 +282,14 @@ class _GraphWorkflowServiceCore:
                     operation_key=resolved_operation_key,
                     routine_name=routine_name,
                     task_key=task_key,
+                    prior_sender=prior_sender if operation_key is not None else None,
                 )
+                if graph_id is None and prior_sender is not None and operation_key is None:
+                    graph_id = replay_graph(
+                        replay_store, spec, sender=prior_sender,
+                        operation_key=_implicit_operation_key(yaml_text, prior_sender, routine_name, task_key),
+                        routine_name=routine_name, task_key=task_key,
+                    )
             finally:
                 replay_store.close()
             if self._graph_authority is not None:

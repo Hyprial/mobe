@@ -11,6 +11,7 @@ from __future__ import annotations
 from mobe.core.app.application.onboarding.account_lifecycle import (
     ServingOnboardingGateway,
 )
+from mobe.core.app.application.onboarding.lifecycle.recovery import _relogin_device_block
 from mobe.identity import IdentityTransactionLock
 
 from tests.daemon.onboarding.application.test_serving_recovery import (
@@ -37,6 +38,7 @@ def _promoted_gateway(home: Home, accepted, completed: list, keys) -> ServingOnb
     gateway = ServingOnboardingGateway(
         operations=home.service,
         home=home.dir,
+        state_dir=home.service.root.parent,
         complete_initialize=lambda: completed.append(True),
         promotion_operation_id=accepted.operation_id,
         identity_reader=home.read_identity,
@@ -130,3 +132,11 @@ def test_a_user_key_failure_never_blocks_the_initialize_receipt(tmp_path):
 
     assert recovering.run() == "resumed"
     assert home.initialize_states() == [(OWNER, "completed")]
+
+
+def test_relogin_device_block_passes_a_null_code_through():
+    record = type("Record", (), {"device_id": "device-0001", "key_generation": 1})()
+    block = _relogin_device_block(
+        ready=True, record=record, user_key={"state": "bound", "code": None}
+    )
+    assert block["userKey"] == {"state": "bound", "code": None}

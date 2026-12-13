@@ -91,9 +91,14 @@ class _Directory:
         self.reads.append(node)
         return json.dumps(self.record), "sample-version"
 
-    def document_authors(self, space_id, node):
-        assert (space_id, node) == (self.space.space_id, "id:grant-node")
-        return ("user:alice",)
+    def read_text_snapshot(self, space_id, node, *, include_recorded_authors=False):
+        content, version = self.read_text(space_id, node)
+        return SimpleNamespace(
+            content=content,
+            version=version,
+            node=self.stat(space_id, GRANT_PATH),
+            recorded_authors=("user:alice",) if include_recorded_authors else (),
+        )
 
 
 class _Application(services._ServiceConnectOpsMixin):
@@ -184,7 +189,7 @@ def test_startup_reclaims_last_grant_expired_during_downtime(
     before._start_service_connect()
     assert before._service_manager is not None
     assert world.directory.reads == ["id:grant-node"]
-    path = SecretResolver(world.home, None).write_user_provider(ENTRY_ID, {"KEY": MARKER})
+    path = SecretResolver(world.home, None).create_user_provider(ENTRY_ID, {"KEY": MARKER})
     info = path.stat()
     row = keys.KeyRow(
         ORG, GRANT_ID, "alice", ENTRY_ID, hashlib.sha256(MARKER.encode()).hexdigest(),
@@ -291,7 +296,7 @@ def test_expired_key_recovers_after_metadata_handoff_interruption(
 ):
     world = startup_world
     world.directory.record = _expiring_record()
-    marker_path = SecretResolver(world.home, None).write_user_provider(ENTRY_ID, {"KEY": MARKER})
+    marker_path = SecretResolver(world.home, None).create_user_provider(ENTRY_ID, {"KEY": MARKER})
     info = marker_path.stat()
     row = keys.KeyRow(
         ORG, GRANT_ID, "alice", ENTRY_ID, hashlib.sha256(MARKER.encode()).hexdigest(),

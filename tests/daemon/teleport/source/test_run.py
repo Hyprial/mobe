@@ -12,11 +12,9 @@ from mobe.core.engine.teleport.protocol import (
 
 from .fakes import (
     AGENT,
-    ARGS,
     MANIFEST_DIGEST,
     OPERATION_ID,
     OWNER,
-    PUBLIC_KEY,
     SESSION_REF,
     SOURCE_NODE,
     SOURCE_URI,
@@ -101,8 +99,7 @@ def test_success_sends_the_expected_messages(tmp_path: Path) -> None:
     assert by_name["prepare"] == ("prepare", TARGET_NODE, _prepare(False))
     export = by_name["export"]
     assert export[1] == AGENT
-    assert export[2] == PUBLIC_KEY
-    workdir = export[3]
+    workdir = export[2]
     assert r.workdir_root in workdir.parents
     assert by_name["send"] == ("send", TARGET_NODE, OPERATION_ID, workdir / "bundle.tar")
     assert by_name["receive"] == (
@@ -115,7 +112,7 @@ def test_success_sends_the_expected_messages(tmp_path: Path) -> None:
             harness="claude",
             session_ref=SESSION_REF,
             routines=(),
-            args=ARGS,
+            args=(),
             strict_timeout_seconds=60.0,
         ),
     )

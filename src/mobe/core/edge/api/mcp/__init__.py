@@ -31,7 +31,6 @@ from mobe.core.edge.api.mcp.server import (
 )
 from mobe.core.edge.api.mcp.unix import UnixDaemonConnection, UnixDaemonConnectionFactory
 from mobe.core.edge.api.mcp.wake import (
-    InteractiveSessionStore,
     WakeAttempt,
     WakeCommand,
     WakeCoordinator,
@@ -39,6 +38,7 @@ from mobe.core.edge.api.mcp.wake import (
     WakeDriver,
     WakeOutcome,
     WakeStatus,
+    WakeTarget,
 )
 
 __all__ = [
@@ -52,7 +52,6 @@ __all__ = [
     "DaemonConnectionFactory",
     "DaemonDisconnected",
     "DaemonRequestRejected",
-    "InteractiveSessionStore",
     "RuntimeKind",
     "StatelessDaemonProxy",
     "StdioChannelNotifier",
@@ -65,6 +64,7 @@ __all__ = [
     "WakeDriver",
     "WakeOutcome",
     "WakeStatus",
+    "WakeTarget",
     "channel_initialization_options",
     "create_channel_mcp_server",
     "create_mcp_server",

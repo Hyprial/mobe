@@ -40,11 +40,6 @@ def runtime_capabilities(
     try:
         row = declare(harness, headless=not interactive)
     except KeyError:
-        # session.register intentionally accepts non-carrier sources so the
-        # session protocol can reject their later refresh/heartbeat calls with
-        # INVALID_SESSION_SOURCE.  Such a source is still known to be
-        # interactive, but it has no harness-matrix row: preserve that fact as
-        # null rather than guessing support or breaking registration.
         proactive_send = None
         tool_injection = None
     else:

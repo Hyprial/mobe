@@ -13,35 +13,85 @@ Prerequisites (RESULT BLOCKED when missing, never a silent skip):
 
 * ``MOBE_TAILCAT_BINARY``   -- the pinned protocol-v7 sidecar build
 * ``MOBE_TAILCAT_LABRELAY`` -- the local DERP relay fixture
+
+Without arguments the runner keeps the loopback mode above: isolated
+daemons, fixed owners alice and bob, no login.  The attended staging mode
+(never run in CI) logs each role in against an approved staging issuer::
+
+    run-tailcat-org-invite-join.py --issuer https://<staging> [--client-id mobe]
+    run-tailcat-org-invite-join.py --profile <staging profile.json>
+
+Each role runs ``mobe login --no-open --json`` in its own fresh home; only
+the verification URL and the user code reach the terminal, never a token.
+The owners are then the committed login identities and the data plane stays
+on the owned loopback labrelay.  ``--client-id`` defaults to ``mobe``.  Once
+slice C wires the join proof, mint always requests the proof client
+``CLIENT_AUDIENCE`` (``mobe``), so the login client must match it
+(KP-272).  A fresh home's credential is issued to the profile's client, so
+the runner compares ``profile.client_id`` with ``CLIENT_AUDIENCE`` before
+any daemon or login starts and reports BLOCKED on a mismatch.  This is a
+runner precondition, not product behaviour; KP-272 stays "not fixed".
+Production issuers are refused.
+
+Before starting ``mobe login``, ``_staging_login`` sets
+``MOBE_FORWARDING=off`` and assigns a device-shaped ``MOBE_NODE_ID``
+(``"d." + 32 hex chars``) synced to ``daemon.node_id``: the login-time
+daemon inherits the runner's loopback TCP listener (where default ``auto``
+forwarding fails serving start with ``FORWARDING_TARGET_INVALID``), and a
+minted-form id matches production devices.
+Post-login ``_configure_tailcat`` restores forwarding on with a private
+Unix listener.
+
+When ``org invite`` or ``org join`` fails, the tail of that command's
+stderr (at most 2000 characters, the invite link replaced by
+``<invite-link>``) goes to the runner's own stderr.  The RESULT line and
+the evidence file keep only public codes.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import secrets
 import select
 import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
-from typing import Any
+from tempfile import TemporaryFile
+from threading import Thread
+from typing import Any, NoReturn, TextIO
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _daemon_runner import (  # noqa: E402
     IsolatedDaemon,
+    E2E_TEST_ISSUER,
     artifacts_root,
+    paired_user_id,
     free_tcp_endpoint,
     mobe_executable,
     scenario_tempdir,
     short_temp_root,
     with_paired_user_id,
 )
-from mobe.daemon import daemon_catalog  # noqa: E402
+from _service_grant_runtime import checked_result, show_device_challenge  # noqa: E402
+from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE  # noqa: E402
+from mobe.daemon import (  # noqa: E402
+    DEFAULT_PROFILE,
+    NetworkProfile,
+    daemon_catalog,
+    read_profile,
+    validate_profile,
+    write_profile,
+)
+from mobe.identity import read_onboarding_identity  # noqa: E402
 from mobe.kernel import RequestPortError, daemon_request_once, ipc_errors  # noqa: E402
 
 SCENARIO = "E2E-025"
@@ -50,6 +100,8 @@ ORG = "group-demo"
 ADDRESS_WAIT_SECONDS = 45
 DIRECTORY_WAIT_SECONDS = 60
 REPLICATE_WAIT_SECONDS = 60
+LOGIN_TIMEOUT_SECONDS = 720
+STDERR_TAIL_CHARACTERS = 2000
 
 TAILCAT_BINARY_ENV = "MOBE_TAILCAT_BINARY"
 LABRELAY_ENV = "MOBE_TAILCAT_LABRELAY"
@@ -86,6 +138,115 @@ class ScenarioFailure(AssertionError):
 
 class ScenarioTimeout(ScenarioFailure):
     """The runner's outer deadline fired."""
+
+
+class PrerequisiteUnavailable(RuntimeError):
+    """An authored prerequisite message safe to print."""
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        super().error("invalid arguments; use --issuer with an optional --client-id, or --profile")
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = _ArgumentParser(description=__doc__, allow_abbrev=False)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--issuer", help="Approved staging OIDC issuer (HTTPS).")
+    source.add_argument("--profile", type=Path, help="Approved staging profile.json for each test home.")
+    parser.add_argument("--client-id", help=f"Public OIDC client id for --issuer (default {CLIENT_AUDIENCE}).")
+    args = parser.parse_args(argv)
+    if args.client_id is not None and args.issuer is None:
+        parser.error("client id requires an issuer")
+    return args
+
+
+def staging_profile(args: argparse.Namespace) -> NetworkProfile | None:
+    """The validated staging profile, or ``None`` for the loopback mode."""
+
+    if args.issuer is None and args.profile is None:
+        return None
+    try:
+        profile = (
+            read_profile(args.profile) if args.profile is not None
+            else NetworkProfile(
+                org="e2e-025", issuer=args.issuer, client_id=args.client_id or CLIENT_AUDIENCE,
+            )
+        )
+        validate_profile(profile, source="E2E-025 staging profile")
+        issuer = urlsplit(profile.issuer)
+        host = issuer.hostname
+        if not host or issuer.username is not None:
+            raise ValueError("invalid issuer authority")
+    except (OSError, ValueError):
+        raise PrerequisiteUnavailable("invalid staging profile") from None
+    if host.rstrip(".") == urlsplit(DEFAULT_PROFILE.issuer).hostname:
+        raise PrerequisiteUnavailable("requires a non-production OIDC issuer")
+    if profile.client_id != CLIENT_AUDIENCE:
+        raise PrerequisiteUnavailable(
+            f"login client must be the org join proof client {CLIENT_AUDIENCE} (KP-272)"
+        )
+    return profile
+
+
+def _staging_login(
+    daemon: IsolatedDaemon, profile: NetworkProfile, binary: str, terminal: TextIO,
+) -> str:
+    """Log one role in from a fresh home and adopt its committed identity."""
+
+    home = daemon.root / "home"
+    home.mkdir(mode=0o700, parents=True)
+    write_profile(profile, mobe_home=home)
+    daemon.env.pop("MOBE_OWNER", None)
+    daemon.env.pop("MOBE_USER_ID", None)
+    login_node_id = "d." + secrets.token_hex(16)
+    daemon.node_id = login_node_id
+    daemon.env.update(
+        HOME=str(daemon.root),
+        XDG_CONFIG_HOME=str(daemon.root / "config"),
+        XDG_CACHE_HOME=str(daemon.root / "cache"),
+        XDG_STATE_HOME=str(daemon.root / "local-state"),
+        MOBE_TAILCAT_BINARY=binary,
+        MOBE_INIT_READY_TIMEOUT="90",
+        MOBE_FORWARDING="off",
+        MOBE_NODE_ID=login_node_id,
+    )
+    argv = [str(daemon.executable), "login", "--no-open", "--json"]
+    with TemporaryFile(mode="w+t", encoding="utf-8", dir=daemon.root) as stdout:
+        with subprocess.Popen(
+            argv, env=daemon.env, stdin=subprocess.DEVNULL, stdout=stdout,
+            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+        ) as process:
+            reader = Thread(target=show_device_challenge, args=(process.stderr, terminal))
+            reader.start()
+            try:
+                status = process.wait(timeout=LOGIN_TIMEOUT_SECONDS)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                reader.join()
+        stdout.seek(0)
+        completed = subprocess.CompletedProcess(argv, status, stdout.read())
+    try:
+        result = checked_result(completed, "auth.login.begin")
+    except AssertionError as error:
+        raise ScenarioFailure(f"login: {error}") from None
+    identity = result.get("identity")
+    snapshot, device, subject = read_onboarding_identity(home)
+    if (
+        not isinstance(identity, dict) or identity.get("committed") is not True
+        or identity.get("issuer") != profile.issuer or snapshot.issuer != profile.issuer
+        or device is None or subject is None or snapshot.owner != device.owner
+    ):
+        raise ScenarioFailure("login receipt and committed identity disagree")
+    daemon.node_id = device.device_id
+    daemon.env.update(
+        MOBE_NODE_ID=device.device_id, MOBE_OWNER=snapshot.owner, MOBE_USER_ID=snapshot.user_id,
+    )
+    daemon.stop()
+    daemon.wait_stopped()
+    return snapshot.owner
 
 
 def _wait(
@@ -242,18 +403,33 @@ def _invite_command(
             env=with_paired_user_id(daemon.env), input=link, text=True,
             capture_output=True, timeout=120, check=False,
         )
-        result = json.loads(completed.stdout)
     except ipc_errors.TransientDaemonError as error:
         raise ScenarioFailure(f"org {action}: {_failure_label(method, error.code)}") from error
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, subprocess.SubprocessError) as error:
         raise ScenarioFailure(f"org {action}: no structured result") from error
+    try:
+        result = json.loads(completed.stdout)
+    except ValueError as error:
+        _relay_stderr(action, completed.stderr, link)
+        raise ScenarioFailure(f"org {action}: no structured result") from error
+    if isinstance(result, dict) and result.get("ok") is True and completed.returncode == 0:
+        return result
+    _relay_stderr(action, completed.stderr, link)
     if not isinstance(result, dict):
         raise ScenarioFailure(f"org {action}: no structured result")
     if result.get("ok") is True:
-        if completed.returncode == 0:
-            return result
         raise ScenarioFailure(f"org {action}: command exited with status {completed.returncode}")
     raise ScenarioFailure(f"org {action}: {_failure_label(method, result.get('code'))}")
+
+
+def _relay_stderr(action: str, stderr: str, link: str | None) -> None:
+    """Show the failed command's stderr tail to the operator, never in evidence."""
+
+    text = stderr.replace(link, "<invite-link>") if link else stderr
+    print(
+        f"E2E-025 org {action} stderr:\n{text[-STDERR_TAIL_CHARACTERS:]}",
+        file=sys.stderr, flush=True,
+    )
 
 
 def _configure_tailcat(
@@ -263,10 +439,13 @@ def _configure_tailcat(
     listen: str,
     binary: str,
     derp: dict[str, Any],
+    loopback_identity: bool = False,
+    staging_issuer: str | None = None,
 ) -> None:
     """Provision a device and private Unix backend before the v7 control startup."""
 
     from mobe.daemon import ensure_device_key
+    from mobe.identity import HomeBinding, write_settings_identity
 
     home = daemon.root / "home"
     home.mkdir(parents=True, exist_ok=True)
@@ -294,6 +473,34 @@ def _configure_tailcat(
             "MOBE_INIT_READY_TIMEOUT": "90",
         }
     )
+
+    if loopback_identity:
+        user_id = paired_user_id(owner)
+        write_settings_identity(owner, mode="oidc", issuer=E2E_TEST_ISSUER, user_id=user_id,
+                                home_account=HomeBinding(E2E_TEST_ISSUER, user_id, owner), environ={}, mobe_home=home)
+        daemon.use_committed_tailcat_identity(owner, user_id, E2E_TEST_ISSUER)
+    elif staging_issuer is not None:
+        daemon.use_committed_tailcat_identity(owner, daemon.env["MOBE_USER_ID"], staging_issuer)
+
+
+def _verify_consumed_on_another_device(root, executable, binary, derp, link):
+    listen = free_tcp_endpoint()
+    other = IsolatedDaemon(executable, root / "other", "other", listen=listen, tailcat_forwarding=True)
+    _configure_tailcat(other, owner="carol", listen=listen, binary=binary, derp=derp, loopback_identity=True)
+    try:
+        other.start()
+        _wait("third sidecar address", lambda: _read_address(other), lambda value: isinstance(value, str),
+              timeout=ADDRESS_WAIT_SECONDS)
+        try:
+            daemon_request_once("org.join", {"link": link}, socket_path=other.root / "state" / "daemon.sock", timeout=30)
+        except RequestPortError as error:
+            if error.code == "INVITE_CONSUMED":
+                return error.code
+            raise ScenarioFailure(f"third device join: {_failure_label('org.join', error.code)}") from None
+        raise ScenarioFailure("another device redeemed the consumed invitation")
+    finally:
+        other.stop()
+        other.wait_stopped()
 
 
 def _seed_org_context(daemon: IsolatedDaemon) -> dict[str, Any]:
@@ -332,7 +539,9 @@ def _assert_fetch_counts(
     return result
 
 
-def _run(binary: str, labrelay_path: str) -> int:
+def _run(
+    binary: str, labrelay_path: str, staging: tuple[NetworkProfile, TextIO] | None = None,
+) -> int:
     from mobe.identity import read_device_record
 
     executable = mobe_executable()
@@ -356,13 +565,22 @@ def _run(binary: str, labrelay_path: str) -> int:
                 executable, root / "b", "b", listen=b_listen,
                 tailcat_forwarding=True,
             )
-            _configure_tailcat(
-                daemon_a, owner="alice", listen=a_listen, binary=binary, derp=derp
-            )
-            _configure_tailcat(
-                daemon_b, owner="bob", listen=b_listen, binary=binary, derp=derp
-            )
             try:
+                if staging is None:
+                    owner_a, owner_b = "alice", "bob"
+                else:
+                    profile, terminal = staging
+                    evidence["network"] = "staging OIDC login; loopback data plane via the owned labrelay"
+                    owner_a = _staging_login(daemon_a, profile, binary, terminal)
+                    owner_b = _staging_login(daemon_b, profile, binary, terminal)
+                _configure_tailcat(
+                    daemon_a, owner=owner_a, listen=a_listen, binary=binary, derp=derp,
+                    loopback_identity=staging is None, staging_issuer=profile.issuer if staging else None,
+                )
+                _configure_tailcat(
+                    daemon_b, owner=owner_b, listen=b_listen, binary=binary, derp=derp,
+                    loopback_identity=staging is None, staging_issuer=profile.issuer if staging else None,
+                )
                 daemon_a.start()
                 daemon_b.start()
                 # Both sidecars must have written their Tailcat addresses:
@@ -397,10 +615,15 @@ def _run(binary: str, labrelay_path: str) -> int:
                 if device is None or not device.client_public or not device.server_public:
                     raise ScenarioFailure("invitee device public keys are unavailable")
 
-                invited = _invite_command(daemon_a, "invite", ORG, "--user", "bob")
+                spaces = (space_id, acl_space_id)
+                before = {space: _org_request(daemon_a, "orgfs.members", {"spaceId": space}) for space in spaces}
+                invited = _invite_command(daemon_a, "invite", ORG)
+                if any(_org_request(daemon_a, "orgfs.members", {"spaceId": space}) != before[space] for space in spaces):
+                    raise ScenarioFailure("issuing an invitation changed space membership")
+                evidence["membershipUnchangedAtIssue"] = True
                 link = invited.get("link")
-                if not isinstance(link, str) or not link.startswith("https://"):
-                    raise ScenarioFailure("org invite returned no HTTPS link")
+                if not isinstance(link, str) or not link.startswith("mobe://join#v3."):
+                    raise ScenarioFailure("org invite returned no mobe://join link")
 
                 joined = _invite_command(daemon_b, "join", "-", link=link)
                 if joined.get("org") != ORG or joined.get("spaceId") != space_id:
@@ -416,11 +639,16 @@ def _run(binary: str, labrelay_path: str) -> int:
                     raise ScenarioFailure("org join skipped local device registration")
                 evidence["joinSteps"] = [{"kind": kind, "ok": True} for kind in expected_steps]
 
+                if staging is None:
+                    evidence["secondRedemption"] = _verify_consumed_on_another_device(
+                        root, executable, binary, derp, link,
+                    )
+
                 for role, bound_space, mode in (
                     ("directory", space_id, "rw"), ("ACL", acl_space_id, "ro"),
                 ):
                     members = _org_request(daemon_b, "orgfs.members", {"spaceId": bound_space})["members"]
-                    if not any(row.get("user") == "user:bob" and row.get("mode") == mode for row in members):
+                    if not any(row.get("user") == f"user:{owner_b}" and row.get("mode") == mode for row in members):
                         raise ScenarioFailure(f"invitee lacks expected {role} membership mode")
                 evidence["memberModes"] = {"directory": "rw", "acl": "ro"}
 
@@ -428,7 +656,7 @@ def _run(binary: str, labrelay_path: str) -> int:
                     _wait(
                         f"{daemon.node_id} directory to list both devices",
                         lambda d=daemon: _directory_devices(d),
-                        lambda value: value == ["a", "b"],
+                        lambda value: value == sorted((daemon_a.node_id, daemon_b.node_id)),
                         timeout=DIRECTORY_WAIT_SECONDS,
                     )
                 evidence["directory"] = {
@@ -518,7 +746,7 @@ def _run(binary: str, labrelay_path: str) -> int:
                 candidate = candidates[0]
                 if not isinstance(candidate, dict):
                     raise ScenarioFailure("org.fetch candidate is not an object")
-                if candidate.get("source") != "a":
+                if candidate.get("source") != daemon_a.node_id:
                     raise ScenarioFailure("org.fetch candidate did not come from the inviter")
                 if candidate.get("publisher") != "alice" or candidate.get("version") != 2:
                     raise ScenarioFailure("org.fetch candidate publisher or version did not match")
@@ -589,22 +817,40 @@ def _write_evidence(evidence: dict[str, Any]) -> None:
         print("RESULT info E2E-025 evidence: write failed")
 
 
-def main() -> int:
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parse_args(argv)
+    try:
+        profile = staging_profile(args)
+    except PrerequisiteUnavailable as error:
+        print(f"RESULT BLOCKED E2E-025 tailcat-org-invite-join: {error}")
+        return 3
     binary = os.environ.get(TAILCAT_BINARY_ENV, "").strip()
     labrelay = os.environ.get(LABRELAY_ENV, "").strip()
     if not all(value and Path(value).is_file() for value in (binary, labrelay)):
         print("RESULT BLOCKED E2E-025 tailcat-org-invite-join: sidecar or relay fixture unavailable")
         return 3
-
-    def expired(_signum: int, _frame: object) -> None:
-        raise ScenarioTimeout(
-            f"{SCENARIO} exceeded its {OVERALL_TIMEOUT_SECONDS}s overall deadline"
+    if profile is None:
+        return _with_deadline(OVERALL_TIMEOUT_SECONDS, lambda: _run(binary, labrelay))
+    try:
+        terminal = open("/dev/tty", "w", encoding="utf-8")
+    except OSError:
+        print("RESULT BLOCKED E2E-025 tailcat-org-invite-join: staging login requires an attended terminal")
+        return 3
+    with terminal:
+        return _with_deadline(
+            OVERALL_TIMEOUT_SECONDS + 2 * LOGIN_TIMEOUT_SECONDS,
+            lambda: _run(binary, labrelay, (profile, terminal)),
         )
 
+
+def _with_deadline(seconds: int, run: Callable[[], int]) -> int:
+    def expired(_signum: int, _frame: object) -> None:
+        raise ScenarioTimeout(f"{SCENARIO} exceeded its {seconds}s overall deadline")
+
     previous = signal.signal(signal.SIGALRM, expired)
-    signal.alarm(OVERALL_TIMEOUT_SECONDS)
+    signal.alarm(seconds)
     try:
-        return _run(binary, labrelay)
+        return run()
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, previous)

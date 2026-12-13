@@ -19,6 +19,7 @@ SPEC.loader.exec_module(GATE)
 ENGINE = "src/mobe/core/engine/backends/_reference_engine.py"
 POOLS = "src/mobe/core/engine/backends/_reference_pools.py"
 EFFECTS = "src/mobe/core/engine/effects.py"
+OWN_MEMBER_EFFECTS = "src/mobe/core/app/composition/cells/own_member/effects.py"
 
 ENGINE_SURFACE = [
     ("ask", "reply.done.wait(max(0.0, float(timeout)))"),
@@ -174,7 +175,7 @@ def bounded(event, queue, future, thread, lock, condition, timeout):
 
     def test_resolves_bounded_lock_receivers_and_timeouts(self) -> None:
         root = self.tree()
-        path = root / "src/mobe/core/edge/api/request_http/probe.py"
+        path = root / "src/mobe/gui/request/request_http/probe.py"
         path.parent.mkdir(parents=True)
         path.write_text(
             """\
@@ -206,7 +207,7 @@ class Server:
         self.assertEqual(report["status"], "PASS", report)
 
     def test_recognized_lock_apis_pass_bounded_arguments_to_the_file_lock(self) -> None:
-        from mobe.core.edge.api.request_http.config import RuntimeLock
+        from mobe.gui.request.request_http.config import RuntimeLock
         from mobe.identity import IdentityTransactionLock
         from mobe.kernel import ProcessFileLock
 
@@ -242,7 +243,7 @@ class Server:
             """\
 from mobe.kernel import ProcessFileLock
 from mobe.identity import IdentityTransactionLock
-from mobe.core.edge.api.request_http.config import RuntimeLock
+from mobe.gui.request.request_http.config import RuntimeLock
 
 def blocked(path, unknown):
     from mobe.identity import IdentityTransactionLock as Transaction
@@ -310,7 +311,7 @@ class Server:
         self.source(
             root,
             """\
-from mobe.core.edge.api.request_http.config import RuntimeLock
+from mobe.gui.request.request_http.config import RuntimeLock
 
 class Server:
     def __init__(self, directory):
@@ -381,6 +382,75 @@ def lookup(mapping, key):
 """,
         )
         self.assertEqual(GATE.scan(root)["status"], "PASS")
+
+    def test_module_context_var_get_is_not_a_wait_but_queue_get_still_is(self) -> None:
+        root = self.tree()
+        self.source(
+            root,
+            """\
+import contextvars as cv
+import queue
+from contextvars import ContextVar
+
+_CURRENT: ContextVar[str | None] = ContextVar("current", default=None)
+_OTHER = cv.ContextVar("other")
+_QUEUE = queue.Queue()
+
+
+def read(work):
+    _CURRENT.get()
+    _OTHER.get()
+    _QUEUE.get()
+    work.get()
+    return _CURRENT.get(None)
+""",
+        )
+        report = GATE.scan(root)
+        self.assertEqual(
+            [row["call"] for row in report["violations"]],
+            ["_QUEUE.get()", "work.get()"],
+            report,
+        )
+        self.assertEqual(report["status"], "FAIL")
+
+    def test_context_var_exemption_needs_one_module_binding_from_contextvars(self) -> None:
+        root = self.tree()
+        self.source(
+            root,
+            """\
+from contextvars import ContextVar
+from mobe.vendor import ContextVar as Lookalike
+
+_REBOUND = ContextVar("rebound")
+_FOREIGN = Lookalike("foreign")
+_SHADOWED = ContextVar("shadowed")
+
+
+class Holder:
+    def __init__(self):
+        self._var = ContextVar("held")
+
+    def read(self):
+        return self._var.get()
+
+
+def rebind(value):
+    global _REBOUND
+    _REBOUND = value
+
+
+def read(_SHADOWED):
+    _REBOUND.get()
+    _FOREIGN.get()
+    return _SHADOWED.get()
+""",
+        )
+        report = GATE.scan(root)
+        self.assertEqual(
+            [row["call"] for row in report["violations"]],
+            ["self._var.get()", "_REBOUND.get()", "_FOREIGN.get()", "_SHADOWED.get()"],
+            report,
+        )
 
     def test_header_allowlist_requires_a_reason_and_lives_at_file_top(self) -> None:
         root = self.tree()
@@ -488,7 +558,7 @@ def shutdown(thread):
             root,
             """\
 import threading
-from mobe.core.edge.api.request_http.config import RuntimeLock
+from mobe.gui.request.request_http.config import RuntimeLock
 
 class Server:
     def __init__(self, directory):
@@ -512,7 +582,7 @@ def replace(server):
         self.source(
             root,
             """\
-from mobe.core.edge.api.request_http.config import RuntimeLock
+from mobe.gui.request.request_http.config import RuntimeLock
 
 class Server:
     def __init__(self, directory):
@@ -570,6 +640,7 @@ def read(server):
         self.assertEqual(headers[(ENGINE, "wait")], 1)
         self.assertEqual(headers[(POOLS, "wait")], 1)
         self.assertEqual(headers[(EFFECTS, "wait")], 1)
+        self.assertNotIn((OWN_MEMBER_EFFECTS, "get"), headers)
         self.assertEqual(len(headers), 14)
         self.assertEqual(sum(headers.values()), 19)
 

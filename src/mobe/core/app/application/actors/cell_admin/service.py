@@ -20,10 +20,14 @@
 #   already holds it and an ordinary cell can never take it.  The rule keys on
 #   the agent record (template capability) as well as the cell param, so a
 #   user agent cell whose template seed has not landed yet fails closed.
-# - Only the local operator reads the user agent cell (it names the owner's
-#   adapters and routes); any other caller is answered
-#   ``USER_AGENT_IMMUTABLE``.  The caller kind is the router's identity
-#   binding check, the same one that admits ``agent.cell.update``.
+# Decision record (R29, owner 2026-11-27, hc terminal backend design):
+# - Local IPC no longer classifies the caller as agent or operator.  On the
+#   same OS user a peer pid cannot tell an agent's own shell from the
+#   operator, and the harness tool permissions bound what an AI does.  The
+#   reader refusal for the user agent cell and the operator check that
+#   admitted ``agent.cell.update`` are deleted; neither method declares those
+#   errors any more.  Daemon workers reach neither method: the
+#   ``worker.channel.request`` envelope admits only its 15-method allowlist.
 """Cell editing core service for ``agent.cell.get`` and ``agent.cell.update``."""
 
 from __future__ import annotations
@@ -31,16 +35,19 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.domain.cells.interface import (
+    is_user_agent_cell as _is_user_agent_cell,
+    require_agent_cell as _require_agent_cell,
+)
 from mobe.core.domain.cells.codec import decode, encode
-from mobe.core.domain.cells.model import Cell, CellBinding, CellError, CellMember, thaw_json
+from mobe.core.domain.cells.model import Cell, CellError, CellMember, thaw_json
 from mobe.core.domain.cells.structure import ADAPTER_ROLE, USER_LABEL, parse_structure
 from mobe.core.domain.cells.user_agent.naming import (
     USER_AGENT_NAME,
     USER_AGENT_TEMPLATE,
-    is_user_agent,
 )
 from mobe.identity import AgentError
-from mobe.kernel import DaemonRequestError, ipc_errors, subject_cell_id
+from mobe.kernel import DaemonRequestError, ipc_errors
 
 ALLOWED_UPDATE_PARAMS = frozenset({"name", "expectedRevision", "cellName", "members", "params"})
 FORBIDDEN_CELL_FIELDS = frozenset(
@@ -266,60 +273,9 @@ def _effective_state(app: Any, cell_id: str) -> tuple[int, str]:
     return 0, "unknown"
 
 
-def _require_agent_cell(runtime: Any, agent: Any) -> Cell:
-    if runtime is None:
-        raise DaemonRequestError(
-            ipc_errors.DAEMON_ERROR, "cell runtime is unavailable"
-        )
-    cell = runtime.lookup(agent.cell_id)
-    if cell is None:
-        raise DaemonRequestError(
-            ipc_errors.DAEMON_ERROR, f"cell {agent.cell_id} is not loaded"
-        )
-    if cell.kind != "agent":
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT,
-            f"cell {cell.cell_id} has kind {cell.kind!r}; expected 'agent'",
-        )
-    if cell.retired:
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT,
-            f"cell {cell.cell_id} is retired and cannot be accessed",
-        )
-    agent_id = getattr(agent, "agent_id", None)
-    if not isinstance(agent_id, str) or not agent_id:
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT,
-            f"agent {getattr(agent, 'actor', '')!r} is missing a valid agent_id",
-        )
-    expected_cell_id = subject_cell_id("agent", agent_id)
-    if cell.cell_id != expected_cell_id:
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT,
-            f"cell {cell.cell_id} does not match subject cell {expected_cell_id} for agent {agent_id!r}",
-        )
-    expected_binding = CellBinding.subject(agent_id)
-    if cell.binding != expected_binding:
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT,
-            f"cell {cell.cell_id} binding does not match subject({agent_id!r})",
-        )
-    local_authority = getattr(getattr(runtime, "identity", None), "authority", None)
-    if isinstance(local_authority, str) and local_authority and cell.authority != local_authority:
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT,
-            f"cell {cell.cell_id} has authority {cell.authority!r}; expected {local_authority!r}",
-        )
-    return cell
-
-
 _USER_CELL_PARAMS = frozenset({"cell.members", "cell.connections"})
 _USER_CONNECTION_KEYS = frozenset({"from", "on", "to", "route"})
 _ABSENT = object()
-
-
-def _is_user_agent_cell(agent: Any, cell: Cell) -> bool:
-    return is_user_agent(agent) or cell.param("agent.template") == USER_AGENT_TEMPLATE
 
 
 def _not_user_cell(detail: str) -> DaemonRequestError:
@@ -393,18 +349,6 @@ def _refuse_user_template(changes: Mapping[str, Any]) -> None:
         )
 
 
-def _local_operator(
-    app: Any, params: Mapping[str, Any], trusted_message_origin: str | None,
-) -> bool:
-    bind_check = getattr(app, "_identity_binding_operator", None)
-    if callable(bind_check):
-        operator, _caller_pid = bind_check(
-            dict(params), trusted_message_origin=trusted_message_origin,
-        )
-        return bool(operator)
-    return trusted_message_origin in (None, "ipc")
-
-
 def get_agent_cell(
     app: Any,
     params: Mapping[str, Any],
@@ -426,23 +370,27 @@ def get_agent_cell(
     agent = _resolve_agent(app, name)
     runtime = getattr(app, "_cell_runtime", None)
     cell = _require_agent_cell(runtime, agent)
-    if _is_user_agent_cell(agent, cell) and not _local_operator(app, params, trusted_message_origin):
-        raise DaemonRequestError(
-            ipc_errors.USER_AGENT_IMMUTABLE,
-            f"only the host local operator may inspect the cell of {name!r}: it is "
-            "the owner's user agent",
-        )
     actor_registry = getattr(app, "_cell_actor_registry", None)
     snapshot = (
         actor_registry.snapshot(cell.cell_id)
         if actor_registry is not None and callable(getattr(actor_registry, "snapshot", None))
         else None
     )
-    return {
-        "ok": True,
-        "cell": _cell_snippet(cell),
-        "snapshot": _snapshot_json(snapshot),
-    }
+    payload = _snapshot_json(snapshot)
+    harnesses = getattr(app, "_harnesses", None)
+    projection = getattr(getattr(harnesses, "actor", None), "projection", None)
+    if payload is not None and projection is not None:
+        from mobe.core.app.composition.cell_observation.member_runtime import MemberObservations
+
+        reconcile = getattr(app, "_cell_reconcile_coordinator", None)
+        pending = reconcile.snapshot(cell.cell_id) if reconcile is not None else None
+        identities = getattr(getattr(app, "_agent_session_domains", None), "agent", None)
+        terminals = MemberObservations(projection, None, identities).terminal_rows(snapshot, agent, pending)
+        if actor_registry.snapshot(cell.cell_id) == snapshot:
+            for member in payload["members"]:
+                if member["name"] in terminals:
+                    member["terminal"] = terminals[member["name"]]
+    return {"ok": True, "cell": _cell_snippet(cell), "snapshot": payload}
 
 
 def update_agent_cell(

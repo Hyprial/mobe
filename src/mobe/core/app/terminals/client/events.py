@@ -78,6 +78,8 @@ class HcEventSubscription:
                 )
             if method == "missed":
                 snapshot = parse_snapshot(params)
+                if snapshot.seq < self.last_seq:
+                    continue
                 self.snapshot = snapshot
                 self.last_seq = snapshot.seq
                 return HcStreamEvent(

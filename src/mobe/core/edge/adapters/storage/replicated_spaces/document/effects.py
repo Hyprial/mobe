@@ -2,6 +2,7 @@ from __future__ import annotations
 
 
 from contextlib import contextmanager
+import functools
 
 
 
@@ -20,7 +21,7 @@ from mobe.kernel import (
     ActorSpec,
     AdmissionResult)
 
-from mobe.kernel import EffectCompleted, EffectRequest
+from mobe.kernel import EffectCompleted, EffectRequest, release_off_turn
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
@@ -188,6 +189,33 @@ class FacadeEffects:
             self._ensure_effect_lane()
             self._network_due_spaces.add(space_id)
         self._pump_network_effects()
+
+
+    def flush_broadcasts(
+        self, space_id: str, timeout: float = 5.0
+    ) -> bool:
+        """Wait for queued broadcasts of ``space_id`` to publish once without draining."""
+        queued = self._space_has_unbroadcast(space_id)
+        with self._lock:
+            if self._effect_closed or space_id in self._detached_spaces:
+                return False
+            if self._network_effect_lane is None and not queued:
+                return True
+            self._ensure_effect_lane_locked()
+            if queued:
+                self._network_due_spaces.add(space_id)
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            self._pump_network_effects()
+            queued = self._space_has_unbroadcast(space_id)
+            with self._lock:
+                active = space_id in self._network_active_spaces
+                due = space_id in self._network_due_spaces
+            if not active and not due and not queued:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.005)
 
 
     def drain_broadcasts(
@@ -392,7 +420,7 @@ class FacadeEffects:
 
     def __del__(self) -> None:
         try:
-            self.close_effects(timeout=1.0)
+            release_off_turn(functools.partial(self.close_effects, 1.0))
         except Exception:
             pass
 

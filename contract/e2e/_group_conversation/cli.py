@@ -3,22 +3,21 @@
 Every helper here talks to one isolated daemon through its public CLI or its
 own socket.  Nothing reaches production: the daemon, home, socket and ports
 come from the caller's daemon runner.  Moved from ``_send_links/cli.py`` in
-T1b when the E2E-026/027 scenarios were deleted; the session-lease and
-pending-row helpers are scenario-independent.
+T1b when the E2E-026/027 scenarios were deleted.  In S8b the session-lease
+helpers (the retired ``session.register`` plus a heartbeat thread) gave way
+to daemon-started members (``_fake_codex_member``): the session pair is the
+one the daemon mints for the member it launches.
 """
 
 from __future__ import annotations
 
 import json
 import subprocess
-import threading
 import time
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
-from mobe.kernel import CHANNEL_HEARTBEAT_INTERVAL_SECONDS, CHANNEL_PROTOCOL_VERSION
+from _fake_codex_member import MEMBER_START_TIMEOUT, install_fake_codex, minted_session, start_arguments
 
 
 def run_cli(
@@ -56,105 +55,28 @@ def ipc(daemon: Any, method: str, params: dict[str, Any]) -> dict[str, Any]:
     return daemon.request(method, params)
 
 
-def register_session(
-    daemon: Any, actor: str, session_ref: str, cwd: Path
-) -> dict[str, Any]:
-    """Register and confirm one current channel with a fresh operational lease."""
+def install_members(daemon: Any) -> Path:
+    """Put the recording fake ``codex`` on the daemon's PATH; return the member personality.
+
+    Call before the daemon starts: it launches the members with its own PATH.
+    """
+
+    return install_fake_codex(daemon.root, daemon.env)
+
+
+def start_member(daemon: Any, name: str, cwd: Path) -> None:
+    """Start one created agent as a daemon-managed headless member."""
 
     cwd.mkdir(parents=True, exist_ok=True)
-    lease = uuid4().hex
-    result = ipc(
-        daemon,
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": session_ref,
-            "cwd": str(cwd),
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-            "channelProtocolVersion": CHANNEL_PROTOCOL_VERSION,
-            "channelLeaseToken": lease,
-        },
-    )
-    if result.get("registered") is not True:
-        raise AssertionError(f"session {actor!r} did not register: {result}")
-    _heartbeat(daemon, _Channel(actor, session_ref, cwd, lease))
-    bindings = getattr(daemon, "_channels", {})
-    bindings[actor] = _Channel(actor, session_ref, cwd, lease)
-    daemon._channels = bindings
-    return result
+    started = daemon.command(*start_arguments(name, cwd), timeout=MEMBER_START_TIMEOUT)
+    if started.get("ok") is not True or started.get("running") is not True:
+        raise AssertionError(f"member {name!r} did not start: {started}")
 
 
-@dataclass(frozen=True)
-class _Channel:
-    actor: str
-    session_ref: str
-    cwd: Path
-    lease: str = field(repr=False)
+def worker_session(daemon: Any, actor: str, *, after: float = 0.0) -> str:
+    """The newest session ref the daemon minted for a carrier of *actor* after *after*."""
 
-
-def _heartbeat(daemon: Any, channel: _Channel) -> None:
-    result = ipc(daemon, "session.heartbeat", {
-        "actor": channel.actor,
-        "sessionRef": channel.session_ref,
-        "channelLeaseToken": channel.lease,
-    })
-    if result.get("alive") is not True:
-        raise AssertionError(f"session {channel.actor!r} heartbeat was not live: {result}")
-
-
-class SessionHeartbeat:
-    """Own channel heartbeats independently of business polling and CLI latency."""
-
-    def __init__(self, daemon: Any):
-        self.daemon = daemon
-        self.stopping = threading.Event()
-        self.thread: threading.Thread | None = None
-        self.error: Exception | None = None
-
-    def beat(self) -> None:
-        for channel in tuple(getattr(self.daemon, "_channels", {}).values()):
-            _heartbeat(self.daemon, channel)
-
-    def start(self) -> None:
-        if self.thread is not None:
-            raise AssertionError("channel heartbeat is already started")
-        self.error = None
-        self.stopping.clear()
-        self.beat()
-        self.thread = threading.Thread(
-            target=self._run, name="e2e-channel-heartbeat", daemon=True,
-        )
-        self.thread.start()
-
-    def _run(self) -> None:
-        while not self.stopping.wait(CHANNEL_HEARTBEAT_INTERVAL_SECONDS):
-            try:
-                self.beat()
-            except Exception as error:
-                self.error = error
-                return
-
-    def check(self) -> None:
-        if self.error is not None:
-            raise AssertionError(f"channel heartbeat failed: {self.error}") from self.error
-
-    def stop(self) -> None:
-        self.stopping.set()
-        if self.thread is not None:
-            self.thread.join(timeout=20.0)
-            if self.thread.is_alive():
-                raise AssertionError("channel heartbeat did not stop within 20s")
-            self.thread = None
-        self.check()
-
-    def reconnect(self) -> None:
-        if self.thread is not None:
-            raise AssertionError("channel heartbeat must stop before reconnect")
-        for channel in tuple(getattr(self.daemon, "_channels", {}).values()):
-            register_session(self.daemon, channel.actor, channel.session_ref, channel.cwd)
-        self.start()
+    return minted_session(daemon.root, actor, after=after)
 
 
 def pending_rows(daemon: Any, actor: str, session_ref: str, *, fetched: bool = False) -> list[dict[str, Any]]:

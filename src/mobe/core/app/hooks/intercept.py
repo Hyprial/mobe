@@ -40,11 +40,6 @@ CONFIG_WAIT_SECONDS = 2.0
 _CONTEXT_CAPACITY = 4_096
 _UNSUPPORTED_LOG_CAPACITY = 256
 
-#: The seam a shell-registered consumer fills to enrich intercept requests
-#: (H2's recap consumer serves ``recentRecaps`` through it).  Called on the
-#: invocation thread with (actor, the entry's options); its mapping becomes
-#: the request's ``context``.  A missing seam, or one that raises, means
-#: an empty context — never a blocked or dropped delivery.
 InterceptContextProvider = Callable[[str, Mapping[str, Any]], Mapping[str, Any]]
 
 
@@ -162,9 +157,6 @@ class DeliveryHookService:
             conversation=context.conversation,
             startedAtMs=context.dispatched_at_ms,
         )
-        self._hooks.observe_started(
-            context.delivery, started_at_ms=context.dispatched_at_ms
-        )
         self._hooks.observe_delivery(
             event="delivery.dispatched",
             actor=context.recipient,
@@ -206,15 +198,6 @@ class DeliveryHookService:
                     else {}
                 ),
             )
-            try:
-                self._hooks.observe_turn(
-                    context.delivery,
-                    result,
-                    started_at_ms=started_at_ms,
-                    ended_at_ms=ended_at_ms,
-                )
-            except Exception:  # noqa: BLE001 - the bus never owns settlement
-                pass
         self._hooks.observe_delivery(
             event="delivery.settled",
             actor=result.recipient,
@@ -374,50 +357,9 @@ class DeliveryHookService:
             self._logger(level, "daemon", event, **fields)
 
 
-DEFAULT_INTERCEPT_RECENT_RECAPS = 5
-MAX_INTERCEPT_RECENT_RECAPS = 50
-
-
-def consumer_intercept_context(
-    consumers: Mapping[str, object] | None,
-) -> InterceptContextProvider | None:
-    """Adapt the ``recap`` bus consumer's serving into intercept context.
-
-    Unified-hooks seam (H2 x H3): the shell registers ``recap`` consumers on
-    the daemon bus; a consumer that serves ``recent_recaps(actor, count)``
-    enriches each intercept request with ``context.recentRecaps``.  No such
-    consumer (the plain registration) returns ``None`` — the empty-context
-    fail-open default.  A raising reader also fails open inside
-    ``DeliveryHookService._request_context``; the duck dispatch keeps the
-    daemon free of any biz import.
-    """
-
-    reader = getattr((consumers or {}).get("recap"), "recent_recaps", None)
-    if not callable(reader):
-        return None
-
-    def provide(actor: str, options: Mapping[str, Any]) -> Mapping[str, Any]:
-        raw = options.get("recentRecaps", DEFAULT_INTERCEPT_RECENT_RECAPS)
-        count = (
-            raw
-            if (
-                isinstance(raw, int)
-                and not isinstance(raw, bool)
-                and 1 <= raw <= MAX_INTERCEPT_RECENT_RECAPS
-            )
-            else DEFAULT_INTERCEPT_RECENT_RECAPS
-        )
-        return {"recentRecaps": reader(actor, count)}
-
-    return provide
-
-
 __all__ = [
     "CONFIG_WAIT_SECONDS",
-    "DEFAULT_INTERCEPT_RECENT_RECAPS",
     "DeliveryHookService",
     "InterceptContextProvider",
-    "MAX_INTERCEPT_RECENT_RECAPS",
-    "consumer_intercept_context",
     "harness_supports_delivery_intercept",
 ]

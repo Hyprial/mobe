@@ -33,17 +33,13 @@ from mobe.core.domain.cells.kinds.org.network.member_agents import (
 from mobe.core.edge.adapters.storage.replicated_spaces.api import MemberInfo
 from mobe.core.engine.teleport.source import SourceAgent
 from mobe.core.engine.teleport.wiring.source_export import export_agent_stream
-from mobe.core.engine.transfer.archive.envelope import (
-    ensure_recipient_key,
-    recipient_key_path,
-)
 from mobe.core.engine.transfer.landing.registry import land_bundle_into_registry
 from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, user_agent_capabilities
 from mobe.identity import (
     AgentRegistry,
     OrgMembership,
 )
-from mobe.kernel import canonical_user_uri, is_agent_id_segment
+from mobe.kernel import HarnessLaunchSpec, canonical_user_uri, is_agent_id_segment
 from tests.daemon.org_membership.storage.support import FakeFacade
 from tests.daemon.teleport.stream.samples import unpack_stream
 
@@ -390,7 +386,6 @@ def test_agent_migration_carries_exclusions_to_target_machine(tmp_path: Path) ->
         source_exclusions.exclude(created.agent_id, "space-111")
         source_exclusions.exclude(created.agent_id, "space-222")
 
-        _priv, recipient_pub = ensure_recipient_key(recipient_key_path(target_home))
         source_app = SimpleNamespace(
             owner=OWNER,
             node_id="node-src",
@@ -411,14 +406,7 @@ def test_agent_migration_carries_exclusions_to_target_machine(tmp_path: Path) ->
                 cwd=str(source_home / "agents" / "worker" / "workspace"),
                 adapter_bindings=(),
             ),
-            {
-                "name": "worker",
-                "harness": "codex",
-                "cwd": str(source_home / "agents" / "worker" / "workspace"),
-                "args": [],
-                "headless": True,
-            },
-            recipient_public_key=recipient_pub,
+            spec=HarnessLaunchSpec("codex", "worker", True), binding=None,
             workdir=tmp_path / "export-work",
         )
         unpacked = tmp_path / "unpacked"

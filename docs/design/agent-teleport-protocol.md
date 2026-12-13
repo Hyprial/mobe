@@ -3,10 +3,12 @@
 日期：2026-11-12。配套 [handoff](agent-teleport-handoff.md) 与 [切片检查标准](agent-teleport-acceptance.md)。
 本文冻结切片 4（目标侧）、5（源侧）、6（routine）共同依赖的契约，使两侧可以并行开发。与检查标准文档冲突时，本文更具体的条目优先。本文是计划，不是实现或验收结论。
 
+> 2026-12-07 修订（协调者裁定 D5，随 #352 实现）：teleport 不再传输凭据，凭据留在源端，目标把 agent 保存为停止态，需在目标显式启动。prepare 请求头与成功应答头新增必填 `landingMode`，值恒为 `stopped`；应答不再含 `recipientPublicKey`，目标不创建接收密钥。源端第 4 步只导出 bundle 并打成 tar，不再封装凭据；归档排除 `secrets/`、`state/credential-backups/` 与 `model-launch/`，落地端拒收这两个凭据前缀下的条目与 `credential_envelope` 字段。目标经 runtime 内部接口按 CAS 采纳源端已提交的逻辑模型 ID，不公开为 daemon 方法、不放宽 `model.configure`、不直写表；接收时不查网关，启动或唤醒时照常校验。现行契约以 `contract/agent-teleport/README.md` 为准。以下内容已被取代，原文保留作历史记录：§0“凭据沿用现有 X25519 envelope”、prepare 应答的 `recipientPublicKey`、源侧步骤表第 4 步的“封装凭据”、检查标准中“成功应答含 32 字节公钥”，以及附录中取目标公钥与 envelope 路径的代码定位。
+
 ## 0. 范围决定
 
 - `--to HOST` 的值直接作为目标 **node id**（`MOBE_NODE_ID`，缺省为主机名）。仓库里没有 host→node 的解析器，首版不新建；目标是否存在由 prepare 是否有应答判定。
-- 只迁移已有 agent home、headless、harness 属于 `claude`/`codex`/`pi` 的 agent。没有 agent home 的 worker 在源侧预检拒绝，提示先运行 `mobe agent ensure-home`。
+- 只迁移已有 agent home、headless、harness 属于 `claude`/`codex`/`pi` 的 agent。没有 agent home 的 worker 在源侧预检拒绝，提示先通过 `mobe agent start <harness> --name <agent> --headless` 让 daemon 准备同一身份的 home。
 - agent 的 cwd 必须是其 home 内的 `workspace`（或未设置）。外部 cwd 的 agent 拒绝；旧链路单独 rsync 工作树的做法不保留。目标侧 cwd 一律取落地后 home 的 `workspace`。
 - 带 pinned adapter 的 agent 拒绝，提示先解除 pin；首版不迁移 pin。
 - 不迁移未读 inbox；源侧沿用现有“保留 inbox 行”的移除语义。

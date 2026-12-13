@@ -81,6 +81,7 @@ def replay_graph(
     operation_key: str,
     routine_name: str | None = None,
     task_key: str | None = None,
+    prior_sender: str | None = None,
 ) -> str | None:
     existing = store.graph_by_operation_key(f"workflow:{operation_key}")
     if existing is None:
@@ -102,7 +103,7 @@ def replay_graph(
             == expected_digest
         )
     if (
-        existing["created_by"] != sender
+        existing["created_by"] not in (sender, prior_sender)
         or row is None
         or not specification_matches
         or row["routine_name"] != routine_name

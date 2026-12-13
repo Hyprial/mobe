@@ -13,15 +13,15 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from ..common.transport import (
+from mobe.core.runtime.ports import (
     HttpAccepted,
     HttpEffectAttempt,
     HttpEffectObservation,
     HttpEffectState,
     HttpRequestPhase,
+    PlatformTransportEffects,
     ResourceCloseOutcome,
     ResourceCloseState,
-    execute_http_effect,
 )
 from .errors import (
     TelegramFilePathExpired,
@@ -94,6 +94,7 @@ class HttpxTelegramTransport:
         self,
         client: httpx.AsyncClient | None = None,
         *,
+        effects: PlatformTransportEffects,
         owns_client: bool | None = None,
         api_base_url: str = OFFICIAL_API_BASE_URL,
         read_timeout_seconds: float = 35.0,
@@ -116,6 +117,7 @@ class HttpxTelegramTransport:
                 raise TypeError("owns_client must be bool or None")
             actual_ownership = owns_client
         self._client = client
+        self._effects = effects
         self._owns_client = actual_ownership
         self._poll_tasks: set[asyncio.Task[object]] = set()
         self._close_task: asyncio.Task[ResourceCloseOutcome] | None = None
@@ -283,7 +285,7 @@ class HttpxTelegramTransport:
             response_box.append(response)
             return response
 
-        effect = await execute_http_effect(
+        effect = await self._effects.execute_http_effect(
             operation, effecting=True, parse_success=self._success
         )
         retry_after_ms = None

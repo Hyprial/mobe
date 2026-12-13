@@ -1,0 +1,795 @@
+"""Offline tests for E2E-034 echo backend directory setup and unexpected-error tokens.
+
+Decision record (E2E-034 echo backend directory and unexpected-error redaction, 2026-12-11):
+- Placed in tests/integration/e2e/harness/diagnostics/e2e034/ because
+  tests/integration/e2e/harness/diagnostics/ is already at the 7-file structural limit.
+- Uses the real filesystem (tmp_path) and the real EchoBackend class; only daemon IPC
+  (daemon_request), login, and CLI calls are faked, and every started EchoBackend and
+  local test forwarder is closed in a finally block.
+- Covers expose_and_connect_echo creating missing echo-<service> directories with mode
+  0o700 and serving real TCP echo traffic through EchoBackend, ECHO_BACKEND_UNAVAILABLE
+  on directory/socket creation OSError without path leaks, all 15 OSError path roles
+  (plus filename2 fallback and unknown/missing errno), where= innermost contract/e2e
+  frame extraction and hostile-name redaction, segment-level handlers (N1a, N1b, N2,
+  and top-level main), and secret-free public RESULT tokens.
+"""
+
+from __future__ import annotations
+
+import errno
+import json
+import re
+import runpy
+import socket
+import socketserver
+import stat
+import struct
+import sys
+import tempfile
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from mobe.daemon import NetworkProfile
+from tests.integration.e2e.harness.diagnostics.e2e034.test_daemon_request_schemas import (
+    assert_valid_daemon_request_params,
+)
+
+ROOT = Path(__file__).resolve().parents[6]
+RUNNER = ROOT / "contract/e2e/run-org-network-membership.py"
+STAGING = "https://auth-staging.example.test"
+PROD = "https://auth-prod.example.test"
+
+TEST_ACCOUNTS = [
+    {
+        "username": "sentinel-user-zero",
+        "email": "tester-1@example.invalid",
+        "password": "sentinel-pass-zero-999",
+    },
+    {
+        "username": "sentinel-user-one",
+        "email": "tester-2@example.invalid",
+        "password": "sentinel-pass-one-888",
+    },
+    {
+        "username": "sentinel-user-two",
+        "email": "tester-3@example.invalid",
+        "password": "sentinel-pass-two-777",
+    },
+]
+
+PUBLIC_TOKEN_RE = re.compile(r"^[A-Za-z0-9_.<>:\[\]()=/-]+$")
+
+
+@pytest.fixture(scope="module")
+def runner() -> dict[str, Any]:
+    return runpy.run_path(str(RUNNER))
+
+
+def _valid_env(tmp_path: Path) -> dict[str, str]:
+    tailcat = tmp_path / "mobe-tailcat"
+    labrelay = tmp_path / "mobe-tailcat-labrelay"
+    tailcat.write_text("#!/bin/sh\n", encoding="utf-8")
+    labrelay.write_text("#!/bin/sh\n", encoding="utf-8")
+    tailcat.chmod(0o700)
+    labrelay.chmod(0o700)
+    payload = {"origin": STAGING, "accounts": TEST_ACCOUNTS}
+    return {
+        "MOBE_TAILCAT_BINARY": str(tailcat),
+        "MOBE_TAILCAT_LABRELAY": str(labrelay),
+        "MOBE_STAGING_ISSUER": STAGING,
+        "MOBE_PROD_ISSUER": PROD,
+        "MOBE_STAGING_ACCOUNTS_JSON": json.dumps(payload),
+    }
+
+
+def _apply_env(monkeypatch: pytest.MonkeyPatch, env: dict[str, str], tmp_path: Path) -> Path:
+    for key in (
+        "MOBE_TAILCAT_BINARY",
+        "MOBE_TAILCAT_LABRELAY",
+        "MOBE_STAGING_ISSUER",
+        "MOBE_PROD_ISSUER",
+        "MOBE_STAGING_ACCOUNTS_JSON",
+        "MOBE_STAGING_IMAP_JSON",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    artifacts = tmp_path / "artifacts"
+    monkeypatch.setenv("MOBE_E2E_ARTIFACTS", str(artifacts))
+    return artifacts
+
+
+def _proxy_v2_header(peer_key: str) -> bytes:
+    peer_bytes = peer_key.encode("ascii")
+    tlv = bytes([0xE0]) + struct.pack("!H", len(peer_bytes)) + peer_bytes
+    return b"\r\n\r\n\x00\r\nQUIT\n" + bytes([0x21, 0x00]) + struct.pack("!H", len(tlv)) + tlv
+
+
+class _ProxyV2UnixForwarder:
+    """Tiny local TCP server that bridges TCP probes onto a real EchoBackend Unix socket."""
+
+    def __init__(self, unix_socket_path: str, peer_key: str = "test-peer-key") -> None:
+        header = _proxy_v2_header(peer_key)
+
+        class _Server(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        class _Handler(socketserver.BaseRequestHandler):
+            def handle(self) -> None:
+                upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                upstream.settimeout(3.0)
+                try:
+                    upstream.connect(unix_socket_path)
+                    upstream.sendall(header)
+
+                    def _pump(src: socket.socket, dst: socket.socket) -> None:
+                        try:
+                            while chunk := src.recv(65536):
+                                dst.sendall(chunk)
+                        except OSError:
+                            return
+                        finally:
+                            try:
+                                dst.shutdown(socket.SHUT_WR)
+                            except OSError:
+                                pass
+
+                    worker = threading.Thread(target=_pump, args=(self.request, upstream), daemon=True)
+                    worker.start()
+                    _pump(upstream, self.request)
+                    worker.join(timeout=3.0)
+                except OSError:
+                    return
+                finally:
+                    upstream.close()
+
+        self._server = _Server(("127.0.0.1", 0), _Handler)
+        self.port = int(self._server.server_address[1])
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(timeout=3.0)
+
+
+def _identity(index: int, owner: str, user_id: str, device_id: str) -> Any:
+    return SimpleNamespace(
+        account_index=index,
+        owner=owner,
+        user_id=user_id,
+        device_id=device_id,
+        device=SimpleNamespace(owner=owner, device_id=device_id, client_public="", server_public=""),
+    )
+
+
+@contextmanager
+def _socket_safe_root(tmp_path: Path, runner: dict[str, Any]) -> Iterator[Path]:
+    candidate = tmp_path / "r"
+    if len(str(candidate / "echo-probe-a-to-b" / "echo-bridge.sock").encode("utf-8")) < 104:
+        candidate.mkdir(exist_ok=True)
+        yield candidate
+        return
+    with tempfile.TemporaryDirectory(prefix="mobe-t-", dir=runner["short_temp_root"]()) as short_dir:
+        yield Path(short_dir)
+
+
+def test_expose_and_connect_echo_creates_missing_dir_and_echoes_over_real_backend(
+    runner: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    expose = runner["expose_and_connect_echo"]
+    probes_globals = expose.__globals__
+    service_name = "probe-a-to-b"
+
+    with _socket_safe_root(tmp_path, runner) as root:
+        expected_dir = root / f"echo-{service_name}"
+        assert not expected_dir.exists()
+
+        server_daemon = runner["IsolatedDaemon"](Path(sys.executable), root / "shared-a", "dev-a")
+        client_daemon = runner["IsolatedDaemon"](Path(sys.executable), root / "shared-b", "dev-b")
+        client_id = _identity(1, "owner-b", "ou_b", "d." + "b" * 32)
+
+        forwarders: list[_ProxyV2UnixForwarder] = []
+        exposed_by_service: dict[str, tuple[int, _ProxyV2UnixForwarder]] = {}
+        last_exposed: list[tuple[int, _ProxyV2UnixForwarder]] = []
+
+        def fake_daemon_request(_daemon: Any, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+            assert_valid_daemon_request_params(method, params)
+            if method == "network.expose":
+                target = str(params["target"])
+                assert target.startswith("unix:")
+                fwd = _ProxyV2UnixForwarder(target.removeprefix("unix:"))
+                forwarders.append(fwd)
+                last_exposed.append((int(params["port"]), fwd))
+                return {"exposure": {"port": params["port"]}}
+            if method == "service.grant":
+                remote_port, fwd = last_exposed[-1]
+                exposed_by_service[str(params["name"])] = (remote_port, fwd)
+                return {"ok": True}
+            if method == "service.guide":
+                remote_port, _fwd = exposed_by_service[str(params["name"])]
+                return {"entry": {"remotePort": remote_port}}
+            if method == "service.connect":
+                _remote_port, fwd = exposed_by_service[str(params["name"])]
+                return {"service": {"localPort": fwd.port}}
+            raise AssertionError(f"unexpected IPC method: {method}")
+
+        monkeypatch.setitem(probes_globals, "daemon_request", fake_daemon_request)
+
+        backend = None
+        try:
+            backend, remote_port, local_port = expose(
+                root,
+                server_daemon,
+                client_daemon,
+                client_id,
+                "org-demo",
+                service_name,
+                step="step3-postjoin",
+            )
+            assert expected_dir.is_dir()
+            assert stat.S_IMODE(expected_dir.stat().st_mode) == 0o700
+            assert remote_port > 0 and local_port > 0
+            assert backend.accepted_count >= 1
+            assert backend.tcp_echo_count >= 1
+            assert runner["probe_echo"](local_port, b"second-real-echo") == "echo"
+            assert backend.tcp_echo_count >= 2
+        finally:
+            if backend is not None:
+                backend.close()
+            for fwd in forwarders:
+                fwd.close()
+
+
+def test_expose_and_connect_echo_raises_unavailable_without_path_when_dir_blocked(
+    runner: dict[str, Any],
+    tmp_path: Path,
+) -> None:
+    expose = runner["expose_and_connect_echo"]
+    ScenarioFailure = runner["ScenarioFailure"]
+    SegmentVerdict = runner["SegmentVerdict"]
+    format_result_line = runner["format_result_line"]
+
+    root = tmp_path / "secret-run-root-path"
+    root.mkdir()
+    service_name = "probe-a-to-b"
+    blocker = root / f"echo-{service_name}"
+    blocker.write_text("regular-file-blocking-dir", encoding="utf-8")
+
+    server_daemon = runner["IsolatedDaemon"](Path(sys.executable), root / "shared-a", "dev-a")
+    client_daemon = runner["IsolatedDaemon"](Path(sys.executable), root / "shared-b", "dev-b")
+    client_id = _identity(1, "owner-b", "ou_b", "d." + "b" * 32)
+
+    with pytest.raises(ScenarioFailure) as exc_info:
+        expose(
+            root,
+            server_daemon,
+            client_daemon,
+            client_id,
+            "org-demo",
+            service_name,
+            step="step3-postjoin",
+        )
+
+    err = exc_info.value
+    assert err.step == "step3-postjoin"
+    assert err.item == f"{service_name}.echo-backend"
+    assert err.code == "ECHO_BACKEND_UNAVAILABLE"
+    assert err.detail == "stage=directory errno=EEXIST"
+
+    verdict = SegmentVerdict("N1b", "FAIL", step=err.step, item=err.item, code=err.code, detail=err.detail)
+    line = format_result_line(verdict)
+    assert "code=ECHO_BACKEND_UNAVAILABLE" in line
+    assert "stage=directory errno=EEXIST" in line
+    for forbidden in (str(tmp_path), str(root), str(blocker), "secret-run-root-path"):
+        assert forbidden not in str(err)
+        assert forbidden not in err.detail
+        assert forbidden not in line
+
+
+def test_expose_and_connect_echo_raises_backend_stage_without_path_when_bind_fails(
+    runner: dict[str, Any],
+    tmp_path: Path,
+) -> None:
+    expose = runner["expose_and_connect_echo"]
+    ScenarioFailure = runner["ScenarioFailure"]
+    SegmentVerdict = runner["SegmentVerdict"]
+    format_result_line = runner["format_result_line"]
+
+    with _socket_safe_root(tmp_path, runner) as root:
+        service_name = "probe-a-to-b"
+        backend_dir = root / f"echo-{service_name}"
+        backend_dir.mkdir(mode=0o700)
+        sock_blocker = backend_dir / "echo-bridge.sock"
+        sock_blocker.mkdir()
+
+        server_daemon = runner["IsolatedDaemon"](Path(sys.executable), root / "shared-a", "dev-a")
+        client_daemon = runner["IsolatedDaemon"](Path(sys.executable), root / "shared-b", "dev-b")
+        client_id = _identity(1, "owner-b", "ou_b", "d." + "b" * 32)
+
+        with pytest.raises(ScenarioFailure) as exc_info:
+            expose(
+                root,
+                server_daemon,
+                client_daemon,
+                client_id,
+                "org-demo",
+                service_name,
+                step="step3-postjoin",
+            )
+
+        err = exc_info.value
+        assert err.step == "step3-postjoin"
+        assert err.item == f"{service_name}.echo-backend"
+        assert err.code == "ECHO_BACKEND_UNAVAILABLE"
+        assert err.detail == "stage=backend errno=EADDRINUSE"
+
+        verdict = SegmentVerdict("N1b", "FAIL", step=err.step, item=err.item, code=err.code, detail=err.detail)
+        line = format_result_line(verdict)
+        assert "code=ECHO_BACKEND_UNAVAILABLE" in line
+        assert "stage=backend errno=EADDRINUSE" in line
+        for forbidden in (str(root), str(backend_dir), str(sock_blocker)):
+            assert forbidden not in str(err)
+            assert forbidden not in err.detail
+            assert forbidden not in line
+
+    long_root = tmp_path / ("long-socket-parent-" + "x" * 95)
+    long_root.mkdir()
+    server_daemon_long = runner["IsolatedDaemon"](Path(sys.executable), long_root / "shared-a", "dev-a")
+    client_daemon_long = runner["IsolatedDaemon"](Path(sys.executable), long_root / "shared-b", "dev-b")
+    client_id_long = _identity(1, "owner-b", "ou_b", "d." + "b" * 32)
+
+    with pytest.raises(ScenarioFailure) as long_exc:
+        expose(
+            long_root,
+            server_daemon_long,
+            client_daemon_long,
+            client_id_long,
+            "org-demo",
+            "probe-long",
+            step="step3-postjoin",
+        )
+
+    long_err = long_exc.value
+    assert long_err.step == "step3-postjoin"
+    assert long_err.item == "probe-long.echo-backend"
+    assert long_err.code == "ECHO_BACKEND_UNAVAILABLE"
+    assert long_err.detail == "stage=backend errno=none"
+    assert str(long_root) not in str(long_err)
+    assert str(long_root) not in long_err.detail
+
+
+def _assert_token_line_inside_runner_function(
+    token: str,
+    expected_prefix: str,
+    expected_call_fragment: str,
+) -> int:
+    match = re.fullmatch(re.escape(expected_prefix) + r":([0-9]+)", token)
+    assert match is not None, f"unexpected location token: {token!r}"
+    lineno = int(match.group(1))
+    assert 1 <= lineno <= 999999
+    source_lines = RUNNER.read_text(encoding="utf-8").splitlines()
+    assert expected_call_fragment in source_lines[lineno - 1], (
+        f"line {lineno} ({source_lines[lineno - 1]!r}) does not contain {expected_call_fragment!r}"
+    )
+    func_name = expected_prefix.rsplit(".", 1)[-1]
+    def_line = next(
+        idx
+        for idx, text in enumerate(source_lines, start=1)
+        if re.match(rf"^\s*def\s+{re.escape(func_name)}\b", text) is not None
+    )
+    assert lineno > def_line
+    return lineno
+
+
+def _write_membership_store(home: Path, space_id: str, member_devices: list[str]) -> None:
+    store = home / "tailnet" / "membership.json"
+    store.parent.mkdir(parents=True, exist_ok=True)
+    members = {
+        dev: {
+            "deviceId": dev,
+            "state": "active",
+            "clientPublicByServer": {"nodekey:srv": f"nodekey:derived-{dev}"},
+        }
+        for dev in member_devices
+    }
+    doc = {
+        "schemaVersion": 1,
+        "tailnets": {
+            space_id: {
+                "tailnetId": space_id,
+                "closed": False,
+                "members": members,
+            }
+        },
+    }
+    store.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def _build_boundary_harness(
+    runner: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    fail_on_method: str,
+    fail_daemon_name: str,
+    fail_path_fn: Any,
+) -> tuple[list[_ProxyV2UnixForwarder], dict[str, Any]]:
+    main_globals = runner["main"].__globals__
+    probes_globals = runner["expose_and_connect_echo"].__globals__
+
+    space_id = "sp-test-e2e034"
+    joined_daemons: set[str] = set()
+    seeded_challenges: dict[str, tuple[str, str, int]] = {}
+    forwarders: list[_ProxyV2UnixForwarder] = []
+    exposed_by_service: dict[str, tuple[int, _ProxyV2UnixForwarder]] = {}
+    last_exposed: list[tuple[int, _ProxyV2UnixForwarder]] = []
+    daemons_by_name: dict[str, Any] = {}
+
+    class _FakeBoundaryDaemon:
+        def __init__(self, executable: Path, root: Path, name: str, **_kw: Any) -> None:
+            self.executable = executable
+            self.root = root
+            self.name = name
+            self.node_id = name
+            self.env: dict[str, str] = {}
+            self.root.mkdir(parents=True, exist_ok=True)
+            daemons_by_name[name] = self
+
+        def start(self) -> None:
+            addr = self.root / "home" / "state" / "tailcat" / "address"
+            addr.parent.mkdir(parents=True, exist_ok=True)
+            addr.write_text(f"tc-addr-{self.name}", encoding="utf-8")
+            (self.root / "state").mkdir(parents=True, exist_ok=True)
+
+        def stop(self) -> None:
+            return None
+
+        def wait_stopped(self) -> None:
+            return None
+
+        def ps(self) -> dict[str, Any]:
+            if self.name not in joined_daemons:
+                return {
+                    "forwarding": {
+                        "readiness": {"sidecar": True, "control": True, "member": False},
+                        "slots": {"poolSize": 32, "free": 32, "assigned": []},
+                        "peers": [],
+                    }
+                }
+            peers = [
+                d.node_id
+                for name, d in daemons_by_name.items()
+                if name in joined_daemons and name != self.name
+            ]
+            return {
+                "forwarding": {
+                    "readiness": {"sidecar": True, "control": True, "member": True},
+                    "slots": {
+                        "poolSize": 32,
+                        "free": max(0, 32 - len(peers)),
+                        "assigned": [{"slot": idx, "peer": peer} for idx, peer in enumerate(peers)],
+                    },
+                    "peers": [{"peer": peer, "dialed": True} for peer in peers],
+                }
+            }
+
+        def command(self, *args: str) -> dict[str, Any]:
+            if args[:2] == ("org", "create"):
+                joined_daemons.add(self.name)
+                _sync_stores()
+                return {"ok": True, "devicePublished": True, "spaceId": space_id}
+            if args[:3] == ("org", "context", "import"):
+                text = Path(args[3]).read_text(encoding="utf-8")
+                pub_match = re.search(r"publisher:\s*(\S+)", text)
+                ver_match = re.search(r"version:\s*(\d+)", text)
+                assert pub_match is not None and ver_match is not None
+                seeded_challenges[self.name] = (self.node_id, pub_match.group(1), int(ver_match.group(1)))
+                return {"ok": True, "adopted": True}
+            raise AssertionError(f"unexpected CLI command: {args}")
+
+    def _sync_stores() -> None:
+        devs = [daemons_by_name[name].node_id for name in sorted(joined_daemons)]
+        for name in joined_daemons:
+            _write_membership_store(daemons_by_name[name].root / "home", space_id, devs)
+
+    login_counter = [0]
+
+    def fake_login(daemon: Any, _profile: Any, _binary: str, account: Any, **_kw: Any) -> Any:
+        login_counter[0] += 1
+        idx = account.index
+        dev_id = f"d.{login_counter[0]:032x}"
+        daemon.node_id = dev_id
+        return _identity(idx, f"owner-{idx}", f"ou_{idx}", dev_id)
+
+    def fake_daemon_request(daemon: Any, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        assert_valid_daemon_request_params(method, params)
+        if method == fail_on_method and daemon.name == fail_daemon_name:
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", str(fail_path_fn(daemon)))
+        if method == "org.list":
+            return {"orgs": [{"name": "org-demo"}] if daemon.name in joined_daemons else []}
+        if method == "org.fetch":
+            if daemon.name not in joined_daemons:
+                return {"receivedCount": 0, "candidates": []}
+            candidates = [
+                {"source": src, "publisher": pub, "version": ver}
+                for name, (src, pub, ver) in seeded_challenges.items()
+                if name in joined_daemons and name != daemon.name
+            ]
+            return {"receivedCount": len(candidates), "candidates": candidates}
+        if method == "org.request_policy.set":
+            return {"ok": True}
+        if method == "org.address":
+            return {"address": "mobe-org:v1:test-addr-01"}
+        if method == "org.request":
+            joined_daemons.add(daemon.name)
+            _sync_stores()
+            return {"ok": True, "spaceId": space_id}
+        if method == "network.expose":
+            target = str(params["target"])
+            assert target.startswith("unix:")
+            fwd = _ProxyV2UnixForwarder(target.removeprefix("unix:"))
+            forwarders.append(fwd)
+            last_exposed.append((int(params["port"]), fwd))
+            return {"exposure": {"port": params["port"]}}
+        if method == "service.grant":
+            remote_port, fwd = last_exposed[-1]
+            exposed_by_service[str(params["name"])] = (remote_port, fwd)
+            return {"ok": True}
+        if method == "service.guide":
+            remote_port, _fwd = exposed_by_service[str(params["name"])]
+            return {"entry": {"remotePort": remote_port}}
+        if method == "service.connect":
+            _remote_port, fwd = exposed_by_service[str(params["name"])]
+            return {"service": {"localPort": fwd.port}}
+        if method == "org.delete":
+            return {"ok": True}
+        raise AssertionError(f"unexpected daemon_request: {method} on {daemon.name}")
+
+    monkeypatch.setitem(main_globals, "IsolatedDaemon", _FakeBoundaryDaemon)
+    monkeypatch.setitem(main_globals, "staging_login_account", fake_login)
+    monkeypatch.setitem(main_globals, "PROBE_WINDOW_SECONDS", 0.05)
+    monkeypatch.setitem(main_globals, "daemon_request", fake_daemon_request)
+    monkeypatch.setitem(probes_globals, "daemon_request", fake_daemon_request)
+    monkeypatch.setitem(probes_globals["TAILCAT"], "_configure_tailcat", lambda *_a, **_kw: None)
+    monkeypatch.setitem(probes_globals["TAILCAT"], "_read_address", lambda d: (d.root / "home" / "state" / "tailcat" / "address").read_text(encoding="utf-8").strip())
+    return forwarders, {"daemons": daemons_by_name}
+
+
+def test_segment_n1b_unexpected_file_not_found_emits_tokens_blocks_n2_and_records_evidence(
+    runner: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    env = _valid_env(tmp_path)
+    _apply_env(monkeypatch, env, tmp_path)
+    config = runner["validate_preconditions"](env)
+    profile = NetworkProfile(org="e2e-034", issuer=STAGING, client_id="mobe")
+    with _socket_safe_root(tmp_path, runner) as root:
+        forwarders, _state = _build_boundary_harness(
+            runner,
+            monkeypatch,
+            tmp_path,
+            fail_on_method="network.expose",
+            fail_daemon_name="shared-a",
+            fail_path_fn=lambda d: d.root / "state" / "daemon.sock",
+        )
+        try:
+            v_n1b, v_n2, ev_n1b, ev_n2 = runner["_run_n1b_and_n2"](
+                root,
+                Path(sys.executable),
+                config,
+                profile,
+                {"host": "127.0.0.1"},
+                runner["ProbeCounter"](),
+                set(),
+            )
+        finally:
+            for fwd in forwarders:
+                fwd.close()
+
+        line_n1b = runner["format_result_line"](v_n1b)
+        line_n2 = runner["format_result_line"](v_n2)
+
+        assert v_n1b.status == "FAIL"
+        assert v_n1b.code == "UNEXPECTED_FileNotFoundError"
+        assert "code=UNEXPECTED_FileNotFoundError" in line_n1b
+        tokens = v_n1b.detail.split(" ")
+        assert len(tokens) == 4
+        assert tokens[0] == "errno=ENOENT"
+        assert tokens[1] == "role=daemon-socket"
+        assert re.fullmatch(
+            r"where=_org_network_membership_probes\.expose_and_connect_echo:[0-9]+", tokens[2]
+        )
+        assert tokens[3].startswith("at=")
+        _assert_token_line_inside_runner_function(
+            tokens[3].removeprefix("at="),
+            "run-org-network-membership._run_n1b_and_n2",
+            "expose_and_connect_echo",
+        )
+        assert v_n1b.detail in line_n1b
+        assert ev_n1b["detail"] == v_n1b.detail
+        assert str(root) not in line_n1b
+        assert str(root) not in json.dumps(ev_n1b)
+
+        assert v_n2.status == "BLOCKED"
+        assert line_n2.startswith("RESULT N2 BLOCKED ") and "prerequisite=N1b" in line_n2
+        assert ev_n2["verdict"] == "BLOCKED"
+
+
+def test_segment_n1a_unexpected_file_not_found_emits_tokens_and_records_evidence(
+    runner: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    env = _valid_env(tmp_path)
+    _apply_env(monkeypatch, env, tmp_path)
+    config = runner["validate_preconditions"](env)
+    profile = NetworkProfile(org="e2e-034", issuer=STAGING, client_id="mobe")
+    root = tmp_path / "n1a-run-root"
+    root.mkdir()
+    forwarders, _state = _build_boundary_harness(
+        runner,
+        monkeypatch,
+        tmp_path,
+        fail_on_method="org.address",
+        fail_daemon_name="n1a-a",
+        fail_path_fn=lambda d: d.root / "home" / "tailnet" / "membership.json",
+    )
+    try:
+        v_n1a, ev_n1a = runner["_run_n1a"](
+            root,
+            Path(sys.executable),
+            config,
+            profile,
+            {"host": "127.0.0.1"},
+            runner["ProbeCounter"](),
+            set(),
+        )
+    finally:
+        for fwd in forwarders:
+            fwd.close()
+
+    line_n1a = runner["format_result_line"](v_n1a)
+    assert v_n1a.status == "FAIL"
+    assert v_n1a.code == "UNEXPECTED_FileNotFoundError"
+    assert "code=UNEXPECTED_FileNotFoundError" in line_n1a
+    tokens = v_n1a.detail.split(" ")
+    assert len(tokens) == 4
+    assert tokens[0] == "errno=ENOENT"
+    assert tokens[1] == "role=membership-store"
+    assert re.fullmatch(
+        r"where=_org_network_membership_probes\.create_accepting_root_org:[0-9]+", tokens[2]
+    )
+    assert tokens[3].startswith("at=")
+    _assert_token_line_inside_runner_function(
+        tokens[3].removeprefix("at="),
+        "run-org-network-membership._run_n1a",
+        "create_accepting_root_org",
+    )
+    assert v_n1a.detail in line_n1a
+    assert ev_n1a["detail"] == v_n1a.detail
+    assert str(root) not in line_n1a
+    assert str(root) not in json.dumps(ev_n1a)
+
+
+def test_segment_n2_unexpected_file_not_found_emits_tokens_and_records_evidence(
+    runner: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    env = _valid_env(tmp_path)
+    _apply_env(monkeypatch, env, tmp_path)
+    config = runner["validate_preconditions"](env)
+    profile = NetworkProfile(org="e2e-034", issuer=STAGING, client_id="mobe")
+    with _socket_safe_root(tmp_path, runner) as root:
+        forwarders, _state = _build_boundary_harness(
+            runner,
+            monkeypatch,
+            tmp_path,
+            fail_on_method="org.leave",
+            fail_daemon_name="shared-c",
+            fail_path_fn=lambda d: d.root / "state" / "daemon.sock",
+        )
+        try:
+            v_n1b, v_n2, ev_n1b, ev_n2 = runner["_run_n1b_and_n2"](
+                root,
+                Path(sys.executable),
+                config,
+                profile,
+                {"host": "127.0.0.1"},
+                runner["ProbeCounter"](),
+                set(),
+            )
+        finally:
+            for fwd in forwarders:
+                fwd.close()
+
+        line_n2 = runner["format_result_line"](v_n2)
+        assert v_n1b.status == "PASS"
+        assert ev_n1b["postJoinTcpBidirectional"] is True
+        assert v_n2.status == "FAIL"
+        assert v_n2.code == "UNEXPECTED_FileNotFoundError"
+        assert "code=UNEXPECTED_FileNotFoundError" in line_n2
+        tokens = v_n2.detail.split(" ")
+        assert len(tokens) == 4
+        assert tokens[0] == "errno=ENOENT"
+        assert tokens[1] == "role=daemon-socket"
+        assert re.fullmatch(
+            r"where=_org_network_membership_probes\.leave_preview_and_confirm:[0-9]+", tokens[2]
+        )
+        assert tokens[3].startswith("at=")
+        _assert_token_line_inside_runner_function(
+            tokens[3].removeprefix("at="),
+            "run-org-network-membership._run_n1b_and_n2",
+            "leave_preview_and_confirm",
+        )
+        assert v_n2.detail in line_n2
+        assert ev_n2["detail"] == v_n2.detail
+        assert str(root) not in line_n2
+        assert str(root) not in json.dumps(ev_n2)
+
+
+def test_main_top_level_unexpected_oserror_emits_public_tokens_only_and_hides_paths_and_secrets(
+    runner: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    env = _valid_env(tmp_path)
+    artifacts = _apply_env(monkeypatch, env, tmp_path)
+    sidecar_path = env["MOBE_TAILCAT_BINARY"]
+
+    def exploding_execute(_config: Any) -> Any:
+        raise FileNotFoundError(
+            errno.ENOENT,
+            f"cannot exec {TEST_ACCOUNTS[0]['email']} {TEST_ACCOUNTS[0]['password']}",
+            sidecar_path,
+        )
+
+    monkeypatch.setitem(runner["main"].__globals__, "_execute_staging", exploding_execute)
+    rc = runner["main"]([])
+    assert rc == 1
+    captured = capsys.readouterr()
+    lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
+    assert len(lines) == 3
+
+    evidence_obj = json.loads(next(artifacts.glob("e2e-034-evidence-*.json")).read_text(encoding="utf-8"))
+    detail = evidence_obj["detail"]
+    tokens = detail.split(" ")
+    assert len(tokens) == 4
+    assert tokens[0] == "errno=ENOENT"
+    assert tokens[1] == "role=sidecar-binary"
+    assert tokens[2].startswith("where=")
+    _assert_token_line_inside_runner_function(
+        tokens[2].removeprefix("where="),
+        "run-org-network-membership.main.<locals>._run_bounded",
+        "_execute_staging",
+    )
+    assert tokens[3].startswith("at=")
+    _assert_token_line_inside_runner_function(
+        tokens[3].removeprefix("at="),
+        "run-org-network-membership.main",
+        "_with_deadline",
+    )
+    for line in lines:
+        assert "code=UNEXPECTED_FileNotFoundError" in line
+        assert line.endswith(detail)
+        for token in line.split(" "):
+            assert PUBLIC_TOKEN_RE.fullmatch(token) is not None, f"non-public token: {token!r}"
+        assert str(tmp_path) not in line
+        assert sidecar_path not in line
+        assert "tester-1" not in line
+        assert "sentinel-pass-zero-999" not in line
+
+    assert str(tmp_path) not in json.dumps(evidence_obj)

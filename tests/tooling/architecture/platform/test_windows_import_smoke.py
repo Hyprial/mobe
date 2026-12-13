@@ -16,11 +16,32 @@ cause must be a ``(path, "W016")`` key in
 ``scripts/ci/windows-portability-baseline.json`` with ``count`` = the number of
 modules it breaks -- a new root cause or a new importer of a broken module is
 red, a fixed one is stale (only-out ratchet, like the AST gate).
+
+Decision (KP-293, t1rd 2026-12-08): the child interpreter runs with ``-I -B``.
+``-I`` keeps the smoke isolated from the user's site and environment
+variables, and for that same reason it makes the interpreter ignore
+``PYTHONDONTWRITEBYTECODE``; importing every module under ``src/mobe`` then
+wrote 1,924 ``.pyc`` files into the source tree even when the outer pytest
+was told not to write any. ``-B`` is the interpreter's own switch and is not
+affected by ``-I``. ``test_the_import_smoke_leaves_no_bytecode_under_src``
+pins it by running one import against a private copy of ``src`` and requiring
+no ``.pyc`` in that copy.
+
+Decision (KP-293 follow-up, 2026-12-09): the bytecode check no longer counts
+``.pyc`` in the shared ``src``. It used to compare the count before and after
+one import run; on CI the outer pytest runs without
+``PYTHONDONTWRITEBYTECODE`` and the other xdist workers' imports write into the
+same tree, so the count moved under the child (dev e690419e91, gate run
+48238762296: ``assert 1855 == 1854``). A copy under ``tmp_path`` is written by
+nothing but the child, and the child is started by the same
+``_import_failures`` command as the real smoke, so dropping ``-B`` still turns
+the check red.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from collections import Counter
@@ -111,14 +132,35 @@ print(json.dumps(failures))
 '''
 
 
-def _import_failures(mode: str) -> dict[str, dict[str, str]]:
+def test_the_import_smoke_leaves_no_bytecode_under_src(tmp_path: Path) -> None:
+    """The smoke imports every module; it must not write ``.pyc`` into the tree.
+
+    ``-I`` makes the interpreter ignore ``PYTHONDONTWRITEBYTECODE``, so one
+    import run of this file filled ``src`` with 1,924 bytecode files even when
+    the outer pytest was told not to write any (KP-293). The run goes against a
+    private copy of ``src`` so that other processes writing bytecode into the
+    shared tree cannot move the result.
+    """
+
+    shutil.copytree(
+        ROOT / "src",
+        tmp_path / "src",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+
+    _import_failures("plain", tmp_path)
+
+    assert sorted((tmp_path / "src").rglob("*.pyc")) == []
+
+
+def _import_failures(mode: str, root: Path = ROOT) -> dict[str, dict[str, str]]:
     completed = subprocess.run(
-        [sys.executable, "-I", "-c", _SMOKE, str(ROOT), mode],
+        [sys.executable, "-I", "-B", "-c", _SMOKE, str(root), mode],
         capture_output=True,
         text=True,
         timeout=600,
         check=False,
-        cwd=ROOT,
+        cwd=root,
     )
     assert completed.returncode == 0, completed.stderr[-4000:]
     return json.loads(completed.stdout.strip().splitlines()[-1])
@@ -165,7 +207,7 @@ def test_the_simulation_does_break_a_module_level_posix_access(tmp_path: Path) -
         "try:\n    import probe\nexcept AttributeError as e:\n    print('blocked', e)\n"
     )
     completed = subprocess.run(
-        [sys.executable, "-I", "-c", script, str(ROOT), "windows", str(tmp_path)],
+        [sys.executable, "-I", "-B", "-c", script, str(ROOT), "windows", str(tmp_path)],
         capture_output=True, text=True, timeout=120, check=False,
     )
     assert "blocked" in completed.stdout, completed.stderr[-2000:]

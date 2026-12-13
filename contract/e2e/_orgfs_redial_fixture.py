@@ -5,22 +5,96 @@ membership store. This is not a Tailcat/DERP/control-protocol implementation.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import math
 import os
 from pathlib import Path
 import selectors
+import shlex
 import socket
+import sys
 import tempfile
 import threading
 import time
+
+FAKE_CODEX = Path(__file__).resolve().parents[2] / "tests/fixtures/harnesses/fake_codex_app_server.py"
+START_CONCURRENCY = 8
 
 
 @contextmanager
 def scenario_root():
     with tempfile.TemporaryDirectory(prefix="hr-", dir="/tmp") as temporary:
         yield Path(temporary)
+
+
+def seed_directory(authority, member, org: str) -> str:
+    """Prepare the two-member fixture before the authority starts. B must still join over Zenoh."""
+    from mobe.core.domain.cells.kinds.org.network.create import write_default_acl_policy
+    from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
+    from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+
+    owner = 'user:' + authority.env['MOBE_OWNER']
+    user = 'user:' + member.env['MOBE_OWNER']
+    runtime = OrgFsRuntime(authority.root / 'state', node_id=authority.node_id, author=owner)
+    try:
+        fs = runtime.facade
+        directory = fs.create_space(org)
+        store = OrgFsDirectoryStore(fs)
+        store.ensure_org_directory_roots(org)
+        acl = fs.create_space(org + '-acl')
+        write_default_acl_policy(fs, acl.space_id)
+        fs.update_space_meta(directory.space_id, {'aclSpaceId': acl.space_id})
+        store.put_org_meta(org, {'state': 'active'})
+        fs.invite(directory.space_id, user, 'rw')
+        fs.invite(acl.space_id, user, 'ro')
+        return directory.space_id
+    finally:
+        runtime.close()
+
+
+def install_member_harness(daemon):
+    """Put a fake ``codex`` on the daemon's PATH that ends turns and touches no flag."""
+
+    binary = daemon.root / "bin"
+    binary.mkdir(mode=0o700)
+    wrapper = binary / "codex"
+    wrapper.write_text(
+        "#!/bin/sh\nexec " + shlex.quote(sys.executable) + " " + shlex.quote(str(FAKE_CODEX)) + ' "$@"\n'
+    )
+    wrapper.chmod(0o700)
+    daemon.env.update(
+        PATH=str(binary) + os.pathsep + daemon.env.get("PATH", ""),
+        CODEX_HOME=str(daemon.root / "codex-home"),
+        FAKE_CODEX_MODE="complete",
+    )
+    personality = daemon.root / "personality"
+    config = personality / "native" / "codex" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text('cli_auth_credentials_store = "ephemeral"\nmodel = "fixture"\n')
+    config.chmod(0o600)
+
+
+def start_members(daemon, root, names):
+    """Create each name and ``agent start`` it as a headless member, eight at a time; return name to URI."""
+
+    def start(name):
+        workspace = root / "workspaces" / name
+        workspace.mkdir(parents=True, mode=0o700)
+        created = daemon.command(
+            "agent", "create", "--name", name, "--config", str(daemon.root / "personality"),
+            "--cwd", str(workspace), "--json",
+        )
+        started = daemon.command(
+            "agent", "start", "codex", "--name", name, "--cwd", str(workspace), "--headless", "--json",
+        )
+        if started.get("ok") is not True or started.get("running") is not True:
+            raise AssertionError(f"member {name} did not start: {started}")
+        return name, created["agent"]["uri"]
+
+    with ThreadPoolExecutor(START_CONCURRENCY) as pool:
+        return dict(pool.map(start, names))
 
 
 def membership_params(command):

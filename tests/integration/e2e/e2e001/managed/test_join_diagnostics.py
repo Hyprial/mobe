@@ -31,8 +31,8 @@ def failure(monkeypatch, payload, *, raw=False, invite=INVITE):
     return str(caught.value)
 
 
-def test_valid_v2_invite_removes_decoded_bearers_and_private_addresses(monkeypatch):
-    from mobe.identity import InviteLink, invite_https_url
+def test_valid_v3_invite_removes_decoded_bearers_and_private_addresses(monkeypatch):
+    from mobe.identity import InviteLink, invite_deep_link
 
     expires = datetime.now(UTC) + timedelta(hours=1)
     workflow = "private workflow"
@@ -46,8 +46,8 @@ def test_valid_v2_invite_removes_decoded_bearers_and_private_addresses(monkeypat
         workflow_sha256=hashlib.sha256(workflow.encode()).hexdigest(),
         expires_at=expires.isoformat().replace("+00:00", "Z"),
         tailnet={
-            "version": 2, "tailnetId": "space", "inviteId": "invite-1",
-            "token": tailnet_token, "owner": "e2e",
+            "version": 3, "tailnetId": "space", "inviteId": "invite-1",
+            "token": tailnet_token,
             "expiresAtMs": int(expires.timestamp() * 1000),
             "authority": {"owner": "e2e", "deviceId": "node-a",
                           "masterPublic": "nodekey:" + "a" * 64,
@@ -55,7 +55,7 @@ def test_valid_v2_invite_removes_decoded_bearers_and_private_addresses(monkeypat
                           "address": address, "controlPort": 7448},
         },
     )
-    invite = invite_https_url(link, "https://join.invalid")
+    invite = invite_deep_link(link)
     message = failure(monkeypatch, {
         "code": "DAEMON_ERROR", "error": f"rejected {org_token} {address} {tailnet_token} PRIVATE_ADDRESS_PSK",
     }, invite=invite)
@@ -80,7 +80,7 @@ def test_failed_join_preserves_bounded_error_and_step_identity(monkeypatch):
 @pytest.mark.parametrize("error", [
     f"invite rejected: {INVITE}; fragment=v1.inviteBLOB token=ephemeral-QUERY",
     'authorization="Bearer PRIVATE_AUTH" credential=PRIVATE_CREDENTIAL secret=PRIVATE_SECRET password=PRIVATE_PASSWORD private_key=PRIVATE_KEY',
-    'other invite https://other.invalid/j/PRIVATE_OTHER#PRIVATE_FRAGMENT v1.PRIVATE_BARE',
+    'other invite https://other.invalid/j/PRIVATE_OTHER#PRIVATE_FRAGMENT v3.PRIVATE_BARE',
 ])
 def test_join_diagnostics_remove_links_fragments_and_sensitive_values(monkeypatch, error):
     message = failure(monkeypatch, {

@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# Decision (2026-12-07, KP-185): DaemonEventBridge requires a keyword-only
+# cell_delivery port. This runner wires a HeadlessCellDelivery that resolves no
+# worker to a cell, so no headless envelope is built and the lifecycle halves
+# exercised here (restore, run-state, display, refresh) are unchanged.
+# It does not compose a cell world; cell admission is covered by its own tests.
+# Decision (2026-12-09, S9 layer B): the contact-gap acknowledgement vectors
+# left with the session actor; the RunLedger refresh vectors remain.
 """Public daemon lifecycle contract independent of harness implementations."""
 
 from __future__ import annotations
@@ -15,6 +22,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from mobe.daemon import DesiredStateStore  # noqa: E402
 from mobe.kernel import create_actor_host  # noqa: E402
 from mobe.core.app.runtime import DaemonEventBridge  # noqa: E402
+from mobe.core.app.composition.cell_delivery import HeadlessCellDelivery  # noqa: E402
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime  # noqa: E402
 from mobe.core.app.application.messaging.status.refresh import (  # noqa: E402
     CoalescedRefreshAuthority,
@@ -104,6 +112,7 @@ def exercise(root: Path, *, crash_marker: bool) -> None:
         inbox=Inbox(),
         harnesses=ManagedHarnessRuntime(launcher, actor_host=actor_host),
         actor_host=actor_host,
+        cell_delivery=HeadlessCellDelivery(lambda _worker: None, lambda _cell: None),
     )
     result = runtime.start()
 
@@ -207,15 +216,11 @@ def main() -> int:
         exercise(root / "crash", crash_marker=True)
     exercise_status_projection()
     from run_state import exercise_run_state, exercise_run_state_display
-    from turn_refresh import (
-        exercise_contact_gap_acknowledgement,
-        exercise_turn_refresh,
-    )
+    from turn_refresh import exercise_turn_refresh
     count = exercise_run_state()
     display_count = exercise_run_state_display()
     refresh_count = exercise_turn_refresh()
-    gap_count = exercise_contact_gap_acknowledgement()
-    print(f"RESULT PASS daemon lifecycle: restore 2/2; status freshness/settlement; run-state {count}/{count}; display {display_count}/{display_count}; turn-refresh {refresh_count}/{refresh_count}; gap-ack {gap_count}/{gap_count}")
+    print(f"RESULT PASS daemon lifecycle: restore 2/2; status freshness/settlement; run-state {count}/{count}; display {display_count}/{display_count}; turn-refresh {refresh_count}/{refresh_count}")
     return 0
 
 

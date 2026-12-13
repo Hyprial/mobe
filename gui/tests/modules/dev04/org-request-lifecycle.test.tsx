@@ -1,14 +1,16 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+/*
+ * Decision record (GUI rework P3, 2026-12-09; P3-plan §6.3): the page wiring
+ * cases drove the old workspace forms. Create and join from the new dialog are
+ * covered in tests/features/org/org-dialog.test.tsx, invite in
+ * org-overview.test.tsx; the adapter and live-source cases stay here.
+ */
 import {
   DomainError,
   TransportError,
   type DispatchState,
   type RequestDiagnostics,
 } from '../../../src/client';
-import { FixtureApp } from '../../../src/dev/FixtureApp';
 import { ORG_COPY } from '../../../src/features/org/impl/domain/copy';
-import { OrgDomainProvider } from '../../../src/features/org/impl/domain/context';
 import type {
   InviteResult,
   OrgDomainSnapshot,
@@ -87,7 +89,6 @@ const CREATE_RESULT = {
   },
   existed: false,
   aclExisted: false,
-  casdoorGroup: 'not-configured',
   tailnetInitialized: true,
   published: true,
   devicePublished: true,
@@ -110,14 +111,11 @@ const INVITE_RESULT = {
   org: 'group-mobe-dev',
   spaceId: 'space-team',
   aclSpaceId: 'space-team-acl',
-  user: 'user:bob@example',
-  link: 'https://hyprial.ai/join#v2.example-only',
+  link: 'mobe://join#v2.example-only',
   deepLink: 'mobe://join#v2.example-only',
-  command: "mobe org join 'https://hyprial.ai/join#v2.example-only'",
+  command: "mobe org join 'mobe://join#v2.example-only'",
   invite: 'mobe-invite:v2:example-only',
   expiresAt: '2026-11-02T09:30:00Z',
-  member: { spaceId: 'space-team', user: 'user:bob@example', mode: 'rw' },
-  aclMember: { spaceId: 'space-team-acl', user: 'user:bob@example', mode: 'ro' },
 };
 
 const JOIN_RESULT = {
@@ -144,21 +142,6 @@ const LIST_JOINED = {
   leftOrgs: [],
 };
 
-const LIST_OWNER = {
-  orgs: [
-    {
-      org: 'group-mobe-dev',
-      spaceId: 'space-team',
-      role: 'owner',
-      devices: 3,
-      state: 'active',
-    },
-  ],
-  leftOrgs: [],
-};
-
-const LIST_EMPTY = { orgs: [], leftOrgs: [] };
-
 const DETAIL_METHODS = [
   'targets',
   'org.network',
@@ -167,27 +150,11 @@ const DETAIL_METHODS = [
   'orgfs.members',
   'orgfs.status',
   'orgfs.ls',
-  'orgfs.trash',
 ];
 
 function localClock(iso: string): string {
   const when = new Date(iso);
   return `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
-}
-
-function renderLive(port: ReturnType<typeof fakePort>) {
-  const source = createOrgLiveSourceForPort(port);
-  const user = userEvent.setup();
-  render(
-    <OrgDomainProvider source={source}>
-      <FixtureApp dataMode="fixture" firstRunMode="complete" />
-    </OrgDomainProvider>,
-  );
-  return { user, source };
-}
-
-function callsFor(port: ReturnType<typeof fakePort>, method: string) {
-  return port.calls.filter((call) => call.method === method);
 }
 
 describe('org lifecycle request adapter', () => {
@@ -197,7 +164,7 @@ describe('org lifecycle request adapter', () => {
     expect(orgIdFromName('group-group-x')).toBe('group-group-x');
   });
 
-  it('create maps both spaces and the publish flags; role and lifecycle stay unconfirmed', async () => {
+  it('accepts the create response without a group status and preserves the publish flags', async () => {
     const port = fakePort(() => CREATE_RESULT);
     const outcome = await createOrgRequestApiForPort(port).createOrg('group-design');
     expect(port.calls).toEqual([
@@ -213,6 +180,8 @@ describe('org lifecycle request adapter', () => {
         ownerLabel: null,
         authorityDevice: null,
         deviceCount: null,
+        parentId: null,
+        tailnetId: null,
       },
       published: true,
       devicePublished: true,
@@ -252,45 +221,41 @@ describe('org lifecycle request adapter', () => {
 
   it('invite maps the link, command and local expiry with no invented short link', async () => {
     const port = fakePort(() => INVITE_RESULT);
-    const result = await createOrgRequestApiForPort(port).invite(
-      'group-mobe-dev',
-      'user:bob@example',
-    );
+    const result = await createOrgRequestApiForPort(port).invite('group-mobe-dev');
     expect(port.calls).toEqual([
       {
         method: 'org.invite',
-        params: { org: 'group-mobe-dev', user: 'user:bob@example' },
+        params: { org: 'group-mobe-dev' },
       },
     ]);
     expect(result).toEqual({
       link: INVITE_RESULT.link,
       joinCommand: INVITE_RESULT.command,
       expiresAt: localClock(INVITE_RESULT.expiresAt),
-      shortLink: null,
     });
   });
 
-  it('invite rejects a result with an invalid member mode or expiry', async () => {
+  it('invite rejects a result with an empty link or expiry', async () => {
     await expect(
       createOrgRequestApiForPort(
         fakePort(() => ({
           ...INVITE_RESULT,
-          member: { ...INVITE_RESULT.member, mode: 'admin' },
+          link: '',
         })),
-      ).invite('group-mobe-dev', 'user:bob@example'),
+      ).invite('group-mobe-dev'),
     ).rejects.toThrow(/格式不正确/);
     await expect(
       createOrgRequestApiForPort(
         fakePort(() => ({ ...INVITE_RESULT, expiresAt: 'not-a-time' })),
-      ).invite('group-mobe-dev', 'user:bob@example'),
+      ).invite('group-mobe-dev'),
     ).rejects.toThrow(/格式不正确/);
   });
 
   it('join maps the four declared steps in execution order', async () => {
     const port = fakePort(() => JOIN_RESULT);
-    const outcome = await createOrgRequestApiForPort(port).join('https://hyprial.ai/join#v2.example');
+    const outcome = await createOrgRequestApiForPort(port).join('mobe://join#v2.example');
     expect(port.calls).toEqual([
-      { method: 'org.join', params: { link: 'https://hyprial.ai/join#v2.example' } },
+      { method: 'org.join', params: { link: 'mobe://join#v2.example' } },
     ]);
     expect(outcome.steps).toEqual(['connect', 'join', 'register', 'peers']);
     expect(outcome.org).toMatchObject({
@@ -300,6 +265,8 @@ describe('org lifecycle request adapter', () => {
       role: null,
       lifecycle: 'unknown',
       deviceCount: null,
+      parentId: null,
+      tailnetId: null,
     });
   });
 
@@ -310,7 +277,7 @@ describe('org lifecycle request adapter', () => {
           ...JOIN_RESULT,
           steps: [{ kind: 'delete-org', ok: true, detail: 'x' }],
         })),
-      ).join('https://hyprial.ai/join#v2.example'),
+      ).join('mobe://join#v2.example'),
     ).rejects.toThrow(/格式不正确/);
     await expect(
       createOrgRequestApiForPort(
@@ -318,7 +285,7 @@ describe('org lifecycle request adapter', () => {
           ...JOIN_RESULT,
           steps: [{ kind: 'join-org', ok: false, detail: 'x' }],
         })),
-      ).join('https://hyprial.ai/join#v2.example'),
+      ).join('mobe://join#v2.example'),
     ).rejects.toThrow(/格式不正确/);
   });
 
@@ -329,15 +296,15 @@ describe('org lifecycle request adapter', () => {
       createOrgRequestApiForPort(
         fakePort(() => ({
           ...INVITE_RESULT,
-          member: { ...INVITE_RESULT.member, mode: 'admin' },
+          link: '',
         })),
-      ).invite('group-mobe-dev', 'user:bob@example'),
+      ).invite('group-mobe-dev'),
       createOrgRequestApiForPort(
         fakePort(() => ({
           ...JOIN_RESULT,
           steps: [{ kind: 'not-a-step', ok: true, detail: 'x' }],
         })),
-      ).join('https://hyprial.ai/join#v2.example'),
+      ).join('mobe://join#v2.example'),
     ];
     for (const promise of cases) {
       const error = await caught(promise);
@@ -375,6 +342,8 @@ describe('org lifecycle live source', () => {
         role: 'owner',
         lifecycle: 'active',
         deviceCount: 1,
+        parentId: null,
+        tailnetId: null,
       },
     });
     expect(store.get().orgs?.[0].id).toBe('group-design');
@@ -463,17 +432,17 @@ describe('org lifecycle live source', () => {
     expect(port.calls).toHaveLength(1);
   });
 
-  it('invites once and keeps the link out of storage and the URL', async () => {
+  it('adapts the unbound invite contract once and keeps the link out of storage and the URL', async () => {
     const port = fakePort(() => INVITE_RESULT);
     const source = createOrgLiveSourceForPort(port);
     const href = window.location.href;
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .createInvite('group-mobe-dev', 'user:bob@example');
+      .createInvite('group-mobe-dev');
     expect(port.calls).toEqual([
       {
         method: 'org.invite',
-        params: { org: 'group-mobe-dev', user: 'user:bob@example' },
+        params: { org: 'group-mobe-dev' },
       },
     ]);
     expect(result.kind).toBe('ok');
@@ -481,7 +450,6 @@ describe('org lifecycle live source', () => {
       link: INVITE_RESULT.link,
       joinCommand: INVITE_RESULT.command,
       expiresAt: localClock(INVITE_RESULT.expiresAt),
-      shortLink: null,
     });
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
@@ -491,8 +459,8 @@ describe('org lifecycle live source', () => {
   it('maps a refused invite to its code and reason', async () => {
     const port = fakePort(() => {
       throw new DomainError(
-        'CASDOOR_USER_NOT_FOUND',
-        'no such user',
+        'AUTHORITY_REQUIRED',
+        'only the tailnet authority may mint an invite',
         null,
         diagnostics('dispatched', 'org.invite'),
       );
@@ -500,11 +468,11 @@ describe('org lifecycle live source', () => {
     const source = createOrgLiveSourceForPort(port);
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .createInvite('group-mobe-dev', 'user:nobody');
+      .createInvite('group-mobe-dev');
     expect(result).toEqual({
       kind: 'failed',
-      code: 'CASDOOR_USER_NOT_FOUND',
-      message: '身份服务里没有这个账号。',
+      code: 'AUTHORITY_REQUIRED',
+      message: '只有组织的管理设备能生成邀请。',
     });
   });
 
@@ -515,7 +483,7 @@ describe('org lifecycle live source', () => {
     const store = memoryStore(source.initial);
     const result = await source
       .createGateway(store)
-      .joinByLink('https://hyprial.ai/join#v2.example', (step) => steps.push(step));
+      .joinByLink('mobe://join#v2.example', (step) => steps.push(step));
     expect(port.calls.map((call) => call.method)).toEqual([
       'org.join',
       'org.list',
@@ -541,7 +509,7 @@ describe('org lifecycle live source', () => {
     const steps: string[] = [];
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .joinByLink('https://hyprial.ai/join#v2.example', (step) => steps.push(step));
+      .joinByLink('mobe://join#v2.example', (step) => steps.push(step));
     expect(steps).toEqual([]);
     expect(result).toMatchObject({ kind: 'failed', code: 'INVITE_EXPIRED' });
     expect(port.calls).toHaveLength(1);
@@ -555,7 +523,7 @@ describe('org lifecycle live source', () => {
     const steps: string[] = [];
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .joinByLink('https://hyprial.ai/join#v2.example', (step) => steps.push(step));
+      .joinByLink('mobe://join#v2.example', (step) => steps.push(step));
     expect(result).toEqual({
       kind: 'failed',
       code: 'REQUEST_TIMEOUT',
@@ -586,12 +554,12 @@ describe('org lifecycle live source', () => {
   it('keeps a malformed invite result unknown and never invents a link', async () => {
     const port = fakePort(() => ({
       ...INVITE_RESULT,
-      member: { ...INVITE_RESULT.member, mode: 'admin' },
+      expiresAt: 'invalid',
     }));
     const source = createOrgLiveSourceForPort(port);
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .createInvite('group-mobe-dev', 'user:bob@example');
+      .createInvite('group-mobe-dev');
 
     expect(result).toEqual({
       kind: 'failed',
@@ -612,7 +580,7 @@ describe('org lifecycle live source', () => {
     const steps: string[] = [];
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .joinByLink('https://hyprial.ai/join#v2.example', (step) => steps.push(step));
+      .joinByLink('mobe://join#v2.example', (step) => steps.push(step));
 
     expect(result).toEqual({
       kind: 'failed',
@@ -634,282 +602,13 @@ describe('org lifecycle live source', () => {
     expect(port.calls).toEqual([]);
   });
 
-  it('changes the current organization locally without a backend write', async () => {
+  it('carries none of the 18 actions retired with the old workspace', () => {
     const port = fakePort(() => ({}));
     const source = createOrgLiveSourceForPort(port);
-    const store = memoryStore({
-      ...source.initial,
-      status: 'ready',
-      currentOrgId: 'org-one',
-      orgs: [
-        { id: 'org-one', name: 'one', kind: 'work', role: 'owner', lifecycle: 'active', ownerLabel: null, authorityDevice: false, deviceCount: 1 },
-        { id: 'org-two', name: 'two', kind: 'work', role: 'member', lifecycle: 'active', ownerLabel: null, authorityDevice: false, deviceCount: 1 },
-      ],
-    });
-    const gateway = source.createGateway(store);
-    await expect(gateway.setCurrentOrg?.('org-two')).resolves.toMatchObject({ kind: 'ok' });
-    expect(store.get().currentOrgId).toBe('org-two');
-    await expect(gateway.setCurrentOrg?.('missing')).resolves.toMatchObject({ kind: 'failed' });
-    expect(store.get().currentOrgId).toBe('org-two');
+    const gateway = source.createGateway(memoryStore(source.initial)) as unknown as Record<string, unknown>;
+    for (const name of ["setCurrentOrg","syncContext","previewRepair","repairOrg","claimInvite","renameOrg","listTemplates","previewImport","validateConfig","publishCandidate","adoptCandidate","retryMachine","saveFile","createEntry","moveEntry","deleteEntry","restoreEntry","decideMigration"]) {
+      expect(gateway[name], name).toBeUndefined();
+    }
     expect(port.calls).toEqual([]);
-  });
-});
-
-describe('org lifecycle page wiring', () => {
-  it('creates from the shared dialog and shows the refreshed owner row', async () => {
-    let listCalls = 0;
-    const port = fakePort((method) => {
-      if (method === 'org.create') return CREATE_RESULT;
-      listCalls += 1;
-      return listCalls === 1 ? LIST_EMPTY : LIST_AFTER_CREATE;
-    });
-    const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
-    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.createOrg }));
-    const dialog = screen.getByRole('dialog', { name: ORG_COPY.createOrg });
-    await user.type(within(dialog).getByLabelText(/组织名称/), 'design');
-    await user.click(within(dialog).getByRole('button', { name: '创建' }));
-
-    expect(await screen.findByRole('dialog', { name: '组织已创建' })).toBeTruthy();
-    expect(callsFor(port, 'org.create')).toEqual([
-      { method: 'org.create', params: { org: 'group-design' } },
-    ]);
-    expect(callsFor(port, 'org.list')).toHaveLength(2);
-    expect(window.localStorage.length).toBe(0);
-  });
-
-  it('keeps the dialog and shows the refusal without a success state', async () => {
-    const port = fakePort((method) => {
-      if (method === 'org.create') {
-        throw new DomainError(
-          'ORG_ACTION_NOT_AUTHORIZED',
-          'not allowed',
-          null,
-          diagnostics('dispatched', 'org.create'),
-        );
-      }
-      return LIST_EMPTY;
-    });
-    const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
-    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.createOrg }));
-    const dialog = screen.getByRole('dialog', { name: ORG_COPY.createOrg });
-    const name = within(dialog).getByLabelText(/组织名称/);
-    await user.type(name, 'design');
-    await user.click(within(dialog).getByRole('button', { name: '创建' }));
-
-    expect(
-      await within(dialog).findByText(/组织创建未完成：当前身份没有该组织的操作权限。/),
-    ).toBeTruthy();
-    expect(name).toHaveValue('design');
-    expect(screen.queryByRole('dialog', { name: '组织已创建' })).toBeNull();
-    expect(callsFor(port, 'org.create')).toHaveLength(1);
-    expect(callsFor(port, 'org.list')).toHaveLength(1);
-  });
-
-  it('sends an invite from the shared section and shows the link only in the dialog', async () => {
-    const port = fakePort((method) => {
-      if (method === 'org.invite') return INVITE_RESULT;
-      return LIST_OWNER;
-    });
-    const href = window.location.href;
-    const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
-    expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.inviteMember }));
-    await user.type(screen.getByLabelText(/成员账号/), 'user:bob@example');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.generateInvite }));
-
-    const result = await screen.findByRole('dialog', { name: '邀请链接已生成' });
-    expect(within(result).getByText(INVITE_RESULT.link)).toBeTruthy();
-    expect(within(result).getByText(INVITE_RESULT.command)).toBeTruthy();
-    expect(within(result).queryByText('短链接')).toBeNull();
-    expect(callsFor(port, 'org.invite')).toEqual([
-      {
-        method: 'org.invite',
-        params: { org: 'group-mobe-dev', user: 'user:bob@example' },
-      },
-    ]);
-    expect(window.localStorage.length).toBe(0);
-    expect(window.sessionStorage.length).toBe(0);
-    expect(window.location.href).toBe(href);
-  });
-
-  it('shows an invite refusal without opening a result dialog', async () => {
-    const port = fakePort((method) => {
-      if (method === 'org.invite') {
-        throw new DomainError(
-          'CASDOOR_USER_NOT_FOUND',
-          'no such user',
-          null,
-          diagnostics('dispatched', 'org.invite'),
-        );
-      }
-      return LIST_OWNER;
-    });
-    const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
-    expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.inviteMember }));
-    await user.type(screen.getByLabelText(/成员账号/), 'user:nobody');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.generateInvite }));
-
-    expect(
-      await screen.findByText('邀请链接未生成：身份服务里没有这个账号。'),
-    ).toBeTruthy();
-    expect(screen.queryByRole('dialog', { name: '邀请链接已生成' })).toBeNull();
-    expect(callsFor(port, 'org.invite')).toHaveLength(1);
-  });
-
-  it('joins from the shared form with the real steps and refreshed member row', async () => {
-    let listCalls = 0;
-    const port = fakePort((method) => {
-      if (method === 'org.join') return JOIN_RESULT;
-      listCalls += 1;
-      return listCalls === 1
-        ? LIST_OWNER
-        : { orgs: [...LIST_OWNER.orgs, ...LIST_JOINED.orgs], leftOrgs: [] };
-    });
-    const href = window.location.href;
-    const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
-    expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.inviteMember }));
-    await user.click(screen.getByRole('tab', { name: ORG_COPY.joinByLink }));
-    const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'https://hyprial.ai/join#v2.example-only');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
-
-    expect(await screen.findByText(ORG_COPY.joined('partner-net'))).toBeTruthy();
-    for (const label of ORG_COPY.joinSteps) {
-      expect(screen.getByText(label)).toBeTruthy();
-    }
-    expect(screen.getByText(ORG_COPY.askSetCurrent('partner-net'))).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: ORG_COPY.setCurrent })).toBeEnabled();
-    expect(callsFor(port, 'org.join')).toEqual([
-      {
-        method: 'org.join',
-        params: { link: 'https://hyprial.ai/join#v2.example-only' },
-      },
-    ]);
-    expect(callsFor(port, 'org.list')).toHaveLength(2);
-    expect(window.localStorage.length).toBe(0);
-    expect(window.location.href).toBe(href);
-  });
-
-  it('keeps the first join result and steps after the empty list becomes an org', async () => {
-    let listCalls = 0;
-    const port = fakePort((method) => {
-      if (method === 'org.join') return JOIN_RESULT;
-      listCalls += 1;
-      return listCalls === 1 ? LIST_EMPTY : LIST_JOINED;
-    });
-    const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
-    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
-    const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'https://hyprial.ai/join#v2.first-join');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
-
-    expect(await screen.findByText(ORG_COPY.joined('partner-net'))).toBeTruthy();
-    expect(screen.getByLabelText('加入进度')).toBeTruthy();
-    for (const label of ORG_COPY.joinSteps) {
-      expect(screen.getByText(label)).toBeTruthy();
-    }
-    expect(callsFor(port, 'org.join')).toHaveLength(1);
-    expect(callsFor(port, 'org.list')).toHaveLength(2);
-  });
-
-  it('disables the join form and sends one request while the response is pending', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let listCalls = 0;
-    const port = fakePort((method) => {
-      if (method === 'org.join') return gate.then(() => JOIN_RESULT);
-      listCalls += 1;
-      return listCalls === 1 ? LIST_EMPTY : LIST_JOINED;
-    });
-    const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
-    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
-    const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'https://hyprial.ai/join#v2.pending');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
-
-    const pending = await screen.findByRole('button', { name: ORG_COPY.processing });
-    expect(pending).toBeDisabled();
-    expect(link).toBeDisabled();
-    const form = link.closest('form');
-    expect(form).not.toBeNull();
-    if (form) {
-      fireEvent.submit(form);
-      fireEvent.submit(form);
-    }
-    expect(callsFor(port, 'org.join')).toHaveLength(1);
-
-    release();
-    expect(await screen.findByText(ORG_COPY.joined('partner-net'))).toBeTruthy();
-    expect(callsFor(port, 'org.join')).toHaveLength(1);
-  });
-
-  it('shows a malformed join result as unknown without a failed step or retry', async () => {
-    const port = fakePort((method) => {
-      if (method === 'org.join') {
-        return {
-          ...JOIN_RESULT,
-          steps: [{ kind: 'not-a-step', ok: true, detail: 'x' }],
-        };
-      }
-      return LIST_EMPTY;
-    });
-    const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
-    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
-    const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'https://hyprial.ai/join#v2.malformed');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
-
-    expect(await screen.findByText(ORG_COPY.joinUnknown)).toBeTruthy();
-    expect(screen.queryByLabelText('加入进度')).toBeNull();
-    expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
-    expect(screen.queryByText(/^已加入/)).toBeNull();
-    expect(callsFor(port, 'org.join')).toHaveLength(1);
-    expect(callsFor(port, 'org.list')).toHaveLength(1);
-  });
-
-  it('shows the join refusal and next step without a joined state', async () => {
-    const port = fakePort((method) => {
-      if (method === 'org.join') {
-        throw new DomainError(
-          'INVITE_EXPIRED',
-          'expired',
-          null,
-          diagnostics('dispatched', 'org.join'),
-        );
-      }
-      return LIST_EMPTY;
-    });
-    const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
-    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
-    const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'https://hyprial.ai/join#v2.expired');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
-
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('加入未完成：邀请已过期（1 小时）');
-    expect(alert).toHaveTextContent('请邀请人重新生成邀请链接');
-    expect(link).toHaveValue('');
-    expect(screen.queryByText(/^已加入/)).toBeNull();
-    expect(callsFor(port, 'org.join')).toHaveLength(1);
-    expect(callsFor(port, 'org.list')).toHaveLength(1);
   });
 });

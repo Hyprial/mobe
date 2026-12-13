@@ -54,7 +54,7 @@ while True:
 """
 
 
-def _application(tmp_path: Path, *configured: str) -> DaemonApplication:
+def _application(tmp_path: Path, *configured: str, actor_host) -> DaemonApplication:
     home = tmp_path / "home"
     state = tmp_path / "state"
     state.mkdir(parents=True)
@@ -64,6 +64,11 @@ def _application(tmp_path: Path, *configured: str) -> DaemonApplication:
             home / "secrets" / f"{name}.json",
             {"appSecret": f"secret-{name}"},
         )
+    return open_adapter_application(tmp_path, home, state, actor_host=actor_host)
+
+
+def open_adapter_application(tmp_path: Path, home: Path, state: Path, actor_host) -> DaemonApplication:
+    """Open existing configuration with an isolated platform worker."""
     script = tmp_path / "fake_worker.py"
     script.write_text(textwrap.dedent(_FAKE_WORKER), encoding="utf-8")
     app = DaemonApplication(
@@ -81,7 +86,7 @@ def _application(tmp_path: Path, *configured: str) -> DaemonApplication:
         config_store=PersistentConfigStore(home, state),
         command=[sys.executable, str(script)],
         startup_timeout=5.0,
-    )
+    actor_host=actor_host)
     channels = app.load_persistent_configuration().channels
     events = CorrelatedDomainEvents()
     app._adapters = AdapterRuntime(
@@ -90,7 +95,7 @@ def _application(tmp_path: Path, *configured: str) -> DaemonApplication:
         restore_confirm_timeout=1.0,
         event_sink=events,
         configuration_source=lambda: app.load_persistent_configuration().channels,
-    )
+    actor_host=actor_host)
     app._lark_events = events
     app._lark_client = LarkPortClient(app._adapters, events)
     app._inbox = object()  # type: ignore[assignment]
@@ -107,8 +112,8 @@ def _close_application(app: DaemonApplication) -> None:
         app._close_home_lease()
 
 
-def test_start_after_add_requires_no_daemon_restart(tmp_path: Path) -> None:
-    app = _application(tmp_path, "lark-a")
+def test_start_after_add_requires_no_daemon_restart(tmp_path: Path, actor_host) -> None:
+    app = _application(tmp_path, "lark-a", actor_host=actor_host)
     try:
         # Before the reload the startup snapshot does not know lark-b.
         with pytest.raises(DaemonRequestError) as failure:
@@ -132,8 +137,8 @@ def test_start_after_add_requires_no_daemon_restart(tmp_path: Path) -> None:
         _close_application(app)
 
 
-def test_reload_never_restarts_a_running_adapter(tmp_path: Path) -> None:
-    app = _application(tmp_path, "lark-a")
+def test_reload_never_restarts_a_running_adapter(tmp_path: Path, actor_host) -> None:
+    app = _application(tmp_path, "lark-a", actor_host=actor_host)
     try:
         assert app.handle("adapter.start", {"name": "lark-a"})["ok"] is True
         assert app._adapters is not None
@@ -148,8 +153,8 @@ def test_reload_never_restarts_a_running_adapter(tmp_path: Path) -> None:
         _close_application(app)
 
 
-def test_reload_reports_a_corrupted_config_as_fact(tmp_path: Path) -> None:
-    app = _application(tmp_path, "lark-a")
+def test_reload_reports_a_corrupted_config_as_fact(tmp_path: Path, actor_host) -> None:
+    app = _application(tmp_path, "lark-a", actor_host=actor_host)
     try:
         (app.mobe_home / "channels.json").write_text("{ not json", encoding="utf-8")
 
@@ -162,9 +167,9 @@ def test_reload_reports_a_corrupted_config_as_fact(tmp_path: Path) -> None:
 
 
 def test_detached_worker_stays_visible_and_stoppable_over_ipc(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
-    app = _application(tmp_path, "lark-a")
+    app = _application(tmp_path, "lark-a", actor_host=actor_host)
     try:
         assert app.handle("adapter.start", {"name": "lark-a"})["ok"] is True
 

@@ -1,7 +1,7 @@
 """Policy of the package script: Python pin, signing variables, exit codes, independent smokes, temp parents.
 
 Mac verification 2026-11-18 found a uv whose default interpreter is a
-free-threaded 3.14 failing the wheel stage (the job environment of the old
+free-threaded 3.14 failing the packaging tools (the job environment of the old
 workflow carried ``UV_PYTHON`` and the script did not), plus small defects:
 temp parents left behind by a failed verify or smoke stage, "skipped" worded
 like ``--skip-smoke``'s SKIPPED, a wrong cookie file name in the app-data list,
@@ -35,8 +35,8 @@ def test_the_python_pin_is_exported_before_every_uv_call(tmp_path: Path, caller:
     repo, _, path = _setup(tmp_path)
     result = run_script(repo, [], path, {} if caller is None else {"UV_PYTHON": caller})
     assert result.returncode == 0, result.stdout + result.stderr
-    seen = [line for line in _env_log(repo) if line.startswith(("uv ", "build-wheel.sh "))]
-    assert len(seen) >= 6 and {line.split()[1] for line in seen} == {"UV_PYTHON=3.12"}, seen
+    seen = [line for line in _env_log(repo) if line.startswith("uv ")]
+    assert len(seen) >= 4 and {line.split()[1] for line in seen} == {"UV_PYTHON=3.12"}, seen
     assert "python (UV_PYTHON=3.12) /fake/uv/python3.12 3.12.9 gil-disabled=0" in result.stdout
     info = (repo / "dist" / "shell-macos" / "BUILD-INFO.txt").read_text(encoding="utf-8")
     assert "python=/fake/uv/python3.12 3.12.9 gil-disabled=0" in info
@@ -48,7 +48,7 @@ def test_an_interpreter_that_is_not_a_gil_python_3_12_fails_the_toolchain_stage(
     result = run_script(repo, [], path, {"FAKE_PYTHON": interpreter})
     assert result.returncode == 1, result.stdout
     assert "uv selects an unsupported interpreter" in result.stdout
-    assert _summary(result.stdout)["toolchain"] == "FAILED" and _summary(result.stdout)["wheel"] == "NOT RUN"
+    assert _summary(result.stdout)["toolchain"] == "FAILED" and _summary(result.stdout)["stage"] == "NOT RUN"
 
 
 def test_signing_variables_are_not_visible_to_cargo_or_any_other_tool(tmp_path: Path) -> None:
@@ -99,7 +99,7 @@ def test_exit_status_is_0_for_success_1_for_a_failed_stage_and_2_for_usage_or_re
     assert run_script(repo, ["--source-sha", head], path).returncode == 2
     (repo / "stray.txt").unlink()
 
-    for key in ("wheel", "smoke_kill9", "verify_staged"):
+    for key in ("stage", "smoke_kill9", "verify_staged"):
         assert run_script(repo, [], path, {"FAKE_FAIL": key}).returncode == 1, key
     assert run_script(repo, [], path).returncode == 0
 
@@ -154,8 +154,12 @@ def test_the_temp_parents_of_the_verify_and_smoke_stages_are_removed_on_every_pa
         env["FAKE_FAIL"] = failing
     result = run_script(repo, [], path, env)
     assert result.returncode == (1 if failing else 0), result.stdout + result.stderr
-    parents = (repo.parent / "fake.log.parents").read_text(encoding="utf-8").split()
-    assert parents and all(Path(item).parent == short for item in parents) and {Path(item).name[:3] for item in parents} <= {"hsv", "hsm"}
+    parents_file = repo.parent / "fake.log.parents"
+    if failing in {"verify_staged", "verify_bundle"}:
+        assert not parents_file.exists()
+    else:
+        parents = parents_file.read_text(encoding="utf-8").split()
+        assert parents and all(Path(item).parent == short for item in parents) and {Path(item).name[:3] for item in parents} == {"hsm"}
     assert list(short.iterdir()) == []
 
 

@@ -258,10 +258,12 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 	e.membership = member
 	e.controlPairs = map[net.Conn]struct{}{}
 	e.mu.Unlock()
+	member.SetAdmissionDescriptionProvider(e.AdmissionDescription)
+	member.SetMemberAdmitProvider(e.MemberAdmit)
 	member.SetHooks(func(id string, rev uint64, code string) { e.membershipChanged(id, rev, code) }, func() bool {
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		return len(e.mapped) == 0 && len(e.services) == 0 && len(e.inboundPairs) == 0 && len(e.exposed) == 0
+		return len(e.mapped) == 0 && len(e.services) == 0 && len(e.inboundPairs) == 0 && len(e.exposed) == 0 && len(e.mobileExposed) == 0
 	})
 	port := cfg.ControlPort
 	if port == 0 {
@@ -275,6 +277,7 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 	}
 	e.mu.Lock()
 	e.control = listener
+	e.controlPort = port
 	e.wg.Add(2)
 	e.mu.Unlock()
 	go func() { defer e.wg.Done(); member.Run(e.ctx) }()

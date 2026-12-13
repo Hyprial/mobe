@@ -54,7 +54,7 @@ def test_an_authenticated_bootstrap_logs_out_without_initializing(open_wire, own
 
     assert receipt["state"] == "completed"
     assert receipt["loggedOut"] is True
-    assert receipt["issuerRevocation"] == "not-attempted"
+    assert receipt["issuerRevocation"] == "skipped"
     assert running.wait() == wire_module.REOPEN
     dispatcher = running.host.dispatcher
     assert dispatcher.runtime.reopen_required is True

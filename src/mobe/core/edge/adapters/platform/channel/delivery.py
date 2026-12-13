@@ -11,7 +11,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Protocol
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports import (
     ChatAuthorizationResourceV1,
     InstanceAuthorizationResourceV1,
     PartSubmission,

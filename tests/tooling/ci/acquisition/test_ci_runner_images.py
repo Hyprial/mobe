@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from tests.support.ci import _ci_download_scanner as scanner
+from tests.support.ci_download import github_gate_policy as policy
 from tests.support.ci_download import runners
 
 WF = ".github/workflows/fixture.yml"
@@ -96,11 +97,60 @@ def _unregistered_runs_on(workflow_dir: Path) -> list[tuple[str, str, str]]:
     return unregistered
 
 
+def test_macos_e2e_is_a_registered_unhosted_runner_rejected_on_pull_requests():
+    """The isolated-E2E host label cannot be reached by pull-request code."""
+    assert "macos-e2e" in runners.HOST_RUNNER_LABELS
+    assert "macos-e2e" not in runners.GITHUB_HOSTED_VM_LABELS
+    workflow = {
+        "on": {"pull_request": {}},
+        "jobs": {"isolated-macos": {"runs-on": ["macos-e2e"], "steps": []}},
+    }
+    found = policy.unhosted_runner_offenders(workflow, "e2e-macos-isolated.yml")
+    assert len(found) == 1
+    assert "macos-e2e" in found[0].message
+
+
 def test_every_runs_on_label_is_registered():
     """The registration gate and scanner use the same fail-closed reader."""
     root = Path(__file__).resolve().parents[4]
     unregistered = _unregistered_runs_on(root / ".github/workflows")
     assert not unregistered, unregistered
+
+
+def test_every_native_wheel_matrix_runner_is_a_registered_github_hosted_vm():
+    root = Path(__file__).resolve().parents[4]
+    workflow = yaml.safe_load((root / ".github/workflows/wheel-release.yml").read_text())
+    job = workflow["jobs"]["build"]
+    expected = {
+        "macos-15", "macos-15-intel", "windows-2025", "ubuntu-24.04", "ubuntu-24.04-arm",
+    }
+    assert set(runners.matrix_runs_on_values(job["runs-on"], job)) == expected
+    assert set(runners.job_runner_labels(job)) == expected
+    jobs = scanner.matrix_jobs({"jobs": {"build": job}})
+    assert {row["runs-on"] for _, _, row in jobs} == expected
+    assert expected <= runners.GITHUB_HOSTED_VM_LABELS
+    assert expected.isdisjoint(runners.CONTAINER_RUNNER_LABELS | runners.HOST_RUNNER_LABELS)
+
+
+def test_include_only_matrix_rejects_unknown_runner_before_registered_runner(tmp_path):
+    job = {
+        "runs-on": "${{ matrix.os }}",
+        "strategy": {
+            "matrix": {
+                "include": [
+                    {"os": "windows-2025"},
+                    {"os": "ubuntu-24.04-unknown"},
+                    {"os": "ubuntu-24.04"},
+                ]
+            }
+        },
+        "steps": [],
+    }
+    document = yaml.safe_dump({"jobs": {"build": job}})
+    inventory = scanner.Scanner(tmp_path).scan({WF: document})
+    assert any("ubuntu-24.04-unknown" in d.message for d in inventory.diagnostics)
+    with pytest.raises(ValueError, match="ubuntu-24.04-unknown"):
+        runners.job_runner_labels(job)
 
 
 @pytest.mark.parametrize(

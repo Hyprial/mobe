@@ -3,6 +3,11 @@
 Remote creation and local registration are distinct effects. A created App
 whose credential cannot be saved remains unknown and needs explicit inspection.
 Cancellation stops local waiting; it does not delete anything on the platform.
+
+``check_addable`` rejects a doomed registration before this service pays for
+a credential. The caller binds the home and state directory and owns the
+check itself; this module only requires that it raises for a name that
+cannot be registered.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -10,19 +15,29 @@ from copy import deepcopy
 from pathlib import Path
 import threading
 import time
+from typing import Callable
 from uuid import uuid4
 
 from mobe.kernel import DaemonRequestError, ipc_errors
-from mobe.core.app.bootstrap.adapter_registration import ensure_lark_gateway_addable
 from ..authorization.process import AuthorizationEffect
 from ..authorization.service import _prompt
 from .journal import ACTIVE, OnboardingJournal, OnboardingReceiptError
 
 
 class LarkOnboardingService:
-    def __init__(self, home: Path, state_dir: Path, *, register, effects=None, timeout=900.0):
+    def __init__(
+        self,
+        home: Path,
+        state_dir: Path,
+        *,
+        register,
+        check_addable: Callable[..., None],
+        effects=None,
+        timeout=900.0,
+    ):
         self._home, self._state_dir = Path(home), Path(state_dir)
         self._register_adapter_configuration = register
+        self._check_addable = check_addable
         self._journal = OnboardingJournal(self._state_dir / "adapter-onboard" / "receipts.json")
         self._operations = self._journal.load()
         self._lock = threading.RLock()
@@ -58,7 +73,7 @@ class LarkOnboardingService:
             for row in self._operations.values():
                 if row["adapter"] == name and row["status"] in ACTIVE | {"unknown"}:
                     return deepcopy(row)
-            ensure_lark_gateway_addable(mobe_home=self._home, state_dir=self._state_dir, name=name)
+            self._check_addable(name)
             if len(self._operations) >= 128 or len(self._reserved) >= 4:
                 raise RuntimeError("onboarding capacity reached")
             identity = uuid4().hex

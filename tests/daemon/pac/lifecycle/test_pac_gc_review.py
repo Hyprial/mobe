@@ -1,4 +1,9 @@
-"""Destructive GC requires durable incarnation proof and retained close custody."""
+"""Destructive GC requires durable incarnation proof and retained close custody.
+
+Decision (S9-A, 2026-12-08): a late interactive session now comes online as a
+member (``bring_member_online`` with ``live=True``); its binding goes through
+the same Agent bind that refuses while a destroy is reserved.
+"""
 import threading
 
 import pytest
@@ -11,6 +16,7 @@ from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
 from tests.daemon.pac.lifecycle.test_pac_gc import Application, Runtime, _close, _gc, _service, _start_owned
 from tests.daemon.pac.workflows.runtime.test_pac_workflow_upgrade_safety import _new_application
 from tests.identity.agents.registry.entity.support import application
+from tests.support.members import bring_member_online
 
 
 @pytest.mark.parametrize("replacement", [False, True])
@@ -86,19 +92,17 @@ def test_destroy_reservation_rejects_late_session_registration(tmp_path):
         agent = app.agents.require("foo")
         reservation = app._reserve_agent_destroy(agent.actor)
         with pytest.raises(Exception, match="destroy is already reserved"):
-            app.handle("session.register", {
-                "actor": agent.uri, "sessionRef": "gc-late-session",
-                "cwd": str(tmp_path / "session-work"), "command": ["codex"],
-                "source": "codex-app-server", "runtime": "codex_interactive",
-            })
+            bring_member_online(
+                app, "foo", "gc-late-session", harness="codex",
+                cwd=tmp_path / "session-work", create=False, live=True,
+            )
         assert not app._agent_session_domains.agent.read_runtime(agent.uri).online
         app._release_agent_destroy_reservation(reservation.reservation_token)
         reservation = None
-        app.handle("session.register", {
-            "actor": agent.uri, "sessionRef": "after-gc-reservation-release",
-            "cwd": str(tmp_path / "session-work"), "command": ["codex"],
-            "source": "codex-app-server", "runtime": "codex_interactive",
-        })
+        bring_member_online(
+            app, "foo", "after-gc-reservation-release", harness="codex",
+            cwd=tmp_path / "session-work", create=False, live=True,
+        )
         assert app._agent_session_domains.agent.read_runtime(agent.uri).online
     finally:
         if reservation is not None:

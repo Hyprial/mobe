@@ -1,13 +1,7 @@
 # Decision record (file header; no inline comments by repository rule):
 # - ``RegistryTargetHost`` adapts the teleport ``TargetHost`` port to this
-#   daemon's agent registry, activation and lifecycle.  ``land`` and
-#   ``activate`` reuse the P2 landing and ``RuntimeContextActivation`` exactly
-#   as the P2 target does; ``start`` and ``stop`` go through the daemon's own
-#   ``lifecycle.start`` and ``down`` entries, whose resume path already runs
-#   ``require_resumable_session``, the lifecycle create saga and
-#   ``strict_resume``.  They arrive as plain callables (``launch``, ``down``)
-#   so the adapter can be built without a daemon; a missing one raises
-#   ``TELEPORT_RUNTIME_UNSUPPORTED`` instead of pretending success.
+#   daemon's agent registry, activation and desired-state store. Receive
+#   acknowledges only after the local stopped launch record is durable.
 # - ``registry`` is the agent domain's own registry port (the same view the
 #   P2 landing uses), so a landed row is observed by the domain projection
 #   that ``lifecycle.start`` reads; ``activation_registry`` is the raw
@@ -34,7 +28,7 @@ from __future__ import annotations
 import os
 import shutil
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -50,10 +44,6 @@ from mobe.core.engine.teleport.target import (
     bind_target_service,
 )
 from mobe.core.engine.teleport.target.ports import UnpackStream
-from mobe.core.engine.transfer.archive.envelope import (
-    ensure_recipient_key,
-    recipient_key_path,
-)
 from mobe.core.engine.transfer.landing.registry import (
     LandingNameTaken,
     land_bundle_into_registry,
@@ -112,8 +102,7 @@ class RegistryTargetHost:
         mobe_home: str | os.PathLike[str],
         state_dir: str | os.PathLike[str] | None = None,
         runtime_available: Callable[[str], bool],
-        launch: Callable[[dict[str, Any]], Any] | None = None,
-        down: Callable[[dict[str, Any]], Any] | None = None,
+        landing_state: Any | None = None,
         environment: Mapping[str, str] | None = None,
         notice_reporter: Callable[[Any], None] | None = None,
     ) -> None:
@@ -128,8 +117,7 @@ class RegistryTargetHost:
         self.mobe_home = Path(mobe_home)
         self.state_dir = None if state_dir is None else Path(state_dir)
         self._runtime_available = runtime_available
-        self._launch = launch
-        self._down = down
+        self._landing_state = landing_state
         self._environment = dict(os.environ if environment is None else environment)
         self._notice_reporter = notice_reporter
         self._activations: dict[tuple[str, str], RuntimeContextActivation] = {}
@@ -140,9 +128,6 @@ class RegistryTargetHost:
 
     def runtime_supported(self, harness: str) -> bool:
         return harness in DECLARED_HARNESSES and bool(self._runtime_available(harness))
-
-    def recipient_public_key(self) -> bytes:
-        return ensure_recipient_key(recipient_key_path(self.mobe_home))[1]
 
     def land(self, bundle_dir: Path, *, name: str, harness: str) -> Landed:
         home_root = self.mobe_home / "agents"
@@ -162,10 +147,10 @@ class RegistryTargetHost:
                 harness=harness,
             )
         except LandingNameTaken as error:
-            raise TeleportError("TELEPORT_AGENT_EXISTS", str(error)) from error
+            raise TeleportError("TELEPORT_AGENT_EXISTS", "Agent already exists") from error
         except Exception as error:
             raise TeleportError(
-                "TELEPORT_LANDING_FAILED", f"{type(error).__name__}: {error}"
+                "TELEPORT_LANDING_FAILED", "Agent home could not be landed"
             ) from error
         row = self.registry.require(name)
         return Landed(
@@ -179,9 +164,10 @@ class RegistryTargetHost:
 
     def undo_landing(self, landed: Landed) -> None:
         self._activations.pop((landed.name, landed.entity_token), None)
-        self.registry.destroy_landing_home(
-            landed.name, expected_entity_token=landed.entity_token
-        )
+        if self._landing_state is None:
+            self.registry.destroy_landing_home(landed.name, expected_entity_token=landed.entity_token)
+        else:
+            self._landing_state.undo_landing(self.registry, landed)
         self._cleanup_landed_exclusions(landed)
 
     def _cleanup_landed_exclusions(self, landed: Landed) -> None:
@@ -210,45 +196,25 @@ class RegistryTargetHost:
             landed.name, landed.entity_token
         )
 
-    def start(
-        self,
-        landed: Landed,
-        *,
-        args: Sequence[str],
-        session_ref: str | None,
-        timeout: float,
-    ) -> str | None:
-        if self._launch is None:
-            raise TeleportError(
-                "TELEPORT_RUNTIME_UNSUPPORTED", "this host has no lifecycle start entry"
-            )
-        params: dict[str, Any] = {
-            "provider": landed.harness,
-            "name": landed.name,
-            "headless": True,
-            "args": list(args),
-            "cwd": str(landed.cwd),
-            "operationId": f"teleport-start:{uuid4().hex}",
-        }
-        if session_ref is not None:
-            params["sessionRef"] = session_ref
-        try:
-            result = self._launch(params)
-        except TeleportError:
-            raise
-        except Exception as error:
-            raise TeleportError(
-                "TELEPORT_STRICT_RESUME_FAILED", f"{type(error).__name__}: {error}"
-            ) from error
-        established = result.get("sessionRef") if isinstance(result, dict) else None
-        return established if isinstance(established, str) else None
+    def save_stopped(self, landed, bundle_dir, request):
+        if self._landing_state is None:
+            raise TeleportError("TELEPORT_RUNTIME_UNSUPPORTED", "No desired-state authority for landing")
+        from mobe.core.engine.transfer.archive.bundle import load_manifest
+        from mobe.core.engine.teleport.stream.sessions import TRANSCRIPT, install_transcript
 
-    def stop(self, landed: Landed) -> None:
-        if self._down is None:
-            raise TeleportError(
-                "TELEPORT_RUNTIME_UNSUPPORTED", "this host has no lifecycle down entry"
-            )
-        self._down({"target": landed.name, "provider": landed.harness})
+        manifest = load_manifest(bundle_dir)
+        expected_refs = (request.session_ref,) if request.session_ref is not None else ()
+        if manifest.session_refs != expected_refs or manifest.actor != landed.name:
+            raise ValueError("Landed session differs from the bundle manifest")
+        if manifest.identity.keys() - {"selection"}:
+            raise ValueError("Unexpected launch identity in teleport bundle")
+        selection = manifest.identity.get("selection")
+        spec = self._landing_state.prepare(landed, request, selection)
+        if selection is not None:
+            install_transcript(spec, landed.home, selection["transcript"])
+        if (landed.home / TRANSCRIPT).exists():
+            raise ValueError("Unexpected transcript staging file")
+        self._landing_state.persist(landed, spec)
 
     def _activation(self, landed: Landed) -> RuntimeContextActivation:
         return RuntimeContextActivation(

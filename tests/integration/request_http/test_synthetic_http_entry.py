@@ -97,9 +97,28 @@ _PROBE = textwrap.dedent(
     '''
 ).lstrip()
 
+_DECLARATIONS_HOOK = textwrap.dedent(
+    '''
+
+    import mobe.kernel as _kernel
+
+    _PACKAGED = _kernel.daemon_request_declarations
+
+
+    def _declarations():
+        packaged = _PACKAGED()
+        names = {entry["name"] for entry in packaged}
+        added = [entry for entry in _registry.daemon_catalog()["methods"] if entry["name"] not in names]
+        return [*packaged, *added]
+
+
+    _kernel.daemon_request_declarations = _declarations
+    '''
+)
+
 _SITECUSTOMIZE = textwrap.dedent(
     '''
-    """Extend the frozen registry only inside the synthetic test subprocesses."""
+    """Extend the frozen registry and the packaged declarations only inside the test subprocesses."""
     from mobe.core.edge.api.request_catalog import registry as _registry
     import mobe.core.edge.api.request_catalog as _package
     from synthetic_probe import SYNTHETIC_BINDINGS
@@ -125,7 +144,7 @@ _SITECUSTOMIZE = textwrap.dedent(
     _registry.BUILD_REGISTRY = _extended
     _package.METHOD_REGISTRY = _REGISTRY
     '''
-).lstrip()
+).lstrip() + _DECLARATIONS_HOOK
 
 
 def _write_probe(root: Path) -> Path:

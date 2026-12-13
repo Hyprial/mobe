@@ -384,6 +384,22 @@ def test_an_isolated_home_without_an_owner_is_refused(tmp_path: Path) -> None:
         runner.require_no_external_triggers()
 
 
+def test_only_the_pinned_synthetic_e2e_login_can_replace_the_owner_override(tmp_path: Path) -> None:
+    from _daemon_runner import E2E_TEST_OWNER, IsolatedDaemon, paired_user_id
+    from tests.daemon.onboarding.wire.wire_support import commit_test_account
+
+    runner = IsolatedDaemon(Path(sys.executable), tmp_path, "trigger-check", committed_test_identity=True)
+    home = tmp_path / "home"
+    commit_test_account(home, owner=E2E_TEST_OWNER, issuer="https://issuer.invalid",
+                        user_id=paired_user_id(E2E_TEST_OWNER))
+    runner.require_no_external_triggers()
+    settings = json.loads((home / "settings.json").read_text())
+    del settings["homeAccount"]
+    (home / "settings.json").write_text(json.dumps(settings))
+    with pytest.raises(AssertionError, match="MOBE_OWNER"):
+        runner.require_no_external_triggers()
+
+
 def _seed_feishu(tmp_path: Path, name: str, app_id: str) -> None:
     home = tmp_path / "home"
     (home / "secrets").mkdir(parents=True, exist_ok=True)
@@ -397,14 +413,14 @@ def _seed_feishu(tmp_path: Path, name: str, app_id: str) -> None:
 
 def test_a_declared_scenario_may_load_its_listed_test_app(tmp_path: Path) -> None:
     runner = _runner(tmp_path)
-    _seed_feishu(tmp_path, "allenwoods-mobe-e2e", "cli_aaf9ea19d4b8dbe4")
+    _seed_feishu(tmp_path, "mobe-e2e", "cli_aaf9ea19d4b8dbe4")
     runner.allow_feishu_test_apps("run-all-harness-lifecycle.py")
     runner.require_no_external_triggers()
 
 
 def test_a_declared_scenario_may_not_load_an_unlisted_app(tmp_path: Path) -> None:
     runner = _runner(tmp_path)
-    _seed_feishu(tmp_path, "allenwoods-mobe-e2e", "cli_aaf9ea19d4b8dbe4")
+    _seed_feishu(tmp_path, "mobe-e2e", "cli_aaf9ea19d4b8dbe4")
     _seed_feishu(tmp_path, "someone-else", "cli_not_a_test_app")
     runner.allow_feishu_test_apps("run-all-harness-lifecycle.py")
     with pytest.raises(AssertionError, match="not a test App listed for run-all-harness-lifecycle.py"):
@@ -413,7 +429,7 @@ def test_a_declared_scenario_may_not_load_an_unlisted_app(tmp_path: Path) -> Non
 
 def test_a_declared_scenario_may_not_carry_a_stray_credential(tmp_path: Path) -> None:
     runner = _runner(tmp_path)
-    _seed_feishu(tmp_path, "allenwoods-mobe-e2e", "cli_aaf9ea19d4b8dbe4")
+    _seed_feishu(tmp_path, "mobe-e2e", "cli_aaf9ea19d4b8dbe4")
     (tmp_path / "home" / "secrets" / "lark-stray.json").write_text("{}")
     runner.allow_feishu_test_apps("run-all-harness-lifecycle.py")
     with pytest.raises(AssertionError, match="lark-stray.json belongs to no listed"):

@@ -579,7 +579,7 @@ bearer in memory. After start a runtime directory holds `host.log`,
 record has `backend_pid: null` and an empty `backend_endpoint` for this driver
 (`record_version` stays 1). With the `contract-mock` driver the launcher still
 starts the Contract Mock as a separate Node child, records its pid and endpoint,
-and the host relays to it. `python -m mobe.core.edge.api.request_http serve`
+and the host relays to it. `python -m mobe.gui.request.request_http serve`
 still exists as a standalone entry for `local-operator` configurations only; given
 a `local-gui` configuration it exits 2 with `CONFIG_INVALID`, because the GUI host
 serves that principal in its own process. `mobe gui` does not use it.
@@ -722,7 +722,7 @@ owner in the environment or left in the settings by a partial removal), that
 daemon returns and exits with status 0
 (`shell/impl/cli/commands/daemon/commands.py`), and the GUI then answers as
 described below until a daemon runs. Logout does not sign
-out the Casdoor web session. Device and agent credentials and history remain,
+out of the OIDC issuer’s browser session. Device and agent credentials and history remain,
 and a later login again uses the daemon operation before serving is reported.
 
 When the daemon goes away while the GUI is open (`mobe daemon stop`, a

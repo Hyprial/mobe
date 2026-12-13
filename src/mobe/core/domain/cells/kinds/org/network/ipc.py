@@ -1,4 +1,4 @@
-"""The ``org.*`` IPC family: create/invite/execute/network (§4.3).
+"""The ``org.*`` IPC family: create/invite/join/network (§4.3).
 
 The handlers are module-level functions over the application object
 (``app``), mirroring how ``orgfs_bridge`` reaches the OrgFS facade
@@ -11,7 +11,8 @@ Decision record (service grant device encryption key, 2026-11-26: the published 
   one construction point of the network service, so the ``org.*`` handlers,
   ``publish_self_for_app`` and the per-org actor all publish the pair and no
   caller has to remember it.  ``publish_self_for_app`` has one caller, the
-  forwarding maintenance tick, which runs it on the first tick and whenever
+  org-maintenance cadence the maintenance tick submits (never the forwarding
+  cadence a join waits on, KP-370), which runs it on the first tick and whenever
   the sidecar address changes, and otherwise at most every ten seconds.
 - The reader is bound to the home, the state directory, and a per-app in-memory
   ``EncryptionKeyCache`` keyed by ``(user_id, device_uid)`` so steady-state
@@ -26,6 +27,13 @@ Decision record (service grant device encryption key, 2026-11-26: the published 
   here: this path needs an org to publish into and a sidecar address.
 - ``invalid_device_diagnostics`` is public for other modules; the underscore
   alias remains only for the org callers that still import it.
+
+Decision record (KP-370, 2026-12-11):
+- A bootstrap redial waits at most ``JOIN_REDIAL_WAIT_SECONDS`` (10 s, further
+  bounded by the join budget) for the forwarding reconcile.  It is the redial's
+  own limit, no longer borrowed from the membership-status sidecar budget; the
+  value is unchanged because the reconcile the join waits on no longer queues
+  behind the join's own org actor.
 """
 
 from __future__ import annotations
@@ -34,7 +42,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.core.runtime.ports import AllLocal
+from mobe.kernel import DaemonRequestError, MethodError, ipc_errors
 from mobe.kernel import canonical_user_uri, parse_agent_uri
 from mobe.core.app.configuration.identity import normalize_agent_recipient
 from mobe.core.edge.api.ipc.params import (
@@ -49,26 +58,10 @@ from mobe.core.edge.services.forwarding.policy import (
     ForwardingSidecarError,
     membership_wait_seconds,
 )
-from mobe.core.domain.cells.kinds.org.network.casdoor import casdoor_groups_for_home
-from mobe.core.domain.cells.kinds.org.network.casdoor.client import CasdoorGroupError
-from mobe.core.domain.cells.kinds.org.network.casdoor.membership import (
-    CasdoorConfigError,
-    casdoor_credential_file,
-)
-from mobe.core.domain.cells.kinds.org.network.casdoor.sync import (
-    CasdoorMembershipSync,
-    ConfirmedMembers,
-)
-from mobe.core.domain.cells.kinds.org.network.casdoor.webhook import (
-    CasdoorWebhookReceiver,
-    Trigger,
-    webhook_settings,
-)
 from mobe.core.domain.cells.kinds.org.network.directory import (
     InvalidDeviceQuarantine,
     OrgFsDirectoryStore,
 )
-from mobe.core.domain.cells.kinds.org.membership.invites import InviteService
 from mobe.core.domain.cells.kinds.org.network.device_key import (
     EncryptionKeyCache,
     encryption_key_reader,
@@ -93,6 +86,8 @@ from mobe.core.domain.cells.kinds.org.cell_actor.sync import (
     lookup_owner_org_cell,
     owner_org_cell_bound,
 )
+
+JOIN_REDIAL_WAIT_SECONDS = 10.0
 
 
 def invalid_device_diagnostics(app: Any) -> InvalidDeviceQuarantine:
@@ -124,7 +119,8 @@ def _build_service(
 ) -> OrgNetworkService:
     """Use operation budgets, optionally constrained by the caller's bound."""
 
-    fs = app._require_orgfs_runtime().facade
+    runtime = app._require_orgfs_runtime()
+    fs = runtime.facade
 
     def bounded_membership_request(op: str, params: dict, bound: float | None) -> dict:
         app._start_forwarding_supervisor()
@@ -139,11 +135,19 @@ def _build_service(
     def membership_request(op: str, params: dict) -> dict:
         return bounded_membership_request(op, params, membership_timeout)
 
+    tailnet = getattr(app, "_tailnet_service", None)
+
     def network_status_probe() -> dict:
         bound = NETWORK_STATUS_PROBE_SECONDS
         if membership_timeout is not None:
             bound = min(bound, membership_timeout)
-        return bounded_membership_request("membership-status", {}, bound)
+        if tailnet is None:
+            raise ForwardingSidecarError("Tailnet sidecar unavailable.", code="MEMBERSHIP_NOT_INITIALIZED")
+        app._start_forwarding_supervisor()
+        snapshot = tailnet.status(AllLocal(), deadline=bound)
+        if snapshot.source == "unavailable":
+            raise ForwardingSidecarError("Tailnet sidecar unavailable.", code="MEMBERSHIP_NOT_INITIALIZED")
+        return snapshot.to_dict()
 
     def map_peer(peer: str, address: str) -> int | None:
         # The invite/join bootstrap connects a peer by assigning it a
@@ -179,7 +183,7 @@ def _build_service(
         # Bootstrap steps need the redial done before the next step, but it
         # runs on the single-owner cadence, bounded, never on this thread.
         try:
-            timeout = REQUEST_MEMBERSHIP_WAIT_SECONDS
+            timeout = JOIN_REDIAL_WAIT_SECONDS
             if service._join_budget is not None:
                 timeout = service._join_budget.remaining("redial", timeout)
             app._await_forwarding_reconcile("org-join", timeout=timeout)
@@ -276,15 +280,23 @@ def _build_service(
         read_own_address=read_own_address,
         forwarding_status=lambda: app._forwarding_status_json(),
         membership_request=membership_request,
+        tailnet=tailnet,
+        start_tailnet=getattr(app, "_start_forwarding_supervisor", None),
+        membership_timeout=membership_timeout,
         network_probe=network_status_probe,
         ensure_owner_cell=ensure_owner_cell,
         owner_cell_roster=owner_cell_roster,
         org_cell_bound=org_cell_bound,
         owner_cell_binding=owner_cell_binding,
+        discard_member_replicas=getattr(runtime, "discard_member_replicas", None),
+        leave_authority_pin=getattr(app, "_org_leave_authority_pin", None),
+        leave_clear_redemption=getattr(app, "_org_leave_clear_redemption", None),
+        detach_zenoh=getattr(app, "_detach_zenoh_tailnet", None),
+        run_detach=getattr(app, "_run_forwarding_detach", None),
+        request_mailbox_ports=getattr(app, "_request_mailbox_ports", None),
+        deployed_issuer=lambda: getattr(app, "user_issuer", None),
+        on_request_policy_changed=getattr(app, "_on_org_request_policy_changed", None),
         network_isolated=bool(getattr(app, "network_isolated", False)),
-        # Casdoor group membership is the authority (design §2): owner-side
-        # commands write it first; absent config = not this node's job.
-        casdoor=casdoor_groups_for_home(Path(app.mobe_home)),
         logger=lambda level, domain, event, **fields: app._log(
             level, domain, event, **fields
         ),
@@ -309,11 +321,26 @@ def _org_from_link(link: str) -> str | None:
         return None
 
 
-def _translate(error: BaseException) -> DaemonRequestError:
+def _translate(
+    error: BaseException, *, declared_errors: tuple[MethodError, ...] = (),
+) -> DaemonRequestError:
     if isinstance(error, OrgFsError):
-        return DaemonRequestError(error.code, str(error), error.details)
+        declared = next((item for item in declared_errors if item.code == error.code), None)
+        data = error.details
+        if declared is not None:
+            if declared.data_schema is None:
+                return DaemonRequestError(error.code, str(error))
+            fields = declared.data_schema["properties"]
+            data = {key: value for key, value in data.items() if key in fields}
+        return DaemonRequestError(error.code, str(error), data)
     if isinstance(error, InviteError):
         return DaemonRequestError(error.code, str(error))
+    if isinstance(error, OrgNetworkError) and error.code == ipc_errors.ORG_ACTOR_TIMEOUT:
+        return DaemonRequestError(
+            error.code,
+            "the organization actor did not respond in time; the operation outcome is unknown",
+            {"timeoutSeconds": error.details.get("timeoutSeconds")},
+        )
     if isinstance(error, (OrgNetworkError, ForwardingSidecarError)):
         return DaemonRequestError(error.code, str(error), error.details or None)
     if isinstance(error, ValueError):
@@ -327,7 +354,8 @@ def ipc_org_create(app: Any, params: JsonObject) -> dict:
     parent = None if parent_value is None else _required_string(parent_value, "parent")
     actors = _org_actors(app)
     try:
-        result = actors.for_org(org).org_create(parent=parent)
+        with actors.use_org(org) as actor:
+            result = actor.org_create(parent=parent)
         return _access_changed(app, "org-create", result, org=org)
     except OrgFsError as error:
         raise _translate(error) from error
@@ -344,14 +372,16 @@ def ipc_org_repair(app: Any, params: JsonObject) -> dict:
     actors = _org_actors(app)
     try:
         if org is not None:
-            return actors.for_org(org).org_repair(apply=apply)
+            with actors.use_org(org) as actor:
+                return actor.org_repair(apply=apply)
         service = _request_service(app)
         candidates = service.repair_candidates()
         repaired: list[dict[str, Any]] = []
         if apply:
             for candidate in candidates:
                 if candidate["repairable"]:
-                    result = actors.for_org(str(candidate["org"])).org_repair(apply=True)
+                    with actors.use_org(str(candidate["org"])) as actor:
+                        result = actor.org_repair(apply=True)
                     repaired.extend(result.get("repaired", []))
         return {"apply": apply, "candidates": candidates, "repaired": repaired}
     except OrgFsError as error:
@@ -364,39 +394,20 @@ def ipc_org_repair(app: Any, params: JsonObject) -> dict:
 
 
 def ipc_org_invite(app: Any, params: JsonObject) -> dict:
+    if params.keys() - {"org"}:
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "org.invite accepts only org")
     org = _required_string(params.get("org"), "org")
-    user = _required_string(params.get("user"), "user")
     actors = _org_actors(app)
     try:
-        result = actors.for_org(org).org_invite(user)
-        _membership_changed(app, org, user)
-        return _access_changed(app, "org-invite", result, org=org, user=user)
+        with actors.use_org(org) as actor:
+            result = actor.org_invite()
+        return _access_changed(app, "org-invite", result, org=org)
     except OrgFsError as error:
         raise _translate(error) from error
     except (InviteError, OrgNetworkError, ValueError) as error:
         raise _translate(error) from error
     finally:
         actors.prune_if_unowned(org)
-
-
-def ipc_org_execute(app: Any, params: JsonObject) -> dict:
-    link = _required_string(params.get("link"), "link")
-    org = _org_from_link(link)
-    actors = _org_actors(app)
-    try:
-        if org is not None:
-            result = actors.for_org(org).org_execute(link)
-        else:
-            service = _request_service(app)
-            result = service.execute(link)
-        return _access_changed(app, "org-execute", result, org=result.get("org"))
-    except OrgFsError as error:
-        raise _translate(error) from error
-    except (InviteError, OrgNetworkError, ValueError) as error:
-        raise _translate(error) from error
-    finally:
-        if org is not None:
-            actors.prune_if_unowned(org)
 
 
 def _join_and_settle(app: Any, link: str) -> dict:
@@ -406,7 +417,8 @@ def _join_and_settle(app: Any, link: str) -> dict:
     actors = _org_actors(app)
     try:
         if org is not None:
-            result = actors.for_org(org).org_join(link)
+            with actors.use_org(org) as actor:
+                result = actor.org_join(link)
         else:
             service = _request_service(app)
             result = service.join(link)
@@ -416,85 +428,41 @@ def _join_and_settle(app: Any, link: str) -> dict:
             actors.prune_if_unowned(org)
 
 
-def ipc_org_join(app: Any, params: JsonObject) -> dict:
-    """``org.join``: the §5.1 alias of execute, all three link forms."""
+def ipc_org_join(
+    app: Any, params: JsonObject, *, declared_errors: tuple[MethodError, ...] = (),
+) -> dict:
+    """``org.join``: all three link forms, over the service execute path (§5.1)."""
 
     link = _required_string(params.get("link"), "link")
     try:
         return _join_and_settle(app, link)
-    except (OrgFsError, ForwardingSidecarError) as error:
-        raise _translate(error) from error
-    except (InviteError, OrgNetworkError, ValueError) as error:
-        raise _translate(error) from error
-
-
-def _accept_and_settle(app: Any, link: str) -> dict:
-    org = _org_from_link(link)
-    actors = _org_actors(app)
-    try:
-        if org is not None:
-            result = actors.for_org(org).org_accept_invite(link)
-        else:
-            service = _request_service(app)
-            result = service.accept_invite(link)
-        return _access_changed(app, "org-join", result, org=result.get("org"))
-    finally:
-        if org is not None:
-            actors.prune_if_unowned(org)
-
-
-def _invite_service(app: Any) -> InviteService:
-    return InviteService(
-        orgs=_request_service(app),
-        join=lambda link: _accept_and_settle(app, link),
-        log=lambda level, domain, event, **fields: app._log(
-            level, domain, event, **fields
-        ),
-    )
-
-
-def ipc_org_invites_list(app: Any, params: JsonObject) -> dict:
-    """``org.invites.list``: what this device still owes an answer (§3 O2c)."""
-
-    try:
-        return _invite_service(app).list(params.get("invites"))
-    except ValueError as error:
-        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
-    except (OrgFsError, OrgNetworkError, ForwardingSidecarError) as error:
-        raise _translate(error) from error
-
-
-def ipc_org_invites_accept(app: Any, params: JsonObject) -> dict:
-    """``org.invites.accept``: join exactly the confirmed invite, once."""
-
-    invite_id = _required_string(params.get("inviteId"), "inviteId")
-    link = _required_string(params.get("link"), "link")
-    try:
-        return _invite_service(app).accept(invite_id=invite_id, link=link)
-    except InviteError as error:
-        raise DaemonRequestError(error.code, str(error)) from error
-    except ValueError as error:
-        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
-    except (OrgFsError, OrgNetworkError, ForwardingSidecarError) as error:
-        raise _translate(error) from error
+    except (OrgFsError, ForwardingSidecarError, InviteError, OrgNetworkError, ValueError) as error:
+        raise _translate(error, declared_errors=declared_errors) from error
 
 
 def ipc_org_leave(app: Any, params: JsonObject) -> dict:
     org = _required_string(params.get("org"), "org")
     actors = _org_actors(app)
+    complete = False
     try:
-        result = actors.for_org(org).org_leave(
-            confirmed=_optional_boolean(params.get('confirmed'), 'confirmed') or False,
-            operation_id=params.get('operationId'),
-            device_ids=params.get('deviceIds'),
-        )
+        with actors.use_org(org) as actor:
+            result = actor.org_leave(
+                confirmed=_optional_boolean(params.get('confirmed'), 'confirmed') or False,
+                operation_id=params.get('operationId'),
+                device_ids=params.get('deviceIds'),
+            )
+            complete = result.get("phase") == "complete"
+            if complete:
+                with actors.retire_after_leave(actor):
+                    return _access_changed(app, "org-leave", result, org=org)
         return _access_changed(app, "org-leave", result, org=org)
     except OrgFsError as error:
         raise _translate(error) from error
     except (InviteError, OrgNetworkError, ValueError) as error:
         raise _translate(error) from error
     finally:
-        actors.prune_if_unowned(org)
+        if not complete:
+            actors.prune_if_unowned(org)
 
 
 def ipc_org_remove(app: Any, params: JsonObject) -> dict:
@@ -502,13 +470,13 @@ def ipc_org_remove(app: Any, params: JsonObject) -> dict:
     user = _required_string(params.get("user"), "user")
     actors = _org_actors(app)
     try:
-        result = actors.for_org(org).org_remove(
-            user,
-            confirmed=_optional_boolean(params.get('confirmed'), 'confirmed') or False,
-            operation_id=params.get('operationId'),
-            device_ids=params.get('deviceIds'),
-        )
-        _membership_changed(app, org, user)
+        with actors.use_org(org) as actor:
+            result = actor.org_remove(
+                user,
+                confirmed=_optional_boolean(params.get('confirmed'), 'confirmed') or False,
+                operation_id=params.get('operationId'),
+                device_ids=params.get('deviceIds'),
+            )
         return _access_changed(app, "org-remove", result, org=org, user=user)
     except OrgFsError as error:
         raise _translate(error) from error
@@ -522,14 +490,17 @@ def ipc_org_delete(app: Any, params: JsonObject) -> dict:
     org = _required_string(params.get("org"), "org")
     actors = _org_actors(app)
     try:
-        result = actors.for_org(org).org_delete(
-            confirmed=_optional_boolean(params.get('confirmed'), 'confirmed') or False,
-            operation_id=_optional_string_param(params.get('operationId'), 'operationId'),
-        )
+        with actors.use_org(org) as actor:
+            result = actor.org_delete(
+                confirmed=_optional_boolean(params.get('confirmed'), 'confirmed') or False,
+                operation_id=_optional_string_param(params.get('operationId'), 'operationId'),
+            )
         return _access_changed(app, "org-delete", result, org=org)
     except OrgFsError as error:
         raise _translate(error) from error
     except (OrgNetworkError, ForwardingSidecarError) as error:
+        if isinstance(error, OrgNetworkError) and error.code == ipc_errors.ORG_ACTOR_TIMEOUT:
+            raise _translate(error) from error
         raise DaemonRequestError(error.code, str(error)) from error
     except (InviteError, ValueError) as error:
         raise _translate(error) from error
@@ -550,12 +521,11 @@ def ipc_org_list(app: Any, params: JsonObject) -> dict:
 
 def ipc_org_network(app: Any, params: JsonObject) -> dict:
     if 'peerKey' in params:
-        from mobe.core.edge.services.forwarding.membership.projection import owner_for_key, status_for_app
-        from mobe.identity import read_device_record
         key = _required_string(params['peerKey'], 'peerKey')
-        record = read_device_record(app.mobe_home)
-        status = status_for_app(app, timeout=REQUEST_MEMBERSHIP_WAIT_SECONDS)
-        return {'owner': owner_for_key(status, key, record.server_public) if record else None}
+        tailnet = getattr(app, "_tailnet_service", None)
+        if tailnet is None:
+            return {'owner': None}
+        return {'owner': tailnet.owner_for_key(key, deadline=REQUEST_MEMBERSHIP_WAIT_SECONDS)}
     org = params.get("org")
     if org is not None and not isinstance(org, str):
         raise DaemonRequestError(
@@ -564,23 +534,13 @@ def ipc_org_network(app: Any, params: JsonObject) -> dict:
     actors = _org_actors(app) if org is not None else None
     try:
         if org is not None and actors is not None:
-            result = actors.for_org(org).org_network()
+            result = actors.read_network(org)
         else:
             result = _request_service(app).network(org)
     except OrgFsError as error:
         raise _translate(error) from error
     except (InviteError, OrgNetworkError, ValueError) as error:
         raise _translate(error) from error
-    finally:
-        if org is not None and actors is not None:
-            actors.prune_if_unowned(org)
-    sync = getattr(app, "_casdoor_membership_sync", None)
-    # Owner side only (design §3): casdoorOnly, last sync time, last error.
-    result["casdoorSync"] = (
-        {name: sync.status(name) for name in result.get("orgs", [])}
-        if sync is not None
-        else None
-    )
     return result
 
 
@@ -765,8 +725,9 @@ def publish_self_for_app(app: Any) -> dict:
                 errors: list[dict[str, str]] = []
                 for org in orgs:
                     try:
-                        if actors.for_org(org).org_publish_self():
-                            published.append(org)
+                        with actors.use_org(org) as actor:
+                            if actor.org_publish_self():
+                                published.append(org)
                     except OrgNetworkError as error:
                         skipped.append({"org": org, "reason": error.code})
                     except Exception as error:  # noqa: BLE001 - per-org failure must not mask others
@@ -823,13 +784,10 @@ def process_leave_requests_for_app(app: Any) -> dict:
         processed: list[dict[str, Any]] = []
         skipped: list[str] = []
         for org in service.leave_request_orgs():
-            result = actors.for_org(org).org_process_leave_requests()
+            with actors.use_org(org) as actor:
+                result = actor.org_process_leave_requests()
             processed.extend(result.get("processed", []))
             skipped.extend(result.get("skipped", []))
-            for item in result.get("processed", []):
-                org_name = str(item.get("org") or "")
-                user_name = str(item.get("user") or "")
-                _membership_changed(app, org_name, user_name)
             actors.prune_if_unowned(org)
         return {"processed": processed, "skipped": skipped}
     except Exception as error:  # noqa: BLE001 - the reconcile tick must survive
@@ -840,86 +798,17 @@ def process_leave_requests_for_app(app: Any) -> dict:
         return {"processed": [], "skipped": []}
 
 
-def directory_peers_for_app(app: Any) -> dict[str, str]:
+def directory_peers_for_app(
+    app: Any, *, exclude_tailnet_id: str | None = None
+) -> dict[str, str]:
     """Compatibility call name; candidates come exclusively from the sidecar."""
-    from mobe.core.edge.services.forwarding.membership.projection import candidates_for_app
-
-    return candidates_for_app(app)
-
-
-def _membership_changed(app: Any, org: str, user: str) -> None:
-    """A local membership command: let the owner's actor re-read that user."""
-
-    sync = getattr(app, "_casdoor_membership_sync", None)
-    if sync is not None:
-        sync.user_changed(user, org)
-
-
-def start_casdoor_membership_sync(app: Any) -> None:
-    """Start the owner-side membership actor and its webhook (design §3).
-
-    Nothing starts on a node whose settings name no Casdoor credential.  A
-    webhook that cannot bind is logged; the start-up pass and the backstop
-    still run.  Never raises: daemon start must not depend on Casdoor.
-    """
-
-    def log(level: str, domain: str, event: str, **fields: Any) -> None:
-        app._log(level, domain, event, **fields)
-
-    try:
-        credential_file = casdoor_credential_file(Path(app.mobe_home))
-    except CasdoorConfigError as config:
-        log("warn", "org", "org.sync.unavailable", code=config.error.code)
-        return
-    if credential_file is None:
-        return
-    sync = CasdoorMembershipSync(
-        service_factory=lambda: _build_service(app),
-        confirmed=ConfirmedMembers(
-            Path(app.mobe_home) / "org-sync" / "confirmed-members.json"
-        ),
-        actor_host=app._agent_session_domains.actor_hosts.host_for("org-casdoor"),
-        scheduler=app._maintenance_scheduler,
-        log=log,
+    tailnet = getattr(app, "_tailnet_service", None)
+    if tailnet is None:
+        return {}
+    return tailnet.candidates(
+        exclude_tailnet_id=exclude_tailnet_id,
+        best_effort=True,
     )
-    app._casdoor_membership_sync = sync
-    sync.start()
-    try:
-        settings = webhook_settings(credential_file)
-    except CasdoorGroupError as error:
-        log("warn", "org", "org.sync.webhook-unavailable", code=error.code)
-        return
-    if settings is None:
-        log("info", "org", "org.sync.webhook-unconfigured")
-        return
-
-    def on_trigger(trigger: Trigger) -> None:
-        if trigger.kind == "user" and trigger.name:
-            sync.user_changed(trigger.name)
-        else:
-            sync.reconcile(trigger.name if trigger.kind == "org" else None)
-
-    try:
-        receiver = CasdoorWebhookReceiver(settings, on_trigger, log=log)
-    except OSError as error:
-        log("warn", "org", "org.sync.webhook-unavailable", code=type(error).__name__)
-        return
-    receiver.start()
-    app._casdoor_webhook = receiver
-
-
-def stop_casdoor_membership_sync(app: Any) -> None:
-    receiver = getattr(app, "_casdoor_webhook", None)
-    app._casdoor_webhook = None
-    sync = getattr(app, "_casdoor_membership_sync", None)
-    app._casdoor_membership_sync = None
-    failures: list[str] = []
-    if receiver is not None and not receiver.close():
-        failures.append("webhook listener")
-    if sync is not None and not sync.stop():
-        failures.append("membership actor")
-    if failures:
-        raise RuntimeError(f"org Casdoor sync did not stop: {', '.join(failures)}")
 
 
 def _access_changed(app: Any, reason: str, result: Any, **fields: Any) -> Any:
@@ -949,10 +838,7 @@ __all__ = [
     "ipc_org_acl_revoke",
     "ipc_org_create",
     "ipc_org_delete",
-    "ipc_org_execute",
     "ipc_org_invite",
-    "ipc_org_invites_accept",
-    "ipc_org_invites_list",
     "ipc_org_join",
     "ipc_org_leave",
     "ipc_org_list",
@@ -960,6 +846,4 @@ __all__ = [
     "ipc_org_remove",
     "ipc_org_repair",
     "publish_self_for_app",
-    "start_casdoor_membership_sync",
-    "stop_casdoor_membership_sync",
 ]

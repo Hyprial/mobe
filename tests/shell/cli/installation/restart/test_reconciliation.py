@@ -11,7 +11,6 @@ from mobe.kernel import ipc_errors
 
 from .support import (
     _fake_upgrade,
-    _locked_constraints as _locked_constraints,
     _seed_desired_rows,
 )
 from mobe.cli.commands.common import support as _cli_support
@@ -34,7 +33,7 @@ def test_a_reconciled_restart_is_confirmed_and_needs_no_followup(
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert payload["restart"]["confirmed"] is True
-    assert payload["restart"]["reason"] == "resolved tag changed; running daemon restarted"
+    assert payload["restart"]["reason"] == "installed wheel changed; running daemon restarted"
     assert "followUp" not in payload["restart"], "reconciled needs no follow-up"
     assert events.count("ping:2") == 1, "the phase was read more than once"
 
@@ -153,8 +152,7 @@ def test_an_unsettled_restore_follows_up_once_at_the_derived_budget(
 
     result: dict[str, Any] = {
         "restart": {"confirmed": False, "reason": "restore in progress"},
-        "resolvedTag": "v0.4.0.dev2",
-        "resolvedCommit": "d" * 40,
+        "resolvedVersion": "0.4.0.dev2",
     }
     started = time.monotonic()
     _cli_owner_1._follow_up_restore_confirmation(
@@ -227,8 +225,7 @@ def test_a_transient_ping_blip_does_not_abort_the_followup_poll(
 
     result: dict[str, Any] = {
         "restart": {"confirmed": False, "reason": "restore in progress"},
-        "resolvedTag": "v0.4.0.dev2",
-        "resolvedCommit": "d" * 40,
+        "resolvedVersion": "0.4.0.dev2",
     }
     _cli_owner_1._follow_up_restore_confirmation(
         result, poll_interval_seconds=0.05, start_timeout_seconds=0.1

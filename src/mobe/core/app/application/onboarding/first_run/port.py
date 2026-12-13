@@ -16,13 +16,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from mobe.kernel import canonical_user_uri
+from mobe.identity import OnboardingSubject
+from mobe.kernel import OnboardingGatewayError, canonical_user_uri, is_user_id_segment
 
 from mobe.core.app.application.onboarding.account_lifecycle import (
     _SERVING_CALLERS,
     _require_context,
 )
-from mobe.core.app.application.onboarding.errors import OnboardingGatewayError
 from mobe.core.app.onboarding.first_run import (
     FirstRunStoreError,
     FirstRunVerificationError,
@@ -55,7 +55,7 @@ class FirstRunAttemptPort:
         operation_key: str,
         agent_uri: str,
     ) -> dict[str, Any]:
-        _, _owner, subject = self._trusted(context)
+        _owner, subject = self._trusted(context)
         attempt = self._call(
             lambda: self._service.begin(
                 subject,
@@ -75,11 +75,12 @@ class FirstRunAttemptPort:
         conversation_id: str,
         request_message_id: str,
     ) -> dict[str, Any]:
-        _, owner, subject = self._trusted(context)
+        owner, subject = self._trusted(context)
         attempt = self._call(
             lambda: self._service.bind(
                 subject,
-                trusted_sender=_sender(owner),
+                trusted_sender=_sender(subject.user_id),
+                legacy_sender=canonical_user_uri(owner) if owner else None,
                 attempt_id=attempt_id,
                 expected_revision=expected_revision,
                 operation_key=operation_key,
@@ -98,11 +99,11 @@ class FirstRunAttemptPort:
         expected_receipt_revision: int,
         operation_key: str,
     ) -> dict[str, Any]:
-        _, owner, subject = self._trusted(context)
+        _owner, subject = self._trusted(context)
         result = self._call(
             lambda: self._service.confirm(
                 subject,
-                trusted_sender=_sender(owner),
+                trusted_sender=_sender(subject.user_id),
                 attempt_id=attempt_id,
                 expected_attempt_revision=expected_attempt_revision,
                 expected_receipt_revision=expected_receipt_revision,
@@ -125,7 +126,7 @@ class FirstRunAttemptPort:
         expected_revision: int,
         operation_key: str,
     ) -> dict[str, Any]:
-        _, _owner, subject = self._trusted(context)
+        _owner, subject = self._trusted(context)
         attempt = self._call(
             lambda: self._service.cancel(
                 subject,
@@ -143,7 +144,7 @@ class FirstRunAttemptPort:
         expected_revision: int,
         operation_key: str,
     ) -> dict[str, Any]:
-        _, _owner, subject = self._trusted(context)
+        _owner, subject = self._trusted(context)
         receipt = self._call(
             lambda: self._service.skip(
                 subject,
@@ -180,15 +181,15 @@ class FirstRunAttemptPort:
             return None
         return None if subject is None else self.status_for(subject)
 
-    def _trusted(self, context: CallContext) -> tuple[CallContext, str, Any]:
-        checked = _require_context(context, "serving", _SERVING_CALLERS)
+    def _trusted(self, context: CallContext) -> tuple[str, OnboardingSubject]:
+        _require_context(context, "serving", _SERVING_CALLERS)
         owner, subject = self._gateway.first_run_trusted()
         if subject is None:
             raise OnboardingGatewayError(
                 FIRST_RUN_SUBJECT_REQUIRED,
                 "a stable onboarding subject is required for the first-run attempt",
             )
-        return checked, owner, subject
+        return owner, subject
 
     @staticmethod
     def _call(action: Callable[[], Any]) -> Any:
@@ -204,8 +205,11 @@ class FirstRunAttemptPort:
             raise OnboardingGatewayError(error.code, str(error)) from error
 
 
-def _sender(owner: str) -> str:
-    return canonical_user_uri(owner)
+def _sender(user_id: str) -> str:
+    subject = "u." + user_id
+    if not is_user_id_segment(subject):
+        raise OnboardingGatewayError(FIRST_RUN_SUBJECT_REQUIRED, "first-run sender requires a stable UID")
+    return canonical_user_uri(subject)
 
 
 __all__ = ["FirstRunAttemptPort"]

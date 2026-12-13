@@ -10,13 +10,11 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
-from ..common.transport import (
+from mobe.core.runtime.ports import (
+    AdapterCloseOutcome,
     HttpEffectState,
     ResourceCloseState,
     WebSocketCloseOrigin,
-)
-from ..contracts import (
-    AdapterCloseOutcome,
     AdapterHealth,
     AdapterInstanceRef,
     CapabilityFactV1,
@@ -265,7 +263,7 @@ class DiscordGatewayRuntime:
         return ()
 
     async def resolve(self, target: object) -> NativeTargetResolution:
-        from ..contracts import AuthorizedChatTarget
+        from mobe.core.runtime.ports import AuthorizedChatTarget
 
         assert isinstance(target, AuthorizedChatTarget)
         instance = self._require_instance()

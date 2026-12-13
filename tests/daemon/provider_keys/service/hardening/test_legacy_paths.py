@@ -30,8 +30,8 @@ def bridged(world):
 
 
 def _write(world, value: str = SECRET) -> dict:
-    return legacy.dispatch(world.app, "agent.secret.provider-write",
-                           {"entryId": "deepseek", "fieldName": "key", "value": value})
+    return world.service().login(provider="deepseek", kind="api-key", secret=value,
+                                 legacy_ref={"entryId": "deepseek", "fieldName": "key"})
 
 
 def _rows(world, **params) -> list[tuple[str, str, str]]:
@@ -101,7 +101,7 @@ def test_replaying_an_awaiting_grant_completes_it_once_the_key_exists(bridged):
     world = bridged
     legacy.dispatch(world.app, "agent.secret.grant", dict(GRANT))
     world.app._provider_key_space_resolver = Resolver(FailFirstGrantWrite(world.store))
-    assert _write(world) == {"ok": True, "entryId": "deepseek", "fieldNames": ["key"]}
+    _write(world)
     world.app._provider_key_space_resolver = Resolver(world.store)
     ref = world.ref()
     assert world.service().grants_for(ref)[0]["state"] == "awaiting-key"

@@ -20,10 +20,10 @@ from tests.daemon.adapters.lark.lifecycle.test_lark_lifecycle_guards import (
 )
 
 
-def test_stop_keeps_reservation_until_matching_commit() -> None:
+def test_stop_keeps_reservation_until_matching_commit(actor_host) -> None:
     launcher = _Launcher()
     channels = ChannelConfiguration(gateways=(_gateway("app"),))
-    runtime = AdapterRuntime(launcher, channels)
+    runtime = AdapterRuntime(launcher, channels, actor_host=actor_host)
     try:
         runtime.start("app")
         runtime.begin_removal("app", "private-removal-proof")
@@ -54,9 +54,9 @@ def test_stop_keeps_reservation_until_matching_commit() -> None:
         runtime.stop()
 
 
-def test_rollback_preserves_configuration_and_allows_explicit_start() -> None:
+def test_rollback_preserves_configuration_and_allows_explicit_start(actor_host) -> None:
     launcher = _Launcher()
-    runtime = AdapterRuntime(launcher, ChannelConfiguration(gateways=(_gateway("app"),)))
+    runtime = AdapterRuntime(launcher, ChannelConfiguration(gateways=(_gateway("app"),)), actor_host=actor_host)
     try:
         runtime.begin_removal("app", "proof")
         runtime.finish_removal("app", "proof", committed=False)
@@ -66,7 +66,7 @@ def test_rollback_preserves_configuration_and_allows_explicit_start() -> None:
         runtime.stop()
 
 
-def test_unsettled_stop_cannot_expire_or_release_reservation() -> None:
+def test_unsettled_stop_cannot_expire_or_release_reservation(actor_host) -> None:
     clock = [0.0]
     entered = threading.Event()
     release = threading.Event()
@@ -76,7 +76,7 @@ def test_unsettled_stop_cannot_expire_or_release_reservation() -> None:
         ChannelConfiguration(gateways=(_gateway("app"),)),
         clock=lambda: clock[0],
         start_deadline_seconds=1,
-    )
+    actor_host=actor_host)
     try:
         runtime.start("app")
         process = launcher.processes[0]
@@ -111,9 +111,9 @@ def test_unsettled_stop_cannot_expire_or_release_reservation() -> None:
         runtime.stop()
 
 
-def test_failed_stop_refuses_commit_but_can_abort_after_settlement() -> None:
+def test_failed_stop_refuses_commit_but_can_abort_after_settlement(actor_host) -> None:
     launcher = _Launcher()
-    runtime = AdapterRuntime(launcher, ChannelConfiguration(gateways=(_gateway("app"),)))
+    runtime = AdapterRuntime(launcher, ChannelConfiguration(gateways=(_gateway("app"),)), actor_host=actor_host)
     try:
         runtime.start("app")
         process = launcher.processes[0]
@@ -134,11 +134,11 @@ def test_failed_stop_refuses_commit_but_can_abort_after_settlement() -> None:
         runtime.stop()
 
 
-def test_caller_timeout_preserves_reservation_and_late_stop_settles() -> None:
+def test_caller_timeout_preserves_reservation_and_late_stop_settles(actor_host) -> None:
     entered = threading.Event()
     release = threading.Event()
     launcher = _Launcher()
-    runtime = AdapterRuntime(launcher, ChannelConfiguration(gateways=(_gateway("app"),)))
+    runtime = AdapterRuntime(launcher, ChannelConfiguration(gateways=(_gateway("app"),)), actor_host=actor_host)
     try:
         runtime.start("app")
         process = launcher.processes[0]
@@ -175,11 +175,11 @@ def test_caller_timeout_preserves_reservation_and_late_stop_settles() -> None:
         runtime.stop()
 
 
-def test_reservation_survives_actor_generation_restart() -> None:
+def test_reservation_survives_actor_generation_restart(actor_host) -> None:
     from mobe.kernel import ActorState
 
     launcher = _Launcher()
-    runtime = AdapterRuntime(launcher, ChannelConfiguration(gateways=(_gateway("app"),)))
+    runtime = AdapterRuntime(launcher, ChannelConfiguration(gateways=(_gateway("app"),)), actor_host=actor_host)
     try:
         runtime.start("app")
         runtime.begin_removal("app", "proof")
@@ -203,11 +203,11 @@ def test_reservation_survives_actor_generation_restart() -> None:
         runtime.stop()
 
 
-def test_inflight_restore_prevents_removal_before_stop_is_submitted() -> None:
+def test_inflight_restore_prevents_removal_before_stop_is_submitted(actor_host) -> None:
     from mobe.core.edge.adapters.platform.lark.runtime.commands import _Restore
 
     launcher = _SpawnGatedLauncher("app")
-    runtime = AdapterRuntime(launcher, ChannelConfiguration(gateways=(_gateway("app"),)))
+    runtime = AdapterRuntime(launcher, ChannelConfiguration(gateways=(_gateway("app"),)), actor_host=actor_host)
     try:
         with ThreadPoolExecutor(max_workers=1) as pool:
             restored: Future = Future()

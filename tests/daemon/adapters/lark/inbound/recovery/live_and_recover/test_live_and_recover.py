@@ -15,9 +15,9 @@ from ..support import (
 
 
 def test_live_post_forwards_visible_text_without_opaque_fields(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, _lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     outcome = None
 
     def capture(event):  # type: ignore[no-untyped-def]
@@ -51,9 +51,9 @@ def test_live_post_forwards_visible_text_without_opaque_fields(
 
 
 def test_live_card_forwards_visible_text_but_never_opaque_fields(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, _lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(
         adapter.handle_sdk_event,
         event_id="evt_card_guard",
@@ -84,9 +84,9 @@ def test_live_card_forwards_visible_text_but_never_opaque_fields(
 
 
 def test_recover_message_fetches_from_server_and_forwards_once(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     # Establish the chat type from live traffic, as the REST models lack it.
     sdk_event(adapter.handle_sdk_event, event_id="evt_0", message_id="om_live")
     assert len(harness.requests) == 1
@@ -108,11 +108,11 @@ def test_recover_message_fetches_from_server_and_forwards_once(
 
 
 def test_recover_without_known_chat_type_does_not_pin_route(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """Unknown chat_type must not fall into the p2p pin path (group safety)."""
 
-    adapter, lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     lark.inbound["om_lost"] = inbound_message("om_lost")
 
     outcome = adapter.recover_message("om_lost")
@@ -128,16 +128,16 @@ def test_recover_without_known_chat_type_does_not_pin_route(
     assert adapter.dead_letters() == ()  # resolved by the successful forward
 
 
-def test_recover_not_found(tmp_path: Path, actor: ActorTarget) -> None:
-    adapter, _lark, _harness, _routes = make_adapter(tmp_path, actor)
+def test_recover_not_found(tmp_path: Path, actor: ActorTarget, actor_host) -> None:
+    adapter, _lark, _harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     assert adapter.recover_message("om_gone").status == "not-found"
 
 
 def test_live_event_after_recovery_is_a_duplicate(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     lark.inbound["om_msg"] = inbound_message("om_msg", chat_type="p2p")
 
     assert adapter.recover_message("om_msg").status == "forwarded"
@@ -157,9 +157,9 @@ def test_live_event_after_recovery_is_a_duplicate(
 
 
 def test_recovery_after_live_forward_is_a_duplicate(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_msg")
     assert len(harness.requests) == 1
     lark.inbound["om_msg"] = inbound_message("om_msg")
@@ -172,7 +172,7 @@ def test_recovery_after_live_forward_is_a_duplicate(
 
 
 def test_a_lark_api_error_without_scopes_stays_retryable(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """The discriminator is ``missing_scopes``, not the exception type.
 
@@ -180,7 +180,7 @@ def test_a_lark_api_error_without_scopes_stays_retryable(
     scope list says "no retry will ever fix this".
     """
 
-    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_one")
     lark.history_errors["oc_dm"] = LarkApiError(
         "list chat messages", 99991400, "too many requests"
@@ -195,14 +195,14 @@ def test_a_lark_api_error_without_scopes_stays_retryable(
 
 
 def test_live_event_unretires_a_chat_the_bot_rejoined(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """230002 is permanent for the *membership*, not the chat: if the bot is
     re-added to the same group, the next live event is direct evidence of
     membership and must lift the retirement -- otherwise reconcile would
     stay blind to that chat through the next websocket outage."""
 
-    adapter, lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_one")
     lark.history_errors["oc_dm"] = LarkApiError(
         "list chat messages", 230002, "The bot can not be outside the group"
@@ -232,14 +232,14 @@ def test_live_event_unretires_a_chat_the_bot_rejoined(
 
 
 def test_recover_message_unretires_only_when_the_platform_serves(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """The third upstream of ``_handle_inbound``: a ``recover_message``
     re-drive counts as membership evidence only when the platform actually
     serves the body; its ``not-found`` early return must leave the
     retirement untouched."""
 
-    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_one")
     lark.history_errors["oc_dm"] = LarkApiError(
         "list chat messages", 230002, "The bot can not be outside the group"

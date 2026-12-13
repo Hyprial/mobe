@@ -877,3 +877,12 @@ func TestFetchedNilDERPMapFailsValidationBeforeStart(t *testing.T) {
 		}
 	}
 }
+
+func derivedClientPrivateForTest(t *testing.T, client, server keys.Material) key.NodePrivate {
+	t.Helper()
+	derived, err := keys.DeriveClientPrivate(client.ClientPrivate, server.ServerPublic())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return derived
+}

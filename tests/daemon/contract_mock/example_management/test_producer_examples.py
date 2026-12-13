@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from types import SimpleNamespace
 
+from tests.support.tailnet_membership import make_tailnet_service
+
+from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 from mobe.core.domain.cells.kinds.org.network.status.view import network_view
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
+from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.api.request_catalog.org.management_examples import (
     ORG_MANAGEMENT_EXAMPLES,
 )
 from mobe.identity import DirectoryDevice
 from mobe.kernel import example_to_json
+
+
+_LEAVE_SPACE = "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d"
+_LEAVE_ACL = "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6e"
 
 
 def example(method, name):
@@ -24,7 +33,7 @@ def example(method, name):
     )
 
 
-def test_network_example_matches_real_three_pane_producer():
+def test_network_example_matches_real_three_pane_producer(tmp_path):
     case = example("org.network", "configured-network")
     org = case.params["org"]
     device = DirectoryDevice(
@@ -37,7 +46,8 @@ def test_network_example_matches_real_three_pane_producer():
         updated_at="2026-11-03T00:00:00+00:00",
     )
     fs = SimpleNamespace(
-        spaces=lambda: (SimpleNamespace(name=org, space_id="space-mobe-dev"),)
+        spaces=lambda: (SimpleNamespace(name=org, space_id="space-mobe-dev"),),
+        read_text=lambda space_id, path: '{"acceptRequests":true}',
     )
     store = SimpleNamespace(
         org_state=lambda name: "active",
@@ -64,6 +74,7 @@ def test_network_example_matches_real_three_pane_producer():
             to_json=lambda: {"mode": "auto", "source": "default"}
         ),
         _forwarding_supervisor=None,
+        _require_tailnet_service=lambda: make_tailnet_service(tmp_path),
         _forwarding_discovery=backend,
         _forwarding_effective=("tcp/127.0.0.1:41002",),
         _forwarding_dialed=(),
@@ -91,34 +102,6 @@ def test_network_example_matches_real_three_pane_producer():
     assert actual["paneStatus"]["mappedPeers"] == actual["paneStatus"]["sidecar"]
 
 
-def test_execute_success_link_is_decodable_and_has_matching_workflow():
-    from mobe.identity import decode_invite, parse_bootstrap_yaml
-
-    case = example("org.execute", "bootstrap-complete")
-    link = decode_invite(case.params["link"])
-    assert (link.org, link.space_id) == (case.result["org"], case.result["spaceId"])
-    assert link.inviter == link.tailnet["authority"]["owner"] == "alice"
-    assert link.inviter_device == link.tailnet["authority"]["deviceId"]
-    assert link.inviter_address == link.tailnet["authority"]["address"]
-    assert link.space_id == link.tailnet["tailnetId"]
-    assert [step.kind for step in parse_bootstrap_yaml(link.workflow_yaml)] == [
-        step["kind"] for step in case.result["steps"]
-    ]
-
-
-def test_execute_expired_link_reaches_expiry_producer():
-    import pytest
-    from mobe.identity import InviteError, decode_invite
-
-    case = example("org.execute", "expired-invite")
-    with pytest.raises(InviteError) as caught:
-        decode_invite(case.params["link"])
-    assert (caught.value.code, str(caught.value)) == (
-        case.error.code,
-        case.error.message,
-    )
-
-
 def test_removal_examples_match_real_journal(tmp_path, monkeypatch):
     import uuid
 
@@ -126,32 +109,48 @@ def test_removal_examples_match_real_journal(tmp_path, monkeypatch):
         "mobe.core.edge.services.forwarding.membership.removal.uuid.uuid4",
         lambda: uuid.UUID(int=1),
     )
-    for method, owner, device, local, role in (
-        ("org.leave", "alice", "node-1", "node-1", "member"),
-        ("org.remove", "alex", "node-alex", "node-authority", "authority"),
-    ):
-        case = example(method, "pending-confirmation")
-        table = {
-            "tailnetId": "space-mobe-dev",
-            "revision": 3,
-            "authorityDeviceId": "node-authority",
-            "role": role,
-            "members": [
-                {
-                    "owner": owner,
-                    "deviceId": device,
-                    "state": "active",
-                    "masterPublic": "nodekey:" + "3" * 64,
-                    "serverPublic": "nodekey:" + "4" * 64,
-                }
-            ],
-        }
-        service = _removal_service(tmp_path / method, local, table)
-        actual = getattr(service, method.split(".")[1])(**case.params)
-        assert example_to_json(case)["result"] == actual
+    case = example("org.remove", "pending-confirmation")
+    table = {
+        "tailnetId": "space-mobe-dev",
+        "revision": 3,
+        "authorityDeviceId": "node-authority",
+        "role": "authority",
+        "members": [
+            {
+                "owner": "alex",
+                "deviceId": "node-alex",
+                "state": "active",
+                "masterPublic": "nodekey:" + "3" * 64,
+                "serverPublic": "nodekey:" + "4" * 64,
+            }
+        ],
+    }
+    service = _removal_service(tmp_path, "node-authority", table)
+    assert example_to_json(case)["result"] == service.remove(**case.params)
 
 
-def test_network_empty_example_matches_real_forwarding_off_projection():
+def test_leave_example_matches_real_local_departure(tmp_path, monkeypatch):
+    import uuid
+
+    case = example("org.leave", "pending-confirmation")
+    table = {
+        "tailnetId": _LEAVE_SPACE,
+        "revision": 3,
+        "authorityDeviceId": "node-authority",
+        "role": "member",
+        "members": [{"owner": "alice", "deviceId": "node-1", "state": "active"}],
+    }
+    with _leave_service(tmp_path, "node-1", table) as service:
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                "mobe.core.domain.cells.kinds.org.network.lifecycle.leave.uuid.uuid4",
+                lambda: uuid.UUID(int=1),
+            )
+            actual = service.leave(**case.params)
+    assert example_to_json(case)["result"] == actual
+
+
+def test_network_empty_example_matches_real_forwarding_off_projection(tmp_path):
     from mobe.core.app.application.netendpoints.forwarding import (
         _ForwardingOpsMixin,
     )
@@ -161,6 +160,7 @@ def test_network_empty_example_matches_real_forwarding_off_projection():
             to_json=lambda: {"mode": "auto", "source": "default"}
         ),
         _forwarding_supervisor=None,
+        _require_tailnet_service=lambda: make_tailnet_service(tmp_path),
         _forwarding_discovery=None,
         _forwarding_unavailable=None,
         _forwarding_diagnostic_counters=lambda: {},
@@ -216,26 +216,31 @@ def test_network_unknown_space_example_is_a_real_translated_error():
 def test_removal_authority_refusal_is_real_journal_error(tmp_path):
     import pytest
 
-    for method, owner in (("org.leave", "alice"), ("org.remove", "alex")):
-        case = example(method, "authority-refused")
-        table = {
-            "tailnetId": "space-mobe-dev",
-            "authorityDeviceId": "node-authority",
-            "members": [
-                {"owner": owner, "deviceId": "node-authority", "state": "active"}
-            ],
-        }
-        service = _removal_service(
-            tmp_path / method,
-            "node-authority" if method == "org.leave" else "node-1",
-            table,
-        )
+    case = example("org.remove", "authority-refused")
+    table = {
+        "tailnetId": "space-mobe-dev",
+        "authorityDeviceId": "node-authority",
+        "members": [{"owner": "alex", "deviceId": "node-authority", "state": "active"}],
+    }
+    service = _removal_service(tmp_path, "node-1", table)
+    with pytest.raises(OrgNetworkError) as caught:
+        service.remove(**case.params)
+    assert (caught.value.code, str(caught.value)) == (case.error.code, case.error.message)
+
+
+def test_leave_authority_refusal_is_real_local_departure_error(tmp_path):
+    import pytest
+
+    case = example("org.leave", "authority-refused")
+    table = {
+        "tailnetId": _LEAVE_SPACE,
+        "authorityDeviceId": "node-authority",
+        "members": [{"owner": "alice", "deviceId": "node-authority", "state": "active"}],
+    }
+    with _leave_service(tmp_path, "node-authority", table) as service:
         with pytest.raises(OrgNetworkError) as caught:
-            getattr(service, method.split(".")[1])(**case.params)
-        assert (caught.value.code, str(caught.value)) == (
-            case.error.code,
-            case.error.message,
-        )
+            service.leave(**case.params)
+    assert (caught.value.code, str(caught.value)) == (case.error.code, case.error.message)
 
 
 def _removal_service(home, local, table):
@@ -249,5 +254,32 @@ def _removal_service(home, local, table):
     service._require_space = lambda org: SimpleNamespace(space_id=table["tailnetId"])
     service._org_state = lambda org: "active"
     service._org_cell_bound = None
-    service._tailnet_raw_call = lambda op, params: {"tailnets": [table]}
+    service._tailnet = make_tailnet_service(home, rpc=lambda op, params: {"tailnets": [table]})
+    service._start_tailnet = None
+    service._membership_timeout = None
+    service._join_budget = None
     return service
+
+
+@contextmanager
+def _leave_service(tmp_path, local, table):
+    runtime = OrgFsRuntime(tmp_path / "owner-state", node_id="node-owner", author="user:bob")
+    try:
+        fs = runtime.facade
+        directory = fs.create_space("group-mobe-dev", space_id=_LEAVE_SPACE)
+        acl = fs.create_space("group-mobe-dev-acl", space_id=_LEAVE_ACL)
+        fs.update_space_meta(directory.space_id, {"aclSpaceId": acl.space_id})
+        fs.invite(directory.space_id, "user:alice", "rw")
+        fs.invite(acl.space_id, "user:alice", "ro")
+        service = _removal_service(tmp_path / "home", local, table)
+        service._fs = fs
+        service._store = OrgFsDirectoryStore(fs)
+        service._log = lambda *_args, **_fields: None
+        service._leave_authority_pin = None
+        service._leave_clear_redemption = None
+        service._detach_zenoh = None
+        service._discard_member_replicas = None
+        del service._require_space
+        yield service
+    finally:
+        runtime.close()

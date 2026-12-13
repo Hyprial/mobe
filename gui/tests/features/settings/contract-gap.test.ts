@@ -1,5 +1,8 @@
 // @vitest-environment node
 // Pin the approved HTTP surface, including Secret inventory and revocation.
+// 2026-12-10: count pins are explicit approved constants; bump them together
+// with the approved-method list when a new HTTP/MethodSpec exposure is reviewed.
+// Both counts include the three org mailbox methods and exclude all fifteen retired methods.
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -19,22 +22,33 @@ const ids = new Set(operations.map(operation => operation.operationId));
 const declared = new Set(document['x-mobe-methods'].map(method => method.name));
 const httpExposed = new Set(document['x-mobe-methods']
   .filter(method => method.httpExposed === true).map(method => method.name));
+const APPROVED_HTTP_COUNT = 151;
+const APPROVED_METHOD_COUNT = 257;
 
 describe('daemon request HTTP projection gap', () => {
   // The count pin forces every new HTTP exposure through review: bump it only
   // together with the approved-method list below.
   it('pins the integrated HTTP-exposed method count', () => {
-    expect(operations).toHaveLength(122);
+    expect(operations).toHaveLength(APPROVED_HTTP_COUNT);
+    expect(operations.length).toBe(ids.size);
     expect([...ids].sort()).toEqual([...httpExposed].sort());
     expect(ids.has('management.adapter.remove.preview')).toBe(true);
     expect(ids.has('management.adapter.remove')).toBe(true);
     expect(ids.has('agent.destroy.preview')).toBe(true);
     expect(ids.has('agent.destroy')).toBe(true);
-    expect(ids.has('org.invites.list')).toBe(true);
     expect(ids.has('org.receivers.get')).toBe(false);
     expect(ids.size).toBe(operations.length);
     expect(operations.every(operation => operation.method === 'post')).toBe(true);
     expect(operations.every(operation => operation['x-mobe-http-binding'] !== undefined)).toBe(true);
+  });
+
+  it('keeps explicit org invite and join and retires account invite pickup', () => {
+    expect(ids.has('org.invite')).toBe(true);
+    expect(ids.has('org.join')).toBe(true);
+    for (const method of ['org.invites.list', 'org.invites.accept']) {
+      expect(declared.has(method), method).toBe(false);
+      expect(ids.has(method), method).toBe(false);
+    }
   });
 
   it('keeps hosts and top.snapshot HTTP-bound with declared examples', () => {
@@ -81,7 +95,6 @@ describe('daemon request HTTP projection gap', () => {
       'agent.cell.get',
       'agent.cell.update',
       'agent.rename',
-      'message.history',
       'message.query',
       'message.send',
       'message.send.key_lookup',
@@ -96,9 +109,117 @@ describe('daemon request HTTP projection gap', () => {
     }
   });
 
+  it('names every HTTP exposure and IPC-only declaration added since the 126/174 pin', () => {
+    for (const method of [
+      'agent.library.list',
+      'autoupdate.history',
+      'avatar.image.read',
+      'avatar.image.upload.append',
+      'avatar.image.upload.begin',
+      'avatar.image.upload.commit',
+      'avatar.list',
+      'avatar.set',
+      'conversations.block.edit',
+      'conversations.find',
+      'conversations.members.publish.set',
+      'conversations.read.mark',
+      'conversations.title.set',
+      'conversations.unread.list',
+      'daemon.proxy.get',
+      'daemon.proxy.set',
+      'daemon.proxy.test',
+      'daemon.restart',
+      'doctor.model-catalog',
+      'feed.blocks.get',
+      'feed.blocks.like.set',
+      'feed.blocks.list',
+      'feed.blocks.publish',
+      'feed.blocks.read',
+      'feed.blocks.ref.resolve',
+      'feed.blocks.related.list',
+      'feed.blocks.replies.list',
+      'feed.blocks.save.set',
+      'feed.blocks.status',
+      'notifications.list',
+      'notifications.seen',
+      'notifications.status',
+      'org.address',
+      'org.request',
+      'org.request_policy.set',
+      'user.device.list',
+      'user.profile.get',
+      'user.profile.set',
+      'user.provider.catalog',
+      'user.provider.setEnabled',
+    ]) {
+      expect(ids.has(method), method).toBe(true);
+    }
+    for (const method of [
+      'dispatch.matrix.resolve',
+      'workflow.remote.current',
+      'workflow.worker.stop',
+      'workflow.worker.restart',
+      'workflow.start',
+      'workflow.plan',
+      'workflow.expansion.plan',
+      'workflow.complete',
+      'workflow.fail',
+      'pac.actor.stop',
+      'pac.flag.reset',
+      'pac.flag.set',
+      'pac.graph.activate',
+      'pac.graph.close',
+      'ping',
+      'shutdown',
+      'worker.channel.request',
+      'workflow.cancel',
+      'workflow.history.status',
+      'workflow.node.inspect',
+      'workflow.status',
+      'autoupdate.trigger',
+      'down',
+      'ps',
+      'message.member_delivery.retry',
+      'mobile.pair.confirm',
+      'mobile.pair.create',
+      'mobile.pair.revoke',
+      'mobile.pair.status',
+      'user.device.approve',
+      'user.device.pairing.confirm',
+      'user.device.pairing.join',
+      'user.device.pairing.propose',
+      'user.device.receiver.select',
+      'user.device.receiver.vote',
+      'user.device.registerLocal',
+      'user.device.status',
+    ]) {
+      expect(declared.has(method), method).toBe(true);
+      expect(ids.has(method), method).toBe(false);
+    }
+  });
+
   it('exposes the cell-model conversation reads, keeping attach IPC-only and retiring link/threads', () => {
     for (const method of ['conversations.list', 'conversations.history']) {
       expect(ids.has(method), method).toBe(true);
+    }
+    for (const method of [
+      'conversations.recap.request',
+      'conversations.recap.status',
+      'conversations.recap.tags.add',
+      'conversations.recaps.list',
+      'feed.get',
+      'feed.like.set',
+      'feed.list',
+      'feed.publish',
+      'feed.read',
+      'feed.ref.resolve',
+      'feed.related.list',
+      'feed.replies.list',
+      'feed.save.set',
+      'feed.status',
+    ]) {
+      expect(declared.has(method), method).toBe(false);
+      expect(ids.has(method), method).toBe(false);
     }
     for (const method of ['threads.get', 'threads.list', 'link.list', 'link.stats', 'link.add', 'link.drop']) {
       expect(ids.has(method), method).toBe(false);
@@ -117,13 +238,9 @@ describe('daemon request HTTP projection gap', () => {
       'log.page',
       'identity.users.list',
       'identity.users.add',
-      'agent.secret.provider-write',
       'agent.secret.provider-list',
-      'agent.secret.provider-configure',
-      'agent.secret.provider-test',
       'agent.secret.grant',
       'agent.secret.revoke',
-      'agent.provider.auth.list',
     ]) {
       expect(ids.has(method), method).toBe(true);
     }
@@ -138,8 +255,9 @@ describe('daemon request HTTP projection gap', () => {
     ]) {
       expect(ids.has(method), method).toBe(false);
     }
-    expect(document['x-mobe-methods']).toHaveLength(167);
+    expect(document['x-mobe-methods']).toHaveLength(APPROVED_METHOD_COUNT);
     expect(declared.size).toBe(document['x-mobe-methods'].length);
+    expect(declared.has('session.turn.refresh')).toBe(false);
     expect(declared.has('org.personal.ensure')).toBe(false);
     expect(declared.has('agent.rename')).toBe(true);
     expect(declared.has('teleport.run')).toBe(true);

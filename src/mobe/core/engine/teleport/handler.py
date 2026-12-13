@@ -49,7 +49,7 @@ def handle_teleport_query(
     try:
         body = _serve(receiver, key, payload, local_node)
     except TeleportError as error:
-        body = encode_error_reply(key.op, key.operation_id, error)
+        body = encode_error_reply(key.op, key.operation_id, TeleportError(error.code, f"Target refused {key.op}"))
     return [(concrete, body)]
 
 

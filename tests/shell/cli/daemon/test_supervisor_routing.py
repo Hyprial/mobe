@@ -75,8 +75,9 @@ def _manager(
         config, platform="systemd", runner=runner, uid=1000, username="user"
     )
     if installed:
-        manager.unit_path.parent.mkdir(parents=True)
+        manager.unit_path.parent.mkdir(parents=True, mode=0o700)
         manager.unit_path.write_text(manager._rendered(), encoding="utf-8")
+        manager.unit_path.chmod(0o644)
     return manager, runner
 
 

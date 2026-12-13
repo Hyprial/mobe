@@ -17,6 +17,13 @@ peer hang-up sends no response. Neither event cancels an already-admitted domain
 mutation: its request handler continues to the domain's existing settlement
 boundary, and `ps.daemon.ipcRequests.active` continues to include it.
 
+For a local operator using `agent.tui.attach` with TTY handoff, the IPC client
+uses the request timeout during negotiation. Receipt of the `started` transport
+frame begins a separate eight-hour limit on that viewer session, measured by a
+monotonic clock. At expiry the client closes the connection and reports
+`IPC_TIMEOUT` locally. The daemon releases that connection's viewer and slot.
+The member stays available for a fresh attach.
+
 `ps --json` exposes the additive block:
 
 ```json

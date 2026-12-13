@@ -11,7 +11,6 @@ from typing import Any
 import pytest
 
 from mobe.core.edge.adapters.harness import codex
-from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
 THREAD_ID = "thread-11111111-2222-3333-4444-555555555555"
@@ -79,16 +78,7 @@ def _hint(method: str, params: dict[str, object]) -> dict[str, object] | None:
 
     if method == "message.settle_hint":
         return {"ok": True, "hint": "ack", "pending": True}
-    if method in {"session.turn.started", "session.turn.ended"}:
-        return {"ok": True}
     return None
-
-
-@pytest.fixture(autouse=True)
-def _legacy_runtime_context(monkeypatch: pytest.MonkeyPatch) -> None:
-    """These pre-P22 cases pin the unconfigured interactive mode."""
-
-    monkeypatch.setattr(_cli_get_services(), "_runtime_context_environment", lambda **_kwargs: None)
 
 
 class RecordingLogger:

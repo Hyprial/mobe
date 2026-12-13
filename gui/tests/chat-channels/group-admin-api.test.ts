@@ -383,5 +383,66 @@ describe('GroupAdminController', () => {
       members: [WORKER_ID],
       idempotencyKey: 'c'.repeat(43),
     })).rejects.toMatchObject({ code: 'MOCK_EXAMPLE_MISSING' });
+
+    const granted = await capabilities.groupAdmin!.setMemberPublish!({
+      conversationId: GROUP_ID,
+      memberId: WORKER_ID,
+      canPublish: true,
+    });
+    expect(granted).toEqual({ conversationId: GROUP_ID, memberId: WORKER_ID, canPublish: true });
+
+    const revoked = await capabilities.groupAdmin!.setMemberPublish!({
+      conversationId: GROUP_ID,
+      memberId: REVIEWER_ID,
+      canPublish: false,
+    });
+    expect(revoked).toEqual({ conversationId: GROUP_ID, memberId: REVIEWER_ID, canPublish: false });
+  });
+
+  it('parses member canPublish and toggles publish whitelist via conversations.members.publish.set', async () => {
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const client = createGeneratedClient({
+      async invoke<T>(method: string, params: unknown): Promise<T> {
+        calls.push({ method, params });
+        if (method === 'conversations.get') {
+          return {
+            ok: true,
+            kind: 'group',
+            conversationId: GROUP_ID,
+            title: 'release',
+            createdBy: OWNER,
+            createdAtMs: 1000,
+            self: OWNER,
+            canManageMembers: true,
+            members: [
+              { memberId: OWNER, kind: 'user', displayName: 'alice', manager: true, canPublish: true, joinedAtMs: 1000, addedBy: OWNER },
+              { memberId: WORKER_ID, kind: 'agent', displayName: 'worker', manager: false, canPublish: false, joinedAtMs: 1001, addedBy: OWNER },
+            ],
+          } as T;
+        }
+        if (method === 'conversations.members.publish.set') {
+          const input = params as { conversationId: string; memberId: string; canPublish: boolean };
+          return { conversationId: input.conversationId, memberId: input.memberId, canPublish: input.canPublish } as T;
+        }
+        throw new Error(`unexpected ${method}`);
+      },
+    });
+    const api = createGroupAdminApiFromClient(client);
+    const controller = new GroupAdminController({ api });
+    const got = await controller.loadMembers(GROUP_ID);
+    expect(got?.members.map((m) => [m.memberId, m.canPublish])).toEqual([
+      [OWNER, true],
+      [WORKER_ID, false],
+    ]);
+
+    const toggled = await controller.setMemberPublish(GROUP_ID, WORKER_ID, true);
+    expect(toggled).toEqual({ conversationId: GROUP_ID, memberId: WORKER_ID, canPublish: true });
+    expect(calls.find((call) => call.method === 'conversations.members.publish.set')?.params).toEqual({
+      conversationId: GROUP_ID,
+      memberId: WORKER_ID,
+      canPublish: true,
+    });
+    expect(controller.getSnapshot().groups[GROUP_ID]?.detail?.members.find((m) => m.memberId === WORKER_ID))
+      .toMatchObject({ memberId: WORKER_ID, canPublish: true });
   });
 });

@@ -2,14 +2,17 @@
 
 ## Preconditions
 
-隔离 daemon + 脚本化身份（无需外部服务；`real_environment_required: false`）。
+隔离 daemon + 确定性 fake codex 成员（无需外部服务与模型；`real_environment_required: false`）。
 运行：`contract/e2e/run-pac-graph-slice.py`。
 
 ## Steps
 
 1. `mobe init`（隔离根）+ `mobe agent create` 建 7 个 owner：feat-bot / pm-helper /
    pm / dev-help / dev / deploy-help / deploy；从 `agent list` 读取各自的正式 `a.<id>` URI，
-   不再用名字构造地址。脚本化 channel 身份按当前协议注册并通过 lease 心跳保持存活。
+   不再用名字构造地址。每个 owner 再以 `mobe agent start codex --headless` 由 daemon 启动，
+   harness 是确定性 fake codex 的 `complete` 模式（只结束 turn，不代为 complete/reset）；
+   PATH 上的包装记下 daemon 为该成员签发的 `MOBE_WORKER_ACTOR` / `MOBE_WORKER_SESSION_REF`。
+   不再使用已退役的 `session.register` / `session.heartbeat`。
 2. 用一个 workflow v2 JSON 文档声明 spec（丙）版的 13 节点、10 forward、2 back；
    `mobe workflow plan <file> --json` 验证后，以带唯一 operation key 的
    `mobe workflow run <file> --yes --json` 发布。format 2 的 node id 只允许 ASCII，
@@ -17,13 +20,14 @@
    `dev-不通过 → dev-reject`、`上线 → go-live`。
 3. 两个声明式负例均不落库：forward 环由 plan 以 `WORKFLOW_SCHEMA_ERROR` 拒绝；
    未注册的完整 owner URI 由 run 以 `SENDER_UNRESOLVED` 拒绝。
-4. 每个 set 由 owner 的已注册 session 运行
+4. 每个 set 以 daemon 为 owner 签发的 worker session 运行
    `mobe workflow complete <graph> <node> --request-id <current> --reason-ref <ref>`；
    每个 reset 运行 `mobe workflow reset`。human 冒充 owner、过期 sessionRef、
    错误 requestId 都被拒绝且不写 flag fact。过期 session 的 CLI 公开错误为
    `PAC_PRINCIPAL_UNVERIFIED`，其 `cause` 仍为 `CALLER_NOT_AUTHORIZED`。
 5. 首条 workflow dispatch 带 task brief reference 和 request event id，conversation 为
-   `pac-<graph>`。reset 后公开事件出现 `workflow_changed state=withdrawn`；旧 request id
+   `pac-<graph>`。live 成员以 turn 领取投递，所以一条投递要么仍在 pending，要么是该成员
+   已领取的 turn，后者以其 worker session 经 `message.read_body` 读回。reset 后公开事件出现 `workflow_changed state=withdrawn`；旧 request id
    以 `WORKFLOW_REQUEST_STALE` 拒绝，后置 flag 不自动改变。
 6. `demo` 完成后 `pm-confirm-2`（pm 的第二个确认节点）为第 1 round 的 current request，
    且 `deploy-help` 尚未收到 request。

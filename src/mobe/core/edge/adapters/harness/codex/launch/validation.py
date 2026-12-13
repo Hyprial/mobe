@@ -144,9 +144,12 @@ def _validate_codex_native_load(
     cwd: Path,
     model_provider: str | None,
     expected_session_flags: Mapping[str, object] | None = None,
+    gateway_execution=None,
     require_tool_profile: bool = False,
     shared_credential: SharedCredentialBinding | None = None,
     logger: Logger | None = None,
+    member_plugin_names: frozenset[str] = frozenset(),
+    member_policy: Mapping[str, object] | None = None,
 ) -> CodexNativeLoadEvidence:
     """Validate real app-server receipts before a P2 thread starts or resumes."""
 
@@ -314,7 +317,12 @@ def _validate_codex_native_load(
             "Codex managed launch omitted its session-flags layer"
         )
     for flags in (observed_flags, expected_flags):
-        extras = sorted(set(flags) - _CODEX_APPROVED_SESSION_FLAGS)
+        approved_policy = member_policy or {}
+        if set(approved_policy) - {'approval_policy', 'approvals_reviewer', 'sandbox_mode'} or any(
+            flags.get(key) != value for key, value in approved_policy.items()
+        ):
+            raise CodexAgentHomeError('Codex member execution policy differs from its launch')
+        extras = sorted(set(flags) - _CODEX_APPROVED_SESSION_FLAGS - set(approved_policy))
         if extras:
             raise CodexAgentHomeError(
                 "Codex session-flags layer is not an approved launch input: "
@@ -328,13 +336,19 @@ def _validate_codex_native_load(
             ("expected session-flags", expected_mcp),
         ):
             servers = _require_mapping(raw_servers, f"{label} mcp_servers")
-            extra_servers = sorted(set(servers) - _CODEX_APPROVED_MCP_SERVERS)
+            extra_servers = sorted(set(servers) - _CODEX_APPROVED_MCP_SERVERS - member_plugin_names)
             if extra_servers:
                 raise CodexAgentHomeError(
                     "Codex session-flags layer is not an approved launch input: "
                     f"mcp_servers.{extra_servers[0]}"
                 )
-            if set(servers) != _CODEX_APPROVED_MCP_SERVERS:
+            for name in member_plugin_names:
+                plugin = _require_mapping(servers.get(name), f'{label} plugin MCP server')
+                if set(plugin) != {'command', 'args'}:
+                    raise CodexAgentHomeError('Codex member plugin command has unapproved fields')
+            if member_plugin_names and set(servers) == member_plugin_names:
+                continue
+            if set(servers) - member_plugin_names != _CODEX_APPROVED_MCP_SERVERS:
                 raise CodexAgentHomeError(
                     "Codex session-flags mcp_servers must contain only mobe"
                 )
@@ -386,7 +400,12 @@ def _validate_codex_native_load(
                     "Codex custom provider must disable OpenAI authentication"
                 )
             env_key = provider_config.get("env_key")
-            if not isinstance(env_key, str) or not env_key:
+            if gateway_execution is not None:
+                if (model_provider != 'magpie' or config.get('model') != gateway_execution.model_id
+                        or provider_config.get('base_url') != gateway_execution.gateway_url + '/v1'
+                        or provider_config.get('wire_api') != 'responses' or env_key):
+                    raise CodexAgentHomeError('Codex loaded a different model gateway configuration')
+            elif not isinstance(env_key, str) or not env_key:
                 raise CodexAgentHomeError(
                     "Codex custom provider must name an environment key"
                 )

@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 
 from mobe.core.app.autoupdate import (
     AUTOUPDATE_CHILD_ENV,
@@ -28,13 +30,18 @@ from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTranspo
 
 
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
+from tests.support.upgrade_channel import pin_install_kind
+
+
+@pytest.fixture(autouse=True)
+def _script_install(monkeypatch):
+    pin_install_kind(monkeypatch)
 
 
 
 def _home_with_auto_upgrade(tmp_path: Path, name: str = "home") -> Path:
-    """A scheduler home with guard 1 explicitly opted in (spec r1: the
-    autoUpgrade switch defaults OFF, so a scheduling-mechanics test must
-    write the settings.json opt-in itself)."""
+    """A scheduler home that explicitly opts in, so a scheduling-mechanics
+    test does not depend on the script-install default."""
 
     home = tmp_path / name
     home.mkdir(mode=0o700)
@@ -78,9 +85,6 @@ def test_scheduler_runs_off_thread_and_preserves_daemon_path(
     scheduler = InProcessAutoUpdateScheduler(
         state_dir=tmp_path,
         runner=runner,
-        # Scheduling mechanics only: explicit autoUpgrade opt-in so the
-        # default-off guard (spec r1) cannot silently skip the run under
-        # test.
         mobe_home=_home_with_auto_upgrade(tmp_path),
     )
     scheduler.start()

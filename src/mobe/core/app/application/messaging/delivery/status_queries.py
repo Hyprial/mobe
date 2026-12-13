@@ -181,7 +181,7 @@ class _DeliveryStatusMixin:
             # drop the bare-name rows.
             sender = _actor(params)
             resolved = self._resolve_consumer_identity(sender)
-            keys = [resolved]
+            keys = list(self._consumer_read_keys(resolved))
             if resolved != sender:
                 keys.append(sender)
             elif ":" not in sender:

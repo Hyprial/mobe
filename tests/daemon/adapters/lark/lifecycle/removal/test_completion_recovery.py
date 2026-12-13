@@ -28,9 +28,9 @@ class _RejectCompletion:
 
 
 @pytest.mark.parametrize("operation", ["ordinary", "reserved", "failed"])
-def test_completed_stop_recovers_without_replaying_the_effect(operation):
+def test_completed_stop_recovers_without_replaying_the_effect(operation, actor_host):
     launcher = _Launcher()
-    runtime = AdapterRuntime(launcher, ChannelConfiguration(gateways=(_gateway("app"),)))
+    runtime = AdapterRuntime(launcher, ChannelConfiguration(gateways=(_gateway("app"),)), actor_host=actor_host)
     blocked = None
     original_stop = None
     try:
@@ -76,9 +76,9 @@ def test_completed_stop_recovers_without_replaying_the_effect(operation):
         runtime.stop()
 
 
-def test_late_undelivered_stop_recovers_after_actor_generation_restart():
+def test_late_undelivered_stop_recovers_after_actor_generation_restart(actor_host):
     launcher = _Launcher()
-    runtime = AdapterRuntime(launcher, ChannelConfiguration(gateways=(_gateway("app"),)))
+    runtime = AdapterRuntime(launcher, ChannelConfiguration(gateways=(_gateway("app"),)), actor_host=actor_host)
     blocked = None
     try:
         runtime.start("app")

@@ -1,5 +1,10 @@
 """E2E-004 scenarios / probes; explicit callbacks keep entrypoint seams live."""
 
+# Decisions:
+# - 2026-12-09: LarkAdapter takes an injected actor host and alarm factory
+#   (2026-12-08 product change). The probes share one process-wide
+#   ActorHostCustody and use LARK_WORKER_ALARMS, as the worker entry does.
+
 from __future__ import annotations
 
 import json
@@ -9,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 from mobe.core.edge.adapters.platform.lark import (
     ActorTarget,
     HarnessDelivery,
@@ -21,6 +28,9 @@ from mobe.core.edge.adapters.platform.lark import (
 )
 from mobe.kernel.impl.log import Logger
 from feishu.evidence import ContractFailure, native_id_label, text_digest
+
+
+_PROBE_HOSTS = ActorHostCustody(None, owner="lark-e2e-probes")
 
 
 @dataclass(frozen=True)
@@ -122,14 +132,19 @@ def nontext_roundtrip(
     )
     if harness.get("target_actor_id") != _ports.ACTOR.actor_id:
         raise ContractFailure(f"{label} did not reach the expected actor")
-    # The agent-visible text is what Harness received, not merely what the
-    # normalizer produced; assert on that copy too.
-    if expected_text is not None and harness.get("text_digest") != text_digest(
-        expected_text
-    ):
-        raise ContractFailure(
-            f"{label} agent-visible text differs from the normalized body"
-        )
+    if expected_text is not None:
+        expected_agent_text = expected_text
+        if expected_message_type in {"file", "image"}:
+            expected_agent_text += (
+                f"\n\n[Fetch media: mobe adapter media get {_ports.APP_NAME} <ref>]"
+            )
+        expected_agent_digest = text_digest(expected_agent_text)
+        if harness.get("text_digest") != expected_agent_digest:
+            raise ContractFailure(
+                f"{label} agent-visible text differs from the expected Harness body "
+                f"(expected digest {expected_agent_digest}, "
+                f"observed {harness.get('text_digest')} length {harness.get('text_length')})"
+            )
     reply_text = f"CONTRACT_LARK_{label.upper()}_REPLY_{nonce}"
     command_id, delivery_id = _ports.issue_delivery(
         command_dir,
@@ -180,6 +195,7 @@ def nontext_roundtrip(
         "reply_native": native_reply_id,
         "message_type": sdk.get("message_type"),
         "text_length": sdk.get("text_length"),
+        "agent_text_digest": harness.get("text_digest"),
         "dead_letters": len(after),
         "reply_text": reply_text,
     }
@@ -240,6 +256,8 @@ def assert_provider_failure(
         harness=harness,
         routes=_ports.ChildRoutes(chat_id),
         channel_actor_id=f"adapter:e2e:lark:{_ports.APP_NAME}",
+        actor_host=_PROBE_HOSTS.host,
+        alarms=LARK_WORKER_ALARMS,
     )
     outcome = adapter.handle_delivery(
         HarnessDelivery(
@@ -342,6 +360,8 @@ def _probe_adapter(
         routes=_ports.ChildRoutes(chat_id),
         channel_actor_id=f"adapter:e2e:lark:{_ports.APP_NAME}",
         logger=Logger.adapter(state_path.parent, name=_ports.APP_NAME),
+        actor_host=_PROBE_HOSTS.host,
+        alarms=LARK_WORKER_ALARMS,
     )
     return adapter, harness, lark_port
 
@@ -509,6 +529,8 @@ def assert_live_unsupported_alarm(
         routes=_ports.ChildRoutes(chat_id),
         channel_actor_id=f"adapter:e2e:lark:{_ports.APP_NAME}",
         logger=Logger.adapter(root / "live-unsupported-logs", name=_ports.APP_NAME),
+        actor_host=_PROBE_HOSTS.host,
+        alarms=LARK_WORKER_ALARMS,
     )
     outcome = adapter.handle_sdk_event(
         sdk_event(

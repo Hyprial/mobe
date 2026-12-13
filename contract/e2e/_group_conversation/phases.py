@@ -27,7 +27,7 @@ from _daemon_runner import (
     short_temp_root,
     teardown_guard,
 )
-from .cli import SessionHeartbeat, owner
+from .cli import install_members, owner
 
 from . import steps
 from .fixture import BLOCKED, FAIL, NOT_RUN, PASS, Report, evidence
@@ -39,7 +39,8 @@ LEFTOVER_WAIT = 15.0
 
 BASE = (
     ("GC-01", "cli:message group create/show/list", ("GC-00",), steps.gc01_create),
-    ("GC-00b", "fixture: session.register + heartbeat thread", ("GC-00",), steps.sessions),
+    ("GC-00b", "fixture: agent start codex --headless; daemon-minted sessions", ("GC-00",),
+     steps.sessions),
     ("GC-02", "cli:owner message send --conversation; durable inbox rows", ("GC-00b", "group"),
      steps.gc02_owner_send),
     ("GC-03", "cli:agent-session message reply; message history", ("GC-02",), steps.gc03_turns),
@@ -115,12 +116,12 @@ def run(harness: str | None) -> int:
                 daemon.env.update(provider_environment(provider, daemon.env))
             if daemon.env.get("MOBE_HOME") == str(Path.home() / ".mobe"):
                 raise AssertionError("refusing to run against the production home")
-            heartbeat = SessionHeartbeat(daemon)
-            with teardown_guard(heartbeat.stop, daemon.stop, daemon.wait_stopped,
+            personality = install_members(daemon)
+            with teardown_guard(daemon.stop, daemon.wait_stopped,
                                 record=lambda error: evidence("GC-CLEANUP", error=error)):
                 daemon.start()
                 world = steps.World(daemon=daemon, owner=owner(daemon), nonce=NONCE,
-                                    heartbeat=heartbeat)
+                                    personality=personality)
                 world.remember_pid()
                 report.run("GC-12a", "ps: the running daemon is visible to the leftover check", (),
                            lambda: check_visible(world.daemon_pids))

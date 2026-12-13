@@ -25,7 +25,7 @@ from nio import (
     WhoamiResponse,
 )
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports.platform import (
     CustodyReceipt,
     canonical_json_v1,
     freeze_json_v1,
