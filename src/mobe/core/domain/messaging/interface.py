@@ -1,11 +1,14 @@
 """Public messaging services and conversation block operations."""
 
 from .conversations import (
+    BlockCoverage,
     BlockEdit,
+    SessionBlock,
     BlockOverlays,
     BlockPublish,
     BlockStore,
     ConversationReactions,
+    conversation_cell_id,
     EMPTY_OVERLAYS,
     ENTRY_MAX_BYTES,
     PublishRight,
@@ -23,22 +26,32 @@ from .conversations import (
     publish_right_key,
     read_blocks,
     recap_fields,
+    recap_input_allowed,
+    stable_agent_block_id,
     tags_for,
     thread_filtered,
     update_blocks,
 )
 from .feed import PersonalState, ViewerState
+from .inbox.contracts.summary import summary_from_text
+from .inbox.authority.turns import TurnRoute, TurnRouteReader
 from .user_delivery.actor import UserDeliveryActor
 from .user_delivery.receiver import ReceiverUserDelivery
 
 __all__ = [
+    "BlockCoverage",
     "BlockEdit",
+    "SessionBlock",
+    "TurnRoute",
+    "TurnRouteReader",
     "BlockOverlays",
     "BlockPublish",
     "BlockStore",
     "ConversationReactions",
     "PersonalState",
     "ViewerState",
+    "conversation_cell_id",
+    "summary_from_text",
     "EMPTY_OVERLAYS",
     "ENTRY_MAX_BYTES",
     "PublishRight",
@@ -58,6 +71,8 @@ __all__ = [
     "publish_right_key",
     "read_blocks",
     "recap_fields",
+    "recap_input_allowed",
+    "stable_agent_block_id",
     "tags_for",
     "thread_filtered",
     "update_blocks",

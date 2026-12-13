@@ -22,7 +22,7 @@ import time
 import weakref
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from mobe.core.runtime.ports.interface import Registration, UserDeliveryPort
@@ -227,6 +227,10 @@ from mobe.core.app.application.messaging.visibility import _SENDER_AUTH_ENFORCE,
 from mobe.core.app.application.netendpoints.endpoints import _endpoint_list, _isolated_endpoints, _resolve_forwarding, network_isolated_from_environment
 from mobe.core.edge.api.ipc.params import JsonObject
 from mobe.core.edge.api.ipc.server import _IPC_MAX_CLIENTS, _IpcListener, _IpcStream
+
+if TYPE_CHECKING:
+    from mobe.core.app.session_plugins import SessionPluginHost
+
 
 class DaemonApplication(
     _OnboardingAssemblyMixin,
@@ -496,6 +500,7 @@ class DaemonApplication(
         self._forwarding_reconcile_requests = self._new_forwarding_reconcile_requests()
         self._session_route_coordinator: SessionRouteCoordinator | None = None
         self._hook_bus: Any | None = None
+        self._session_plugins: SessionPluginHost | None = None
         self._daemon_hooks: Any | None = None
         self._delivery_hooks: Any | None = None
         self._transport: TransportSessionAuthority | None = None

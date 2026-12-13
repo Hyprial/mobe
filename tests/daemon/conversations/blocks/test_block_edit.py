@@ -20,6 +20,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.document.document_support import caller, cell_of, record_daemon
 from tests.daemon.conversations.group_messages.group_message_support import (
     OWNER,
+    deliver_row,
     group_daemon,
     make_group,
     messages,
@@ -141,3 +142,212 @@ def test_direct_block_edit_preserves_body_release_digest(
     assert resolved is not None
     assert hashlib.sha256(resolved).hexdigest() == original_sha
     assert json.loads(resolved)["message"] == "original direct recap"
+
+
+def test_session_editor_rejects_unbound_agent_uri(golden_daemon, monkeypatch) -> None:
+    from mobe.core.app.application.messaging.inbox_surface.blocks import edit_own_block_as_agent
+
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    recap = send(booted, group, "original", "alpha", key="alpha-only", kind="recap")
+    with pytest.raises(TypeError, match="agent_uri"):
+        edit_own_block_as_agent(
+            booted.app, agent_uri=booted.address("alpha"), conversation_id=group,
+            block_id=recap["messageId"], message="unbound edit",
+        )
+    assert messages(booted, group)[0]["message"] == "original"
+
+
+def test_plugin_can_only_edit_as_the_agent_bound_to_the_active_turn(golden_daemon, monkeypatch) -> None:
+    from dataclasses import replace
+
+    from mobe.core.app.application.messaging.inbox_surface.blocks import edit_own_block_as_agent, read_block_edit
+    from mobe.core.app.application.messaging.session_writes import conversation_port
+    from mobe.core.app.session_plugins import SessionBlockPermissionError, SessionPluginHost
+    from mobe.kernel import HookEvent
+
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    alpha = booted.address("alpha")
+    beta = booted.address("beta")
+    block_id = send(booted, group, "original", "alpha", key="owner-turn", kind="recap")["messageId"]
+    completed = []
+
+    class Writer:
+        name = "recap"
+
+        def on_turn_completed(self, turn, ctx):
+            if turn.agent_id == beta:
+                with pytest.raises(AttributeError):
+                    ctx.agent_id = alpha
+                with pytest.raises(SessionBlockPermissionError):
+                    edit_own_block_as_agent(
+                        booted.app, binding=replace(turn, agent_id=alpha),
+                        block_id=block_id, message="replaced turn",
+                    )
+            with pytest.raises(SessionBlockPermissionError):
+                ctx.edit_own_block(block_id=block_id, body="wrong target", covered_cursor=None)
+            completed.append(turn)
+
+    host = SessionPluginHost(plugins=(Writer(),), conversation_port=conversation_port(booted.app), inbox=booted.app._inbox)
+    try:
+        for seq, agent in enumerate((beta, alpha), 1):
+            deliver_row(booted, group, None, "beta" if agent == beta else "alpha", row_id=f"route-{seq}")
+            host.observe(HookEvent(
+                event="turn.completed", kind="observe", emitted_at_ms=100, seq=seq, source="daemon.turns",
+                actor=agent, payload={
+                    "deliveryId": f"route-{seq}", "agent_uri": alpha, "conversation": group, "turnId": f"turn-{seq}", "sender": OWNER,
+                    "startedAtMs": 80, "endedAtMs": 100, "status": "completed",
+                },
+            ))
+            assert host.wait_idle(3.0)
+            assert len(completed) == seq and completed[-1].agent_id == agent
+            if agent == beta:
+                assert messages(booted, group)[0]["message"] == "original"
+                assert read_block_edit(booted.app, conversation_id=group, block_id=block_id) is None
+        with pytest.raises(SessionBlockPermissionError):
+            edit_own_block_as_agent(booted.app, binding=completed[-1], block_id=block_id, message="expired")
+        [result] = messages(booted, group)
+        assert result["message"] == "original"
+        assert read_block_edit(booted.app, conversation_id=group, block_id=block_id) is None
+    finally:
+        assert host.close(3.0)
+
+
+def test_active_turn_posts_and_finds_its_own_recap(golden_daemon, monkeypatch) -> None:
+    from mobe.core.app.application.messaging.session_writes import conversation_port
+    from mobe.core.app.session_plugins import SessionPluginHost
+    from mobe.kernel import HookEvent
+
+    boot = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(boot)
+    actor = boot.address("alpha")
+    written = []
+
+    class Writer:
+        name = "recap"
+
+        def on_turn_completed(self, turn, ctx):
+            ctx.write_block(kind="recap", body="summary", covered_cursor="m1")
+            written.append(ctx.own_block("recap"))
+
+    host = SessionPluginHost(plugins=(Writer(),), conversation_port=conversation_port(boot.app), inbox=boot.app._inbox)
+    try:
+        deliver_row(boot, group, None, "alpha", row_id="seed")
+        host.observe(HookEvent(
+            event="turn.completed", kind="observe", emitted_at_ms=100, seq=1, source="daemon.turns",
+            actor=actor, payload={
+                "deliveryId": "seed", "conversation": group, "turnId": "first", "sender": OWNER,
+                "startedAtMs": 80, "endedAtMs": 100, "status": "completed",
+            },
+        ))
+        assert host.wait_idle(3.0)
+        [own] = written
+        [row] = messages(boot, group, "beta")
+        assert own.block_id == row["blockId"] and own.author == actor
+        assert own.covered_cursor == "m1" and own.plugin_name == "recap"
+        assert row["message"] == "summary" and row["author"] == boot.agent_id("alpha")
+        assert "coveredCursor" not in row and "pluginName" not in row
+        from mobe.core.domain.messaging.interface import read_blocks
+        from tests.daemon.conversations.group_messages.group_message_support import handle
+
+        placement = boot.app._conversation_placement
+        space = placement.write_space(placement.authority())
+
+        def positions():
+            values = read_blocks(boot.fs, space, group)
+            return [json.loads(v) for v in values.values() if '"coveredCursor"' in v]
+
+        [initial] = positions()
+        assert initial["pluginName"] == "recap" and initial["coveredCursor"] == "m1"
+        assert initial["blockId"] == own.block_id and "message" not in initial
+        handle(boot, "conversations.block.edit", "alpha", conversationId=group, blockId=own.block_id, message="manual")
+        [edit] = positions()
+        assert edit["coveredCursor"] == "m1" and edit["message"] == "manual"
+        assert edit["pluginName"] == "recap"
+    finally:
+        assert host.close(3.0)
+
+
+def test_only_confirmed_source_interactions_are_recap_input():
+    from mobe.core.domain.messaging.interface import recap_input_allowed
+
+    item = {"messageId": "speech", "kind": "message", "message": "hello", "messageClass": "interaction",
+            "conversationId": "group", "from": "author", "to": "group"}
+
+    def allowed(row):
+        return recap_input_allowed(
+            row, source="group", members={"author", "reader"}, reader="reader", plugin_written=False,
+        )
+
+    assert allowed(item)
+    assert not allowed({k: v for k, v in item.items() if k != "messageClass"})
+    for change in (
+        {"messageClass": None}, {"messageClass": "private"}, {"messageClass": "unknown"},
+        {"messageClass": "system"}, {"kind": "tool"}, {"kind": "recap"}, {"bodyOmitted": "redacted"},
+        {"system": {}}, {"message": ""}, {"from": "outsider"}, {"conversationId": "other"},
+    ):
+        assert not allowed(item | change)
+    assert not recap_input_allowed(
+        item, source="group", members={"author", "reader"}, reader="reader", plugin_written=True,
+    )
+
+
+def test_real_recap_messages_exclude_removed_speakers(golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.session_writes import conversation_port
+    from mobe.core.app.session_plugins import SessionPluginHost
+    from mobe.kernel import HookEvent
+
+    boot = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(boot)
+    send(boot, group, "former member", "beta", key="before")
+    send(boot, group, "still present", key="owner")
+    boot.call("conversations.members.remove", conversationId=group, memberId=boot.agent_id("beta"), idempotencyKey="rm")
+    seen = []
+
+    class Reader:
+        name = "recap"
+
+        def on_turn_completed(self, turn, ctx):
+            seen.extend(row.body for row in ctx.new_visible_messages())
+
+    host = SessionPluginHost(plugins=(Reader(),), conversation_port=conversation_port(boot.app), inbox=boot.app._inbox)
+    try:
+        deliver_row(boot, group, None, "alpha", row_id="present")
+        host.observe(HookEvent("turn.completed", "observe", 100, 1, "daemon.turns",
+                               actor=boot.address("alpha"), payload={
+                                   "deliveryId": "present", "conversation": group, "turnId": "t1", "status": "completed",
+                               }))
+        assert host.wait_idle(3)
+        assert seen == ["still present"]
+    finally:
+        assert host.close()
+
+
+def test_recap_reader_sees_only_the_confirmed_direct_pair(golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.session_writes import conversation_port
+    from mobe.core.app.session_plugins import SessionPluginHost
+    from mobe.kernel import HookEvent
+
+    boot = record_daemon(golden_daemon, monkeypatch)
+    did = boot.send(ALPHA, BETA, "design", "included")
+    boot.send(GAMMA, BETA, "design", "excluded")
+    boot.settle()
+    seen = []
+
+    class Reader:
+        name = "recap"
+
+        def on_turn_completed(self, turn, ctx):
+            seen.extend(row.body for row in ctx.new_visible_messages())
+
+    host = SessionPluginHost(plugins=(Reader(),), conversation_port=conversation_port(boot.app), inbox=boot.app._inbox)
+    try:
+        host.observe(HookEvent("turn.completed", "observe", 100, 1, "daemon.turns",
+                               actor=BETA, payload={
+                                   "deliveryId": did, "conversation": "design", "turnId": "t1", "sender": ALPHA, "status": "completed",
+                               }))
+        assert host.wait_idle(3)
+        assert seen == ["body included"]
+    finally:
+        assert host.close()

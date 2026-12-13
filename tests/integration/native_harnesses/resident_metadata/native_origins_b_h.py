@@ -559,4 +559,13 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/messaging/feed/service.py": ("resident", ("new-module: conversation-backed daemon feed query and interaction service (slice 4c)",)),
     "core/domain/messaging/feed/__init__.py": ("resident", ("new-module: messaging feed personal state API",)),
     "core/domain/messaging/feed/personal.py": ("resident", ("new-module: viewer saves and conversation read watermarks",)),
+    "core/domain/messaging/inbox/authority/turns.py": ("resident", ("new-module: typed inbox turn routes",)),
+    "core/app/session_plugins/__init__.py": ("binding", ("new-module: session plugins public face (feed-recap slice 2)",)),
+    "core/app/session_plugins/impl/__init__.py": ("binding", ("new-module: session plugins internal package entry (feed-recap slice 2)",)),
+    "core/app/session_plugins/impl/binding.py": ("resident", ("new-module: turn event binding resolution for session plugins (feed-recap slice 2)",)),
+    "core/app/session_plugins/impl/config.py": ("resident", ("new-module: per-agent session plugin config reader (feed-recap slice 2)",)),
+    "core/app/session_plugins/impl/contracts.py": ("resident", ("new-module: SessionPlugin protocol, SessionContext, and block port contracts (feed-recap slice 2)",)),
+    "core/app/session_plugins/impl/host.py": ("resident", ("new-module: background off-actor SessionPluginHost with dedup, coalescing, and retries (feed-recap slice 2)",)),
+    "core/app/session_plugins/impl/wiring.py": ("resident", ("new-module: daemon composition wiring for session plugins (feed-recap slice 2)",)),
+    "core/app/application/messaging/session_writes.py": ("resident", ("new-module: authenticated session block writes",)),
 }

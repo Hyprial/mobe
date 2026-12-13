@@ -175,7 +175,7 @@ def require_group_sender(group_id: str, author: str | None, member) -> None:
 
 
 def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
-                  summary: str, block: dict[str, Any]) -> dict[str, Any]:
+                  summary: str, block: dict[str, Any], recorded_message_id: str | None = None) -> dict[str, Any]:
     """``message.send`` to a group: one entry in its document."""
 
     group_id = str(params["conversationId"])
@@ -193,7 +193,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
     log = group_log(app)
     entries, state = _existing(log, group_id)
     operation_id = str(params.get("idempotencyKey") or uuid4())
-    entry_id = str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{group_id}:0"))
+    entry_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{group_id}:0"))
     stored = next((entry for entry in entries if entry.entry_id == entry_id), None)
     if stored is not None:
         if stored.sender != author:
