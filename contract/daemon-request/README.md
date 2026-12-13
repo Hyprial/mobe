@@ -592,9 +592,8 @@ the `notifications.*` and `avatar.*` families, `agent.library.list`,
 `user.device.list`, `user.profile.get`, `user.profile.set`, `daemon.restart`,
 `autoupdate.history` and the ten original post-based feed operations.
 
-Of the new block operations, `conversations.block.edit`,
-`conversations.members.publish.set` and `feed.blocks.publish` are live.
-The other nine `feed.blocks.*` operations are declared only.
+All ten `feed.blocks.*` methods are live, together with `conversations.block.edit`
+and `conversations.members.publish.set`.
 
 Avatar pictures move in chunks (`avatar.image.upload.begin/append/commit`,
 `avatar.image.read`; 64 KiB per chunk) because the GUI session host caps a
