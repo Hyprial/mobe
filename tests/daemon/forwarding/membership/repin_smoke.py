@@ -16,8 +16,9 @@ import tempfile
 from mobe.daemon import DaemonStateOwnershipFence, ensure_device_key, verify_tailcat_sidecar
 from mobe.core.edge.services.forwarding.controller import ForwardingSidecarController
 from mobe.core.edge.services.forwarding.membership.maintenance import TailnetMaintenance
-from mobe.core.edge.services.forwarding.membership.removal import RemovalJournal
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError
+from mobe.core.edge.services.tailnet import TailnetService
+from mobe.core.runtime.ports import RevokeRequest, RootSpace
 from mobe.identity import address_path, device_key_path
 
 
@@ -64,24 +65,44 @@ def run(binary: Path, relay_binary: Path):
                 'operationId': 'initial', 'tailnetId': 'space', 'authority': authority,
                 'members': rows, 'migration': {'source': 'directory-0.5.5',
                                               'sourceDigest': 'a' * 64, 'completed': True}})
-            journal = RemovalJournal(root / 'old', controllers[0].membership_request,
-                                     local_device='old', operator='alice')
+            tailnet = TailnetService(home=root / 'old', rpc=controllers[0].membership_request)
+            space_target = tailnet.bind(RootSpace(space_id='space'))
             upper_calls = []
-            def upper():
-                upper_calls.append('committed')  # Isolated orchestration, not real OrgFS acceptance.
-            first = journal.remove('space', 'bob', confirmed=False, upper=upper)
+
+            def run_remove(*, confirmed: bool, operation_id: str | None = None, device_ids: list[str] | None = None):
+                plan = tailnet.prepare_revoke(
+                    space_target,
+                    RevokeRequest(owner='bob'),
+                    confirmed=confirmed,
+                    operation_id=operation_id,
+                    device_ids=tuple(device_ids) if device_ids is not None else None,
+                    seat_snapshot=None,
+                    local_device='old',
+                    operator='alice',
+                )
+                if plan.phase not in ('orgfs-pending', 'tailnet-pending'):
+                    return plan.to_public_dict()
+                if plan.phase == 'orgfs-pending' and plan.needs_upper_write:
+                    upper_calls.append('committed')
+                return tailnet.commit_revoke(
+                    space_target,
+                    plan,
+                    upper_receipt='committed',
+                    local_device='old',
+                    operator='alice',
+                ).to_public_dict()
+
+            first = run_remove(confirmed=False)
             controllers[0].membership_request('member-announce', {'operationId': 'announce-initial',
                 'tailnetId': 'space', 'address': rows[0]['address'], 'clientPublicByServer': {}})
             try:
-                journal.remove('space', 'bob', confirmed=True, upper=upper,
-                               operation_id=first['operationId'], device_ids=first['deviceIds'])
+                run_remove(confirmed=True, operation_id=first['operationId'], device_ids=first['deviceIds'])
                 raise AssertionError('expected an explicit revision conflict')
             except ForwardingSidecarError as error:
                 assert error.code == 'REVISION_CONFLICT'
-            preview = journal.remove('space', 'bob', confirmed=False, upper=upper)
+            preview = run_remove(confirmed=False)
             assert preview['phase'] == 'revision-confirmation'
-            removed = journal.remove('space', 'bob', confirmed=True, upper=upper,
-                                     operation_id=preview['operationId'], device_ids=preview['deviceIds'])
+            removed = run_remove(confirmed=True, operation_id=preview['operationId'], device_ids=preview['deviceIds'])
             assert removed['phase'] == 'complete' and removed['operationId'] == first['operationId']
             assert upper_calls == ['committed'] and removed['revisionAudit']
             assert Path(removed['result']['backupPath']).is_file()

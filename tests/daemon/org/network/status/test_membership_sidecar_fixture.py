@@ -4,8 +4,9 @@ from copy import deepcopy
 import pytest
 from tests.support.tailnet_membership import confirmation, confirm_removal
 
-from mobe.core.edge.services.forwarding.membership.removal import RemovalJournal
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
+from mobe.core.edge.services.tailnet import TailnetService
+from mobe.core.runtime.ports import RevokeRequest, RootSpace
 from tests.support.tailnet_membership import FakeMembershipSidecar, member
 
 
@@ -144,26 +145,79 @@ def test_fixture_does_not_accept_retired_or_incomplete_operations(op, params):
     assert refused.value.code == "BAD_REQUEST"
 
 
+def _run_port_remove(
+    service: TailnetService,
+    tailnet_id: str,
+    owner: str,
+    *,
+    confirmed: bool,
+    upper,
+    local_device: str,
+    operation_id: str | None = None,
+    device_ids: list[str] | None = None,
+):
+    target = service.bind(RootSpace(space_id=tailnet_id))
+    plan = service.prepare_revoke(
+        target,
+        RevokeRequest(owner=owner),
+        confirmed=confirmed,
+        operation_id=operation_id,
+        device_ids=tuple(device_ids) if device_ids is not None else None,
+        seat_snapshot=None,
+        local_device=local_device,
+        operator=local_device,
+    )
+    if plan.phase not in ("orgfs-pending", "tailnet-pending"):
+        return plan.to_public_dict()
+    if plan.phase == "orgfs-pending" and plan.needs_upper_write:
+        upper()
+    return service.commit_revoke(
+        target,
+        plan,
+        upper_receipt="committed",
+        local_device=local_device,
+        operator=local_device,
+    ).to_public_dict()
+
+
 def test_removal_freezes_targets_and_cannot_revoke_before_upper_layer_commit(tmp_path):
     sidecar, _ = initialized()
-    journal = RemovalJournal(tmp_path, sidecar.membership_request, local_device="node-a")
+    service = TailnetService(home=tmp_path, rpc=sidecar.membership_request)
     upper_calls = []
 
     def upper():
         assert not any(op == "member-revoke" for op, _ in sidecar.calls)
         upper_calls.append("committed")
 
-    pending = journal.remove("org", "bob@example", confirmed=False, upper=upper)
+    pending = _run_port_remove(
+        service, "org", "bob@example", confirmed=False, upper=upper, local_device="node-a"
+    )
     assert pending["phase"] == "pending-confirmation"
     assert pending["deviceIds"] == ["node-b"]
     assert upper_calls == []
     sidecar.failures["member-revoke"] = "AUTHORITY_UNREACHABLE"
     with pytest.raises(ForwardingSidecarError):
-        journal.remove("org", "bob@example", confirmed=True, upper=upper, **confirmation(pending))
+        _run_port_remove(
+            service,
+            "org",
+            "bob@example",
+            confirmed=True,
+            upper=upper,
+            local_device="node-a",
+            **confirmation(pending),
+        )
     assert upper_calls == ["committed"]
     sent = deepcopy(sidecar.calls[-1])
     del sidecar.failures["member-revoke"]
-    done = journal.remove("org", "bob@example", confirmed=True, upper=upper, **confirmation(pending))
+    done = _run_port_remove(
+        service,
+        "org",
+        "bob@example",
+        confirmed=True,
+        upper=upper,
+        local_device="node-a",
+        **confirmation(pending),
+    )
     assert done["phase"] == "complete"
     assert done["operationId"] == pending["operationId"]
     assert done["zenohDeny"] == "not-implemented-0.5.5.1"
@@ -175,12 +229,26 @@ def test_non_authority_administrative_removal_stays_pending_without_upper_write(
     authority, _ = initialized()
     remote = authority.for_device("bob@example", "node-b")
     authority.tailnets["org"]["members"]["node-c"] = member("carol@example", "node-c")
-    journal = RemovalJournal(tmp_path, remote.membership_request, local_device="node-b")
+    service = TailnetService(home=tmp_path, rpc=remote.membership_request)
 
     def forbidden():
         pytest.fail("A non-authority cannot commit another member's removal")
 
-    result = confirm_removal(journal.remove, "org", "carol@example", upper=forbidden)
+    result = confirm_removal(
+        lambda tid, owner, *, confirmed, upper, operation_id=None, device_ids=None: _run_port_remove(
+            service,
+            tid,
+            owner,
+            confirmed=confirmed,
+            upper=upper,
+            local_device="node-b",
+            operation_id=operation_id,
+            device_ids=device_ids,
+        ),
+        "org",
+        "carol@example",
+        upper=forbidden,
+    )
     assert result["phase"] == "pending-authority"
     assert result["deviceIds"] == ["node-c"]
     assert not any(op == "member-revoke" for op, _ in remote.calls)

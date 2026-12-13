@@ -4,6 +4,11 @@
 # - Live supervisor resolution allows the single per-home TailnetService to be
 #   constructed at DaemonApplication startup before the sidecar launches and to
 #   follow supervisor restarts transparently.
+# Decision record (tailnet-module-unification slice 3, 2026-12-13):
+# - Distinguishes a locally absent/disappeared supervisor via internal subclass
+#   SidecarUnavailableError(ForwardingSidecarError) raised on the single caller
+#   resolution in SidecarRpc.request so callers never conflate local
+#   unavailability with a remote sidecar MEMBERSHIP_NOT_INITIALIZED refusal.
 """Sidecar RPC and observation seam for the unified tailnet service."""
 
 from __future__ import annotations
@@ -39,6 +44,10 @@ def _validate_deadline(deadline: float | None) -> float | None:
     if value < 0:
         raise ValueError("deadline must be non-negative")
     return value
+
+
+class SidecarUnavailableError(ForwardingSidecarError):
+    """Local unavailability when no active sidecar caller is resolved."""
 
 
 class SidecarRpc:
@@ -77,7 +86,7 @@ class SidecarRpc:
         bound = _validate_deadline(deadline)
         caller = self._active_rpc()
         if caller is None:
-            raise ForwardingSidecarError(
+            raise SidecarUnavailableError(
                 "Tailnet sidecar unavailable.",
                 code="MEMBERSHIP_NOT_INITIALIZED",
             )
@@ -105,4 +114,4 @@ class SidecarRpc:
         return current, observation
 
 
-__all__ = ["SidecarRpc"]
+__all__ = ["SidecarRpc", "SidecarUnavailableError"]

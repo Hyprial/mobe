@@ -159,15 +159,15 @@ def test_preview_recovers_a_committed_revoke_whose_reply_was_lost(runtime, home)
     from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
     service, table = setup(runtime, home)
     preview = service.remove(ORG, USER, device_ids=['b1'])
-    original = service._membership_request
+    original = service._tailnet._rpc._rpc
 
-    def lose_reply(op, params):
-        result = original(op, params)
+    def lose_reply(op, params, *, timeout=None):
+        result = original(op, params, timeout=timeout)
         if op == 'member-revoke':
             raise ForwardingSidecarError('reply lost after commit', code='AUTHORITY_UNREACHABLE')
         return result
 
-    service._membership_request = lose_reply
+    service._tailnet._rpc._rpc = lose_reply
     with pytest.raises(OrgNetworkError) as lost:
         service.remove(ORG, USER, confirmed=True, **confirmation(preview))
     assert lost.value.code == 'AUTHORITY_UNREACHABLE'
@@ -303,3 +303,158 @@ def test_orgfs_and_journal_reopen_preserve_user_memberships(runtime, home):
         assert_member(reopened, home, False)
     finally:
         reopened.close()
+
+
+def test_seat_unreadable_after_prepare_stales_before_revoke_and_projection(
+    runtime, home, monkeypatch
+):
+    from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+
+    service, table = setup(runtime, home)
+    space_id = table['tailnetId']
+    projected: list[tuple[str, dict]] = []
+    preview = service.remove(
+        ORG,
+        USER,
+        device_ids=['b1'],
+        project_devices=lambda sid, receipt: projected.append((sid, receipt)),
+    )
+    assert preview['phase'] == 'pending-confirmation'
+
+    real_prepare = service._tailnet.prepare_revoke
+    real_space_meta = runtime.facade.space_meta
+    fail_acl = False
+
+    def space_meta_with_outage(sid: str):
+        if fail_acl and sid == space_id:
+            raise OrgFsError('unavailable', {'spaceId': sid})
+        return real_space_meta(sid)
+
+    def prepare_then_break_acl(*args, **kwargs):
+        nonlocal fail_acl
+        plan = real_prepare(*args, **kwargs)
+        fail_acl = True
+        return plan
+
+    monkeypatch.setattr(runtime.facade, 'space_meta', space_meta_with_outage)
+    monkeypatch.setattr(service._tailnet, 'prepare_revoke', prepare_then_break_acl)
+    with pytest.raises(OrgNetworkError) as refused:
+        service.remove(
+            ORG,
+            USER,
+            confirmed=True,
+            project_devices=lambda sid, receipt: projected.append((sid, receipt)),
+            **confirmation(preview),
+        )
+    assert refused.value.code == 'REMOVAL_CONFIRMATION_STALE'
+    assert not any(op == 'member-revoke' for op, _ in runtime.membership_sidecar.calls)
+    assert projected == []
+    assert table['members']['b1']['state'] == 'active'
+    assert_member(runtime, home)
+
+
+def test_seat_unreadable_after_commit_blocks_projection_before_callback(
+    runtime, home, monkeypatch
+):
+    from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+
+    service, table = setup(runtime, home)
+    space_id = table['tailnetId']
+    projected: list[tuple[str, dict]] = []
+    preview = service.remove(
+        ORG,
+        USER,
+        device_ids=['b1'],
+        project_devices=lambda sid, receipt: projected.append((sid, receipt)),
+    )
+
+    real_commit = service._tailnet.commit_revoke
+    real_space_meta = runtime.facade.space_meta
+    fail_acl = False
+
+    def space_meta_with_outage(sid: str):
+        if fail_acl and sid == space_id:
+            raise OrgFsError('unavailable', {'spaceId': sid})
+        return real_space_meta(sid)
+
+    def commit_then_break_acl(*args, **kwargs):
+        nonlocal fail_acl
+        receipt = real_commit(*args, **kwargs)
+        fail_acl = True
+        return receipt
+
+    monkeypatch.setattr(runtime.facade, 'space_meta', space_meta_with_outage)
+    monkeypatch.setattr(service._tailnet, 'commit_revoke', commit_then_break_acl)
+    with pytest.raises(OrgNetworkError) as refused:
+        service.remove(
+            ORG,
+            USER,
+            confirmed=True,
+            project_devices=lambda sid, receipt: projected.append((sid, receipt)),
+            **confirmation(preview),
+        )
+    assert refused.value.code == 'REMOVAL_CONFIRMATION_STALE'
+    assert projected == []
+
+
+def test_complete_root_removal_replay_fails_closed_when_acl_unreadable(
+    runtime, home, monkeypatch
+):
+    from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+
+    service, table = setup(runtime, home)
+    space_id = table['tailnetId']
+    acl_id = runtime.facade.space_meta(space_id)['aclSpaceId']
+    preview = service.remove(ORG, USER)
+    done = service.remove(ORG, USER, confirmed=True, **confirmation(preview))
+    assert done['phase'] == 'complete'
+    assert_member(runtime, home, False)
+    revoke_count = sum(1 for op, _ in runtime.membership_sidecar.calls if op == 'member-revoke')
+    assert revoke_count == 1
+
+    real_space_meta = runtime.facade.space_meta
+    real_require_allows = service._require_allows
+    fail_meta = False
+
+    def unreadable_meta(sid: str):
+        if fail_meta and sid == space_id:
+            raise OrgFsError('unavailable', {'spaceId': sid})
+        return real_space_meta(sid)
+
+    def allow_then_break_meta(**kwargs):
+        nonlocal fail_meta
+        real_require_allows(**kwargs)
+        fail_meta = True
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.facade, 'space_meta', unreadable_meta)
+        patch.setattr(service, '_require_allows', allow_then_break_meta)
+        with pytest.raises(OrgNetworkError) as refused:
+            service.remove(ORG, USER)
+        assert refused.value.code == 'REMOVAL_CONFIRMATION_STALE'
+    assert sum(1 for op, _ in runtime.membership_sidecar.calls if op == 'member-revoke') == revoke_count
+
+    real_members = runtime.facade.members
+    fail_members = False
+
+    def unreadable_acl_members(sid: str):
+        if fail_members and sid == acl_id:
+            raise OrgFsError('unavailable', {'spaceId': sid})
+        return real_members(sid)
+
+    def allow_then_break_members(**kwargs):
+        nonlocal fail_members
+        real_require_allows(**kwargs)
+        fail_members = True
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.facade, 'members', unreadable_acl_members)
+        patch.setattr(service, '_require_allows', allow_then_break_members)
+        with pytest.raises(OrgFsError) as refused_members:
+            service.remove(ORG, USER)
+        assert refused_members.value.code == 'unavailable'
+    assert sum(1 for op, _ in runtime.membership_sidecar.calls if op == 'member-revoke') == revoke_count
+
+    replayed = service.remove(ORG, USER)
+    assert replayed['phase'] == 'complete'
+    assert replayed['operationId'] == done['operationId']

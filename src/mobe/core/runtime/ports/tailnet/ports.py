@@ -5,11 +5,15 @@
 # Decision record (tailnet-module-unification slice 2, 2026-12-12):
 # - Adds narrow TailnetInvitePort and TailnetJoinPort Protocols and composes
 #   them into TailnetPort with immutable typed inputs and receipts.
+# Decision record (tailnet-module-unification slice 3, 2026-12-13):
+# - Composes TailnetLeavePort and TailnetRevokePort into TailnetPort.
 """Runtime Protocols for the unified daemon tailnet lifecycle module."""
 
 from __future__ import annotations
 
 from typing import Any, Protocol
+
+from .departure import TailnetLeavePort, TailnetRevokePort
 
 from .types import (
     AuthoritySeed,
@@ -127,6 +131,8 @@ class TailnetPort(
     TailnetCreatePort,
     TailnetInvitePort,
     TailnetJoinPort,
+    TailnetLeavePort,
+    TailnetRevokePort,
     Protocol,
 ):
     """Combined tailnet capability surface injected into org/app callers."""
@@ -138,6 +144,8 @@ __all__ = [
     "TailnetDeviceKeyPort",
     "TailnetInvitePort",
     "TailnetJoinPort",
+    "TailnetLeavePort",
     "TailnetPort",
+    "TailnetRevokePort",
     "TailnetStatusPort",
 ]

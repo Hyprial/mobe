@@ -34,6 +34,7 @@ from mobe.core.domain.cells.kinds.org.network.ipc import (
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.services.tailnet import receipt_path
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
+from mobe.core.runtime.ports import LocalReferences, Op
 from mobe.kernel import DaemonRequestError
 
 from tests.daemon.org.cell_actor.replica_support import link_replicas
@@ -353,12 +354,23 @@ def test_pre_leave_references_root_shared_sub_org_personal_and_stale_rebind(
         assert personal_target.kind == "personal"
         assert personal_target.tailnet_id.startswith("c.")
         assert personal_target.owns_network is True
-        personal_receipt = service._detach_tailnet(
-            personal_target, operation_id="op-personal"
+        personal_shared = service._tailnet_port().leave(
+            personal_target,
+            "local",
+            LocalReferences(other_tailnet_ids=(personal_target.tailnet_id,)),
+            Op(operation_id="op-personal-shared"),
         )
-        assert personal_receipt.tailnet_unchanged is True
-        assert personal_receipt.zenoh_rebuilt is False
-        assert personal_receipt.tailnet_forgotten is False
+        assert personal_shared.tailnet_unchanged is True
+        assert personal_shared.tailnet_forgotten is False
+        personal_absent = service._tailnet_port().leave(
+            personal_target,
+            "local",
+            LocalReferences(),
+            Op(operation_id="op-personal-absent"),
+        )
+        assert personal_absent.tailnet_unchanged is False
+        assert personal_absent.tailnet_forgotten is True
+        assert personal_absent.absent is True
     finally:
         bob.close()
         runtime.close()

@@ -46,9 +46,8 @@ from mobe.core.domain.messaging.inbox.tracking.fetch_receipts import FetchReceip
 from mobe.core.edge.adapters.transport.transport import KeySpace, LivelinessDirectory
 from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
-from mobe.core.edge.services.forwarding.membership import detach
-from mobe.core.edge.services.tailnet import bind
-from mobe.core.runtime.ports import RootSpace
+from mobe.core.edge.services.tailnet import TailnetService, bind
+from mobe.core.runtime.ports import LocalReferences, Op, RootSpace
 from mobe.core.edge.services.forwarding.slots import bind_peer_slot, slot_store_for_app
 from mobe.core.app.lifecycle.duplicate_watch import DuplicateInstanceWatch
 from mobe.identity import DeviceRecord, write_device_record
@@ -406,16 +405,15 @@ def test_explicit_detach_slot_mode_closes_old_stream_preserves_unrelated_routes_
         old_session = transport._session
         old_zid = str(old_session.zid())
         target = bind(RootSpace(space_id="tn-leaving"))
-        receipt = detach(
+        app._detach_zenoh_tailnet(target.tailnet_id)
+        receipt = TailnetService(home=app.mobe_home, rpc=sidecar.membership_request).leave(
             target,
-            operation_id="op-detach-partial",
-            rpc=sidecar.membership_request,
-            rebuild_zenoh=app._detach_zenoh_tailnet,
-            other_tailnet_ids=("tn-staying",),
+            "local",
+            LocalReferences(other_tailnet_ids=("tn-staying",)),
+            Op(operation_id="op-detach-partial"),
         )
 
         assert receipt.tailnet_unchanged is False
-        assert receipt.zenoh_rebuilt is True
         assert receipt.tailnet_forgotten is True
         assert old_session.is_closed() is True
         assert transport._session is not None
@@ -493,15 +491,15 @@ def test_explicit_detach_slot_mode_last_tailnet_clears_mappings_closes_old_strea
         old_session = transport._session
         old_zid = str(old_session.zid())
         target = bind(RootSpace(space_id="tn-only"))
-        receipt = detach(
+        app._detach_zenoh_tailnet(target.tailnet_id)
+        receipt = TailnetService(home=app.mobe_home, rpc=sidecar.membership_request).leave(
             target,
-            operation_id="op-detach-last-slot",
-            rpc=sidecar.membership_request,
-            rebuild_zenoh=app._detach_zenoh_tailnet,
+            "local",
+            LocalReferences(),
+            Op(operation_id="op-detach-last-slot"),
         )
 
         assert receipt.tailnet_unchanged is False
-        assert receipt.zenoh_rebuilt is True
         assert receipt.tailnet_forgotten is True
         assert old_session.is_closed() is True
         assert transport._session is not old_session
@@ -623,15 +621,15 @@ def test_explicit_detach_closes_live_zenoh_session_when_no_transport_endpoints_r
         old_session = transport._session
         old_zid = str(old_session.zid())
         target = bind(RootSpace(space_id="tn-only"))
-        receipt = detach(
+        app._detach_zenoh_tailnet(target.tailnet_id)
+        receipt = TailnetService(home=app.mobe_home, rpc=sidecar.membership_request).leave(
             target,
-            operation_id="op-detach-empty",
-            rpc=sidecar.membership_request,
-            rebuild_zenoh=app._detach_zenoh_tailnet,
+            "local",
+            LocalReferences(),
+            Op(operation_id="op-detach-empty"),
         )
 
         assert receipt.tailnet_unchanged is False
-        assert receipt.zenoh_rebuilt is True
         assert receipt.tailnet_forgotten is True
         assert old_session.is_closed() is True
         assert app._transport is transport
@@ -742,13 +740,15 @@ def test_detach_serializes_with_forwarding_cadence_so_tick_between_rebuild_and_f
             return raw_rpc(op, params, timeout=timeout)
 
         target = bind(RootSpace(space_id="tn-leave"))
+        leave_service = TailnetService(home=app.mobe_home, rpc=raced_rpc)
 
         def run_detach():
-            return detach(
+            app._detach_zenoh_tailnet(target.tailnet_id)
+            return leave_service.leave(
                 target,
-                operation_id="op-detach-race",
-                rpc=raced_rpc,
-                rebuild_zenoh=app._detach_zenoh_tailnet,
+                "local",
+                LocalReferences(),
+                Op(operation_id="op-detach-race"),
             )
 
         runner = getattr(app, "_run_forwarding_detach", None)
@@ -756,7 +756,6 @@ def test_detach_serializes_with_forwarding_cadence_so_tick_between_rebuild_and_f
 
         assert tick_submitted.is_set()
         assert receipt.tailnet_unchanged is False
-        assert receipt.zenoh_rebuilt is True
         assert receipt.tailnet_forgotten is True
         assert _eventually(
             lambda: not cadence.projection().active and cadence.projection().completed >= 2

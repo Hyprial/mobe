@@ -65,6 +65,7 @@ from mobe.core.edge.services.forwarding.slots import (
     slot_store_for_app,
     slot_transport,
 )
+from mobe.core.runtime.ports import LocalReferences, RootSpace
 if TYPE_CHECKING:
     from mobe.core.runtime.ports import SpaceAdmissionSnapshot
 
@@ -557,10 +558,15 @@ class _ForwardingOpsMixin:
         process_leave_requests_for_app(self)
 
     def _org_leave_authority_pin(self, tailnet_id: str) -> str | None:
-        return ForwardingSidecarSupervisor.org_leave_authority_pin(self.mobe_home, tailnet_id)
+        service = _ForwardingOpsMixin._require_tailnet_service(self)
+        return service.authority_pin(service.bind(RootSpace(space_id=tailnet_id)))
 
     def _org_leave_clear_redemption(self, tailnet_id: str) -> None:
-        ForwardingSidecarSupervisor.org_leave_clear_redemption(self.mobe_home, tailnet_id)
+        service = _ForwardingOpsMixin._require_tailnet_service(self)
+        service.clear_local_redemption(
+            service.bind(RootSpace(space_id=tailnet_id)),
+            LocalReferences(),
+        )
 
     def _detach_zenoh_tailnet(self, tailnet_id: str) -> None:
         """Remove a detaching tailnet's endpoints and force Zenoh rebuild."""

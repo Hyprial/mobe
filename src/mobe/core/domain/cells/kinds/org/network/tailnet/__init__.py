@@ -17,31 +17,34 @@
 #   ACL-resume paths route through TailnetPort.join with root or inherited
 #   sub-space bindings while preserving join budgets, durable token consume
 #   ordering, and attach-backed peer mapping + redial.
+# - 2026-12-13, tailnet-module-unification slice 3: retired _detach_tailnet,
+#   RemovalJournal, and forwarding.membership.revoke; local org leave uses
+#   TailnetLeavePort and member/device removal uses explicit callback-free
+#   TailnetRevokePort stages (prepare_revoke -> OrgFS -> commit_revoke ->
+#   owner cell projection -> mark_revoke_projected).
 """Org lifecycle operations over the injected tailnet port and transitional hooks."""
 from __future__ import annotations
 
 import uuid
 
-from mobe.core.edge.services.forwarding.membership import (
-    RemovalJournal,
-    attach,
-    detach,
-    revoke,
-)
+from mobe.core.edge.services.forwarding.membership import attach
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.runtime.ports import (
     AllLocal,
     AuthoritySeed,
     Binding,
+    ConfirmedDevices,
     Op,
     RedeemInvite,
     ResumeReceipt,
+    RevokeRequest,
     RootSpace,
     SubSpace,
     TailnetError,
     UserCell,
 )
 from mobe.identity import directory_owner_principal
+from mobe.kernel import ipc_errors
 
 
 class TailnetLifecycle:
@@ -216,50 +219,6 @@ class TailnetLifecycle:
         effective = space_id if isinstance(space_id, str) and space_id else (tailnet_id or "")
         return self._bind_scope(RootSpace(space_id=effective))
 
-    def _detach_tailnet(
-        self,
-        target: Binding,
-        *,
-        operation_id,
-        other_tailnet_ids=(),
-        clear_local_state=None,
-    ):
-        from ..service import OrgNetworkError
-
-        rebuild = getattr(self, "_detach_zenoh", None)
-        if rebuild is None:
-
-            def rebuild(_tailnet_id):
-                return None
-
-        def _run():
-            return detach(
-                target,
-                operation_id=operation_id,
-                rpc=self._tailnet_raw_call,
-                rebuild_zenoh=rebuild,
-                other_tailnet_ids=other_tailnet_ids,
-                clear_local_state=clear_local_state,
-            )
-
-        runner = getattr(self, "_run_detach", None)
-        try:
-            if (
-                callable(runner)
-                and target.kind == "root"
-                and target.owns_network
-                and target.tailnet_id
-                and not any(
-                    other == target.tailnet_id
-                    for other in other_tailnet_ids
-                    if other is not None
-                )
-            ):
-                return runner(_run, tailnetId=target.tailnet_id)
-            return _run()
-        except TailnetError as error:
-            raise OrgNetworkError(error.code, str(error), error.details) from error
-
     def _resolve_join_target(self, parsed) -> Binding:
         from ..create.sub_org import link_tailnet_id
 
@@ -361,13 +320,9 @@ class TailnetLifecycle:
             return None
 
     def _pending_self_leave_owners(self, tailnet_id):
-        journal = RemovalJournal(
-            self._home,
-            self._tailnet_raw_call,
-            local_device=self._node_id,
-            operator=self._owner,
+        return self._tailnet_port().pending_self_leaves(
+            self._bind_scope(RootSpace(space_id=tailnet_id))
         )
-        return journal.pending_self_leaves(tailnet_id)
 
     def _removal(
         self,
@@ -385,6 +340,7 @@ class TailnetLifecycle:
             sub_org_binding,
             sub_org_removal,
         )
+        from ..service import OrgNetworkError
 
         space = self._require_space(org)
         parent_org, _ = sub_org_binding(
@@ -397,12 +353,7 @@ class TailnetLifecycle:
             org, space_id=space.space_id, parent_org=parent_org, tailnet_id=tailnet_id,
         )
         tailnet_id = target.tailnet_id
-        journal = RemovalJournal(
-            self._home,
-            self._tailnet_raw_call,
-            local_device=self._node_id,
-            operator=self._owner,
-        )
+        port = self._tailnet_port()
 
         def upper():
             self._remove_orgfs_member(org, space.space_id, user)
@@ -419,11 +370,39 @@ class TailnetLifecycle:
                 for sid in (space.space_id, acl.space_id)
             }
 
+        def seat_snapshot():
+            from ..binding import resolve_org_acl_space
+
+            acl, _ = resolve_org_acl_space(self._fs, org)
+            if acl is None:
+                return None
+            principal = directory_owner_principal(user)
+            return {
+                sid: {
+                    member.user: member.added_at
+                    for member in self._fs.members(sid)
+                    if directory_owner_principal(member.user) == principal
+                }
+                for sid in (space.space_id, acl.space_id)
+            }
+
         if not (target.kind == "root" and target.owns_network):
             self.require_roster_write_authority(org, space.space_id)
             if process_leave:
                 upper()
-                receipt = revoke(target, (), operation_id=uuid.uuid4().hex)
+                receipt = port.revoke_devices(
+                    target,
+                    ConfirmedDevices(
+                        device_ids=(),
+                        expected_revision=0,
+                        authority_device_id="",
+                        target_identity_digests={},
+                        target_key_digests=(),
+                        reason="self-leave",
+                        confirmed=True,
+                    ),
+                    Op(operation_id=uuid.uuid4().hex),
+                )
                 return {
                     "operationId": receipt.operation_id,
                     "tailnetId": tailnet_id,
@@ -447,39 +426,115 @@ class TailnetLifecycle:
                 member_seat=member_seat,
             )
 
-        def can_replay_upper():
-            return not any(member_seat().values())
+        selected_device_ids: tuple[str, ...] | None = None
+        confirm_device_ids: tuple[str, ...] | None = None
+        if not process_leave:
+            if not confirmed and device_ids is not None:
+                if (
+                    not isinstance(device_ids, list)
+                    or not device_ids
+                    or any(not isinstance(device, str) or not device.strip() for device in device_ids)
+                ):
+                    raise OrgNetworkError(
+                        ipc_errors.INVALID_ARGUMENT,
+                        "deviceIds must be a non-empty list of device IDs.",
+                    )
+                selected_device_ids = tuple(device_ids)
+            elif confirmed:
+                if (
+                    not isinstance(operation_id, str)
+                    or not operation_id
+                    or not isinstance(device_ids, list)
+                    or any(not isinstance(device, str) for device in device_ids)
+                ):
+                    raise OrgNetworkError(
+                        "REMOVAL_CONFIRMATION_STALE",
+                        "Removal confirmation is stale or incomplete; re-run preview and confirm its exact targets.",
+                    )
+                confirm_device_ids = tuple(device_ids)
 
-        def project(receipt):
-            project_devices(space.space_id, receipt)
-
+        request = RevokeRequest(
+            owner=user,
+            selected_device_ids=selected_device_ids,
+            reason="self-leave" if process_leave else "operator-removal",
+            document_confirmed=process_leave,
+        )
         try:
-            if process_leave:
-                return journal.remove(
-                    tailnet_id,
-                    user,
-                    confirmed=True,
-                    document_confirmed=True,
-                    upper=upper,
-                    reason="self-leave",
-                    can_replay_upper=can_replay_upper,
-                    member_seat=member_seat,
-                    target=target,
-                )
-            return journal.remove(
-                tailnet_id,
-                user,
-                confirmed=confirmed,
-                upper=upper,
-                reason="operator-removal",
-                operation_id=operation_id,
-                device_ids=device_ids,
-                can_replay_upper=can_replay_upper,
-                member_seat=member_seat,
-                project_devices=project if project_devices is not None else None,
-                target=target,
+            self._prepare_tailnet()
+            plan = port.prepare_revoke(
+                target,
+                request,
+                confirmed=True if process_leave else confirmed,
+                operation_id=None if process_leave else operation_id,
+                device_ids=None if process_leave else confirm_device_ids,
+                seat_snapshot=seat_snapshot(),
+                local_device=self._node_id,
+                operator=self._owner,
+                track_projection=(project_devices is not None),
+                require_seat=True,
+                deadline=self._membership_deadline("membership-status"),
             )
+            if plan.phase == "complete":
+                if plan.pending_projection:
+                    projected_seat = seat_snapshot()
+                    if project_devices is None or projected_seat is None:
+                        raise OrgNetworkError(
+                            "REMOVAL_CONFIRMATION_STALE",
+                            "Removal confirmation is stale or incomplete; re-run preview and confirm its exact targets.",
+                        )
+                    project_devices(space.space_id, plan.to_public_dict())
+                    ack_seat = seat_snapshot()
+                    if ack_seat is None:
+                        raise OrgNetworkError(
+                            "REMOVAL_CONFIRMATION_STALE",
+                            "Removal confirmation is stale or incomplete; re-run preview and confirm its exact targets.",
+                        )
+                    projected = port.mark_revoke_projected(
+                        target,
+                        plan,
+                        seat_snapshot=ack_seat,
+                        local_device=self._node_id,
+                        operator=self._owner,
+                        deadline=self._membership_deadline("membership-status"),
+                    )
+                    return projected.to_public_dict()
+                return plan.to_public_dict()
+            if plan.phase not in ("orgfs-pending", "tailnet-pending"):
+                return plan.to_public_dict()
+            if plan.phase == "orgfs-pending" and plan.needs_upper_write:
+                upper()
+            upper_receipt = "preserved" if plan.selected_device_ids is not None else "committed"
+            receipt = port.commit_revoke(
+                target,
+                plan,
+                upper_receipt=upper_receipt,
+                local_device=self._node_id,
+                operator=self._owner,
+                seat_snapshot=seat_snapshot(),
+                deadline=self._membership_deadline("member-revoke"),
+            )
+            if receipt.pending_projection:
+                projected_seat = seat_snapshot()
+                if project_devices is None or projected_seat is None:
+                    raise OrgNetworkError(
+                        "REMOVAL_CONFIRMATION_STALE",
+                        "Removal confirmation is stale or incomplete; re-run preview and confirm its exact targets.",
+                    )
+                project_devices(space.space_id, receipt.to_public_dict())
+                ack_seat = seat_snapshot()
+                if ack_seat is None:
+                    raise OrgNetworkError(
+                        "REMOVAL_CONFIRMATION_STALE",
+                        "Removal confirmation is stale or incomplete; re-run preview and confirm its exact targets.",
+                    )
+                receipt = port.mark_revoke_projected(
+                    target,
+                    receipt,
+                    seat_snapshot=ack_seat,
+                    local_device=self._node_id,
+                    operator=self._owner,
+                    deadline=self._membership_deadline("membership-status"),
+                )
+            return receipt.to_public_dict()
         except TailnetError as error:
-            from ..service import OrgNetworkError
-
             raise OrgNetworkError(error.code, str(error), error.details) from error

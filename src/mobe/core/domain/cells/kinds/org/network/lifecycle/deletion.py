@@ -367,7 +367,7 @@ def execute_confirmed_deletion(
 
     from ..service import OrgNetworkError
     from ..state import finish_org_create
-    from mobe.core.edge.services.forwarding.membership.removal import RemovalJournal
+    from mobe.core.runtime.ports import RootSpace
 
     path = deletion_journal_path(service._home, org)
     space_id = operation["spaceId"]
@@ -420,13 +420,10 @@ def execute_confirmed_deletion(
     if operation["phase"] == "cleanup-pending":
         if operation.get("inheritedTailnet") is not None:
             clear_sub_org_removals(service._home, org)
-        else:
-            RemovalJournal(
-                service._home,
-                service._tailnet_raw_call,
-                local_device=service._node_id,
-                operator=service._owner,
-            ).forget_tailnet(space_id)
+        elif getattr(service, "_tailnet", None) is not None:
+            service._tailnet_port().forget_removals(
+                service._bind_scope(RootSpace(space_id=space_id))
+            )
         record_path = deleted_org_record_path(service._home, org)
         _durable_write(
             record_path,

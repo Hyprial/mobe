@@ -289,8 +289,6 @@ def _build_service(
         org_cell_bound=org_cell_bound,
         owner_cell_binding=owner_cell_binding,
         discard_member_replicas=getattr(runtime, "discard_member_replicas", None),
-        leave_authority_pin=getattr(app, "_org_leave_authority_pin", None),
-        leave_clear_redemption=getattr(app, "_org_leave_clear_redemption", None),
         detach_zenoh=getattr(app, "_detach_zenoh_tailnet", None),
         run_detach=getattr(app, "_run_forwarding_detach", None),
         request_mailbox_ports=getattr(app, "_request_mailbox_ports", None),
