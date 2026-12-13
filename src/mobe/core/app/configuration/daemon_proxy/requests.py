@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from mobe.kernel import DaemonRequestError, ipc_errors
@@ -33,8 +34,9 @@ def _revision_conflict(error: RevisionConflict) -> tuple[str, str, dict[str, int
 class DaemonProxyRequests:
     """Adapter exposing DaemonProxy get/set/test with typed wire-error translation."""
 
-    def __init__(self, proxy: DaemonProxy) -> None:
+    def __init__(self, proxy: DaemonProxy, *, network_isolated: Callable[[], bool]) -> None:
         self._proxy = proxy
+        self._network_isolated = network_isolated
 
     def get(self) -> dict[str, Any]:
         """Read saved proxy settings and resolved source."""
@@ -86,6 +88,11 @@ class DaemonProxyRequests:
 
     def test(self, *, expected_revision: int) -> dict[str, Any]:
         """Run a bounded link test against the saved daemon proxy revision."""
+        if self._network_isolated():
+            raise DaemonRequestError(
+                ipc_errors.SERVICE_UNAVAILABLE,
+                "Public link tests are disabled in network isolation.",
+            )
         data: dict[str, int] | None = None
         try:
             return self._proxy.test(expected_revision=expected_revision)

@@ -413,11 +413,6 @@ def handle_test(
 ) -> dict[str, Any]:
     """Run a bounded link test against the saved daemon proxy revision."""
     del trusted_message_origin
-    if app.network_isolated:
-        raise DaemonRequestError(
-            ipc_errors.SERVICE_UNAVAILABLE,
-            "Public link tests are disabled in network isolation.",
-        )
     test_fn = _port_method(app, "test")
     try:
         return test_fn(expected_revision=params["expectedRevision"])

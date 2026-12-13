@@ -127,7 +127,7 @@ from mobe.kernel import (
 )
 
 from .. import _OnboardingAssemblyMixin
-from .dispatcher import LOCAL_OPERATOR_IPC_METHODS, WIRE_POLICY, BootstrapDispatcher
+from .dispatcher import LOCAL_OPERATOR_IPC_METHODS, PROXY_TEST_METHOD, WIRE_POLICY, BootstrapDispatcher
 from .peer import own_uid
 
 STOP = "stop"
@@ -175,6 +175,8 @@ class _WireApplication(_OnboardingAssemblyMixin):
     _private_core_hosts_peer = private_core_hosts_peer
 
     def __init__(self, state_dir: Path, *, mobe_home: Path | None = None) -> None:
+        from mobe.core.app.application.netendpoints.endpoints import network_isolated_from_environment
+
         self._state_dir = Path(state_dir)
         self.mobe_home = (
             Path(mobe_home)
@@ -186,14 +188,10 @@ class _WireApplication(_OnboardingAssemblyMixin):
             )
         )
         self._ipc_peer = threading.local()
-        self.daemon_proxy = DaemonProxyRequests(DaemonProxy.for_home(self.mobe_home))
+        self.daemon_proxy = DaemonProxyRequests(
+            DaemonProxy.for_home(self.mobe_home), network_isolated=network_isolated_from_environment
+        )
         self._logger: Logger | None = None
-
-    @property
-    def network_isolated(self) -> bool:
-        from mobe.core.app.application.netendpoints.endpoints import network_isolated_from_environment
-
-        return network_isolated_from_environment()
 
     def _is_local_operator(
         self, params: Mapping[str, Any], origin: str | None
@@ -588,7 +586,7 @@ class BootstrapWireHost:
                 result = self._shutdown(params)
                 frame = self._encode({"version": 1, "id": request_id, "result": result})
                 return _Reply(frame, self.request_stop)
-            if method in LOCAL_OPERATOR_IPC_METHODS:
+            if method == PROXY_TEST_METHOD:
                 result = self._dispatcher.call(
                     method, params,
                     trusted_message_origin="ipc" if peer is not None else None,
@@ -612,7 +610,15 @@ class BootstrapWireHost:
                         "the bootstrap daemon is stopping; initialize was not accepted"
                     )
                 try:
-                    result = self._dispatcher.call(method, params)
+                    if peer is not None and method in LOCAL_OPERATOR_IPC_METHODS:
+                        result = self._dispatcher.call(
+                            method,
+                            params,
+                            trusted_message_origin="ipc",
+                            peer_pid=peer.pid,
+                        )
+                    else:
+                        result = self._dispatcher.call(method, params)
                 finally:
                     armed = self._dispatcher.take_post_reply()
             frame = self._encode({"version": 1, "id": request_id, "result": result})
