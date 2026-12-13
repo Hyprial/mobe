@@ -64,7 +64,7 @@
 | KP-071 | 缺 pi SDK、ssh 工具、TEST-NET 黑洞或带有 GitHub token 变量的环境里，10 条用例以普通失败出现而未报 BLOCKED | 待修（测试前置条件与环境隔离；见 dev 红色基线 L2–L5） |
 | KP-072 | owner 迁移的残留检查按子串匹配，随机 agent id 含旧 owner 字面量时迁移中止 | 已关闭（L3 删除 `owner_migration` 及该测试，问题代码不复存在） |
 | KP-073 | CI 上 daemon 类子进程在预算内未就绪、xdist worker 被信号终止、worker relay 返回错误帧 | 待修（worker 被杀的主因已定位为 4 GB 内存上限下的内存压力，内核判定与 shard 4 是否转绿 UNKNOWN；其余现象根因 UNKNOWN；见 dev 红色基线 F3–F5） |
-| KP-074 | 定时 macOS E2E 两条 lane 失败：E2E-010、E2E-024、E2E-004、E2E-006 | 待修（需 macOS runner；见 dev 红色基线 S） |
+| KP-074 | 定时 macOS E2E 两条 lane 失败：E2E-010、E2E-024、E2E-004、E2E-006 | 已关闭（2026-12-13：按协调者裁定关闭 E2E-024 timing 子项；其余历史项状态见详情） |
 | KP-075 | `npm run verify` 链上的 GUI 浏览器旅程脚本与当前界面不一致，链停在 `verify:first-run-browser` | 部分处置（GUI 重构 F，2026-12-09）：首跑类脚本随向导退役，共享视图脚本已迁到新外壳但其中四个不再含旅程、组织页不再有浏览器门覆盖；旧 Agent 详情浏览器脚本已随第 9 层退役（见 dev 红色基线 B1、B2） |
 | KP-076 | `test:daemon-request-browser` 16 例中 10 例失败 | 不修（owner 2026-11-14 裁定，随旧 Node 宿主退场）；其中 `tailnetInitialized` 一组待核对 |
 | KP-077 | external promotion 用例在应答与服务端计数之间存在竞争，`dev` push 间歇变红 | 不修（owner 2026-11-14 裁定）；已随 external promotion 的删除关闭（Z-7 A1，#2963） |
@@ -1052,6 +1052,13 @@
 - 拆分后的 v7 夹具 `9d9900c38f` 在 Linux 隔离环境中按上述顺序用时 39.496、39.489、39.473、39.484 秒。四次双向消息均送达，仍全部超过 38 秒，E2E-024 为 FAIL。同轮 E2E-021 六项通过，E2E-028 消息送达且未重拨、改映射或重配。
 - 2026-12-13 在合入 #781 的 dev `6aefe2e605` 上用 v7 夹具 `0e1743d1ab` 复测（Linux 隔离环境）：吞关闭零延迟 39.451 秒、黑洞零延迟 39.444 秒、吞关闭延迟 2 秒 39.504 秒、吞关闭延迟 10 秒 39.505 秒。四项双向消息均送达，但重新学习用时均超过 38 秒，E2E-024 仍为 FAIL。同轮 E2E-021 六项通过，E2E-028 消息送达且未重拨、改映射或重配。
 - 2026-12-13 在 #829 的 v7 邀请撤回实现 `e7ff932804` 上复测（Linux 隔离环境）。从槽位池扩容触发时计时，吞关闭零延迟 39.473 秒、黑洞零延迟 39.451 秒、吞关闭延迟 2 秒 39.370 秒、吞关闭延迟 10 秒 39.467 秒。四次双向消息均送达，重新学习均超过 38 秒，E2E-024 仍为 FAIL。同轮 E2E-021、025、028、029、030 通过，其中 029、030 只覆盖真实 v7 传输。已核对 PR 头 `5714c17fd9` 和合入提交 `15b83a68b2` 的 12 个文件变更与实测补丁逐字节一致，未在合入提交重跑 E2E。
+- 2026-12-13 已执行决定：按协调者裁定，关闭 KP-074 中的 E2E-024 timing 子项。
+  - 对照方法：在同一隔离 Linux 主机，使用同一 instrumented `run-peer-restart-relearn.py`（只增加诊断时间戳）、私有 home/socket 配置及 heavy lock 比较 daemon 可执行文件。`MOBE_BIN` 分别指向被测 daemon 的 editable-install executable；槽位池扩容触发点与 38 秒上限不变。四种模式顺序为吞关闭零延迟、黑洞零延迟、吞关闭延迟 2 秒、吞关闭延迟 10 秒。
+  - 旧 daemon `4a3bf033171666ce9b86aa06eb9ce90034c138ef`：39.675、39.681、39.682、39.683 秒，四项 FAIL。四次双向消息均送达并确认；旧会话最后一次 `put` 到 `delete` 为 39.116–39.154 秒，随后到新会话 `put` 为 0.522–0.524 秒。
+  - 当前 daemon `660754bec5391e285fa3a96375be04b1deb0af06`：31.565、31.556、31.558、31.542 秒，四项 PASS。双向消息均送达并确认，teardown clean；旧会话最后一次 `put` 到 `delete` 为 31.039–31.092 秒，随后到新会话 `put` 为 0.524–0.525 秒。
+  - 后续复测：同一隔离 runner 使用当前 daemon，不设置 Go binary override 时为 31.548–31.580 秒；设置从当前 base 构建的 `MOBE_TAILCAT_BINARY` 与 `MOBE_TAILCAT_LABRELAY` 时为 31.555–31.565 秒，均四项 PASS。该 runner 使用 Python fixture sidecar；worker 隔离环境清除继承的 `MOBE_*` 并只设置 `MOBE_BIN`，因此 Go overrides 与此 E2E 无关。
+  - 归因边界：更早归档的 39.37–39.47 秒结果虽记录 Go sidecar binaries，但 runner 日志显示 `MOBE_BIN` 指向旧 daemon checkout，sidecar 构建 revision 为 `e7ff932804af6f4abd31b4d616f5fd1eb11f768b`，不能将差异归因于 Go binaries。匹配对照显示约 8 秒差异发生在旧会话删除之前；具体根因与修复提交均 UNKNOWN，不据此断言某项代码改动为唯一修复。
+  - 其他历史项：E2E-004 按原记录单独 PASS 16/16；E2E-010 由 KP-428 另行跟踪；E2E-006 与历史 macOS lane 未在本次对照重跑。具体 correcting commit 与 macOS timing 仍为 UNKNOWN。
 - 负责人：升级线、转发线、E2E 脚本维护者（待具体指派）。
 
 ## KP-075 `npm run verify` 链上的浏览器旅程脚本与当前界面不一致
