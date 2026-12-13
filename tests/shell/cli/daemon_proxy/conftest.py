@@ -9,9 +9,8 @@ import pytest
 from typer.testing import CliRunner
 
 from mobe.cli.commands.common import support as _cli_support
-from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
-import mobe.cli.runtime.entry  # noqa: F401
+from mobe.cli.runtime.entry import app as _cli_root_app
 
 WORKER_ENV = ("MOBE_WORKER_ACTOR", "MOBE_WORKER_SESSION_REF", "MOBE_MANAGED_WORKER")
 SYNTHETIC_ENDPOINT = "http://proxy.example.test:8080"
