@@ -7033,6 +7033,170 @@
         }
       ]
     },
+    "conversations.block.edit": {
+      "path": "/daemon/request/conversations.block.edit",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "message": "reviewer rejoined the release group after verification.",
+            "tags": [
+              "release",
+              "members"
+            ]
+          },
+          {
+            "blockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "message": "please cut and verify the release branch"
+          },
+          {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "message": "owner attempted edit"
+          },
+          {
+            "blockId": "missing-block-0001",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "message": "updated"
+          }
+        ],
+        "properties": {
+          "blockId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "conversationId": {
+            "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "message": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "maxLength": 32,
+              "minLength": 1,
+              "pattern": "^[^#\\s]+$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          }
+        },
+        "required": [
+          "blockId",
+          "conversationId"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "blockId",
+        "conversationId",
+        "message",
+        "tags"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "editing a block returns the updated block or refuses"
+      },
+      "examples": [
+        {
+          "description": "alice edits her own draft recap block body and tags",
+          "kind": "success",
+          "name": "edit-draft-recap",
+          "params": {
+            "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "message": "reviewer rejoined the release group after verification.",
+            "tags": [
+              "release",
+              "members"
+            ]
+          },
+          "result": {
+            "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "editedAtMs": 1790000495000,
+            "kind": "recap",
+            "message": "reviewer rejoined the release group after verification.",
+            "tags": [
+              "release",
+              "members"
+            ]
+          }
+        },
+        {
+          "description": "alice edits her own ordinary message in the release group",
+          "kind": "success",
+          "name": "edit-ordinary-message",
+          "params": {
+            "blockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "message": "please cut and verify the release branch"
+          },
+          "result": {
+            "blockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "editedAtMs": 1790000500000,
+            "kind": "message",
+            "message": "please cut and verify the release branch"
+          }
+        },
+        {
+          "description": "conversationId must be a c. or g. id",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "conversationId does not match the declared pattern"
+          },
+          "kind": "invalid-params",
+          "name": "malformed-conversation-id",
+          "params": {
+            "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+            "conversationId": "release",
+            "message": "updated"
+          }
+        },
+        {
+          "description": "even the conversation owner cannot edit another member's block",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "only the original author may edit this block"
+          },
+          "kind": "domain-error",
+          "name": "not-author",
+          "params": {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "message": "owner attempted edit"
+          }
+        },
+        {
+          "description": "this conversation has no block with this id",
+          "error": {
+            "code": "BLOCK_NOT_FOUND",
+            "data": {
+              "blockId": "missing-block-0001",
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+            },
+            "message": "this conversation has no block with this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-block",
+          "params": {
+            "blockId": "missing-block-0001",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "message": "updated"
+          }
+        }
+      ]
+    },
     "conversations.create": {
       "path": "/daemon/request/conversations.create",
       "paramsSchema": {
@@ -7118,6 +7282,7 @@
             "members": [
               {
                 "addedBy": "user:alice",
+                "canPublish": true,
                 "displayName": "alice",
                 "joinedAtMs": 1790000120000,
                 "kind": "user",
@@ -7127,6 +7292,7 @@
               {
                 "addedBy": "user:alice",
                 "address": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                "canPublish": false,
                 "displayName": "worker",
                 "joinedAtMs": 1790000120001,
                 "kind": "agent",
@@ -7136,6 +7302,7 @@
               {
                 "addedBy": "user:alice",
                 "address": "agent:alice:node:a.revieweraaaaaaaaaaaaaaaaaa",
+                "canPublish": false,
                 "displayName": "reviewer",
                 "joinedAtMs": 1790000120002,
                 "kind": "agent",
@@ -7349,6 +7516,7 @@
             "members": [
               {
                 "addedBy": "user:alice",
+                "canPublish": true,
                 "displayName": "alice",
                 "joinedAtMs": 1790000120000,
                 "kind": "user",
@@ -7358,6 +7526,7 @@
               {
                 "addedBy": "user:alice",
                 "address": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                "canPublish": false,
                 "displayName": "worker",
                 "joinedAtMs": 1790000120001,
                 "kind": "agent",
@@ -7367,6 +7536,7 @@
               {
                 "addedBy": "user:alice",
                 "address": "agent:alice:node:a.revieweraaaaaaaaaaaaaaaaaa",
+                "canPublish": false,
                 "displayName": "reviewer",
                 "joinedAtMs": 1790000120002,
                 "kind": "agent",
@@ -8167,6 +8337,7 @@
             "members": [
               {
                 "addedBy": "user:alice",
+                "canPublish": true,
                 "displayName": "alice",
                 "joinedAtMs": 1790000120000,
                 "kind": "user",
@@ -8176,6 +8347,7 @@
               {
                 "addedBy": "user:alice",
                 "address": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                "canPublish": false,
                 "displayName": "worker",
                 "joinedAtMs": 1790000120001,
                 "kind": "agent",
@@ -8185,6 +8357,7 @@
               {
                 "addedBy": "user:alice",
                 "address": "agent:alice:node:a.revieweraaaaaaaaaaaaaaaaaa",
+                "canPublish": false,
                 "displayName": "reviewer",
                 "joinedAtMs": 1790000420000,
                 "kind": "agent",
@@ -8210,6 +8383,7 @@
             "members": [
               {
                 "addedBy": "user:alice",
+                "canPublish": true,
                 "displayName": "alice",
                 "joinedAtMs": 1790000120000,
                 "kind": "user",
@@ -8219,6 +8393,7 @@
               {
                 "addedBy": "user:alice",
                 "address": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                "canPublish": false,
                 "displayName": "worker",
                 "joinedAtMs": 1790000120001,
                 "kind": "agent",
@@ -8228,6 +8403,7 @@
               {
                 "addedBy": "user:alice",
                 "address": "agent:alice:node:a.revieweraaaaaaaaaaaaaaaaaa",
+                "canPublish": false,
                 "displayName": "reviewer",
                 "joinedAtMs": 1790000120002,
                 "kind": "agent",
@@ -8266,6 +8442,121 @@
             "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
             "idempotencyKey": "example-add-ghost",
             "member": "ghost"
+          }
+        }
+      ]
+    },
+    "conversations.members.publish.set": {
+      "path": "/daemon/request/conversations.members.publish.set",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "canPublish": true,
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "canPublish": false,
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "memberId": "a.revieweraaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "canPublish": true,
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa",
+            "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "canPublish": {
+            "type": "boolean"
+          },
+          "conversationId": {
+            "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "memberId": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "canPublish",
+          "conversationId",
+          "memberId"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "canPublish",
+        "conversationId",
+        "memberId"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "setting publish permission returns the updated member flag or refuses"
+      },
+      "examples": [
+        {
+          "description": "alice grants worker permission to publish its own recaps in the release group",
+          "kind": "success",
+          "name": "grant-worker",
+          "params": {
+            "canPublish": true,
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "canPublish": true,
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "alice revokes reviewer's publish whitelist entry in the release group",
+          "kind": "success",
+          "name": "revoke-reviewer",
+          "params": {
+            "canPublish": false,
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "memberId": "a.revieweraaaaaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "canPublish": false,
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "memberId": "a.revieweraaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "canPublish is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "canPublish is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-can-publish",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "no readable conversation has this id",
+          "error": {
+            "code": "CONVERSATION_NOT_FOUND",
+            "data": {
+              "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+            },
+            "message": "no readable conversation has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-group",
+          "params": {
+            "canPublish": true,
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa",
+            "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
           }
         }
       ]
@@ -8345,6 +8636,7 @@
             "members": [
               {
                 "addedBy": "user:alice",
+                "canPublish": true,
                 "displayName": "alice",
                 "joinedAtMs": 1790000120000,
                 "kind": "user",
@@ -8354,6 +8646,7 @@
               {
                 "addedBy": "user:alice",
                 "address": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                "canPublish": false,
                 "displayName": "worker",
                 "joinedAtMs": 1790000120001,
                 "kind": "agent",
@@ -8379,6 +8672,7 @@
             "members": [
               {
                 "addedBy": "user:alice",
+                "canPublish": true,
                 "displayName": "alice",
                 "joinedAtMs": 1790000120000,
                 "kind": "user",
@@ -8388,6 +8682,7 @@
               {
                 "addedBy": "user:alice",
                 "address": "agent:alice:node:a.revieweraaaaaaaaaaaaaaaaaa",
+                "canPublish": false,
                 "displayName": "reviewer",
                 "joinedAtMs": 1790000120002,
                 "kind": "agent",
@@ -8413,6 +8708,7 @@
             "members": [
               {
                 "addedBy": "user:alice",
+                "canPublish": true,
                 "displayName": "alice",
                 "joinedAtMs": 1790000120000,
                 "kind": "user",
@@ -8422,6 +8718,7 @@
               {
                 "addedBy": "user:alice",
                 "address": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                "canPublish": false,
                 "displayName": "worker",
                 "joinedAtMs": 1790000120001,
                 "kind": "agent",
@@ -10037,6 +10334,1595 @@
           "kind": "domain-error",
           "name": "unavailable",
           "params": {}
+        }
+      ]
+    },
+    "feed.blocks.get": {
+      "path": "/daemon/request/feed.blocks.get",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          {
+            "blockId": "recap-direct-design-01",
+            "conversationId": "c.conversationoneaaaaaaaaaaa"
+          },
+          {
+            "blockId": "missing-block-0001",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          {
+            "blockId": "recap-hidden-01",
+            "conversationId": "g.hiddenfeedaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "blockId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "conversationId": {
+            "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "org": {
+            "description": "The organisation name; omitted, every readable conversation.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "blockId",
+          "conversationId"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "blockId",
+        "conversationId",
+        "org"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "reading one published recap block returns it or refuses"
+      },
+      "examples": [
+        {
+          "description": "one published recap block from the release group",
+          "kind": "success",
+          "name": "release-recap",
+          "params": {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          "result": {
+            "item": {
+              "author": {
+                "displayName": "worker",
+                "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "kind": "agent"
+              },
+              "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+              "canReply": true,
+              "canUnpublish": true,
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+              "conversationKind": "group",
+              "conversationTitle": "release",
+              "createdAtMs": 1790000360000,
+              "editedAtMs": 1790000362000,
+              "likeCount": 2,
+              "liked": true,
+              "message": "worker cut the release branch and is tagging it at alice's request.",
+              "org": "group-mobe-dev",
+              "publishedAtMs": 1790000365000,
+              "publishedBy": {
+                "displayName": "alice",
+                "id": "user:alice",
+                "kind": "user"
+              },
+              "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+              "replyCount": 1,
+              "saved": false,
+              "tags": [
+                "release",
+                "tagging"
+              ],
+              "unread": false
+            }
+          }
+        },
+        {
+          "description": "one published recap block from alice's direct chat with worker",
+          "kind": "success",
+          "name": "direct-recap",
+          "params": {
+            "blockId": "recap-direct-design-01",
+            "conversationId": "c.conversationoneaaaaaaaaaaa"
+          },
+          "result": {
+            "item": {
+              "author": {
+                "displayName": "worker",
+                "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "kind": "agent"
+              },
+              "blockId": "recap-direct-design-01",
+              "canReply": true,
+              "canUnpublish": true,
+              "conversationId": "c.conversationoneaaaaaaaaaaa",
+              "conversationKind": "direct",
+              "conversationTitle": null,
+              "createdAtMs": 1790000950000,
+              "editedAtMs": null,
+              "likeCount": 0,
+              "liked": false,
+              "message": "worker drafted the settings page layout and split it into three sections.",
+              "org": null,
+              "publishedAtMs": 1790000960000,
+              "publishedBy": {
+                "displayName": "alice",
+                "id": "user:alice",
+                "kind": "user"
+              },
+              "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
+              "replyCount": 0,
+              "saved": true,
+              "tags": [
+                "design"
+              ],
+              "unread": true
+            }
+          }
+        },
+        {
+          "description": "conversationId must be a c. or g. id",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "conversationId does not match the declared pattern"
+          },
+          "kind": "invalid-params",
+          "name": "malformed-conversation-id",
+          "params": {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "not-a-conv"
+          }
+        },
+        {
+          "description": "no published recap block with this id exists in the conversation",
+          "error": {
+            "code": "BLOCK_NOT_FOUND",
+            "data": {
+              "blockId": "missing-block-0001",
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+            },
+            "message": "this conversation has no block with this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-block",
+          "params": {
+            "blockId": "missing-block-0001",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
+        },
+        {
+          "description": "alice is not a member of the conversation that holds this block",
+          "error": {
+            "code": "CONVERSATION_NOT_MEMBER",
+            "data": {
+              "conversationId": "g.hiddenfeedaaaaaaaaaaaaaaaa"
+            },
+            "message": "the caller is not a current member of this conversation"
+          },
+          "kind": "domain-error",
+          "name": "not-member",
+          "params": {
+            "blockId": "recap-hidden-01",
+            "conversationId": "g.hiddenfeedaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "feed.blocks.like.set": {
+      "path": "/daemon/request/feed.blocks.like.set",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "blockId": "recap-direct-design-01",
+            "conversationId": "c.conversationoneaaaaaaaaaaa",
+            "liked": true
+          },
+          {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "liked": false
+          },
+          {
+            "blockId": "missing-block-0001",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "liked": true
+          }
+        ],
+        "properties": {
+          "blockId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "conversationId": {
+            "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "liked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "blockId",
+          "conversationId",
+          "liked"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "blockId",
+        "conversationId",
+        "liked"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "a like answers the block's new like state"
+      },
+      "examples": [
+        {
+          "description": "alice likes the direct design recap block",
+          "kind": "success",
+          "name": "like",
+          "params": {
+            "blockId": "recap-direct-design-01",
+            "conversationId": "c.conversationoneaaaaaaaaaaa",
+            "liked": true
+          },
+          "result": {
+            "blockId": "recap-direct-design-01",
+            "conversationId": "c.conversationoneaaaaaaaaaaa",
+            "likeCount": 1,
+            "liked": true
+          }
+        },
+        {
+          "description": "alice removes her like on the release recap block",
+          "kind": "success",
+          "name": "unlike",
+          "params": {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "liked": false
+          },
+          "result": {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "likeCount": 1,
+            "liked": false
+          }
+        },
+        {
+          "description": "liked is true or false",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "liked is not of type 'boolean'"
+          },
+          "kind": "invalid-params",
+          "name": "not-a-boolean",
+          "params": {
+            "blockId": "recap-direct-design-01",
+            "conversationId": "c.conversationoneaaaaaaaaaaa",
+            "liked": "yes"
+          }
+        },
+        {
+          "description": "this conversation has no block with this id",
+          "error": {
+            "code": "BLOCK_NOT_FOUND",
+            "data": {
+              "blockId": "missing-block-0001",
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+            },
+            "message": "this conversation has no block with this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-block",
+          "params": {
+            "blockId": "missing-block-0001",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "liked": true
+          }
+        }
+      ]
+    },
+    "feed.blocks.list": {
+      "path": "/daemon/request/feed.blocks.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "limit": 20,
+            "list": "all"
+          },
+          {
+            "list": "liked"
+          },
+          {
+            "list": "saved"
+          },
+          {
+            "limit": 10,
+            "list": "all",
+            "tag": "design"
+          },
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "limit": 5,
+            "list": "all"
+          },
+          {
+            "org": "group-mobe-context"
+          },
+          {
+            "org": "group-other"
+          },
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "org": "group-mobe-dev",
+            "tag": "design"
+          }
+        ],
+        "properties": {
+          "conversationId": {
+            "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "list": {
+            "enum": [
+              "all",
+              "liked",
+              "saved"
+            ]
+          },
+          "org": {
+            "description": "The organisation name; omitted, every readable conversation.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "tag": {
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[^#\\s]+$",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [
+        "conversationId",
+        "org"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "every published recap block across alice's readable conversations, newest first",
+          "kind": "success",
+          "name": "all-items",
+          "params": {
+            "limit": 20,
+            "list": "all"
+          },
+          "result": {
+            "items": [
+              {
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "blockId": "recap-direct-design-01",
+                "canReply": true,
+                "canUnpublish": true,
+                "conversationId": "c.conversationoneaaaaaaaaaaa",
+                "conversationKind": "direct",
+                "conversationTitle": null,
+                "createdAtMs": 1790000950000,
+                "editedAtMs": null,
+                "likeCount": 0,
+                "liked": false,
+                "message": "worker drafted the settings page layout and split it into three sections.",
+                "org": null,
+                "publishedAtMs": 1790000960000,
+                "publishedBy": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
+                "replyCount": 0,
+                "saved": true,
+                "tags": [
+                  "design"
+                ],
+                "unread": true
+              },
+              {
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "canReply": true,
+                "canUnpublish": true,
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "conversationKind": "group",
+                "conversationTitle": "release",
+                "createdAtMs": 1790000360000,
+                "editedAtMs": 1790000362000,
+                "likeCount": 2,
+                "liked": true,
+                "message": "worker cut the release branch and is tagging it at alice's request.",
+                "org": "group-mobe-dev",
+                "publishedAtMs": 1790000365000,
+                "publishedBy": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "replyCount": 1,
+                "saved": false,
+                "tags": [
+                  "release",
+                  "tagging"
+                ],
+                "unread": false
+              }
+            ],
+            "nextCursor": null,
+            "total": 2
+          }
+        },
+        {
+          "description": "the published recap blocks alice likes",
+          "kind": "success",
+          "name": "liked",
+          "params": {
+            "list": "liked"
+          },
+          "result": {
+            "items": [
+              {
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "canReply": true,
+                "canUnpublish": true,
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "conversationKind": "group",
+                "conversationTitle": "release",
+                "createdAtMs": 1790000360000,
+                "editedAtMs": 1790000362000,
+                "likeCount": 2,
+                "liked": true,
+                "message": "worker cut the release branch and is tagging it at alice's request.",
+                "org": "group-mobe-dev",
+                "publishedAtMs": 1790000365000,
+                "publishedBy": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "replyCount": 1,
+                "saved": false,
+                "tags": [
+                  "release",
+                  "tagging"
+                ],
+                "unread": false
+              }
+            ],
+            "nextCursor": null,
+            "total": 1
+          }
+        },
+        {
+          "description": "the published recap blocks alice saved",
+          "kind": "success",
+          "name": "saved",
+          "params": {
+            "list": "saved"
+          },
+          "result": {
+            "items": [
+              {
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "blockId": "recap-direct-design-01",
+                "canReply": true,
+                "canUnpublish": true,
+                "conversationId": "c.conversationoneaaaaaaaaaaa",
+                "conversationKind": "direct",
+                "conversationTitle": null,
+                "createdAtMs": 1790000950000,
+                "editedAtMs": null,
+                "likeCount": 0,
+                "liked": false,
+                "message": "worker drafted the settings page layout and split it into three sections.",
+                "org": null,
+                "publishedAtMs": 1790000960000,
+                "publishedBy": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
+                "replyCount": 0,
+                "saved": true,
+                "tags": [
+                  "design"
+                ],
+                "unread": true
+              }
+            ],
+            "nextCursor": null,
+            "total": 1
+          }
+        },
+        {
+          "description": "the published recap blocks tagged design, ten a page",
+          "kind": "success",
+          "name": "by-tag",
+          "params": {
+            "limit": 10,
+            "list": "all",
+            "tag": "design"
+          },
+          "result": {
+            "items": [
+              {
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "blockId": "recap-direct-design-01",
+                "canReply": true,
+                "canUnpublish": true,
+                "conversationId": "c.conversationoneaaaaaaaaaaa",
+                "conversationKind": "direct",
+                "conversationTitle": null,
+                "createdAtMs": 1790000950000,
+                "editedAtMs": null,
+                "likeCount": 0,
+                "liked": false,
+                "message": "worker drafted the settings page layout and split it into three sections.",
+                "org": null,
+                "publishedAtMs": 1790000960000,
+                "publishedBy": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
+                "replyCount": 0,
+                "saved": true,
+                "tags": [
+                  "design"
+                ],
+                "unread": true
+              }
+            ],
+            "nextCursor": null,
+            "total": 1
+          }
+        },
+        {
+          "description": "the published recap blocks from the release group, five a page",
+          "kind": "success",
+          "name": "by-conversation",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "limit": 5,
+            "list": "all"
+          },
+          "result": {
+            "items": [
+              {
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "canReply": true,
+                "canUnpublish": true,
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "conversationKind": "group",
+                "conversationTitle": "release",
+                "createdAtMs": 1790000360000,
+                "editedAtMs": 1790000362000,
+                "likeCount": 2,
+                "liked": true,
+                "message": "worker cut the release branch and is tagging it at alice's request.",
+                "org": "group-mobe-dev",
+                "publishedAtMs": 1790000365000,
+                "publishedBy": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "replyCount": 1,
+                "saved": false,
+                "tags": [
+                  "release",
+                  "tagging"
+                ],
+                "unread": false
+              }
+            ],
+            "nextCursor": null,
+            "total": 1
+          }
+        },
+        {
+          "description": "no published recap block in this organisation yet",
+          "kind": "empty",
+          "name": "no-items",
+          "params": {
+            "org": "group-mobe-context"
+          },
+          "reason": "an organisation with no published recap block has an empty feed",
+          "result": {
+            "items": [],
+            "nextCursor": null,
+            "total": 0
+          }
+        },
+        {
+          "description": "list is all, liked or saved",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "list is not one of the declared values"
+          },
+          "kind": "invalid-params",
+          "name": "unknown-list",
+          "params": {
+            "list": "mine"
+          }
+        },
+        {
+          "description": "the organisation's space is not joined on this device",
+          "error": {
+            "code": "ORG_SPACE_NOT_JOINED",
+            "data": {
+              "org": "group-other"
+            },
+            "message": "this device has not joined the organisation's space"
+          },
+          "kind": "domain-error",
+          "name": "not-joined",
+          "params": {
+            "org": "group-other"
+          }
+        },
+        {
+          "description": "tag and conversationId cannot be combined",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "data": {
+              "field": "conversationId",
+              "reason": "exclusive with tag"
+            },
+            "message": "tag and conversationId are exclusive"
+          },
+          "kind": "domain-error",
+          "name": "tag-and-conversation",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "org": "group-mobe-dev",
+            "tag": "design"
+          }
+        }
+      ]
+    },
+    "feed.blocks.publish": {
+      "path": "/daemon/request/feed.blocks.publish",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "published": true
+          },
+          {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "published": false
+          },
+          {
+            "blockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "published": true
+          },
+          {
+            "blockId": "missing-block-0001",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "published": true
+          }
+        ],
+        "properties": {
+          "blockId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "conversationId": {
+            "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "published": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "blockId",
+          "conversationId",
+          "published"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "blockId",
+        "conversationId",
+        "published"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "toggling publish state returns the block's publish state or refuses"
+      },
+      "examples": [
+        {
+          "description": "alice publishes her draft recap block in the release group",
+          "kind": "success",
+          "name": "publish-draft",
+          "params": {
+            "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "published": true
+          },
+          "result": {
+            "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "published": true,
+            "publishedAtMs": 1790000485000,
+            "publishedBy": {
+              "displayName": "alice",
+              "id": "user:alice",
+              "kind": "user"
+            }
+          }
+        },
+        {
+          "description": "alice unpublishes worker's recap block from the feed while keeping it in chat",
+          "kind": "success",
+          "name": "unpublish-release",
+          "params": {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "published": false
+          },
+          "result": {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "published": false,
+            "publishedAtMs": null,
+            "publishedBy": null
+          }
+        },
+        {
+          "description": "published is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "published is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-published",
+          "params": {
+            "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
+        },
+        {
+          "description": "ordinary message blocks cannot be published to the feed",
+          "error": {
+            "code": "BLOCK_NOT_PUBLISHABLE",
+            "data": {
+              "blockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+            },
+            "message": "only recap blocks can be published to the feed"
+          },
+          "kind": "domain-error",
+          "name": "not-publishable",
+          "params": {
+            "blockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "published": true
+          }
+        },
+        {
+          "description": "this conversation has no block with this id",
+          "error": {
+            "code": "BLOCK_NOT_FOUND",
+            "data": {
+              "blockId": "missing-block-0001",
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+            },
+            "message": "this conversation has no block with this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-block",
+          "params": {
+            "blockId": "missing-block-0001",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "published": true
+          }
+        }
+      ]
+    },
+    "feed.blocks.read": {
+      "path": "/daemon/request/feed.blocks.read",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "items": [
+              {
+                "blockId": "recap-direct-design-01",
+                "conversationId": "c.conversationoneaaaaaaaaaaa"
+              }
+            ]
+          },
+          {
+            "items": [
+              {
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "blockId": "2b4d6f8a-0c1e-5a3b-9d7f-4e6a8c0b2d1f",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              }
+            ]
+          },
+          {
+            "items": [
+              {
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "blockId": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "conversationId": {
+                  "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+                  "pattern": "^[cg]\\.[a-z2-7]{26}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "blockId",
+                "conversationId"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "domainErrors": "already-read or inaccessible block references are ignored rather than refused"
+      },
+      "examples": [
+        {
+          "description": "alice opens the feed and marks the unread direct recap block read",
+          "kind": "success",
+          "name": "read-blocks",
+          "params": {
+            "items": [
+              {
+                "blockId": "recap-direct-design-01",
+                "conversationId": "c.conversationoneaaaaaaaaaaa"
+              }
+            ]
+          },
+          "result": {
+            "cleared": [
+              {
+                "blockId": "recap-direct-design-01",
+                "conversationId": "c.conversationoneaaaaaaaaaaa"
+              }
+            ]
+          }
+        },
+        {
+          "description": "alice marks the release recap and worker's reply read together",
+          "kind": "success",
+          "name": "read-comment",
+          "params": {
+            "items": [
+              {
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "blockId": "2b4d6f8a-0c1e-5a3b-9d7f-4e6a8c0b2d1f",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              }
+            ]
+          },
+          "result": {
+            "cleared": [
+              {
+                "blockId": "2b4d6f8a-0c1e-5a3b-9d7f-4e6a8c0b2d1f",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              }
+            ]
+          }
+        },
+        {
+          "description": "the release recap block was already read",
+          "kind": "empty",
+          "name": "already-read",
+          "params": {
+            "items": [
+              {
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              }
+            ]
+          },
+          "reason": "reading a block that is already read clears nothing",
+          "result": {
+            "cleared": []
+          }
+        },
+        {
+          "description": "items holds at least one block reference",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "items is too short"
+          },
+          "kind": "invalid-params",
+          "name": "empty-list",
+          "params": {
+            "items": []
+          }
+        }
+      ]
+    },
+    "feed.blocks.ref.resolve": {
+      "path": "/daemon/request/feed.blocks.ref.resolve",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e"
+          },
+          {
+            "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01"
+          },
+          {
+            "ref": "https://example.com/feed/1"
+          },
+          {
+            "ref": "mobe://feed/g.hiddenfeedaaaaaaaaaaaaaaaa/recap-hidden-01"
+          }
+        ],
+        "properties": {
+          "ref": {
+            "description": "A reference as FeedItem.ref spells it.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "a reference resolves to one block or is refused"
+      },
+      "examples": [
+        {
+          "description": "a feed link to the release group recap block",
+          "kind": "success",
+          "name": "group-recap",
+          "params": {
+            "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e"
+          },
+          "result": {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "org": "group-mobe-dev"
+          }
+        },
+        {
+          "description": "a feed link to the direct chat recap block",
+          "kind": "success",
+          "name": "direct-recap",
+          "params": {
+            "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01"
+          },
+          "result": {
+            "blockId": "recap-direct-design-01",
+            "conversationId": "c.conversationoneaaaaaaaaaaa",
+            "org": null
+          }
+        },
+        {
+          "description": "ref is a non-empty string",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "ref is too short"
+          },
+          "kind": "invalid-params",
+          "name": "empty-ref",
+          "params": {
+            "ref": ""
+          }
+        },
+        {
+          "description": "a web address is not a mobe feed reference",
+          "error": {
+            "code": "FEED_REF_INVALID",
+            "data": {
+              "ref": "https://example.com/feed/1"
+            },
+            "message": "the reference is not a mobe feed reference"
+          },
+          "kind": "domain-error",
+          "name": "not-a-feed-ref",
+          "params": {
+            "ref": "https://example.com/feed/1"
+          }
+        },
+        {
+          "description": "the referenced conversation is one alice cannot read",
+          "error": {
+            "code": "CONVERSATION_NOT_MEMBER",
+            "data": {
+              "conversationId": "g.hiddenfeedaaaaaaaaaaaaaaaa"
+            },
+            "message": "the caller is not a current member of this conversation"
+          },
+          "kind": "domain-error",
+          "name": "not-member",
+          "params": {
+            "ref": "mobe://feed/g.hiddenfeedaaaaaaaaaaaaaaaa/recap-hidden-01"
+          }
+        }
+      ]
+    },
+    "feed.blocks.related.list": {
+      "path": "/daemon/request/feed.blocks.related.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {
+            "org": "group-mobe-context"
+          },
+          {
+            "org": "group-other"
+          }
+        ],
+        "properties": {
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "org": {
+            "description": "The organisation name; omitted, every readable conversation.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "worker replied to the release recap block and mentioned alice",
+          "kind": "success",
+          "name": "replies-and-mentions",
+          "params": {},
+          "result": {
+            "items": [
+              {
+                "atMs": 1790000425000,
+                "blockExcerpt": "worker cut the release branch and is tagging it at alice's request.",
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "eventId": "related-answer",
+                "excerpt": "the v1.4.0 tag is pushed",
+                "from": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "kind": "reply",
+                "messageId": "2b4d6f8a-0c1e-5a3b-9d7f-4e6a8c0b2d1f",
+                "unread": true
+              },
+              {
+                "atMs": 1790000395000,
+                "blockExcerpt": "worker cut the release branch and is tagging it at alice's request.",
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "eventId": "related-mention",
+                "excerpt": "@alice the notes are drafted",
+                "from": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "kind": "mention",
+                "messageId": "8c0e2a4b-6d1f-5b3c-8e5a-7f9b1d3c5e0a",
+                "unread": false
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "nobody answered or mentioned alice here",
+          "kind": "empty",
+          "name": "nothing-related",
+          "params": {
+            "org": "group-mobe-context"
+          },
+          "reason": "an organisation with no published recap has no related event",
+          "result": {
+            "items": [],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "limit is at least 1",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "limit is less than 1"
+          },
+          "kind": "invalid-params",
+          "name": "zero-limit",
+          "params": {
+            "limit": 0
+          }
+        },
+        {
+          "description": "the organisation's space is not joined on this device",
+          "error": {
+            "code": "ORG_SPACE_NOT_JOINED",
+            "data": {
+              "org": "group-other"
+            },
+            "message": "this device has not joined the organisation's space"
+          },
+          "kind": "domain-error",
+          "name": "not-joined",
+          "params": {
+            "org": "group-other"
+          }
+        }
+      ]
+    },
+    "feed.blocks.replies.list": {
+      "path": "/daemon/request/feed.blocks.replies.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          {
+            "blockId": "recap-direct-design-01",
+            "conversationId": "c.conversationoneaaaaaaaaaaa"
+          },
+          {
+            "blockId": "missing-block-0001",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          {
+            "blockId": "recap-hidden-01",
+            "conversationId": "g.hiddenfeedaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "blockId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "conversationId": {
+            "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "blockId",
+          "conversationId"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "worker's reply to the release recap block",
+          "kind": "success",
+          "name": "release-comments",
+          "params": {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          "result": {
+            "nextCursor": null,
+            "replies": [
+              {
+                "createdAtMs": 1790000425000,
+                "from": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "message": "the v1.4.0 tag is pushed",
+                "messageId": "2b4d6f8a-0c1e-5a3b-9d7f-4e6a8c0b2d1f",
+                "replyTo": {
+                  "authorName": "worker",
+                  "excerpt": "worker cut the release branch and is tagging it at alice's request.",
+                  "messageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "description": "the direct design recap block has no replies yet",
+          "kind": "empty",
+          "name": "no-comments",
+          "params": {
+            "blockId": "recap-direct-design-01",
+            "conversationId": "c.conversationoneaaaaaaaaaaa"
+          },
+          "reason": "a recap block nobody replied to has no comments",
+          "result": {
+            "nextCursor": null,
+            "replies": []
+          }
+        },
+        {
+          "description": "blockId is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "blockId is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-block",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
+        },
+        {
+          "description": "this conversation has no block with this id",
+          "error": {
+            "code": "BLOCK_NOT_FOUND",
+            "data": {
+              "blockId": "missing-block-0001",
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+            },
+            "message": "this conversation has no block with this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-block",
+          "params": {
+            "blockId": "missing-block-0001",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
+        },
+        {
+          "description": "alice is not a member of the conversation that holds this block",
+          "error": {
+            "code": "CONVERSATION_NOT_MEMBER",
+            "data": {
+              "conversationId": "g.hiddenfeedaaaaaaaaaaaaaaaa"
+            },
+            "message": "the caller is not a current member of this conversation"
+          },
+          "kind": "domain-error",
+          "name": "not-member",
+          "params": {
+            "blockId": "recap-hidden-01",
+            "conversationId": "g.hiddenfeedaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "feed.blocks.save.set": {
+      "path": "/daemon/request/feed.blocks.save.set",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "saved": true
+          },
+          {
+            "blockId": "recap-direct-design-01",
+            "conversationId": "c.conversationoneaaaaaaaaaaa",
+            "saved": false
+          },
+          {
+            "blockId": "missing-block-0001",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "saved": true
+          }
+        ],
+        "properties": {
+          "blockId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "conversationId": {
+            "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
+            "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "saved": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "blockId",
+          "conversationId",
+          "saved"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "blockId",
+        "conversationId",
+        "saved"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "a save answers the block's new save state"
+      },
+      "examples": [
+        {
+          "description": "alice saves the release recap block",
+          "kind": "success",
+          "name": "save",
+          "params": {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "saved": true
+          },
+          "result": {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "saved": true
+          }
+        },
+        {
+          "description": "alice removes the direct design recap block from her saved list",
+          "kind": "success",
+          "name": "unsave",
+          "params": {
+            "blockId": "recap-direct-design-01",
+            "conversationId": "c.conversationoneaaaaaaaaaaa",
+            "saved": false
+          },
+          "result": {
+            "blockId": "recap-direct-design-01",
+            "conversationId": "c.conversationoneaaaaaaaaaaa",
+            "saved": false
+          }
+        },
+        {
+          "description": "saved is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "saved is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-saved",
+          "params": {
+            "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
+        },
+        {
+          "description": "this conversation has no block with this id",
+          "error": {
+            "code": "BLOCK_NOT_FOUND",
+            "data": {
+              "blockId": "missing-block-0001",
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+            },
+            "message": "this conversation has no block with this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-block",
+          "params": {
+            "blockId": "missing-block-0001",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "saved": true
+          }
+        }
+      ]
+    },
+    "feed.blocks.status": {
+      "path": "/daemon/request/feed.blocks.status",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {
+            "org": "group-mobe-context"
+          },
+          {
+            "org": "group-other"
+          }
+        ],
+        "properties": {
+          "org": {
+            "description": "The organisation name; omitted, every readable conversation.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "one unread related event and unread published recap blocks",
+          "kind": "success",
+          "name": "news",
+          "params": {},
+          "result": {
+            "hasUnreadPosts": true,
+            "relatedUnread": 1
+          }
+        },
+        {
+          "description": "nothing new in this organisation",
+          "kind": "empty",
+          "name": "quiet",
+          "params": {
+            "org": "group-mobe-context"
+          },
+          "reason": "an organisation with no published recap is quiet",
+          "result": {
+            "hasUnreadPosts": false,
+            "relatedUnread": 0
+          }
+        },
+        {
+          "description": "org is a non-empty name",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "org is too short"
+          },
+          "kind": "invalid-params",
+          "name": "empty-org",
+          "params": {
+            "org": ""
+          }
+        },
+        {
+          "description": "the organisation's space is not joined on this device",
+          "error": {
+            "code": "ORG_SPACE_NOT_JOINED",
+            "data": {
+              "org": "group-other"
+            },
+            "message": "this device has not joined the organisation's space"
+          },
+          "kind": "domain-error",
+          "name": "not-joined",
+          "params": {
+            "org": "group-other"
+          }
         }
       ]
     },
