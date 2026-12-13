@@ -297,10 +297,27 @@ def test_permanent_error_dead_letters_and_notifies_sender(tmp_path: Path, actor_
     assert ipc_errors.UNSUPPORTED_TARGET in body
 
 
-# ---------------------------------------------------------------------------
-# Test 4: a transient refusal that outlives the budget still preserves the
-# body and still notifies the sender -- with a distinct reason.
-# ---------------------------------------------------------------------------
+def test_retired_dispatch_refusal_does_not_establish_lark_submit_failure(
+    tmp_path: Path, actor_host,
+) -> None:
+    harness = PermanentHarness("DISPATCH_NO_CAPABLE_HARNESS")
+    adapter, lark = _make_adapter(tmp_path, harness, PinRoutes(_actor()), actor_host=actor_host)
+    message = _dm("om_retired_dispatch_code")
+    try:
+        outcome = adapter.handle_inbound(message)
+    finally:
+        adapter.close(0.0)
+
+    assert outcome.status == "error"
+    assert outcome.ack_error == "SubmitOutcomeUnknownError"
+    assert harness.attempts == 1
+    state = LarkStateStore(tmp_path / "lark-state.sqlite3")
+    assert state.pending_inbound_submission(message.message_id) is not None
+    assert not state.seen_message(message.message_id)
+    (letter,) = state.dead_letters()
+    assert letter.reason == "forward-outcome-unknown"
+    assert letter.detail == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+    assert lark.replies == []
 
 
 def test_transient_retry_exhaustion_dead_letters_and_notifies(

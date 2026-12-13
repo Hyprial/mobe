@@ -57,7 +57,6 @@ COMMON_MESSAGE_ERRORS = frozenset(
         ipc_errors.INVALID_AGENT_NAME,
         ipc_errors.STALE_SESSION,
         ipc_errors.SESSION_SUPERSEDED,
-        ipc_errors.INVALID_SESSION_SOURCE,
     }
 )
 HANDLERS = {

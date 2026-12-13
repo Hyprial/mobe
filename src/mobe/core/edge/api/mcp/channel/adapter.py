@@ -74,8 +74,6 @@ _TURN_REFRESH_UNSUPPORTED_CODES = frozenset({
     ipc_errors.METHOD_NOT_FOUND,
     ipc_errors.INVALID_REQUEST,
     ipc_errors.INVALID_ARGUMENT,
-    ipc_errors.INVALID_CHANNEL_LEASE,
-    ipc_errors.CHANNEL_LIVENESS_UNAVAILABLE,
 })
 
 class RuntimeKind(StrEnum):

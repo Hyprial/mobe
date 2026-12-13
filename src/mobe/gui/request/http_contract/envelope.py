@@ -68,7 +68,6 @@ _TRANSPORT_ERRORS: tuple[TransportError, ...] = (
     ),
     TransportError(ipc_errors.STALE_SESSION, 403, "the session is stale"),
     TransportError(ipc_errors.SESSION_SUPERSEDED, 403, "the session was superseded"),
-    TransportError(ipc_errors.INVALID_SESSION_SOURCE, 403, "the session source is invalid"),
     TransportError(ipc_errors.METHOD_NOT_FOUND, 404, "the method is unknown or unexposed"),
     TransportError("HTTP_METHOD_NOT_ALLOWED", 405, "the HTTP method is not allowed"),
     TransportError("HTTP_TIMEOUT", 408, "the request budget expired"),

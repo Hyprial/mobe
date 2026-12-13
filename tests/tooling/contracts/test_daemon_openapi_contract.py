@@ -225,6 +225,7 @@ def test_the_catalog_declares_complete_error_data_schemas() -> None:
         assert entry["errors"], entry["name"]
         for error in entry["errors"]:
             assert error["code"]
+            assert error["code"] != "INVALID_SESSION_SOURCE", entry["name"]
             if error["dataSchema"] is not None:
                 assert error["dataSchema"]["type"] == "object"
     invalid = next(
@@ -247,7 +248,6 @@ def test_the_catalog_declares_complete_error_data_schemas() -> None:
         "AMBIGUOUS_TARGET",
         "STALE_SESSION",
         "SESSION_SUPERSEDED",
-        "INVALID_SESSION_SOURCE",
         "DAEMON_NOT_READY",
     } <= codes
 

@@ -84,6 +84,24 @@ def test_daemon_declared_error_is_dispatched() -> None:
     assert envelope.payload["code"] == "INVALID_ARGUMENT"
 
 
+def test_retired_session_source_is_unknown_but_caller_authorization_is_still_refused() -> None:
+    server, route = _server()
+    retired = server._daemon_failure(
+        RequestPortError("INVALID_SESSION_SOURCE", "historical response"),
+        route, "http-1", "conversations.history",
+    )
+    assert (retired.status, retired.payload["code"], retired.payload["dispatch"]) == (
+        500, "DAEMON_ERROR", "unknown",
+    )
+    refused = server._daemon_failure(
+        RequestPortError(ipc_errors.SENDER_NOT_AUTHENTICATED, "sender was not authenticated"),
+        route, "http-2", "conversations.history",
+    )
+    assert (refused.status, refused.payload["code"], refused.payload["dispatch"]) == (
+        403, ipc_errors.SENDER_NOT_AUTHENTICATED, "dispatched",
+    )
+
+
 def test_daemon_not_ready_is_dispatched_but_restore_is_not() -> None:
     server, route = _server()
     ready = server._daemon_failure(

@@ -32963,22 +32963,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "CONVERSATION_NOT_FOUND"
                         },
                         "data": {
@@ -33671,22 +33655,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "CALLER_NOT_AUTHORIZED"
                         },
                         "message": {
@@ -34217,22 +34185,6 @@
                       "properties": {
                         "code": {
                           "const": "SESSION_SUPERSEDED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -34810,22 +34762,6 @@
                       "properties": {
                         "code": {
                           "const": "SESSION_SUPERSEDED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -35950,22 +35886,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "DAEMON_NOT_READY"
                         },
                         "message": {
@@ -37069,22 +36989,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "DAEMON_NOT_READY"
                         },
                         "message": {
@@ -37730,22 +37634,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "CONVERSATION_NOT_FOUND"
                         },
                         "data": {
@@ -38365,22 +38253,6 @@
                       "properties": {
                         "code": {
                           "const": "SESSION_SUPERSEDED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -39037,22 +38909,6 @@
                       "properties": {
                         "code": {
                           "const": "SESSION_SUPERSEDED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -39763,22 +39619,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "SUMMARY_REQUIRED"
                         },
                         "data": {
@@ -40288,22 +40128,6 @@
                       "properties": {
                         "code": {
                           "const": "SESSION_SUPERSEDED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -40846,22 +40670,6 @@
                       "properties": {
                         "code": {
                           "const": "SESSION_SUPERSEDED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -41443,22 +41251,6 @@
                       "properties": {
                         "code": {
                           "const": "SESSION_SUPERSEDED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -44756,22 +44548,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "DAEMON_UNAVAILABLE"
                         },
                         "message": {
@@ -45407,22 +45183,6 @@
                       "properties": {
                         "code": {
                           "const": "SESSION_SUPERSEDED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -46453,22 +46213,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "DAEMON_UNAVAILABLE"
                         },
                         "message": {
@@ -47330,22 +47074,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "CONVERSATION_NOT_FOUND"
                         },
                         "data": {
@@ -48017,22 +47745,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "DAEMON_UNAVAILABLE"
                         },
                         "message": {
@@ -48479,22 +48191,6 @@
                       "properties": {
                         "code": {
                           "const": "SESSION_SUPERSEDED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -49182,22 +48878,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "DAEMON_UNAVAILABLE"
                         },
                         "message": {
@@ -49800,22 +49480,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "DAEMON_UNAVAILABLE"
                         },
                         "message": {
@@ -50382,22 +50046,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "DAEMON_UNAVAILABLE"
                         },
                         "message": {
@@ -50890,22 +50538,6 @@
                       "properties": {
                         "code": {
                           "const": "SESSION_SUPERSEDED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -54581,22 +54213,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "TARGET_IS_NODE"
                         },
                         "data": {
@@ -55993,22 +55609,6 @@
                         "message"
                       ],
                       "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
                     }
                   ]
                 }
@@ -56479,22 +56079,6 @@
                       "properties": {
                         "code": {
                           "const": "SESSION_SUPERSEDED"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -93953,22 +93537,6 @@
                         "message"
                       ],
                       "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "INVALID_SESSION_SOURCE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
                     }
                   ]
                 }
@@ -130354,11 +129922,6 @@
           "description": ""
         },
         {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
           "code": "CONVERSATION_NOT_FOUND",
           "dataSchema": {
             "additionalProperties": false,
@@ -130751,11 +130314,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         },
@@ -131191,11 +130749,6 @@
           "description": ""
         },
         {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the stored state cannot be read or written now; retry the same call"
@@ -131491,11 +131044,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         },
@@ -131888,11 +131436,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         },
@@ -132794,11 +132337,6 @@
           "description": ""
         },
         {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
           "code": "DAEMON_NOT_READY",
           "dataSchema": null,
           "description": "the delivery facade in place has no conversation read"
@@ -133297,11 +132835,6 @@
           "description": ""
         },
         {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
           "code": "CONVERSATION_NOT_FOUND",
           "dataSchema": {
             "additionalProperties": false,
@@ -133771,11 +133304,6 @@
           "description": ""
         },
         {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
           "code": "CONVERSATION_NOT_FOUND",
           "dataSchema": {
             "additionalProperties": false,
@@ -134085,11 +133613,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         },
@@ -134542,11 +134065,6 @@
           "description": ""
         },
         {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
           "code": "SUMMARY_REQUIRED",
           "dataSchema": {
             "additionalProperties": false,
@@ -134989,11 +134507,6 @@
           "description": ""
         },
         {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the stored state cannot be read or written now; retry the same call"
@@ -135321,11 +134834,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         },
@@ -135662,11 +135170,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         },
@@ -138540,11 +138043,6 @@
           "description": ""
         },
         {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the stored state cannot be read or written now; retry the same call"
@@ -139139,11 +138637,6 @@
           "description": ""
         },
         {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the stored state cannot be read or written now; retry the same call"
@@ -139488,11 +138981,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         },
@@ -140286,11 +139774,6 @@
           "description": ""
         },
         {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
           "code": "CONVERSATION_NOT_FOUND",
           "dataSchema": {
             "additionalProperties": false,
@@ -140730,11 +140213,6 @@
           "description": ""
         },
         {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the stored state cannot be read or written now; retry the same call"
@@ -141047,11 +140525,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         },
@@ -141415,11 +140888,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         },
@@ -141819,11 +141287,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         },
@@ -142276,11 +141739,6 @@
           "description": ""
         },
         {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the stored state cannot be read or written now; retry the same call"
@@ -142617,11 +142075,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         },
@@ -144399,11 +143852,6 @@
           "code": "SESSION_SUPERSEDED",
           "dataSchema": null,
           "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
         }
       ],
       "httpBinding": null,
@@ -144723,11 +144171,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         }
@@ -145139,11 +144582,6 @@
           "code": "SESSION_SUPERSEDED",
           "dataSchema": null,
           "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
         }
       ],
       "httpBinding": null,
@@ -145451,11 +144889,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         }
@@ -146085,11 +145518,6 @@
           "description": ""
         },
         {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
           "code": "MESSAGE_BODY_UNAVAILABLE",
           "dataSchema": {
             "additionalProperties": false,
@@ -146396,11 +145824,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         },
@@ -146919,11 +146342,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         },
@@ -148167,11 +147585,6 @@
           "code": "SESSION_SUPERSEDED",
           "dataSchema": null,
           "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
         }
       ],
       "httpBinding": {
@@ -148480,11 +147893,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         }
@@ -148825,11 +148233,6 @@
           "code": "SESSION_SUPERSEDED",
           "dataSchema": null,
           "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
         }
       ],
       "httpBinding": null,
@@ -149090,11 +148493,6 @@
         },
         {
           "code": "SESSION_SUPERSEDED",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         }
@@ -177920,11 +177318,6 @@
           "code": "SESSION_SUPERSEDED",
           "dataSchema": null,
           "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
-          "dataSchema": null,
-          "description": ""
         }
       ],
       "httpBinding": {
@@ -193687,11 +193080,6 @@
         },
         {
           "code": "INVALID_RESPONSE",
-          "dataSchema": null,
-          "description": ""
-        },
-        {
-          "code": "INVALID_SESSION_SOURCE",
           "dataSchema": null,
           "description": ""
         },

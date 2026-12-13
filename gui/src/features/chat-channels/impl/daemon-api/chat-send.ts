@@ -69,7 +69,6 @@ const DEFINITIVE_SEND_REFUSALS: Readonly<Record<string, string>> = {
   SENDER_UNRESOLVED: '无法确认发送者身份，本次未发送。',
   SENDER_NOT_AUTHENTICATED: '发送者身份未通过验证，本次未发送。',
   STALE_SESSION: '会话已过期，本次未发送；请刷新后重试。',
-  INVALID_SESSION_SOURCE: '会话来源无效，本次未发送。',
   SUMMARY_REQUIRED: '缺少消息摘要，本次未发送。',
   INVALID_ARGUMENT: '发送参数无效，本次未发送。',
 };
