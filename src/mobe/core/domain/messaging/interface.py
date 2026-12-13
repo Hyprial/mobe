@@ -5,6 +5,7 @@ from .conversations import (
     BlockOverlays,
     BlockPublish,
     BlockStore,
+    ConversationReactions,
     EMPTY_OVERLAYS,
     ENTRY_MAX_BYTES,
     PublishRight,
@@ -25,6 +26,7 @@ from .conversations import (
     thread_filtered,
     update_blocks,
 )
+from .feed import PersonalState, ViewerState
 from .user_delivery.actor import UserDeliveryActor
 from .user_delivery.receiver import ReceiverUserDelivery
 
@@ -33,6 +35,9 @@ __all__ = [
     "BlockOverlays",
     "BlockPublish",
     "BlockStore",
+    "ConversationReactions",
+    "PersonalState",
+    "ViewerState",
     "EMPTY_OVERLAYS",
     "ENTRY_MAX_BYTES",
     "PublishRight",

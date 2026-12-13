@@ -19,6 +19,7 @@ from mobe.core.domain.messaging.conversations.record.contracts import (
     RecordUnavailable,
 )
 from mobe.core.runtime.ports import StorageError
+from mobe.kernel import is_agent_id_segment, parse_user_uri
 
 ROOT = "conversations"
 SUFFIX = ".blocks"
@@ -105,6 +106,76 @@ def _commit_blocks(
     if any(stored.get(k) != v for k, v in values.items() if before.get(k) != v):
         raise RecordUnavailable("block-read-back-mismatch")
     return stored
+
+
+def _principal(value: object) -> bool:
+    return isinstance(value, str) and (is_agent_id_segment(value) or parse_user_uri(value) is not None)
+
+
+def _likes(values: BlockMap) -> dict[str, set[str]]:
+    by_block: dict[str, set[str]] = {}
+    for key, raw in values.items():
+        if not key.startswith("reaction:like:"):
+            continue
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("kind") != "like" or row.get("active") is not True:
+            continue
+        bid, who = row.get("blockId"), row.get("principal")
+        if not isinstance(bid, str) or not bid or bid not in values or not _principal(who):
+            continue
+        updated = row.get("updatedAtMs")
+        if key != f"reaction:like:{bid}:{who}" or type(updated) is not int or updated < 0:
+            continue
+        by_block.setdefault(bid, set()).add(who)
+    return by_block
+
+
+class ConversationReactions:
+    """Like a source block without creating a document or replacing its content."""
+
+    def __init__(self, resolve: Callable[[], tuple[Any, str]]) -> None:
+        self._resolve = resolve
+
+    def doc_version(self, conversation_id: str) -> str | None:
+        fs, space = self._resolve()
+        try:
+            return str(fs.stat(space, block_path(conversation_id)).version)
+        except StorageError as error:
+            if error.code == "unknown-doc":
+                return None
+            raise
+
+    def likes(self, conversation_id: str) -> dict[str, set[str]]:
+        fs, space = self._resolve()
+        values = read_blocks(fs, space, conversation_id)
+        if not values:
+            raise RecordUnavailable("missing-published-document")
+        return _likes(values)
+
+    def set_like(
+        self, conversation_id: str, block_id: str, principal: str, liked: bool, now_ms: int,
+        *, authorize: Callable[[], None],
+    ) -> set[str] | None:
+        if not _principal(principal):
+            raise ValueError("invalid reaction principal")
+
+        def change(values: BlockMap) -> None:
+            if not block_id or block_id not in values:
+                return
+            authorize()
+            if (principal in _likes(values).get(block_id, ())) == liked:
+                return
+            values[f"reaction:like:{block_id}:{principal}"] = json.dumps({
+                "kind": "like", "blockId": block_id, "principal": principal,
+                "active": liked, "updatedAtMs": now_ms,
+            }, sort_keys=True, separators=(",", ":"))
+
+        fs, space = self._resolve()
+        stored = update_blocks(fs, space, conversation_id, change)
+        return _likes(stored).get(block_id, set()) if block_id in stored else None
 
 
 def append_blocks(fs: Any, space: str, conversation_id: str, items: BlockMap) -> BlockMap:

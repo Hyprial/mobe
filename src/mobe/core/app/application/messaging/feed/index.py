@@ -1,15 +1,5 @@
-"""In-memory feed reference index, ref parser, and opaque cursor codec (slice 4c).
-
-Decision notes (feed/recap slice 4c, #746 §4, 2026-12-13):
-
-- The daemon keeps only an in-memory per-conversation index of published recap
-  blocks, reply chains, and sort keys — never a separate feed store.  Local
-  commits or remote merges refresh or invalidate affected conversations;
-  restarts rebuild directly from readable conversations.
-- Every query and interaction re-verifies current conversation ACL and block
-  publish state against the live conversation projections, evicting revoked
-  conversations immediately.
-- ``mobe://feed/<conversationId>/<blockId>`` is the single feed ref grammar.
+"""Feed references and sort keys only. Each request checks live visibility
+and the document fingerprint before reusing an empty publication result.
 """
 
 from __future__ import annotations
@@ -88,7 +78,7 @@ class IndexedConversation:
 
 
 class FeedIndex:
-    """Pure in-memory index keyed by conversationId with explicit invalidation."""
+    """Pure in-memory index keyed by conversationId with per-request version checks."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -102,24 +92,6 @@ class FeedIndex:
         with self._lock:
             self._by_conversation[indexed.conversation_id] = indexed
             return indexed
-
-    def invalidate(self, conversation_id: str) -> None:
-        with self._lock:
-            self._by_conversation.pop(conversation_id, None)
-
-    def retain_only(self, conversation_ids: set[str]) -> None:
-        with self._lock:
-            for cid in list(self._by_conversation):
-                if cid not in conversation_ids:
-                    del self._by_conversation[cid]
-
-    def clear(self) -> None:
-        with self._lock:
-            self._by_conversation.clear()
-
-    def conversation_ids(self) -> tuple[str, ...]:
-        with self._lock:
-            return tuple(sorted(self._by_conversation))
 
 
 __all__ = [

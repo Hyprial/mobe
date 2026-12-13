@@ -4,11 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.core.app.application.messaging.feed import (
-    FeedService,
-    OrgFsBlockMapPort,
-    OrgFsPersonalStatePort,
-)
+from mobe.core.app.application.messaging.feed import FeedService
+from mobe.core.domain.messaging.interface import ConversationReactions, PersonalState
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from .support import (
@@ -35,8 +32,8 @@ def _wired_app():
     app, fs, space = build_demo_app()
     app._feed_service = FeedService(
         app,
-        blocks_port=OrgFsBlockMapPort(fs_fn=lambda: fs, space_fn=lambda _cid: space),
-        personal_port=OrgFsPersonalStatePort(fs_fn=lambda: fs, space_fn=lambda _v: space),
+        blocks_port=ConversationReactions(lambda: (fs, space)),
+        personal_port=PersonalState(lambda: (fs, space)),
     )
     return app, fs, space
 
@@ -121,7 +118,6 @@ def test_acl_revocation_unpublish_edit_and_legacy_method_rejection() -> None:
     recap = next(e for e in app.conversations[GROUP_ID].entries if e["messageId"] == RECAP_PUB_ID)
     recap["message"] = "updated recap body after follow-up"
     recap["editedAtMs"] = recap["editedAtMs"] + 10000
-    app._feed_service.invalidate_conversation(GROUP_ID)
     after_edit = _call(app, "get", conversationId=GROUP_ID, blockId=RECAP_PUB_ID)["item"]
     assert after_edit["message"] == "updated recap body after follow-up" and after_edit["unread"] is False
 

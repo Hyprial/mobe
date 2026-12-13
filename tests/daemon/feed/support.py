@@ -95,8 +95,6 @@ class FakeFeedApp:
     joined_orgs: set[str] = field(default_factory=lambda: {ORG_DEV, ORG_EMPTY})
     history_calls: int = 0
     _feed_service: Any = None
-    _conversation_blocks_port: Any = None
-    _personal_state_port: Any = None
 
     def trusted_owner_uid(self) -> str:
         return self.owner

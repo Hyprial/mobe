@@ -6,12 +6,8 @@ import json
 
 import pytest
 
-from mobe.core.app.application.messaging.feed import (
-    FeedService,
-    OrgFsBlockMapPort,
-    OrgFsPersonalStatePort,
-)
-from mobe.core.domain.messaging.interface import block_path, read_blocks
+from mobe.core.app.application.messaging.feed import FeedService
+from mobe.core.domain.messaging.interface import ConversationReactions, PersonalState, block_path, read_blocks
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from .support import (
@@ -37,8 +33,8 @@ def _wired_app():
     app, fs, space = build_demo_app()
     app._feed_service = FeedService(
         app,
-        blocks_port=OrgFsBlockMapPort(fs_fn=lambda: fs, space_fn=lambda _cid: space),
-        personal_port=OrgFsPersonalStatePort(fs_fn=lambda: fs, space_fn=lambda _v: space),
+        blocks_port=ConversationReactions(lambda: (fs, space)),
+        personal_port=PersonalState(lambda: (fs, space)),
     )
     return app, fs, space
 
@@ -71,8 +67,8 @@ def test_like_writes_independent_reaction_key_in_conversation_blocks_and_never_c
     empty_space = fs.create_space("no-conv-docs").space_id
     app._feed_service = FeedService(
         app,
-        blocks_port=OrgFsBlockMapPort(fs_fn=lambda: fs, space_fn=lambda _cid: empty_space),
-        personal_port=OrgFsPersonalStatePort(fs_fn=lambda: fs, space_fn=lambda _v: space),
+        blocks_port=ConversationReactions(lambda: (fs, empty_space)),
+        personal_port=PersonalState(lambda: (fs, space)),
     )
     with pytest.raises(DaemonRequestError) as missing_doc:
         _call(app, "like.set", conversationId=DIRECT_ID, blockId=DIRECT_RECAP_ID, liked=True)
@@ -151,3 +147,104 @@ def test_read_through_watermark_reconciles_with_feed_read_and_status() -> None:
     assert _call(app, "get", conversationId=GROUP_ID, blockId=RECAP_PUB_ID)["item"]["unread"] is False
     assert _call(app, "status", org=ORG_DEV) == {"relatedUnread": 0, "hasUnreadPosts": False}
     assert _call(app, "read", items=[{"conversationId": GROUP_ID, "blockId": RECAP_PUB_ID}]) == {"cleared": []}
+
+
+@pytest.mark.parametrize("operation", ["stat", "read_text"])
+def test_unreadable_conversation_is_not_an_empty_feed(monkeypatch, operation):
+    from mobe.core.runtime.ports import StorageError
+
+    app, fs, _ = _wired_app()
+    original = getattr(fs, operation)
+
+    def unavailable(space, path, *args, **kwargs):
+        if path == block_path(GROUP_ID):
+            raise StorageError("unavailable")
+        return original(space, path, *args, **kwargs)
+
+    monkeypatch.setattr(fs, operation, unavailable)
+    with pytest.raises(ipc_errors.DaemonUnavailableError):
+        _call(app, "list", org=ORG_DEV, list="liked")
+
+
+def test_incomplete_conversation_list_is_not_an_empty_feed(monkeypatch):
+    app, _, _ = _wired_app()
+    monkeypatch.setattr(app, "_ipc_conversations_list", lambda *a, **kw: {"recordAvailable": False, "conversations": []})
+    with pytest.raises(ipc_errors.DaemonUnavailableError):
+        _call(app, "list")
+
+
+def test_feed_read_advances_only_the_conversation_watermark():
+    app, fs, space = _wired_app()
+    ids = [REPLY_2_ID, REPLY_1_ID, RECAP_PUB_ID]
+    refs = [{"conversationId": GROUP_ID, "blockId": bid} for bid in ids]
+    assert _call(app, "read", items=refs)["cleared"] == refs
+    assert _call(app, "read", items=refs[1:])["cleared"] == []
+    stored = json.loads(fs.read_text(space, "personal/block-state.blocks")[0])
+    key = f"read_through:{OWNER_ID}:{GROUP_ID}"
+    assert set(stored) == {key}
+    assert json.loads(stored[key])["throughMessageId"] == REPLY_2_ID
+    assert _call(app, "status", org=ORG_DEV)["relatedUnread"] == 0
+    assert _call(app, "get", WORKER_ID, conversationId=GROUP_ID, blockId=RECAP_PUB_ID)["item"]["unread"]
+
+
+def test_like_must_match_both_key_identities():
+    from mobe.core.domain.messaging.interface import update_blocks
+
+    app, fs, space = _wired_app()
+    wire = json.dumps({"kind": "like", "blockId": RECAP_PUB_ID, "principal": OWNER_ID, "active": True, "updatedAtMs": 2})
+    update_blocks(fs, space, GROUP_ID, lambda rows: rows.update({
+        f"reaction:like:{RECAP_PUB_ID}:": wire,
+        f"reaction:like:{RECAP_PUB_ID}:{WORKER_ID}": wire,
+        f"reaction:like:other:{OWNER_ID}": wire,
+        f"reaction:like:{RECAP_PUB_ID}:{OWNER_ID}": json.dumps({**json.loads(wire), "updatedAtMs": -1}),
+    }))
+    item = _call(app, "get", conversationId=GROUP_ID, blockId=RECAP_PUB_ID)["item"]
+    assert item["likeCount"] == 0 and not item["liked"]
+
+
+@pytest.mark.parametrize("field,value", [("recordAvailable", False), ("pageCompleteness", "syncing")])
+def test_incomplete_history_never_populates_the_empty_index(monkeypatch, field, value):
+    app, _, _ = _wired_app()
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "_ipc_conversations_history", lambda *a, **kw: {field: value, "entries": []})
+        with pytest.raises(ipc_errors.DaemonUnavailableError):
+            _call(app, "list", org=ORG_DEV)
+    assert _call(app, "list", org=ORG_DEV)["total"] == 1
+
+
+def test_read_through_breaks_ties_by_message_id_and_never_regresses():
+    app, _, _ = _wired_app()
+    first, second = sorted([REPLY_1_ID, REPLY_2_ID])
+    entries = app.conversations[GROUP_ID].entries
+    instant = max(e["createdAtMs"] for e in entries)
+    for entry in entries:
+        if "replyTo" in entry and entry["messageId"] != MENTION_MSG_ID:
+            entry["createdAtMs"] = instant
+    replies = _call(app, "replies.list", conversationId=GROUP_ID, blockId=RECAP_PUB_ID)
+    assert {first, second} <= {row["messageId"] for row in replies["replies"]}
+    early, late = [{"conversationId": GROUP_ID, "blockId": bid} for bid in (first, second)]
+    assert _call(app, "read", items=[early])["cleared"] == [early]
+    assert _call(app, "status", org=ORG_DEV)["relatedUnread"] == 1
+    assert _call(app, "read", items=[late, early, late])["cleared"] == [late]
+    assert _call(app, "read", items=[early])["cleared"] == []
+    assert _call(app, "status", org=ORG_DEV)["relatedUnread"] == 0
+
+
+def test_stale_like_rechecks_publication_before_retry(monkeypatch):
+    from mobe.core.runtime.ports import StorageError
+
+    app, fs, space = _wired_app()
+    original = fs.write_text
+
+    def unpublish(home, path, *args, **kwargs):
+        if path == block_path(GROUP_ID):
+            recap = next(e for e in app.conversations[GROUP_ID].entries if e["messageId"] == RECAP_PUB_ID)
+            recap["published"] = False
+            raise StorageError("stale-write")
+        return original(home, path, *args, **kwargs)
+
+    monkeypatch.setattr(fs, "write_text", unpublish)
+    with pytest.raises(DaemonRequestError) as rejected:
+        _call(app, "like.set", conversationId=GROUP_ID, blockId=RECAP_PUB_ID, liked=True)
+    assert rejected.value.code == ipc_errors.BLOCK_NOT_FOUND
+    assert not any(key.startswith("reaction:") for key in read_blocks(fs, space, GROUP_ID))

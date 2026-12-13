@@ -1,16 +1,4 @@
-"""Daemon request catalog dispatch for the 9 conversation-backed ``feed.blocks.*`` operations.
-
-Decision notes (feed/recap slice 4c, 2026-12-13):
-
-- Resolves the per-application ``FeedService`` (preferring an injected
-  ``app._feed_service`` in tests, otherwise wiring OrgFS block-map and
-  personal-state ports over ``app._conversation_placement``).
-- ``feed_dispatch`` accepts ONLY ``feed.blocks.*`` method names (no legacy
-  ``feed.*`` alias).
-- Default ports resolve ``placement.fs()`` and ``placement.write_space(authority)``
-  fresh on every call and refuse when placement is closed or authority is
-  missing so closed/rebound homes never issue stale or lost-authority writes.
-"""
+"""Compose feed requests with current conversation and owner-home storage."""
 
 from __future__ import annotations
 
@@ -18,9 +6,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from mobe.core.app.application.messaging.inbox_surface.history import conversation_authority
+from mobe.core.runtime.ports import StorageError
+from mobe.kernel import ipc_errors
 
 from .service import FeedService
-from .storage import OrgFsBlockMapPort, OrgFsPersonalStatePort
 
 JsonObject = dict[str, Any]
 
@@ -37,38 +26,27 @@ _METHOD_MAP = {
 }
 
 
-def _default_ports(app: Any) -> tuple[OrgFsBlockMapPort, OrgFsPersonalStatePort]:
-    def fs_fn() -> Any:
-        placement = getattr(app, "_conversation_placement", None)
-        if placement is None or getattr(placement, "closed", False):
-            return None
-        return placement.fs()
-
-    def space_fn(_key: str) -> str | None:
-        placement = getattr(app, "_conversation_placement", None)
-        if placement is None or getattr(placement, "closed", False):
-            return None
-        authority = conversation_authority(app)
-        return None if not authority else placement.write_space(authority)
-
-    return (
-        OrgFsBlockMapPort(fs_fn=fs_fn, space_fn=space_fn),
-        OrgFsPersonalStatePort(fs_fn=fs_fn, space_fn=space_fn),
-    )
-
-
 def feed_service_for(app: Any) -> FeedService:
+    from mobe.core.domain.messaging.interface import ConversationReactions, PersonalState
+
     existing = getattr(app, "_feed_service", None)
     if isinstance(existing, FeedService):
         return existing
-    default_blocks, default_personal = _default_ports(app)
-    blocks_port = getattr(app, "_conversation_blocks_port", None) or default_blocks
-    personal_port = getattr(app, "_personal_state_port", None) or default_personal
-    service = FeedService(app, blocks_port=blocks_port, personal_port=personal_port)
-    try:
-        app._feed_service = service
-    except (AttributeError, TypeError):
-        pass
+
+    def resolve() -> tuple[Any, str]:
+        placement = app._conversation_placement
+        if placement is None or placement.closed:
+            raise ipc_errors.DaemonUnavailableError("conversation storage is closed")
+        authority = conversation_authority(app)
+        space = placement.write_space(authority) if authority else None
+        if not space:
+            raise ipc_errors.DaemonUnavailableError("no conversation authority")
+        return placement.fs(), space
+
+    service = FeedService(
+        app, blocks_port=ConversationReactions(resolve), personal_port=PersonalState(resolve),
+    )
+    app._feed_service = service
     return service
 
 
@@ -79,10 +57,15 @@ def feed_dispatch(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
+    from mobe.core.domain.messaging.interface import RecordUnavailable
+
     attr = _METHOD_MAP[method]
-    return getattr(feed_service_for(app), attr)(
-        dict(params), trusted_origin=trusted_message_origin, method=method,
-    )
+    try:
+        return getattr(feed_service_for(app), attr)(
+            dict(params), trusted_origin=trusted_message_origin, method=method,
+        )
+    except (StorageError, RecordUnavailable, OSError) as error:
+        raise ipc_errors.DaemonUnavailableError("conversation state cannot be accessed") from error
 
 
 class _FeedMixin:

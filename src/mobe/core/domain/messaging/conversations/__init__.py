@@ -19,7 +19,7 @@ record lacks.
 
 from mobe.core.domain.messaging.conversations.bodies import ConversationBodies
 from mobe.core.domain.messaging.conversations.record.blocks import (
-    ENTRY_MAX_BYTES, block_path, read_blocks, update_blocks,
+    ConversationReactions, ENTRY_MAX_BYTES, block_path, read_blocks, update_blocks,
 )
 from mobe.core.domain.messaging.conversations.record.kinds import (
     BlockEdit,
@@ -106,6 +106,7 @@ __all__ = [
     "ENTRY_MAX_BYTES",
     "PublishRight",
     "apply_block_overlay",
+    "ConversationReactions",
     "block_path",
     "direct_metadata",
     "edit_key",
