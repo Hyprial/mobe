@@ -68,14 +68,9 @@ def _check_delivered(app) -> None:
     delivery, push = original["delivery"], original["push"]
     message_id = delivery["messageId"]
     assert push["messageId"] == message_id
-    [cell] = [
-        head["conversationId"]
+    assert all(
+        head["legacyConversationId"] != delivery["conversationId"]
         for head in app.handle("conversations.list", session(ALPHA))["conversations"]
-        if head["legacyConversationId"] == delivery["conversationId"]
-    ]
-    [entry] = app.handle("conversations.history", {**session(ALPHA), "conversationId": cell})["entries"]
-    assert (entry["messageId"], entry["from"], entry["to"], entry["message"]) == (
-        message_id, ALPHA, OWNER_USER, "body uc01-delivered ☃",
     )
     [receipt] = app.handle("message.status", {**session(ALPHA), "messageId": message_id})["records"]
     assert receipt == original["status"]

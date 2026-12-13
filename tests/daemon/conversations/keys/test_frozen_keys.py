@@ -319,27 +319,16 @@ def test_literals_already_pinned_elsewhere_in_the_repo_reproduce() -> None:
     )
 
 
-def test_the_frozen_cell_literals_pin_the_record_directory_paths() -> None:
-    """Review R2: the frozen ``c.`` literals name the record directories."""
+def test_the_frozen_cell_literals_pin_the_conversation_file_paths() -> None:
+    """Review R2: the frozen ``c.`` literals name the conversation files."""
 
-    from mobe.core.domain.messaging.conversations.record.segments import SegmentStore
+    from mobe.core.domain.messaging.conversations.record.blocks import block_path
 
-    store = SegmentStore(fs=lambda: None, space_for=lambda _a: None, writer="node-1")
     default_cell = "c.74pxwkaqynvqexaboef7ebaorm"
     binding_cell = "c.4hpfukhmm5mrwyno7kiaadsnky"
     assert default_cell == conversation_cell_id(AUTHORITY, T_ALPHA_BETA, None)
     assert binding_cell == conversation_cell_id(
         "user:alice", BOUND_THREAD, None
     )
-    assert store.directory(default_cell) == (
-        f"cells/conversation/{default_cell}/rec-node-1"
-    )
-    assert store.segment_path(default_cell, 0) == (
-        f"cells/conversation/{default_cell}/rec-node-1/000000.jsonl"
-    )
-    assert store.segment_path(default_cell, 7) == (
-        f"cells/conversation/{default_cell}/rec-node-1/000007.jsonl"
-    )
-    assert store.segment_path(binding_cell, 0) == (
-        f"cells/conversation/{binding_cell}/rec-node-1/000000.jsonl"
-    )
+    assert block_path(default_cell) == f"conversations/{default_cell}.blocks"
+    assert block_path(binding_cell) == f"conversations/{binding_cell}.blocks"

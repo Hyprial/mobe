@@ -14,7 +14,7 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
-from mobe.core.domain.messaging.conversations import RecordEntry, SegmentStore
+from mobe.core.domain.messaging.conversations import RecordEntry, BlockStore
 from mobe.core.domain.messaging.conversations.record.store import SKIPPED_PREFIX
 from mobe.core.domain.messaging.delivery.ports import SOURCE_INBOX
 from mobe.core.domain.messaging.conversations.keys import direct_key
@@ -73,7 +73,7 @@ def test_a_message_in_both_record_and_queue_appears_once(golden_daemon, monkeypa
     booted = record_daemon(golden_daemon, monkeypatch)
     sent = _three_recorded(booted)
     cell = cell_of(ALPHA, BETA, CONV)
-    lines = booted.fs.inner.listdir(booted.space(), f"cells/conversation/{cell}", recursive=True)
+    lines = booted.fs.inner.listdir(booted.space(), "conversations")
     assert any(node.kind == "doc" for node in lines)
     for actor in (ALPHA, BETA):
         page = booted.history(actor, cell, limit=50)
@@ -127,8 +127,8 @@ def _write_foreign_file(booted: RecordDaemon, cell: str, entries: list[RecordEnt
 
     other = booted.fs.create_space(OWNER_HOME_NAME)
     booted.fs.update_space_meta(other.space_id, {"kind": OWNER_HOME_KIND})
-    store = SegmentStore(fs=lambda: booted.fs, space_for=lambda _authority: other.space_id, writer="node-2")
-    store.append("user:op", cell, entries, 0)
+    store = BlockStore(fs=lambda: booted.fs, space_for=lambda _authority: other.space_id)
+    store.append("user:op", cell, entries)
 
 
 def test_two_home_files_interleave_by_time(golden_daemon, monkeypatch) -> None:
