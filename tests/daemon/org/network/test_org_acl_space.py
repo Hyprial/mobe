@@ -9,8 +9,8 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from copy import deepcopy
+from functools import partial
 import json
 from pathlib import Path
 from threading import Event
@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
-from tests.daemon.org.cell_actor.replica_support import link_replicas
+from tests.daemon.org.cell_actor.replica_support import _redemption_pair as _linked_redemption_pair
 from tests.daemon.org.cell_actor.test_org_cell_actor import (
     ALICE_DEVICE_UID,
     BOB_DEVICE_UID,
@@ -27,19 +27,14 @@ from tests.daemon.org.cell_actor.test_org_cell_actor import (
 from tests.support.tailnet_membership import confirm_ipc_removal
 
 from mobe.core.domain.cells.kinds.org.network.ipc import (
-    ipc_org_create,
-    ipc_org_delete,
-    ipc_org_invite,
-    ipc_org_join,
-    ipc_org_leave,
-    ipc_org_network,
-    ipc_org_remove,
+    ipc_org_create, ipc_org_delete, ipc_org_invite, ipc_org_join,
+    ipc_org_leave, ipc_org_network, ipc_org_remove,
 )
 from mobe.core.domain.cells.kinds.org.network.policy import ACL_POLICY_DOC
+from mobe.core.domain.cells.kinds.user.device import DeviceRecord, address_path, write_device_record
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
-from mobe.identity import ORG_META_DOC, default_role_grants_document
-from mobe.core.domain.cells.kinds.user.device import DeviceRecord, address_path, write_device_record
+from mobe.identity import ORG_META_DOC, decode_invite, default_role_grants_document
 from mobe.kernel import DaemonRequestError
 
 from tests.support.tailnet_membership import FakeMembershipSidecar, key
@@ -47,6 +42,16 @@ from tests.support.tailnet_membership import FakeMembershipSidecar, key
 OWNER = "owner@example"
 BOB = "bob@example"
 CAROL = "carol@example"
+_redemption_pair = partial(
+    _linked_redemption_pair,
+    app_type=_OrgApp,
+    owner=OWNER,
+    owner_uid=uid_for(f"user:{OWNER}"),
+    owner_device_uid=ALICE_DEVICE_UID,
+    member_owner=BOB,
+    member_uid=uid_for(f"user:{BOB}"),
+    member_device_uid=BOB_DEVICE_UID,
+)
 
 
 class _App:
@@ -128,48 +133,16 @@ def _member_modes(app: _App, name: str) -> dict[str, str]:
     }
 
 
+def _space_member_row(fs, space_id, user):
+    return next(row for row in fs.members(space_id) if row.user == user)
+
+
 def _seed_member(app: _App, created: dict[str, Any], user: str) -> None:
     """Seed an existing historical member into the directory (rw) and ACL (ro) spaces."""
     fs = app._runtime.facade
     principal = f"user:{user}"
     fs.invite(created["spaceId"], principal, "rw")
     fs.invite(created["aclSpaceId"], principal, "ro")
-
-
-@contextmanager
-def _redemption_pair(tmp_path: Path):
-    """Authority and joiner nodes wired with real v3 admission and replicated OrgFS."""
-    owner_rt = OrgFsRuntime(
-        tmp_path / "owner-state", node_id="node-a", author=f"user:{OWNER}"
-    )
-    bob_rt = OrgFsRuntime(
-        tmp_path / "bob-state", node_id="node-b", author=f"user:{BOB}"
-    )
-    owner = _OrgApp(
-        tmp_path,
-        owner=OWNER,
-        user_id=uid_for(f"user:{OWNER}"),
-        node_id="node-a",
-        device_uid=ALICE_DEVICE_UID,
-        runtime=owner_rt,
-    )
-    bob = _OrgApp(
-        tmp_path,
-        owner=BOB,
-        user_id=uid_for(f"user:{BOB}"),
-        node_id="node-b",
-        device_uid=BOB_DEVICE_UID,
-        runtime=bob_rt,
-        sidecar=owner._forwarding_supervisor.for_device(BOB, "node-b"),
-    )
-    link_replicas(owner, bob)
-    try:
-        yield owner, bob
-    finally:
-        bob.close()
-        owner.close()
-        bob_rt.close()
-        owner_rt.close()
 
 
 def test_invite_and_remove_sync_acl_membership_through_org_ipc(tmp_path: Path) -> None:
@@ -196,6 +169,7 @@ def test_org_invite_refuses_success_when_the_acl_write_fails(tmp_path: Path, mon
     with _redemption_pair(tmp_path) as (owner, bob):
         created = ipc_org_create(owner, {"org": "group-acme"})
         invite = ipc_org_invite(owner, {"org": "group-acme"})
+        parsed = decode_invite(invite["link"])
         member = f"user:{BOB}"
         fs = owner._runtime.facade
         real_invite = fs.invite_if_member_row
@@ -208,15 +182,33 @@ def test_org_invite_refuses_success_when_the_acl_write_fails(tmp_path: Path, mon
                 raise OrgFsError("store-failed")
             return real_invite(space_id, user, mode, expected=expected, added_at=added_at)
 
-        monkeypatch.setattr(fs, "invite_if_member_row", invite_with_acl_failure)
+        with monkeypatch.context() as patch:
+            patch.setattr(fs, "invite_if_member_row", invite_with_acl_failure)
+            with pytest.raises(DaemonRequestError) as failed:
+                ipc_org_join(bob, {"link": invite["link"]})
+            assert failed.value.code == "not-a-member"
 
-        with pytest.raises(DaemonRequestError) as failed:
-            ipc_org_join(bob, {"link": invite["link"]})
-
-        assert failed.value.code == "AUTHORITY_UNREACHABLE"
         assert writes == [created["spaceId"], created["aclSpaceId"]]
+        table = owner._forwarding_supervisor.tailnets[created["spaceId"]]
+        item = table["invites"][parsed.tailnet["inviteId"]]
+        assert (
+            item["decision"]["generation"], item["decision"]["state"], item["deviceId"]
+        ) == (item["generation"], "redeemed", "node-b")
+        assert _member_modes(owner, "group-acme")[member] == "rw"
         assert member not in _member_modes(owner, "group-acme-acl")
-        assert "node-b" not in owner._forwarding_supervisor.tailnets[created["spaceId"]]["members"]
+        assert {space.space_id for space in bob._runtime.facade.spaces()} == {
+            created["spaceId"]
+        }
+
+        first_directory_row = _space_member_row(fs, created["spaceId"], member)
+        bob._await_forwarding_reconcile("org-join", timeout=1.0)
+        assert _member_modes(owner, "group-acme-acl")[member] == "ro"
+        assert _space_member_row(fs, created["spaceId"], member) == first_directory_row
+
+        joined = ipc_org_join(bob, {"link": invite["link"]})
+        assert joined["spaceId"] == created["spaceId"]
+        assert (_member_modes(bob, "group-acme")[member], _member_modes(bob, "group-acme-acl")[member]) == ("rw", "ro")
+        assert _space_member_row(fs, created["spaceId"], member) == first_directory_row
 
 
 def test_permission_decision_comes_from_acl_document_and_fails_closed(apps) -> None:

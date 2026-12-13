@@ -14,7 +14,7 @@ import (
 
 // ProtocolVersion is the sidecar stdio JSON-lines protocol version shared
 // by local membership requests and package proto.
-const ProtocolVersion = 7
+const ProtocolVersion = 8
 const DecisionProtocolVersion = 8
 const PeerVersion = 2
 
@@ -69,17 +69,6 @@ type AdmissionFetchResult struct {
 }
 
 type AdmissionDescriptionProvider func(context.Context, AdmissionFetchParams, Sender) (json.RawMessage, error)
-
-type MemberAdmitParams struct {
-	TailnetID string `json:"tailnetId"`
-	SpaceID   string `json:"spaceId"`
-	InviteID  string `json:"inviteId"`
-	Owner     string `json:"owner"`
-	DeviceID  string `json:"deviceId"`
-	Peer      string `json:"peer"`
-}
-
-type MemberAdmitProvider func(context.Context, MemberAdmitParams) error
 
 type Sender struct {
 	Owner        string `json:"owner"`
@@ -142,7 +131,7 @@ type InviteV3 struct {
 	Token       string    `json:"token"`
 	ExpiresAtMs int64     `json:"expiresAtMs"`
 }
-type Tailnet = storedTailnet[Invite]
+type Tailnet = storedTailnet[InvitationRecord]
 
 type storedTailnet[I any] struct {
 	TailnetID  string            `json:"tailnetId"`
@@ -161,7 +150,7 @@ type Receipt struct {
 	Request     json.RawMessage `json:"request"`
 	Result      json.RawMessage `json:"result"`
 }
-type Store = membershipStore[Invite]
+type Store = membershipStore[InvitationRecord]
 
 type membershipStore[I any] struct {
 	SchemaVersion int                          `json:"schemaVersion"`
@@ -359,7 +348,7 @@ type DecisionStore struct {
 }
 
 type Manager struct {
-	membershipFile[Invite]
+	DecisionStore
 	refreshMu            sync.Mutex
 	derive               Derive
 	dial                 Dial
@@ -369,8 +358,6 @@ type Manager struct {
 	expanded             map[string]AnnounceParams
 	quiescent            func() bool
 	admissionDescription AdmissionDescriptionProvider
-	memberAdmit          MemberAdmitProvider
-	claiming             map[string]chan struct{}
 	proofKeys            redemptionKeys
 	suspended            map[string]bool
 }
@@ -387,12 +374,6 @@ func (m *Manager) SetAdmissionDescriptionProvider(provider AdmissionDescriptionP
 	defer m.mu.Unlock()
 	m.admissionDescription = provider
 }
-func (m *Manager) SetMemberAdmitProvider(provider MemberAdmitProvider) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.memberAdmit = provider
-}
-
 func (m *membershipFile[I]) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()

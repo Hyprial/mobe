@@ -77,7 +77,7 @@ class _Clock:
 
 def _up(root: Path) -> dict[str, Any]:
     return {
-        "v": 7,
+        "v": 8,
         "requestId": "up-fixture",
         "op": "up",
         "keyFile": str(root / "device-key.json"),
@@ -163,7 +163,7 @@ class Rig:
 
     def reload_roster(self) -> None:
         self.controller._request(
-            {"v": 7, "op": "fixture-reload-roster"}, "fixture-roster-reloaded"
+            {"v": 8, "op": "fixture-reload-roster"}, "fixture-roster-reloaded"
         )
 
     def exposes(self, *, port: int | None = None) -> list[dict[str, Any]]:
@@ -176,7 +176,7 @@ class Rig:
 
     def connect(self, member: Any, *, port: int = PORT) -> dict[str, Any]:
         return self.controller._request(
-            {"v": 7, "op": "fixture-connect", "port": port, "device": member.device_id},
+            {"v": 8, "op": "fixture-connect", "port": port, "device": member.device_id},
             "fixture-connected",
         )
 

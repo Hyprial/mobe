@@ -10,12 +10,10 @@ from mobe.core.edge.services.forwarding.membership import wire
 from tests.daemon.forwarding.membership.budgets.test_timeouts import fake_wire
 
 
-@pytest.mark.xfail(strict=False, raises=AssertionError, reason="pending: v8 stdio version")
 def test_serving_controller_and_membership_use_v8():
     assert controller.FORWARD_PROTOCOL_VERSION == wire.FORWARD_PROTOCOL_VERSION == 8
 
 
-@pytest.mark.xfail(strict=False, raises=AssertionError, reason="pending: v8 control-v2 hello")
 def test_serving_hello_requires_control_v2():
     capabilities = ["tailnet-membership-v1", "tailnet-control-v2", "unix-inbound-v1"]
     assert controller.CAPABILITIES == set(capabilities)
@@ -34,7 +32,6 @@ def test_serving_hello_requires_control_v2():
     assert caught.value.code == "SIDECAR_PROTOCOL_MISMATCH"
 
 
-@pytest.mark.xfail(strict=False, raises=AssertionError, reason="pending: v8 decision paging")
 def test_serving_wire_dispatches_invitation_decisions(monkeypatch):
     op = "invite-decisions"
     assert op in wire.OPERATIONS
@@ -57,7 +54,6 @@ def test_serving_wire_dispatches_invitation_decisions(monkeypatch):
     assert client.membership_request(op, params) == page
 
 
-@pytest.mark.xfail(strict=False, raises=AssertionError, reason="pending: v8 admission callback removal")
 def test_serving_controller_has_no_org_member_admitter_registration():
     cls = controller.ForwardingSidecarController
     assert "org_member_admitter" not in signature(cls).parameters

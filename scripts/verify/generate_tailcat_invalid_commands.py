@@ -14,7 +14,7 @@ from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
-CURRENT_VERSION = 7
+CURRENT_VERSION = 8
 
 ZERO_KEY = f"nodekey:{'0' * 64}"
 SAMPLE_HEX = "0123456789abcdef" * 4
@@ -198,6 +198,16 @@ def iter_lines() -> Iterator[str]:
         authorityServerPublic=ALT_KEY,
         binding=binding,
         ciphertext="QUJD=",
+    )
+    yield command("down", version=7)
+    yield command("org-member-admitted", requestId="admit-1", code="")
+    yield command(
+        "invite-withdraw",
+        requestId="withdraw",
+        params={"tailnetId": "org-space", "operationId": "op", "inviteId": "invite-1"},
+    )
+    yield command(
+        "invite-decisions", requestId="list", params={"tailnetId": "org-space", "token": "invalid"}
     )
 
 

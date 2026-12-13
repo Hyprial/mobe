@@ -242,7 +242,7 @@ def _device_key(home: Path) -> None:
 
 def _up(root: Path) -> dict[str, Any]:
     return {
-        "v": 7,
+        "v": 8,
         "requestId": "up-fixture",
         "op": "up",
         "keyFile": str(root / "device-key.json"),

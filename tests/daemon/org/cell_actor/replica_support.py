@@ -23,11 +23,16 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import threading
 from functools import wraps
+from pathlib import Path
 from typing import Any, Callable
 
+from mobe.core.domain.cells.kinds.org.cell_actor import OrgMemberWrite, org_cell_actors
+from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_list
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceInfo
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Accepted, vector_covers
 
 _PULL_ROUNDS = 32
@@ -172,10 +177,58 @@ def _holds(fs: Any, space_id: str) -> bool:
 def link_replicas(owner_app: Any, member_app: Any) -> LinkedReplicas:
     """Link the OrgFS facades of two org test applications."""
 
+    member_app.authority_app = owner_app
     return LinkedReplicas(
         (owner_app._require_orgfs_runtime().facade, owner_app.node_id),
         (member_app._require_orgfs_runtime().facade, member_app.node_id),
     )
+
+
+def _confirm_in_org(
+    app: Any, org: str, user_owner: str, user_uid: str, device_uid: str,
+    *, invited_by: str | None = None, joined_at_ms: int = 2_000,
+) -> None:
+    """Confirm user in both OrgFS space access and parent org cell roster."""
+    space_id = next(
+        row["spaceId"] for row in ipc_org_list(app, {})["orgs"] if row["org"] == org
+    )
+    app._require_orgfs_runtime().facade.invite(space_id, f"user:{user_owner}", mode="rw")
+    org_cell_actors(app).for_org(org).upsert_member(OrgMemberWrite(
+        uid_ref=f"u.{user_uid}", username=user_owner, role="member",
+        invited_by=invited_by or f"u.{app.user_id}", joined_at_ms=joined_at_ms,
+        devices=({"deviceUid": f"d.{device_uid}", "keyId": None,
+                 "publicKey": None, "verifiedAtMs": joined_at_ms},),
+    ))
+
+
+@contextmanager
+def _redemption_pair(
+    tmp_path: Path, *, app_type: Callable[..., Any], owner: str, owner_uid: str,
+    owner_device_uid: str, member_owner: str, member_uid: str, member_device_uid: str,
+):
+    """Create linked authority and member apps with real OrgFS replicas."""
+    owner_rt = OrgFsRuntime(tmp_path / "owner-state", node_id="node-a", author=f"user:{owner}")
+    member_name = member_owner.split("@", 1)[0]
+    member_rt = OrgFsRuntime(
+        tmp_path / f"{member_name}-state", node_id="node-b", author=f"user:{member_owner}"
+    )
+    owner_app = app_type(
+        tmp_path, owner=owner, user_id=owner_uid, node_id="node-a",
+        device_uid=owner_device_uid, runtime=owner_rt,
+    )
+    member_app = app_type(
+        tmp_path, owner=member_owner, user_id=member_uid, node_id="node-b",
+        device_uid=member_device_uid, runtime=member_rt,
+        sidecar=owner_app._forwarding_supervisor.for_device(member_owner, "node-b"),
+    )
+    link_replicas(owner_app, member_app)
+    try:
+        yield owner_app, member_app
+    finally:
+        member_app.close()
+        owner_app.close()
+        member_rt.close()
+        owner_rt.close()
 
 
 def seat_orgfs_member(fs: Any, space_id: str, acl_space_id: str, user: str) -> None:
