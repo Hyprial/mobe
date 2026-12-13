@@ -18,6 +18,9 @@ export interface PanelMember {
   readonly ownerLabel?: string | null;
   readonly deviceLabel?: string | null;
   readonly addedByLabel?: string | null;
+  readonly canPublish?: boolean;
+  readonly publishBusy?: boolean;
+  readonly publishError?: string | null;
   readonly avatar: AvatarSubject;
   readonly subject: ObjectPanelSubject | null;
 }
@@ -66,6 +69,7 @@ export interface GroupPanelActions {
   readonly onRetryCandidates?: () => void;
   readonly onRetryMember?: () => void;
   readonly onDismissMember?: () => void;
+  readonly onTogglePublish?: (memberId: string, canPublish: boolean) => void;
 }
 
 export interface PersonPanelModel {

@@ -103,9 +103,21 @@ export function GroupPanel({ model, actions }: Props) {
             <GroupName model={model} actions={actions} />
             <h3>成员</h3>
             <ul className="chat-panel__members" aria-label="群聊成员">
-              {model.members.map(row => <li key={row.id}>
-                <ListRow title={row.label} subtitle={row.typeLabel} leading={<Avatar subject={row.avatar} size={32} decorative />}
-                  onClick={model.view === 'members' && row.subject ? () => { if (row.subject) actions.onOpenMember(row.subject); } : undefined} />
+              {model.members.map(row => <li key={row.id} className="chat-panel__member-item">
+                <div className="chat-panel__member-row">
+                  <ListRow title={row.label} subtitle={row.typeLabel} leading={<Avatar subject={row.avatar} size={32} decorative />}
+                    onClick={model.view === 'members' && row.subject ? () => { if (row.subject) actions.onOpenMember(row.subject); } : undefined} />
+                  {actions.onTogglePublish && (
+                    <Switch
+                      label={`允许 ${row.label} 发布动态`}
+                      hideLabel
+                      checked={row.canPublish === true}
+                      disabled={row.publishBusy === true}
+                      onChange={checked => actions.onTogglePublish?.(row.id, checked)}
+                    />
+                  )}
+                </div>
+                {row.publishError && <p className="chat-panel__controls" role="alert">{row.publishError}</p>}
               </li>)}
             </ul>
             {(actions.onAdd || actions.onReviewApplications || actions.onApplyAgent) && (

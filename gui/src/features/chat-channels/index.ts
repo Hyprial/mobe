@@ -46,6 +46,7 @@ export {
   type GroupDetail,
   type GroupMember,
   type GroupMemberCandidate,
+  type GroupMemberPublishResult,
   type GroupMembersEntryState,
   type GroupMembersMutationResult,
   type GroupRemoveMemberState,
