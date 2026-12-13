@@ -211,6 +211,65 @@ func (m *Manager) statusLocked(id string) (Status, error) {
 	return out, nil
 }
 
+func (r InvitationRecord) decision(tailnetID, inviteID string) (InviteDecision, error) {
+	d := InviteDecision{
+		BoundSubject: r.BoundSubject, InviteID: r.InviteID, Generation: r.Generation,
+		TailnetID: tailnetID, SpaceID: r.SpaceID, State: r.State,
+		Owner: r.Owner, DeviceID: r.DeviceID, Peer: r.Peer,
+		MasterPublic: r.MasterPublic, ServerPublic: r.ServerPublic,
+	}
+	if r.InviteID != inviteID || !ID(r.Token, 1024) || r.ExpiresAtMs <= 0 || r.ExpiresAtMs > MaxNumber ||
+		!validInviteBinding(r.BoundOwner, r.BoundSubject, r.BoundClientPublic) || !validInviteDecision(d) {
+		return InviteDecision{}, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	if r.BoundOwner != "" && r.DeviceID != "" && (r.Owner != r.BoundOwner || r.Peer != r.BoundClientPublic) {
+		return InviteDecision{}, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	return d, nil
+}
+
+func (rows InvitationRecords) Decisions(tailnetID, after string) (json.RawMessage, error) {
+	if !ID(tailnetID, 1024) || (after != "" && !ID(after, 128)) {
+		return nil, fail("BAD_REQUEST")
+	}
+	ids := make([]string, 0, len(rows))
+	for id := range rows {
+		if id > after {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+
+	page := InviteDecisionsResult{Decisions: []InviteDecision{}}
+	withoutCursor := len(marshal(page)) - len(marshal(page.Next))
+	for i, id := range ids {
+		if i == MaxDecisionsPage {
+			break
+		}
+		row, err := rows[id].decision(tailnetID, id)
+		if err != nil {
+			return nil, err
+		}
+		next := ""
+		if i+1 < len(ids) {
+			next = id
+		}
+		withoutCursor += len(marshal(row))
+		if i > 0 {
+			withoutCursor++
+		}
+		if withoutCursor+len(marshal(next)) > maxResultBytes {
+			if i == 0 {
+				return nil, fail("MEMBERSHIP_LIMIT_EXCEEDED")
+			}
+			break
+		}
+		page.Decisions = append(page.Decisions, row)
+		page.Next = next
+	}
+	return bounded(page)
+}
+
 // ApplyRoster installs one complete authority snapshot. The lease uses the
 // request start, never response time, and is deliberately absent from disk.
 func (m *Manager) ApplyRoster(r Roster, start time.Time) error {

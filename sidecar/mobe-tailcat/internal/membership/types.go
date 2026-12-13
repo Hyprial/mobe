@@ -125,6 +125,14 @@ type Invite struct {
 	MasterPublic      string `json:"masterPublic,omitempty"`
 	ServerPublic      string `json:"serverPublic,omitempty"`
 }
+
+type InvitationRecord struct {
+	Invite
+	Generation string `json:"generation"`
+}
+
+type InvitationRecords map[string]InvitationRecord
+
 type InviteV3 struct {
 	Version     int       `json:"version"`
 	TailnetID   string    `json:"tailnetId"`
@@ -208,6 +216,22 @@ type CreateParams struct {
 const InviteStateIssued = "issued"
 const InviteStateRedeemed = "redeemed"
 const InviteStateWithdrawn = "withdrawn"
+const MaxDecisionsPage = 64
+
+type WithdrawResult struct {
+	TailnetID    string `json:"tailnetId"`
+	SpaceID      string `json:"spaceId"`
+	InviteID     string `json:"inviteId"`
+	Generation   string `json:"generation"`
+	State        string `json:"state"`
+	Withdrawn    bool   `json:"withdrawn"`
+	Consumed     bool   `json:"consumed"`
+	Owner        string `json:"owner"`
+	DeviceID     string `json:"deviceId"`
+	Peer         string `json:"peer"`
+	MasterPublic string `json:"masterPublic"`
+	ServerPublic string `json:"serverPublic"`
+}
 
 type InviteDecision struct {
 	BoundSubject string `json:"boundSubject,omitempty"`
@@ -221,6 +245,11 @@ type InviteDecision struct {
 	Peer         string `json:"peer"`
 	MasterPublic string `json:"masterPublic"`
 	ServerPublic string `json:"serverPublic"`
+}
+
+type InviteDecisionsResult struct {
+	Decisions []InviteDecision `json:"decisions"`
+	Next      string           `json:"next"`
 }
 
 type RedeemParams struct {
