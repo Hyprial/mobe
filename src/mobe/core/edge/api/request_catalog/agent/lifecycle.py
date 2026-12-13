@@ -60,7 +60,7 @@ Decision record (implB2, 2026-11-02; codex-daemon-request REWORK of PR #2270)
   refusal to any error leaving ``_run_lifecycle_operation``.
   ``SUBMIT_OUTCOME_UNKNOWN`` keeps ``operationId`` and may add ``lastError``.
   Direct start codes: ``USE_ADAPTER_COMMAND`` (adapter harness),
-  ``TRANSFER_STARTS_HELD``/``TRANSFER_CUSTODY_UNAVAILABLE`` (custody blocks
+  ``TRANSFER_CUSTODY_UNAVAILABLE`` (custody blocks
   the explicit start), ``HARNESS_START_FAILED`` (readiness refusal), and the
   create-inherited set for the create-on-start path (``AGENT_EXISTS``,
   ``AGENT_ALREADY_RUNNING`` with the same binding data, commit/rollback and

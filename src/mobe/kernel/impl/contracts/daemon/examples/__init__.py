@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError
 
-from ..ipc_errors import INVALID_ARGUMENT, INVALID_PARAMS, INVALID_REQUEST
+from ..ipc_errors import INVALID_ARGUMENT, INVALID_REQUEST
 
 if TYPE_CHECKING:
     from ..method_spec import MethodSpec
@@ -80,7 +80,7 @@ EXAMPLE_KINDS = frozenset(
         "domain-error",
     }
 )
-PARAM_ERROR_CODES = frozenset({INVALID_ARGUMENT, INVALID_PARAMS, INVALID_REQUEST})
+PARAM_ERROR_CODES = frozenset({INVALID_ARGUMENT, INVALID_REQUEST})
 _MAX_MESSAGE = 512
 
 

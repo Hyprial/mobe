@@ -410,13 +410,6 @@ _START_ERRORS = _WRITE_ERRORS + (
             "adapter start command instead."
         ),
     ),
-    MethodError(
-        ipc_errors.TRANSFER_STARTS_HELD,
-        description=(
-            "Source custody holds the agent during a transfer; an explicit "
-            "start needs an authenticated override."
-        ),
-    ),
     MethodError(ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="Interactive launches require native authentication or a gateway without injected credentials."),
     MethodError(ipc_errors.TERMINAL_STILL_FINISHING, data_schema=_START_ERROR_DATA, description="The previous member terminal is still exiting."),
     MethodError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, data_schema=_START_ERROR_DATA, description="The private terminal host could not serve the launch."),

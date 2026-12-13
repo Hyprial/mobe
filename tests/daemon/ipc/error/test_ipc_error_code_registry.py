@@ -46,6 +46,8 @@ frozen set as ``feed.blocks.ref.resolve`` becomes a live daemon handler.
 Decision (#505 E1, owner approved): retire the 27 entries with no current
 producer, method declaration, or code-specific consumer. The fixture still
 requires exact membership, and the retained wire values keep their spelling.
+
+Decision (#505 E2/E4): retire six more codes and their obsolete declarations.
 """
 
 from __future__ import annotations
@@ -158,7 +160,6 @@ FROZEN_CODES = frozenset(
         "IDENTITY_UNBOUND",
         "INVALID_ARGUMENT",
         "INVALID_CHANNEL_LEASE",
-        "INVALID_PARAMS",
         "INVALID_REQUEST",
         "INVALID_SESSION_SOURCE",
         "IPC_REQUEST_TOO_LARGE",
@@ -194,7 +195,6 @@ FROZEN_CODES = frozenset(
         "ORG_SOURCE_UNREACHABLE",
         "ORG_SPACE_NOT_JOINED",
         "PAYLOAD_TOO_LARGE",
-        "PIN_CONFLICT",
         "PORT_CLOSING",
         "PORT_OVERLOADED",
         "PREVIEW_EXPIRED",
@@ -217,10 +217,8 @@ FROZEN_CODES = frozenset(
         "ROUTINE_UNAVAILABLE",
         "SENDER_NOT_AUTHENTICATED",
         "SENDER_UNRESOLVED",
-        "SERVICE_BINDING_NOT_FOUND",
         "SERVICE_DEVICE_UNAVAILABLE",
         "SERVICE_INVALID_TARGET",
-        "SERVICE_NAME_CONFLICT",
         "SERVICE_NOT_AUTHORIZED",
         "SERVICE_NOT_REGISTERED",
         "SERVICE_PORT_IN_USE",
@@ -250,9 +248,7 @@ FROZEN_CODES = frozenset(
         "TRANSFER_CONTAINER",
         "TRANSFER_CUSTODY_UNAVAILABLE",
         "TRANSFER_PREREQUISITE",
-        "TRANSFER_STARTS_HELD",
         "TRANSFER_UNSUPPORTED_HARNESS",
-        "TRANSFER_WORKER_NOT_FOUND",
         "TRANSPORT_ERROR",
         "UNSUPPORTED",
         "UNSUPPORTED_CAPABILITY",
@@ -301,6 +297,23 @@ def test_registry_membership_is_frozen() -> None:
     for code in FROZEN_CODES:
         name = orgfs_names.get(code, code)
         assert getattr(ipc_errors, name) == code
+
+
+def test_retired_contract_codes_are_gone_from_the_registry() -> None:
+    from mobe.error import codes
+    from mobe.kernel.impl.contracts.daemon import ipc_errors as kernel_ipc_errors
+
+    retired = {
+        "INVALID_PARAMS",
+        "PIN_CONFLICT",
+        "SERVICE_BINDING_NOT_FOUND",
+        "SERVICE_NAME_CONFLICT",
+        "TRANSFER_STARTS_HELD",
+        "TRANSFER_WORKER_NOT_FOUND",
+    }
+    assert retired.isdisjoint(ipc_errors.ALL_CODES)
+    for module in (codes, ipc_errors, kernel_ipc_errors):
+        assert retired.isdisjoint(vars(module))
 
 
 def test_retired_squire_codes_are_gone_from_the_registry() -> None:
