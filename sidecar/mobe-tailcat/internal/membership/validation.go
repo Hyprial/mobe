@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
 	"github.com/tailscale/tailcat"
 	"go4.org/mem"
 	"tailscale.com/types/key"
@@ -431,13 +432,61 @@ type invitationRequest struct {
 	Sender Sender          `json:"sender"`
 }
 
+func verifyRedemption(frame []byte, requestID string, server key.NodePrivate, deviceKey string, c redeemproof.Context) error {
+	var proof proofFrame
+	if DecodeFields(frame, &proof) != nil || proof.Op != "invite-proof" || proof.RequestID != requestID {
+		return fail("BAD_REQUEST")
+	}
+	if proof.V != PeerVersion {
+		return fail("PEER_UPGRADE_REQUIRED")
+	}
+	mac, ok := decodeProofBytes(proof.MAC)
+	if !ok {
+		return fail("INVITE_INVALID")
+	}
+	if deviceKey != "" {
+		c.MasterPublic = ""
+		if c.Peer != deviceKey || !redeemproof.VerifyDevice(server, c, mac) {
+			return fail("INVITE_INVALID")
+		}
+	} else if !redeemproof.Verify(server, c, mac) {
+		return fail("INVITE_INVALID")
+	}
+	return nil
+}
+
+func validRedemptionRoster(data json.RawMessage, p RedeemParams, s Sender) bool {
+	var out Roster
+	if decodeParams(data, &out) != nil || out.DeviceID != s.DeviceID || out.TailnetID != p.Invite.TailnetID ||
+		out.Authority != p.Invite.Authority || out.Closed || out.Revision == 0 || out.Revision > MaxNumber {
+		return false
+	}
+	server := out.Authority.ServerPublic
+	for _, member := range out.Members {
+		if member.DeviceID == s.DeviceID {
+			return member.State == "active" && sameIdentity(member, s) && member.ClientPublicByServer[server] == p.ClientPublicByServer[server]
+		}
+	}
+	return false
+}
+
 func validDecisionReceipt(tn *storedTailnet[InvitationRecord], r Receipt) bool {
-	if r.Op != "invite-create" && r.Op != "invite-withdraw" {
+	if r.Op != "invite-create" && r.Op != "invite-withdraw" && r.Op != "invite-redeem" {
 		return ValidateResult(r.Op, r.Result) == nil
 	}
 	var req invitationRequest
 	if decodeParams(r.Request, &req) != nil || req.Op != r.Op || !validSender(req.Sender) || req.Sender.Address != "" || len(r.Result) > maxResultBytes {
 		return false
+	}
+	if r.Op == "invite-redeem" {
+		var p RedeemParams
+		if decodeParams(req.Params, &p) != nil || !validInviteV3(p.Invite) || p.OperationID != r.OperationID || p.Invite.TailnetID != r.TailnetID {
+			return false
+		}
+		row, ok := tn.Invites[p.Invite.InviteID]
+		return ok && row.Token == p.Invite.Token && row.ExpiresAtMs == p.Invite.ExpiresAtMs && sameInviteClaim(row.Invite, req.Sender) &&
+			len(p.ClientPublicByServer) == 1 && p.ClientPublicByServer[p.Invite.Authority.ServerPublic] == row.Peer &&
+			validRedemptionRoster(r.Result, p, req.Sender)
 	}
 	if r.Op == "invite-create" {
 		var p CreateParams
@@ -568,6 +617,14 @@ func IsOp(op string) bool {
 	return false
 }
 func Parse(data []byte, remote bool) (Request, error) {
+	version := ProtocolVersion
+	if remote {
+		version = 1
+	}
+	return parseVersion(data, remote, version)
+}
+
+func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	var r Request
 	if err := Decode(data, &r); err != nil {
 		return r, err
@@ -582,10 +639,6 @@ func Parse(data []byte, remote bool) (Request, error) {
 	}
 	if err := integerParams(r.Params); err != nil {
 		return r, err
-	}
-	version := ProtocolVersion
-	if remote {
-		version = 1
 	}
 	if r.V != version {
 		code := "SIDECAR_PROTOCOL_MISMATCH"
