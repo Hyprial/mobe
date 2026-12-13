@@ -592,6 +592,37 @@ def test_thread_local_peer_cannot_leak_after_success_error_or_across_threads(
         host.close()
 
 
+def test_isolated_serving_operator_cannot_probe(tmp_path, monkeypatch):
+    from mobe.core.app.application import DaemonApplication
+    from mobe.core.app.configuration.daemon_proxy import DaemonProxy
+    from mobe.core.app.daemon_wiring import daemon_dependencies, usage_factory
+    from tests.support.runtime._owned_applications import close_application
+
+    monkeypatch.setenv("MOBE_NETWORK_ISOLATED", "1")
+    monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
+    home_with_node_id(tmp_path / "home")
+    monkeypatch.setattr(router_module, "process_parent_pid", {OPERATOR_PID: 1}.get)
+    monkeypatch.setattr(DaemonProxy, "test", lambda *_a, **_kw: pytest.fail("probe must not run"))
+    state = tmp_path / "state"
+    app = DaemonApplication.from_environment(
+        state_dir=state, socket_path=state / "daemon.sock",
+        usage_factory=usage_factory, **daemon_dependencies(),
+    )
+    try:
+        assert app.network_isolated is True
+        app._ipc_peer.pid = OPERATOR_PID
+        with pytest.raises(DaemonRequestError) as denied:
+            request_catalog.METHOD_REGISTRY.invoke(
+                app, "daemon.proxy.test", {"expectedRevision": 0}, trusted_message_origin="ipc"
+            )
+        assert denied.value.code == ipc_errors.SERVICE_UNAVAILABLE
+        with pytest.raises(DaemonRequestError) as blocked:
+            app.daemon_proxy.test(expected_revision=0)
+        assert blocked.value.code == ipc_errors.SERVICE_UNAVAILABLE
+    finally:
+        close_application(app)
+
+
 def test_link_test_does_not_hold_the_onboarding_lock(tmp_path, monkeypatch):
     entered, release, read = threading.Event(), threading.Event(), threading.Event()
 
