@@ -7,8 +7,11 @@ from pycrdt import Map
 
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _ContentDocument
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import ORGFS_TEXT_MAX, _ContentDocument
+from mobe.core.edge.adapters.storage.replicated_spaces.membership import Accepted
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.staged import StagedDoc
+from mobe.core.edge.adapters.storage.replicated_spaces.state import FileStateStore
+from tests.daemon.orgfs.coordinator.support import EMPTY, Node, clone_node, doc_id_of
 
 
 def wire(**blocks):
@@ -47,3 +50,129 @@ def test_blocks_and_plain_text_cannot_overwrite_each_other():
     with pytest.raises(OrgFsError):
         fs.write_text(space, "other", wire(one="foo"), blocks=True)
     assert fs.read_text(space, "other")[0] == "ordinary"
+
+
+def test_large_block_map_exceeding_text_max_appends_updates_and_rehydrates(tmp_path):
+    chunk = "a" * (1_500_000)
+
+    def stores(space_id: str, create: bool) -> FileStateStore:
+        return FileStateStore.open(tmp_path / space_id, create=create)
+
+    fs = LocalOrgFs(author="user:alice", store_factory=stores)
+    try:
+        space = fs.create_space("feed").space_id
+        fs.mkdir(space, "conv")
+        initial = {"b1": chunk, "b2": chunk, "b3": chunk}
+        assert len(wire(**initial).encode("utf-8")) > ORGFS_TEXT_MAX
+        fs.write_text(space, "conv/blocks.json", wire(**initial), create_only=True, blocks=True)
+
+        snap1 = fs.read_text_snapshot(space, "conv/blocks.json")
+        assert json.loads(snap1.content) == initial
+
+        appended = {**initial, "b4": chunk}
+        fs.write_text(
+            space, "conv/blocks.json", wire(**appended), expect_version=snap1.version, blocks=True,
+        )
+        snap2 = fs.read_text_snapshot(space, "conv/blocks.json")
+        assert json.loads(snap2.content) == appended
+
+        updated = {**appended, "b2": "updated-" + chunk[:100]}
+        fs.write_text(
+            space, "conv/blocks.json", wire(**updated), expect_version=snap2.version, blocks=True,
+        )
+        snap3 = fs.read_text_snapshot(space, "conv/blocks.json")
+        assert json.loads(snap3.content) == updated
+    finally:
+        fs.close_effects()
+
+    reopened = LocalOrgFs(author="user:alice", store_factory=stores)
+    try:
+        reopened.load_space(space)
+        restored = reopened.read_text_snapshot(space, "conv/blocks.json")
+        assert json.loads(restored.content) == updated
+
+        after_restart = {**updated, "b5": chunk}
+        reopened.write_text(
+            space, "conv/blocks.json", wire(**after_restart),
+            expect_version=restored.version, blocks=True,
+        )
+        assert json.loads(reopened.read_text(space, "conv/blocks.json")[0]) == after_restart
+    finally:
+        reopened.close_effects()
+
+
+def test_block_map_enforces_per_entry_cap_and_retains_plain_text_limit():
+    fs = LocalOrgFs(author="user:alice")
+    space = fs.create_space("caps").space_id
+
+    exact_key = "k" * 64
+    exact_val = "v" * (ORGFS_TEXT_MAX - len(exact_key.encode("utf-8")))
+    fs.write_text(space, "exact", wire(**{exact_key: exact_val}), create_only=True, blocks=True)
+    assert json.loads(fs.read_text(space, "exact")[0]) == {exact_key: exact_val}
+
+    with pytest.raises(OrgFsError) as oversized_val:
+        fs.write_text(space, "too-big-val", wire(a="x" * (ORGFS_TEXT_MAX + 1)), create_only=True, blocks=True)
+    assert oversized_val.value.code == "too-large"
+    assert oversized_val.value.details == {"maxBytes": ORGFS_TEXT_MAX, "use": "blob"}
+
+    combined_key = "k" * 100
+    combined_val = "v" * (ORGFS_TEXT_MAX - 50)
+    with pytest.raises(OrgFsError) as oversized_combined:
+        fs.write_text(space, "too-big-combined", wire(**{combined_key: combined_val}), create_only=True, blocks=True)
+    assert oversized_combined.value.code == "too-large"
+    assert oversized_combined.value.details == {"maxBytes": ORGFS_TEXT_MAX, "use": "blob"}
+
+    utf8_key = "键" * 10
+    utf8_val = "a" * (ORGFS_TEXT_MAX - len(utf8_key.encode("utf-8")) + 1)
+    with pytest.raises(OrgFsError) as oversized_utf8:
+        fs.write_text(space, "too-big-utf8", wire(**{utf8_key: utf8_val}), create_only=True, blocks=True)
+    assert oversized_utf8.value.code == "too-large"
+
+    with pytest.raises(OrgFsError) as plain_too_big:
+        fs.write_text(space, "plain.txt", "x" * (ORGFS_TEXT_MAX + 1))
+    assert plain_too_big.value.code == "too-large"
+    assert plain_too_big.value.details == {"maxBytes": ORGFS_TEXT_MAX, "use": "blob"}
+
+    for bad in ("[]", "{}", '{"": "x"}', '{"a": 1}', '{"a": null}', '{"a": {"nested": "x"}}'):
+        with pytest.raises(OrgFsError) as bad_err:
+            fs.write_text(space, "bad", bad, create_only=True, blocks=True)
+        assert bad_err.value.code == "invalid-argument"
+
+
+def test_multi_replica_local_orgfs_merges_large_block_map_over_text_max():
+    chunk = "r" * 1_600_000
+    alice = Node("user:alice", "node-alice")
+    bob = None
+    try:
+        space_id = alice.fs.create_space("large-merge").space_id
+        alice.fs.invite(space_id, "user:bob", "rw")
+        base_blocks = {"b1": chunk, "b2": chunk}
+        alice.fs.write_text(space_id, "blocks.json", wire(**base_blocks), create_only=True, blocks=True)
+        doc_id = doc_id_of(alice.fs, space_id, "blocks.json")
+
+        bob = clone_node(alice, space_id, "user:bob", "node-bob")
+        alice_snap = alice.fs.read_text_snapshot(space_id, "blocks.json")
+        bob_snap = bob.fs.read_text_snapshot(space_id, "blocks.json")
+
+        alice_blocks = {**base_blocks, "b3": chunk}
+        bob_blocks = {**base_blocks, "b4": chunk}
+        assert len(wire(**alice_blocks).encode("utf-8")) > ORGFS_TEXT_MAX
+        alice.fs.write_text(space_id, "blocks.json", wire(**alice_blocks), expect_version=alice_snap.version, blocks=True)
+        bob.fs.write_text(space_id, "blocks.json", wire(**bob_blocks), expect_version=bob_snap.version, blocks=True)
+
+        alice_host = alice.fs.sync_host(space_id)
+        bob_host = bob.fs.sync_host(space_id)
+        for target_doc in (doc_id, "tree"):
+            a_up = alice_host.read_update(target_doc, EMPTY)
+            b_up = bob_host.read_update(target_doc, EMPTY)
+            assert a_up is not None and b_up is not None
+            assert bob_host.apply_remote(target_doc, a_up[0], a_up[1], "node-alice") == Accepted()
+            assert alice_host.apply_remote(target_doc, b_up[0], b_up[1], "node-bob") == Accepted()
+
+        expected = {**base_blocks, "b3": chunk, "b4": chunk}
+        assert json.loads(alice.fs.read_text(space_id, "blocks.json")[0]) == expected
+        assert json.loads(bob.fs.read_text(space_id, "blocks.json")[0]) == expected
+    finally:
+        alice.close()
+        if bob is not None:
+            bob.close()

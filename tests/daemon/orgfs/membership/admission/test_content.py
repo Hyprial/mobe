@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
+import json
+
 import pytest
-from pycrdt import Map
+from pycrdt import Array, Map, Text
 
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     ORGFS_TEXT_MAX,
@@ -194,3 +197,145 @@ def test_protected_content_rejection_names_the_path_not_the_doc_id(admission, or
     _rejected(result, "protected-path")
     assert result.detail["path"] == DEVICE
     assert result.detail["docId"] == doc_id
+
+
+def _write_blocks(replica: Replica, path: str, blocks: dict[str, str], *, author: str) -> list[Frame]:
+    from mobe.core.edge.adapters.storage.replicated_spaces.document import blocks as block_map
+    from mobe.core.edge.adapters.storage.replicated_spaces.membership.authorship import local_commit
+
+    node_id = replica.resolve(path)
+    if node_id is None:
+        parent, name = replica._parent(path)
+        node_id, doc_id = replica._new_ids(path, "doc")
+        row = {
+            "node_id": node_id, "parent": parent, "name": name,
+            "kind": "doc", "doc_id": doc_id, "blob_hash": None, "deleted": False,
+        }
+    else:
+        row = dict(replica.tree_value().rows[node_id])
+        doc_id = str(row["doc_id"])
+
+    payload = block_map.encode(blocks)
+
+    def edit(doc) -> None:
+        with local_commit(doc, "content", author):
+            block_map.replace_blocks(doc, payload)
+
+    content = replica._edit(str(doc_id), edit)
+    row["contentFrontier"] = base64.b64encode(content.vector).decode("ascii")
+    row["deleted"] = False
+    return [replica._row_edit({node_id: row}, author), content]
+
+
+def test_large_block_map_remote_admission_and_multi_replica_merge(admission, origin) -> None:
+    chunk = "m" * 1_600_000
+    base_blocks = {"b1": chunk, "b2": chunk}
+    tree_f, content_f = _write_blocks(origin, "notes/blocks.json", base_blocks, author=ALICE)
+    doc_id = content_f.doc_id
+
+    receiver = origin.clone(90)
+    left = origin.clone(2)
+    right = origin.clone(3)
+
+    left_blocks = {**base_blocks, "b3": chunk}
+    right_blocks = {**base_blocks, "b4": chunk}
+    assert len(json.dumps(left_blocks).encode("utf-8")) > ORGFS_TEXT_MAX
+
+    left_tree, left_content = _write_blocks(left, "notes/blocks.json", left_blocks, author=ALICE)
+    right_tree, right_content = _write_blocks(right, "notes/blocks.json", right_blocks, author=BOB)
+
+    assert deliver(admission, receiver, left_content) == Accepted()
+    assert deliver(admission, receiver, left_tree) == Accepted()
+    assert deliver(admission, receiver, right_content) == Accepted()
+    assert deliver(admission, receiver, right_tree) == Accepted()
+
+    merged = json.loads(receiver.staged(doc_id).materialize().text)
+    assert merged == {**base_blocks, "b3": chunk, "b4": chunk}
+    assert len(receiver.staged(doc_id).materialize().text.encode("utf-8")) > ORGFS_TEXT_MAX
+
+    assert deliver(admission, left, right_content) == Accepted()
+    assert deliver(admission, right, left_content) == Accepted()
+    assert left.staged(doc_id).materialize().text == right.staged(doc_id).materialize().text == receiver.staged(doc_id).materialize().text
+
+    updated = {**merged, "b1": "edited"}
+    edit_tree, edit_content = _write_blocks(left, "notes/blocks.json", updated, author=ALICE)
+    assert deliver(admission, receiver, edit_content) == Accepted()
+    assert deliver(admission, receiver, edit_tree) == Accepted()
+    assert json.loads(receiver.staged(doc_id).materialize().text)["b1"] == "edited"
+
+
+def test_block_map_remote_admission_rejects_oversized_and_malformed_structures(admission, origin) -> None:
+    _tree_f, content_f = _write_blocks(origin, "notes/blocks.json", {"b1": "ok"}, author=ALICE)
+    doc_id = content_f.doc_id
+    base = origin.state(doc_id)
+
+    def _forge_blocks(mutate, *, target_doc_id: str = doc_id, target_base: bytes = base):
+        def edit(doc, author) -> None:
+            mutate(doc)
+            doc.get("__orgfs_authors__", type=Map)[author] = True
+            doc.get("__orgfs__", type=Map)["c"] = 9
+        return forge_update(target_doc_id, edit, author=ALICE, client_id=4, base=target_base)
+
+    receiver = origin.clone(90)
+    _rejected(
+        deliver(admission, receiver, _forge_blocks(lambda d: d.get("blocks", type=Map).__setitem__("big", "x" * (ORGFS_TEXT_MAX + 1)))),
+        "too-large",
+    )
+    _rejected(
+        deliver(admission, receiver, _forge_blocks(lambda d: d.get("blocks", type=Map).__setitem__("k" * 100, "v" * (ORGFS_TEXT_MAX - 50)))),
+        "too-large",
+    )
+    _rejected(
+        deliver(admission, receiver, _forge_blocks(lambda d: d.get("blocks", type=Map).__setitem__("bad-int", 123))),
+        "invalid-argument",
+    )
+    _rejected(
+        deliver(admission, receiver, _forge_blocks(lambda d: d.get("blocks", type=Map).__setitem__("bad-map", Map({"x": "y"})))),
+        "invalid-argument",
+    )
+    _rejected(
+        deliver(admission, receiver, _forge_blocks(lambda d: d.get("blocks", type=Map).__setitem__("bad-text", Text("nested")))),
+        "invalid-argument",
+    )
+    _rejected(
+        deliver(admission, receiver, _forge_blocks(lambda d: d.get("blocks", type=Map).__setitem__("", "empty-key"))),
+        "invalid-argument",
+    )
+    _rejected(
+        deliver(admission, receiver, _forge_blocks(lambda d: d.get("blocks", type=Map).pop("b1"))),
+        "invalid-argument",
+    )
+    _rejected(
+        deliver(admission, receiver, _forge_blocks(lambda d: d.get("text", type=Text).insert(0, "smuggled"))),
+        "invalid-argument",
+    )
+    _rejected(
+        deliver(admission, receiver, _forge_blocks(lambda d: d.get("smuggled", type=Text).insert(0, "extra"))),
+        "invalid-argument",
+    )
+
+    plain_doc_id = _doc_id(origin, "notes/a.md")
+    _rejected(
+        deliver(
+            admission,
+            receiver,
+            _forge_blocks(
+                lambda d: d.get("blocks", type=Map).__setitem__("b1", "flip"),
+                target_doc_id=plain_doc_id,
+                target_base=origin.state(plain_doc_id),
+            ),
+        ),
+        "invalid-argument",
+    )
+
+    fresh_receiver = origin.clone(91)
+    fresh_tree, fresh_content = origin.write_text("notes/new-bad.json", "", author=ALICE)
+    assert deliver(admission, fresh_receiver, fresh_tree) == Accepted()
+    def _bad_root(doc, author) -> None:
+        doc.get("blocks", type=Array).append("not-a-map")
+        doc.get("__orgfs_authors__", type=Map)[author] = True
+        doc.get("__orgfs__", type=Map)["c"] = 1
+    _rejected(
+        deliver(admission, fresh_receiver, forge_update(fresh_content.doc_id, _bad_root, author=ALICE, client_id=7)),
+        "invalid-argument",
+    )

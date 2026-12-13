@@ -124,7 +124,11 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     generation: connection.descriptor.generation,
   }) : undefined;
   const chatSend = chatSendable ? createChatSendApi({
-    send: params => client.message.send({ ...params, to: [...params.to] }),
+    send: ({ tags, ...rest }) => client.message.send({
+      ...rest,
+      to: [...rest.to],
+      ...(tags === undefined ? {} : { tags: [...tags] }),
+    }),
     keyLookup: params => client.message.send.keyLookup(params),
   }, {
     access: methodAccess,

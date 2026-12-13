@@ -128,6 +128,8 @@ DECLARED_NOT_A_TARGET = {
         "finds the default private conversation with ``target`` and reads only; "
         "it administers no agent, and ``actor`` is the caller alias"
     ),
+    "conversations.block.edit": "edits the caller's own conversation block; " + _CALLER_WHY,
+    "conversations.members.publish.set": "toggles a conversation member's publish whitelist flag; " + _CALLER_WHY,
     "conversations.read.mark": "marks the caller's read position; " + _CALLER_WHY,
     "conversations.recap.request": "asks for a conversation recap; " + _CALLER_WHY,
     "conversations.recap.status": "reads a recap's progress; " + _CALLER_WHY,
@@ -135,6 +137,7 @@ DECLARED_NOT_A_TARGET = {
     "conversations.recaps.list": "lists recaps; " + _CALLER_WHY,
     "conversations.title.set": "renames a conversation; " + _CALLER_WHY,
     "conversations.unread.list": "lists the caller's unread conversations; " + _CALLER_WHY,
+    "feed.blocks.publish": "toggles publish state on a recap block; " + _CALLER_WHY,
 }
 """The declared-only conversation methods (GUI rework) in ``OTHER_NOT_A_TARGET``, and why."""
 OTHER_NOT_A_TARGET = frozenset({

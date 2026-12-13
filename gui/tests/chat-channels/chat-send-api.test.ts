@@ -409,3 +409,38 @@ it('keeps unknown for an undeclared code, an unknown dispatch or a delivery-time
     expect(values.size, error.code).toBe(1);
   }
 });
+
+it('forwards optional kind=recap and tags in message.send', async () => {
+  const { storage } = memoryStorage();
+  const dispatched: Record<string, unknown>[] = [];
+  const api = createChatSendApi({
+    async send(params) {
+      dispatched.push({ ...params });
+      return {
+        ok: true,
+        operationId: params.idempotencyKey,
+        conversationId: CONVERSATION,
+        messageId: 'm-recap-1',
+        deliveries: [{ target: TARGET, messageId: 'm-recap-1', conversationId: CONVERSATION, accepted: true, queued: false }],
+      };
+    },
+    async keyLookup() { throw new Error('unexpected lookup'); },
+  }, { storage, randomBytes: () => bytes32(12) });
+  const outcome = await api.send({
+    to: [TARGET],
+    conversationId: CONVERSATION,
+    message: '单聊小结正文',
+    kind: 'recap',
+    tags: ['design'],
+  });
+  expect(outcome.status).toBe('accepted');
+  expect(dispatched).toEqual([
+    expect.objectContaining({
+      to: [TARGET],
+      conversationId: CONVERSATION,
+      message: '单聊小结正文',
+      kind: 'recap',
+      tags: ['design'],
+    }),
+  ]);
+});

@@ -16,15 +16,32 @@
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useNotifyUnavailable } from '../../../../components/notifications';
-import { IconButton } from '../../../../components/primitives';
-import type { ChatComposerModel } from '../chat-view-model';
+import { Button, IconButton } from '../../../../components/primitives';
+import type { ChatComposerModel, ComposerSendOptions } from '../chat-view-model';
 import { MentionPopover } from './MentionPopover';
 import { filterMentionCandidates, insertMention, mentionQuery, type MentionCandidate } from './mention-model';
+
+const MAX_RECAP_TAGS = 8;
+const MAX_RECAP_TAG_LENGTH = 32;
+const RECAP_TAG_PATTERN = /^[^#\s]+$/;
+
+function parseComposerTags(raw: string): readonly string[] {
+  const tags: string[] = [];
+  const seen = new Set<string>();
+  for (const part of raw.split(/[,，\s]+/)) {
+    const cleaned = part.trim().replace(/^#+/, '');
+    if (!cleaned || cleaned.length > MAX_RECAP_TAG_LENGTH || !RECAP_TAG_PATTERN.test(cleaned) || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    tags.push(cleaned);
+    if (tags.length >= MAX_RECAP_TAGS) break;
+  }
+  return tags;
+}
 
 export interface ComposerProps {
   readonly model: ChatComposerModel;
   readonly onDraftChange: (draft: string) => void;
-  readonly onSend?: (draft: string) => void;
+  readonly onSend?: (draft: string, options?: ComposerSendOptions) => void;
   readonly onMentionsNeeded?: () => void;
   readonly onMention?: (memberId: string) => void;
   readonly onCancelQuote?: () => void;
@@ -41,6 +58,8 @@ export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMen
   const [caret, setCaret] = useState(model.draft.length);
   const [dismissed, setDismissed] = useState<number | null>(null);
   const [active, setActive] = useState(0);
+  const [recapMode, setRecapMode] = useState(false);
+  const [recapTags, setRecapTags] = useState('');
   const canSend = onSend !== undefined && !model.blocked && model.draft.trim().length > 0;
 
   const candidates = model.mentionCandidates;
@@ -76,7 +95,15 @@ export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMen
   });
 
   function send(): void {
-    if (canSend && !composing.current) onSend(model.draft);
+    if (!canSend || composing.current) return;
+    if (recapMode) {
+      const tags = parseComposerTags(recapTags);
+      onSend(model.draft, { kind: 'recap', ...(tags.length > 0 ? { tags } : {}) });
+      setRecapMode(false);
+      setRecapTags('');
+      return;
+    }
+    onSend(model.draft);
   }
 
   function choose(candidate: MentionCandidate): void {
@@ -118,8 +145,32 @@ export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMen
           onRetry={onMentionsNeeded}
         />
       )}
+      {recapMode && onSend && (
+        <div className="chat-composer-recap-tags">
+          <input
+            type="text"
+            className="chat-composer-recap-tags__input"
+            aria-label="小结标签"
+            placeholder="小结标签（逗号或空格分隔，可选）"
+            value={recapTags}
+            onChange={(event) => setRecapTags(event.currentTarget.value)}
+          />
+        </div>
+      )}
       <div className="chat-composer-float__row">
         {onSend && <IconButton icon="plus" label="添加附件" onClick={() => unavailable('添加附件')} />}
+        {onSend && (
+          <Button
+            size="sm"
+            variant={recapMode ? 'secondary' : 'ghost'}
+            className={recapMode ? 'chat-composer-float__mode chat-composer-float__mode--active' : 'chat-composer-float__mode'}
+            aria-label="发小结"
+            aria-pressed={recapMode}
+            onClick={() => setRecapMode((current) => !current)}
+          >
+            小结
+          </Button>
+        )}
         <textarea
           ref={input}
           className="chat-composer-float__input"
@@ -127,7 +178,7 @@ export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMen
           aria-autocomplete={candidates && onMention ? 'list' : undefined}
           aria-controls={open ? listId : undefined}
           aria-activedescendant={open && activeIndex >= 0 ? optionId(activeIndex) : undefined}
-          placeholder={model.placeholder}
+          placeholder={recapMode ? '写一条小结…' : model.placeholder}
           rows={1}
           value={model.draft}
           onChange={(event) => {

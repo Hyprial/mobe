@@ -381,6 +381,10 @@
    "covered": false,
    "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
   },
+  "conversations.block.edit": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
   "conversations.create": {
    "covered": false,
    "reason": "slice GC2 new group conversation method (no pre-change behaviour to record); pinned by tests/daemon/conversations/group_requests"
@@ -404,6 +408,10 @@
   "conversations.members.add": {
    "covered": false,
    "reason": "slice GC2 new group conversation method (no pre-change behaviour to record); pinned by tests/daemon/conversations/group_requests"
+  },
+  "conversations.members.publish.set": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
   },
   "conversations.members.remove": {
    "covered": false,
@@ -476,6 +484,46 @@
   "down": {
    "covered": false,
    "reason": "Daemon/harness shutdown control; not touched by S2-S7."
+  },
+  "feed.blocks.get": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.blocks.like.set": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.blocks.list": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.blocks.publish": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.blocks.read": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.blocks.ref.resolve": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.blocks.related.list": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.blocks.replies.list": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.blocks.save.set": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.blocks.status": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
   },
   "feed.get": {
    "covered": false,
