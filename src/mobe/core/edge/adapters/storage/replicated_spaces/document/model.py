@@ -228,6 +228,24 @@ class _SpaceStateOwner:
     waiters: dict[str, _SpaceStateWaiter] = field(default_factory=dict)
     submitted: set[str] = field(default_factory=set)
     deferred: list[_SpaceStateCommand] = field(default_factory=list)
+    abandoned: bool = False
+
+
+@dataclass(slots=True)
+class _AbandonedJoin:
+    operation_id: str
+    space_id: str
+    generation: int
+    owner: _SpaceStateOwner | None
+    registry: Any
+    deadline: float
+    done: threading.Event = field(default_factory=threading.Event)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    scheduled: bool = False
+    stopped: bool = False
+    discarded: bool = False
+    superseded: bool = False
+    error: BaseException | None = None
 
 
 def _now() -> str:

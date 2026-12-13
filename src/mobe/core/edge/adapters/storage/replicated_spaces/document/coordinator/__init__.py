@@ -101,6 +101,15 @@ class LocalOrgFs(
         self._space_locks: dict[str, threading.RLock] = {}
         self._space_state_context = threading.local()
         self._space_state_owners: dict[str, Any] = {}
+        self._space_generations: dict[str, int] = {}
+        self._beginning_joins: set[str] = set()
+        self._completing_joins: set[str] = set()
+        self._pending_abandons: dict[str, Any] = {}
+        self._completed_abandons: dict[tuple[str, int], Any] = {}
+        self._retiring_abandons: list[Any] = []
+        self._abandon_lane: Any = None
+        self._abandon_operations: set[str] = set()
+        self._abandon_deferred: list[Any] = []
         self._detached_spaces: set[str] = set()
         self._space_state_closing = False
         self._effect_context = threading.local()

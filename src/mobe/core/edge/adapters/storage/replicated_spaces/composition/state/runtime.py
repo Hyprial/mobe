@@ -28,6 +28,10 @@
 # - Package F8b: ``_join_locks`` holds one ``_JoinLock`` (lock and user
 #   count) per space with a join running or waiting; ``sync.py`` drops the
 #   entry with its last user.
+# - 2026-12-13 (off-turn abandon_join): ``_discard_space_directory`` refuses to
+#   detach or remove a space directory while an abandoned join's space-state
+#   owner is still running, preventing any alternate cleanup path from deleting
+#   storage before the owner drains and stops.
 """``OrgFsRuntime``: the OrgFS runtime over the state store and protocol 3 sync."""
 
 from __future__ import annotations
@@ -225,6 +229,15 @@ class OrgFsRuntime(
     def _discard_space_directory(self, space_id: str) -> None:
         """Remove an unconfirmed space directory through the purge fence (§9 R6)."""
 
+        if self.facade._has_active_abandon_owner(space_id):
+            raise OrgFsError(
+                "unavailable",
+                {
+                    "spaceId": space_id,
+                    "reason": "join-incomplete",
+                    "message": "an earlier join left cleanup that is still in progress; nothing was joined",
+                },
+            )
         store = self.stores.detach(space_id)
         if store is not None:
             store.close()

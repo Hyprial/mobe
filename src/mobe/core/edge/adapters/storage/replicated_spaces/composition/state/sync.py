@@ -176,6 +176,11 @@
 #   The offline branch now builds the retryable error directly
 #   (``_supplier_offline_error``).  ``_join_error`` keeps its single look for
 #   a failed round, which has not observed the holder's presence yet.
+# - 2026-12-13 (off-turn abandon_join): ``_discard_temporary`` calls the public
+#   ``facade.abandon_join`` and, only when confirmed off-turn (lifecycle worker
+#   or main thread), awaits off-turn cleanup completion within
+#   ``JOIN_DISCARD_WAIT_SECONDS``; ``_clear_leftover`` applies the same off-turn
+#   check so neither method can introduce an in-turn ``Event.wait``.
 """Per-space sync assembly, node gate and join of the state runtime."""
 
 from __future__ import annotations
@@ -186,6 +191,7 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 from threading import Lock
+import threading
 from typing import Any, Callable
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceInfo
@@ -683,15 +689,43 @@ class StateLifecycle:
         directory = self._spaces_root / space_id
         if self.facade._existing_space(space_id) is not None or not directory.is_dir():
             return False
+        if self.facade._has_pending_abandon(space_id):
+            return False
         if space_id in self.facade._refused_spaces:
             return False
         return (directory / JOIN_MARKER).exists() or space_directory_kind(directory) == "uninitialized"
 
+    def _is_off_turn_lifecycle(self) -> bool:
+        return bool(getattr(self._lifecycle_context, "running", False)) or (
+            threading.current_thread() is threading.main_thread()
+        )
+
+    def _ensure_abandon_settled(self, space_id: str) -> None:
+        if not self.facade._has_pending_abandon(space_id):
+            return
+        self.facade._nudge_pending_abandon(space_id)
+        if not self._is_off_turn_lifecycle():
+            raise _join_incomplete(
+                space_id,
+                "an earlier join left cleanup that is still in progress; nothing was joined",
+            )
+        try:
+            if not self.facade._await_abandon_join(space_id, timeout=JOIN_DISCARD_WAIT_SECONDS):
+                raise TimeoutError("previous join cleanup did not finish")
+        except Exception as exc:
+            raise _join_incomplete(
+                space_id,
+                "an earlier join left cleanup that could not finish "
+                f"({_failure_detail(exc)}); nothing was joined",
+            ) from exc
+
     def _clear_leftover(self, space_id: str) -> None:
         """Drop what an unfinished join left in memory or on disk (F8c item 1)."""
 
+        self._ensure_abandon_settled(space_id)
         if self._leftover_space(space_id):
             self._discard_temporary(space_id, "orgfs.join.leftover-discarded")
+            self._ensure_abandon_settled(space_id)
         try:
             if self._leftover_directory(space_id):
                 self._forget_device_index(space_id)
@@ -711,6 +745,9 @@ class StateLifecycle:
 
     def _discard_unbegun(self, space_id: str) -> None:
         """Remove the directory a failed ``begin_join`` created; never raises (F8c item 2)."""
+
+        if self.facade._has_pending_abandon(space_id):
+            return
 
         steps: tuple[tuple[str, Callable[[], object]], ...] = (
             ("marker", lambda: self._restore_join_marker(space_id)),
@@ -786,11 +823,20 @@ class StateLifecycle:
                 self.facade.detach_sync(space_id)
                 mesh.close()
 
+        def abandon_space() -> None:
+            with self.facade._lock:
+                generation = self.facade._space_generations.get(space_id, 0)
+            self.facade.abandon_join(space_id)
+            if self._is_off_turn_lifecycle() and not self.facade._await_abandon_join(
+                space_id, generation=generation, timeout=JOIN_DISCARD_WAIT_SECONDS
+            ):
+                raise TimeoutError("abandoned join cleanup did not drain")
+
         steps: tuple[tuple[str, Callable[[], object]], ...] = (
             ("marker", lambda: self._restore_join_marker(space_id)),
             ("sync-creation", await_creation),
             ("device-index", lambda: self._forget_device_index(space_id)),
-            ("space", lambda: self.facade.abandon_join(space_id)),
+            ("space", abandon_space),
             ("resident-sync", close_resident),
         )
         for step, action in steps:

@@ -66,6 +66,13 @@
 #   caller could write to, and a crash after the listing finds no marker.
 #   ``abandon_join`` therefore only drops a space that is still joining (the
 #   F8 ``completed`` flag is gone).
+# - 2026-12-13 (off-turn abandon_join): ``abandon_join`` detaches the temporary
+#   space immediately without blocking in the caller's turn. When a space-state
+#   owner exists, owner drain, ``EffectLane.close``, ``ActorCell.stop``, store
+#   close and store discard run on the facade's off-turn abandon cleanup lane;
+#   ``begin_join`` / ``create_space`` / ``load_space`` fence against a pending
+#   abandon for the same ``space_id`` and bump ``_space_generations`` so a stale
+#   cleanup continuation can never discard a replacement space.
 """Spaces, members and status of the state host."""
 
 from __future__ import annotations
@@ -96,7 +103,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.host
     state_command,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import DocRegistry, SealedContents
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Node, _Space, _facade_locked
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _AbandonedJoin, _Node, _Space, _SpaceStateFailure, _facade_locked
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     LocalWrite,
     ProtectionPolicy,
@@ -179,6 +186,14 @@ class StateSpaces:
         space_id = str(uuid.uuid4()) if space_id is None else str(uuid.UUID(space_id))
         if self._existing_space(space_id) is not None:
             raise OrgFsError("already-exists", {"spaceId": space_id})
+        with self._lock:
+            pending_abandon = space_id in self._pending_abandons
+        if pending_abandon:
+            self._nudge_pending_abandon(space_id)
+            raise OrgFsError(
+                "unavailable",
+                {"spaceId": space_id, "message": "previous join cleanup is still in progress"},
+            )
         created_at = timestamp()
         info = SpaceInfo(space_id, name, self.author, created_at)
         registry = DocRegistry(
@@ -191,6 +206,7 @@ class StateSpaces:
         with self._lock:
             self._registries[space_id] = registry
             self._spaces[space_id] = space
+            self._space_generations[space_id] = self._space_generations.get(space_id, 0) + 1
 
         def initialize_meta() -> None:
             write_space(
@@ -265,23 +281,41 @@ class StateSpaces:
     def begin_join(self, space_id: str) -> None:
         """Open the temporary space a join fills (design §9 R5)."""
 
+        pending_abandon = False
         with self._lock:
-            if space_id in self._spaces:
+            if space_id in self._spaces or space_id in self._beginning_joins:
                 raise OrgFsError("already-exists", {"spaceId": space_id})
-        store = self._store_factory(space_id, True)
-        registry = DocRegistry(space_id, store, capacity=self._content_capacity)
+            if space_id in self._pending_abandons:
+                pending_abandon = True
+            else:
+                self._beginning_joins.add(space_id)
+        if pending_abandon:
+            self._nudge_pending_abandon(space_id)
+            raise OrgFsError(
+                "unavailable",
+                {"spaceId": space_id, "message": "previous join cleanup is still in progress"},
+            )
         try:
-            registry.load_directory()
-        except Exception:
-            store.close()
+            store = self._store_factory(space_id, True)
+            registry = DocRegistry(space_id, store, capacity=self._content_capacity)
+            try:
+                registry.load_directory()
+            except Exception:
+                store.close()
+                raise
+            space = self._new_space(SpaceInfo(space_id, "", "", ""), registry)
+            space.nodes["root"] = _Node("root", None, "", "dir")
+            with self._lock:
+                self._detached_spaces.discard(space_id)
+                self._joining.add(space_id)
+                self._registries[space_id] = registry
+                self._spaces[space_id] = space
+                self._space_generations[space_id] = self._space_generations.get(space_id, 0) + 1
+                self._beginning_joins.discard(space_id)
+        except BaseException:
+            with self._lock:
+                self._beginning_joins.discard(space_id)
             raise
-        space = self._new_space(SpaceInfo(space_id, "", "", ""), registry)
-        space.nodes["root"] = _Node("root", None, "", "dir")
-        with self._lock:
-            self._detached_spaces.discard(space_id)
-            self._joining.add(space_id)
-            self._registries[space_id] = registry
-            self._spaces[space_id] = space
 
     def _adopt_space_root(self, space: _Space) -> None:
         """Take name and owner of a joining space from its meta."""
@@ -329,53 +363,92 @@ class StateSpaces:
                     and registry.loaded(node.doc_id) is None
                 ):
                     registry.mark(node.doc_id, None)
-            if confirm is not None:
-                confirm()
             with self._lock:
-                self._joining.discard(space_id)
+                if self._spaces.get(space_id) is not space or space_id not in self._joining:
+                    raise OrgFsError("unknown-space", {"spaceId": space_id})
+                self._completing_joins.add(space_id)
+            try:
+                if confirm is not None:
+                    confirm()
+                with self._lock:
+                    if self._spaces.get(space_id) is not space or space_id not in self._joining:
+                        raise OrgFsError("unknown-space", {"spaceId": space_id})
+                    self._joining.discard(space_id)
+            finally:
+                with self._lock:
+                    self._completing_joins.discard(space_id)
             return space.info
 
     def abandon_join(self, space_id: str, timeout: float = 5.0) -> bool:
         """Drop a temporary space and its directory (design §9 R5).
 
-        It runs inside the caller's own ``join``, whose effect reservation is
-        still open, so it stops the space's command loop itself instead of
-        ``detach_space`` (which waits for every effect of the facade).
+        Detaches the joining space immediately without blocking the caller's
+        turn and atomically reserves ``_pending_abandons`` before releasing
+        ``_lock`` so no replacement can start before store discard finishes.
+        When a space-state owner exists, owner drain, ``EffectLane.close``,
+        ``ActorCell.stop``, store close and store discard run off-turn.
         """
 
+        deferred_items: list[tuple[Any, Any]] = []
         with self._lock:
-            if space_id not in self._joining:
+            if space_id not in self._joining or space_id in self._completing_joins:
                 return False
-            self._syncs.pop(space_id, None)
-            owner = self._space_state_owners.get(space_id)
-        stopped = True
-        if owner is not None:
-            deadline = time.monotonic() + timeout
-            while time.monotonic() < deadline:
-                snapshot = owner.runtime.snapshot()
-                if snapshot.queued == 0 and snapshot.in_flight == 0 and not owner.deferred:
-                    break
-                time.sleep(0.005)
-            remaining = max(0.0, deadline - time.monotonic())
-            stopped = owner.effects.close(remaining) and owner.runtime.stop(
-                timeout=max(0.0, deadline - time.monotonic())
+            generation = self._space_generations.get(space_id, 0)
+            owner = self._space_state_owners.pop(space_id, None)
+            registry = self._registries.pop(space_id, None)
+            abandon = _AbandonedJoin(
+                operation_id=uuid.uuid4().hex,
+                space_id=space_id,
+                generation=generation,
+                owner=owner,
+                registry=registry,
+                deadline=time.monotonic() + max(0.0, timeout),
             )
-        with self._space_lock(space_id):
+            self._pending_abandons[space_id] = abandon
+            if owner is not None:
+                self._retiring_abandons.append(abandon)
+                owner.abandoned = True
+                for command in owner.deferred:
+                    owner.commands.pop(command.operation_id, None)
+                    waiter = owner.waiters.pop(command.operation_id, None)
+                    deferred_items.append((command, waiter))
+                owner.deferred.clear()
+            self._joining.discard(space_id)
+            self._spaces.pop(space_id, None)
+            self._syncs.pop(space_id, None)
+            self._events.pop(space_id, None)
+            self._publish_queues.pop(space_id, None)
+        for command, waiter in deferred_items:
+            self._cancel_command_effect(command)
+            if waiter is not None:
+                waiter.error = _SpaceStateFailure(
+                    "OrgFsError", "unavailable", "orgspace is closing", ()
+                )
+                waiter.done.set()
+        if owner is not None:
+            owner.effects.stop()
+            return self._submit_abandon_request(abandon)
+        try:
+            if registry is not None:
+                try:
+                    registry.store.close()
+                except Exception:
+                    pass
+            if self._store_discard is not None:
+                self._store_discard(space_id)
+            abandon.stopped = True
+            abandon.discarded = True
+        except Exception as exc:
+            abandon.stopped = True
+            abandon.error = exc
+            raise
+        finally:
             with self._lock:
-                self._joining.discard(space_id)
-                self._spaces.pop(space_id, None)
-                self._space_state_owners.pop(space_id, None)
-                self._events.pop(space_id, None)
-                self._publish_queues.pop(space_id, None)
-                registry = self._registries.pop(space_id, None)
-        if registry is not None:
-            try:
-                registry.store.close()
-            except Exception:
-                pass
-        if self._store_discard is not None:
-            self._store_discard(space_id)
-        return stopped
+                self._record_completed_abandon_locked(abandon)
+                if self._pending_abandons.get(space_id) is abandon:
+                    self._pending_abandons.pop(space_id, None)
+            abandon.done.set()
+        return True
 
     @_facade_locked
     def load_space(self, space_id: str) -> SpaceInfo:
@@ -384,6 +457,14 @@ class StateSpaces:
         existing = self._existing_space(space_id)
         if existing is not None:
             return existing.info
+        with self._lock:
+            pending_abandon = space_id in self._pending_abandons
+        if pending_abandon:
+            self._nudge_pending_abandon(space_id)
+            raise OrgFsError(
+                "unavailable",
+                {"spaceId": space_id, "message": "previous join cleanup is still in progress"},
+            )
         store = self._store_factory(space_id, False)
         registry = DocRegistry(space_id, store, capacity=self._content_capacity)
         try:
@@ -406,6 +487,7 @@ class StateSpaces:
         with self._lock:
             self._registries[space_id] = registry
             self._spaces[space_id] = space
+            self._space_generations[space_id] = self._space_generations.get(space_id, 0) + 1
         self._rematerialize(space)
         for node in space.nodes.values():
             if node.kind == "doc" and node.doc_id:
