@@ -145,6 +145,21 @@ def test_errors_never_retry_or_leak_and_preserve_unavailable_status(daemon: Fake
         assert "pass-token" not in res.output and "proxy.example.test" not in res.output and len(daemon.calls) == 1
 
 
+def test_link_reply_uses_the_packaged_method_schema(daemon: FakeDaemon, monkeypatch) -> None:
+    from mobe import kernel
+
+    declaration = next(row for row in kernel.daemon_request_declarations() if row["name"] == "daemon.proxy.test")
+    declaration["resultSchema"]["properties"]["direct"]["properties"]["elapsedMs"]["maximum"] = 20
+    monkeypatch.setattr(kernel, "daemon_request_declarations", lambda: [declaration])
+    daemon.answers["daemon.proxy.test"] = _res("direct", direct=_leg(ms=21))
+    result = _run("--expected-revision", "1", "--json")
+
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["code"] == "INVALID_RESPONSE"
+    assert "elapsedMs" not in result.output
+    assert daemon.calls == [("daemon.proxy.test", {"expectedRevision": 1})]
+
+
 def test_revision_mismatch_returns_invalid_response_without_printing_fields(daemon: FakeDaemon) -> None:
     daemon.answers["daemon.proxy.get"] = proxy_state(revision=4)
     daemon.answers["daemon.proxy.test"] = _res("direct", rev=5, direct=_leg(ms=42, ip=_PUB_A, loc="US"))

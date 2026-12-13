@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-import ipaddress
 import sys
 from typing import Any
 
@@ -29,9 +28,6 @@ from mobe.cli.commands.common.support import require_operator_shell
 from mobe.cli.output import CliResult
 from mobe.error import codes
 
-_MAX_ELAPSED_MS = 5000
-_LEG_REQUIRED = frozenset({"status", "elapsedMs", "usedProxy"})
-_LEG_ALLOWED = _LEG_REQUIRED | {"exitAddress", "location"}
 _LEG_STATUS_TEXT = {
     "ok": "ok",
     "timeout": "timeout (timed out)",
@@ -291,11 +287,9 @@ def _is_safe_rev(value: object) -> bool:
     return type(value) is int and 0 <= value < 2**53
 
 
-def _is_public_ip(value: object) -> bool:
-    if not isinstance(value, str) or not 0 < len(value) <= 45 or not value.isascii():
-        return False
-    if "%" in value or value != value.strip():
-        return False
+def _is_public_ip(value: str) -> bool:
+    import ipaddress
+
     try:
         addr = ipaddress.ip_address(value)
     except ValueError:
@@ -308,62 +302,26 @@ def _is_public_ip(value: object) -> bool:
     )
 
 
-def _validate_link_leg(services: Any, raw: object, *, is_direct: bool) -> dict[str, Any]:
-    invalid = services.CliError("INVALID_RESPONSE", "Invalid daemon proxy link test response.")
-    if not isinstance(raw, dict) or not (_LEG_REQUIRED <= set(raw) <= _LEG_ALLOWED):
-        raise invalid
-    status, elapsed_ms, used_proxy = raw["status"], raw["elapsedMs"], raw["usedProxy"]
-    if not isinstance(status, str) or status not in _LEG_STATUS_TEXT:
-        raise invalid
-    if type(elapsed_ms) is not int or not 0 <= elapsed_ms <= _MAX_ELAPSED_MS:
-        raise invalid
-    if type(used_proxy) is not bool or (is_direct and used_proxy):
-        raise invalid
-    leg: dict[str, Any] = {"status": status, "elapsedMs": elapsed_ms, "usedProxy": used_proxy}
-    if "exitAddress" in raw:
-        if status != "ok" or not _is_public_ip(raw["exitAddress"]):
-            raise invalid
-        leg["exitAddress"] = raw["exitAddress"]
-    if "location" in raw:
-        loc = raw["location"]
-        if status != "ok" or not (isinstance(loc, str) and len(loc) == 2 and loc.isascii() and loc.isalpha() and loc.isupper()):
-            raise invalid
-        leg["location"] = loc
-    return leg
-
-
-def _matches_verdict(verdict: object, direct: Mapping[str, Any], through: Mapping[str, Any] | None) -> bool:
-    if through is None:
-        return verdict == ("direct" if direct["status"] == "ok" else "failed")
-    if through["status"] != "ok":
-        return verdict == "failed"
-    if not through["usedProxy"]:
-        return verdict == "bypassed"
-    if direct["status"] != "ok":
-        return verdict == "working"
-    if "exitAddress" in direct and "exitAddress" in through:
-        return verdict == ("same_exit" if direct["exitAddress"] == through["exitAddress"] else "working")
-    return verdict in ("working", "same_exit")
-
-
 def _validate_link_result(services: Any, result: object, *, expected_revision: int) -> dict[str, Any]:
+    from mobe.kernel import SchemaValidator, daemon_request_declarations
+
     invalid = services.CliError("INVALID_RESPONSE", "Invalid daemon proxy link test response.")
-    if not isinstance(result, dict):
+    if not isinstance(result, dict) or type(result.get("revision")) is not int or result["revision"] != expected_revision:
         raise invalid
-    route, rev, verdict = result.get("route"), result.get("revision"), result.get("verdict")
-    if route not in ("direct", "proxy") or not _is_safe_rev(rev) or rev != expected_revision:
+    schema = next(
+        row["resultSchema"] for row in daemon_request_declarations()
+        if row["name"] == "daemon.proxy.test"
+    )
+    if not SchemaValidator(schema).is_valid(result):
         raise invalid
-    expected = {"revision", "route", "direct", "verdict"} | ({"through"} if route == "proxy" else set())
-    if set(result) != expected:
+    direct = result["direct"].get("exitAddress")
+    through = result.get("through", {}).get("exitAddress")
+    if any(address is not None and not _is_public_ip(address) for address in (direct, through)):
         raise invalid
-    direct = _validate_link_leg(services, result["direct"], is_direct=True)
-    through = _validate_link_leg(services, result["through"], is_direct=False) if route == "proxy" else None
-    if not _matches_verdict(verdict, direct, through):
-        raise invalid
-    out: dict[str, Any] = {"revision": rev, "route": route, "verdict": verdict, "direct": direct}
-    if through is not None:
-        out["through"] = through
-    return out
+    if direct and through and result["through"]["usedProxy"]:
+        if (direct == through) != (result["verdict"] == "same_exit"):
+            raise invalid
+    return result
 
 
 def _render_leg(label: str, leg: Mapping[str, Any]) -> str:
@@ -380,11 +338,11 @@ def _render_link_test(data: Mapping[str, Any]) -> str:
     direct_ok = direct.get("status") == "ok"
     summary = {
         "direct": "direct (direct route reached Cloudflare trace)",
-        "working": "working (proxy route verified)" if direct_ok else "working (proxy route verified; direct control failed)",
-        "same_exit": "same_exit (proxy route verified; exit matches direct control)",
-        "bypassed": "bypassed (proxy route bypassed; traffic did not use proxy)",
+        "working": "working (proxy route verified)" if direct_ok else "working (proxy route verified, direct control failed)",
+        "same_exit": "same_exit (proxy route verified, exit matches direct control)",
+        "bypassed": "bypassed (this request did not use proxy tunneling)",
         "failed": (
-            "failed (proxy leg failed; direct control succeeded)" if direct_ok else "failed (proxy leg failed)"
+            "failed (proxy leg failed, direct control succeeded)" if direct_ok else "failed (proxy leg failed)"
         ) if route == "proxy" else "failed (direct route failed)",
     }[verdict]
     lines = [f"route: {route}", f"revision: {data['revision']}", f"verdict: {summary}"]
@@ -433,7 +391,7 @@ def daemon_proxy_test(
     expected_revision: int | None = typer.Option(
         None,
         "--expected-revision",
-        help="Expected saved proxy revision to test; skips reading current settings first.",
+        help="Test this saved revision without first reading current settings.",
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
