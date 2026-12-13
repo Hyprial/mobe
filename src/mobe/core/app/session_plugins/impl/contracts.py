@@ -61,29 +61,11 @@ class SessionPluginConfig:
     max_input_messages: int = 40
 
 
-@dataclass(frozen=True, slots=True)
-class RecapGenerationRequest:
-    agent_id: str
-    conversation_id: str
-    previous_body: str | None
-    previous_tags: tuple[str, ...]
-    new_messages: tuple[VisibleMessage, ...]
-    config: SessionPluginConfig
-    member: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class RecapDraft:
-    body: str
-    tags: tuple[str, ...] = ()
-
-
 ReadVisibleMessages = Callable[..., Sequence[VisibleMessage]]
-ReadOwnBlock = Callable[..., SessionBlock | None]
+ReadOwnBlock = Callable[[TurnCompletion, str], SessionBlock | None]
 WriteBlock = Callable[..., SessionBlock]
 EditOwnBlock = Callable[..., SessionBlock]
 ResolveConversationId = Callable[..., str | None]
-RecapGenerator = Callable[[RecapGenerationRequest], RecapDraft | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +76,7 @@ class ConversationBlockPort:
     read_own_block: ReadOwnBlock
     write_block: WriteBlock
     edit_own_block: EditOwnBlock
-    is_private_conversation: Callable[[str], bool | None]
+    is_private_conversation: Callable[[TurnCompletion], bool | None]
     resolve_conversation_id: ResolveConversationId | None = None
 
     def __post_init__(self):
@@ -132,10 +114,7 @@ class SessionContext:
 
     def own_block(self, kind: str) -> SessionBlock | None:
         self._ensure_fresh()
-        if kind == self._plugin_name:
-            return self._initial
-        block = self._port.read_own_block(binding=self._binding, kind=kind)
-        return block if block is not None and block.author == self.agent_id else None
+        return self._initial if self._initial is not None and self._initial.kind == kind else None
 
     def new_visible_messages(self) -> tuple[VisibleMessage, ...]:
         self._ensure_fresh()
@@ -186,7 +165,7 @@ class SessionPlugin(Protocol):
 
 __all__ = [
     "ConversationBlockPort", "EditOwnBlock", "ReadOwnBlock", "ReadVisibleMessages",
-    "RecapDraft", "RecapGenerationRequest", "RecapGenerator", "ResolveConversationId",
+    "ResolveConversationId",
     "SessionBlock", "SessionBlockPermissionError", "SessionContext", "SessionPlugin",
     "SessionPluginConfig", "SessionPluginTransientError", "StalePluginRunError",
     "TurnCompletion", "VisibleMessage", "WriteBlock",

@@ -9,9 +9,9 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
-from typing import Any
 
 from mobe.kernel import DaemonRequestError, HookEvent, ipc_errors
+from mobe.core.domain.messaging.interface import TurnRouteReader
 
 from .binding import resolve_turn_bindings
 from .contracts import (
@@ -69,7 +69,7 @@ class SessionPluginHost:
     def __init__(
         self, *, plugins: Sequence[SessionPlugin], conversation_port: ConversationBlockPort | None = None,
         config_reader: Callable[[str], SessionPluginConfig] | None = None,
-        inbox: Any = None, logger: Callable[..., None] | None = None,
+        inbox: TurnRouteReader, logger: Callable[..., None] | None = None,
         max_workers: int = 4, max_retries: int = 2, retry_backoff_seconds: float = 0.25,
         completed_cache_size: int = 4_096, monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -157,7 +157,6 @@ class SessionPluginHost:
             return resolve_turn_bindings(
                 event, inbox=self._inbox,
                 resolve_conversation_id=port.resolve_conversation_id,
-                is_private_conversation=port.is_private_conversation,
             )
         except Exception as error:
             self._log("warn", "session_plugins.binding_failed", actor=event.actor, errorType=type(error).__name__)
@@ -231,12 +230,12 @@ class SessionPluginHost:
                 token = _ACTIVE_TURN.set(turn)
                 try:
                     config = self._read_config(plugin.name)
-                    if not config.enabled or port.is_private_conversation(turn.conversation_id) is not False:
+                    if not config.enabled or port.is_private_conversation(turn) is not False:
                         return "done"
-                    previous = port.read_own_block(binding=turn, kind=plugin.name)
+                    previous = port.read_own_block(turn, plugin.name)
                     if previous and (
                         previous.author != turn.agent_id or previous.conversation_id != turn.conversation_id
-                        or previous.kind != plugin.name or previous.plugin_name != plugin.name
+                        or previous.plugin_name != plugin.name
                     ):
                         raise SessionBlockPermissionError("block does not belong to this plugin turn")
                     ctx = SessionContext(

@@ -17,6 +17,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 
 from mobe.core.domain.messaging.conversations.ids import endpoint_key
 
@@ -92,6 +93,37 @@ def _load_wire(raw: str, fmt: str) -> dict[str, Any] | None:
     except ValueError:
         return None
     return doc if isinstance(doc, dict) and doc.get("format") == fmt else None
+
+
+def recap_input_allowed(
+    item: Mapping[str, Any], *, source: str, members: set[str], reader: str, plugin_written: bool,
+) -> bool:
+    """The authenticated history projection is the only source of recap speech."""
+    sender, target = item.get("from"), item.get("to")
+    if not isinstance(sender, str) or not isinstance(target, str):
+        return False
+    if not source or not reader or reader not in members:
+        return False
+    members = {endpoint_key(value) for value in members}
+    reader = endpoint_key(reader)
+    if endpoint_key(sender) not in members:
+        return False
+    if target != source and (endpoint_key(target) not in members or reader not in {endpoint_key(sender), endpoint_key(target)}):
+        return False
+    return (
+        item.get("conversationId") == source and item.get("kind") == "message"
+        and item.get("messageClass") == "interaction" and "system" not in item
+        and "bodyOmitted" not in item and plugin_written is False
+        and _non_empty(item.get("messageId")) is not None
+        and isinstance(item.get("message"), str) and bool(item["message"].strip())
+    )
+
+
+def stable_agent_block_id(conversation_id: str, author: str, plugin_name: str) -> str:
+    """Namespace one plugin slot by its conversation, authenticated member and plugin."""
+    _validate_coverage(plugin_name, None)
+    key = json.dumps([conversation_id, endpoint_key(author), plugin_name], separators=(",", ":"))
+    return str(uuid5(NAMESPACE_URL, f"mobe:session-block:{key}"))
 
 
 def _validate_coverage(name: str | None, cursor: str | None) -> None:
@@ -222,10 +254,49 @@ class PublishRight:
 
 
 @dataclass(frozen=True, slots=True)
+class BlockCoverage:
+    """The first plugin write stores only coverage until the first author edit replaces it."""
+
+    block_id: str
+    author: str
+    plugin_name: str
+    covered_cursor: str | None
+
+    def to_wire(self) -> str:
+        _validate_coverage(self.plugin_name, self.covered_cursor)
+        return _dump_wire({
+            "format": "mobe-block-coverage/v1", "blockId": self.block_id, "author": self.author,
+            "pluginName": self.plugin_name, "coveredCursor": self.covered_cursor,
+        })
+
+    @classmethod
+    def from_wire(cls, raw: str, expected_id: str) -> BlockCoverage | None:
+        doc = _load_wire(raw, "mobe-block-coverage/v1")
+        if doc is None or not expected_id or doc.get("blockId") != expected_id:
+            return None
+        author, plugin = _non_empty(doc.get("author")), _non_empty(doc.get("pluginName"))
+        if not author or not plugin or "coveredCursor" not in doc:
+            return None
+        cursor = doc["coveredCursor"]
+        try:
+            _validate_coverage(plugin, cursor)
+        except ValueError:
+            return None
+        return cls(expected_id, author, plugin, cursor)
+
+
+@dataclass(frozen=True, slots=True)
 class BlockOverlays:
     edits: Mapping[str, BlockEdit] = field(default_factory=dict)
     publishes: Mapping[str, BlockPublish] = field(default_factory=dict)
     publish_rights: Mapping[str, PublishRight] = field(default_factory=dict)
+    initial: Mapping[str, BlockCoverage] = field(default_factory=dict)
+
+    def coverage(self, block_id: str, author: str) -> BlockCoverage | None:
+        value = self.edits.get(block_id) or self.initial.get(block_id)
+        if not value or value.author != author or not value.plugin_name:
+            return None
+        return BlockCoverage(block_id, author, value.plugin_name, value.covered_cursor)
 
 
 EMPTY_OVERLAYS = BlockOverlays()
@@ -235,21 +306,28 @@ def parse_block_overlays(values: Mapping[str, str]) -> BlockOverlays:
     edits: dict[str, BlockEdit] = {}
     publishes: dict[str, BlockPublish] = {}
     rights: dict[str, PublishRight] = {}
+    initial: dict[str, BlockCoverage] = {}
     for key, raw in values.items():
-        if key.startswith(EDIT_KEY_PREFIX) and (v := BlockEdit.from_wire(raw, expected_block_id=key[len(EDIT_KEY_PREFIX):])):
-            edits[v.block_id] = v
+        if key.startswith(EDIT_KEY_PREFIX):
+            bid = key[len(EDIT_KEY_PREFIX):]
+            if edit := BlockEdit.from_wire(raw, expected_block_id=bid):
+                edits[bid] = edit
+            elif coverage := BlockCoverage.from_wire(raw, bid):
+                initial[bid] = coverage
         elif key.startswith(PUBLISH_KEY_PREFIX) and (v := BlockPublish.from_wire(raw, expected_block_id=key[len(PUBLISH_KEY_PREFIX):])):
             publishes[v.block_id] = v
         elif key.startswith(PUBLISH_RIGHT_KEY_PREFIX) and (v := PublishRight.from_wire(raw, expected_member_id=key[len(PUBLISH_RIGHT_KEY_PREFIX):])):
             rights[v.member_id] = v
-    return BlockOverlays(edits=edits, publishes=publishes, publish_rights=rights)
+    return BlockOverlays(edits=edits, publishes=publishes, publish_rights=rights, initial=initial)
 
 
 def merge_overlays(items: Iterable[BlockOverlays]) -> BlockOverlays:
     edits: dict[str, BlockEdit] = {}
     publishes: dict[str, BlockPublish] = {}
     rights: dict[str, PublishRight] = {}
+    initial: dict[str, BlockCoverage] = {}
     for item in items:
+        initial.update(item.initial)
         for k, v in item.edits.items():
             if (p := edits.get(k)) is None or (v.edited_at_ms, v.to_wire()) > (p.edited_at_ms, p.to_wire()):
                 edits[k] = v
@@ -259,7 +337,7 @@ def merge_overlays(items: Iterable[BlockOverlays]) -> BlockOverlays:
         for k, v in item.publish_rights.items():
             if (p := rights.get(k)) is None or (v.joined_at_ms, v.updated_at_ms, v.to_wire()) > (p.joined_at_ms, p.updated_at_ms, p.to_wire()):
                 rights[k] = v
-    return BlockOverlays(edits=edits, publishes=publishes, publish_rights=rights)
+    return BlockOverlays(edits=edits, publishes=publishes, publish_rights=rights, initial=initial)
 
 
 def effective_can_publish(member_id: str, *, is_owner: bool, joined_at_ms: int, overlays: BlockOverlays) -> bool:

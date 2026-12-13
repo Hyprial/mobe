@@ -4,11 +4,11 @@ import os
 import re
 import subprocess
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from mobe.core.runtime.ports import ChatCompletion, ChatTurn, DecisionModelExecution, ModelExecution, ModelProviderError
+from mobe.core.runtime.ports import DecisionModelExecution, ModelExecution, ModelProviderError
 from mobe.kernel import (
     PrivateAccessUnsupported,
     ProcessFileLock,
@@ -128,36 +128,3 @@ class MagpieProvider:
         if model_id not in models:
             raise ModelProviderError("model_not_found")
         return ModelExecution(model_id=model_id, gateway_url=gateway.url)
-
-    def complete_chat(
-        self,
-        model_id: str,
-        messages: Sequence[ChatTurn],
-        *,
-        temperature: float = 0.2,
-    ) -> ChatCompletion:
-        gateway, models = self.ready()
-        if model_id not in models:
-            raise ModelProviderError("model_not_found")
-        response = gateway.request(
-            "/v1/chat/completions",
-            token="magpie",
-            payload={
-                "model": model_id,
-                "messages": [{"role": item.speaker.value, "content": item.text} for item in messages],
-                "temperature": temperature,
-            },
-        )
-        choices = response.get("choices")
-        first = choices[0] if isinstance(choices, list) and choices else None
-        message = first.get("message") if isinstance(first, dict) else None
-        text = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(text, str) or not text.strip():
-            raise ModelProviderError("gateway_response")
-        usage = response.get("usage")
-
-        def count(key):
-            value = usage.get(key) if isinstance(usage, dict) else None
-            return value if type(value) is int and value >= 0 else None
-
-        return ChatCompletion(text, count("prompt_tokens"), count("completion_tokens"), count("total_tokens"))

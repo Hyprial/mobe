@@ -5,12 +5,15 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from mobe.core.app.session_plugins import SessionBlockPermissionError, TurnCompletion, require_active_turn
 from mobe.core.domain.messaging.interface import (
+    BlockCoverage,
     BlockEdit,
     BlockOverlays,
     edit_key,
     merge_overlays,
     parse_block_overlays,
+    stable_agent_block_id,
     tags_for,
 )
 from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment
@@ -47,6 +50,60 @@ def _validate_tags(value: object) -> tuple[str, ...]:
 def edit_block(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
     """Edit an existing block as the authenticated posting principal."""
 
+    return _edit(app, params, trusted_origin=trusted_origin)
+
+
+def edit_own_block_as_agent(
+    app: Any, *, binding: TurnCompletion, block_id: str, message: str,
+    tags: tuple[str, ...] | None = None, plugin_name: str | None = None,
+    covered_cursor: str | None = None,
+) -> dict[str, Any]:
+    """Only the host-dispatched turn supplies the posting principal and conversation."""
+
+    require_active_turn(binding)
+    _, author = caller_principal(app, "message.send", {"from": binding.agent_id}, "daemon")
+    if not author or not plugin_name or block_id != stable_agent_block_id(binding.conversation_id, author, plugin_name):
+        raise SessionBlockPermissionError("invalid plugin block identity")
+    params = {
+        "from": binding.agent_id, "conversationId": binding.conversation_id, "blockId": block_id,
+        "message": message, "tags": tags,
+    }
+    return _edit(app, params, trusted_origin="daemon", plugin_name=plugin_name, covered_cursor=covered_cursor)
+
+
+def mark_session_block(
+    app: Any, *, binding: TurnCompletion, block_id: str, kind: str, plugin_name: str,
+    covered_cursor: str | None,
+) -> None:
+    """Attach coverage metadata only to the current agent's own newly posted block."""
+
+    require_active_turn(binding)
+    conversation_id = binding.conversation_id
+    agent_id, author = caller_principal(app, "message.send", {"from": binding.agent_id}, "daemon")
+    if not author or block_id != stable_agent_block_id(conversation_id, author, plugin_name):
+        raise SessionBlockPermissionError("invalid plugin block identity")
+    marker = BlockCoverage(block_id, author, plugin_name, covered_cursor).to_wire()
+    require_overlay_size(marker)
+    ctx = load_member_block(
+        app, conversation_id, block_id, caller_subject=agent_id, caller_id=author,
+    )
+    if ctx.block.author_id != author or ctx.block.kind != kind:
+        raise SessionBlockPermissionError("recap does not belong to the posting agent")
+
+    def mark(values: dict[str, str]) -> None:
+        if is_group_id_segment(conversation_id):
+            _, state = fold_group_values(conversation_id, values, ctx.group_entries)
+            if state.member(author) is None:
+                raise SessionBlockPermissionError("the writer has left the conversation")
+        values.setdefault(edit_key(block_id), marker)
+
+    mutate_overlay(app, conversation_id, lambda _other: mark)
+
+
+def _edit(
+    app: Any, params: dict[str, Any], *, trusted_origin: str | None,
+    plugin_name: str | None = None, covered_cursor: str | None = None,
+) -> dict[str, Any]:
     caller_subject, caller_id = caller_principal(app, "conversations.block.edit", params, trusted_origin)
     conversation_id = require_conversation_id(params.get("conversationId"))
     block_id = require_non_empty(params.get("blockId"), "blockId")
@@ -96,10 +153,11 @@ def edit_block(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
                 if block.kind == "recap"
                 else None
             )
+            coverage = live_overlays.coverage(block_id, str(caller_id))
             edit = BlockEdit(
                 block_id, str(caller_id), final_msg, edited_at_ms, final_tags,
-                prev.plugin_name if prev else None,
-                prev.covered_cursor if prev else None,
+                plugin_name if plugin_name is not None else (coverage.plugin_name if coverage else None),
+                covered_cursor if covered_cursor is not None else (coverage.covered_cursor if coverage else None),
             )
             wire = edit.to_wire()
             require_overlay_size(wire)
@@ -132,4 +190,4 @@ def read_block_edit(app: Any, *, conversation_id: str, block_id: str) -> BlockEd
     return read_block_edits(app, conversation_id=conversation_id).get(require_non_empty(block_id, "blockId"))
 
 
-__all__ = ["edit_block", "read_block_edit", "read_block_edits"]
+__all__ = ["edit_block", "edit_own_block_as_agent", "mark_session_block", "read_block_edit", "read_block_edits"]
