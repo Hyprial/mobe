@@ -784,15 +784,15 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
         def _now_ms(self) -> int:
             return int(self._heartbeat_clock() * 1000)
 
-        def _on_turn_started(self, delivery: HarnessDelivery, client: object) -> None:
+        def _on_turn_started(self, delivery: HarnessDelivery, client: object, *, turn_id: str) -> None:
             if not isinstance(client, CodexInteractiveTurnClient) or client.delivery_skipped:
                 return
-            turn_id = client.turn_id
-            if turn_id is None:
+            native_turn_id = client.turn_id
+            if native_turn_id is None:
                 self._log(
                     "error",
                     "worker.carrier.error",
-                    stage="turn-start",
+                    stage="turn-start", turnId=turn_id,
                     error="Codex turn started without a turn id",
                 )
                 return
@@ -801,8 +801,8 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
             # returns.  A process crash after this line can reconcile thread/read
             # and must never create a second native turn.
             if self._store is not None:
-                self._store.record_turn_started(self.actor, delivery.delivery_id, turn_id)
-                self._turn_reports.record(turn_id, "started", None, delivery.delivery_id)
+                self._store.record_turn_started(self.actor, delivery.delivery_id, native_turn_id)
+                self._turn_reports.record(native_turn_id, "started", None, delivery.delivery_id)
             with self._carrier_io_lock:
                 self._carrier_clients[delivery.delivery_id] = client
             generation = (
@@ -814,7 +814,7 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
                 CarrierTurnStarted(
                     generation=generation,
                     delivery_id=delivery.delivery_id,
-                    turn_id=turn_id,
+                    turn_id=native_turn_id,
                     attempt=state.attempt if state is not None else 0,
                 )
             )

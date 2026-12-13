@@ -631,7 +631,14 @@ def test_turn_lifecycle_is_ledgered_without_any_hooks_subscription(
     assert "do the work" not in str(turns)
 
 
-def test_turn_bus_events_publish_to_subscribed_lanes(
+def test_delivery_service_has_no_turn_event_entrypoints():
+    for service in (DeliveryHookService, DaemonHookService):
+        assert not hasattr(service, "observe_started")
+        assert not hasattr(service, "observe_turn")
+        assert not hasattr(service, "observe_carrier_turn")
+
+
+def test_delivery_service_only_emits_delivery_events(
     actor_host, tmp_path: Path,
 ) -> None:
     invoker = _Invoker("must not run")
@@ -739,8 +746,8 @@ def test_paired_turn_observer_and_delivery_settlement_emit_turn_once(
     try:
         assert _prepare_until_decided(service, delivery) is delivery
         service.mark_dispatched(delivery.delivery_id)
-        observer.turn_started(projection, started_at_ms=100)
-        observer(delivery, result, started_at_ms=100, ended_at_ms=200, tool_names=("read",))
+        observer.turn_started(projection, started_at_ms=100, turn_id="paired")
+        observer(delivery, result, started_at_ms=100, ended_at_ms=200, tool_names=("read",), turn_id="paired")
         service.settled(result)
         _wait_until(
             lambda: any(event.event == "delivery.settled" for event in consumer.events)
@@ -752,6 +759,7 @@ def test_paired_turn_observer_and_delivery_settlement_emit_turn_once(
         assert bus.close(5.0)
 
     assert [event.event for event in seen] == ["turn.started", "turn.completed"]
+    assert [event.payload["turnId"] for event in seen] == ["paired", "paired"]
     assert [
         event.event for event in consumer.events if event.event.startswith("turn.")
     ] == ["turn.started", "turn.completed"]

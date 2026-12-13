@@ -175,7 +175,7 @@ def test_interactive_member_turn_recovers_conversation_and_skips_unbound(
         )
         host = app._session_plugins
         try:
-            hooks.observe_carrier_turn(actor=AGENT, phase="completed", at_ms=190, started_at_ms=100, delivery_id="m-a", member="author", launch_id="launch-1", report_id="rep-carrier")
+            TurnObserver(hooks).observe_carrier_turn(turn_id="rep-carrier", actor=AGENT, phase="completed", at_ms=190, started_at_ms=100, delivery_id="m-a", member="author", launch_id="launch-1", report_id="rep-carrier")
             time.sleep(0.05)
             assert host.wait_idle(2.0) and generated == []
             hooks.drain_member_turns()

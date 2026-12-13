@@ -261,7 +261,7 @@ def test_parent_rejects_the_eleventh_reserved_call(tmp_path: Path) -> None:
 def test_bounded_result_drain_keeps_unclaimed_worker_results(tmp_path: Path) -> None:
     observed = []
     process = _process(
-        tmp_path, on_turn_completed=lambda delivery, result, **timing: observed.append(delivery.delivery_id)
+        tmp_path, on_turn_completed=lambda delivery, result, *, turn_id, **timing: observed.append(delivery.delivery_id)
     )
     try:
         deadline = time.monotonic() + 2
@@ -356,7 +356,8 @@ def test_parent_logs_ready_metric_and_turn_error_without_payload(tmp_path: Path)
 def test_parent_reports_completed_turn_to_observer(tmp_path: Path) -> None:
     observed: list[tuple[HarnessDelivery, object, dict[str, object]]] = []
 
-    def observer(delivery, result, **facts):  # type: ignore[no-untyped-def]
+    def observer(delivery, result, *, turn_id, **facts):
+        facts["turn_id"] = turn_id
         observed.append((delivery, result, facts))
 
     process = _process(tmp_path, on_turn_completed=observer)
@@ -376,6 +377,7 @@ def test_parent_reports_completed_turn_to_observer(tmp_path: Path) -> None:
         assert len(observed) == 1
         assert observed[0][0] == delivery
         assert observed[0][2]["tool_names"] == ()
+        assert observed[0][2]["turn_id"].startswith("turn:")
         assert observed[0][2]["ended_at_ms"] >= observed[0][2]["started_at_ms"]
     finally:
         process.stop()

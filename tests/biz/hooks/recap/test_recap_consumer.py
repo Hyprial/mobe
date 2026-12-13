@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.biz import RecapHookConsumer
+from mobe.core.app.hooks import TurnObserver
 from mobe.core.app.api import HarnessResultStatus, delivery_prompt
 from mobe.core.app.api import HarnessDelivery
 from mobe.core.runtime.harness.streaming import (
@@ -330,7 +331,7 @@ def test_completed_observer_writes_the_turn_without_delaying_results(
         label="test",
         client_factory=_TurnClient,
         thread_name="recap-turn-observer",
-        on_turn_completed=service.observe_turn,
+        on_turn_completed=TurnObserver(service),
     )
     try:
         assert process.wait_ready(timeout=1)
@@ -383,7 +384,7 @@ def test_reoffer_during_a_live_turn_writes_exactly_one_record(
         label="test",
         client_factory=lambda: _HeldTurnClient(started, release),
         thread_name="recap-turn-reoffer",
-        on_turn_completed=service.observe_turn,
+        on_turn_completed=TurnObserver(service),
     )
     delivery = HarnessDelivery(
         "delivery-1", "conversation-1", "agent:owner:node:sender", RECIPIENT, "body"

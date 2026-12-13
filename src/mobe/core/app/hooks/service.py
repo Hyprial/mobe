@@ -55,10 +55,11 @@ class _MemberTurnInbox(Protocol):
 
 
 def _carrier_payload(
-    phase: str, at_ms: int, started_at_ms: int | None, delivery_id: str
+    phase: str, at_ms: int, started_at_ms: int | None, delivery_id: str, turn_id: str | None
 ) -> dict[str, Any]:
     return dict(
         turn_event_payload(
+            turn_id=turn_id,
             delivery_id=delivery_id,
             sender="",
             conversation="",
@@ -200,105 +201,6 @@ class DaemonHookService:
             self._daemon_consumer_events, subscribed
         )
 
-    def observe_started(
-        self,
-        delivery: TurnDeliveryProjection,
-        *,
-        started_at_ms: int,
-        turn_id: str | None = None,
-    ) -> None:
-        if delivery.hook_request or not self._publishes(
-            delivery.recipient, "turn.started"
-        ):
-            return
-        self._publish(
-            event="turn.started",
-            actor=delivery.recipient,
-            payload=turn_event_payload(
-                delivery_id=delivery.delivery_id,
-                sender=delivery.sender,
-                conversation=delivery.conversation_id,
-                started_at_ms=started_at_ms,
-                ended_at_ms=started_at_ms,
-                status="started",
-                tool_names=(),
-                output="",
-                prompt=delivery.message,
-                tool_calls=(),
-                fidelity="observed",
-                turn_id=turn_id,
-            ),
-            emitted_at_ms=started_at_ms,
-        )
-
-    def observe_turn(
-        self,
-        delivery: HarnessDelivery,
-        result: HarnessResult,
-        *,
-        started_at_ms: int,
-        ended_at_ms: int,
-        tool_names: tuple[str, ...] = (),
-        turn_id: str | None = None,
-    ) -> None:
-        if delivery.hook_request:
-            return
-        completed = result.status is HarnessResultStatus.COMPLETED
-        event = "turn.completed" if completed else "turn.failed"
-        if not self._publishes(delivery.recipient, event):
-            return
-        self._publish(
-            event=event,
-            actor=delivery.recipient,
-            payload=turn_event_payload(
-                delivery_id=delivery.delivery_id,
-                sender=delivery.sender,
-                conversation=delivery.conversation_id,
-                started_at_ms=started_at_ms,
-                ended_at_ms=ended_at_ms,
-                status=result.status.value,
-                tool_names=tool_names,
-                output=result.output,
-                prompt=delivery.message,
-                tool_calls=tuple((name, completed) for name in tool_names),
-                failure_code=(
-                    result.failure_code
-                    if result.status is HarnessResultStatus.FAILED
-                    else None
-                ),
-                fidelity="inferred" if tool_names else "observed",
-                turn_id=turn_id,
-            ),
-            emitted_at_ms=ended_at_ms,
-        )
-
-    def observe_carrier_turn(
-        self,
-        *,
-        actor: str,
-        phase: Literal["started", "completed", "failed"],
-        at_ms: int,
-        started_at_ms: int | None,
-        delivery_id: str = "",
-        member: str | None = None,
-        launch_id: str | None = None,
-        report_id: str | None = None,
-    ) -> None:
-        """Publish an interactive carrier's turn boundary (WP5-A §4.3).
-
-        The daemon stamps the clock; the carrier's own times are never read.
-        Same publish gate as headless turns: a routed agent or a daemon-level
-        consumer lane hears it.
-        """
-
-        event = f"turn.{phase}"
-        if not self._publishes(actor, event):
-            return
-        payload = _carrier_payload(phase, at_ms, started_at_ms, delivery_id)
-        if member is not None:
-            payload.update(member=member, launchId=launch_id, reportId=report_id)
-        self._publish(event=event, actor=actor, payload=payload, emitted_at_ms=at_ms)
-
     def drain_member_turns(self) -> None:
         """Deliver the committed snapshot. Concurrent drains never reuse a stale read."""
 
@@ -321,7 +223,7 @@ class DaemonHookService:
 
     def _dispatch_member_turn(self, row: Mapping[str, Any]) -> bool:
         actor, at_ms, phase = row["actor"], row["atMs"], row["phase"]
-        payload = _carrier_payload(phase, at_ms, row["startedAtMs"], row["deliveryId"])
+        payload = _carrier_payload(phase, at_ms, row["startedAtMs"], row["deliveryId"], None)
         payload.update(
             (key, row[key]) for key in ("eventId", "member", "launchId", "reportId")
         )
@@ -802,16 +704,69 @@ class DaemonHookService:
 
 
 class TurnObserver:
-    """The turn-event surface the runtime dispatches to (duck-typed).
-
-    ``turn_io`` calls the completed-turn observer as a callable and looks up
-    ``turn_started`` on it for ``TurnStarted`` events, so one object routes
-    both to :class:`DaemonHookService` (unified-hooks H2: the legacy v1 leg
-    is gone, the routing shape stays).
-    """
+    """The single bus publisher for runtime and carrier turn boundaries."""
 
     def __init__(self, hooks: DaemonHookService) -> None:
         self._hooks = hooks
+
+    def observe_carrier_turn(
+        self,
+        *,
+        actor: str,
+        turn_id: str,
+        phase: Literal["started", "completed", "failed"],
+        at_ms: int,
+        started_at_ms: int | None,
+        delivery_id: str = "",
+        member: str | None = None,
+        launch_id: str | None = None,
+        report_id: str | None = None,
+    ) -> None:
+        """Publish an interactive carrier's turn boundary (WP5-A §4.3).
+
+        The daemon stamps the clock; the carrier's own times are never read.
+        Same publish gate as headless turns: a routed agent or a daemon-level
+        consumer lane hears it.
+        """
+
+        event = f"turn.{phase}"
+        if not self._hooks._publishes(actor, event):
+            return
+        payload = _carrier_payload(phase, at_ms, started_at_ms, delivery_id, turn_id)
+        if member is not None:
+            payload.update(member=member, launchId=launch_id, reportId=report_id)
+        self._hooks._publish(event=event, actor=actor, payload=payload, emitted_at_ms=at_ms)
+
+    def turn_started(
+        self,
+        delivery: TurnDeliveryProjection,
+        *,
+        started_at_ms: int,
+        turn_id: str,
+    ) -> None:
+        if delivery.hook_request or not self._hooks._publishes(
+            delivery.recipient, "turn.started"
+        ):
+            return
+        self._hooks._publish(
+            event="turn.started",
+            actor=delivery.recipient,
+            payload=turn_event_payload(
+                delivery_id=delivery.delivery_id,
+                sender=delivery.sender,
+                conversation=delivery.conversation_id,
+                started_at_ms=started_at_ms,
+                ended_at_ms=started_at_ms,
+                status="started",
+                tool_names=(),
+                output="",
+                prompt=delivery.message,
+                tool_calls=(),
+                fidelity="observed",
+                turn_id=turn_id,
+            ),
+            emitted_at_ms=started_at_ms,
+        )
 
     def __call__(
         self,
@@ -821,26 +776,37 @@ class TurnObserver:
         started_at_ms: int,
         ended_at_ms: int,
         tool_names: tuple[str, ...] = (),
-        turn_id: str | None = None,
+        turn_id: str,
     ) -> None:
-        self._hooks.observe_turn(
-            delivery,
-            result,
-            started_at_ms=started_at_ms,
-            ended_at_ms=ended_at_ms,
-            tool_names=tool_names,
-            turn_id=turn_id,
-        )
-
-    def turn_started(
-        self,
-        delivery: TurnDeliveryProjection,
-        *,
-        started_at_ms: int,
-        turn_id: str | None = None,
-    ) -> None:
-        self._hooks.observe_started(
-            delivery, started_at_ms=started_at_ms, turn_id=turn_id
+        if delivery.hook_request:
+            return
+        completed = result.status is HarnessResultStatus.COMPLETED
+        event = "turn.completed" if completed else "turn.failed"
+        if not self._hooks._publishes(delivery.recipient, event):
+            return
+        self._hooks._publish(
+            event=event,
+            actor=delivery.recipient,
+            payload=turn_event_payload(
+                delivery_id=delivery.delivery_id,
+                sender=delivery.sender,
+                conversation=delivery.conversation_id,
+                started_at_ms=started_at_ms,
+                ended_at_ms=ended_at_ms,
+                status=result.status.value,
+                tool_names=tool_names,
+                output=result.output,
+                prompt=delivery.message,
+                tool_calls=tuple((name, completed) for name in tool_names),
+                failure_code=(
+                    result.failure_code
+                    if result.status is HarnessResultStatus.FAILED
+                    else None
+                ),
+                fidelity="inferred" if tool_names else "observed",
+                turn_id=turn_id,
+            ),
+            emitted_at_ms=ended_at_ms,
         )
 
 

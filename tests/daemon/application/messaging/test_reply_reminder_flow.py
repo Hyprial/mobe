@@ -20,7 +20,7 @@ from tests.support.runtime._owned_applications import (
 
 from mobe.core.app import HarnessDelivery, HarnessResult, HarnessResultStatus
 from mobe.core.app.application import DaemonApplication
-from mobe.core.app.hooks import DaemonHookService
+from mobe.core.app.hooks import DaemonHookService, TurnObserver
 from mobe.core.runtime.harness.turn_delivery.turn import TurnDeliveryProjection
 from mobe.core.domain.messaging.inbox.contracts.api import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.service import InboxService
@@ -142,11 +142,11 @@ def _run_turn(
         recipient=recipient,
         message="req",
     )
-    daemon_hooks.observe_started(projection, started_at_ms=started_at_ms)
-    daemon_hooks.observe_turn(
+    TurnObserver(daemon_hooks).turn_started(projection, turn_id=f"test-{delivery_id}", started_at_ms=started_at_ms)
+    TurnObserver(daemon_hooks)(
         HarnessDelivery(delivery_id, "conv-wp7", X_URI, recipient, "req"),
         HarnessResult(delivery_id, recipient, HarnessResultStatus.COMPLETED, output="ok"),
-        started_at_ms=started_at_ms,
+        turn_id=f"test-{delivery_id}", started_at_ms=started_at_ms,
         ended_at_ms=ended_at_ms,
     )
 

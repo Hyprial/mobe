@@ -80,11 +80,13 @@ class _TurnObserver:
         self.started: list[str] = []
         self.completed: list[str] = []
 
-    def turn_started(self, delivery, *, started_at_ms: int) -> None:  # type: ignore[no-untyped-def]
+    def turn_started(self, delivery, *, started_at_ms: int, turn_id: str) -> None:
+        assert turn_id
         del started_at_ms
         self.started.append(delivery.delivery_id)
 
-    def __call__(self, delivery, result, **kwargs) -> None:  # type: ignore[no-untyped-def]
+    def __call__(self, delivery, result, *, turn_id: str, **kwargs) -> None:
+        assert turn_id
         del result, kwargs
         self.completed.append(delivery.delivery_id)
 
