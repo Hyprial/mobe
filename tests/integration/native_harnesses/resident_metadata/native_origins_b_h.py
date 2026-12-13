@@ -11,6 +11,9 @@ inventory: existing rows byte-identical and in order, no row removed or moved be
 key in two parts.
 """
 NATIVE_ORIGINS_PART = {
+    "core/edge/adapters/storage/replicated_spaces/document/blocks.py": ("resident", ("new-module: CRDT file block storage",)),
+    "core/domain/messaging/conversations/record/blocks/__init__.py": ("resident", ("new-module: conversation block document writes and reads",)),
+    "core/domain/messaging/conversations/record/kinds.py": ("resident", ("new-module: conversation block attributes",)),
     'daemon/impl/composition/agent_pins/__init__.py': ('resident', ('src/mobe/daemon/composition.py',)),
     'daemon/impl/composition/agent_pins/facade.py': ('resident', ('src/mobe/daemon/composition.py',)),
     "core/domain/cells/kinds/user/impl/journal.py": ("resident", ("new-module: User Cell admission, fencing and receipts",)),
@@ -19,6 +22,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/composition/owner_devices.py": ("resident", ("new-module: serve the confirmed owner receiving selection",)),
     "core/app/composition/cell_delivery/peer.py": ("resident", ("new-module: device-addressed sender and receipt queries",)),
     "core/app/updates/channel.py": ("resident", ("new-module: install-script channel manifest, wheel and decision",)),
+    "core/app/updates/environment.py": ("resident", ("new-module: update job markers and restart environment cleanup",)),
     "core/app/updates/receipt.py": ("resident", ("new-module: install receipt read and atomic rewrite",)),
     "core/app/composition/cell_delivery/owner.py": ("resident", ("new-module: owner identity and receiving device daemon composition",)),
     "core/domain/cells/kinds/user/pairing/transfer.py": ("resident", ("new-module: verify signed receiving handoffs from the pinned pairing",)),
@@ -523,6 +527,8 @@ NATIVE_ORIGINS_PART = {
     "core/edge/services/tailnet/lifecycle/__init__.py": ("binding", ("new-module: tailnet lifecycle package entry (slice 1)",)),
     "core/edge/services/tailnet/lifecycle/bind.py": ("resident", ("new-module: pure scope-to-binding resolution for root/sub/personal scopes (slice 1)",)),
     "core/edge/services/tailnet/lifecycle/create.py": ("resident", ("new-module: owned tailnet creation and stable receipt replay (slice 1)",)),
+    "core/edge/services/tailnet/lifecycle/invite.py": ("resident", ("new-module: invitation issuance with optional verified device binding",)),
+    "core/edge/services/tailnet/lifecycle/join.py": ("resident", ("new-module: invitation redemption and durable receipt recovery",)),
     "core/edge/services/tailnet/lifecycle/projection.py": ("resident", ("new-module: read-only membership snapshot decoding and projections (slice 1)",)),
     "core/edge/services/tailnet/lifecycle/service.py": ("resident", ("new-module: single per-home daemon TailnetService implementation (slice 1)",)),
     "core/edge/services/tailnet/receipts/__init__.py": ("binding", ("new-module: tailnet existing-receipt package entry (slice 1)",)),
@@ -534,4 +540,11 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/tailnet/__init__.py": ("binding", ("new-module: runtime tailnet port contracts package entry (slice 1)",)),
     "core/runtime/ports/tailnet/ports.py": ("resident", ("new-module: runtime tailnet Protocol definitions (slice 1)",)),
     "core/runtime/ports/tailnet/types.py": ("resident", ("new-module: runtime tailnet immutable cross-layer value types (slice 1)",)),
+    "core/app/configuration/daemon_proxy/__init__.py": ("resident", ("new-module: per-home proxy settings facade",)),
+    "core/app/configuration/daemon_proxy/policy.py": ("resident", ("new-module: outbound proxy resolution and local bypass policy",)),
+    "core/app/configuration/daemon_proxy/store.py": ("resident", ("new-module: private versioned proxy preference storage",)),
+    "core/app/configuration/daemon_proxy/transport.py": ("resident", ("new-module: explicit proxy and direct HTTP routing",)),
+    "core/app/configuration/daemon_proxy/requests.py": ("resident", ("new-module: operator proxy request results and error mapping",)),
+    "core/edge/api/request_catalog/daemon_proxy/__init__.py": ("resident", ("new-module: daemon proxy method declarations and admission",)),
+    "core/edge/api/request_catalog/daemon_proxy/examples.py": ("resident", ("new-module: daemon proxy request examples",)),
 }

@@ -236,11 +236,10 @@ def test_ps_legacy_router_branch_retires_while_stats_and_survivors_remain(
     source = inspect.getsource(ipc_router._IpcDispatchMixin.handle)
     assert 'if method == "ps":' not in source
     assert "ps" in ipc_router._IPC_STATS_METHODS
-    assert 'if method == "shutdown":' in source
 
     registry = ipc_router.METHOD_REGISTRY
     assert "ps" in registry
-    assert "ps" in ipc_router.MIGRATED_METHODS
+    assert "ps" in MIGRATED_METHODS
     monkeypatch.setattr(ipc_router, "METHOD_REGISTRY", _WithoutPs(registry))
     with pytest.raises(DaemonRequestError) as caught:
         _GuardHost().handle("ps", {}, _trusted_message_origin="ipc")

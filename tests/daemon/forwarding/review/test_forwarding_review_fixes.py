@@ -43,8 +43,10 @@ from mobe.core.engine.policies import DEFAULT_POLICIES, PROCESS_LIFECYCLE
 from mobe.core.engine.scheduler import GenerationScheduler
 from mobe.core.app.application import DaemonApplication
 from mobe.core.edge.services.forwarding import ForwardingSidecarSupervisor
+from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.core.edge.services.forwarding.slots import slot_endpoints
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.daemon.forwarding.launch_home import direct_sidecar_home
 
 FIXTURE = Path(__file__).resolve().parents[4] / 'tests/fixtures/network/fake_forwarding_sidecar.py'
 _POLICY = DEFAULT_POLICIES[PROCESS_LIFECYCLE]
@@ -129,7 +131,7 @@ def _app(
         "MOBE_FORWARDING_UP",
         json.dumps(
             {
-                "v": 7, "requestId": "up-fixture",
+                "v": FORWARD_PROTOCOL_VERSION, "requestId": "up-fixture",
                 "op": "up",
                 "keyFile": str(tmp_path / "device-key.json"),
                 "membershipStore": str(tmp_path / 'membership.json'),
@@ -151,7 +153,7 @@ def _app(
         state_dir=tmp_path / "daemon-state",
         socket_path=tmp_path / "daemon-state/daemon.sock",
         node_id="review-node",
-        mobe_home=tmp_path / "home",
+        mobe_home=direct_sidecar_home(tmp_path),
         owner="tester",
     **_deep_module_daemon_dependencies())
 

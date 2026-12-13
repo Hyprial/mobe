@@ -2,6 +2,7 @@ package membership
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
 	"github.com/tailscale/tailcat"
 	"tailscale.com/types/key"
 )
@@ -869,5 +872,95 @@ func TestLegacyStoreCompatibleReadPreservesMembershipAndRejectsV2Wire(t *testing
 			bad.Close()
 		}
 		t.Fatalf("corrupt v1 store accepted: %v", err)
+	}
+}
+
+func TestRedemptionProofHelpers(t *testing.T) {
+	nonce := [32]byte{1, 2, 3}
+	enc := base64.RawURLEncoding.EncodeToString(nonce[:])
+	if got, ok := decodeProofBytes(enc); !ok || got != nonce || proofKey(Invite{}) != masterProof || proofKey(Invite{BoundClientPublic: "p"}) != deviceProof {
+		t.Fatalf("proofKey or decodeProofBytes valid failed (ok=%v)", ok)
+	}
+	for i, bad := range []string{"", enc + "=", enc[:42], enc[:42] + "B", "!" + enc[1:]} {
+		if _, ok := decodeProofBytes(bad); ok {
+			t.Fatalf("decodeProofBytes accepted invalid case %d", i)
+		}
+	}
+	masterPriv, serverPriv := key.NewNode(), key.NewNode()
+	derived, err := keys.DeriveClientPrivate(masterPriv, serverPriv.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := identity("a"), identity("b")
+	a.ServerPublic, b.MasterPublic = serverPriv.Public().String(), masterPriv.Public().String()
+	pin, peer := authority(a), derived.Public().String()
+	p := RedeemParams{OperationID: "op-1", Invite: InviteV3{Version: 3, TailnetID: "tn", Authority: pin, InviteID: "inv-1", Token: "tok", ExpiresAtMs: 1}, ClientPublicByServer: map[string]string{pin.ServerPublic: peer}}
+	req := Request{V: PeerVersion, Op: "invite-redeem", RequestID: "req-1", Params: marshal(p)}
+	m := openTest(t, b)
+	mk := func(k, sp, gen, n string) json.RawMessage { return marshal(challengeData{k, sp, gen, n}) }
+	okMaster := mk(masterProof, "sp-1", "gen-1", enc)
+	pipe := func() (net.Conn, net.Conn) {
+		t.Helper()
+		left, right := net.Pipe()
+		t.Cleanup(func() { left.Close(); right.Close() })
+		for _, end := range []net.Conn{left, right} {
+			if err := end.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return left, right
+	}
+	c0, _ := pipe()
+	if Code(m.answerChallenge(c0, req, pin, b, okMaster)) != "INVITE_INVALID" {
+		t.Fatal("missing keys must fail INVITE_INVALID")
+	}
+	m.SetRedemptionKeys(masterPriv, serverPriv)
+	if !m.proofKeys.master.Equal(masterPriv) || !m.proofKeys.server.Equal(serverPriv) {
+		t.Fatal("SetRedemptionKeys mismatch")
+	}
+	for _, kind := range []string{masterProof, deviceProof} {
+		client, server := pipe()
+		done := make(chan struct{})
+		var frame []byte
+		var readErr error
+		go func() {
+			defer close(done)
+			defer server.Close()
+			frame, _, readErr = readControlFrame(server)
+		}()
+		writeErr := m.answerChallenge(client, req, pin, b, mk(kind, "sp-1", "gen-1", enc))
+		_ = client.Close()
+		<-done
+		var pf proofFrame
+		if writeErr != nil || readErr != nil || DecodeFields(frame, &pf) != nil || pf.V != PeerVersion || pf.Op != "invite-proof" || pf.RequestID != req.RequestID {
+			t.Fatalf("answerChallenge(%s): writeErr=%v readErr=%v v=%d op=%q reqId=%q", kind, writeErr, readErr, pf.V, pf.Op, pf.RequestID)
+		}
+		mac, ok := decodeProofBytes(pf.MAC)
+		ctx, devCtx := proofContext(p, peer, b.MasterPublic, "sp-1", "gen-1", nonce), proofContext(p, peer, "", "sp-1", "gen-1", nonce)
+		if !ok || (kind == masterProof && !redeemproof.Verify(serverPriv, ctx, mac)) || (kind == deviceProof && !redeemproof.VerifyDevice(serverPriv, devCtx, mac)) {
+			t.Fatalf("%s proof verify failed (ok=%v)", kind, ok)
+		}
+	}
+	for i, d := range []json.RawMessage{json.RawMessage(`{`), mk(masterProof, "", "gen-1", enc), mk(masterProof, "sp-1", "", enc), mk(masterProof, "sp-1", "gen-1", "short"), mk("other", "sp-1", "gen-1", enc)} {
+		if got := Code(m.answerChallenge(c0, req, pin, b, d)); got != "BAD_REQUEST" {
+			t.Fatalf("bad challenge case %d: code=%q", i, got)
+		}
+	}
+	if Code(m.answerChallenge(c0, req, authority(b), b, okMaster)) != "BAD_REQUEST" {
+		t.Fatal("mismatched authority accepted")
+	}
+	if Code(m.answerChallenge(c0, req, pin, identity("x"), okMaster)) != "INVITE_INVALID" {
+		t.Fatal("mismatched master accepted")
+	}
+	badPin, badRequest := pin, req
+	badPin.ServerPublic = "bad-key"
+	p.Invite.Authority = badPin
+	badRequest.Params = marshal(p)
+	if Code(m.answerChallenge(c0, badRequest, badPin, b, mk(deviceProof, "sp-1", "gen-1", enc))) != "BAD_REQUEST" {
+		t.Fatal("malformed authority key accepted")
+	}
+	_ = c0.Close()
+	if Code(m.answerChallenge(c0, req, pin, b, okMaster)) != "AUTHORITY_UNREACHABLE" {
+		t.Fatal("closed conn must return AUTHORITY_UNREACHABLE")
 	}
 }

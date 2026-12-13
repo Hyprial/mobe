@@ -57,7 +57,6 @@ from __future__ import annotations
 import gc
 import inspect
 import json
-import re
 import time
 from pathlib import Path
 from typing import Any
@@ -67,6 +66,7 @@ import pytest
 from mobe.core.app.application import DaemonApplication
 from mobe.core.edge.api.ipc.ipc_stats import OTHER_KEY, CallCostCounters
 from mobe.core.edge.api.ipc.router import _IPC_STATS_METHODS
+from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 
 
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
@@ -207,19 +207,11 @@ def test_unknown_names_fold_into_one_bounded_key() -> None:
     assert set(snapshot["known"]) == {"calls", "errors", "threadCpuMs"}
 
 
-def test_method_key_set_covers_every_dispatched_method() -> None:
-    """Drift guard: a new ``method == "x"`` without a counter key fails here.
+def test_method_keys_are_registered_and_cover_retired_inline_controls() -> None:
+    """The bounded counter allowlist survives the move to registry dispatch."""
 
-    Otherwise the new method's cost would land silently in ``(other)`` and
-    the per-method split would stop meaning what it says.
-    """
-
-    source = inspect.getsource(DaemonApplication.handle)
-    dispatched = set(re.findall(r'method == "([^"]+)"(?!\s*\+)', source))
-    for group in re.findall(r"method in \(([^)]*)\)", source):
-        dispatched.update(re.findall(r'"([^"]+)"', group))
-    assert dispatched, "the source scan found no dispatch comparisons"
-    assert dispatched - _IPC_STATS_METHODS == set()
+    assert _IPC_STATS_METHODS <= set(METHOD_REGISTRY.names)
+    assert {"down", "ping", "ps", "shutdown", "worker.channel.request"} <= _IPC_STATS_METHODS
 
 
 # -- through the real IPC dispatch ------------------------------------------
@@ -236,6 +228,17 @@ def test_one_call_counts_once_with_non_negative_cpu(app: DaemonApplication) -> N
     assert row["threadCpuMs"] >= 0
     assert row["wallMs"] >= 0
     assert row["lt1ms"] + row["lt10ms"] + row["lt100ms"] + row["ge100ms"] == row["calls"]
+
+
+def test_worker_envelope_refusal_is_charged_to_relay_key(app: DaemonApplication) -> None:
+    method = "worker.channel.request"
+    reply = _ipc(app, method, {})
+    assert reply["error"]["code"] == "INVALID_ARGUMENT"
+
+    methods = _stats(app)["methods"]
+    assert methods[method]["calls"] == 1
+    assert methods[method]["errors"] == 1
+    assert OTHER_KEY not in methods
 
 
 def test_error_reply_increments_errors(app: DaemonApplication) -> None:

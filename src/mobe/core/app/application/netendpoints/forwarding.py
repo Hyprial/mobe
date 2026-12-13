@@ -36,12 +36,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import hashlib
 import json
 import os
+from pathlib import Path
 import time
 from typing import TYPE_CHECKING, Any
 from mobe.kernel import AdmissionResult, FORWARDING_COMMAND_ENV, ipc_errors
+from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.app.correlation.bounded_cadence import BoundedCadence, CadenceCompleted
 from mobe.core.app.application.netendpoints.reconcile_requests import (
     ForwardingReconcileRequests,
@@ -71,6 +74,16 @@ if TYPE_CHECKING:
 #: How often an owner/admin daemon fulfils org leave requests (§4.3).
 _ORG_LEAVE_INTERVAL_SECONDS = 30.0
 _ORG_KEY_PUBLICATION_INTERVAL_SECONDS = 10.0
+
+
+def _project_forwarding_environment(
+    home: Path,
+    source: Mapping[str, str],
+) -> dict[str, str]:
+    """Project one home's daemon proxy policy into a managed sidecar environment."""
+
+    snapshot = DaemonProxy.for_home(home, environ=source).snapshot()
+    return snapshot.child_environment(source, opt_in=True)
 
 
 def record_tcp_slot_ports(app: object, reported: tuple[str, ...]) -> None:
@@ -130,6 +143,9 @@ class _ForwardingOpsMixin:
             on_installed=getattr(self, "_service_admission_installed", None),
             admission_source=getattr(self, "_serve_org_admission", None),
             org_member_admitter=getattr(self, "_admit_org_member", None),
+            launch_environ=lambda source: _project_forwarding_environment(
+                self.mobe_home, source
+            ),
         )
         self._forwarding_supervisor = supervisor
         supervisor.ensure_started()

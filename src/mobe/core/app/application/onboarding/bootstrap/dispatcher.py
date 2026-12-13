@@ -7,10 +7,9 @@ the callable onboarding methods and every refusal lives here, with no HTTP,
 listener or GUI control-session knowledge.  The daemon-socket wire host is its
 one caller and states what is specific to it through ``WIRE_POLICY``: a declared
 method that is not callable is refused with the dedicated ``ACCOUNT_REQUIRED``
-code (owner decision OD-Z5, 2026-11-15) and ``data.reason`` of the same name, and
-so is a name the serving router answers from its own branches without a
-declaration (``ROUTER_ONLY_METHODS``); a name no serving daemon answers gets
-``METHOD_NOT_FOUND`` exactly as the serving daemon does, an implemented HTTP-exposed method
+code (owner decision OD-Z5, 2026-11-15) and ``data.reason`` of the same name.
+An unknown name gets ``METHOD_NOT_FOUND`` as it does in the serving daemon.
+An implemented HTTP-exposed method
 that is not callable is projected ``not-ready`` with that reason so the route
 set does not depend on the phase. Declared-only methods are ``unsupported``
 in both phases. ``ping``
@@ -24,10 +23,6 @@ wire fields, GUI control-session parameters on ``admit``) are deleted: the GUI
 child is a client of the daemon's wire host and projects the daemon's catalog
 itself (``GuiRuntimeHost``).  ``BootstrapPolicy`` stays as the one dataclass
 ``WIRE_POLICY`` instantiates.
-
-Decision: daemon-first-z4b-router-only-refusal-20261117.  A name the serving
-daemon answers is ``ACCOUNT_REQUIRED`` here, declared or not; the one list of
-the undeclared names is ``ROUTER_ONLY_METHODS``.
 
 ``ACCOUNT_REQUIRED`` is only a daemon-local constant, not a declared error:
 unlike the onboarding codes a MethodSpec declares (published in the OpenAPI)
@@ -49,8 +44,14 @@ the driver's header), so no barrier is needed here.  ``close`` ends every driver
 before it interrupts the runtime.  Every wait is bounded by the caller's seconds.
 
 Decision: step 4 OIDC client merge (t1rd 2026-12-08, Q2).  The bootstrap
-gateway's default issuer transport is ``issuer_transport(os.environ)``, the
-shared proxy rule; ``gateway_options`` still override it.
+gateway resolves its issuer transport from the admitted home's daemon
+proxy. Explicit gateway options still override it.
+
+Decision: n2-bootstrap-proxy-admission-20261212.  Only ``daemon.proxy.get`` and
+``daemon.proxy.set`` may receive a wire-admitted ``trusted_message_origin="ipc"``
+and request-scoped ``peer_pid`` on ``self._app._ipc_peer``; direct calls and
+all other methods keep ``trusted_message_origin=None`` and no peer pid, and the
+thread-local peer pid is always restored in ``finally``.
 """
 
 from __future__ import annotations
@@ -83,8 +84,13 @@ from .. import admitted_onboarding_context
 from ..first_login import FirstLogin
 from ..service import BootstrapOnboardingGateway
 
+_PROXY_GET = "daemon.proxy.get"
+_PROXY_SET = "daemon.proxy.set"
+LOCAL_OPERATOR_IPC_METHODS = frozenset({_PROXY_GET, _PROXY_SET})
 BOOTSTRAP_CALLABLE_METHODS = frozenset(
     {
+        _PROXY_GET,
+        _PROXY_SET,
         "onboarding.status",
         "auth.login.begin",
         "auth.operation.get",
@@ -155,10 +161,13 @@ def _unknown_method(method: str) -> DaemonRequestError:
 
 
 def _is_served(name: str) -> bool:
-    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-    from mobe.core.edge.api.request_catalog.migration import ROUTER_ONLY_METHODS
+    """Classify bootstrap refusals for account-scoped daemon methods.
 
-    return name in METHOD_REGISTRY or name in ROUTER_ONLY_METHODS
+    The bootstrap wire host owns shutdown and its post-reply teardown.
+    """
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    return name != "shutdown" and name in METHOD_REGISTRY
 
 
 def _wire_ping(dispatcher: BootstrapDispatcher) -> Mapping[str, Any]:
@@ -245,7 +254,7 @@ class BootstrapDispatcher:
             gateway = BootstrapOnboardingGateway(
                 runtime=runtime,
                 identity_factory=runtime.identity_factory,
-                **{"transport": issuer_transport(os.environ), **dict(gateway_options or {})},
+                **{"transport": issuer_transport(os.environ, home=home), **dict(gateway_options or {})},
             )
             app.install_onboarding(gateway)
             dispatcher = cls(app=app, runtime=runtime, context=context, policy=policy)
@@ -348,7 +357,33 @@ class BootstrapDispatcher:
             "methods": methods,
         }
 
-    def call(self, method: str, params: Any = None) -> Any:
+    @contextmanager
+    def _ipc_peer_scope(self, peer_pid: int | None) -> Iterator[None]:
+        peer = getattr(self._app, "_ipc_peer", None)
+        if peer is None:
+            yield
+            return
+        previous = getattr(peer, "pid", None)
+        peer.pid = peer_pid
+        try:
+            yield
+        finally:
+            if previous is None:
+                try:
+                    del peer.pid
+                except AttributeError:
+                    pass
+            else:
+                peer.pid = previous
+
+    def call(
+        self,
+        method: str,
+        params: Any = None,
+        *,
+        trusted_message_origin: str | None = None,
+        peer_pid: int | None = None,
+    ) -> Any:
         """Answer one request: ping, catalog, a callable method or a refusal."""
 
         if self._closed:
@@ -368,11 +403,18 @@ class BootstrapDispatcher:
             raise self._policy.refuse(method)
         from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 
+        local_operator_ipc = (
+            trusted_message_origin == "ipc"
+            and method in LOCAL_OPERATOR_IPC_METHODS
+        )
+        origin = "ipc" if local_operator_ipc else None
+        scoped_pid = peer_pid if local_operator_ipc else None
         with self._lock:
             with admitted_onboarding_context(self._context):
-                return METHOD_REGISTRY.invoke(
-                    self._app, method, params or {}, trusted_message_origin=None
-                )
+                with self._ipc_peer_scope(scoped_pid):
+                    return METHOD_REGISTRY.invoke(
+                        self._app, method, params or {}, trusted_message_origin=origin
+                    )
 
     def wait_seconds(self, method: str, params: Any) -> float:
         """The seconds a request asks to be parked for; 0 means answer at once.

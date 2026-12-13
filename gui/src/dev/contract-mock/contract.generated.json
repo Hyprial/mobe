@@ -26,6 +26,7 @@
       "CATALOG_MISMATCH": 409,
       "CATALOG_STALE": 503,
       "VERSION_MISMATCH": 409,
+      "PROXY_REVISION_CONFLICT": 409,
       "DAEMON_UNAVAILABLE": 503,
       "DAEMON_RESTORING": 503,
       "DAEMON_NOT_READY": 503,
@@ -7428,6 +7429,9 @@
             "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
           },
           {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          {
             "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
           }
         ],
@@ -7704,6 +7708,164 @@
                   "from": "user:alice",
                   "messageId": "177b169b-10bc-5b64-b466-385489614053"
                 },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              }
+            ],
+            "legacyConversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "memberNames": {
+              "a.revieweraaaaaaaaaaaaaaaaaa": "reviewer",
+              "a.workeraaaaaaaaaaaaaaaaaaaa": "worker",
+              "user:alice": "alice"
+            },
+            "nextCursor": null,
+            "ok": true,
+            "pageCompleteness": "complete",
+            "recordAvailable": true
+          }
+        },
+        {
+          "description": "the release group with worker's published recap block and a newer draft recap block",
+          "kind": "success",
+          "name": "group-page-with-recap",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          "result": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "entries": [
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000120000,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "alice created the group \"release\"",
+                "messageClass": "system",
+                "messageId": "167aa57a-a088-589d-9f8c-0bdd17980c55",
+                "origin": {},
+                "system": {
+                  "event": "created",
+                  "memberId": "user:alice"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000120001,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "alice added worker",
+                "messageClass": "system",
+                "messageId": "e69a67a1-4c5b-5882-9eb1-3f2cf52fda99",
+                "origin": {},
+                "system": {
+                  "event": "member-added",
+                  "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000120002,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "alice added reviewer",
+                "messageClass": "system",
+                "messageId": "aeb4877f-228d-5c54-a7d3-d9efdde85930",
+                "origin": {},
+                "system": {
+                  "event": "member-added",
+                  "memberId": "a.revieweraaaaaaaaaaaaaaaaaa"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000180000,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "please cut the release",
+                "messageClass": "interaction",
+                "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+                "origin": {},
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000240000,
+                "from": "user:alice",
+                "intent": "reply",
+                "kind": "message",
+                "mentions": [
+                  "a.workeraaaaaaaaaaaaaaaaaaaa"
+                ],
+                "message": "please tag the release",
+                "messageClass": "interaction",
+                "messageId": "177b169b-10bc-5b64-b466-385489614053",
+                "origin": {},
+                "replyTo": {
+                  "excerpt": "please cut the release",
+                  "from": "user:alice",
+                  "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000300000,
+                "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "intent": "reply",
+                "kind": "message",
+                "message": "tag is pushed",
+                "messageClass": "interaction",
+                "messageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
+                "origin": {},
+                "replyTo": {
+                  "excerpt": "please tag the release",
+                  "from": "user:alice",
+                  "messageId": "177b169b-10bc-5b64-b466-385489614053"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "author": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000360000,
+                "editedAtMs": 1790000362000,
+                "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "intent": "request",
+                "kind": "recap",
+                "message": "worker cut the release branch and is tagging it at alice's request.",
+                "messageClass": "interaction",
+                "messageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "origin": {},
+                "published": true,
+                "publishedAtMs": 1790000365000,
+                "publishedBy": "user:alice",
+                "tags": [
+                  "release",
+                  "tagging"
+                ],
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "author": "user:alice",
+                "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000480000,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "recap",
+                "message": "reviewer was removed and added back to the release group.",
+                "messageClass": "interaction",
+                "messageId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                "origin": {},
+                "published": false,
+                "tags": [],
                 "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
               }
             ],
@@ -8338,6 +8500,13 @@
             "pattern": "^[A-Za-z0-9_-]+$",
             "type": "string"
           },
+          "kind": {
+            "description": "Block kind written to the conversation; omitted means message.",
+            "enum": [
+              "message",
+              "recap"
+            ]
+          },
           "mentions": {
             "items": {
               "description": "A current member's id as conversations.get names it.",
@@ -8360,6 +8529,17 @@
             "minLength": 1,
             "pattern": "\\S",
             "type": "string"
+          },
+          "tags": {
+            "description": "Normalized tags attached when posting a recap block.",
+            "items": {
+              "maxLength": 32,
+              "minLength": 1,
+              "pattern": "^[^#\\s]+$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
           }
         },
         "required": [
@@ -9324,6 +9504,351 @@
           "name": "ids-not-a-list",
           "params": {
             "conversationIds": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
+        }
+      ]
+    },
+    "daemon.proxy.get": {
+      "path": "/daemon/request/daemon.proxy.get",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {},
+          {},
+          {},
+          {}
+        ],
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "Read a saved custom daemon proxy configuration.",
+          "kind": "success",
+          "name": "custom-configured",
+          "params": {},
+          "result": {
+            "endpoint": "http://proxy.example.test:8080",
+            "mode": "custom",
+            "noProxy": [
+              ".example.test"
+            ],
+            "revision": 3,
+            "source": "custom"
+          }
+        },
+        {
+          "description": "Read auto mode resolving through an environment proxy without exposing its address.",
+          "kind": "success",
+          "name": "auto-environment",
+          "params": {},
+          "result": {
+            "mode": "auto",
+            "noProxy": [],
+            "revision": 1,
+            "source": "environment"
+          }
+        },
+        {
+          "description": "No saved daemon proxy file defaults to revision 0 in auto mode.",
+          "kind": "unconfigured",
+          "name": "default-unconfigured",
+          "params": {},
+          "reason": "Absence of daemon-proxy.json defaults to revision 0 in auto mode with direct resolution.",
+          "result": {
+            "mode": "auto",
+            "noProxy": [],
+            "revision": 0,
+            "source": "direct"
+          }
+        },
+        {
+          "description": "Reject unexpected parameters on daemon.proxy.get.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "daemon.proxy.get params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-param",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Reject callers other than an admitted local operator.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Daemon proxy methods require an admitted local operator."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {}
+        },
+        {
+          "description": "Report an unreadable or unsafe daemon proxy store.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Daemon proxy settings are unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
+        }
+      ]
+    },
+    "daemon.proxy.set": {
+      "path": "/daemon/request/daemon.proxy.set",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "endpoint": "http://proxy.example.test:8080",
+            "expectedRevision": 0,
+            "mode": "custom",
+            "noProxy": [
+              ".example.test"
+            ]
+          },
+          {
+            "expectedRevision": 1,
+            "mode": "auto",
+            "noProxy": []
+          },
+          {
+            "endpoint": "socks5://proxy.example.test:1080",
+            "expectedRevision": 0,
+            "mode": "custom",
+            "noProxy": []
+          },
+          {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          },
+          {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          },
+          {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          },
+          {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "mode": {
+                "const": "custom"
+              }
+            },
+            "required": [
+              "endpoint"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "endpoint"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "mode": {
+                "enum": [
+                  "auto",
+                  "off"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "endpoint": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "expectedRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "auto",
+              "off",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "noProxy": {
+            "items": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 128,
+            "type": "array"
+          }
+        },
+        "required": [
+          "expectedRevision",
+          "mode",
+          "noProxy"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "endpoint",
+        "mode",
+        "noProxy"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A successful replacement always returns the committed daemon proxy state."
+      },
+      "examples": [
+        {
+          "description": "Save a custom HTTP proxy with an exclusion suffix.",
+          "kind": "success",
+          "name": "set-custom",
+          "params": {
+            "endpoint": "http://proxy.example.test:8080",
+            "expectedRevision": 0,
+            "mode": "custom",
+            "noProxy": [
+              ".example.test"
+            ]
+          },
+          "result": {
+            "endpoint": "http://proxy.example.test:8080",
+            "mode": "custom",
+            "noProxy": [
+              ".example.test"
+            ],
+            "revision": 1,
+            "source": "custom"
+          }
+        },
+        {
+          "description": "Reset to auto mode with an empty exclusion list at a new revision.",
+          "kind": "success",
+          "name": "reset-auto",
+          "params": {
+            "expectedRevision": 1,
+            "mode": "auto",
+            "noProxy": []
+          },
+          "result": {
+            "mode": "auto",
+            "noProxy": [],
+            "revision": 2,
+            "source": "direct"
+          }
+        },
+        {
+          "description": "Reject an endpoint outside custom mode.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "daemon.proxy.set params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "endpoint-in-off-mode",
+          "params": {
+            "endpoint": "http://proxy.example.test:8080",
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Reject a custom endpoint with an unsupported proxy scheme.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Invalid daemon proxy settings."
+          },
+          "kind": "semantic-param-error",
+          "name": "unsupported-endpoint-scheme",
+          "params": {
+            "endpoint": "socks5://proxy.example.test:1080",
+            "expectedRevision": 0,
+            "mode": "custom",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Reject a write with a stale expectedRevision and return currentRevision only.",
+          "error": {
+            "code": "PROXY_REVISION_CONFLICT",
+            "data": {
+              "currentRevision": 2
+            },
+            "message": "Daemon proxy settings changed. Reload and try again."
+          },
+          "kind": "domain-error",
+          "name": "revision-conflict",
+          "params": {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Reject callers other than an admitted local operator.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Daemon proxy methods require an admitted local operator."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Report an unreadable or unsafe daemon proxy store.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Daemon proxy settings are unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
+          }
+        },
+        {
+          "description": "Report an uncertain atomic commit that requires a fresh read.",
+          "error": {
+            "code": "SUBMIT_OUTCOME_UNKNOWN",
+            "message": "The daemon could not confirm the change. Reload settings before retrying."
+          },
+          "kind": "domain-error",
+          "name": "outcome-unknown",
+          "params": {
+            "expectedRevision": 0,
+            "mode": "off",
+            "noProxy": []
           }
         }
       ]
@@ -11861,6 +12386,26 @@
               }
             ]
           },
+          "kind": {
+            "allOf": [
+              {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              },
+              {
+                "enum": [
+                  "message",
+                  "recap"
+                ]
+              }
+            ]
+          },
           "message": {
             "allOf": [
               {
@@ -11898,6 +12443,30 @@
               }
             ]
           },
+          "tags": {
+            "allOf": [
+              {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              },
+              {
+                "items": {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "pattern": "^[^#\\s]+$",
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "type": "array"
+              }
+            ]
+          },
           "to": {
             "allOf": [
               {
@@ -11932,7 +12501,8 @@
         "type": "object"
       },
       "selectors": [
-        "conversationId"
+        "conversationId",
+        "kind"
       ],
       "echo": {
         "idempotencyKey": "operationId"

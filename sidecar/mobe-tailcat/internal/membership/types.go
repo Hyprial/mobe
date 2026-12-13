@@ -15,6 +15,7 @@ import (
 // ProtocolVersion is the sidecar stdio JSON-lines protocol version shared
 // by local membership requests and package proto.
 const ProtocolVersion = 7
+const PeerVersion = 2
 
 const MaxFrame = 1 << 20
 const MaxNumber = 1<<53 - 1
@@ -203,6 +204,25 @@ type CreateParams struct {
 	BoundSubject      string `json:"boundSubject,omitempty"`
 	BoundClientPublic string `json:"boundClientPublic,omitempty"`
 }
+
+const InviteStateIssued = "issued"
+const InviteStateRedeemed = "redeemed"
+const InviteStateWithdrawn = "withdrawn"
+
+type InviteDecision struct {
+	BoundSubject string `json:"boundSubject,omitempty"`
+	InviteID     string `json:"inviteId"`
+	Generation   string `json:"generation"`
+	TailnetID    string `json:"tailnetId"`
+	SpaceID      string `json:"spaceId"`
+	State        string `json:"state"`
+	Owner        string `json:"owner"`
+	DeviceID     string `json:"deviceId"`
+	Peer         string `json:"peer"`
+	MasterPublic string `json:"masterPublic"`
+	ServerPublic string `json:"serverPublic"`
+}
+
 type RedeemParams struct {
 	OperationID          string            `json:"operationId"`
 	Invite               InviteV3          `json:"invite"`
@@ -291,6 +311,7 @@ type Manager struct {
 	admissionDescription AdmissionDescriptionProvider
 	memberAdmit          MemberAdmitProvider
 	claiming             map[string]chan struct{}
+	proofKeys            redemptionKeys
 	closed               bool
 	poisoned             bool
 	suspended            map[string]bool

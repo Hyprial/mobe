@@ -14,15 +14,12 @@ def test_unknown_orgfs_refused_without_bridge(isolated, monkeypatch, method):
     assert response["error"] == {"code": "METHOD_NOT_FOUND", "message": f"unknown daemon method {method}"}
 
 
-@pytest.mark.parametrize("remove_marker", [False, True])
-def test_missing_read_binding_refused_without_bridge(isolated, monkeypatch, remove_marker):
+def test_missing_read_binding_refused_without_bridge(isolated, monkeypatch):
     from tests.daemon.ipc.contracts.fallback_guard.test_migrated_fallbacks import _WithoutOne
 
     _, app, _, _ = isolated
     monkeypatch.setattr(app, "_handle_orgfs", lambda *_a, **_kw: pytest.fail("bridge reached"))
     monkeypatch.setattr(router, "METHOD_REGISTRY", _WithoutOne(router.METHOD_REGISTRY, "orgfs.read"))
-    if remove_marker:
-        monkeypatch.setattr(router, "MIGRATED_METHODS", router.MIGRATED_METHODS - {"orgfs.read"})
     response = request(app.socket_path, frame("orgfs.read"))
     assert response["error"] == {"code": "METHOD_NOT_FOUND", "message": "unknown daemon method orgfs.read"}
 

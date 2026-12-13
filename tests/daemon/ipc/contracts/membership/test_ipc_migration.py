@@ -81,7 +81,7 @@ def test_b4_ledger_accounting_and_prefix_retirement() -> None:
     baseline = json.loads(
         (root / "scripts/ci/legacy-method-baseline.json").read_text(encoding="utf-8")
     )
-    assert len(baseline["methods"]) == 3
+    assert baseline["methods"] == []
     assert baseline["prefixes"] == []
     assert {
         "agent.config.rebind",
@@ -150,13 +150,16 @@ def test_every_declared_name_belongs_to_an_explicit_migrated_family() -> None:
         "onboarding",
         "org",
         "outbox",
+        "ping",
         "progress",
         "ps",
         "service",
+        "shutdown",
         "targets",
         "teleport",
         "top",
         "upgrade",
+        "worker",
     }
     assert "link" not in MIGRATED_FAMILIES
     assert "org" not in MIGRATED_FAMILIES

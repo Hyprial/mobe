@@ -78,6 +78,7 @@ from mobe.kernel.impl.manysys.interface import (
     secure_private_directory as secure_private_directory,
     spawn_detached_daemon as spawn_detached_daemon,
     spawn_kwargs as spawn_kwargs,
+    system_proxy_settings as system_proxy_settings,
     terminate_fenced_process as terminate_fenced_process,
     terminate_process_tree as terminate_process_tree,
     unlink_directory_link as unlink_directory_link,

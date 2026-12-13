@@ -59,6 +59,11 @@ Decision notes (group chat design draft §3 "Examples", brief GC2 item 3):
   previous literals from the source before the rename (merge parent
   ``0ca475467e``) and give these on the renamed source. The published
   contract carries the new values.
+- Feed/recap slice 4a commit 1 (#746, 2026-12-13): ``group-page`` stays
+  unchanged so ``test_group_story`` keeps its exact instant; a second
+  ``conversations.history`` success case, ``group-page-with-recap``, sits
+  after ``group-page`` and shows typed ``kind: "recap"`` blocks (published
+  and draft) alongside ordinary group messages in the same release story.
 """
 
 from __future__ import annotations
@@ -85,6 +90,10 @@ _ASKED_AT_MS = CREATED_AT_MS + 60000
 _POSTED_AT_MS = CREATED_AT_MS + 120000
 _ANSWERED_AT_MS = CREATED_AT_MS + 180000
 _ADDED_AT_MS = CREATED_AT_MS + 300000
+RECAP_PUBLISHED_ID = "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e"
+RECAP_DRAFT_ID = "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e"
+RECAP_PUBLISHED_AT_MS = CREATED_AT_MS + 240000
+RECAP_DRAFT_AT_MS = CREATED_AT_MS + 360000
 
 
 def _member(member_id: str, name: str, at: int, *, address: str | None = None) -> dict[str, Any]:
@@ -362,13 +371,40 @@ def _system_entry(entry_id: str, at: int, event: str, member: str, sentence: str
             "system": {"event": event, "memberId": member}}
 
 
-def _message_entry(entry_id: str, at: int, author: str, text: str, **extra: Any
+def _message_entry(entry_id: str, at: int, sender: str, text: str, **extra: Any
                    ) -> dict[str, Any]:
     return {"kind": "message", "messageId": entry_id, "conversationId": GROUP_ID,
-            "from": author, "to": GROUP_ID, "intent": "reply" if "replyTo" in extra else "request",
+            "from": sender, "to": GROUP_ID, "intent": "reply" if "replyTo" in extra else "request",
             "createdAtMs": at, "message": text, "origin": {}, "messageClass": "interaction",
             **extra}
 
+
+def _recap_entry(entry_id: str, at: int, author: str, text: str, **extra: Any
+                 ) -> dict[str, Any]:
+    return _message_entry(entry_id, at, author, text, kind="recap", blockId=entry_id,
+                          author=author, **extra)
+
+
+_GROUP_BASE_ENTRIES = [
+    _system_entry(_CREATE_ENTRIES[0], CREATED_AT_MS, "created", OPERATOR,
+                  'alice created the group "release"'),
+    _system_entry(_CREATE_ENTRIES[1], CREATED_AT_MS + 1, "member-added", WORKER_ID,
+                  "alice added worker"),
+    _system_entry(_CREATE_ENTRIES[2], CREATED_AT_MS + 2, "member-added",
+                  REVIEWER_ID, "alice added reviewer"),
+    _message_entry(_ASKED, _ASKED_AT_MS, OPERATOR, "please cut the release"),
+    _message_entry(
+        _POSTED, _POSTED_AT_MS, OPERATOR, "please tag the release",
+        replyTo={"messageId": _ASKED, "from": OPERATOR,
+                 "excerpt": "please cut the release"},
+        mentions=[WORKER_ID],
+    ),
+    _message_entry(
+        _ANSWERED, _ANSWERED_AT_MS, WORKER_ID, "tag is pushed",
+        replyTo={"messageId": _POSTED, "from": OPERATOR,
+                 "excerpt": "please tag the release"},
+    ),
+]
 
 
 #: ``conversations.history`` cases for the group (slice GC3), in this world.
@@ -383,24 +419,47 @@ GROUP_HISTORY_CASES = (
         result={
             "ok": True,
             "conversationId": GROUP_ID,
+            "entries": _GROUP_BASE_ENTRIES,
+            "nextCursor": None,
+            "legacyConversationId": GROUP_ID,
+            "recordAvailable": True,
+            "pageCompleteness": "complete",
+            "memberNames": {
+                OPERATOR: "alice",
+                WORKER_ID: "worker",
+                REVIEWER_ID: "reviewer",
+            },
+        },
+    ),
+    MethodExample(
+        name="group-page-with-recap", kind="success",
+        description=(
+            "the release group with worker's published recap block and a newer draft recap block"
+        ),
+        params={"from": OPERATOR, "conversationId": GROUP_ID},
+        result={
+            "ok": True,
+            "conversationId": GROUP_ID,
             "entries": [
-                _system_entry(_CREATE_ENTRIES[0], CREATED_AT_MS, "created", OPERATOR,
-                              'alice created the group "release"'),
-                _system_entry(_CREATE_ENTRIES[1], CREATED_AT_MS + 1, "member-added", WORKER_ID,
-                              "alice added worker"),
-                _system_entry(_CREATE_ENTRIES[2], CREATED_AT_MS + 2, "member-added",
-                              REVIEWER_ID, "alice added reviewer"),
-                _message_entry(_ASKED, _ASKED_AT_MS, OPERATOR, "please cut the release"),
-                _message_entry(
-                    _POSTED, _POSTED_AT_MS, OPERATOR, "please tag the release",
-                    replyTo={"messageId": _ASKED, "from": OPERATOR,
-                             "excerpt": "please cut the release"},
-                    mentions=[WORKER_ID],
+                *_GROUP_BASE_ENTRIES,
+                _recap_entry(
+                    RECAP_PUBLISHED_ID,
+                    RECAP_PUBLISHED_AT_MS,
+                    WORKER_ID,
+                    "worker cut the release branch and is tagging it at alice's request.",
+                    tags=["release", "tagging"],
+                    editedAtMs=RECAP_PUBLISHED_AT_MS + 2000,
+                    published=True,
+                    publishedBy=OPERATOR,
+                    publishedAtMs=RECAP_PUBLISHED_AT_MS + 5000,
                 ),
-                _message_entry(
-                    _ANSWERED, _ANSWERED_AT_MS, WORKER_ID, "tag is pushed",
-                    replyTo={"messageId": _POSTED, "from": OPERATOR,
-                             "excerpt": "please tag the release"},
+                _recap_entry(
+                    RECAP_DRAFT_ID,
+                    RECAP_DRAFT_AT_MS,
+                    OPERATOR,
+                    "reviewer was removed and added back to the release group.",
+                    tags=[],
+                    published=False,
                 ),
             ],
             "nextCursor": None,
@@ -426,12 +485,17 @@ GROUP_HISTORY_CASES = (
 )
 
 __all__ = [
+    "CREATED_AT_MS",
     "GROUP_EXAMPLES",
     "GROUP_HISTORY_CASES",
     "GROUP_HEAD",
     "GROUP_POST_EXAMPLES",
     "GROUP_ID",
     "OPERATOR",
+    "RECAP_DRAFT_AT_MS",
+    "RECAP_DRAFT_ID",
+    "RECAP_PUBLISHED_AT_MS",
+    "RECAP_PUBLISHED_ID",
     "REVIEWER_ID",
     "WORKER_ID",
 ]

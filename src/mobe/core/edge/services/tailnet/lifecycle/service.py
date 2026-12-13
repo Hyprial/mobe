@@ -5,7 +5,10 @@
 #   device key reading, and prepared-input startup receipt planning/replay).
 # - Never imports or calls OrgFS or app._start_forwarding_supervisor directly
 #   for startup planning; callers pass prepared immutable space snapshots down.
-"""Single per-home daemon tailnet lifecycle service (slice 1)."""
+# Decision record (tailnet-module-unification slice 2, 2026-12-12):
+# - Exposes immutable typed invite, join, and bounded-backoff degraded
+#   redemption retry on TailnetService with zero upward calls or callbacks.
+"""Single per-home daemon tailnet lifecycle service."""
 
 from __future__ import annotations
 
@@ -20,6 +23,10 @@ from mobe.core.runtime.ports import (
     Binding,
     CreateReceipt,
     DeviceKeyMaterial,
+    InviteGrant,
+    InviteReceipt,
+    JoinEntry,
+    JoinReceipt,
     MembershipSnapshot,
     Op,
     PreparedSpaceImport,
@@ -34,6 +41,11 @@ from ..receipts import plan_startup_imports, replay_startup_receipts
 from ..sidecar import DeviceKeyReader, SidecarRpc
 from .bind import bind as bind_scope_impl
 from .create import create_tailnet
+from .invite import invite_tailnet
+from .join import (
+    join_tailnet,
+    retry_degraded_redemption as retry_degraded_redemption_impl,
+)
 from .projection import (
     candidates as project_candidates,
     owner_for_key as project_owner_for_key,
@@ -42,8 +54,62 @@ from .projection import (
 )
 
 
+_FIELDS = {
+    "tailnetId",
+    "spaceId",
+    "inviteId",
+    "generation",
+    "state",
+    "owner",
+    "deviceId",
+    "peer",
+    "masterPublic",
+    "serverPublic",
+}
+
+
+def _page(raw: dict, tailnet_id: str, after: str) -> tuple[list[dict], str]:
+    decisions, cursor = raw.get("decisions"), raw.get("next")
+    if (
+        set(raw) != {"decisions", "next"}
+        or not isinstance(decisions, list)
+        or len(decisions) > 64
+    ):
+        raise ValueError("invalid decision page")
+    for row in decisions:
+        if (
+            not isinstance(row, dict)
+            or set(row) not in (_FIELDS, _FIELDS | {"boundSubject"})
+            or any(not isinstance(value, str) for value in row.values())
+            or row["tailnetId"] != tailnet_id
+            or not row["spaceId"]
+            or not row["generation"]
+            or row["inviteId"] <= after
+            or row["state"] not in ("issued", "redeemed", "withdrawn")
+            or (
+                "boundSubject" in row
+                and (not row["boundSubject"] or row["boundSubject"].startswith("user:"))
+            )
+        ):
+            raise ValueError("invalid decision")
+        identity = [
+            row[key]
+            for key in ("owner", "deviceId", "peer", "masterPublic", "serverPublic")
+        ]
+        if (
+            any(identity) != all(identity)
+            or (row["state"] == "issued" and any(identity))
+            or (row["state"] == "redeemed" and not all(identity))
+        ):
+            raise ValueError("invalid decision consumer")
+        after = row["inviteId"]
+    if cursor != "" and (not decisions or cursor != after):
+        raise ValueError("invalid decision cursor")
+    return decisions, cursor
+
+
 class TailnetService:
-    """Per-home tailnet service backing bind, read-only status/projections, and create."""
+    """Per-home tailnet service backing bind, status/projections, create, invite, and join."""
 
     def __init__(
         self,
@@ -54,6 +120,7 @@ class TailnetService:
         keys: TailnetDeviceKeyPort | None = None,
         own_address: Callable[[], str | None] | None = None,
         logger: Callable[..., None] | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self._home = Path(home)
         self._keys: TailnetDeviceKeyPort = (
@@ -66,6 +133,7 @@ class TailnetService:
             rpc=rpc,
         )
         self._log = logger
+        self._clock = clock
 
     @property
     def home(self) -> Path:
@@ -120,6 +188,51 @@ class TailnetService:
             keys=self._keys,
             rpc=self._rpc,
             status_reader=self.status,
+        )
+
+    def invite(
+        self,
+        target: Binding,
+        grant: InviteGrant,
+        op: Op,
+    ) -> InviteReceipt:
+        return invite_tailnet(
+            target=target,
+            grant=grant,
+            op=op,
+            rpc=self._rpc,
+        )
+
+    def join(
+        self,
+        target: Binding,
+        entry: JoinEntry,
+        op: Op,
+    ) -> JoinReceipt:
+        return join_tailnet(
+            home=self._home,
+            target=target,
+            entry=entry,
+            op=op,
+            keys=self._keys,
+            rpc=self._rpc,
+            status_reader=self.status,
+            clock=self._clock,
+        )
+
+    def retry_degraded_redemption(
+        self,
+        *,
+        deadline: float | None = None,
+        now_ms: int | None = None,
+        log: Callable[..., None] | None = None,
+    ) -> bool:
+        return retry_degraded_redemption_impl(
+            home=self._home,
+            rpc=self._rpc,
+            deadline=deadline,
+            now_ms=now_ms,
+            log=log if log is not None else self._log,
         )
 
     def candidates(

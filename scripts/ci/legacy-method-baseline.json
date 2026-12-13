@@ -1,9 +1,5 @@
 {
-  "methods": [
-    "ping",
-    "shutdown",
-    "worker.channel.request"
-  ],
+  "methods": [],
   "policy": "Frozen literal method names/prefixes of the daemon IPC dispatch at A-03 (comparisons, membership, prefixes, *_METHODS tables, resolved string constants). New entries are declarations (MethodSpec) or rejected; this ledger may only shrink as families migrate.",
   "prefixes": [],
   "unsupported": [],
