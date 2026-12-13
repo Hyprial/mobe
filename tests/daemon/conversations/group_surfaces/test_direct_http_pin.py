@@ -32,8 +32,8 @@ from tests.daemon.conversations.group_surfaces.surface_support import (
 )
 from tests.support.golden.app import golden_daemon as golden_daemon
 
-OPERATION_SHA256 = "785b01a68a26edcbc5931a446c2b7337a2095f42a5769fc90dd2eca99cadf69f"
-METHOD_ENTRY_SHA256 = "6024121d672922e453f7b8aa541fb1e5955c78b84d4d8dea3b4af0dd0cbab94d"
+OPERATION_SHA256 = "5b09fc92ad35b9d5f45d4437d9b49cff33a58aa148e44de942cda2822bc7dd72"
+METHOD_ENTRY_SHA256 = "bd0be7b2845b1f1d1f76c906928093a3f3a7ceecadd4e0d7982317d4a9b2b713"
 KEY = "direct-http-pin-key-0001"
 
 
