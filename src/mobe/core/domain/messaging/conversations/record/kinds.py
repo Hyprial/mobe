@@ -118,12 +118,12 @@ class BlockEdit:
         return _dump_wire(doc)
 
     @classmethod
-    def from_wire(cls, raw: str, *, expected_block_id: str | None = None) -> BlockEdit | None:
+    def from_wire(cls, raw: str, *, expected_block_id: str) -> BlockEdit | None:
         doc = _load_wire(raw, BLOCK_EDIT_FORMAT)
         if doc is None:
             return None
         bid, author, msg, at_ms = _non_empty(doc.get("blockId")), _non_empty(doc.get("author")), doc.get("message"), _non_neg_int(doc.get("editedAtMs"))
-        if bid is None or (expected_block_id and bid != expected_block_id) or author is None or not isinstance(msg, str) or at_ms is None:
+        if bid is None or bid != expected_block_id or author is None or not isinstance(msg, str) or at_ms is None:
             return None
         tags: tuple[str, ...] | None = None
         if "tags" in doc:
@@ -153,12 +153,12 @@ class BlockPublish:
         })
 
     @classmethod
-    def from_wire(cls, raw: str, *, expected_block_id: str | None = None) -> BlockPublish | None:
+    def from_wire(cls, raw: str, *, expected_block_id: str) -> BlockPublish | None:
         doc = _load_wire(raw, BLOCK_PUBLISH_FORMAT)
         if doc is None:
             return None
         bid, pub, updated = _non_empty(doc.get("blockId")), doc.get("published"), _non_neg_int(doc.get("updatedAtMs"))
-        if bid is None or (expected_block_id and bid != expected_block_id) or not isinstance(pub, bool) or updated is None:
+        if bid is None or bid != expected_block_id or not isinstance(pub, bool) or updated is None:
             return None
         by, at_ms = doc.get("publishedBy"), doc.get("publishedAtMs")
         if pub:
@@ -181,13 +181,13 @@ class PublishRight:
         })
 
     @classmethod
-    def from_wire(cls, raw: str, *, expected_member_id: str | None = None) -> PublishRight | None:
+    def from_wire(cls, raw: str, *, expected_member_id: str) -> PublishRight | None:
         doc = _load_wire(raw, PUBLISH_RIGHT_FORMAT)
         if doc is None:
             return None
         mid, can = _non_empty(doc.get("memberId")), doc.get("canPublish")
         joined, updated, by = _non_neg_int(doc.get("joinedAtMs")), _non_neg_int(doc.get("updatedAtMs")), _non_empty(doc.get("updatedBy"))
-        if mid is None or (expected_member_id and mid != expected_member_id) or not isinstance(can, bool) or joined is None or updated is None or by is None:
+        if mid is None or mid != expected_member_id or not isinstance(can, bool) or joined is None or updated is None or by is None:
             return None
         return cls(mid, can, joined, updated, by)
 
