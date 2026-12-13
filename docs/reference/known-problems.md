@@ -4040,7 +4040,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 | [#845](https://github.com/Hyprial/mobe/pull/845) `4a900ce44f7886f36659b7aeb955544eae6e4e99` | `45f5767d51f5ef3b46ad58356dfe6ab9e53d668c` | 16:57:03 / 17:17:41 | 四片通过 | [49139493682](https://github.com/Hyprial/mobe/actions/runs/49139493682)，无开放 PR |
 
 - #843 被替换的头 `9234999da5c02bce157701c0af1e3841a8915a05` 的 pytest 作业随修订推送取消，该头未收到架构结论。表中四片通过对应的是实际合入的修订头。[旧头 gate](https://github.com/Hyprial/mobe/actions/runs/49134840169)
-- 后续观察（2026-12-13 17:28 UTC）。#847 合入 `58fcf1e009f8f52cdb5a06d78316978bb0cb8f71`，pytest 1、4 通过，2 失败（KP-455），3 进行中。#848 合入 `818037bbc28ff34c2f4b89876a4e7d8161271b01`，pytest 1、2、4 通过，3 进行中。两个精确头的 `actor-turn-audit` 均通过，`architecture-review` 和 `actor-turn-waits` 均未上报，记 UNKNOWN。[#847 gate](https://github.com/Hyprial/mobe/actions/runs/49138464781) · [#848 gate](https://github.com/Hyprial/mobe/actions/runs/49138987458)
+- 后续观察（2026-12-13）。#847 合入 `58fcf1e009f8f52cdb5a06d78316978bb0cb8f71`，`gate` 于 17:31:50 UTC 结束，pytest 1、3、4 通过，仅 2 失败（KP-455）。架构工作流记录 `No current open PR for this event`。#848 合入 `818037bbc28ff34c2f4b89876a4e7d8161271b01`，pytest 1、2、4 通过，3 仍在进行。两个精确头的 `actor-turn-audit` 均通过，`architecture-review` 和 `actor-turn-waits` 均未上报，记 UNKNOWN。[#847 gate](https://github.com/Hyprial/mobe/actions/runs/49138464781) · [#847 架构工作流](https://github.com/Hyprial/mobe/actions/runs/49141005334) · [#848 gate](https://github.com/Hyprial/mobe/actions/runs/49138987458)
 - 规避与决定。由架构维护者按完整的 PR 头和合入提交核对 `gate` 结束、架构工作流启动与状态上报的时序。缺失状态按 UNKNOWN 记录，保留每个 pytest 作业的独立结果。
 
 ## KP-455 GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出
