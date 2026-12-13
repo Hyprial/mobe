@@ -1,10 +1,10 @@
-# 个人 Tailnet 邮箱跨仓契约提案（2026-12-13）
+# 个人 Tailnet 邮箱跨仓契约设计（2026-12-13）
 
-状态：供 mobe owner 与 BetterAuth 负责人评审；**未获批准，不是现有服务契约，也不代表 live acceptance**。本稿仅提出个人设备准入邮箱的数据与行为边界，不定义现存 HTTP 路由，不修改 Cloudflare 资源或 mobe 公开 daemon 方法。
+状态：**设计裁定已批准**，但不是现有 BetterAuth 服务契约，不代表功能已实现、部署或 live acceptance。本稿定义个人设备准入邮箱的数据与行为边界；BetterAuth 具体 HTTP 路径由服务端在 `/v1` 下确定，本稿不声明任何现存路由，也不修改生产资源或 mobe 公开 daemon 方法。BetterAuth 的实现与验证先在 staging 进行，且仅新增表；不得据此声称已有部署或生产数据/保留行为已经改变。
 
 ## 1. 目标与依据
 
-P4 需要新设备向同账号的已在网设备请求一次性 Tailcat 邀请，并让新设备取回答复。BetterAuth 需提供以已核验用户身份隔离的 durable mailbox。组织请求邮箱已有独立实现，可作为 OIDC、凭据和 HTTP 传输边界的参考；个人邮箱的按 uid 隔离、schema 与路由仍需 BetterAuth 负责人确认。
+P4 需要新设备向同账号的已在网设备请求一次性 Tailcat 邀请，并让新设备取回答复。BetterAuth 需提供以已核验用户身份隔离的 durable mailbox。组织请求邮箱已有独立实现，可作为 OIDC、凭据和 HTTP 传输边界的参考；个人邮箱按 `(iss, sub)` keyed hash 隔离，schema 遵守本文已批准的数据契约，具体路由由 BetterAuth 在 `/v1` 下选择。
 
 现有仓内参照：
 
@@ -26,7 +26,7 @@ P4 需要新设备向同账号的已在网设备请求一次性 Tailcat 邀请�
 | OIDC issuer / credential layer | 签发并刷新当前 home 绑定的登录凭据；本机 credential layer 验证 issuer、sub、owner 与登录代次 | 不把 refresh/access token 交给业务调用者、日志或邮箱记录；服务端不得把用户名当作 subject |
 | Tailcat 与 User Cell | 验证一次性邀请、签发者绑定、设备代次、担保链及本机名册状态 | 不依赖邮箱状态作为成员名册或网络准入真相 |
 
-服务端数据分区键建议为 `HMAC-SHA-256(serverPartitionKey, canonicalIssuer || 0x00 || rawSub)`，不把 uid/邮箱写入 URL、日志索引或可枚举键名。mobe 的逻辑 UID 仍按 User Cell 规则由 `sub` 派生；服务端从验签 token 得到原始 `iss` 与 `sub` 后构造范围。跨 issuer 的相同 `sub` 必须落在不同分区。服务端不能从 body 接受一个分区键来替代 token 验证。
+服务端数据分区键必须由已验证 token 的 `(iss, sub)` 经 keyed hash 派生，例如 `HMAC-SHA-256(serverPartitionKey, canonicalIssuer || 0x00 || rawSub)`，不把 uid/邮箱写入 URL、日志索引或可枚举键名。mobe 的逻辑 UID 仍按 User Cell 规则由 `sub` 派生；服务端从验签 token 得到原始 `iss` 与 `sub` 后构造范围。跨 issuer 的相同 `sub` 必须落在不同分区。服务端不能从 body 接受一个分区键来替代 token 验证。
 
 服务只能在 HTTPS、固定可信发行方 origin 上接受请求。mobe transport 不跟随任何重定向，包括同源重定向；不把 Authorization 转发到第二跳。服务端拒绝错误 audience、过期 token、issuer 不匹配或缺失 sub。访问令牌只用于当前请求，不写库、不写日志、不作为 mailbox capability 返回。
 
@@ -34,7 +34,7 @@ P4 需要新设备向同账号的已在网设备请求一次性 Tailcat 邀请�
 
 ### 3.1 本机客户端认证
 
-1. 请求方和签发方都使用 credential layer 获取适用于 BetterAuth mailbox 的 mobe audience access token。调用前读取当前已绑定 `(issuer, uid, owner, identityGeneration)`；token 的 issuer、sub 与 owner claim 必须符合现有 wire contract。HTTP 完成后再次检查登录代次和 home 绑定。logout/relogin 与请求并发时，本次结果 fail closed，不得被旧登录代次消费。
+1. 请求方和签发方都使用 credential layer 获取现有 mobe OIDC issuer 签发、具有现有 mobe audience 的 user access token。不得新增 audience；refresh token 不离开 mobe credential layer，也不发送给 BetterAuth。调用前读取当前已绑定 `(issuer, uid, owner, identityGeneration)`；token 的 issuer、sub 与 owner claim 必须符合现有 wire contract。HTTP 完成后再次检查登录代次和 home 绑定。logout/relogin 与请求并发时，本次结果 fail closed，不得被旧登录代次消费。
 2. OIDC bearer 证明「此调用属于该账号」，不证明该设备在 User Cell 中有效。涉及设备身份的请求另有设备密钥签名；涉及签发的邀请则仍由 Tailcat 与 User Cell 规则证明。
 3. BetterAuth 从验签 token 的 `iss`、`sub` 唯一确定 mailbox 范围。拒绝使用 body 中的 `uid`、`owner`、`preferred_username` 或邮箱地址作授权键。显示名变化不得改变 mailbox。
 4. mobe 对带密文的 DTO、异常与日志实行 secret hygiene：access/refresh token、私钥、完整邀请、密文正文都不出现在 `repr`、诊断或普通日志中。解析失败使用闭合错误，不附带原始响应体或异常文本。
@@ -42,9 +42,9 @@ P4 需要新设备向同账号的已在网设备请求一次性 Tailcat 邀请�
 ### 3.2 服务端授权
 
 - **提交请求：** 必须有有效 mobe audience user token。允许设备尚未登记为有效成员，以支持本人新设备申请；要求请求签名绑定同一 token 主体派生出的 User Cell ID、request id、目标设备代次及本次幂等键。邮箱服务验证签名格式和签名，不判断担保链。每账号与每设备施加有界速率/未决数限制。
-- **列出/读取请求：** 有效 token 的 `(iss, sub)` 与分区键匹配即可。该账号的任一登录设备都能读同一队列。只有 pending 请求返回完整签名请求证明；终态行仅返回状态、时间与结果摘要/游标，不向同账号外泄数据。
-- **认领请求（权限待裁定）：** 当前草案只要求有效 token 且同分区，claim 是短暂排他租约，不是已批准设备角色；因此按这个服务端规则，任一同 uid 的登录设备都可能占有 lease。mobe 只允许符合资格的签发方继续验证、签名和完成。是否应在 mailbox 层增加 device-bound proof-of-possession 并限制为已登记设备，尚待 owner 与 BetterAuth 负责人裁定；两种策略未定前不能冻结 schema 或把「无资格设备不能 claim」列为服务验收断言。若保持账号级 claim，须接受恶意/失窃的同账号设备可暂时占用 lease 的可用性影响。
-- **答复/拒绝：** 有效 token 且同分区；只允许持有当前 claim 租约的客户端提交。服务端以 CAS 将 pending 转入唯一终态，密文回复必须与 requestId、由 token 确定的 issuer/uid 分区、原请求完整 target、目标设备代次和邀请过期时间绑定。服务端无法独立证明发件设备资格；mobe 签发方必须先通过本地投影验证并签名，接收设备在兑换前复验签名和邀请。
+- **列出/读取请求：** 有效 token 的 `(iss, sub)` 经验证后派生的分区键匹配即可。该账号的任一登录设备都能读同一队列。list 对 pending 与终态行都返回同一个完整的签名请求投影；approved 行只带 `envelopeDigest`，不带 envelope 或 ciphertext。经过账号认证的 read 返回相同请求投影；approved 状态时另外返回完整 envelope 与 ciphertext，以及 complete 时提交并固定保存的 detached `issuerDevice/signature`。两种操作都不向同账号外泄数据。
+- **认领请求：** 有效 token 且同一账号分区即可参与 account-level lease 的 CAS 认领；邮箱层不要求 device-bound proof，也不判定设备资格。同账号任一认证设备可能短暂占有 lease，这是已接受的可用性边界。mobe 签发方在继续处理前，必须验证设备有效性及 User Cell 担保链；只有通过验证的签发方才能签名并完成。
+- **答复/拒绝：** 有效 token 且同分区；只允许持有当前 claim 租约的客户端提交。服务端以 CAS 将 pending 转入唯一终态；它验证 envelope 中明文 routing context 的 issuer/uid 与 token 分区、requestId、原请求完整 target、目标设备代次和邀请过期时间相匹配；还逐字段比较 context.issuerDevice 与 detached `issuerDevice` 的 `deviceId`、`deviceGeneration`、`userKeyId`，并校验 envelope digest。服务端不验证 detached 设备签名，不解析、不解密 ciphertext，也不验证密文内部内容。服务端无法独立证明发件设备资格；mobe 签发方必须先通过本地投影验证并签名，接收设备在兑换前复验签名和邀请。
 - **取消请求：** 有效 token 且同分区；请求方须证明原请求私钥，且只可取消尚未认领的请求。已有 claim 或终态时拒绝，避免撤掉签发方正在处理的请求。
 - **服务运维：** BetterAuth 服务内部维护操作不得通过用户 API 暴露跨 uid 搜索或批量读取。运维访问需独立的最小权限、审计和保留规则，且不向审计记录写入 bearer、签名正文或密文。
 
@@ -54,7 +54,7 @@ P4 需要新设备向同账号的已在网设备请求一次性 Tailcat 邀请�
 
 ### 4.1 提交设备请求
 
-抽象操作名：`submit personal-device admission request`（不是既有 endpoint 名称）。
+已批准的抽象操作：submit personal-device admission request。BetterAuth 在 `/v1` 下选择具体路径；本提案不命名具体 endpoint。
 
 请求体建议：
 
@@ -82,13 +82,13 @@ P4 需要新设备向同账号的已在网设备请求一次性 Tailcat 邀请�
 
 `target` 是提交、list 和 read 共用的完整对象，结构与字段集合必须逐字一致，不能在分页 DTO 中缩减为另一种 target。提交体携带原始 32-byte 随机 `idempotencyKey` 的 canonical base64url 编码；服务端与客户端均计算 `idempotencyKeyDigest = base64url(SHA-256(decodedKeyBytes))`。原始键只用于提交和后续幂等重试，不出现在 submit/list/read 响应投影、日志或签名输入中；三个响应投影都包含同一个 `idempotencyKeyDigest`。`signature` 由 `target.userPublicKey` 对下列签名输入作 domain-separated 签名：UTF-8 域分隔串 `mobe/personal-device-admission/request/v1`，随后是 RFC 8785 JCS 编码的对象 `{"issuer": <canonical token iss>, "uid": <canonical mobe uid derived from token sub>, "protocol": ..., "idempotencyKeyDigest": <base64url SHA-256 digest>, "requestId": ..., "createdAt": ..., "expiresAt": ..., "target": <完整 target>, "requestNonce": ...}`。issuer 与 uid 不放入客户端请求体供服务端信任；签名方从当前已验证本机绑定构造，BetterAuth 从同次 access token 验签结果重建同一输入后验签。两端使用完全相同的 issuer canonicalization 和 uid 派生规则。服务端仅做密码学格式与签名验证；签名通过不等于设备已在 User Cell 获得准入。target 中的 public keys 是公开资料，但仍按可关联个人设备资料保护。
 
-请求方在提交前从已有 User Cell/device state 取得或创建本机材料，并遵循第 8 节批准的首设备/零成员治理。若具体 P4 流程要求邮箱请求先于 User Cell 设备事件写入，`userPublicKey` 仍须是新设备当前登录主体下生成的公钥，不能由 mailbox 服务代生成。
+请求方在提交前从已有 User Cell/device state 取得或创建本机材料，并遵循 `docs/design/org-network-membership-2026-12-11.md` §8 批准的首设备/零成员治理。若具体 P4 流程要求邮箱请求先于 User Cell 设备事件写入，`userPublicKey` 仍须是新设备当前登录主体下生成的公钥，不能由 mailbox 服务代生成。
 
 成功响应建议：与 list 的单行记录使用同一 request projection（`idempotencyKeyDigest`、完整 target、原始设备签名、requestProof、state、stateVersion、envelopeDigest、terminalReceipt）；只附加 `cursor`，不返回原始幂等键。初次提交后 `state` 为 `pending`、`stateVersion` 为 1、`envelopeDigest` 和 `terminalReceipt` 为 null。这样客户端提交响应、后续 list 与按 id read 能逐字段比较同一请求，而不是维护三种不兼容的 DTO。
 
 ### 4.2 列出请求与游标
 
-抽象操作名：`list personal-device admission requests`。参数为 `afterCursor`（可省略）、`limit`（建议默认 50、最大 200）、`state`（建议 `pending` 或 `all`）。响应：
+已批准的抽象操作：list personal-device admission requests。BetterAuth 在 `/v1` 下选择具体路径。参数为 `afterCursor`（可省略）、`limit`（默认 50、最大 200）、`state`（`pending` 或 `all`）。字段上限、分页和限流按本文既有提案值与规则执行。响应：
 
 ```json
 {
@@ -125,7 +125,7 @@ P4 需要新设备向同账号的已在网设备请求一次性 Tailcat 邀请�
 
 ### 4.2.1 按 requestId 读取与取回答复
 
-抽象操作名：`read personal-device admission request`。调用只给 `requestId`；服务端以 access token 验证出的 `(issuer, sub)` 找到该分区中的行，不接受 body 中的 uid、deviceId 或 target 覆盖值。其他分区中的同名 id 与不存在 id 均映射成同一 `NOT_FOUND`。
+已批准的抽象操作：read personal-device admission request。BetterAuth 在 `/v1` 下选择具体路径。调用只给 `requestId`；服务端以 access token 验证出的 `(issuer, sub)` 找到该分区中的行，不接受 body 中的 uid、deviceId 或 target 覆盖值。其他分区中的同名 id 与不存在 id 均映射成同一 `NOT_FOUND`。
 
 响应使用与 list 完全相同的 `requestId`、`idempotencyKeyDigest`、`protocol`、时间、完整 `target`、`requestNonce`、`signature`、`requestProof`、`state`、`stateVersion`、`envelopeDigest` 和 `terminalReceipt` 字段，再带 `result`；不返回原始幂等键：
 
@@ -155,10 +155,9 @@ P4 需要新设备向同账号的已在网设备请求一次性 Tailcat 邀请�
     "decision": "approved",
     "envelope": {
       "version": 1,
-      "suite": "HPKE-X25519-HKDF-SHA256-AES256GCM",
-      "info": "mobe/personal-device-admission/envelope/v1",
-      "enc": "<base64url-ephemeral-encapsulation>",
-      "aad": {
+      "suite": "DHKEM(X25519,HKDF-SHA256)/HKDF-SHA256/ChaCha20Poly1305",
+      "enc": "<base64url-hpke-enc>",
+      "context": {
         "protocol": "mobe-personal-device-admission-v1",
         "issuer": "<canonical-issuer-from-authenticated-token>",
         "uid": "<canonical-mobe-uid-from-authenticated-token>",
@@ -179,28 +178,36 @@ P4 需要新设备向同账号的已在网设备请求一次性 Tailcat 邀请�
         "expiresAt": 1800003600000
       },
       "ciphertext": "<base64url-authenticated-ciphertext>"
+    },
+    "issuerDevice": {
+      "deviceId": "<issuer-device-id>",
+      "deviceGeneration": 2,
+      "userKeyId": "<issuer-key-id>",
+      "signature": "<base64url-signature-over-envelope-digest-and-request-id>"
     }
   }
 }
 ```
 
-`result` 按状态闭合：`pending` 时为 null；`approved` 时必须含完整 envelope，签名 terminalReceipt 位于同级顶层字段；`rejected` 时只含 `decision` 和枚举 `reasonCode`，其签名 terminalReceipt 同样位于顶层；`expired`/`cancelled` 时只含对应 decision 与顶层 terminalReceipt。list 的 `items` 保留同一状态和 receipt，但不下发大体积 envelope，只给 `envelopeDigest`。因此 list 显示 approved 后，read 能取回同一 approved envelope；list/read 的 `idempotencyKeyDigest`、requestProof、target、stateVersion、terminalReceipt 与 envelopeDigest 必须一致。read 不消费、不延长 TTL、不改变状态；重复 read 返回同一已提交版本。新设备只有在完整 target 的 `deviceId`、`deviceGeneration`、公钥与本机请求一致且设备签名验证通过时才接受 envelope。邮箱服务验证 OIDC 分区与其 service proof；mobe 还须验签 requestProof/terminalReceipt 并检查上述 target 相等性。
+`result` 按状态闭合：`pending` 时为 null；`approved` 时必须含完整 envelope 和从 complete 原样持久化的 detached `issuerDevice`（含其 signature），签名 terminalReceipt 位于同级顶层字段；`rejected` 时只含 `decision` 和枚举 `reasonCode`，其签名 terminalReceipt 同样位于顶层；`expired`/`cancelled` 时只含对应 decision 与顶层 terminalReceipt。list 的 `items` 对所有状态返回完整 signed request projection；approved 项只带 `envelopeDigest`，不带 envelope、ciphertext 或 detached issuerDevice signature。经过账号认证的 read 对同一 request 返回与 submit/list 完全相同的请求投影；approved read 再返回完整 envelope 与不可变 issuerDevice/signature。list/read 的请求投影、stateVersion、terminalReceipt 与 envelopeDigest 必须一致；重复 read 返回同一已提交版本，不消费、不延长 TTL、不改变状态。
 
-服务端在提交时生成并持久化一个不可变 `requestProof`，绑定 canonical issuer/uid、requestId、idempotencyKeyDigest、原始签名输入摘要、完整 targetDigest、createdAt、expiresAt、proofExpiresAt 和 jti；`proofExpiresAt` 建议设为 `expiresAt + 24h`，覆盖最晚完成后 24 小时的终态读取窗口。该 proof 不随 stateVersion 改变，故 submit、list 和 read 对同一行返回逐字节相同的 proof。approved/rejected/expired/cancelled 终态 receipt 则绑定 issuer/uid、requestId、targetDigest、stateVersion、decision、envelopeDigest 或拒绝码、completedAt 和 terminal jti；receipt 在 CAS 提交时生成并固定，list/read 必须一致。两类签名都由 BetterAuth 服务密钥签发；mobe 只信任固定配置的服务验签根及固定 audience，不从 token 或响应动态发现任意验签 URL。所有读取响应都由同一 account 分区授权，不能用 service proof 代替该授权。
+`envelopeDigest = base64url(SHA-256(JCS(envelope)))`，其中 `envelope` 精确包含 `version`、`suite`、`enc`、完整 `context` 与 `ciphertext`；JCS 按 RFC 8785 编码为 UTF-8。设备签名输入为 UTF-8 域 `mobe/personal-device-admission/issuer-envelope/v1`、一个 NUL 字节、再接 JCS 编码的 `{"requestId": <requestId>, "envelopeDigest": <envelopeDigest>}`。mobe 在 read 时按账号绑定的 User Cell 与被 pin 的设备/担保链校验 `issuerDevice.deviceId`、`deviceGeneration`、`userKeyId` 与当前有效签发链一致，从该链解析公钥，验证 detached signature，并检查目标设备、公钥和代次与原请求相同；不从 mailbox response 动态建立签发者信任。BetterAuth 只比对 context 与 detached signer 字段并计算 envelopeDigest，不负责验证该设备签名或担保链。
 
-建议游标由服务端按 uid 分区单调推进，但对客户端表现为不可伪造的不透明值。游标只用于增量发现，不是授权凭据。请求方和签发方都可在 cursor 过期/未知时重新列出尚存记录；服务端返回 `cursorResetRequired=true`，此时客户端清除该邮箱的本地游标并做一次完整分页。游标不得跨 issuer、uid 或 mailbox 复用。分页在同一快照上排序，建议按 `(createdAt, requestId)` 稳定排序，避免并发写入导致跳行；客户端按 requestId 去重。
+服务端在提交时生成并持久化一个不可变 `requestProof`，绑定 canonical issuer/uid、requestId、idempotencyKeyDigest、原始签名输入摘要、完整 targetDigest、createdAt、expiresAt、proofExpiresAt；`proofExpiresAt` 必须设为 `expiresAt + 24h`，覆盖最晚完成后 24 小时的终态读取窗口。该 proof 不随 stateVersion 改变，故 submit、list 和 read 对同一行返回逐字节相同的 proof。approved/rejected/expired/cancelled 终态 receipt 则绑定 issuer/uid、requestId、targetDigest、stateVersion、decision、envelopeDigest 或拒绝码、completedAt；receipt 在 CAS 提交时生成并固定，list/read 必须一致。`requestProof` 与 terminal receipt 都由 BetterAuth 现有 Worker signing key 签发，复用设备绑定 issuer（#354/#597）使用的 JWKS 与同一密钥轮换机制。mobe 在 wire-contract 配置中固定并 pin 该信任根，不从 token/响应的动态 `iss` 或 URL 发现验签根。签名 payload 使用 JCS canonicalization；`proofExpiresAt = expiresAt + 24h`。所有读取响应仍须由同一 account 分区授权，不能用 service proof 代替该授权。
 
-`requestProof` 是 BetterAuth 对不可变请求行关键字段摘要签发并保存的服务签名证明，建议包含 `iss`（服务）、固定 `aud`、canonical `issuer`、canonical `uid`、`requestId`、`idempotencyKeyDigest`、完整 `targetDigest`、`requestDigest`、`createdAt`、`expiresAt`、固定的 `proofExpiresAt`、`iat` 和 `jti`。它不携带 OIDC bearer，不代替原始设备签名，也不作为网络准入凭据。其字节值在 request 生命周期内不变；状态变更由独立 terminalReceipt 证明。若 BetterAuth 不提供签名证明，两端需共同决定由 mailbox 服务签署哪类可验证回执；不得静默改为信任数据库返回的未经认证行。
+游标由服务端按 uid 分区单调推进，但对客户端表现为不可伪造的不透明值。游标只用于增量发现，不是授权凭据。请求方和签发方都可在 cursor 过期/未知时重新列出尚存记录；服务端返回 `cursorResetRequired=true`，此时客户端清除该邮箱的本地游标并做一次完整分页。游标不得跨 issuer、uid 或 mailbox 复用。分页在同一快照上排序，按 `(createdAt, requestId)` 稳定排序，避免并发写入导致跳行；客户端按 requestId 去重。
+
+`requestProof` 是 BetterAuth 对不可变请求行关键字段摘要签发并保存的服务签名证明，包含 `iss`（服务）、固定 `aud`、canonical `issuer`、canonical `uid`、`requestId`、`idempotencyKeyDigest`、完整 `targetDigest`、`requestDigest`、`createdAt`、`expiresAt`、固定的 `proofExpiresAt`与 `iat`。它不携带 OIDC bearer，不代替原始设备签名，也不作为网络准入凭据。其字节值在 request 生命周期内不变；状态变更由独立 terminalReceipt 证明。证明与回执均使用上述既有 Worker signing key/JWKS 与密钥轮换；不得改为信任数据库返回的未经认证行。
 
 ### 4.3 原子认领
 
-抽象操作名：`claim personal-device admission request`。请求字段：`requestId`、`claimId`（随机幂等键）、`claimLeaseSeconds`（服务端限定，建议 60 秒）、`requestProofDigest`。响应字段：`claimId`、`leaseExpiresAt`、当前 `state` 与 cursor。只有一个未过期 claim 可持有 pending 行；相同 `(requestId, claimId)` 重试返回原 lease，不同 claim 在租约期间返回 `already_claimed`。lease 到期后行仍是 pending，同 uid 的认证客户端可再次申请认领；该认证是否必须附带已登记设备的 proof 仍按第 3.2 节待裁定。
+已批准的抽象操作：claim personal-device admission request。BetterAuth 在 `/v1` 下选择具体路径。请求字段：`requestId`、`claimId`（随机幂等键）、`claimLeaseSeconds`（服务端限定为 60 秒）、`requestProofDigest`。响应字段：`claimId`、`leaseExpiresAt`、当前 `state` 与 cursor。只有一个未过期 claim 可持有 pending 行；相同 `(partitionKey, requestIdDigest, claimIdDigest)` 重试返回原 lease，不同 claim 在租约期间返回 `already_claimed`。lease 到期后行仍是 pending，同 uid 的认证客户端可再次申请认领；account-level CAS 不要求附带已登记设备的 proof。
 
 claim 的短租约解决同账号多设备同时轮询时重复签发的问题；它不是签发授权。旧 claimant 在租约到期后再答复必须失败，即便没有看到新 claimant。服务端对 claim 与终态 CAS，避免双答复。
 
 ### 4.4 答复密文
 
-抽象操作名：`complete personal-device admission request`。答复建议只允许 `approved` 或 `rejected`。服务端字段：
+已批准的抽象操作：complete personal-device admission request。BetterAuth 在 `/v1` 下选择具体路径。答复只允许 `approved` 或 `rejected`。服务端字段：
 
 ```json
 {
@@ -210,10 +217,9 @@ claim 的短租约解决同账号多设备同时轮询时重复签发的问题�
   "decision": "approved",
   "envelope": {
     "version": 1,
-    "suite": "HPKE-X25519-HKDF-SHA256-AES256GCM",
-    "info": "mobe/personal-device-admission/envelope/v1",
-    "enc": "<base64url-ephemeral-encapsulation>",
-    "aad": {
+    "suite": "DHKEM(X25519,HKDF-SHA256)/HKDF-SHA256/ChaCha20Poly1305",
+    "enc": "<base64url-hpke-enc>",
+    "context": {
       "protocol": "mobe-personal-device-admission-v1",
       "issuer": "<canonical-issuer-from-authenticated-token>",
       "uid": "<canonical-mobe-uid-from-authenticated-token>",
@@ -244,17 +250,19 @@ claim 的短租约解决同账号多设备同时轮询时重复签发的问题�
 }
 ```
 
-建议加密套件为 RFC 9180 HPKE Base mode，KEM `DHKEM(X25519, HKDF-SHA256)`、KDF `HKDF-SHA256`、AEAD `AES-256-GCM`；这是本稿的**明确提案**，不是已确认的 mobe 密码实现。封装方对 `target.mailboxEncryptionPublicKey` 执行 `SetupBaseS(pkR, info)`，然后以 canonical AAD bytes 调用一次 `Seal(aad, plaintext)`；接收方按 RFC 9180 用 `enc` 与本机私钥执行 `SetupBaseR(enc, skR, info)` 后调用 `Open(aad, ciphertext)`。`info` 固定为 UTF-8/ASCII 字节串 `mobe/personal-device-admission/envelope/v1`，不得加前后缀或随请求变化。AAD 的字段集合固定为示例中的 `protocol, issuer, uid, requestId, target, issuerDevice, expiresAt`；所有字符串采用既定 canonical issuer/uid 与 base64url 表示，整数限安全 JSON 整数；以 RFC 8785 JCS 序列化为 UTF-8 bytes，作为 HPKE 的 AAD。HPKE 序列号从新建 context 的 0 开始，nonce 按 RFC 9180 从该 context 派生；wire **不包含自选 nonce 字段**，接收方不能自行提供 nonce。
+已批准的加密套件为 RFC 9180 HPKE Base mode：KEM `DHKEM(X25519, HKDF-SHA256)`、KDF `HKDF-SHA256`、AEAD `ChaCha20-Poly1305`。版本 50.0.1 的 `hpke.Suite(...).encrypt/decrypt` 已核实实现完整套件；合成 round-trip 通过，修改 info 后解封被拒绝。该核实是互操作设计依据，不表示 mobe 或 BetterAuth 已实现或部署。该高层 API 接受 context `info`，不接受单独 AAD；因此将规范路由上下文以 RFC 8785 JCS UTF-8 编码，并构造 HPKE info：固定域分隔字节 `mobe/personal-device-admission/envelope/v1`、一个 NUL 字节、再接 JCS(context)。使用标准空 HPKE AAD，不增加自定义加密层。封装方对 `target.mailboxEncryptionPublicKey` 建立 Base sender context 并加密明文；接收方使用 `enc` 与本机私钥建立 Base receiver context 并解密。wire envelope 固定包含 `version`、suite 标识、`enc` 和 `ciphertext`，其中 `enc` 是封装输出并与 ciphertext 一起原样传递；不包含 wire nonce 或自定义 nonce。路由 context 字段为示例中的 `protocol, issuer, uid, requestId, target, issuerDevice, expiresAt`，以 JCS 固定其规范表示并由上述 info 绑定。
 
-密文明文仅包含完成兑换所需的邀请和绑定元数据：`requestId`、被邀请 uid/User Cell ID、目标 deviceId+generation+`tailcatMasterPublic`、签发方 deviceId+generation+公钥标识、Tailcat 邀请字节、邀请过期时间、协议版本。不得包含私钥、refresh token、OIDC access token 或不相关的个人资料。签发方签名覆盖 canonical AAD bytes 与密文摘要；接收方按完全相同的字段集合和 JCS 规则重建 AAD，任一字段差异即解封失败。
+密文明文仅包含完成兑换所需的邀请和绑定元数据：`requestId`、被邀请 uid/User Cell ID、目标 deviceId+generation+`tailcatMasterPublic`、签发方 deviceId+generation+公钥标识、Tailcat 邀请字节、邀请过期时间、协议版本。不得包含私钥、refresh token、OIDC access token 或不相关的个人资料。签发方设备签名覆盖 envelope digest 与 request id；envelope digest 覆盖 JCS routing context、`enc` 和密文。接收方按完全相同的字段集合和 JCS 规则重建 HPKE info，任一字段差异即解封失败。`enc` 与 `ciphertext` 按 HPKE 封装顺序原样配对传递；wire 不含 nonce，解密端不得提供自定义 nonce。
 
-拒绝答复不携带自由文本，可携带枚举 `reasonCode`（例如 `device_not_eligible`、`request_stale`、`unsupported_protocol`）。无需给出会泄漏其他设备状态的解释。签发方私钥只在本机使用。邮箱服务只能存储 opaque envelope；不解析、不改写、不解密。
+拒绝答复不携带自由文本，可携带枚举 `reasonCode`（例如 `device_not_eligible`、`request_stale`、`unsupported_protocol`）。无需给出会泄漏其他设备状态的解释。签发方私钥只在本机使用。BetterAuth 校验可见 routing context 与已验证账号分区、原请求字段及 envelopeDigest 一致；issuerDevice 签名由 mobe 设备端验证。服务端对 HPKE `enc` 与 `ciphertext` 仅作 opaque bytes 存储和返回，不解析 ciphertext、不改写或解密。
 
 接收设备必须在解密后逐字段核验 requestId、目标设备/代次、uid/User Cell 绑定、Tailcat master key、邀请过期时间和签发设备签名，并按现有个人模式校验邀请只使用一次且签发方成为成员而非 authority。邮箱 `approved` 只表示有一份回复，不表示已兑换或已加入；兑换回执走现有 Tailcat/join 结果路径。
 
 ## 5. 请求状态、并发与重放
 
-建议服务端状态机：
+已批准的服务端状态机：
+
+持久化行以 `(partitionKey, requestIdDigest)` 为作用域唯一键；`requestIdDigest` 是规范 requestId UTF-8 字节的 SHA-256，`partitionKey` 仅是服务端从已验证 `(iss, sub)` 派生的 keyed hash。幂等索引必须使用 `(partitionKey, idempotencyKeyDigest)`；完成幂等索引使用 `(partitionKey, requestIdDigest, completionKeyDigest)`，其中 `completionKeyDigest` 是已解码 canonical base64url 完成幂等键字节的 SHA-256；claim 索引使用 `(partitionKey, requestIdDigest, claimIdDigest)`，其中 `claimIdDigest` 是已解码 canonical base64url claim 幂等键字节的 SHA-256。不得以裸 `iss`/`sub` 建唯一索引，也不得对原始或未带 `partitionKey` 的 `requestId` 建全局唯一索引。
 
 ```text
 不存在 ──提交──> pending ──claim──> pending + lease
@@ -267,18 +275,18 @@ claim 的短租约解决同账号多设备同时轮询时重复签发的问题�
                      └─TTL──> expired
 ```
 
-1. **幂等提交：** 唯一键建议为 `(issuer, sub, idempotencyKeyDigest)`。相同键且 body digest 相同，返回原 `requestId`、状态、时间和 cursor；相同键而摘要不同，返回 `IDEMPOTENCY_CONFLICT`。服务端不得在 submit/list/read 投影中返回原始幂等键。同一设备代次及相同 request nonce 的并发副本应返回原行；同一 `(deviceId, generation)` 配不同 `userPublicKey`、`tailcatMasterPublic` 或 mailbox encryption key 时拒绝为冲突，不能悄悄覆盖。
+1. **幂等提交：** 唯一键为 `(partitionKey, idempotencyKeyDigest)`。相同键且 body digest 相同，返回原 `requestId`、状态、时间和 cursor；相同键而摘要不同，返回 `IDEMPOTENCY_CONFLICT`。服务端不得在 submit/list/read 投影中返回原始幂等键。同一设备代次及相同 request nonce 的并发副本应返回原行；同一 `(deviceId, generation)` 配不同 `userPublicKey`、`tailcatMasterPublic` 或 mailbox encryption key 时拒绝为冲突，不能悄悄覆盖。
 2. **并发 claimant：** claim 以行版本 CAS。首个有效 claim 获得租约；其他客户端得到可重试 `REQUEST_CLAIMED` 和 `retryAfterMs`。claim 不延长请求 expiresAt。claim 租约到期释放回 pending；服务端不得自动重签或替用户决定。
-3. **幂等完成：** 完成操作以 `(requestId, idempotencyKey)` 唯一。相同键和完全相同密文/决定重试，返回相同终态回执；同键不同内容返回冲突。已完成行永不被另一 claim 或另一答复覆盖。服务端先提交终态，再答复客户端；如果网络响应丢失，调用者读取原 requestId 查明结果，不生成新邀请作为重试。
-4. **重放：** 新的 claim/complete 写操作遇到过期 request、过期 claim 或已消费的操作 `jti` 均拒绝；read 在 requestProof 的固定 `proofExpiresAt` 前可验证并读取保留中的原行。设备签名覆盖 requestNonce 与请求 id；相同签名重放只命中原幂等行，不产生第二条请求。Tailcat 的一次性邀请防止把同一密文在 mailbox 之外兑换多次。
+3. **幂等完成：** 完成操作以 `(partitionKey, requestIdDigest, completionKeyDigest)` 唯一，其中 `completionKeyDigest` 为已解码 canonical base64url completion idempotency key 字节的 SHA-256。相同键和完全相同密文/决定重试，返回相同终态回执；同键不同内容返回冲突。已完成行永不被另一 claim 或另一答复覆盖。服务端先提交终态，再答复客户端；如果网络响应丢失，调用者读取原 requestId 查明结果，不生成新邀请作为重试。
+4. **重放：** 新的 claim/complete 写操作遇到过期 request 或过期 claim 均拒绝；read 在 requestProof 的固定 `proofExpiresAt` 前可验证并读取保留中的原行。设备签名覆盖 requestNonce 与请求 id；相同签名重放只命中原幂等行，不产生第二条请求。Tailcat 的一次性邀请防止把同一密文在 mailbox 之外兑换多次。
 5. **邀请与担保先后：** mobe 签发方按已批准个人设计先写担保记录并在本机名册预登记，再完成邮箱 CAS。任一步结果未知时先查询本地 durable User Cell / Tailcat 回执及原 requestId；不得为相同请求生成不同目标邀请。若签发方已完成本地写入而邮箱提交失败，原操作可按原 idempotencyKey 恢复；若邮箱终态已提交而客户端未收到，按原 requestId 读回，不再签第二份。
 6. **撤销竞态：** 签发方在完成前重核自己的有效投影、目标设备代次和请求仍在有效期内。设备被撤销或登录代次变化时停止操作。若请求签发完成后、兑换前签发者失效，接收方按 User Cell 担保链与撤销投影拒绝不再有效的签发，不因 mailbox 的 approved 状态绕过治理。
 
 ## 6. 生命周期与保留
 
-下列时限是服务容量与恢复行为的建议值，需 BetterAuth owner 批准后才可成为实现约束：
+下列时限与容量/分页/限流行为已获设计批准，属于实现约束。它们不是对现有环境或生产数据状态的描述；BetterAuth staging 实测须验证实现遵守这些边界。
 
-| 数据 | 建议保留 | 到期动作 | 理由 |
+| 数据 | 保留要求 | 到期动作 | 理由 |
 | --- | --- | --- | --- |
 | `pending` 请求及请求签名/公开设备键 | 最长 1 小时（与获批邀请上限一致） | 转为 `expired`，停止 claim/完成；随后按终态保留期清除正文 | 未获答复的新设备可有限时间内轮询，避免积累长期设备资料 |
 | claim | 60 秒 | 释放 lease 回 pending，若请求已过期则进入 expired | 允许 claimant 崩溃后其他有效设备接手 |
@@ -287,7 +295,7 @@ claim 的短租约解决同账号多设备同时轮询时重复签发的问题�
 | 增量 cursor 变更日志 | 7 天 | 使旧 cursor 返回 `CURSOR_EXPIRED` / resetRequired | 支持离线设备增量追赶；超过窗口执行完整扫描 |
 | 访问 token、私钥、解密后的邀请 | 不得存储 | 请求结束即释放；不得进入日志、trace、队列或备份 | 这些是即时认证/签发材料，不是邮箱数据 |
 
-邮箱记录不能成为 User Cell、Tailcat 名册或 invitation authority 的第二份 durable 真相。邮箱终态删除不会撤销已经写入的 User Cell 担保或 Tailcat 邀请回执；设备移除通过已批准的 User Cell 撤销与 Tailcat 流程传播。BetterAuth 必须说明数据库副本、备份、可观测平台和灾备恢复是否遵循同一删除窗口；如果无法在备份中按行删除，应明确最长备份残留时长并由 owner 评估，而不能宣称已彻底删除。
+邮箱记录不能成为 User Cell、Tailcat 名册或 invitation authority 的第二份 durable 真相。邮箱终态删除不会撤销已经写入的 User Cell 担保或 Tailcat 邀请回执；设备移除通过已批准的 User Cell 撤销与 Tailcat 流程传播。作为设计要求，逻辑删除后备份残留最长不得超过 30 天；若快照/导出有独立保留策略，该上限不能假定覆盖它们，必须在 staging 测量并记录各类副本的实际清除时间。D1 PITR 窗口上限可设为逻辑删除后最多 30 天，前提是快照/导出没有更长的独立保留；staging 实际保留配置仍待核验。以上均是目标要求，不是现有表、生产数据、备份或保留配置已经满足该期限的声明。
 
 ## 7. 错误映射与重试
 
@@ -317,40 +325,39 @@ claim 的短租约解决同账号多设备同时轮询时重复签发的问题�
 - daemon P4 经内部 credential port 与 mailbox 交互；Tailnet 生命周期统一模块消费已验证的 User Cell scope/投影及不透明邀请值。公开面仍按现有 `user.device.*` 方法规划，不公开 `tailnet.*`，不创建第二份 inbox、设备 roster、成员资格或 invitation authority。
 - mailbox 服务不接入 GUI 请求路径；GUI 数据请求继续只经 daemon request 一条路径。
 
-## 9. 依赖与待 BetterAuth owner 决策
+## 9. 已批准裁定与跨仓交付顺序
 
-下列事项是开工前的依赖确认，不表示已有裁定：
+以下为已批准的设计边界；它们不是现存 BetterAuth 路由或已部署功能的陈述：
 
-1. **认证入口与部署范围：**个人 mailbox 使用哪个 BetterAuth issuer/audience 和 token 验证配置？是否为现有 mobe OIDC issuer 下的 user access token，还是另有服务端 audience？不得要求 mobe 将 refresh token 发给 BetterAuth mailbox。
-2. **隔离键：**确认以规范化 issuer+原始 sub（导出逻辑 uid）联合隔离，而非裸 uid；确认分区键由服务端在验签后生成并是否采用 keyed hash。
-3. **API 形状与版本：**批准抽象的 submit/list/read/claim/complete/cancel 操作、HTTP 方法/路径、schema 字段上限、分页快照和兼容策略。本文有意未写任何现存 endpoint 名称。
-4. **请求证明：**确认不可变 requestProof 与终态 receipt 的签名算法、密钥轮换、固定验签根配置和 audience；确认 proofExpiresAt 窗口、canonical issuer/uid 表示及 JCS 输入。若不提供服务签名证明，提供两端认可且能保证 submit/list/read 一致性的等价完整性证明。
-5. **授权边界与 claim 裁定：**确认服务只按账号认证与邮箱内 CAS 授权、由 mobe 签名方验证有效设备和担保链，还是要求 mailbox 自身对 claim 强制 device-bound proof-of-possession。当前账号级 claim 草案允许任一同 uid 登录设备短暂占有 lease；不得同时要求 mobe 测试证明无资格设备不能 claim。若 owner 决定 claim 只允许有效已登记设备，须给出可由 BetterAuth 独立验证的 device proof、签名 canonicalization、密钥轮换和撤销新鲜度来源；仅有 mobe 本地判断不足以让服务端拒绝 claim。裁定前该能力标记为 unresolved，不作为可实现的既定契约。
-6. **密文格式：**批准 HPKE suite、AAD 与被加密邀请字段，确认现有 mobe crypto 是否支持该 suite；若不支持，先决定跨端可互操作的成熟格式，不能把未确认的 `mailbox_seal` 当成已定义协议。
-7. **并发与容量：**批准 60 秒 claim lease、每 uid/device 的 pending 上限、账号与设备速率限制、最大页数/字段字节数，以及恢复语义。
-8. **保留与删除：**批准 1 小时 pending、24 小时终态、7 天墓碑和 cursor 的建议值；确认日志、备份、缓存、灾备及数据主体删除如何执行。
-9. **拒绝与风控：**确认服务是否需要人工 abuse review；若需要，reviewer 只能接触最小元数据，不能获得密文明文/解密密钥或跨 uid 查询能力。具体策略不在本稿臆造。
-10. **跨仓发布顺序：**先有可用的 uid-scoped mailbox server contract 与独立 wire golden，再启动 mobe P4 客户端片；两端版本协商与失败回滚方式需明确。该依赖不能由 mobe 侧 mock 绿灯替代。
+1. **认证：**沿用现有 mobe OIDC issuer 签发、现有 mobe audience 的 user access token。不新增 audience；refresh token 不离开 mobe。
+2. **隔离：**BetterAuth 验证 token 后，以 `(iss, sub)` 的 keyed hash 派生 mailbox partition；不得使用裸 uid 或调用方提供的分区键。
+3. **接口：**submit/list/read/claim/complete/cancel 六个抽象操作已批准。具体路径由 BetterAuth 在 `/v1` 下决定。本文字段限制、分页和限流规则沿用提案值。
+4. **证明：**requestProof 与 terminal receipt 使用 BetterAuth 既有 Worker signing key、设备绑定 issuer（#354/#597）所用 JWKS 和同一密钥轮换。mobe 在 wire-contract 配置中 pin 信任根，不信任动态 `iss` 发现。proof 的 canonical payload 使用 JCS，`proofExpiresAt = expiresAt + 24h`。
+5. **授权：**claim 为 account-level lease CAS；mailbox 不要求 device-bound proof。mobe signer 负责验证设备及 User Cell 担保链。提交签名、取消证明、envelope 绑定和同 uid partition 检查继续适用。
+6. **加密：**RFC 9180 HPKE Base，DHKEM(X25519, HKDF-SHA256)、HKDF-SHA256、ChaCha20-Poly1305。由于已核实的高层 API 不提供单独 AAD 参数，JCS routing context 由固定域 UTF-8 + NUL + JCS(context) 构成 HPKE info；使用标准空 AAD。wire 传 `enc` 后跟 `ciphertext`，无 nonce 字段或自定义加密。
+7. **生命周期：**60 秒 claim、1 小时 pending、24 小时终态、7 天 tombstone；字段上限、分页和 rate-limit 按本文提案规则。备份残留最大 30 天为设计要求，staging 测量待做；D1 PITR 上限为逻辑删除后最多 30 天，须同时注明 staging 实际配置待核验及独立快照/导出例外。
+8. **人工审查：**不设置 human abuse review。
+9. **跨仓顺序：**N10 与 P0–P3 先完成；此前不启动 BetterAuth 或 P4 实现。之后先实现 BetterAuth server 与 wire golden，再开始 mobe P4。BetterAuth 工作先落其 dev 并仅部署 staging，只新增表；之后再推进 P4。公共文档不披露私有仓库标识。
 
-需要 owner 决定 mobe 侧的 requestProof 验签根与 public key 是否由 BetterAuth wire contract 配置提供；不可从请求数据猜测地址或信任动态 `iss` 指向的任意 URL。
+具体 HTTP 路径、staging 的实测保留行为与 staging 部署状态仍须由交付记录核验；本设计裁定本身不构成实现、部署、真实环境验收或生产数据变更的证据。
 
 ## 10. 分侧验证计划与验收状态
 
-本稿没有执行实现或真实服务验证。下表是 P4 实施的验收计划；在获得对应隔离环境与授权前均为 BLOCKED，不得记为 PASS。
+本稿没有执行实现或真实服务验证。下表是已批准设计的后续验收计划；N10 与 P0–P3 完成前不启动 BetterAuth 或 P4 实现，之后先交付 BetterAuth server 与 wire golden，再开始 mobe P4。当前实现/真实服务状态均为 BLOCKED，不得记为 PASS；BetterAuth 仅在 staging 验证，生产状态不在此计划内。
 
 ### BetterAuth service 侧
 
 - 单测/契约测试：验证 token 的签名、issuer、audience、过期、sub 缺失/错误拒绝；相同 sub 不同 issuer 隔离；body 伪造 uid 无效。
-- 并发测试：同幂等键相同正文返回同一结果、不同正文冲突；同时 claim 恰好一方成功；lease 到期可接手；旧 claim 不可答复；两个 complete 只提交一个终态。
+- 并发测试：同幂等键相同正文返回同一结果、不同正文冲突；同账号设备同时 claim 时恰好一方成功；lease 到期可接手；旧 claim 不可答复；两个 complete 只提交一个终态。
 - 生命周期测试：pending/claim/终态/墓碑/cursor 到期边界；过期游标 reset；删除不留下 payload/ciphertext/signature；限流可恢复。
-- 安全测试：日志、trace、错误、告警与备份索引不含 bearer、完整请求签名、邀请或密文明文；redirect/origin 配置不可将 bearer 发往第二跳；密文仅作为不透明字节往返。
-- 需要 BetterAuth 私有测试环境、正式 token 验签配置和数据保留实现；当前 **BLOCKED**。
+- 安全测试：日志、trace、错误、告警与备份索引不含 bearer、完整请求签名、邀请或密文明文；redirect/origin 配置不可将 bearer 发往第二跳；服务端校验 HPKE context 的 signer 字段与 detached issuerDevice 字段一致并验证 envelopeDigest，同时 ciphertext 只作不透明字节往返。
+- 需在 BetterAuth staging 验证既有 token 验签配置、Worker signing key/JWKS 轮换、已批准字段/分页/限流、HPKE wire golden 和实际数据保留；当前 **BLOCKED**。只新增表，不操作生产数据。
 
 ### mobe producer/consumer 侧
 
 - 使用隔离 home、隔离 issuer/JWKS 与 fake mailbox wire：登录代次变化前后 fail closed；token claim 错误拒绝；请求 canonical signature、同键重放与 payload conflict；cursor 翻页、重复行去重、reset 恢复。
-- 对 signer 验证 User Cell 有效投影、撤销、同代公钥冲突；无资格设备不得签发、签名或 complete。claim 是否要求已登记设备 proof 尚待裁定，因此测试分别验证账号级 lease/CAS，或在 owner 选择 device-bound 方案后验证对应拒绝条件；不得在裁定前声称服务能识别无资格 claimant。签发过程在担保/本机登记失败时不得提交 approved；回复未知时按原 requestId 恢复。
-- HPKE 解封对错误 AAD、错误目标设备/代次、过期邀请、密文篡改和错误签发方签名 fail closed；正确密文仍需 Tailcat 一次性兑换，再经个人模式双设备互通场景核验。
+- 对 signer 验证 User Cell 有效投影、撤销、同代公钥冲突；无资格设备不得签发、签名或 complete。approved read 必须保留 complete 提交的 issuerDevice/signature；consumer 重算 JCS envelopeDigest，并按 pinned User Cell device/guarantee-chain 校验 signer 身份、代次、key id 与签名。邮箱 claim 仅验证账号分区并执行 account-level lease/CAS，不附加设备 proof；无资格 claimant 可能短暂占有 lease。签发过程在担保/本机登记失败时不得提交 approved；回复未知时按原 requestId 恢复。
+- HPKE 解封对错误 JCS routing context/info、错误目标设备/代次、过期邀请、密文篡改和错误签发方签名 fail closed；正确密文仍需 Tailcat 一次性兑换，再经个人模式双设备互通场景核验。
 - 断网、超时、401 一次刷新、429 retryAfter、提交响应丢失与 BetterAuth 重启均按原 idempotencyKey/requestId 恢复；不重复签发、不误报已加入。
 - mobe 单测/契约测试只能证明本地 wire 与隔离 fake 的行为。实际 BetterAuth、双设备 Tailcat、Zenoh 和个人空间同步需 staging/设备环境；当前真实链路 **BLOCKED**。
 
