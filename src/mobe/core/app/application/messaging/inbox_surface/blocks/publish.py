@@ -29,8 +29,7 @@ from mobe.core.domain.messaging.interface import (
 )
 from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment
 
-from ..groups.members import owner_member_id
-from ..groups.requests import _existing_read, _unavailable, fold_group_values, group_log
+from ..groups import fold_group_values, owner_member_id, read_group_for_blocks
 from .policy import (
     caller_principal,
     load_direct,
@@ -64,9 +63,7 @@ def set_member_publish(
     is_group = is_group_id_segment(conversation_id)
     base_entries: tuple[Any, ...] = ()
     if is_group:
-        read, state = _existing_read(group_log(app), conversation_id)
-        if read.pending:
-            raise _unavailable()
+        read, state = read_group_for_blocks(app, conversation_id)
         base_entries = read.entries
         caller_member = None if caller_id is None else state.member(caller_id)
         if caller_member is None:

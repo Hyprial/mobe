@@ -15,7 +15,7 @@ from mobe.core.domain.messaging.interface import (
 )
 from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment
 
-from ..groups.requests import fold_group_values
+from ..groups import fold_group_values
 from .policy import (
     caller_principal,
     load_member_block,
