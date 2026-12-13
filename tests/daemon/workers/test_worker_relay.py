@@ -498,6 +498,27 @@ def test_daemon_errors_do_not_disclose_paths(isolated):
     assert "/private/host/secret" not in json.dumps(result)
 
 
+def test_relay_maps_an_older_daemon_retired_code_to_daemon_error(isolated, monkeypatch):
+    _, app, relay, _ = isolated
+
+    def respond(stream):
+        with stream.makefile("rb") as frames:
+            wrapped = json.loads(frames.readline())
+        reply = {
+            "version": 1,
+            "id": wrapped["id"],
+            "error": {"code": "PROTOCOL_ERROR", "message": "upstream detail"},
+        }
+        stream.sendall(json.dumps(reply).encode() + b"\n")
+
+    monkeypatch.setattr(app, "_serve_connection", respond)
+
+    assert request(relay.socket_path, frame())["error"] == {
+        "code": "DAEMON_ERROR",
+        "message": "Worker channel request failed",
+    }
+
+
 def test_cannot_ack_or_reply_to_other_workers_message(isolated):
     _, app, relay, _ = isolated
     app._inbox.receive(message(OTHER, "other-private"))

@@ -43,11 +43,6 @@
 # Minted by the daemon into its startup log; the CLI parses the JSON and
 # branches on it to explain a refused start (docs/reference/proto.md §3.7 exemplar).
 #
-# >>> MOBE_HOME_MIGRATION_FAILED
-# Minted by the local install/upgrade migration boundary.  It reaches the
-# machine-readable CLI error surface and therefore belongs in this registry
-# even though no daemon sends it.
-#
 # >>> AMBIGUOUS_TARGET
 # -- addressing / delivery ----------------------------------------------
 #
@@ -231,36 +226,9 @@
 # orchestrator raises the same code for its own preflight so the operator
 # sees one stable surface.
 #
-# >>> TRANSFER_CREDENTIALS
-# Retired, no producer. transfer.receive minted it when the credential
-# staging/bundle was absent or incomplete; #352 (D5, credential-free teleport)
-# removed that staging path. Kept because the registry is grow-only.
-#
 # >>> TRANSFER_CONTAINER
 # Minted by the container pipeline (docker run/volume/load failures),
 # passed through transfer.receive's IPC error channel.
-#
-# >>> TRANSFER_LANDING_FAILED
-# Minted by transfer.land (AT07): the bundle was refused, the landing was
-# undone, or the target cannot speak for the bundle's owner.  A name that is
-# already taken keeps TRANSFER_CONFLICT instead -- that answer is about the
-# name, not about the landing.
-#
-# >>> CREDENTIAL_ENVELOPE_MISSING
-# Minted by transfer.land (AT07 item 2): the bundle declares a credential
-# envelope the target cannot honour -- the envelope is absent or unreadable, or
-# its policy would fall back to the host key without the host owner's grant.
-# The target refuses before anything is written; it never opens the envelope
-# and never touches the host's own credentials behind the operator's back.
-# Retired, no producer, and CREDENTIAL_ENVELOPE_INVALID likewise: neither had a
-# producer before #352, which then removed the credential envelope module.
-# Both are kept because the registry is grow-only.
-#
-# >>> SANDBOX_SMOKE_FAILED
-# Minted by transfer.receive when the mapping-time sandbox smoke exercises
-# the target's own harness sandbox entry point and it fails to enforce
-# (design §4): the landing is refused before the session is resumed, so the
-# source keeps the worker and no half-mapped target is left behind.
 #
 # >>> PROVIDER_UNSUPPORTED
 # Provider credential seeding (`agent provider login`).  These cross the IPC
@@ -326,10 +294,13 @@ branches on must never be typed twice as a string literal.
 
 Rules:
 
-- Values are frozen once shipped.  Old nodes keep sending these exact
-  strings, so a receiver that compares against a constant here is tolerant
-  of every historical peer by construction.  Renaming a value is a protocol
-  break; add a new code instead and keep recognising the old one.
+- Registered values keep their shipped spelling so receivers recognise those
+  values from older peers. A rename is a protocol break. Add a new code and
+  keep recognising the existing code.
+- Decision (#505 E1, owner approved): retire exactly the 27 entries verified
+  to have no current producer, method declaration, or code-specific consumer.
+  If an older peer sends one of these values, the proxy-link CLI and worker
+  relay apply their existing unknown-code fallback to ``DAEMON_ERROR``.
 - **Membership line**: a code enters this registry when its string leaves
   the minting process into another process's MACHINE-READABLE decision
   surface -- a daemon IPC ``error.code`` (minted or passed through), a
@@ -397,7 +368,6 @@ HARNESS_START_FAILED = "HARNESS_START_FAILED"
 HARNESS_BINARY_MISSING = "HARNESS_BINARY_MISSING"
 DAEMON_START_TIMEOUT = "DAEMON_START_TIMEOUT"
 MOBE_HOME_IN_USE = "MOBE_HOME_IN_USE"
-MOBE_HOME_MIGRATION_FAILED = "MOBE_HOME_MIGRATION_FAILED"
 AMBIGUOUS_TARGET = "AMBIGUOUS_TARGET"
 INVALID_AGENT_NAME = "INVALID_AGENT_NAME"
 UNSUPPORTED_TARGET = "UNSUPPORTED_TARGET"
@@ -432,7 +402,6 @@ STALE_DAEMON_GENERATION = "STALE_DAEMON_GENERATION"
 MCP_CHANNEL_STALE = "MCP_CHANNEL_STALE"
 AGENT_EXISTS = "AGENT_EXISTS"
 AGENT_NOT_FOUND = "AGENT_NOT_FOUND"
-INVALID_AGENT_NAME = "INVALID_AGENT_NAME"
 USER_AGENT_IMMUTABLE = "USER_AGENT_IMMUTABLE"
 CONVERSATION_NOT_FOUND = "CONVERSATION_NOT_FOUND"
 CONVERSATION_NOT_MEMBER = "CONVERSATION_NOT_MEMBER"
@@ -440,14 +409,8 @@ BLOCK_NOT_FOUND = "BLOCK_NOT_FOUND"
 BLOCK_NOT_PUBLISHABLE = "BLOCK_NOT_PUBLISHABLE"
 FEED_REF_INVALID = "FEED_REF_INVALID"
 AGENT_ADDRESS_RETIRED = "AGENT_ADDRESS_RETIRED"
-AGENT_CREATE_COMMIT_FAILED = "AGENT_CREATE_COMMIT_FAILED"
-AGENT_CREATE_ROLLBACK_PENDING = "AGENT_CREATE_ROLLBACK_PENDING"
-CODEX_RESUME_AGENT_RESTORE_FAILED = "CODEX_RESUME_AGENT_RESTORE_FAILED"
 RESUME_AGENT_RESTORE_FAILED = "RESUME_AGENT_RESTORE_FAILED"
-RESUME_OUTCOME_UNKNOWN = "RESUME_OUTCOME_UNKNOWN"
 AGENT_MIGRATION_BUSY = "AGENT_MIGRATION_BUSY"
-AGENT_DEFAULT_ROUTINE_PENDING = "AGENT_DEFAULT_ROUTINE_PENDING"
-AGENT_DEFAULT_ROUTINE_FAILED = "AGENT_DEFAULT_ROUTINE_FAILED"
 AGENT_SECRET_RESOLUTION_FAILED = "AGENT_SECRET_RESOLUTION_FAILED"
 HARNESS_ARGS_CONFLICT = "HARNESS_ARGS_CONFLICT"
 HARNESS_ARGS_INVALID = "HARNESS_ARGS_INVALID"
@@ -487,9 +450,7 @@ AGENT_RUNTIME_LAUNCH_MISMATCH = "AGENT_RUNTIME_LAUNCH_MISMATCH"
 AGENT_LAUNCH_IN_PROGRESS = "AGENT_LAUNCH_IN_PROGRESS"
 AGENT_DESTROY_SETTLEMENT_UNKNOWN = "AGENT_DESTROY_SETTLEMENT_UNKNOWN"
 AGENT_VERSION_CONFLICT = "AGENT_VERSION_CONFLICT"
-INVALID_AGENT_NAME = "INVALID_AGENT_NAME"
 PIN_CONFLICT = "PIN_CONFLICT"
-PIN_STATE_CONFLICT = "PIN_STATE_CONFLICT"
 ACTOR_STOPPED_UNDELIVERED = "ACTOR_STOPPED_UNDELIVERED"
 ACTOR_RESTARTED_UNDELIVERED = "ACTOR_RESTARTED_UNDELIVERED"
 ACTOR_QUARANTINED_UNDELIVERED = "ACTOR_QUARANTINED_UNDELIVERED"
@@ -517,10 +478,6 @@ ROUTINE_NAME_IMMUTABLE = "ROUTINE_NAME_IMMUTABLE"
 ROUTINE_BINDING_IMMUTABLE = "ROUTINE_BINDING_IMMUTABLE"
 ROUTINE_LAST_BINDING = "ROUTINE_LAST_BINDING"
 WORKFLOW_UNAVAILABLE = "WORKFLOW_UNAVAILABLE"
-WORKFLOW_DELIVERY_REFUSED = "WORKFLOW_DELIVERY_REFUSED"
-EXTERNAL_REF_CONFLICT = "EXTERNAL_REF_CONFLICT"
-WORKFLOW_EXTERNAL_REF_CORRUPT = "WORKFLOW_EXTERNAL_REF_CORRUPT"
-AUTOUPDATE_NOTIFICATION_UNAVAILABLE = "AUTOUPDATE_NOTIFICATION_UNAVAILABLE"
 ORG_SOURCE_UNREACHABLE = "ORG_SOURCE_UNREACHABLE"
 ORG_SPACE_NOT_JOINED = "ORG_SPACE_NOT_JOINED"
 ORG_PATH_SHAPE_INVALID = "ORG_PATH_SHAPE_INVALID"
@@ -542,13 +499,8 @@ IDENTITY_CONFLICT = "IDENTITY_CONFLICT"
 IDENTITY_SOURCE_UNAVAILABLE = "IDENTITY_SOURCE_UNAVAILABLE"
 CALLER_NOT_AUTHORIZED = "CALLER_NOT_AUTHORIZED"
 SERVICE_BINDING_NOT_FOUND = "SERVICE_BINDING_NOT_FOUND"
-RUN_NOT_FOUND = "RUN_NOT_FOUND"
 TARGET_NOT_FOUND = "TARGET_NOT_FOUND"
-RESULT_NOT_READY = "RESULT_NOT_READY"
-RESULT_REF_CONFLICT = "RESULT_REF_CONFLICT"
-RUN_NOT_CANCELLABLE = "RUN_NOT_CANCELLABLE"
 TRANSPORT_ERROR = "TRANSPORT_ERROR"
-PROTOCOL_ERROR = "PROTOCOL_ERROR"
 AGENT_INCARNATION_MISMATCH = "AGENT_INCARNATION_MISMATCH"
 AGENT_CONFIG_CAS_MISMATCH = "AGENT_CONFIG_CAS_MISMATCH"
 AGENT_CONFIG_REBIND_INVALID_SOURCE = "AGENT_CONFIG_REBIND_INVALID_SOURCE"
@@ -567,23 +519,13 @@ AGENT_CONFIG_REBIND_CLEANUP_FAILED = "AGENT_CONFIG_REBIND_CLEANUP_FAILED"
 LIFECYCLE_INCARNATION_UNSUPPORTED = "LIFECYCLE_INCARNATION_UNSUPPORTED"
 HARNESS_RUNTIME_OBSERVATION_UNAUTHORIZED = "HARNESS_RUNTIME_OBSERVATION_UNAUTHORIZED"
 TRANSFER_WORKER_NOT_FOUND = "TRANSFER_WORKER_NOT_FOUND"
-TRANSFER_AMBIGUOUS = "TRANSFER_AMBIGUOUS"
 TRANSFER_UNSUPPORTED_HARNESS = "TRANSFER_UNSUPPORTED_HARNESS"
-TRANSFER_CONFLICT = "TRANSFER_CONFLICT"
 TRANSFER_STARTS_HELD = "TRANSFER_STARTS_HELD"
 TRANSFER_CUSTODY_UNAVAILABLE = "TRANSFER_CUSTODY_UNAVAILABLE"
-TRANSFER_PIN_CONFLICT = "TRANSFER_PIN_CONFLICT"
-TRANSFER_START_FAILED = "TRANSFER_START_FAILED"
 STRICT_RESUME_FAILED = "STRICT_RESUME_FAILED"
 RESUME_SESSION_NOT_FOUND = "RESUME_SESSION_NOT_FOUND"
 TRANSFER_PREREQUISITE = "TRANSFER_PREREQUISITE"
-TRANSFER_CREDENTIALS = "TRANSFER_CREDENTIALS"
 TRANSFER_CONTAINER = "TRANSFER_CONTAINER"
-TRANSFER_LANDING_FAILED = "TRANSFER_LANDING_FAILED"
-CREDENTIAL_ENVELOPE_MISSING = "CREDENTIAL_ENVELOPE_MISSING"
-CREDENTIAL_ENVELOPE_INVALID = "CREDENTIAL_ENVELOPE_INVALID"
-CREDENTIAL_HOST_KEY_REFUSED = "CREDENTIAL_HOST_KEY_REFUSED"
-SANDBOX_SMOKE_FAILED = "SANDBOX_SMOKE_FAILED"
 PROVIDER_UNSUPPORTED = "PROVIDER_UNSUPPORTED"
 PROVIDER_SOURCE_MISSING = "PROVIDER_SOURCE_MISSING"
 PROVIDER_SOURCE_AMBIGUOUS = "PROVIDER_SOURCE_AMBIGUOUS"

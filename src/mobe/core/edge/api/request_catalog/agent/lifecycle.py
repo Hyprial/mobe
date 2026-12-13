@@ -154,10 +154,10 @@ Decision record (implBc round 2, 2026-11-02; revBc REJECT @ a598bd911a)
   ``DAEMON_ERROR`` and discarded the data.  The audit of the same boundary
   found no other undeclared code: INVALID_ARGUMENT (name/param readers,
   adapter-name collision), AGENT_EXISTS (+data), AGENT_ERROR via the legacy
-  translation, HARNESS_START_FAILED, AGENT_DEFAULT_ROUTINE_PENDING and
-  AGENT_DEFAULT_ROUTINE_FAILED were already declared; the port-admission
-  ``DomainCommandError`` codes surface as the registry's DAEMON_ERROR exactly
-  as for the accepted M-01 reads.  ``agent.stop``'s ``_ipc_down`` path raises
+  translation, HARNESS_START_FAILED and the then-active default Routine
+  refusals were already declared. The port-admission ``DomainCommandError``
+  codes surface as the registry's DAEMON_ERROR exactly as for the accepted
+  M-01 reads.  ``agent.stop``'s ``_ipc_down`` path raises
   only declared codes (INVALID_ARGUMENT, LIFECYCLE_MANAGER_UNAVAILABLE,
   LIFECYCLE_OPERATION_UNSETTLED); ``agent.start`` raises only the typed
   refusal.

@@ -304,9 +304,14 @@ frame as opaque bytes. The full encoded request remains capped at 256 KiB.
 
 ### 3.7 错误码分类
 
-**集中注册表:`src/mobe/error/codes.py`**(本节初版记录的"没有注册表"现状已按 §9 第 4 条修复)。proto 面错误码——daemon 在 IPC error 响应里发出的 code、CLI/MCP 客户端在同一 `.code` 通道上铸的传输层 code(`DAEMON_UNAVAILABLE`/`IPC_TIMEOUT`/`DAEMON_START_FAILED`/`DAEMON_START_TIMEOUT`)、以及经 `DaemonRequestError` 透传上线的内层 code——每个一条具名常量(引入时 46 个),值一经发布即冻结:旧节点继续发同样的字符串,新接收端拿常量比较天然识别所有历史对端;改值是协议破坏,只能加新码并继续识别旧码。发送端与接收端 import 同一常量(`SESSION_SUPERSEDED_CODE` 惯例的全面化;该名字保留在 `mcp/api.py`,值指向注册表)。**入表判定线**:code 字符串离开铸造进程、进入另一进程的**机器可读判定面**才入表 —— daemon IPC `error.code`(铸或透传)、zenoh 跨节点载荷(如 `TARGET_SQUIRE_*`)、或被另一进程解析并分支的持久化 JSON 字段(如启动日志里的 `MOBE_HOME_IN_USE`,CLI 对它做分支)。**client-side-only 码不入表**:仅在本进程渲染给人 / 落 `--json` 输出、无任何他进程分支的 `CliError` 码(`INVALID_RESPONSE` 之类)是展示不是协议;Lark 平台码与纯进程内异常码同理。边界裁定:`UPGRADE_RESTART_FAILED`/`UPGRADE_NOTIFICATION_FAILED` 落 autoupdate last-run JSON 并被 daemon `autoupdate.status` 原样投影展示,但无进程对字符串分支 —— 展示性透传,暂不入表;一旦出现跨进程分支即按判定线入表。**防再生守卫**:`tests/daemon/ipc/error/test_ipc_error_code_registry.py` 冻结注册表成员,并用 AST 扫描保证 `src/mobe` 下任何文件都不得把注册码写成字符串字面量——绕过注册表直接敲字面量会当场红。历史背景(修复前):`application.py` 108 处构造点、92 处字面量、40 种 code,仅 `SESSION_SUPERSEDED_CODE` 一个具名常量;约 18 处透传内层 `.code` 维持原状。
+**集中注册表:`src/mobe/error/codes.py`**(本节初版记录的"没有注册表"现状已按 §9 第 4 条修复)。proto 面错误码——daemon 在 IPC error 响应里发出的 code、CLI/MCP 客户端在同一 `.code` 通道上铸的传输层 code(`DAEMON_UNAVAILABLE`/`IPC_TIMEOUT`/`DAEMON_START_FAILED`/`DAEMON_START_TIMEOUT`)、以及经 `DaemonRequestError` 透传上线的内层 code——每个一条具名常量（引入时 46 个）。在册值沿用已发布的拼写，使接收端能识别旧节点发送的同一值。改值是协议破坏，需新增一个码并继续识别原值。发送端与接收端 import 同一常量(`SESSION_SUPERSEDED_CODE` 惯例的全面化;该名字保留在 `mcp/api.py`,值指向注册表)。**入表判定线**:code 字符串离开铸造进程、进入另一进程的**机器可读判定面**才入表 —— daemon IPC `error.code`(铸或透传)、zenoh 跨节点载荷(如 `TARGET_SQUIRE_*`)、或被另一进程解析并分支的持久化 JSON 字段(如启动日志里的 `MOBE_HOME_IN_USE`,CLI 对它做分支)。**client-side-only 码不入表**:仅在本进程渲染给人 / 落 `--json` 输出、无任何他进程分支的 `CliError` 码(`INVALID_RESPONSE` 之类)是展示不是协议;Lark 平台码与纯进程内异常码同理。边界裁定:`UPGRADE_RESTART_FAILED`/`UPGRADE_NOTIFICATION_FAILED` 落 autoupdate last-run JSON 并被 daemon `autoupdate.status` 原样投影展示,但无进程对字符串分支 —— 展示性透传,暂不入表;一旦出现跨进程分支即按判定线入表。**防再生守卫**:`tests/daemon/ipc/error/test_ipc_error_code_registry.py` 冻结注册表成员,并用 AST 扫描保证 `src/mobe` 下任何文件都不得把注册码写成字符串字面量——绕过注册表直接敲字面量会当场红。历史背景(修复前):`application.py` 108 处构造点、92 处字面量、40 种 code,仅 `SESSION_SUPERSEDED_CODE` 一个具名常量;约 18 处透传内层 `.code` 维持原状。
 
 `CODEX_CREDENTIAL_MISSING` 是 interactive Codex 的启动前拒绝：Agent-home P2 的原生 OpenAI credential 缺失，或不是非空、0600 的普通文件时，CLI 在 app-server / TUI 启动前返回该码。机器可读 `data` 包含 `reason`、`path` 与 `remediation`；`reason` 按现场为 `missing`、`empty`、`permissions`、`not-regular`、`shared-target`（检查路径本身失败时为 `inaccessible`）。`remediation.kind=command` 时 `command` 可直接执行；`kind=manual` 时只给 `instruction`，明确说明没有可安全修复该现场的 mobe CLI 命令。普通缺失用 provider login，空文件须加 `--force`，权限错误只需 `chmod 600`；非普通文件与配置的外部 shared target 不再推荐会被拒绝或写错目标的 provider login。输出只含路径与诊断，不读取或输出 credential 内容。
+
+负责人在 #505 E1 批准从注册表移除经核查的 27 个码。这些码已无现行产生路径、
+方法声明或按码分支的消费者。旧节点仍可能发送这些值。`mobe daemon proxy test` 与
+worker relay 会按已有的未知码处理规则将它们映射为 `DAEMON_ERROR`，并返回各自的
+通用错误消息。
 
 `message.send` 在 actor mailbox 接纳后仍没有 durable receipt 时，按 §3.7.1 返回 `SUBMIT_OUTCOME_UNKNOWN` error/code/data；CLI 与 MCP 保留稳定 messageId 和 outcomeKnown:false。不能将 mailbox admission 当作 durable accepted 收据，也不能据此认定未送达或换键重发。
 `SENDER_NOT_AUTHENTICATED` 表示消息方法收到一个 `agent:` 身份声明，但 IPC
@@ -570,9 +575,8 @@ owner：`runtime` 块加上原六组计量各自归到其 owner 名下（`sessio
 
 ### 3.11 Agent migration admission
 
-`AGENT_CREATE_COMMIT_FAILED` 与 `AGENT_CREATE_ROLLBACK_PENDING` 保留冻结登记，
-但不再由现行产品产出（2026-11-21 随 host-invite 删除）。历史 peer 仍可能携带这两个
-字符串，新 receiver 必须继续识别它们。
+`AGENT_CREATE_COMMIT_FAILED` 与 `AGENT_CREATE_ROLLBACK_PENDING` 的产生路径随旧
+host-invite 在 2026-11-21 退役。这两个码属于 #505 E1 批准从注册表移除的 27 个值。
 
 `AGENT_MIGRATION_BUSY` 表示迁移容量已满，或目标 Agent 的迁移租约仍持有冲突操作。
 此拒绝发生在新操作的变更准入之前；不代表已经接受的迁移被取消。其他 Agent 的

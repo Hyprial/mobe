@@ -145,6 +145,22 @@ def test_errors_never_retry_or_leak_and_preserve_unavailable_status(daemon: Fake
         assert "pass-token" not in res.output and "proxy.example.test" not in res.output and len(daemon.calls) == 1
 
 
+def test_link_maps_an_older_daemon_retired_code_to_daemon_error(daemon: FakeDaemon) -> None:
+    daemon.answers["daemon.proxy.test"] = get_services().CliError(
+        "PROTOCOL_ERROR", f"raw {_CRED}", {"detail": _CRED}
+    )
+
+    result = _run("--expected-revision", "2", "--json")
+
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {
+        "ok": False,
+        "code": codes.DAEMON_ERROR,
+        "error": "Daemon proxy link test failed.",
+    }
+    assert daemon.calls == [("daemon.proxy.test", {"expectedRevision": 2})]
+
+
 def test_link_reply_uses_the_packaged_method_schema(daemon: FakeDaemon, monkeypatch) -> None:
     from mobe import kernel
 

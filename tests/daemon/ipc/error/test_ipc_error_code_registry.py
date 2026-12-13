@@ -2,9 +2,8 @@
 
 Three locks, in the spirit of the E2E-010 frozen fixture:
 
-1. Registry membership is frozen to the exact historical strings.  Removing
-   or renaming a code turns this red on purpose -- old nodes keep sending
-   the old strings, so the registry may only grow.
+1. Registry membership must equal the frozen set of admitted wire values.
+   Changing the registry without updating the approved fixture fails this test.
 2. No file under ``src/mobe`` spells a registered code as a string literal
    outside the registry module.  Writing ``DaemonRequestError("SOME_CODE")``
    (or comparing ``error.code == "SOME_CODE"``) instead of importing the
@@ -43,6 +42,10 @@ BLOCK_NOT_PUBLISHABLE join the frozen set as ``conversations.block.edit`` and
 
 Decision (feed/recap #746 Slice 4c, 2026-12-13): FEED_REF_INVALID joins the
 frozen set as ``feed.blocks.ref.resolve`` becomes a live daemon handler.
+
+Decision (#505 E1, owner approved): retire the 27 entries with no current
+producer, method declaration, or code-specific consumer. The fixture still
+requires exact membership, and the retained wire values keep their spelling.
 """
 
 from __future__ import annotations
@@ -84,8 +87,6 @@ FROZEN_CODES = frozenset(
         "ADAPTER_NOT_FOUND",
         "ADAPTER_RELOAD_FAILED",
         "AGENT_ADDRESS_RETIRED",
-        "AGENT_CREATE_COMMIT_FAILED",
-        "AGENT_CREATE_ROLLBACK_PENDING",
         "AGENT_CONFIG_CAS_MISMATCH",
         "AGENT_CONFIG_REBIND_CLEANUP_FAILED",
         "AGENT_CONFIG_REBIND_IN_PROGRESS",
@@ -100,8 +101,6 @@ FROZEN_CODES = frozenset(
         "AGENT_CONFIG_REBIND_SOURCE_DRIFT",
         "AGENT_CONFIG_REBIND_SYMLINK",
         "AGENT_CONFIG_REBIND_TARGET_DRIFT",
-        "AGENT_DEFAULT_ROUTINE_FAILED",
-        "AGENT_DEFAULT_ROUTINE_PENDING",
         "AGENT_EXISTS",
         "AUTH_OPERATION_CONFLICT",
         "AUTH_OPERATION_NOT_FOUND",
@@ -122,16 +121,11 @@ FROZEN_CODES = frozenset(
         "AGENT_SECRET_RESOLUTION_FAILED",
         "AMBIGUOUS_TARGET",
         "ATTACHMENT_PATH_REFUSED",
-        "AUTOUPDATE_NOTIFICATION_UNAVAILABLE",
         "CALLER_NOT_AUTHORIZED",
         "CHANNEL_LIVENESS_UNAVAILABLE",
-        "CODEX_RESUME_AGENT_RESTORE_FAILED",
         "HARNESS_CREDENTIAL_MISSING",
         "HARNESS_LAUNCH_UNTRUSTED",
         "CONTEXT_EXHAUSTED",
-        "CREDENTIAL_ENVELOPE_INVALID",
-        "CREDENTIAL_ENVELOPE_MISSING",
-        "CREDENTIAL_HOST_KEY_REFUSED",
         "DAEMON_DISCONNECTED",
         "DAEMON_ERROR",
         "DAEMON_NOT_READY",
@@ -142,7 +136,6 @@ FROZEN_CODES = frozenset(
         "DISPATCH_NO_CAPABLE_HARNESS",
         "DISPATCH_ROLE_MISMATCH",
         "DOMAIN_COMMAND_TIMEOUT",
-        "EXTERNAL_REF_CONFLICT",
         "FORWARDING_RECONCILE_FAILED",
         "FORWARDING_RECONCILE_TIMEOUT",
         "HARNESS_COMPLETION_HANDOFF_FAILED",
@@ -159,13 +152,10 @@ FROZEN_CODES = frozenset(
         "HARNESS_BINARY_MISSING",
         "HARNESS_START_TIMEOUT",
         "MOBE_HOME_IN_USE",
-        "MOBE_HOME_MIGRATION_FAILED",
-        "INVALID_AGENT_NAME",
         "IDENTITY_CONFLICT",
         "IDENTITY_OVERRIDE_FORBIDDEN",
         "IDENTITY_SOURCE_UNAVAILABLE",
         "IDENTITY_UNBOUND",
-        "INVALID_AGENT_NAME",
         "INVALID_ARGUMENT",
         "INVALID_CHANNEL_LEASE",
         "INVALID_PARAMS",
@@ -205,18 +195,13 @@ FROZEN_CODES = frozenset(
         "ORG_SPACE_NOT_JOINED",
         "PAYLOAD_TOO_LARGE",
         "PIN_CONFLICT",
-        "PIN_STATE_CONFLICT",
         "PORT_CLOSING",
         "PORT_OVERLOADED",
         "PREVIEW_EXPIRED",
         "PREVIEW_STALE",
         "PREVIEW_UNKNOWN",
         "OPERATION_IN_PROGRESS",
-        "PROTOCOL_ERROR",
-        "RESULT_NOT_READY",
-        "RESULT_REF_CONFLICT",
         "RESUME_AGENT_RESTORE_FAILED",
-        "RESUME_OUTCOME_UNKNOWN",
         "RESUME_SESSION_NOT_FOUND",
         "ROUTE_CLOSED_BEFORE_COMPLETION",
         "ROUTE_IO_FAILED",
@@ -230,9 +215,6 @@ FROZEN_CODES = frozenset(
         "VISIBILITY_ERROR",
         "VISIBILITY_SCOPE_INVALID",
         "ROUTINE_UNAVAILABLE",
-        "RUN_NOT_CANCELLABLE",
-        "RUN_NOT_FOUND",
-        "SANDBOX_SMOKE_FAILED",
         "SENDER_NOT_AUTHENTICATED",
         "SENDER_UNRESOLVED",
         "SERVICE_BINDING_NOT_FOUND",
@@ -265,16 +247,10 @@ FROZEN_CODES = frozenset(
         "TARGET_NOT_AUTHORIZED",
         "TARGET_NOT_FOUND",
         "TARGET_UNRESOLVED",
-        "TRANSFER_AMBIGUOUS",
-        "TRANSFER_CONFLICT",
         "TRANSFER_CONTAINER",
-        "TRANSFER_CREDENTIALS",
         "TRANSFER_CUSTODY_UNAVAILABLE",
-        "TRANSFER_LANDING_FAILED",
-        "TRANSFER_PIN_CONFLICT",
         "TRANSFER_PREREQUISITE",
         "TRANSFER_STARTS_HELD",
-        "TRANSFER_START_FAILED",
         "TRANSFER_UNSUPPORTED_HARNESS",
         "TRANSFER_WORKER_NOT_FOUND",
         "TRANSPORT_ERROR",
@@ -286,8 +262,6 @@ FROZEN_CODES = frozenset(
         "USER_DELIVERY_UNAVAILABLE",
         "USE_ADAPTER_COMMAND",
         "VERSION_MISMATCH",
-        "WORKFLOW_DELIVERY_REFUSED",
-        "WORKFLOW_EXTERNAL_REF_CORRUPT",
         "WORKFLOW_UNAVAILABLE",
         "PROVIDER_UNSUPPORTED",
         "PROVIDER_SOURCE_MISSING",
@@ -420,9 +394,7 @@ def test_codes_from_old_peers_are_recognised() -> None:
     from mobe.core.edge.api.mcp.api import SESSION_SUPERSEDED_CODE
 
     assert old_payload["code"] == SESSION_SUPERSEDED_CODE
-    for code in FROZEN_CODES:
-        # Wire bytes from any historical peer are members of the registry.
-        assert code in ipc_errors.ALL_CODES
+    assert FROZEN_CODES <= ipc_errors.ALL_CODES
 
 
 def test_every_code_is_defined_in_the_shared_vocabulary() -> None:
