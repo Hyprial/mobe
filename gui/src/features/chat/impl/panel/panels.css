@@ -51,6 +51,24 @@
   gap: var(--ui-space-1);
 }
 
+.chat-panel__member-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}
+
+.chat-panel__member-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.chat-panel__member-row > .ui-list-row {
+  flex: 1;
+  min-width: 0;
+}
+
 .chat-panel__form {
   display: flex;
   flex-direction: column;

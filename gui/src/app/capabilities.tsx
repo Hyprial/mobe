@@ -101,7 +101,8 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     .some(method => accessRefusal(methodAccess, method) === null);
   const groupReadable = served('conversations.list') && served('conversations.get') && served('conversations.history');
   const groupAdminAvailable = groupReadable || served('conversations.create')
-    || served('conversations.members.add') || served('conversations.members.remove');
+    || served('conversations.members.add') || served('conversations.members.remove')
+    || served('conversations.members.publish.set');
   const chatSendable = served('message.send') && served('message.send.key_lookup')
     && (targetsReadable || (served('conversations.list') && served('conversations.history')));
   const groupPostable = served('conversations.post');

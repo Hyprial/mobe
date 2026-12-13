@@ -152,6 +152,39 @@ describe('group panel members', () => {
     fireEvent.click(await screen.findByRole('button', { name: '重试' }));
     expect(await screen.findByText('3 位成员')).toBeInTheDocument();
   });
+
+  it('lets the conversation owner toggle member publish whitelist and hides toggles for non-owners', async () => {
+    const membersWithPublish = [
+      { ...member(OWNER, 'user', '我'), canPublish: true },
+      { ...member('user:zhou', 'user', '小周'), canPublish: false },
+      { ...member(WORKER_ID, 'agent', 'Worker'), canPublish: false },
+    ];
+    const setMemberPublish = vi.fn(async (params: { conversationId: string; memberId: string; canPublish: boolean }) => params);
+    const ownerCaps = capabilities({
+      getGroup: async () => detail(membersWithPublish, true),
+      setMemberPublish,
+    } as Partial<GroupAdminApi>);
+    const { unmount } = render(<GroupHarness caps={ownerCaps} />);
+    await screen.findByText('3 位成员');
+    const workerSwitch = screen.getByRole('switch', { name: '允许 Worker 发布动态' });
+    expect(workerSwitch).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(workerSwitch);
+    await waitFor(() => expect(setMemberPublish).toHaveBeenCalledWith({
+      conversationId: GROUP_ID,
+      memberId: WORKER_ID,
+      canPublish: true,
+    }));
+    await waitFor(() => expect(workerSwitch).toHaveAttribute('aria-checked', 'true'));
+    unmount();
+
+    const nonOwnerCaps = capabilities({
+      getGroup: async () => ({ ...detail(membersWithPublish, false), self: 'user:zhou' }),
+      setMemberPublish,
+    } as Partial<GroupAdminApi>);
+    render(<GroupHarness caps={nonOwnerCaps} />);
+    await screen.findByText('3 位成员');
+    expect(screen.queryByRole('switch', { name: /发布动态/ })).toBeNull();
+  });
 });
 
 describe('group panel title edit', () => {

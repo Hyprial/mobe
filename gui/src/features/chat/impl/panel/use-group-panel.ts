@@ -175,6 +175,9 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     }
     if (addedByLabel) parts.push(addedByLabel === '你' ? '由你添加' : `由 ${addedByLabel} 添加`);
 
+    const publishKey = `${id}:${row.memberId}`;
+    const publishError = snapshot.publishError?.groupId === id && snapshot.publishError.memberId === row.memberId
+      ? snapshot.publishError.message : null;
     return {
       id: row.memberId,
       label: row.displayName || row.memberId,
@@ -182,10 +185,13 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       ownerLabel,
       deviceLabel,
       addedByLabel,
+      canPublish: row.canPublish ?? (row.manager || detail?.createdBy === row.memberId),
+      publishBusy: snapshot.publishPending[publishKey] === true,
+      publishError,
       avatar: avatarOf(row.kind, row.memberId, row.displayName || row.memberId, avatars.get(memberKey(row))),
       subject: memberSubject(row),
     };
-  }), [members, avatars, ownerNames, agentMetaById, selfActor]);
+  }), [members, avatars, ownerNames, agentMetaById, selfActor, id, detail?.createdBy, snapshot.publishPending, snapshot.publishError]);
 
   const candidateRows = useMemo<readonly PanelMember[]>(() => openSeeds.map((seed) => {
     const typeLabel = seed.kind === 'agent'
@@ -329,6 +335,10 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       setSelected(rest);
       setStoppedAt(null);
     } : undefined,
+    onTogglePublish: status === 'ready' && membershipRole === 'manager'
+      && Boolean(capabilities.groupAdmin?.setMemberPublish) && canCall('conversations.members.publish.set')
+      ? (memberId, canPublish) => { void controller?.setMemberPublish(id, memberId, canPublish); }
+      : undefined,
   };
   return { model, actions };
 }

@@ -42,6 +42,11 @@ export type OrgManageTab = 'basics' | 'roster' | 'sub-orgs';
 export type DeviceSection = 'overview' | 'provider-keys' | 'platforms' | 'diagnostics' | 'updates';
 export type SettingsSection = 'profile' | 'display-name' | 'appearance' | 'language' | 'account';
 
+export interface FeedBlockRef {
+  readonly conversationId: string;
+  readonly blockId: string;
+}
+
 export type ChatRoute = {
   readonly page: 'chat';
   readonly conversationId?: string;
