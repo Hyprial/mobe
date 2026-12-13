@@ -135,6 +135,38 @@ def _stamp_conversations(
             entry["conversationId"] = conversation
 
 
+def _require_sender(app, caller):
+    if is_user_agent_target(app.agents, caller.sender):
+        raise app._sender_not_authenticated(caller.sender)
+
+
+def _require_targets(app, caller, targets):
+    for target in targets:
+        _require_deliverable_send_target(target)
+    users = uid_recipients(targets)
+    if caller.via == "session":
+        app._enforce_send_to(app._visibility_identity(caller.sender), targets)
+    return users
+
+
+def can_send_message(app, identity, origin, cid, members, peer):
+    """Check a fresh send using the authenticated sender and current conversation."""
+    try:
+        caller = app._authenticated_message_caller(identity, method="message.send", trusted_origin=origin)
+        _require_sender(app, caller)
+        if is_group_id_segment(cid):
+            from .groups import member_id_of
+            from .groups.messages import require_group_sender
+
+            require_group_sender(cid, member_id_of(app, caller.sender), members.get)
+        else:
+            users = _require_targets(app, caller, (canonical_user_end(peer, app.agents),))
+            bound_inbox_target(app, users)
+    except DaemonRequestError:
+        return False
+    return True
+
+
 class _MessageSendMixin(_SendReceiptsMixin):
     """Application cluster mixin; the state owner is DaemonApplication."""
 
@@ -206,8 +238,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 "replyTo must be a non-empty string naming the request this "
                 "message answers; no message was queued or sent",
             )
-        if is_user_agent_target(self.agents, caller.sender):
-            raise self._sender_not_authenticated(caller.sender)
+        _require_sender(self, caller)
         source = caller.sender
         alias_surface = {
             "adapter": AliasSurface.ADAPTER,
@@ -239,16 +270,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             )
             for target in targets
         )
-        for target in requested_targets:
-            _require_deliverable_send_target(target)
-        user_targets = uid_recipients(requested_targets)
-        if caller.via == "session":
-            # The authenticated caller carries session-fence evidence.
-            # Authorize the same frozen canonical targets that delivery
-            # will use; resolving aliases again could select another actor.
-            # Keep #956's authenticated caller intact for message origin.
-            visibility_caller = self._visibility_identity(source)
-            self._enforce_send_to(visibility_caller, requested_targets)
+        user_targets = _require_targets(self, caller, requested_targets)
         if params.get("role") is not None:
             for target in user_targets:
                 dispatch_gate(target=target, capabilities=USER_TARGET_FACTS,

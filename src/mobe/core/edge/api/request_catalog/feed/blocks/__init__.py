@@ -114,7 +114,7 @@ RELATED = obj(
     unread={"type": "boolean"},
 )
 
-REF_INVALID = domain_error("FEED_REF_INVALID", "the reference is not a mobe feed reference", ref=STRING)
+REF_INVALID = domain_error(ipc_errors.FEED_REF_INVALID, "the reference is not a mobe feed reference", ref=STRING)
 ORG_NOT_JOINED = domain_error(
     ipc_errors.ORG_SPACE_NOT_JOINED, "this device has not joined the organisation's space", org=STRING,
 )

@@ -18,7 +18,9 @@ from mobe.core.domain.messaging.conversations.record.contracts import (
     RecordRef,
     RecordUnavailable,
 )
+from mobe.core.domain.messaging.conversations.record.kinds import parse_block_overlays
 from mobe.core.runtime.ports import StorageError
+from mobe.kernel import is_agent_id_segment, parse_user_uri
 
 ROOT = "conversations"
 SUFFIX = ".blocks"
@@ -56,26 +58,27 @@ def read_blocks(fs: Any, space: str, conversation_id: str) -> BlockMap:
 
 def update_blocks(
     fs: Any, space: str, conversation_id: str, change: Callable[[BlockMap], None],
+    *, retry: bool = True, expected_version: str | None = None,
 ) -> BlockMap:
     """Reapply the change to fresh state on a concurrent document update.
 
-    The callback must check authorization against each snapshot. It may be
-    called again before a commit, so it cannot cause external effects.
+    The callback is a pure snapshot mutation. Callers that need external
+    authorization on each attempt use retry=False and retry outside the lock.
     """
 
     path = block_path(conversation_id)
     with _FILE_LOCK:
-        for _ in range(2):
-            try:
-                return _commit_blocks(fs, space, conversation_id, path, change)
-            except StorageError as error:
-                if error.code != "stale-write":
-                    raise
+        try:
+            return _commit_blocks(fs, space, conversation_id, path, change, expected_version)
+        except StorageError as error:
+            if not retry or expected_version is not None or error.code != "stale-write":
+                raise
         return _commit_blocks(fs, space, conversation_id, path, change)
 
 
 def _commit_blocks(
     fs: Any, space: str, conversation_id: str, path: str, change: Callable[[BlockMap], None],
+    expected_version: str | None = None,
 ) -> BlockMap:
     try:
         snapshot = fs.read_text_snapshot(space, path)
@@ -87,6 +90,8 @@ def _commit_blocks(
     else:
         before = decode_blocks(snapshot.content)
         version = snapshot.version
+    if expected_version is not None and version != expected_version:
+        raise StorageError("stale-write")
     values = before.copy()
     change(values)
     if values == before:
@@ -105,6 +110,107 @@ def _commit_blocks(
     if any(stored.get(k) != v for k, v in values.items() if before.get(k) != v):
         raise RecordUnavailable("block-read-back-mismatch")
     return stored
+
+
+def conversation_orgs(placement) -> tuple[set[str], dict[str, str]]:
+    """Resolve the current joined organizations and their conversation documents."""
+    org_spaces = getattr(placement, "org_spaces", None)
+    if not callable(org_spaces):
+        raise RecordUnavailable("missing-org-spaces")
+    spaces = org_spaces()
+    fs = placement.read_fs()
+    owners = {}
+    for org, ref in spaces.items():
+        try:
+            docs = fs.listdir(ref.space_id, ROOT, recursive=False)
+        except StorageError as error:
+            if error.code == "unknown-doc":
+                continue
+            raise
+        for doc in docs:
+            if doc.kind == "doc" and doc.name.endswith(SUFFIX):
+                cid = doc.name.removesuffix(SUFFIX)
+                if cid in owners:
+                    raise RecordUnavailable("ambiguous-conversation-org")
+                owners[cid] = org
+    return set(spaces), owners
+
+
+def _principal(value: object) -> bool:
+    return isinstance(value, str) and (is_agent_id_segment(value) or parse_user_uri(value) is not None)
+
+
+def _likes(values: BlockMap) -> dict[str, set[str]]:
+    by_block: dict[str, set[str]] = {}
+    for key, raw in values.items():
+        if not key.startswith("reaction:like:"):
+            continue
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("kind") != "like" or row.get("active") is not True:
+            continue
+        bid, who = row.get("blockId"), row.get("principal")
+        if not isinstance(bid, str) or not bid or bid not in values or not _principal(who):
+            continue
+        updated = row.get("updatedAtMs")
+        if key != f"reaction:like:{bid}:{who}" or type(updated) is not int or updated < 0:
+            continue
+        by_block.setdefault(bid, set()).add(who)
+    return by_block
+
+
+class _Unpublished(Exception):
+    pass
+
+
+class ConversationReactions:
+    """Like a source block without creating a document or replacing its content."""
+
+    def __init__(self, resolve: Callable[[], tuple[Any, str]]) -> None:
+        self._resolve = resolve
+
+    def doc_version(self, conversation_id: str) -> str | None:
+        fs, space = self._resolve()
+        try:
+            return str(fs.stat(space, block_path(conversation_id)).version)
+        except StorageError as error:
+            if error.code == "unknown-doc":
+                return None
+            raise
+
+    def likes(self, conversation_id: str) -> dict[str, set[str]]:
+        fs, space = self._resolve()
+        values = read_blocks(fs, space, conversation_id)
+        if not values:
+            raise RecordUnavailable("missing-published-document")
+        return _likes(values)
+
+    def set_like(
+        self, conversation_id: str, block_id: str, principal: str, liked: bool, now_ms: int,
+        *, expected_version: str,
+    ) -> set[str] | None:
+        if not _principal(principal):
+            raise ValueError("invalid reaction principal")
+
+        def change(values: BlockMap) -> None:
+            pub = parse_block_overlays(values).publishes.get(block_id)
+            if block_id not in values or not pub or not pub.published:
+                raise _Unpublished
+            if (principal in _likes(values).get(block_id, ())) == liked:
+                return
+            values[f"reaction:like:{block_id}:{principal}"] = json.dumps({
+                "kind": "like", "blockId": block_id, "principal": principal,
+                "active": liked, "updatedAtMs": now_ms,
+            }, sort_keys=True, separators=(",", ":"))
+
+        fs, space = self._resolve()
+        try:
+            stored = update_blocks(fs, space, conversation_id, change, retry=False, expected_version=expected_version)
+        except _Unpublished:
+            return None
+        return _likes(stored).get(block_id, set())
 
 
 def append_blocks(fs: Any, space: str, conversation_id: str, items: BlockMap) -> BlockMap:
