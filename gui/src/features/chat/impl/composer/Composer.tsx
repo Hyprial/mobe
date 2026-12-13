@@ -18,25 +18,9 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } f
 import { useNotifyUnavailable } from '../../../../components/notifications';
 import { Button, IconButton } from '../../../../components/primitives';
 import type { ChatComposerModel, ComposerSendOptions } from '../chat-view-model';
+import { parseRecapTags } from '../message/recap-model';
 import { MentionPopover } from './MentionPopover';
 import { filterMentionCandidates, insertMention, mentionQuery, type MentionCandidate } from './mention-model';
-
-const MAX_RECAP_TAGS = 8;
-const MAX_RECAP_TAG_LENGTH = 32;
-const RECAP_TAG_PATTERN = /^[^#\s]+$/;
-
-function parseComposerTags(raw: string): readonly string[] {
-  const tags: string[] = [];
-  const seen = new Set<string>();
-  for (const part of raw.split(/[,，\s]+/)) {
-    const cleaned = part.trim().replace(/^#+/, '');
-    if (!cleaned || cleaned.length > MAX_RECAP_TAG_LENGTH || !RECAP_TAG_PATTERN.test(cleaned) || seen.has(cleaned)) continue;
-    seen.add(cleaned);
-    tags.push(cleaned);
-    if (tags.length >= MAX_RECAP_TAGS) break;
-  }
-  return tags;
-}
 
 export interface ComposerProps {
   readonly model: ChatComposerModel;
@@ -97,7 +81,7 @@ export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMen
   function send(): void {
     if (!canSend || composing.current) return;
     if (recapMode) {
-      const tags = parseComposerTags(recapTags);
+      const tags = parseRecapTags(recapTags);
       onSend(model.draft, { kind: 'recap', ...(tags.length > 0 ? { tags } : {}) });
       setRecapMode(false);
       setRecapTags('');

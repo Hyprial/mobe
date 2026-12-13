@@ -27,7 +27,7 @@ import type { OperationStatus } from '../../../state/operation-lifecycle';
 import type { ObjectPanelSubject } from '../../../state/routes';
 import type { MentionCandidatesModel } from './composer/mention-model';
 import { chatItems, type ChatItem, type QuoteModel } from './message/message-view-model';
-import type { RecapActions, RecapItemModel, RecapShareTarget, SummarizeModel } from './message/recap-model';
+import type { RecapActions, RecapBlockOverlay } from './message/recap-model';
 
 export type ChatStatus = 'landing' | 'loading' | 'ready' | 'empty' | 'error';
 
@@ -70,8 +70,6 @@ export interface ChatViewModel {
   readonly outgoing: OutgoingModel | null;
   readonly recovery: { readonly notice: string } | null;
   readonly focusMessageId: string | null;
-  readonly summarize: SummarizeModel | null;
-  readonly shareTarget: RecapShareTarget;
   readonly suggestions: readonly string[];
 }
 
@@ -127,9 +125,11 @@ export interface ChatModelInput {
   readonly mentions?: readonly { readonly id: string; readonly label: string }[];
   readonly mentionCandidates?: MentionCandidatesModel | null;
   readonly focusMessageId?: string | null;
-  readonly recaps?: ReadonlyMap<string, RecapItemModel>;
-  readonly summarize?: SummarizeModel | null;
-  readonly shareTarget?: RecapShareTarget;
+  readonly selfId?: string;
+  readonly canPublishRecap?: boolean;
+  readonly isOwner?: boolean;
+  readonly resolveName?: (principalId: string) => string;
+  readonly recapOverlays?: ReadonlyMap<string, RecapBlockOverlay>;
 }
 
 const DIRECT_STARTERS = ['帮我整理今天的待办', '解释一个技术概念', '给这段文字润色'] as const;
@@ -180,7 +180,16 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
     notice: input.notice ?? null,
     subject,
     items: subject && history
-      ? chatItems(history.messages, { kind: subject.kind, now: input.now, peerName: subject.title, recaps: input.recaps })
+      ? chatItems(history.messages, {
+        kind: subject.kind,
+        now: input.now,
+        peerName: subject.title,
+        selfId: input.selfId,
+        canPublishRecap: !closed && input.canPublishRecap === true,
+        isOwner: !closed && input.isOwner === true,
+        resolveName: input.resolveName,
+        recapOverlays: input.recapOverlays,
+      })
       : [],
     history: {
       canLoadOlder: history?.canLoadOlder === true,
@@ -202,8 +211,6 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
     outgoing,
     recovery: input.recovery ?? null,
     focusMessageId: subject ? input.focusMessageId ?? null : null,
-    summarize: subject && !closed ? input.summarize ?? null : null,
-    shareTarget: input.shareTarget ?? { org: null, name: '当前组织' },
     suggestions: capability === 'ready' && subject?.kind === 'direct' && history?.status === 'new'
       ? DIRECT_STARTERS : [],
   };
