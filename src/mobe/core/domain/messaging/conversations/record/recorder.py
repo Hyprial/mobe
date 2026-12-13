@@ -27,8 +27,8 @@ Decision notes (phase A, S6; merged plan §2.0, §3 "Drop gating", Q5, Q9):
   pass that reads no threaded row, so an idle daemon composes nothing.
   A conversation is not a cell (owner ruling 2026-11-16): the recorder
   creates and ensures no cell document, never touches the cell runtime,
-  and appends the entry straight to the segment under
-  ``cells/conversation/<c.id>/rec-<writer>/`` in the owner-home space,
+  and appends the entry to the conversation file
+  ``conversations/<c.id>.blocks`` in the owner-home space,
   where the ``c.`` id is ``conversation_cell_id`` of the local authority.
 - Only a record that read back byte-identical with the original payload
   digest is granted; a grant carries the per-agent
@@ -127,9 +127,9 @@ from mobe.core.domain.messaging.conversations.record.contracts import (
     entry_key,
 )
 from mobe.core.domain.messaging.conversations.record.redaction import no_redaction
-from mobe.core.domain.messaging.conversations.record.segments import (
+from mobe.core.domain.messaging.conversations.record.blocks import (
     ENTRY_MAX_BYTES,
-    SegmentStore,
+    BlockStore,
 )
 from mobe.core.domain.messaging.conversations.record.store import (
     SKIPPED_PREFIX,
@@ -275,7 +275,7 @@ class ConversationRecorder:
         *,
         feed: InteractionFeed,
         authority: Callable[[], str],
-        segments: SegmentStore,
+        blocks: BlockStore,
         store: RecordStore,
         thread_id_for: ThreadIdFor,
         retention_for: RetentionFor = _no_retention,
@@ -292,7 +292,7 @@ class ConversationRecorder:
             raise ValueError(f"page_limit must be in 1..{PAGE_LIMIT}")
         self._feed = feed
         self._authority = authority
-        self._segments = segments
+        self._blocks = blocks
         self._store = store
         self._thread_id_for = thread_id_for
         self._retention_for = retention_for
@@ -455,14 +455,12 @@ class ConversationRecorder:
                 failed_at = first if failed_at is None else min(failed_at, first)
                 continue
             try:
-                recorded, seq = self._segments.append(
+                recorded = self._blocks.append(
                     authority.get(), cell_id, [item.entry for item in items],
-                    self._store.segment(cell_id),
                 )
             except RecordUnavailable as error:
                 failed_at, failure = items[0].row.position, str(error) or "orgfs"
                 continue
-            self._store.set_segment(cell_id, seq)
             for item in items:
                 ref, stored = recorded[item.entry.key]
                 self._settle(item, ref, stored, tally)

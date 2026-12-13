@@ -1,14 +1,13 @@
-"""The recorder's local state: feed cursors, the record index and segments.
+"""The recorder's local state: feed cursors, the record index and body grants.
 
 Decision notes (phase A, S6; plan §3 "New databases"):
 
 - ``conversation-records.sqlite3`` in the daemon state directory holds only
   bookkeeping, never a body: the feed cursor per source, one status row per
-  recorded or skipped ``(source, position, payload sha256)``, and the
-  current segment number per conversation record id.  It is in
+  recorded or skipped ``(source, position, payload sha256)``.  It is in
   ``MIGRATION_DATABASES``; it stores no owner spelling (cell ids are
   digests, refs name space ids and paths).
-- Losing this file is safe: the cursor restarts at 0, and the segment
+- Losing this file is safe: the cursor restarts at 0, and the file
   read-back finds entries already written by key, so nothing is appended
   twice and grants are re-issued idempotently.
 - Status values: ``recorded`` (written and read back, grant pending),
@@ -73,10 +72,6 @@ class RecordStore:
             self._db.execute(
                 "CREATE INDEX IF NOT EXISTS records_pending ON records(updated_at_ms) "
                 f"WHERE status = '{STATUS_RECORDED}'"
-            )
-            self._db.execute(
-                "CREATE TABLE IF NOT EXISTS segments ("
-                "cell_id TEXT PRIMARY KEY, seq INTEGER NOT NULL)"
             )
 
     @property
@@ -150,21 +145,6 @@ class RecordStore:
                 (STATUS_RECORDED, limit),
             ).fetchall()
         return tuple(PendingGrant(str(r[0]), int(r[1]), str(r[2]), str(r[3])) for r in rows)
-
-    def segment(self, cell_id: str) -> int:
-        with self._lock:
-            row = self._db.execute(
-                "SELECT seq FROM segments WHERE cell_id = ?", (cell_id,)
-            ).fetchone()
-        return 0 if row is None else int(row[0])
-
-    def set_segment(self, cell_id: str, seq: int) -> None:
-        with self._lock, self._db:
-            self._db.execute(
-                "INSERT INTO segments(cell_id, seq) VALUES (?, ?) "
-                "ON CONFLICT(cell_id) DO UPDATE SET seq = excluded.seq",
-                (cell_id, seq),
-            )
 
     def close(self) -> None:
         with self._lock:

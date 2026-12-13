@@ -20,10 +20,11 @@ future store implementations from having to import the tree engine.
 
 from __future__ import annotations
 
+
 from dataclasses import dataclass, field
 from typing import Callable, Literal, Mapping, Protocol
 
-from mobe.core.runtime.ports import SpaceMember, SpaceMembersSnapshot
+from mobe.core.runtime.ports import SpaceMember, SpaceMembersSnapshot, StorageError
 from mobe.kernel import ipc_errors
 
 NodeRef = str
@@ -36,17 +37,8 @@ OWNER_HOME_KIND = "mobe-owner-home"
 OWNER_HOME_NAME = "mobe-home"
 
 
-class OrgFsError(Exception):
-    """A stable, wire-compatible orgfs error."""
-
-    code: str
-    details: dict[str, object]
-
-    def __init__(self, code: str, details: dict[str, object] | None = None) -> None:
-        self.code = code
-        self.details = dict(details or {})
-        self.message = str(self.details.pop("message", None) or code)
-        super().__init__(code if self.message == code else f"{code}: {self.message}")
+class OrgFsError(StorageError):
+    """A storage error in the OrgFS vocabulary."""
 
 
 def require_space_owner(author: str, space: SpaceInfo) -> None:

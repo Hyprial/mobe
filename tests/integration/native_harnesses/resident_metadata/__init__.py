@@ -63,6 +63,7 @@ moved to the install-script channel (2026-12-10).
 """
 HISTORICAL_ROWS = frozenset(
     {
+        "daemon/impl/conversations/record/segments.py",
         "daemon/impl/model_probe/__init__.py",
         "daemon/impl/model_probe/network.py",
         "daemon/impl/model_probe/request.py",

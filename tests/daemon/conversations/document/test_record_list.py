@@ -97,8 +97,7 @@ def test_a_warm_list_makes_no_orgfs_listing(golden_daemon, monkeypatch) -> None:
     booted.send(ALPHA, BETA, "conv-c", "d")
     booted.settle()
     heads = _heads(booted.listed(ALPHA))
-    homes = booted.app._conversation_placement.read_spaces(booted.fs, OWNER_PRINCIPAL)
-    assert documents.listings == listings + len(homes)
+    assert documents.listings == listings
     assert documents.reads == reads + 1
     assert heads[cell_of(ALPHA, BETA, "conv-c")]["messages"] == 2
 
