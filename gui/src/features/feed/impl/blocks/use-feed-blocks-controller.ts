@@ -1,0 +1,559 @@
+/**
+ * Decision record (GUI rework P5, 2026-12-09; conversation recap blocks #746, 2026-12-13):
+ * - The route is the only filter state. Every block is keyed by `(conversationId, blockId)` (`feedBlockKey`);
+ *   no `postId` or separate feed post store exists.
+ * - Like, save and unpublish show the daemon's accepted answer, never a guess. Unpublish calls
+ *   `feed.publish({ conversationId, blockId, published: false })` and removes the card from the feed immediately
+ *   while leaving the original recap block in its conversation.
+ * - Unread clears only after the dwell rule (1200 ms fully visible, window focused, no popover open) through
+ *   unified `feed.read({ items: [{ conversationId, blockId }] })` (for related events `blockId = event.messageId`).
+ * - `route.shareLink` resolves `mobe://feed/<conversationId>/<blockId>` via `feed.blocks.ref.resolve` and lands on
+ *   `{ page: 'feed', block: { conversationId, blockId } }`.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAvatars, type AvatarPorts } from '../../../avatar';
+import type { FeedBlockRef, FeedFilter, GuiRoute } from '../../../../state/routes';
+import type { FeedBlocksApi } from './feed-blocks-api';
+import { FEED_COPY, NOT_JOINED, isBlockGone, type FeedReadOutcome, type FeedWriteOutcome } from './feed-blocks-outcomes';
+import { feedBlockKey, feedHeader, feedListOf, feedListParams, feedRoute, routeForList, type FeedBlocksRoute, type FeedList } from './feed-blocks-filter';
+import { isFeedRef } from './feed-blocks-ref';
+import { refreshFeedStatus } from './feed-blocks-store';
+import {
+  feedAvatarKeys,
+  toCardViewModel,
+  toRelatedItem,
+  toReplyItem,
+  type FeedActions,
+  type FeedItem,
+  type FeedRelatedEvent,
+  type FeedStatus,
+  type FeedViewModel,
+} from './feed-blocks-view-model';
+import { createDwellTracker, type DwellTracker } from '../model/read-dwell';
+import { useFeedReply, type FeedReplyPort } from './use-feed-blocks-reply';
+
+export const FEED_TARGET_MS = 1500;
+export const FEED_COPIED_MS = 2000;
+
+export interface FeedClipboard {
+  writeText(text: string): Promise<void>;
+}
+
+export interface FeedControllerInput {
+  readonly draftOwner?: string | null;
+  readonly feed: FeedBlocksApi | undefined;
+  readonly avatar?: AvatarPorts;
+  readonly reply?: FeedReplyPort;
+  readonly route: { readonly filter?: FeedFilter; readonly block?: FeedBlockRef; readonly shareLink?: string };
+  readonly viewedOrg: string | null;
+  readonly popoverOpen: boolean;
+  readonly navigate: (route: GuiRoute | FeedBlocksRoute) => void;
+  readonly toast: (message: string) => void;
+  readonly notifyUnavailable: (subject: string, detail: { readonly source?: string; readonly code?: string }) => void;
+  readonly clipboard?: FeedClipboard | null;
+  readonly now?: () => number;
+}
+
+interface ListState {
+  readonly status: FeedStatus;
+  readonly errorText: string | null;
+  readonly items: readonly FeedItem[];
+  readonly related: readonly FeedRelatedEvent[];
+  readonly total: number | null;
+  readonly nextCursor: string | null;
+  readonly loadingMore: boolean;
+}
+
+const LOADING: ListState = { status: 'loading', errorText: null, items: [], related: [], total: null, nextCursor: null, loadingMore: false };
+const NO_PENDING = { like: false, save: false, unpublish: false };
+
+function withoutItem(state: ListState, blockKey: string): ListState {
+  if (!state.items.some((item) => feedBlockKey(item) === blockKey)) return state;
+  const items = state.items.filter((item) => feedBlockKey(item) !== blockKey);
+  const total = state.total === null ? null : Math.max(0, state.total - 1);
+  const status = items.length === 0 && state.nextCursor === null && state.status === 'ready' ? 'empty' : state.status;
+  return { ...state, items, total, status };
+}
+
+function refFailureCopy(code: string | null): string {
+  if (isBlockGone(code)) return FEED_COPY.postUnavailable;
+  if (code === NOT_JOINED) return FEED_COPY.notJoined;
+  if (code === 'FEED_REF_INVALID' || code === 'INVALID_ARGUMENT') return FEED_COPY.refInvalid;
+  return FEED_COPY.loadFailed;
+}
+
+function defaultClipboard(): FeedClipboard | null {
+  return typeof navigator !== 'undefined' && navigator.clipboard ? navigator.clipboard : null;
+}
+
+function windowFocused(): boolean {
+  return typeof document === 'undefined' || document.hasFocus();
+}
+
+function filterKey(filter: FeedFilter | undefined): string {
+  if (filter === undefined) return 'all';
+  if (filter.kind === 'tag') return `tag:${filter.tag}`;
+  if (filter.kind === 'conversation') return `conversation:${filter.conversationId}`;
+  return filter.kind;
+}
+
+export function useFeedBlocksController(input: FeedControllerInput): { readonly model: FeedViewModel; readonly actions: FeedActions } {
+  const { feed, route, viewedOrg, navigate, toast, notifyUnavailable } = input;
+  const now = input.now ?? Date.now;
+  const clipboard = input.clipboard === undefined ? defaultClipboard() : input.clipboard;
+  const list: FeedList = feedListOf(route.filter);
+  const key = filterKey(route.filter);
+  const focusBlockKey = route.block ? feedBlockKey(route.block) : null;
+
+  const listKey = `${key}|${viewedOrg ?? ''}`;
+  const [loaded, setState] = useState<ListState>(LOADING);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const state = loadedKey === listKey ? loaded : LOADING;
+  const [reload, setReload] = useState(0);
+  const [pending, setPending] = useState<ReadonlyMap<string, { like: boolean; save: boolean; unpublish: boolean }>>(new Map());
+  const [shareDialog, setShareDialog] = useState<{ blockKey: string; link: string } | null>(null);
+  const [copiedBlockKey, setCopiedBlockKey] = useState<string | null>(null);
+  const [targetedBlockKey, setTargetedBlockKey] = useState<string | null>(null);
+  const [focused, setFocused] = useState(windowFocused);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const routedBlockKey = useRef(focusBlockKey);
+  routedBlockKey.current = focusBlockKey;
+  const generation = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const setItems = useCallback((change: (items: readonly FeedItem[]) => readonly FeedItem[]) => {
+    setState((current) => ({ ...current, items: change(current.items) }));
+  }, []);
+
+  const refused = useCallback((subject: string, outcome: { readonly source: string; readonly code: string }) => {
+    notifyUnavailable(subject, { source: outcome.source, code: outcome.code });
+  }, [notifyUnavailable]);
+
+  const failedRead = useCallback(<T,>(outcome: Exclude<FeedReadOutcome<T>, { status: 'ok' }>): Partial<ListState> => {
+    if (outcome.status === 'method-refused') {
+      refused('动态', outcome);
+      return { status: 'unavailable', errorText: null };
+    }
+    if (outcome.code === NOT_JOINED) return { status: 'unavailable', errorText: FEED_COPY.notJoined };
+    return { status: 'error', errorText: FEED_COPY.loadFailed };
+  }, [refused]);
+
+  useEffect(() => {
+    if (!feed) return undefined;
+    let live = true;
+    generation.current += 1;
+    setState(LOADING);
+    setLoadedKey(listKey);
+    const params = feedListParams(route.filter, viewedOrg);
+    if (params === null) {
+      void feed.related({ limit: 20, ...(viewedOrg === null ? {} : { org: viewedOrg }) }).then((outcome) => {
+        if (!live) return;
+        if (outcome.status !== 'ok') {
+          setState({ ...LOADING, ...failedRead(outcome) });
+          return;
+        }
+        const { items, nextCursor } = outcome.value;
+        setState({ ...LOADING, status: items.length === 0 ? 'empty' : 'ready', related: items, nextCursor });
+      });
+    } else {
+      void feed.list(params).then((outcome) => {
+        if (!live) return;
+        if (outcome.status !== 'ok') {
+          setState({ ...LOADING, ...failedRead(outcome) });
+          return;
+        }
+        const { items, nextCursor, total } = outcome.value;
+        setState({ ...LOADING, status: items.length === 0 ? 'empty' : 'ready', items, nextCursor, total });
+      });
+    }
+    return () => { live = false; };
+  }, [feed, key, viewedOrg, listKey, reload, failedRead]);
+
+  const loadMore = useCallback(() => {
+    const current = stateRef.current;
+    if (!feed || current.nextCursor === null || current.loadingMore) return;
+    const cursor = current.nextCursor;
+    const started = generation.current;
+    setState((s) => ({ ...s, loadingMore: true }));
+    const params = feedListParams(route.filter, viewedOrg, cursor);
+    const done = (outcome: FeedReadOutcome<unknown>, change: (s: ListState) => Partial<ListState>) => {
+      if (!mounted.current || generation.current !== started) return;
+      setState((s) => ({ ...s, loadingMore: false, ...(outcome.status === 'ok' ? change(s) : {}) }));
+      if (outcome.status === 'method-refused') refused('动态', outcome);
+      else if (outcome.status === 'error') toast(FEED_COPY.loadFailed);
+    };
+    if (params === null) {
+      void feed.related({ limit: 20, cursor, ...(viewedOrg === null ? {} : { org: viewedOrg }) }).then((outcome) => {
+        done(outcome, (s) => {
+          if (outcome.status !== 'ok') return {};
+          const known = new Set(s.related.map((item) => item.eventId));
+          return { related: [...s.related, ...outcome.value.items.filter((item) => !known.has(item.eventId))], nextCursor: outcome.value.nextCursor };
+        });
+      });
+      return;
+    }
+    void feed.list(params).then((outcome) => {
+      done(outcome, (s) => {
+        if (outcome.status !== 'ok') return {};
+        const known = new Set(s.items.map((item) => feedBlockKey(item)));
+        return {
+          items: [...s.items, ...outcome.value.items.filter((item) => !known.has(feedBlockKey(item)))],
+          nextCursor: outcome.value.nextCursor,
+          total: outcome.value.total,
+        };
+      });
+    });
+  }, [feed, refused, route.filter, toast, viewedOrg]);
+
+  const reread = useCallback(async (block: FeedBlockRef) => {
+    if (!feed) return;
+    const blockKey = feedBlockKey(block);
+    const started = generation.current;
+    const outcome = await feed.get(block, viewedOrg);
+    if (!mounted.current || generation.current !== started) return;
+    if (outcome.status === 'ok') {
+      const fresh = outcome.value.item;
+      setItems((items) => items.map((item) => (feedBlockKey(item) === blockKey ? fresh : item)));
+    } else if (outcome.status === 'error' && isBlockGone(outcome.code)) {
+      setState((s) => withoutItem(s, blockKey));
+      toast(FEED_COPY.postUnavailable);
+    }
+  }, [feed, setItems, toast, viewedOrg]);
+
+  const itemOf = (blockKey: string) => stateRef.current.items.find((item) => feedBlockKey(item) === blockKey);
+
+  const markPending = useCallback((blockKey: string, field: 'like' | 'save' | 'unpublish', value: boolean) => {
+    setPending((current) => {
+      const next = new Map(current);
+      next.set(blockKey, { ...(current.get(blockKey) ?? NO_PENDING), [field]: value });
+      return next;
+    });
+  }, []);
+
+  const toggle = useCallback((blockKey: string, field: 'like' | 'save') => {
+    const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
+    if (!feed || !item || pending.get(blockKey)?.[field]) return;
+    const block: FeedBlockRef = { conversationId: item.conversationId, blockId: item.blockId };
+    const started = generation.current;
+    markPending(blockKey, field, true);
+    const request: Promise<FeedWriteOutcome<{ liked?: boolean; likeCount?: number; saved?: boolean }>> = field === 'like'
+      ? feed.setLiked(block, !item.liked)
+      : feed.setSaved(block, !item.saved);
+    void request.then((outcome) => {
+      if (!mounted.current) return;
+      markPending(blockKey, field, false);
+      if (outcome.status === 'accepted') {
+        const value = outcome.value;
+        const removed = generation.current === started && (
+          (field === 'like' && list === 'liked' && value.liked === false)
+          || (field === 'save' && list === 'saved' && value.saved === false));
+        if (removed) {
+          setState((s) => withoutItem(s, blockKey));
+          return;
+        }
+        setItems((items) => items.map((entry) => (feedBlockKey(entry) !== blockKey ? entry : field === 'like'
+          ? { ...entry, liked: value.liked ?? entry.liked, likeCount: value.likeCount ?? entry.likeCount }
+          : { ...entry, saved: value.saved ?? entry.saved })));
+        return;
+      }
+      if (outcome.status === 'method-refused') {
+        refused(field === 'like' ? '喜欢' : '收藏', outcome);
+        return;
+      }
+      toast(FEED_COPY.writeFailed);
+      void reread(block);
+    });
+  }, [feed, list, markPending, pending, refused, reread, setItems, toast]);
+
+  const unpublish = useCallback((blockKey: string) => {
+    const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
+    if (!feed || !item || !item.canUnpublish || pending.get(blockKey)?.unpublish) return;
+    const block: FeedBlockRef = { conversationId: item.conversationId, blockId: item.blockId };
+    const started = generation.current;
+    markPending(blockKey, 'unpublish', true);
+    void feed.setPublished({ conversationId: item.conversationId, blockId: item.blockId, published: false }).then((outcome) => {
+      if (!mounted.current) return;
+      markPending(blockKey, 'unpublish', false);
+      if (outcome.status === 'accepted') {
+        if (generation.current === started && outcome.value.published === false) {
+          setState((s) => withoutItem(s, blockKey));
+        }
+        toast(FEED_COPY.unpublished);
+        void refreshFeedStatus(feed, viewedOrg);
+        return;
+      }
+      if (outcome.status === 'method-refused') {
+        refused('下架', outcome);
+        return;
+      }
+      toast(FEED_COPY.writeFailed);
+      void reread(block);
+    });
+  }, [feed, markPending, pending, refused, reread, toast, viewedOrg]);
+
+  const markBlockRead = useCallback((blockKey: string) => {
+    const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
+    if (!feed || !item) return;
+    void feed.markRead([{ conversationId: item.conversationId, blockId: item.blockId }]).then((outcome) => {
+      if (!mounted.current || outcome.status !== 'accepted') return;
+      const cleared = new Set(outcome.value.cleared.map((entry) => feedBlockKey(entry)));
+      setItems((items) => items.map((entry) => (cleared.has(feedBlockKey(entry)) ? { ...entry, unread: false } : entry)));
+      void refreshFeedStatus(feed, viewedOrg);
+    });
+  }, [feed, setItems, viewedOrg]);
+
+  const markRelatedRead = useCallback((eventId: string) => {
+    const event = stateRef.current.related.find((item) => item.eventId === eventId);
+    if (!feed || !event) return;
+    void feed.markRead([{ conversationId: event.conversationId, blockId: event.messageId }]).then((outcome) => {
+      if (!mounted.current || outcome.status !== 'accepted') return;
+      const cleared = new Set(outcome.value.cleared.map((entry) => feedBlockKey(entry)));
+      setState((s) => ({
+        ...s,
+        related: s.related.map((item) => (
+          cleared.has(feedBlockKey({ conversationId: item.conversationId, blockId: item.messageId }))
+            ? { ...item, unread: false } : item
+        )),
+      }));
+      void refreshFeedStatus(feed, viewedOrg);
+    });
+  }, [feed, viewedOrg]);
+
+  const markBlockReadRef = useRef(markBlockRead);
+  markBlockReadRef.current = markBlockRead;
+  const markRelatedReadRef = useRef(markRelatedRead);
+  markRelatedReadRef.current = markRelatedRead;
+  const blockDwell = useRef<DwellTracker | null>(null);
+  const relatedDwell = useRef<DwellTracker | null>(null);
+  const gateOpen = focused && !input.popoverOpen;
+  useEffect(() => {
+    blockDwell.current = createDwellTracker({ onDwell: (id) => markBlockReadRef.current(id), gate: gateOpen });
+    relatedDwell.current = createDwellTracker({ onDwell: (id) => markRelatedReadRef.current(id), gate: gateOpen });
+    return () => {
+      blockDwell.current?.dispose();
+      relatedDwell.current?.dispose();
+      blockDwell.current = null;
+      relatedDwell.current = null;
+    };
+  }, [key, viewedOrg]);
+  useEffect(() => {
+    blockDwell.current?.setGate(gateOpen);
+    relatedDwell.current?.setGate(gateOpen);
+  }, [gateOpen]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onFocus = () => setFocused(true);
+    const onBlur = () => setFocused(false);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  const targeted = useRef<{ readonly route: object; readonly listKey: string } | null>(null);
+  useEffect(() => {
+    const block = route.block;
+    if (!feed || block === undefined || state.status === 'loading' || state.status === 'unavailable') return;
+    if (targeted.current?.route === route && targeted.current.listKey === listKey) return;
+    targeted.current = { route, listKey };
+    const blockKey = feedBlockKey(block);
+    if (stateRef.current.items.some((item) => feedBlockKey(item) === blockKey)) {
+      setTargetedBlockKey(blockKey);
+      return;
+    }
+    const started = generation.current;
+    void feed.get(block, viewedOrg).then((outcome) => {
+      if (!mounted.current || generation.current !== started || routedBlockKey.current !== blockKey) return;
+      if (outcome.status === 'ok') {
+        const item = outcome.value.item;
+        setState((s) => ({
+          ...s,
+          status: 'ready',
+          items: s.items.some((entry) => feedBlockKey(entry) === blockKey) ? s.items : [item, ...s.items],
+        }));
+        setTargetedBlockKey(blockKey);
+      } else if (outcome.status === 'method-refused') {
+        refused('动态', outcome);
+      } else if (outcome.code === NOT_JOINED) {
+        setState({ ...LOADING, status: 'unavailable', errorText: FEED_COPY.notJoined });
+      } else {
+        toast(isBlockGone(outcome.code) ? FEED_COPY.postUnavailable : FEED_COPY.loadFailed);
+      }
+    });
+  }, [feed, listKey, refused, route, state.status, toast, viewedOrg]);
+
+  useEffect(() => {
+    if (targetedBlockKey === null) return undefined;
+    const timer = setTimeout(() => { if (mounted.current) setTargetedBlockKey(null); }, FEED_TARGET_MS);
+    return () => clearTimeout(timer);
+  }, [targetedBlockKey]);
+
+  const landed = useRef<string | null>(null);
+  useEffect(() => {
+    const ref = route.shareLink;
+    if (ref === undefined) {
+      landed.current = null;
+      return undefined;
+    }
+    if (!feed || landed.current === ref) return undefined;
+    landed.current = ref;
+    if (!isFeedRef(ref)) {
+      toast(FEED_COPY.refInvalid);
+      navigate(feedRoute());
+      return undefined;
+    }
+    let live = true;
+    let answered = false;
+    void feed.resolveRef(ref).then((outcome) => {
+      answered = true;
+      if (!live || !mounted.current) return;
+      if (outcome.status === 'ok') {
+        if (viewedOrg !== null && outcome.value.org !== null && outcome.value.org !== viewedOrg) {
+          toast(FEED_COPY.orgMismatch);
+          navigate(feedRoute());
+          return;
+        }
+        navigate(feedRoute(undefined, { conversationId: outcome.value.conversationId, blockId: outcome.value.blockId }));
+        return;
+      }
+      if (outcome.status === 'method-refused') refused('动态', outcome);
+      else toast(refFailureCopy(outcome.code));
+      navigate(feedRoute());
+    });
+    return () => {
+      live = false;
+      if (!answered && landed.current === ref) landed.current = null;
+    };
+  }, [feed, navigate, refused, route.shareLink, toast, viewedOrg]);
+
+  useEffect(() => {
+    if (copiedBlockKey === null) return undefined;
+    const timer = setTimeout(() => { if (mounted.current) setCopiedBlockKey(null); }, FEED_COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copiedBlockKey]);
+
+  const reply = useFeedReply({
+    feed,
+    post: input.reply,
+    draftScope: input.draftOwner ? JSON.stringify([input.draftOwner, viewedOrg]) : undefined,
+    toast,
+    notifyUnavailable,
+    onSent: (block) => { void reread(block); },
+  });
+
+  const avatarKeys = useMemo(
+    () => feedAvatarKeys(state.items, reply.allReplies, state.related),
+    [state.items, state.related, reply.allReplies],
+  );
+  const avatars = useAvatars(input.avatar, avatarKeys);
+
+  const share = useCallback((blockKey: string) => {
+    const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
+    if (!item) return;
+    const open = () => setShareDialog({ blockKey, link: item.ref });
+    if (!clipboard) {
+      open();
+      return;
+    }
+    clipboard.writeText(item.ref).then(
+      () => { if (mounted.current) setCopiedBlockKey(blockKey); },
+      () => { if (mounted.current) open(); },
+    );
+  }, [clipboard]);
+
+  const copyShareLink = useCallback(() => {
+    const dialog = shareDialog;
+    if (!dialog || !clipboard) return;
+    clipboard.writeText(dialog.link).then(() => {
+      if (!mounted.current) return;
+      setShareDialog(null);
+      setCopiedBlockKey(dialog.blockKey);
+    }, () => {});
+  }, [clipboard, shareDialog]);
+
+  const openSource = useCallback((blockKey: string) => {
+    const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
+    if (!item) return;
+    navigate({ page: 'chat', conversationId: item.conversationId, focusMessageId: item.blockId });
+  }, [navigate]);
+
+  const nowMs = now();
+  const sourceName = route.filter?.kind === 'conversation' && state.items[0]
+    ? { kind: state.items[0].conversationKind, title: state.items[0].conversationTitle }
+    : null;
+  const model: FeedViewModel = {
+    status: feed ? state.status : 'unavailable',
+    header: feedHeader(route.filter, state.total, sourceName),
+    cards: list === 'related' ? [] : state.items.map((item) => {
+      const blockKey = feedBlockKey(item);
+      return toCardViewModel(item, {
+        list,
+        nowMs,
+        avatars,
+        pending: pending.get(blockKey) ?? NO_PENDING,
+        targeted: targetedBlockKey === blockKey,
+        replies: reply.repliesFor(item, (reply.threads.get(blockKey)?.replies ?? []).map((entry) => toReplyItem(entry, avatars))),
+      });
+    }),
+    related: list === 'related' ? state.related.map((event) => toRelatedItem(event, nowMs, avatars)) : [],
+    focusBlockKey,
+    hasMore: state.nextCursor !== null,
+    loadingMore: state.loadingMore,
+    shareDialog,
+    copiedBlockKey,
+    errorText: state.errorText,
+  };
+
+  const actions: FeedActions = feed ? {
+    onSelectList: (next) => navigate(routeForList(next)),
+    onOpenRelated: (eventId) => {
+      const event = stateRef.current.related.find((item) => item.eventId === eventId);
+      if (!event) return;
+      const block: FeedBlockRef = { conversationId: event.conversationId, blockId: event.blockId };
+      reply.open(block, { messageId: event.messageId, author: event.from.displayName });
+      navigate(feedRoute(undefined, block));
+    },
+    onRelatedVisible: (eventId, visible) => {
+      const event = stateRef.current.related.find((item) => item.eventId === eventId);
+      if (event?.unread) relatedDwell.current?.visible(eventId, visible);
+    },
+    onTag: (tag) => navigate(feedRoute({ kind: 'tag', tag })),
+    onClearFilter: () => navigate(feedRoute()),
+    onOpenSource: openSource,
+    onOpenBlock: (blockKey) => {
+      const item = itemOf(blockKey);
+      if (item) navigate(feedRoute(undefined, { conversationId: item.conversationId, blockId: item.blockId }));
+    },
+    onToggleLike: (blockKey) => toggle(blockKey, 'like'),
+    onToggleSave: (blockKey) => toggle(blockKey, 'save'),
+    onUnpublish: unpublish,
+    onShare: share,
+    onCopyShareLink: clipboard ? copyShareLink : undefined,
+    onCloseShare: () => setShareDialog(null),
+    onToggleReplies: (blockKey) => {
+      const item = itemOf(blockKey);
+      if (item) reply.toggle({ conversationId: item.conversationId, blockId: item.blockId });
+    },
+    onRetryReplies: reply.retry,
+    onReplyTo: reply.replyTo,
+    onDraftChange: input.reply ? reply.setDraft : undefined,
+    onSubmitReply: input.reply ? (blockKey) => {
+      const item = itemOf(blockKey);
+      if (item) reply.submit(item);
+    } : undefined,
+    onCardVisible: (blockKey, visible) => {
+      if (itemOf(blockKey)?.unread) blockDwell.current?.visible(blockKey, visible);
+    },
+    onLoadMore: loadMore,
+    onRetry: () => setReload((value) => value + 1),
+  } : {};
+
+  return { model, actions };
+}
