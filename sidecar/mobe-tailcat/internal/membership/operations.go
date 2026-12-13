@@ -662,12 +662,132 @@ func (rows InvitationRecords) Withdraw(tailnetID, inviteID, generation string) (
 	}
 	record.State = InviteStateWithdrawn
 	rows[inviteID] = record
+	return record.withdrawResult(tailnetID), nil
+}
+
+func (record InvitationRecord) withdrawResult(tailnetID string) WithdrawResult {
 	return WithdrawResult{
-		TailnetID: tailnetID, SpaceID: record.SpaceID, InviteID: inviteID, Generation: generation,
+		TailnetID: tailnetID, SpaceID: record.SpaceID, InviteID: record.InviteID, Generation: record.Generation,
 		State: record.State, Withdrawn: true, Consumed: record.DeviceID != "",
 		Owner: record.Owner, DeviceID: record.DeviceID, Peer: record.Peer,
 		MasterPublic: record.MasterPublic, ServerPublic: record.ServerPublic,
-	}, nil
+	}
+}
+
+func (m *DecisionStore) authorityLocked(id string) (*storedTailnet[InvitationRecord], error) {
+	if m.closed || m.poisoned {
+		return nil, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	tn := m.store.Tailnets[id]
+	if tn == nil || !isAuthority(tn.Authority, m.self) {
+		return nil, fail("AUTHORITY_REQUIRED")
+	}
+	if tn.Closed {
+		return nil, fail("MEMBER_REVOKED")
+	}
+	return tn, nil
+}
+
+func (m *DecisionStore) Decisions(tailnetID, after string) (json.RawMessage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tn, err := m.authorityLocked(tailnetID)
+	if err != nil {
+		return nil, err
+	}
+	return InvitationRecords(tn.Invites).Decisions(tailnetID, after)
+}
+
+func (m *DecisionStore) prepareLocked(op, id, operation string, params any) (Receipt, error) {
+	if !ID(id, 1024) || !ID(operation, 128) {
+		return Receipt{}, fail("BAD_REQUEST")
+	}
+	if _, err := m.authorityLocked(id); err != nil {
+		return Receipt{}, err
+	}
+	normal := normalized(Request{Op: op, Params: marshal(params)}, m.self)
+	prior, ok := m.store.Operations[operation]
+	if !ok {
+		return Receipt{OperationID: operation, Op: op, TailnetID: id, Request: normal}, nil
+	}
+	if prior.Op != op || prior.TailnetID != id {
+		return Receipt{}, fail("OPERATION_CONFLICT")
+	}
+	var saved invitationRequest
+	if err := decodeParams(prior.Request, &saved); err != nil {
+		return Receipt{}, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	if string(normalized(Request{Op: saved.Op, Params: saved.Params}, saved.Sender)) != string(normal) {
+		return Receipt{}, fail("OPERATION_CONFLICT")
+	}
+	return prior, nil
+}
+
+func (m *DecisionStore) commitInvitationLocked(next membershipStore[InvitationRecord], r Receipt, result any) error {
+	data, err := bounded(result)
+	if err != nil {
+		return err
+	}
+	r.Result = data
+	next.Operations[r.OperationID] = r
+	return m.commit(next)
+}
+
+func (m *DecisionStore) Create(p CreateParams) (InviteV3, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.prepareLocked("invite-create", p.TailnetID, p.OperationID, p)
+	if err != nil {
+		return InviteV3{}, err
+	}
+	if r.Result != nil {
+		var out createResult
+		if err := decodeParams(r.Result, &out); err != nil {
+			return InviteV3{}, fail("MEMBERSHIP_STORE_INVALID")
+		}
+		rows := InvitationRecords(m.store.Tailnets[p.TailnetID].Invites)
+		if err := rows.CheckCreateReplay(p.OperationID, out.Invite); err != nil {
+			return InviteV3{}, err
+		}
+		return out.Invite, nil
+	}
+	next := cloneStore(m.store)
+	tn := next.Tailnets[p.TailnetID]
+	record, err := InvitationRecords(tn.Invites).Create(p, time.Now().UnixMilli())
+	if err != nil {
+		return InviteV3{}, err
+	}
+	inv := InviteV3{3, p.TailnetID, tn.Authority, record.InviteID, record.Token, record.ExpiresAtMs}
+	if err := m.commitInvitationLocked(next, r, createResult{Invite: inv}); err != nil {
+		return InviteV3{}, err
+	}
+	return inv, nil
+}
+
+func (m *DecisionStore) Withdraw(p WithdrawParams) (WithdrawResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.prepareLocked("invite-withdraw", p.TailnetID, p.OperationID, p)
+	if err != nil {
+		return WithdrawResult{}, err
+	}
+	if r.Result != nil {
+		var out WithdrawResult
+		if err := decodeParams(r.Result, &out); err != nil {
+			return WithdrawResult{}, fail("MEMBERSHIP_STORE_INVALID")
+		}
+		return out, nil
+	}
+	next := cloneStore(m.store)
+	rows := InvitationRecords(next.Tailnets[p.TailnetID].Invites)
+	out, err := rows.Withdraw(p.TailnetID, p.InviteID, p.Generation)
+	if err != nil {
+		return WithdrawResult{}, err
+	}
+	if err := m.commitInvitationLocked(next, r, out); err != nil {
+		return WithdrawResult{}, err
+	}
+	return out, nil
 }
 
 const maxResultBytes = MaxFrame - 1024
