@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.app.composition import build_model_gateway
+from mobe.core.app.composition import build_model_provider
 from mobe.core.app.session_plugins import (
     GatewayRecapGenerator,
     RecapDraft,
@@ -22,7 +22,7 @@ from mobe.core.app.session_plugins import (
     VisibleMessage,
     read_session_plugin_config,
 )
-from mobe.core.edge.adapters.provider.magpie import MagpieProvider
+from mobe.core.runtime.agent.interface import GatewayModels
 from mobe.core.runtime.ports import ModelProviderError
 from mobe.kernel import HookEvent, turn_event_payload
 
@@ -179,9 +179,11 @@ def test_gateway_recap_generator_uses_existing_magpie_provider_and_wraps_errors(
     monkeypatch.setenv("MAGPIE_ADDR", f"127.0.0.1:{server.server_address[1]}")
     req = RecapGenerationRequest(AGENT, CONV, "Earlier", ("old",), (VisibleMessage("m1", SENDER, "Ship", 10),), SessionPluginConfig())
     try:
-        gateway = build_model_gateway(tmp_path)
-        assert isinstance(gateway, MagpieProvider)
-        gen = GatewayRecapGenerator(model_gateway=gateway, resolve_agent_model=lambda _a: "provider/agent-model")
+        from dataclasses import replace
+
+        models = GatewayModels(build_model_provider(tmp_path), lambda *_: True)
+        gen = GatewayRecapGenerator(lambda *_: (None, models))
+        req = replace(req, config=SessionPluginConfig(model="provider/agent-model"))
         assert gen(req) == RecapDraft(body="Done.", tags=("design",))
         assert received[0][0] == "/v1/chat/completions" and received[0][1] == "Bearer magpie" and received[0][2]["model"] == "provider/agent-model"
     finally:
@@ -189,34 +191,30 @@ def test_gateway_recap_generator_uses_existing_magpie_provider_and_wraps_errors(
         server.server_close()
         thread.join(timeout=2.0)
 
-    class _NoFallback:
-        def __init__(self) -> None:
-            self.called = False
-
-        def list_models(self) -> tuple[str, ...]:
-            self.called = True
-            return ("catalog/should-not-be-used",)
-
-        def complete_chat(self, *a, **kw):
-            self.called = True
-            return {"choices": [{"message": {"content": "unexpected"}}]}
-
     class _Offline:
         def complete_chat(self, *a, **kw): raise ModelProviderError("gateway_offline")
 
     class _Empty:
         def complete_chat(self, *a, **kw): return {"choices": [{"message": {"content": "  "}}]}
 
-    no_fallback = _NoFallback()
-    with pytest.raises(RecapGenerationError, match="no configured or agent model"):
-        GatewayRecapGenerator(model_gateway=no_fallback, resolve_agent_model=lambda _a: None)(req)
-    assert no_fallback.called is False
-
     configured_req = RecapGenerationRequest(
         AGENT, CONV, None, (), (VisibleMessage("m1", SENDER, "Ship", 10),),
         SessionPluginConfig(model="provider/configured-model"),
     )
     with pytest.raises(RecapGenerationError, match="model completion failed"):
-        GatewayRecapGenerator(model_gateway=_Offline())(configured_req)
+        GatewayRecapGenerator(lambda *_: (None, GatewayModels(_Offline(), lambda *_: True)))(configured_req)
     with pytest.raises(RecapGenerationError, match="no text content"):
-        GatewayRecapGenerator(model_gateway=_Empty())(configured_req)
+        GatewayRecapGenerator(lambda *_: (None, GatewayModels(_Empty(), lambda *_: True)))(configured_req)
+
+
+def test_private_block_coverage_fields_are_validated_by_messaging():
+    from mobe.core.domain.messaging.interface import BlockEdit
+
+    edit = BlockEdit("b", "author", "recap", 1, (), "recap", "c2")
+    raw = json.loads(edit.to_wire())
+    assert raw["coveredCursor"] == "c2" and raw["pluginName"] == "recap"
+    assert BlockEdit.from_wire(edit.to_wire(), expected_block_id="b") == edit
+    for change in ({"pluginName": ""}, {"pluginName": None}, {"coveredCursor": 7}, {"coveredCursor": " "}):
+        assert BlockEdit.from_wire(json.dumps(raw | change), expected_block_id="b") is None
+    del raw["pluginName"]
+    assert BlockEdit.from_wire(json.dumps(raw), expected_block_id="b") is None

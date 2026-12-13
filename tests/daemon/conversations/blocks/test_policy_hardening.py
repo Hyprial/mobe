@@ -82,7 +82,7 @@ def test_partial_edits_refold_under_update_blocks_lock_without_clobbering(
     stored = read_block_edit(booted.app, conversation_id=group, block_id=recap["messageId"])
     assert stored is not None
     assert stored.message == "v2 body" and stored.tags == ("t2", "synced")
-    assert stored.plugin_name is None and stored.plugin_cursor is None
+    assert stored.plugin_name is None and stored.covered_cursor is None
 
 
 def test_concurrent_removal_and_revoke_caught_inside_update_blocks_callback(

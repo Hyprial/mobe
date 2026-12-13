@@ -127,7 +127,7 @@ def _resolve_member(
         TurnCompletion(
             agent_id=actor, conversation_id=cid, turn_id=turn_id, delivery_ids=tuple(ids),
             started_at_ms=started, ended_at_ms=ended, source=event.source,
-            sender=sender, legacy_conversation_id=legacy, event_id=event_id,
+            sender=sender, legacy_conversation_id=legacy, event_id=event_id, member=member,
         )
         for cid, (ids, sender, legacy) in grouped.items()
     )

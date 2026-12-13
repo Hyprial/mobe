@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from mobe.core.runtime.agent.interface import Coordinator, GatewayModels
 from mobe.core.runtime.ports import ModelProviderError
 
 from .contracts import (
@@ -49,24 +50,15 @@ class GatewayRecapGenerator:
     """Recap generator backed by the daemon's existing model-gateway runtime."""
 
     def __init__(
-        self,
-        *,
-        model_gateway: Any,
-        resolve_agent_model: Callable[[str], str | None] | None = None,
-        temperature: float = 0.2,
+        self, models_for: Callable[[str, str | None], tuple[Coordinator, GatewayModels]],
     ) -> None:
-        self._model_gateway = model_gateway
-        self._resolve_agent_model = resolve_agent_model
-        self._temperature = temperature
+        self._models_for = models_for
 
     def __call__(self, request: RecapGenerationRequest) -> RecapDraft:
-        model_id = self._select_model(request)
-        messages = build_recap_messages(request)
+        coordinator, models = self._models_for(request.agent_id, request.member)
         try:
-            response = self._model_gateway.complete_chat(
-                model_id,
-                messages,
-                temperature=self._temperature,
+            response = models.complete_chat(
+                coordinator, build_recap_messages(request), model=request.config.model, temperature=0.2,
             )
         except (ModelProviderError, OSError) as error:
             raise RecapGenerationError(
@@ -80,20 +72,6 @@ class GatewayRecapGenerator:
             )
         except ValueError as error:
             raise RecapGenerationError(str(error)) from error
-
-    def _select_model(self, request: RecapGenerationRequest) -> str:
-        if request.config.model:
-            return request.config.model
-        if self._resolve_agent_model is not None:
-            try:
-                bound = self._resolve_agent_model(request.agent_id)
-            except Exception:
-                bound = None
-            if isinstance(bound, str) and bound.strip():
-                return bound.strip()
-        raise RecapGenerationError(
-            "no configured or agent model available for recap generation"
-        )
 
 
 __all__ = ["GatewayRecapGenerator", "RecapGenerationError"]

@@ -1,5 +1,6 @@
 """Public model provider and user-delivery contracts for runtime callers and adapters."""
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -212,6 +213,12 @@ class DecisionModelExecution(ModelExecution):
 
 
 class ModelProviderPort(Protocol):
+    def complete_chat(
+        self, model_id: str, messages: Sequence[Mapping[str, str]], *, temperature: float = 0.2,
+    ) -> dict[str, object]:
+        """Complete a chat using a logical model selected by the runtime."""
+        ...
+
     def list_models(self) -> tuple[str, ...]:
         """Read exact logical IDs without starting the gateway.
 

@@ -23,6 +23,7 @@ from mobe.core.domain.messaging.conversations.record.blocks import (
 )
 from mobe.core.domain.messaging.conversations.record.kinds import (
     BlockEdit,
+    SessionBlock,
     BlockOverlays,
     BlockPublish,
     EMPTY_OVERLAYS,
@@ -100,6 +101,7 @@ from mobe.core.domain.messaging.conversations.record import (
 
 __all__ = [
     "BlockEdit",
+    "SessionBlock",
     "BlockOverlays",
     "BlockPublish",
     "EMPTY_OVERLAYS",

@@ -351,3 +351,39 @@ def test_close_cancels_queued_turn_without_holding_the_callback_lock(monkeypatch
         release.set()
     assert host.wait_idle(2) and host.close(2)
     assert runs == [CONV_A]
+
+
+def test_host_seeds_from_current_block_before_any_plugin_reads():
+    store = InMemoryBlockStore()
+    store.allow_member(CONV_A, AGENT)
+    seen = []
+
+    class Reader:
+        name = "recap"
+
+        def on_turn_completed(self, turn, ctx):
+            rows = ctx.new_visible_messages()
+            previous = ctx.own_block("recap")
+            seen.append([row.body for row in rows])
+            if previous:
+                ctx.edit_own_block(block_id=previous.block_id, body=rows[-1].body)
+            else:
+                ctx.write_block(kind="recap", body=rows[-1].body)
+
+    def invoke(host, n):
+        store.append_message(CONV_A, block_id=f"m{n}", author=SENDER, body=str(n), created_at_ms=n)
+        host.observe(_turn_event(turn_id=f"t{n}", seq=n))
+        assert host.wait_idle(2)
+
+    first = SessionPluginHost(plugins=(Reader(),), conversation_port=store.as_port())
+    try:
+        invoke(first, 1)
+        restarted = SessionPluginHost(plugins=(Reader(),), conversation_port=store.as_port())
+        try:
+            invoke(restarted, 2)
+        finally:
+            assert restarted.close()
+        invoke(first, 3)
+        assert seen == [["1"], ["2"], ["3"]]
+    finally:
+        assert first.close()

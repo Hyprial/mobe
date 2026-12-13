@@ -503,3 +503,36 @@ def test_agent_start_requires_and_uses_saved_jev_binding(rig):
     assert launcher.launches[-1][0].model == model
     assert launcher.launches[-1][0].model_binding["bindingRevision"] == 1
     assert probes == [model]
+
+
+def test_turn_generation_uses_runtime_selection_and_existing_port(gateway, setup):
+    from functools import partial
+
+    from mobe.core.app.application.model_binding import session_models
+    from mobe.core.app.session_plugins import (
+        GatewayRecapGenerator, RecapGenerationRequest, SessionPluginConfig, VisibleMessage,
+    )
+    from mobe.core.runtime.ports import ModelProviderPort
+
+    runtime, models, port, _ = gateway
+    calls = []
+
+    def complete(model_id, messages, *, temperature):
+        calls.append(model_id)
+        return {"choices": [{"message": {"content": "recap"}}]}
+
+    port.complete_chat = complete
+    assert callable(ModelProviderPort.complete_chat)
+    with pytest.raises(DaemonRequestError):
+        models.complete_chat(runtime, [], model=None, temperature=0.2)
+    assert not calls
+    runtime.configure_selection("recap", 0, 1, {"harness": "pi", "model": "group/work", "mode": "headless"})
+    app, agent, *_ = setup
+    app.node_id = "node"
+    generate = GatewayRecapGenerator(partial(session_models, app))
+    request = RecapGenerationRequest(
+        f"agent:{agent.owner}:node:{agent.actor}", "group", None, (),
+        (VisibleMessage("m1", "reader", "New item", 1),), SessionPluginConfig(),
+    )
+    assert generate(request).body == "recap"
+    assert calls == ["group/work"]

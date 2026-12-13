@@ -99,7 +99,7 @@ def edit_block(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
             edit = BlockEdit(
                 block_id, str(caller_id), final_msg, edited_at_ms, final_tags,
                 prev.plugin_name if prev else None,
-                prev.plugin_cursor if prev else None,
+                prev.covered_cursor if prev else None,
             )
             wire = edit.to_wire()
             require_overlay_size(wire)

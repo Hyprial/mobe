@@ -16,7 +16,6 @@ from mobe.kernel import DaemonRequestError, HookEvent, ipc_errors
 from .binding import resolve_turn_bindings
 from .contracts import (
     ConversationBlockPort,
-    SessionBlock,
     SessionBlockPermissionError,
     SessionContext,
     SessionPlugin,
@@ -61,7 +60,6 @@ class _ScopeState:
     running: bool = False
     active_turn_id: str | None = None
     pending: TurnCompletion | None = None
-    cursor: str | None = None
     wake: threading.Event = field(default_factory=threading.Event)
 
 
@@ -233,26 +231,23 @@ class SessionPluginHost:
             if self._is_stale(scope, run_gen):
                 self._log("info", "session_plugins.stale_dropped", plugin=plugin.name, turnId=turn.turn_id)
                 return "stale"
-            with self._lock:
-                cursor = scope.cursor
-
-            def commit(_block: SessionBlock, written_cursor: str | None) -> bool:
-                with self._lock:
-                    if self._closing or scope.generation != run_gen:
-                        return False
-                    if written_cursor is not None:
-                        scope.cursor = written_cursor
-                    return True
-
-            ctx = SessionContext(
-                plugin_name=plugin.name, binding=turn,
-                config=self._read_config(plugin.name), port=port, cursor=cursor,
-                idempotency_key=idem_key, is_stale=lambda: self._is_stale(scope, run_gen),
-                commit_write=commit,
-            )
             try:
                 token = _ACTIVE_TURN.set(turn)
                 try:
+                    config = self._read_config(plugin.name)
+                    if not config.enabled:
+                        return "done"
+                    previous = port.read_own_block(binding=turn, kind=plugin.name)
+                    if previous and (
+                        previous.author != turn.agent_id or previous.conversation_id != turn.conversation_id
+                        or previous.kind != plugin.name or previous.plugin_name != plugin.name
+                    ):
+                        raise SessionBlockPermissionError("block does not belong to this plugin turn")
+                    ctx = SessionContext(
+                        plugin_name=plugin.name, binding=turn, config=config, port=port,
+                        initial=previous, idempotency_key=idem_key,
+                        is_stale=lambda: self._is_stale(scope, run_gen),
+                    )
                     plugin.on_turn_completed(turn, ctx)
                 finally:
                     _ACTIVE_TURN.reset(token)

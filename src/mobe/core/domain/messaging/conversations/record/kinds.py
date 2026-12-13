@@ -7,7 +7,7 @@ Decision notes (feed/recap Slice 3, #746 §2 & §4, 2026-12-13):
   body-release digests never break.
 - ``publish-right:<memberId>`` binds to ``joinedAtMs`` so re-added members do
   not inherit prior publish grants.
-- Optional ``pluginName``/``pluginCursor`` stay private on ``edit:<blockId>``.
+- Optional ``pluginName``/``coveredCursor`` stay private on ``edit:<blockId>``.
 """
 
 from __future__ import annotations
@@ -94,6 +94,30 @@ def _load_wire(raw: str, fmt: str) -> dict[str, Any] | None:
     return doc if isinstance(doc, dict) and doc.get("format") == fmt else None
 
 
+def _validate_coverage(name: str | None, cursor: str | None) -> None:
+    if name is not None and (not isinstance(name, str) or not name.strip()):
+        raise ValueError("invalid plugin name")
+    if cursor is not None and (not name or not isinstance(cursor, str) or not cursor.strip()):
+        raise ValueError("invalid plugin coverage")
+
+
+@dataclass(frozen=True, slots=True)
+class SessionBlock:
+    block_id: str
+    conversation_id: str
+    kind: str
+    author: str
+    body: str
+    tags: tuple[str, ...] = ()
+    created_at_ms: int = 0
+    edited_at_ms: int | None = None
+    covered_cursor: str | None = None
+    plugin_name: str | None = None
+
+    def __post_init__(self) -> None:
+        _validate_coverage(self.plugin_name, self.covered_cursor)
+
+
 @dataclass(frozen=True, slots=True)
 class BlockEdit:
     block_id: str
@@ -102,9 +126,10 @@ class BlockEdit:
     edited_at_ms: int
     tags: tuple[str, ...] | None = None
     plugin_name: str | None = None
-    plugin_cursor: str | None = None
+    covered_cursor: str | None = None
 
     def to_wire(self) -> str:
+        _validate_coverage(self.plugin_name, self.covered_cursor)
         doc: dict[str, Any] = {
             "format": BLOCK_EDIT_FORMAT, "blockId": self.block_id,
             "author": self.author, "message": self.message, "editedAtMs": self.edited_at_ms,
@@ -113,8 +138,8 @@ class BlockEdit:
             doc["tags"] = list(self.tags)
         if self.plugin_name is not None:
             doc["pluginName"] = self.plugin_name
-        if self.plugin_cursor is not None:
-            doc["pluginCursor"] = self.plugin_cursor
+        if self.covered_cursor is not None:
+            doc["coveredCursor"] = self.covered_cursor
         return _dump_wire(doc)
 
     @classmethod
@@ -132,8 +157,12 @@ class BlockEdit:
             except ValueError:
                 return None
         p_name = _non_empty(doc.get("pluginName")) if "pluginName" in doc else None
-        p_cur = _non_empty(doc.get("pluginCursor")) if "pluginCursor" in doc else None
-        if ("pluginName" in doc and p_name is None) or ("pluginCursor" in doc and p_cur is None):
+        p_cur = _non_empty(doc.get("coveredCursor")) if "coveredCursor" in doc else None
+        if ("pluginName" in doc and p_name is None) or ("coveredCursor" in doc and p_cur is None):
+            return None
+        try:
+            _validate_coverage(p_name, p_cur)
+        except ValueError:
             return None
         return cls(bid, author, msg, at_ms, tags, p_name, p_cur)
 

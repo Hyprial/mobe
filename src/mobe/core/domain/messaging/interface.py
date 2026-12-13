@@ -2,6 +2,7 @@
 
 from .conversations import (
     BlockEdit,
+    SessionBlock,
     BlockOverlays,
     BlockPublish,
     BlockStore,
@@ -33,6 +34,7 @@ from .user_delivery.receiver import ReceiverUserDelivery
 
 __all__ = [
     "BlockEdit",
+    "SessionBlock",
     "BlockOverlays",
     "BlockPublish",
     "BlockStore",

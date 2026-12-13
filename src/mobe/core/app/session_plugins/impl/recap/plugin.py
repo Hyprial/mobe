@@ -62,7 +62,7 @@ class RecapPlugin:
             previous_body=existing.body if existing is not None else None,
             previous_tags=existing.tags if existing is not None else (),
             new_messages=tuple(batch),
-            config=ctx.config,
+            config=ctx.config, member=turn.member,
         )
         draft = self._generator(request)
         normalized = parse_recap_response(

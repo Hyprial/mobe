@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Protocol
 
+from mobe.core.domain.messaging.interface import SessionBlock
+
 
 class SessionBlockPermissionError(PermissionError):
     """Raised when the bound agent lacks speech or author-edit permission."""
@@ -37,20 +39,6 @@ class VisibleMessage:
 
 
 @dataclass(frozen=True, slots=True)
-class SessionBlock:
-    block_id: str
-    conversation_id: str
-    kind: str
-    author: str
-    body: str
-    tags: tuple[str, ...] = ()
-    created_at_ms: int = 0
-    edited_at_ms: int | None = None
-    covered_cursor: str | None = None
-    plugin_name: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class TurnCompletion:
     agent_id: str
     conversation_id: str
@@ -62,6 +50,7 @@ class TurnCompletion:
     sender: str = ""
     legacy_conversation_id: str | None = None
     event_id: str | None = None
+    member: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +72,7 @@ class RecapGenerationRequest:
     previous_tags: tuple[str, ...]
     new_messages: tuple[VisibleMessage, ...]
     config: SessionPluginConfig
+    member: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,20 +106,17 @@ class SessionContext:
 
     def __init__(
         self, *, plugin_name: str, binding: TurnCompletion,
-        config: SessionPluginConfig, port: ConversationBlockPort, cursor: str | None,
+        config: SessionPluginConfig, port: ConversationBlockPort, initial: SessionBlock | None,
         idempotency_key: str, is_stale: Callable[[], bool],
-        commit_write: Callable[[SessionBlock, str | None], bool],
     ) -> None:
         self._plugin_name = plugin_name
         self._binding = binding
         self.config = config
         self._port = port
-        self._host_cursor = cursor
-        self._seeded_cursor: str | None = None
+        self._initial = initial
         self._latest_visible_cursor: str | None = None
         self._idempotency_key = idempotency_key
         self._is_stale = is_stale
-        self._commit_write = commit_write
 
     @property
     def agent_id(self) -> str:
@@ -139,27 +126,20 @@ class SessionContext:
     def conversation_id(self) -> str:
         return self._binding.conversation_id
 
-    def _effective_cursor(self) -> str | None:
-        return self._host_cursor if self._host_cursor is not None else self._seeded_cursor
-
     def _ensure_fresh(self) -> None:
         if self._is_stale():
             raise StalePluginRunError("session plugin run superseded or host closing")
 
     def own_block(self, kind: str) -> SessionBlock | None:
         self._ensure_fresh()
-        block = self._port.read_own_block(
-            binding=self._binding, kind=kind,
-        )
-        if block is None or block.author != self.agent_id:
-            return None
-        if self._host_cursor is None and block.covered_cursor is not None:
-            self._seeded_cursor = block.covered_cursor
-        return block
+        if kind == self._plugin_name:
+            return self._initial
+        block = self._port.read_own_block(binding=self._binding, kind=kind)
+        return block if block is not None and block.author == self.agent_id else None
 
     def new_visible_messages(self) -> tuple[VisibleMessage, ...]:
         self._ensure_fresh()
-        after = self._effective_cursor()
+        after = self._initial.covered_cursor if self._initial else None
         raw = self._port.read_visible_messages(
             binding=self._binding, after_cursor=after,
         )
@@ -182,8 +162,8 @@ class SessionContext:
             body=body, tags=tuple(tags), idempotency_key=self._idempotency_key,
             covered_cursor=cursor, plugin_name=self._plugin_name,
         )
-        if not self._commit_write(written, written.covered_cursor or cursor):
-            raise StalePluginRunError("session plugin write completed after supersession")
+        self._ensure_fresh()
+        self._initial = written
         return written
 
     def edit_own_block(
@@ -196,8 +176,8 @@ class SessionContext:
             body=body, tags=tuple(tags), idempotency_key=self._idempotency_key,
             covered_cursor=cursor, plugin_name=self._plugin_name,
         )
-        if not self._commit_write(edited, edited.covered_cursor or cursor):
-            raise StalePluginRunError("session plugin edit completed after supersession")
+        self._ensure_fresh()
+        self._initial = edited
         return edited
 
 
