@@ -26,7 +26,7 @@ from mobe.gui.request.request_http.catalog import build_view
 from mobe.daemon import daemon_catalog as local_catalog
 from mobe.kernel import DaemonRequestError
 
-RECAP = {
+RETIRED_RECAP = {
     "conversations.recaps.list",
     "conversations.recap.status",
     "conversations.recap.request",
@@ -42,7 +42,7 @@ CONVERSATION_SURFACE = {
     "conversations.title.set",
     "conversations.find",
 }
-FEED = {
+RETIRED_FEED = {
     "feed.publish",
     "feed.list",
     "feed.get",
@@ -84,7 +84,7 @@ AVATAR = {
     "avatar.image.read",
 }
 LIBRARY = {"agent.library.list"}
-EXPECTED = RECAP | CONVERSATION_SURFACE | FEED | FEED_BLOCKS | NOTIFICATIONS | ACCOUNT | AVATAR | LIBRARY
+EXPECTED = CONVERSATION_SURFACE | NOTIFICATIONS | ACCOUNT | AVATAR | LIBRARY
 PING = {
     "version": __version__,
     "nodeId": "node",
@@ -221,3 +221,10 @@ def test_feed_blocks_contracts_use_block_identity_without_legacy_post_id() -> No
 
     resolve_spec = METHOD_REGISTRY.get("feed.blocks.ref.resolve").spec  # type: ignore[union-attr]
     assert set(resolve_spec.result_schema["required"]) == {"conversationId", "blockId", "org"}
+
+
+def test_retired_recap_and_legacy_feed_methods_are_removed_from_registry_and_openapi() -> None:
+    ops = _operations()
+    for method in sorted(RETIRED_RECAP | RETIRED_FEED):
+        assert METHOD_REGISTRY.get(method) is None, method
+        assert method not in ops, method
